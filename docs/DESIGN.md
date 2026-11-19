@@ -136,6 +136,7 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 | **N-3** · An uncached entity page renders fast. Proposed target: p95 under 300 ms at N-1 scale, so a small cache is enough. _(Q13)_ | v1 |
 | **N-4** · Nothing that needs the whole ontology (closures, counts, the search index) is computed per request. _(Q5)_ | v1 |
 | **N-5** · The search engine sits behind an interface, so replacing it changes only that module. _(Q11)_ | v1 |
+| **N-6** · One page can't make the site unresponsive: work on a page's ontology content has a deadline, and past it only that page's panel fails. | Later |
 
 ---
 
@@ -201,6 +202,15 @@ Tooling and code conventions are in [`CODING-STANDARDS.md`](CODING-STANDARDS.md)
   and all OWLAPI calls run on one dedicated thread. Parallel threads gave no extra throughput, because each render
   alternates Java and Python work, and Python's GIL serializes the Python part
   ([S-1 findings](../research/S-1/README.md)).
+- **Isolating page work** (N-6): a page's ontology content can be crafted, and in one worker process a slow render
+  stalls every request, since Python can't stop a running thread. P-35 moves rendering (the Overview's axioms, the
+  Usage tab's, and the API routes that return them) into killable subprocesses with a deadline. Until then, code that
+  handles ontology content per page should keep that move easy:
+  - Write it as a function from plain data (fetched triples, IRIs) to Pydantic models, with no request, database
+    handle or global state, so it can run in another process, as `entity_axioms` and `usage_axioms` do.
+  - Keep work that grows with ontology content in those functions, not in templates or route code, and keep it
+    linear-time. Templates only render the models' tokens, and no regex runs over ontology text (2.8).
+  - Reach Java only through `run_java`.
 - **Owlready2 is not used.** _(Q6)_
 
 #### Data and persistence
@@ -2580,6 +2590,7 @@ Settled in P-33:
 | Loading a very large ontology takes minutes | Accepted for uploads (Q14a), shown on the status page. Restarts don't reload (2.4). NCBITaxon: about 5 minutes, estimated; Uberon: 7 s, measured ([S-4 findings](../research/S-4/README.md)). P-24 checks whether extracting the dictionary and edges by streaming the upload file, in parallel with the TDB2 load, is worth it; P-24a whether running pre-caching's bulk queries in parallel is ([#127](https://github.com/jclerman/browl/issues/127)). |
 | Fragment rendering misses axioms a full-ontology render would show | Resolved by P-15: a fragment adds the axioms rooted at blank nodes that reach the entity (n-ary disjointness and difference, negative property assertions, general class axioms), and the symmetric axioms other entities state. A test compares fragment with full-ontology rendering for every entity of a test ontology holding every kind of OWL 2 axiom; 598 of 598 Uberon entities and 305 of 305 NCBITaxon ones matched too (2.8). |
 | Heavily used classes make their pages slow | Finding a class's general class axioms walks back through every class expression it's in, and its subclasses; P-15 measured the cost, and the fallback if an ontology's hubs are much worse (2.8). |
+| A crafted ontology makes one page's rendering slow enough to stall the site | Known cases fixed: since P-15b no regex runs over ontology text, and `MAX_FRAGMENT_IRIS`, `MAX_AXIOMS` and `MAX_DEPTH` bound a page's work (2.8). P-35 renders in killable subprocesses with a deadline, for cases not yet found (N-6); until then, per-page code follows 2.1's isolation guidelines. |
 | Usage misses references inside class expressions | Resolved by S-7: the blank-node owner map (2.5) finds them; the Usage tab's usages matched the OWLAPI's for every entity checked in Uberon, HPO and NCBITaxon (2.8). |
 | Sorted Usage pages are slow for heavily used entities | Resolved by P-27c: sorting needs every usage, 21–28 s for NCBITaxon's largest (2.5–3.1 M) in S-7, so the usage table, built in the background after a load (253 s on NCBITaxon), serves every page as a range read: 32 ms at p95 for its most-used entity. Until it's ready, entities up to 20 K usages are streamed per request, and the rest show "Preparing…" (2.8). |
 
@@ -2722,6 +2733,11 @@ go into this document.
 
 Requirements marked **Later** (U-20–U-25, U-33, U-34, U-36–U-41, U-43, U-49, U-51, U-52, A-8, A-9, O-12) are not yet
 broken into work items.
+The exception is N-6, whose work item is written down so per-page code keeps it in mind (2.1):
+
+| ID | Work item | Delivers | Depends on | Status | Tracking |
+| --- | --- | --- | --- | --- | --- |
+| P-35 | Render pages' ontology content in a pool of killable subprocesses, each with its own JVM, with a deadline per render; past it, only that panel fails | N-6 | P-15b, P-27 | To do | [#96](https://github.com/jclerman/browl/issues/96) |
 
 **Novel features** _(post-log)_. EBI's [OLS4](https://github.com/EBISPOT/ols4) already offers much of v1 for many
 ontologies at once. It shows hierarchies along configured properties, but it does no reasoning, and its "Related from"
