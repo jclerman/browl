@@ -1215,6 +1215,7 @@ code {
 .hierarchy-column,
 .tree-page .tree,
 .usage-frame,
+.member-list,
 .search-filters > fieldset,
 .search-settings,
 .results-body,
@@ -1241,6 +1242,7 @@ code {
 
 .tree-page .tree,
 .usage-frame,
+.member-list,
 .search-filters > fieldset,
 .search-settings,
 .upload-controls > fieldset {
@@ -1518,6 +1520,36 @@ code {
   .frame.usage-frame dd {
     grid-column: 1 / -1;
   }
+}
+
+/* The Individuals tab and the list of every named individual (U-18): the paging at the top, as the Usage tab's; then
+   one line per individual, wrapped lines indented, its other types after it, muted and smaller, so the names lead.
+   --muted keeps AA contrast on the card in both themes (5.8:1 light, 5.2:1 dark). */
+
+.member-list {
+  margin: 0;
+  list-style: none;
+}
+
+.member-list li {
+  margin: var(--hairline) 0;
+  padding-left: var(--sp-5);
+  text-indent: calc(-1 * var(--sp-5));
+}
+
+.member-types {
+  margin-left: var(--sp-2);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.member-types a {
+  color: inherit;
+}
+
+.content h1 .count {
+  color: var(--muted);
+  font-weight: normal;
 }
 
 .pager {

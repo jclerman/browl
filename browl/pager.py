@@ -10,6 +10,7 @@ import urllib.parse
 from dataclasses import dataclass
 
 from fastapi import Request
+from fastapi.responses import Response
 
 from browl.pages import POSITIVE_INTEGER, href
 from browl.tabs import PANEL_PARAM, with_query
@@ -90,6 +91,21 @@ def read_page(request: Request) -> int | None:
     if len(values) > 1 or not POSITIVE_INTEGER.fullmatch(values[0]):
         return None
     return int(values[0])
+
+
+def first_page_redirect(request: Request, page: int | None, location: str) -> Response | None:
+    """Return a redirect (301) to a list's first page, if a request asks for it with `page=1`; else None.
+
+    The first page's URL is without `page`, so each page has one URL.
+
+    Args:
+        request: The request.
+        page: The page it asks for (`read_page`).
+        location: The first page's URL, root-relative, with its fragment if it has one.
+    """
+    if page == 1 and PAGE_PARAM in request.query_params:
+        return Response(status_code=301, headers={"Location": location})
+    return None
 
 
 def page_count(count: int, size: int) -> int:

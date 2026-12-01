@@ -35,7 +35,7 @@ from browl.jobtypes import ImportResult, Reasoner
 from browl.loading import dataset_name
 from browl.names import curie_prefixes, name_property_iris
 from browl.overview import ReadAxioms
-from browl.precache import hierarchies, values
+from browl.precache import hierarchies, members, values
 from browl.precache.core import Hook
 from browl.precache.entities import Reserved, fill_hash_prefix, fill_type_count, insert_entities
 from browl.precache.keys import build_keys
@@ -303,6 +303,10 @@ OWNER_MAP_RESULT = (
 )
 
 
+MEMBER_RESULT = f"?individual\t?class\t?{END_VARIABLE}\n\t\ttrue\n"
+"""The members hook's types query (`member-types.rq`): no individuals."""
+
+
 SCAN_RESULT = (
     f"?subject\t?predicate\t?object\t?{END_VARIABLE}\n<{EX}x>\t<{RDFS}subClassOf>\t<{EX}onto#A>\t\n"
     f"<{EX}x>\t{LABEL}\t\t\n_:b\t<{EX}p>\t<{EX}onto#A>\t\n\t\t\ttrue\n"
@@ -340,6 +344,8 @@ def answer(query: str) -> str:
         return SUB_RESULT
     if "?child ?relation" in query:
         return EDGE_RESULT
+    if "?individual ?class" in query:
+        return MEMBER_RESULT
     # The axiom counts' queries (browl.precache.axiom_counts), by their SELECT clause: none.
     for select, names in AXIOM_COUNT_QUERIES.items():
         if select in query:
@@ -400,6 +406,7 @@ def derived_stage(
     edges: Sequence[tuple[str, str, str]] | None = None,
     annotation_values: Sequence[tuple[str, str, str, str | None]] = (),
     sub_properties: Sequence[tuple[str, str]] = (),
+    types: Sequence[tuple[str, str]] = (),
 ) -> StageFunction:
     """Return a load job stage that builds the job's derived database with these entities, and the ontology if given.
 
@@ -409,7 +416,9 @@ def derived_stage(
     are the edges query's rows, (child, relation IRI, parent), from which the hierarchies hook fills `equiv_group`,
     `edge`, `counts` and `root`. `annotation_values` gives annotation values, (IRI, property IRI, value, language), and
     `sub_properties` the sub-property query's rows, (sub-property, property), from which the annotation values hook
-    fills its tables (`browl.precache.values`) and the search hook its index (`browl.search`).
+    fills its tables (`browl.precache.values`) and the search hook its index (`browl.search`). `types` gives the
+    members hook's types query's rows, (individual IRI, class IRI), from which it fills `member`
+    (`browl.precache.members`), always with every named individual under the stand-in.
     """
 
     def build(context: JobContext) -> None:
@@ -422,6 +431,9 @@ def derived_stage(
             fill_hash_prefix(connection)
             fill_type_count(connection)
             set_names(connection, names or {})
+            members.create_staging(connection)
+            connection.executemany("INSERT INTO member_staging VALUES (?, ?)", types)
+            members.fill_staged(connection)
             for group in equivalence_groups:
                 connection.executemany(
                     "INSERT INTO equiv_group (entity, representative) SELECT e.id, r.id FROM entity AS e, entity AS r"

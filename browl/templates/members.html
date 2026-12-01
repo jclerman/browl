@@ -1,0 +1,26 @@
+{% from "links.html" import named_iri %}
+{% from "pager.html" import pager_nav %}
+{# A page of a class's Individuals tab, or of the list of every named individual (`browl.individuals.MemberPage`,
+   DESIGN.md §2.8): the pager at the top, if there's more than one page (`pager_nav`); then one line per individual,
+   its name linked to its page, then up to `MAX_MEMBER_TYPES` of its other types, muted, and "+N more" past them. The
+   count is in the tab's label, or the list's heading. #}
+{% macro member_panel(members, pager) -%}
+<section class="members">
+  {% if members.count == 0 %}
+  <p class="note">None.</p>
+  {% else %}
+  {% if pager is not none %}
+  {{ pager_nav(pager) }}
+  {% endif %}
+  <ul class="member-list">
+    {% for member in members.members %}
+    <li>{{ named_iri(member.iri, members.links) }}
+      {%- if member.types or member.more_types %} <span class="member-types">
+        {%- for type in member.types %}{{ named_iri(type, members.links) }}{% if not loop.last %}, {% endif %}{% endfor %}
+        {%- if member.more_types %}{% if member.types %}, {% endif %}+{{ "{:,}".format(member.more_types) }} more{% endif -%}
+      </span>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{%- endmacro %}

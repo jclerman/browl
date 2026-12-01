@@ -6,8 +6,9 @@ by its IRI (fallback URLs, and each of the IRIs that share a URL), and `hash?pat
 script (`static/hash.js`) fetches for the entity named by the URL's fragment, which the server never sees.
 
 Entity pages have tabs (`browl.tabs`): the Overview tab (`browl.overview`), and the Usage tab (`browl.usage_tab`), paged
-by `page=…`, whose label's count a third route serves, `usage-count?iri=…`, once the page has rendered. The ontology's
-own page is the home page (`browl.home`), without tabs.
+by `page=…`, whose label's count a third route serves, `usage-count?iri=…`, once the page has rendered; and on a class
+page with members, the Individuals tab (`browl.individuals`), paged alike. The ontology's own page is the home page
+(`browl.home`), without tabs.
 """
 
 import dataclasses
@@ -38,11 +39,13 @@ from browl.derived import (
 from browl.fuseki import SparqlError, SparqlTimeoutError
 from browl.hierarchy_column import IndividualTypes, fetch_types, read_column
 from browl.home import read_home
+from browl.individuals import MemberPage, individuals_label, member_count, member_pager, read_member_page
+from browl.individuals import PageNotFoundError as MembersPageNotFoundError
 from browl.jobs import JobState
 from browl.links import EntityLink, entity_name
 from browl.loading import dataset_name
 from browl.overview import read_overview
-from browl.pager import PAGE_PARAM, Pager, make_pager, page_params, read_page
+from browl.pager import PAGE_PARAM, Pager, first_page_redirect, make_pager, page_params, read_page
 from browl.pages import (
     PANEL_HEADERS,
     TREES,
@@ -98,8 +101,15 @@ OVERVIEW = "overview"
 USAGE = "usage"
 """The Usage tab's slug."""
 
+INDIVIDUALS = "individuals"
+"""The Individuals tab's slug."""
+
 ENTITY_TABS = (Tab(OVERVIEW, "Overview"), Tab(USAGE, USAGE_LABEL))
-"""An entity page's tabs (U-28); the first is shown by default."""
+"""An entity page's tabs (U-28); the first is shown by default. A class with members has the Individuals tab too, last
+(`_tabs`)."""
+
+PAGED_TABS = frozenset({USAGE, INDIVIDUALS})
+"""The tabs paged by `page=`, which a redirect to an entity's own URL keeps."""
 
 POLL_ID = "usage-preparing"
 """The id of the Usage tab's "Preparing…", which polls (`usage.html`), and which htmx sends as `HX-Trigger`."""
@@ -134,17 +144,34 @@ class _Found:
         entities: The entities with that URL, by IRI then type.
         hash_prefix: Whether hash entities have URLs with that path; always False when a fragment was looked up.
         meta: What the derived database was built from, if the ontology is among the entities; else None.
+        members: How many members the class among the entities has, for its Individuals tab; 0 if there's none, or
+            the URL is several IRIs'.
     """
 
     entities: list[Entity]
     hash_prefix: bool
     meta: Meta | None
+    members: int = 0
 
 
 def _found(connection: sqlite3.Connection, entities: list[Entity], hash_prefix: bool) -> _Found:
-    """Return what a URL leads to, reading the meta only for the home page."""
+    """Return what a URL leads to, reading the meta only for the home page, and the member count only for a class."""
     meta = read_meta(connection) if any(entity.type == EntityType.ONTOLOGY for entity in entities) else None
-    return _Found(entities, hash_prefix, meta)
+    class_ = _class_of(entities)
+    members = 0 if class_ is None else member_count(connection, class_.id)
+    return _Found(entities, hash_prefix, meta, members)
+
+
+def _class_of(entities: list[Entity]) -> Entity | None:
+    """Return the class among one IRI's entities; None if there's none, or they're several IRIs'."""
+    if len({entity.iri for entity in entities}) != 1:
+        return None
+    return next((entity for entity in entities if entity.type == EntityType.CLASS), None)
+
+
+def _tabs(members: int) -> tuple[Tab, ...]:
+    """Return an entity page's tabs: with the Individuals tab, labeled with the count, if its class has members."""
+    return (*ENTITY_TABS, Tab(INDIVIDUALS, individuals_label(members))) if members else ENTITY_TABS
 
 
 def _find(connection: sqlite3.Connection, path: str, fragment: str | None) -> _Found:
@@ -154,9 +181,14 @@ def _find(connection: sqlite3.Connection, path: str, fragment: str | None) -> _F
 
 
 def _find_iri(connection: sqlite3.Connection, iri: str) -> _Found:
-    """Return what the URL of the entity with an IRI leads to: its own entities and any others that share its URL."""
+    """Return what the URL of the entity with an IRI leads to: its own entities and any others that share its URL.
+
+    The member count is its own class's, whether or not other IRIs share its URL, as its fallback URL shows its page.
+    """
     own = entities_with_iri(connection, iri)
-    return _found(connection, entities_at(connection, own[0].path, own[0].fragment) if own else [], hash_prefix=False)
+    found = _found(connection, entities_at(connection, own[0].path, own[0].fragment) if own else [], hash_prefix=False)
+    class_ = _class_of(own)
+    return dataclasses.replace(found, members=0 if class_ is None else member_count(connection, class_.id))
 
 
 def request_path(request: Request) -> str:
@@ -231,8 +263,7 @@ async def _page(
     request: Request,
     state: JobState,
     prefix: str,
-    entities: list[Entity],
-    meta: Meta | None,
+    found: _Found,
     query: TabQuery,
     at: _TabUrls,
     hash_path: str | None = None,
@@ -247,23 +278,23 @@ async def _page(
         request: The request.
         state: The job state the entities were read with, whose ready generation the page shows.
         prefix: The reserved prefix.
-        entities: The entities at the URL, by IRI then type; at least one.
-        meta: What the derived database was built from; not None if the ontology is among the entities.
+        found: What the URL leads to: at least one entity.
         query: What the request's query asks of the page's tabs.
         at: Where the page is served.
         hash_path: The URL's path, when hash entities share it, so the page includes the hash-IRI script.
         noindex: Whether to ask search engines not to index the page, which is also at another URL.
         lenient: Whether to show the first tab rather than 404 a tab the page lacks (`choose_tab`); always so for a
             page with the hash-IRI script, which also shows the Usage tab's first page rather than 404 a page it
-            lacks, as its fragment's entity may have it.
+            lacks, as its fragment's entity may have it; and so for the Individuals tab.
     """
+    entities, meta = found.entities, found.meta
     hash_script = None if hash_path is None else _hash_script(request, prefix, hash_path, prefix_only=False)
     common = {"hash_script": hash_script, "noindex": noindex}
     names: dict[str, str] = {}  # each IRI's name, in order
     for entity in entities:
         names.setdefault(entity.iri, entity_name(entity))
     is_home = any(entity.type == EntityType.ONTOLOGY for entity in entities)
-    tabs = ENTITY_TABS if len(names) == 1 and not is_home else ()
+    tabs = _tabs(found.members) if len(names) == 1 and not is_home else ()
     try:
         tab = choose_tab(tabs, query, lenient=lenient or hash_path is not None)
     except TabNotFoundError:
@@ -296,10 +327,8 @@ async def _page(
             context["overview"] = await read_overview(request, state, entity.iri, individual=is_individual)
         elif tab.slug == USAGE:
             page = read_page(request)
-            if page == 1 and PAGE_PARAM in request.query_params and not query.panel and at.panel is None:
-                # The first page's URL is without `page`, so each page has one URL; a fragment is kept by the browser.
-                location = href(request, with_query(at.page, [(TAB_PARAM, USAGE)]), at.fragment)
-                return Response(status_code=301, headers={"Location": location})
+            if (redirect := _first_page_redirect(request, query, at, USAGE, page)) is not None:
+                return redirect
             if page is None and hash_path is None:
                 return not_found(request)
             try:
@@ -318,6 +347,20 @@ async def _page(
                 url = href(request, with_query(at.panel or at.page, [*params, (PANEL_PARAM, "1")]))
                 context["poll"] = _Poll(url, POLL_S, remaining_text(usage.remaining_s))
             count = usage.count
+        elif tab.slug == INDIVIDUALS:
+            page = read_page(request)
+            if (redirect := _first_page_redirect(request, query, at, INDIVIDUALS, page)) is not None:
+                return redirect
+            if page is None and hash_path is None:
+                return not_found(request)
+            class_ = _class_of(entities)
+            assert class_ is not None  # it has the tab
+            members = await _member_page(request, state, class_, page or 1, lenient=hash_path is not None)
+            if members is None:
+                return not_found(request)
+            context["members"] = members
+            params = [(TAB_PARAM, INDIVIDUALS)]
+            context["pager"] = member_pager(request, members, at.page, params, fragment=at.fragment, panel=at.panel)
     context["tabs"] = _usage_label(request, links, entity.iri, count)
     if query.panel:
         return templates.TemplateResponse(request, "entity_panel.html", context, headers=PANEL_HEADERS)
@@ -327,6 +370,34 @@ async def _page(
         request, lambda connection: read_column(request, connection, entities, individual_types), state
     )
     return templates.TemplateResponse(request, "entity.html", context | common)
+
+
+def _first_page_redirect(
+    request: Request, query: TabQuery, at: _TabUrls, slug: str, page: int | None
+) -> Response | None:
+    """Return a redirect from a paged tab's `page=1` to its URL without `page`, for a whole page at its own URL.
+
+    A fragment is kept by the browser.
+    """
+    if query.panel or at.panel is not None:
+        return None
+    return first_page_redirect(request, page, href(request, with_query(at.page, [(TAB_PARAM, slug)]), at.fragment))
+
+
+async def _member_page(
+    request: Request, state: JobState, class_: Entity, page: int, lenient: bool
+) -> MemberPage | None:
+    """Return a page of a class's Individuals tab; None if it's past the last, unless `lenient`, when it's the first."""
+    prefix: str = request.app.state.settings.reserved_prefix
+    root = link_root(request.scope)
+
+    def read(connection: sqlite3.Connection) -> MemberPage | None:
+        try:
+            return read_member_page(connection, class_.id, page, prefix, root)
+        except MembersPageNotFoundError:
+            return read_member_page(connection, class_.id, 1, prefix, root) if lenient else None
+
+    return await read_derived(request, read, state)
 
 
 async def _individual_types(request: Request, state: JobState, individual: Entity) -> IndividualTypes | None:
@@ -370,12 +441,13 @@ async def entity_by_iri(request: Request, iri: str = "") -> Response:
         return not_found(request)
     entity = own[0]
     if entity.path == fallback_path(prefix, iri) or len(own) < len(found.entities):
-        return await _page(request, state, prefix, own, found.meta, query, _TabUrls(fallback_path(prefix, iri)))
+        own_found = dataclasses.replace(found, entities=own)
+        return await _page(request, state, prefix, own_found, query, _TabUrls(fallback_path(prefix, iri)))
     # Not a RedirectResponse, which would percent-encode characters such as `|` that stored URLs keep. A known tab is
     # kept.
-    known = query.tab in {tab.slug for tab in ENTITY_TABS}
+    known = query.tab in {tab.slug for tab in _tabs(found.members)}
     params = [(TAB_PARAM, query.tab)] if known and query.tab is not None else []
-    if query.tab == USAGE:
+    if query.tab in PAGED_TABS:
         params += [(PAGE_PARAM, page) for page in request.query_params.getlist(PAGE_PARAM)]
     location = with_query(entity.path, params)
     return Response(status_code=302, headers={"Location": href(request, location, entity.fragment)})
@@ -412,7 +484,7 @@ async def hash_entity(request: Request, path: str = "", fragment: str = "") -> R
     panel = with_query(f"/{prefix}/{HASH_PATH}", [("path", path), ("fragment", fragment)])
     # Lenient, as the page with the script is: one query serves every fragment on the path.
     at = _TabUrls(path, fragment, panel)
-    return await _page(request, state, prefix, found.entities, found.meta, query, at, noindex=True, lenient=True)
+    return await _page(request, state, prefix, found, query, at, noindex=True, lenient=True)
 
 
 @catch_all_router.api_route("/{_:path}", methods=["GET", "HEAD"], include_in_schema=False)
@@ -427,7 +499,7 @@ async def entity_page(request: Request) -> Response:
     found = await read_derived(request, lambda connection: _find(connection, path, None), state)
     if found.entities:
         hash_path = path if found.hash_prefix else None
-        return await _page(request, state, prefix, found.entities, found.meta, query, _TabUrls(path), hash_path)
+        return await _page(request, state, prefix, found, query, _TabUrls(path), hash_path)
     if found.hash_prefix and not query.panel:
         context = {"hash_script": _hash_script(request, prefix, path, prefix_only=True)}
         return templates.TemplateResponse(request, "hash.html", context)

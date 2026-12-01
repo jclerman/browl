@@ -89,6 +89,9 @@ def main() -> None:
         page.goto(base + entity_path("rex"))
         shoot(page, "individual")
 
+        page.goto(f"{base}/_browl/individuals")
+        shoot(page, "individuals")
+
         opened = "&".join("open=" + quote(NAMESPACE + name, safe="") for name in TREE_OPEN)
         page.goto(f"{base}/_browl/tree/classes?{opened}")
         shoot(page, "tree")

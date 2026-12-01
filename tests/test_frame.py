@@ -39,6 +39,7 @@ TREE_LINKS = [
     ("/_browl/tree/object-properties", "Object properties"),
     ("/_browl/tree/data-properties", "Data properties"),
     ("/_browl/tree/annotation-properties", "Annotation properties"),
+    ("/_browl/individuals", "Individuals"),  # after the tree pages, always linked (U-18)
 ]
 ADMIN_LINK = ("/_browl/admin/upload", "Admin")
 """The menu's last link for an admin; the tests' app has authentication off, so everyone is one."""
@@ -235,7 +236,7 @@ def test_no_ontology_iri(app: FastAPI) -> None:
         run(client, app, ontology=None, title=None)
         page = frame(client)
         assert page.nav == [ADVANCED, *TREE_LINKS, ADMIN_LINK, CREDIT]
-        labels = " ".join(tree.label for tree in TREES).split()
+        labels = [*" ".join(tree.label for tree in TREES).split(), "Individuals"]
         # The "/" is the search box's shortcut hint.
         words = ["Search", "the", "ontology", "/", "Advanced", "search", "Browse", *labels, "Admin", "hosted", "with"]
         assert page.nav_text.split() == words

@@ -210,6 +210,88 @@
       "def": "CREATE TABLE entity (\n    id INTEGER PRIMARY KEY,\n    iri TEXT NOT NULL,\n    type TEXT NOT NULL,\n    path TEXT NOT NULL,\n    fragment TEXT,\n    display_name TEXT,\n    curie TEXT\n)"
     },
     {
+      "name": "member",
+      "type": "table",
+      "comment": "Each class's direct members, the named individuals with an rdf:type triple naming it (asserted, or inferred where a reasoner ran), numbered from 0 by case-folded display name, then IRI, for its Individuals tab; and every named individual, numbered alike, under the stand-in class 0 (browl.derived.ALL_INDIVIDUALS), for the list of them all. A class's count is its last position plus one. Stored in primary key order.",
+      "columns": [
+        {
+          "name": "class",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "The class (entity.id); 0 for the stand-in, which no entity has."
+        },
+        {
+          "name": "position",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "The individual's place in the class's list, from 0."
+        },
+        {
+          "name": "individual",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "The named individual (entity.id)."
+        },
+        {
+          "name": "class_rank",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "The class's place among the classes with members, by case-folded display name, then IRI, from 0, so the member_individual index lists an individual's types by name; -1 in the stand-in's rows."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "member_individual",
+          "def": "CREATE INDEX member_individual ON member (individual, class_rank)",
+          "table": "member",
+          "columns": [
+            "individual",
+            "class_rank"
+          ]
+        },
+        {
+          "name": "sqlite_autoindex_member_1",
+          "def": "PRIMARY KEY (class, position)",
+          "table": "member",
+          "columns": [
+            "class",
+            "position"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "class",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (class)",
+          "table": "member",
+          "columns": [
+            "class"
+          ]
+        },
+        {
+          "name": "position",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (position)",
+          "table": "member",
+          "columns": [
+            "position"
+          ]
+        },
+        {
+          "name": "sqlite_autoindex_member_1",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (class, position)",
+          "table": "member",
+          "columns": [
+            "class",
+            "position"
+          ]
+        }
+      ],
+      "def": "CREATE TABLE member (\n    class INTEGER NOT NULL,\n    position INTEGER NOT NULL,\n    individual INTEGER NOT NULL,\n    class_rank INTEGER NOT NULL,\n    PRIMARY KEY (class, position)\n) WITHOUT ROWID"
+    },
+    {
       "name": "name_value",
       "type": "table",
       "comment": "Each entity's values of the name properties (NAME_PROPERTIES), for display names: one row per value and name property, direct if the entity has it under that property itself, else entailed through rdfs:subPropertyOf; stored in entity order.",
@@ -1452,6 +1534,20 @@
     }
   ],
   "relations": [
+    {
+      "table": "member",
+      "columns": [
+        "individual"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "entity",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "member.individual references entity.id",
+      "virtual": true
+    },
     {
       "table": "name_value",
       "columns": [

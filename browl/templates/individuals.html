@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% from "members.html" import member_panel %}
+{% block title %}{{ name }}{% endblock %}
+{% block content %}
+{# The list of every named individual (`browl.individuals`, DESIGN.md §2.9, Navigation bar), by name. Its pages are
+   swapped into the panel, as the Usage tab's are (`static/tabs.js`). #}
+<div class="individuals-page">
+  <h1 id="individuals-name">{{ name }}{% if members.count %} <small class="count">({{ "{:,}".format(members.count) }})</small>{% endif %}</h1>
+  <div id="tab-panel" class="list-panel" tabindex="-1" aria-labelledby="individuals-name">
+    {{- member_panel(members, pager) -}}
+  </div>
+</div>
+{% endblock %}

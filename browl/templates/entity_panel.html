@@ -1,10 +1,13 @@
 {# An entity page's tab panel's content: within the page, or alone for htmx (`panel=1`). The Overview tab is
-   `browl.overview`'s; the Usage tab `browl.usage_tab`'s. #}
+   `browl.overview`'s; the Usage tab `browl.usage_tab`'s; the Individuals tab `browl.individuals`'. #}
 {% from "annotations.html" import annotation_list %}
 {% from "axioms.html" import axiom_frame %}
+{% from "members.html" import member_panel %}
 {% from "usage.html" import usage_panel %}
 {% if tab.slug == "usage" %}
 {{ usage_panel(usage, pager, entity.iri, poll) }}
+{% elif tab.slug == "individuals" %}
+{{ member_panel(members, pager) }}
 {% else %}
 <div class="overview">
   {{ annotation_list(overview.annotations, overview.links) }}

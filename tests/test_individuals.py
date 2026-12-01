@@ -1,0 +1,286 @@
+"""Tests for the Individuals tab on class pages and the list of every named individual (U-18, P-48)."""
+
+import re
+from collections.abc import Callable, Iterator
+from contextlib import closing
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from playwright.sync_api import Locator, Page, expect
+
+from browl.derived import ALL_INDIVIDUALS, EntityType
+from browl.individuals import MAX_MEMBER_TYPES, PAGE_MEMBERS
+from browl.jobs import Stage
+from tests.helpers import LiveServer, connect, derived_stage, make_app
+
+pytestmark = pytest.mark.usefixtures("data_dir")
+
+EX = "http://example.org/"
+CLASS, INDIVIDUAL = EntityType.CLASS, EntityType.NAMED_INDIVIDUAL
+MANY = [f"{EX}T{number}" for number in range(MAX_MEMBER_TYPES + 3)]
+"""The types of the individual with more than its line shows."""
+BIG = [f"{EX}big{number:03}" for number in range(PAGE_MEMBERS * 2 + 3)]
+"""The members of a class with three pages of them."""
+ENTITIES = [
+    *[(f"{EX}{name}", CLASS) for name in ("Animal", "Dog", "Cat", "Empty", "Big")],
+    *[(iri, CLASS) for iri in MANY],
+    *[(f"{EX}{name}", INDIVIDUAL) for name in ("rex", "fido", "tom", "zed", "many")],
+    (f"{EX}pun", CLASS),  # punned: a class and an individual
+    (f"{EX}pun", INDIVIDUAL),
+    *[(iri, INDIVIDUAL) for iri in BIG],
+]
+NAMES = {
+    f"{EX}rex": ("Rex", None),
+    f"{EX}fido": ("fido", None),  # before Rex, by case-folded name
+    f"{EX}tom": ("Tom", None),
+    f"{EX}zed": ("Zed", None),  # no type
+    f"{EX}many": ("Many", None),
+    f"{EX}pun": ("Pun", None),
+    f"{EX}Animal": ("Animal", None),
+    f"{EX}Dog": ("Dog", None),
+    f"{EX}Cat": ("Cat", None),
+    f"{EX}Big": ("Big", None),
+    **{iri: (iri.removeprefix(EX), None) for iri in BIG},
+    **{iri: (f"Type {chr(ord('h') - number)}", None) for number, iri in enumerate(MANY)},  # by name, the reverse
+}
+TYPES = [
+    (f"{EX}rex", f"{EX}Dog"),
+    (f"{EX}rex", f"{EX}Animal"),  # an asserted indirect type: listed under both
+    (f"{EX}rex", f"{EX}Dog"),  # a repeat, kept once
+    (f"{EX}fido", f"{EX}Dog"),
+    (f"{EX}tom", f"{EX}Cat"),
+    (f"{EX}pun", f"{EX}Animal"),
+    (f"{EX}tom", f"{EX}undeclared"),  # not a class entity: left out
+    (f"{EX}nobody", f"{EX}Cat"),  # not an individual entity: left out
+    (f"{EX}Dog", f"{EX}Animal"),  # a class, not an individual (as if punning the other way): left out
+    *[(f"{EX}many", iri) for iri in MANY],
+    *[(iri, f"{EX}Big") for iri in BIG],
+]
+LINE = re.compile(r"<li>(.*?)</li>", re.DOTALL)
+TAG = re.compile(r"<[^>]+>")
+
+
+def run(client: TestClient, app: FastAPI, entities: list[tuple[str, EntityType]] = ENTITIES) -> None:
+    """Run a load job whose derived database holds the entities, with `NAMES` and `TYPES`."""
+    stage = derived_stage(entities, f"{EX}onto", "Onto", names=NAMES, types=TYPES)
+    app.state.jobs.register(Stage.PRE_CACHING, stage)
+    client.portal.call(app.state.jobs.start)
+    client.portal.call(app.state.jobs.wait)
+
+
+@pytest.fixture
+def app() -> FastAPI:
+    """Return an app with default settings."""
+    return make_app()
+
+
+@pytest.fixture
+def client(app: FastAPI) -> Iterator[TestClient]:
+    """Yield a test client for the app, with `ENTITIES` loaded."""
+    with TestClient(app) as test_client:
+        run(test_client, app)
+        yield test_client
+
+
+def lines(page: str) -> list[str]:
+    """Return a page's member lines as text, whitespace collapsed."""
+    return [" ".join(TAG.sub("", line).split()) for line in LINE.findall(page.split('class="member-list"', 1)[-1])]
+
+
+def members(app: FastAPI, class_iri: str | None) -> list[tuple[int, str, int]]:
+    """Return a class's `member` rows, or the stand-in's for None: (position, individual IRI, class rank)."""
+    with closing(connect(app.state.settings, 1)) as connection:
+        if class_iri is None:
+            where, params = "m.class = ?", (ALL_INDIVIDUALS,)
+        else:
+            where, params = "m.class = (SELECT id FROM entity WHERE iri = ? AND type = 'class')", (class_iri,)
+        return connection.execute(
+            "SELECT m.position, e.iri, m.class_rank FROM member AS m JOIN entity AS e ON e.id = m.individual"
+            f" WHERE {where} ORDER BY m.position",
+            params,
+        ).fetchall()
+
+
+def test_member_table(client: TestClient, app: FastAPI) -> None:
+    """Check `member`: each class's direct members by name from 0, each once, and every individual under the stand-in.
+
+    An asserted indirect type lists the individual under both classes; a type or individual that isn't an entity of
+    that kind is left out; an individual with no type is only under the stand-in.
+    """
+    dog = members(app, f"{EX}Dog")
+    assert [(position, iri) for position, iri, _ in dog] == [(0, f"{EX}fido"), (1, f"{EX}rex")]
+    assert [iri for _, iri, _ in members(app, f"{EX}Animal")] == [f"{EX}pun", f"{EX}rex"]
+    assert [iri for _, iri, _ in members(app, f"{EX}Cat")] == [f"{EX}tom"]
+    assert members(app, f"{EX}Empty") == []
+    every = members(app, None)
+    assert [position for position, _, _ in every] == list(range(len(every)))
+    assert [iri for _, iri, _ in every] == [
+        *BIG,
+        f"{EX}fido",
+        f"{EX}many",
+        f"{EX}pun",
+        f"{EX}rex",
+        f"{EX}tom",
+        f"{EX}zed",
+    ]
+    assert {rank for _, _, rank in every} == {-1}
+    # The classes with members ranked by name: Animal, Big, Cat, Dog, then MANY's, which sort in reverse.
+    ranks = {iri: rank for iri in (f"{EX}Animal", f"{EX}Big", f"{EX}Dog") for _, _, rank in members(app, iri)}
+    assert ranks == {f"{EX}Animal": 0, f"{EX}Big": 1, f"{EX}Dog": 3}
+
+
+def test_tab(client: TestClient) -> None:
+    """Check a class's Individuals tab: labeled with its count, last; its members by name, each with its other types."""
+    response = client.get("/Dog?tab=individuals")
+    assert response.status_code == 200
+    labels = re.findall(r'role="tab" id="tab-(\w+)"', response.text)
+    assert labels == ["overview", "usage", "individuals"]
+    assert ">Individuals (2)</a>" in response.text
+    assert lines(response.text) == ["fido", "Rex Animal"]  # Dog isn't repeated on its own tab
+    assert '<span class="member-types"><a href="/Animal">' in response.text
+    assert '<a href="/rex"><bdi>Rex</bdi></a>' in response.text
+
+
+@pytest.mark.parametrize("path", ["/Empty", "/rex", "/onto"])
+def test_no_tab(client: TestClient, path: str) -> None:
+    """Check that a class without members, an individual and the home page have no Individuals tab, and 404 it."""
+    assert 'id="tab-individuals"' not in client.get(path).text
+    assert client.get(f"{path}?tab=individuals&panel=1").status_code == 404
+
+
+def test_many_types(client: TestClient) -> None:
+    """Check that a line shows `MAX_MEMBER_TYPES` other types, by name, then counts the rest."""
+    response = client.get("/T0?tab=individuals")
+    names = [f"Type {chr(ord('h') - number)}" for number in range(1, len(MANY))][::-1]  # T0's own left out
+    assert lines(response.text) == [f"Many {', '.join(names[:MAX_MEMBER_TYPES])}, +2 more"]
+    listed = client.get("/_browl/individuals?page=3")
+    shown = sorted(name for name, _ in (NAMES[iri] for iri in MANY))[:MAX_MEMBER_TYPES]
+    assert f"Many {', '.join(shown)}, +3 more" in lines(listed.text)
+
+
+def test_tab_paging(client: TestClient) -> None:
+    """Check the tab's pages: 50 to a page, `page=1` redirected, past the last or malformed a 404, a panel alone."""
+    first = client.get("/Big?tab=individuals")
+    assert lines(first.text)[:2] == ["big000", "big001"] and len(lines(first.text)) == PAGE_MEMBERS
+    assert 'aria-label="Individuals pages"' in first.text
+    assert 'href="/Big?tab=individuals&amp;page=2"' in first.text
+    assert 'hx-get="/Big?tab=individuals&amp;page=2&amp;panel=1"' in first.text
+    last = client.get("/Big?tab=individuals&page=3")
+    assert lines(last.text) == [iri.removeprefix(EX) for iri in BIG[2 * PAGE_MEMBERS :]]
+    redirect = client.get("/Big?tab=individuals&page=1", follow_redirects=False)
+    assert (redirect.status_code, redirect.headers["Location"]) == (301, "/Big?tab=individuals")
+    assert client.get("/Big?tab=individuals&page=1&panel=1").status_code == 200
+    for page in ("4", "0", "02", "x"):
+        assert client.get(f"/Big?tab=individuals&page={page}").status_code == 404
+    panel = client.get("/Big?tab=individuals&page=2&panel=1")
+    assert panel.headers["X-Robots-Tag"] == "noindex"
+    assert "<html" not in panel.text and lines(panel.text)[0] == f"big{PAGE_MEMBERS:03}"
+
+
+def test_list(client: TestClient) -> None:
+    """Check the list of every named individual: each once, untyped too, by name, paged, its link marked current."""
+    response = client.get("/_browl/individuals")
+    assert response.status_code == 200
+    assert '<a href="/_browl/individuals" aria-current="page">Individuals</a>' in response.text
+    assert "<title>Individuals ·" in response.text
+    shown = lines(response.text)
+    assert len(shown) == PAGE_MEMBERS and shown[0] == "big000 Big"
+    last = lines(client.get("/_browl/individuals?page=3").text)
+    assert last[:4] == ["big100 Big", "big101 Big", "big102 Big", "fido Dog"]
+    assert last[-4:] == ["Pun Animal", "Rex Animal, Dog", "Tom Cat", "Zed"]
+    assert 'rel="next nofollow"' in response.text
+    assert client.get("/_browl/individuals?page=4").status_code == 404
+    assert client.get("/_browl/individuals?page=x").status_code == 404
+    redirect = client.get("/_browl/individuals?page=1", follow_redirects=False)
+    assert (redirect.status_code, redirect.headers["Location"]) == (301, "/_browl/individuals")
+    panel = client.get("/_browl/individuals?page=2&panel=1")
+    assert panel.status_code == 200 and "<html" not in panel.text
+
+
+def test_list_none(app: FastAPI) -> None:
+    """Check that the list of an ontology with no individuals says "None.", and is still linked."""
+    with TestClient(app) as client:
+        run(client, app, entities=[(f"{EX}Animal", CLASS)])
+        response = client.get("/_browl/individuals")
+        assert response.status_code == 200
+        assert '<p class="note">None.</p>' in response.text
+        assert '<a href="/_browl/individuals" aria-current="page">' in response.text
+        assert '<a href="/_browl/individuals">Individuals</a>' in client.get("/Animal").text
+        assert 'id="tab-individuals"' not in client.get("/Animal").text
+
+
+def test_fallback_redirect_keeps_page(client: TestClient) -> None:
+    """Check that the fallback route's redirect to a class's own URL keeps the Individuals tab and its page."""
+    assert client.get("/pun?tab=individuals").status_code == 404  # pun, the class, has no members
+    fallback = "/_browl/iri?iri=http%3A%2F%2Fexample.org%2FDog&tab=individuals&page=2"
+    redirect = client.get(fallback, follow_redirects=False)
+    assert (redirect.status_code, redirect.headers["Location"]) == (302, "/Dog?tab=individuals&page=2")
+
+
+# Paging in a browser: htmx swaps a page's panel in, and without JS the links and form load whole pages.
+
+PANEL = re.compile(r"[?&]panel=1(&|$)")
+NO_JS = pytest.mark.browser_context_args(java_script_enabled=False)
+"""Run a test's `page` with JavaScript disabled."""
+PAGED = pytest.mark.parametrize("first", ["/Big?tab=individuals", "/_browl/individuals"])
+"""The tab's and the list's first pages."""
+
+
+@pytest.fixture
+def server(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
+    """Return a live server with `ENTITIES` loaded."""
+    server = live_server(make_app())
+    stage = derived_stage(ENTITIES, f"{EX}onto", "Onto", names=NAMES, types=TYPES)
+    server.app.state.jobs.register(Stage.PRE_CACHING, stage)
+    server.call(server.app.state.jobs.start())
+    server.call(server.app.state.jobs.wait())
+    return server
+
+
+def pager(page: Page) -> Locator:
+    """Return the Individuals paging."""
+    return page.get_by_role("navigation", name="Individuals pages")
+
+
+def first_line(page: Page) -> Locator:
+    """Return the first individual listed."""
+    return page.locator(".member-list li").first
+
+
+def nth(first: str, number: int) -> str:
+    """Return the URL of a page of the tab or the list, given its first's."""
+    return f"{first}{'&' if '?' in first else '?'}page={number}"
+
+
+@PAGED
+def test_htmx_paging(page: Page, server: LiveServer, first: str) -> None:
+    """Check that Next and the form fetch only a page's panel and push its URL, and Back shows the page before."""
+    page.goto(f"{server.url}{first}")
+    page.evaluate("window.marker = 1")
+    with page.expect_request(PANEL):
+        pager(page).get_by_role("link", name="Next").click()
+    expect(page).to_have_url(f"{server.url}{nth(first, 2)}")
+    expect(first_line(page)).to_have_text(re.compile(rf"^big{PAGE_MEMBERS:03}"))
+    expect(page.locator("main h1")).to_have_count(1)  # the panel alone, not a page inside the page
+    with page.expect_request(PANEL):
+        pager(page).get_by_role("spinbutton").fill("3")
+        pager(page).get_by_role("button", name="Go").click()
+    expect(page).to_have_url(f"{server.url}{nth(first, 3)}")
+    page.go_back()
+    expect(first_line(page)).to_have_text(re.compile(rf"^big{PAGE_MEMBERS:03}"))
+    assert page.evaluate("window.marker") == 1  # no page load
+
+
+@NO_JS
+@PAGED
+def test_paging_without_javascript(page: Page, server: LiveServer, first: str) -> None:
+    """Check that without JS, Next and the form load whole pages, the first one's URL without `page`."""
+    page.goto(f"{server.url}{first}")
+    pager(page).get_by_role("link", name="Next").click()
+    expect(page).to_have_url(f"{server.url}{nth(first, 2)}")
+    expect(first_line(page)).to_have_text(re.compile(rf"^big{PAGE_MEMBERS:03}"))
+    pager(page).get_by_role("spinbutton").fill("1")
+    pager(page).get_by_role("button", name="Go").click()
+    expect(page).to_have_url(f"{server.url}{first}")
+    expect(first_line(page)).to_have_text(re.compile(r"^big000"))

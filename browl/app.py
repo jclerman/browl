@@ -20,6 +20,7 @@ from browl import (
     auth,
     derived,
     imports,
+    individuals,
     loading,
     lookup,
     owlapi,
@@ -193,6 +194,7 @@ def create_app(
     app.include_router(lookup.reserved_router, prefix=reserved)
     app.include_router(trees.router, prefix=reserved)
     app.include_router(search_page.router, prefix=reserved)
+    app.include_router(individuals.router, prefix=reserved)
     app.mount(f"{reserved}/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(lookup.catch_all_router)  # last, so every other route comes first (§2.3, Lookup)
     no_pages = [f"{reserved}/health", f"{reserved}/static"]
