@@ -70,6 +70,16 @@ class MemberPage(BaseModel):
     members: list[Member]
     links: dict[str, EntityLink]
 
+    @property
+    def first(self) -> int:
+        """Return the page's first individual's place in the list, from 1."""
+        return (self.page - 1) * PAGE_MEMBERS + 1
+
+    @property
+    def last(self) -> int:
+        """Return the page's last individual's place in the list, from 1; one less than `first` if it has none."""
+        return self.first + len(self.members) - 1
+
 
 def member_count(connection: sqlite3.Connection, class_id: int) -> int:
     """Return how many members a class has, or with `ALL_INDIVIDUALS`, how many named individuals there are.
@@ -181,7 +191,8 @@ async def individuals_page(request: Request) -> Response:
         )
     except PageNotFoundError:
         return not_found(request)
-    context = {"members": members, "pager": member_pager(request, members, path, [], nofollow=True)}
+    pager = member_pager(request, members, path, [], nofollow=True)
+    context = {"members": members, "pager": pager, "name": INDIVIDUALS_LABEL}
     if query.panel:
         return templates.TemplateResponse(request, "members_panel.html", context, headers=PANEL_HEADERS)
-    return templates.TemplateResponse(request, "individuals.html", context | {"name": INDIVIDUALS_LABEL})
+    return templates.TemplateResponse(request, "individuals.html", context)

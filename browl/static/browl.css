@@ -1886,23 +1886,27 @@ code {
   }
 }
 
-/* The list of every named individual (U-18): in a window tall enough, the page fills it, and the list scrolls in its
-   panel beneath its heading, as the search page's results do, with the paging stuck at the panel's top, as the Usage
-   tab's is; so the paging stays in view, and a page swapped in starts at its top (`static/tabs.js`). In a shorter
-   window the page scrolls as one, and the paging sticks under the navigation bar, whose height `static/tree.js`
-   measures. */
-.individuals-page .pager {
+/* The list of every named individual (U-18): a heading row, then the lines. With more than one page the row holds
+   "Showing 51–100 of 700" and the pager beside the heading, as the search page's Results heading does, so they take
+   no line of their own. The row stays in view: in a window tall enough, the page fills it and the lines scroll in
+   their own panel under the row, as the search page's results do; in a shorter window the page scrolls as one, and the
+   row sticks under the navigation bar, whose height `static/tree.js` measures. */
+.list-head {
   position: sticky;
   top: var(--site-bar-height, 3.25rem);
   z-index: 1;
-  margin-bottom: 0;
-  padding: var(--sp-2) 0;
-  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-4);
+  align-items: baseline;
+  padding-bottom: var(--sp-3);
   background: var(--bg);
 }
 
-.individuals-page .member-list {
-  margin-top: var(--sp-4);
+.list-head h1,
+.list-head .note,
+.list-head .pager {
+  margin: 0;
 }
 
 @supports selector(:has(a)) {
@@ -1927,14 +1931,14 @@ code {
       min-height: 0;
     }
 
-    .individuals-page .list-panel {
+    .individuals-page .list-head {
+      position: static;
+    }
+
+    .individuals-page .list-body {
       min-height: 0;
       padding-bottom: var(--sp-4);
       overflow-y: auto;
-    }
-
-    .individuals-page .pager {
-      top: 0;
     }
   }
 }

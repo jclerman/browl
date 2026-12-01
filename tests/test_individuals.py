@@ -186,7 +186,12 @@ def test_list(client: TestClient) -> None:
     assert "<title>Individuals ·" in response.text
     shown = lines(response.text)
     assert len(shown) == PAGE_MEMBERS and shown[0] == "big000 Big"
-    last = lines(client.get("/_browl/individuals?page=3").text)
+    # More than a page: the range and the pager beside the heading, not the count.
+    assert '<h1 id="individuals-name">Individuals</h1>' in response.text
+    assert '<p class="note">Showing 1–50 of 109</p>' in response.text
+    third = client.get("/_browl/individuals?page=3")
+    assert '<p class="note">Showing 101–109 of 109</p>' in third.text
+    last = lines(third.text)
     assert last[:4] == ["big100 Big", "big101 Big", "big102 Big", "fido Dog"]
     assert last[-4:] == ["Pun Animal", "Rex Animal, Dog", "Tom Cat", "Zed"]
     assert 'rel="next nofollow"' in response.text
@@ -196,6 +201,7 @@ def test_list(client: TestClient) -> None:
     assert (redirect.status_code, redirect.headers["Location"]) == (301, "/_browl/individuals")
     panel = client.get("/_browl/individuals?page=2&panel=1")
     assert panel.status_code == 200 and "<html" not in panel.text
+    assert "Showing 51–100 of 109" in panel.text  # the heading row is swapped with the page
 
 
 def test_list_none(app: FastAPI) -> None:
@@ -205,6 +211,7 @@ def test_list_none(app: FastAPI) -> None:
         response = client.get("/_browl/individuals")
         assert response.status_code == 200
         assert '<p class="note">None.</p>' in response.text
+        assert '<h1 id="individuals-name">Individuals</h1>' in response.text and "Showing" not in response.text
         assert '<a href="/_browl/individuals" aria-current="page">' in response.text
         assert '<a href="/_browl/individuals">Individuals</a>' in client.get("/Animal").text
         assert 'id="tab-individuals"' not in client.get("/Animal").text
@@ -284,6 +291,15 @@ def test_paging_without_javascript(page: Page, server: LiveServer, first: str) -
     pager(page).get_by_role("button", name="Go").click()
     expect(page).to_have_url(f"{server.url}{first}")
     expect(first_line(page)).to_have_text(re.compile(r"^big000"))
+
+
+def test_list_one_page(app: FastAPI) -> None:
+    """Check that a list of one page has its count beside the heading, and no range or pager."""
+    with TestClient(app) as client:
+        run(client, app, entities=[(f"{EX}Dog", CLASS), (f"{EX}rex", INDIVIDUAL), (f"{EX}fido", INDIVIDUAL)])
+        response = client.get("/_browl/individuals")
+        assert '<h1 id="individuals-name">Individuals <small class="count">(2)</small></h1>' in response.text
+        assert "Showing" not in response.text and 'class="pager"' not in response.text
 
 
 @pytest.mark.parametrize("height", [800, 400])
