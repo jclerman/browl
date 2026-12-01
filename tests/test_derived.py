@@ -66,6 +66,13 @@ COLUMNS = {
         ("value", "TEXT", 1, 0),
         ("language", "TEXT", 0, 0),
     ],
+    "member": [
+        ("class", "INTEGER", 1, 1),
+        ("position", "INTEGER", 1, 2),
+        ("individual", "INTEGER", 1, 0),
+        ("type_index", "INTEGER", 0, 0),
+        ("type_count", "INTEGER", 1, 0),
+    ],
     "name_value": [
         ("entity", "INTEGER", 1, 0),
         ("property", "TEXT", 1, 0),
@@ -132,6 +139,7 @@ COLUMNS = {
 INDEXES = {
     "entity_iri_type",
     "entity_path",
+    "member_individual",
     "name_value_entity",
     "annotation_value_entity",
     "search_property_iri",

@@ -25,6 +25,13 @@ lint:
 # The tables refer to entities by entity.id, with no foreign keys: the build fills each table whole and never updates
 # it, so SQLite needn't check them.
 relations:
+  - table: member
+    columns: [individual]
+    parentTable: entity
+    parentColumns: [id]
+    def: member.individual references entity.id
+    cardinality: zero_or_more
+    parentCardinality: exactly_one
   - table: name_value
     columns: [entity]
     parentTable: entity
@@ -205,6 +212,20 @@ comments:
         Its display name (DESIGN.md 2.7): its best name value, else its CURIE, else its IRI; for the ontology, its
         title (meta.title) if it has one.
       curie: Its CURIE, from the longest namespace in the prefix table that covers it; NULL if none does.
+  - table: member
+    tableComment: >-
+      Each class's direct members, the named individuals with an rdf:type triple naming it (asserted, or inferred
+      where a reasoner ran), numbered from 0 by case-folded display name, then IRI, for its Individuals tab; and every
+      named individual, numbered alike, under the stand-in class 0 (browl.derived.ALL_INDIVIDUALS), for the list of
+      them all. A class's count is its last position plus one. Stored in primary key order.
+    columnComments:
+      class: The class (entity.id); 0 for the stand-in, which no entity has.
+      position: The individual's place in the class's list, from 0.
+      individual: The named individual (entity.id).
+      type_index: >-
+        The class's place among the individual's types, by case-folded display name, then IRI, from 0, so the
+        member_individual index lists them by name; NULL in the stand-in's rows.
+      type_count: How many types the individual has, in each of its rows, so a page needs no count.
   - table: name_value
     tableComment: >-
       Each entity's values of the name properties (NAME_PROPERTIES), for display names: one row per value and name

@@ -38,6 +38,9 @@ tables, and spill the index builds' sorts to temporary files early."""
 BUILD_THREADS = 4
 """How many helper threads SQLite may use to sort, as for an index build."""
 
+ALL_INDIVIDUALS = 0
+"""The stand-in class id under which `member` lists every named individual, for the list page; no entity has it."""
+
 _SUFFIX = ".sqlite3"
 _TEMP_SUFFIX = ".tmp"
 
@@ -65,6 +68,14 @@ CREATE TABLE entity (
     display_name TEXT,
     curie TEXT
 );
+CREATE TABLE member (
+    class INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    individual INTEGER NOT NULL,
+    type_index INTEGER,
+    type_count INTEGER NOT NULL,
+    PRIMARY KEY (class, position)
+) WITHOUT ROWID;
 CREATE TABLE name_value (
     entity INTEGER NOT NULL,
     property TEXT NOT NULL,
@@ -190,6 +201,8 @@ INDEXES: dict[str, tuple[str, ...]] = {
         "CREATE UNIQUE INDEX entity_iri_type ON entity (iri, type)",
         "CREATE INDEX entity_path ON entity (path, fragment)",
     ),
+    # An individual's types, in name order (`type_index`), for the members' lines (`browl.individuals`).
+    "member": ("CREATE INDEX member_individual ON member (individual, type_index)",),
     "name_value": ("CREATE INDEX name_value_entity ON name_value (entity)",),
     "annotation_value": ("CREATE INDEX annotation_value_entity ON annotation_value (entity)",),
     "search_property": ("CREATE UNIQUE INDEX search_property_iri ON search_property (iri)",),

@@ -8,6 +8,7 @@ For anyone browsing an ontology on a browl site. No account or sign-in is needed
 - [The navigation bar](#the-navigation-bar)
 - [Entity pages](#entity-pages)
 - [Hierarchy trees](#hierarchy-trees)
+- [Individuals](#individuals)
 - [Search](#search)
 - [URLs](#urls)
 - [When the site is loading or unavailable](#when-the-site-is-loading-or-unavailable)
@@ -30,7 +31,8 @@ On every page:
   Advanced search page's "In this browser" section turns that shortcut off.
   **Advanced search** opens the full search page, with filters.
 - Links to the tree pages, one for each kind of entity that has a hierarchy: **Classes**, **Object properties**,
-  **Data properties** and **Annotation properties**. On a narrow screen they're under a **Browse** menu.
+  **Data properties** and **Annotation properties**; then **Individuals**, the list of every named individual
+  ([Individuals](#individuals)). On a narrow screen they're under a **Browse** menu.
 - **Admin sign-in**, for admins ([Administering browl](admin.md)); once signed in, **Admin** and **Sign out**.
 
 ## Entity pages
@@ -53,6 +55,8 @@ Below, in tabs:
   panel scrolls on its own.
 - **Usage**: the axioms of *other* entities that mention this one, grouped by the entity that states them, with a total
   count and pages of results. Heavily used entities may say "Preparing…" for a while after a new ontology is loaded.
+- **Individuals**, on a class that has any: the named individuals whose type is the class itself, not one of its
+  subclasses, with their count, by name, in pages of 50 ([Individuals](#individuals)).
 
 Every entity mentioned anywhere is a link to its page.
 
@@ -86,6 +90,17 @@ through them and open and close nodes.
 
 ![The class tree, with living thing, animal, pet, vertebrate and mammal open, each node with its counts of children and descendants](screenshots/tree.png)
 
+## Individuals
+
+Named individuals have no hierarchy, so instead of a tree, **Individuals** in the navigation bar lists them all, by
+name, in pages of 50, each with its types. An individual with no named type is listed too.
+
+A class's **Individuals** tab lists the individuals typed with that class directly (asserted, or inferred when the
+site's reasoner ran), each with its other types. An individual typed with both a class and one of its ancestors is
+listed under both. Each line shows at most five other types, then how many more there are.
+
+![The list of every named individual in the demo ontology, with their types: Alice, a person; bag of kibble, a kibble; Rex, a pet (inferred by the reasoner) and a retriever; Tom, a cat and a pet](screenshots/individuals.png)
+
 ## Search
 
 Type in the search box for suggestions; choose one to go to its page, or press Enter for the full results.
@@ -107,7 +122,7 @@ The **Advanced search** page lists every result, with filters:
 
 ![The Advanced search page for "dog": filters by entity type, property and values on the left, results on the right](screenshots/search-results.png)
 
-Search finds named individuals too; there's no list of them all yet.
+Search finds named individuals too.
 
 ## URLs
 

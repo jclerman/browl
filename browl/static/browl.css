@@ -1215,6 +1215,7 @@ code {
 .hierarchy-column,
 .tree-page .tree,
 .usage-frame,
+.member-list,
 .search-filters > fieldset,
 .search-settings,
 .results-body,
@@ -1241,6 +1242,7 @@ code {
 
 .tree-page .tree,
 .usage-frame,
+.member-list,
 .search-filters > fieldset,
 .search-settings,
 .upload-controls > fieldset {
@@ -1518,6 +1520,36 @@ code {
   .frame.usage-frame dd {
     grid-column: 1 / -1;
   }
+}
+
+/* The Individuals tab and the list of every named individual (U-18): the paging at the top, as the Usage tab's; then
+   one line per individual, wrapped lines indented, its other types after it, muted and smaller, so the names lead.
+   --muted keeps AA contrast on the card in both themes (5.8:1 light, 5.2:1 dark). */
+
+.member-list {
+  margin: 0;
+  list-style: none;
+}
+
+.member-list li {
+  margin: var(--hairline) 0;
+  padding-left: var(--sp-5);
+  text-indent: calc(-1 * var(--sp-5));
+}
+
+.member-types {
+  margin-left: var(--sp-2);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.member-types a {
+  color: inherit;
+}
+
+.content h1 .count {
+  color: var(--muted);
+  font-weight: normal;
 }
 
 .pager {
@@ -1850,6 +1882,63 @@ code {
         border-bottom: 1px solid var(--border);
         background: var(--bg);
       }
+    }
+  }
+}
+
+/* The list of every named individual (U-18): a heading row, then the lines. With more than one page the row holds
+   "Showing 51–100 of 700" and the pager beside the heading, as the search page's Results heading does, so they take
+   no line of their own. The row stays in view: in a window tall enough, the page fills it and the lines scroll in
+   their own panel under the row, as the search page's results do; in a shorter window the page scrolls as one, and the
+   row sticks under the navigation bar, whose height `static/tree.js` measures. */
+.list-head {
+  position: sticky;
+  top: var(--site-bar-height, 3.25rem);
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-4);
+  align-items: baseline;
+  padding-bottom: var(--sp-3);
+  background: var(--bg);
+}
+
+.list-head h1,
+.list-head .note,
+.list-head .pager {
+  margin: 0;
+}
+
+@supports selector(:has(a)) {
+  @media screen and (height >= 32rem) {
+    body:has(.individuals-page) {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+      height: 100vh;
+      height: 100dvh;
+    }
+
+    body:has(.individuals-page) .content {
+      display: grid;
+      grid-template-rows: minmax(0, 1fr);
+      min-height: 0;
+      padding-bottom: 0;
+    }
+
+    .individuals-page {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+      min-height: 0;
+    }
+
+    .individuals-page .list-head {
+      position: static;
+    }
+
+    .individuals-page .list-body {
+      min-height: 0;
+      padding-bottom: var(--sp-4);
+      overflow-y: auto;
     }
   }
 }

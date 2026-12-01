@@ -82,6 +82,13 @@ TREES = (
 )
 """Each hierarchy's tree page (DESIGN.md §2.13), in the navigation bar's order."""
 
+INDIVIDUALS_PATH = "individuals"
+"""The path under the reserved prefix of the list of every named individual (`browl.individuals`), which the navigation
+bar links after the tree pages."""
+
+INDIVIDUALS_LABEL = "Individuals"
+"""The navigation bar's link to that list, and its title; the Individuals tab's label, before its count."""
+
 SEARCH_PATH = "search"
 """The search route's path under the reserved prefix (`browl.search_page`), which the navigation bar's box opens."""
 
@@ -261,17 +268,22 @@ def frame_context(request: Request) -> dict[str, object]:
 
     The ontology's link comes from `PageFrame`; who's signed in, and whether they're an admin, from `browl.auth`
     (`request.state.user` and `request.state.is_admin`).
-    A tree page sets `request.state.current_tree` to its slug, so the bar marks its link.
+    A tree page sets `request.state.current_browse` to its slug, and the individuals list to `INDIVIDUALS_PATH`, so the
+    bar marks its link.
     """
     reserved = f"/{request.app.state.settings.reserved_prefix}"
     link: OntologyLink = getattr(request.state, "ontology_link", NO_LINK)
-    current = getattr(request.state, "current_tree", None)
+    current = getattr(request.state, "current_browse", None)
+    browse = [
+        *((tree_href(request, tree), tree.label, tree.slug == current) for tree in TREES),
+        (href(request, f"{reserved}/{INDIVIDUALS_PATH}"), INDIVIDUALS_LABEL, current == INDIVIDUALS_PATH),
+    ]
     return {
         "frame": {
             "name": link.name,
             "home": None if link.path is None else href(request, link.path, link.fragment),
-            "trees": [(tree_href(request, tree), tree.label, tree.slug == current) for tree in TREES],
-            "current_tree": next((tree.label for tree in TREES if tree.slug == current), None),
+            "browse": browse,
+            "current_browse": next((label for _, label, is_current in browse if is_current), None),
             "search": href(request, f"{reserved}/{SEARCH_PATH}"),
             "suggest": href(request, f"{reserved}/{SEARCH_PATH}?{SUGGEST_PARAM}=1"),
             "max_query_chars": MAX_QUERY_CHARS,

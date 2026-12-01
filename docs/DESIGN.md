@@ -632,7 +632,7 @@ are documented in [`SCHEMA.md`](SCHEMA.md):
 | Table | Holds | Filled from |
 | --- | --- | --- |
 | `entity` | The ontology and every declared class and property, and (P-47) every declared named individual: its IRI, type, URL path and fragment (2.3), display name and CURIE | The entity-list query (every declared class and property with its type, and from P-47 `owl:NamedIndividual`; the ontology's IRI comes from the header query): 22–29 s on NCBITaxon, 3.03 M rows. The whole hook, which computes each batch's URLs and inserts it before reading the next, takes 25–26 s, and the table and its indexes 530–650 MiB (P-10). Individuals cost what classes do; Uberon's 67 add 4 KiB, and the hook's time is unchanged (P-47) |
-| `member` _(Proposed, P-48)_ | Each class's members, numbered from 0 in the Individuals tab's order, so a class's count is its last position plus one; and every named individual, under a stand-in class id, for the list page (U-18, [2.8](#28-entity-pages)). Indexed by individual too, for a member's other types | One bulk query of the `rdf:type` triples whose subject is a named individual and object a declared class (asserted, or inferred where a reasoner ran), kept where both are entities, and the stand-in's rows from `entity`; numbered in SQLite by the members' casefolded display names, then IRI, after the names hook |
+| `member` _(P-48)_ | Each class's members, numbered from 0 in the Individuals tab's order, so a class's count is its last position plus one; and every named individual, under the stand-in class id 0 (`ALL_INDIVIDUALS`), for the list page (U-18, [2.8](#28-entity-pages)). Each row has the individual's type count (`type_count`) and the class's place among its types by name (`type_index`; NULL for the stand-in's), and an index by individual and `type_index` lists its types in name order | One bulk query (`member-types.rq`) of the `rdf:type` triples whose subject is a named individual and object a declared class (asserted, or inferred where a reasoner ran), from the individuals, so it's quick whatever the ontology's size; kept where both are entities, each once, and the stand-in's rows from `entity`. The members hook runs after the names hook and numbers them in SQLite by casefolded display name (the Usage tab's `sort_name`, registered as a function), then IRI. The hook takes 0.02–0.03 s on Uberon (67 individuals, 49 typed) and HPO, and adds nothing measurable on NCBITaxon, which has none; `member` and its index are a page each ([`research/P-48`](../research/P-48/README.md)) |
 | `name_value` | Name-property values, for display names, one row per direct and per RDFS-entailed property | The name values query, through a property path (below): 41–48 s on NCBITaxon, 3.56 M rows. The whole hook, which also sets each entity's CURIE and display name, takes about 85 s ([P-11 findings](../research/P-11/README.md)) |
 | `edge` | Parent → child per hierarchy (classes; each property type), between equivalence-group representatives | The edges query (subclass, sub-property and equivalent-class triples): 20–21 s on NCBITaxon, 3.02 M rows. The whole hook, which also groups, counts and inserts `equiv_group` and `counts`, takes about 42 s and 0.9 GB, and `edge`, `counts` and their index 164 MiB; on Uberon and HPO, 0.5 s ([P-12 findings](../research/P-12/README.md)) |
 | `annotation_value`, `search_property`, `sub_property` | Every string value of each annotation property, under the property it's asserted with; each property, name-like or prose, searched by default or not, with its value count; and each property's sub-properties, transitively ([2.6](#26-search), P-42) | The annotation values query and a sub-property path query: on NCBITaxon, 9.77 M values, about 2 minutes for the query ([P-42 findings](../research/P-42/README.md)), and 295 MiB, with a 114 MiB index by entity |
@@ -1375,16 +1375,19 @@ Tabs (U-28; see [2.9](#29-page-layout)):
   - **Filters** (U-34, Later) can read the usage table, which stores each axiom's kind and main predicate
     ([2.5](#25-derived-data-pre-caching)). Before it's ready, the filters would wait for it, as the largest entities
     do.
-- **Individuals** _(Proposed, P-48; U-18)_, classes only, and only for a class with members: the class's members,
-  the named individuals with a `rdf:type` triple naming it (asserted, or inferred where a reasoner ran), not its
-  subclasses' members. ROBOT adds only direct types, but an asserted indirect type stays, so such an individual is
+- **Individuals** _(P-48; U-18)_, classes only, and only for a class with members, the last tab: the class's
+  members, the named individuals with a `rdf:type` triple naming it (asserted, or inferred where a reasoner ran), not
+  its subclasses' members. ROBOT adds only direct types, but an asserted indirect type stays, so such an individual is
   listed under both classes. Labeled with its count, "Individuals (12)", from `member` (its last position plus one,
-  [2.5](#25-derived-data-pre-caching)), so nothing is fetched for the label. One line per member: its name linked to
-  its page, then at most 5 of its other types (`MAX_MEMBER_TYPES`), by name, muted, and "+N more" past them, read by
-  individual with a limit, so an individual with very many types can't make a page large. Sorted by casefolded
-  display name, then IRI, and paged as the Usage tab is (50 to a page, P-45's pager, `page=` and `panel=1` alike);
-  each page is a range read of `member` and a capped read of its members' types. Anonymous individuals have no page
-  and aren't listed; their class assertions stay on the class's Usage tab.
+  [2.5](#25-derived-data-pre-caching)), read with the page's entities, so nothing is fetched for the label. One line
+  per member: its name linked to its page, then at most 5 of its other types (`MAX_MEMBER_TYPES`), by name, muted,
+  and "+N more" past them (`type_count`), read in name order (`type_index`) for the whole page at once, at most one
+  more per individual, so an individual with very many types can't make a page large. Sorted by casefolded display
+  name, then IRI, and paged as the Usage tab is (50 to a page, P-45's pager, `page=` and `panel=1` alike); each page
+  is a range read of `member` and one capped read of its members' types. Anonymous individuals have no page and aren't
+  listed; their class assertions stay on the class's Usage tab. A page is a `MemberPage` (`browl.individuals`), built
+  apart from its HTML for the JSON API (P-33). Uberon's tab takes 4 ms at p95, the list 3 ms
+  ([`research/P-48`](../research/P-48/README.md)), within N-3.
 
 **Individuals' pages** _(P-47; U-18)_: a named individual (`owl:NamedIndividual`) is an entity, with a page
 at its IRI's URL like any other ([2.3](#23-iri--url-mapping)), its type "Named individual" in the header and among the
@@ -1792,11 +1795,23 @@ Every page has the same frame (U-27, U-28, U-29):
 
 - Contents: the ontology name (a link to the home page), the autocomplete search box, and links to the four tree pages.
   An ontology with neither title nor IRI has no name in the bar.
-- _(Proposed, P-48; U-18)_ After the tree links, Individuals: `individuals` (2.13), a flat list of every named
+- _(P-48; U-18)_ After the tree links, Individuals: `individuals` (2.13), a flat list of every named
   individual (they have no hierarchy), with lines, order and paging as on a class's Individuals tab
   ([2.8](#28-entity-pages)), from `member`'s stand-in rows. Like a tree page, it's linked whether or not the ontology
   has any, and with none shows "None."; the JSON API, an empty list. Its pager's links are `rel="nofollow"`, as the
-  tree pages' are. A view grouped by direct type is Later (U-51).
+  tree pages' are. Its heading shows the count, "Individuals (37)", when they fit on one page; past that, the heading
+  row holds "Showing 51–100 of 700" and the pager instead, as the search page's Results heading does, so they take no
+  line of their own. The row changes with the page and stays in view as the lines scroll, as the search page's
+  Results heading does. A view grouped by direct type is Later (U-51).
+  - _Sketch for U-51:_ the list could be sorted by type (`individuals?by=type`) instead of by name, an individual
+    listed once per direct type and the untyped ones last, under "No named type". The type goes in a column of its
+    own, beside the individual's line, shown on a group's first line and on each page's first line, so a type with
+    one member takes no more room than in the flat list, where a heading over each group could double it. The order is
+    each class's `member` rows in turn, classes by name, so it needs no copy of them: a table of the
+    classes with members, in that order, each with its count and its first position in the list (the counts before
+    it summed), finds a page's classes by a range read, then their `member` rows by range reads. Its type column also
+    shows which classes have direct members. The table, and a stand-in for the untyped individuals, change only the
+    schema's and the hook's build keys, so the derived database is rebuilt once, with no migration.
 - The full search page with type and property filters (U-10) is reached from the search box, by "All results…" or
   Enter (below, Search).
 - An admin link appears only for signed-in admins: the base template shows it when `request.state.is_admin` is true,
@@ -1938,7 +1953,8 @@ CSS nesting gets the one-page view, without the toggle. _(P-16d)_
     above it. The individual's label leads with a diamond (◆), with "(named individual)" for screen readers, so it isn't
     taken for a class. Its types are read from Fuseki (`individual-types.rq`, `hierarchy_column.fetch_types`: at most
     one past `MAX_ANCESTORS`, with no ORDER BY, which would sort them all; the first `MAX_ANCESTORS` by IRI kept), while
-    the tab is read, as the derived database holds no types until P-48's `member`. They're the first level read, so they
+    the tab is read, as the derived database held no types before P-48's `member`, which has only declared classes.
+    They're the first level read, so they
     count toward `MAX_ANCESTORS`; past it, the column says types are left out ("More types aren't shown."), not how
     many, and which are kept is the store's choice.
     An individual with no named type in the hierarchy (none, or only class expressions) has a column with the individual
@@ -2285,7 +2301,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | --- | --- |
 | `search` | The full results page, `q=`, `type=` and `property=` (repeated), `values=direct`, `page=`; with `suggest=1` (no `page=`), the autocomplete's fragment; both `noindex`. See [2.9](#29-page-layout), Search (P-20) |
 | `tree/{hierarchy}` | Tree page, `hierarchy` one of `classes`, `object-properties`, `data-properties` and `annotation-properties` (the navigation bar links them). `open=` (repeated), `children-of=`, `offset=`; a fragment: `node=`, `at=` (marked `noindex`), also for the hierarchy column, whose `at=` gets its links, `siblings-of=` its entity's siblings, and `before=` the page before a page of them. See [2.9](#29-page-layout), Tree pages (P-18) and Hierarchy column (P-38) |
-| `individuals` | _(Proposed, P-48)_ The list of named individuals (U-18), `page=` and `panel=1` as on the Usage tab; "None." if the ontology has none, as a tree page has. See [2.9](#29-page-layout), Navigation bar |
+| `individuals` | _(P-48)_ The list of named individuals (U-18), `page=` and `panel=1` as on the Usage tab; "None." if the ontology has none, as a tree page has. See [2.9](#29-page-layout), Navigation bar |
 | `iri?iri=…` | Fallback entity URLs (Q1b) |
 | `hash?path=…&fragment=…` | The page for a hash URL's path and fragment, for the hash-IRI script ([2.3](#23-iri--url-mapping), Lookup); marked `noindex`, as its pages are at their hash URLs |
 | `usage-count?iri=…` | An entity's Usage tab label with its count, "Usage (128)", which its page fetches once it renders ([2.8](#28-entity-pages)); marked `noindex`; a 404 for an IRI with no entity (P-27b) |
@@ -2351,7 +2367,7 @@ To settle when it's built:
 | A dense or adversarial hierarchy makes descendant counting hold too much memory | Found in P-12's review: merging a node's children only once it had them all held memory quadratic in a chain whose members all share one more parent, which a few MB of upload (or a host serving an import) can supply; the build runs in the app process, with no memory limit. P-12 merges each set into its parents as soon as it's complete, which makes that shape linear, and fails the stage once the sets hold more than `DESCENDANT_BUDGET` members (2.5, Distinct descendant counts). |
 | An ontology's anonymous individuals form a graph the owner map walks many times | Resolved by P-47: OWL's blank class expressions and lists are trees, but anonymous individuals can link each other freely, and each root's walk keeps its own visited set under one `WALK_BUDGET`, so 10 K referrers of a shared 1 K-node component would have failed the load. A walk stops at an anonymous individual, whose assertions are roots of their own, so each is walked once; a test with that shape passes with no budget to spare (2.5). |
 | Deep or cyclic nested axiom annotations | Resolved by P-49: each annotation node keeps one source, on the shallowest path to it, at most `MAX_ANNOTATION_DEPTH` deep, in the Overview's query and in every fragment before the OWLAPI parses it, whose parser overflows its stack on a cycle (2.8, Axiom annotations). |
-| An individual with very many types | An individual's hierarchy column reads at most one type past `MAX_ANCESTORS`, unsorted, as they count toward it, and says if it leaves any out (P-47). Proposed for P-48: a member line shows at most `MAX_MEMBER_TYPES` other types (2.8, 2.9). |
+| An individual with very many types | An individual's hierarchy column reads at most one type past `MAX_ANCESTORS`, unsorted, as they count toward it, and says if it leaves any out (P-47). A member line shows at most `MAX_MEMBER_TYPES` other types, read from `member`'s index by individual and type index with a limit, and counts the rest from its stored count (P-48; 2.8, 2.9). |
 | A subject with very many literal values of one property makes its Usage tab pages slow | Accepted (P-47): `usage-assertions.rq` and `usage-annotations.rq` find a literal by its digest, hashing each of the (subject, predicate)'s literals for each of a page's rows that names them, so at most `PAGE_USAGES` (50) times. Grouping the rows by (subject, predicate) would hash each once, at the cost of a more complex query; a query that takes too long fails at `browl.fuseki.QUERY_TIMEOUT_S`, and the page says its usages can't be shown, or shows them without their annotations (2.8). |
 | Loading a very large ontology takes minutes | Accepted for uploads (Q14a), shown on the status page. Restarts don't reload (2.4). NCBITaxon: about 5 minutes, estimated; Uberon: 7 s, measured ([S-4 findings](../research/S-4/README.md)). P-24 checks whether extracting the dictionary and edges by streaming the upload file, in parallel with the TDB2 load, is worth it; P-24a whether running pre-caching's bulk queries in parallel is ([#127](https://github.com/jclerman/browl/issues/127)). |
 | Fragment rendering misses axioms a full-ontology render would show | Resolved by P-15: a fragment adds the axioms rooted at blank nodes that reach the entity (n-ary disjointness and difference, negative property assertions, general class axioms), and the symmetric axioms other entities state. A test compares fragment with full-ontology rendering for every entity of a test ontology holding every kind of OWL 2 axiom; 598 of 598 Uberon entities and 305 of 305 NCBITaxon ones matched too (2.8). |

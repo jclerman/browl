@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from browl.derived import TYPE_LABELS, EntityType, ready_generation
 from browl.links import EntityLink, read_entity_links
 from browl.names import name_properties, normalize
-from browl.pager import PAGE_PARAM, make_pager, page_count, read_page
+from browl.pager import PAGE_PARAM, first_page_redirect, make_pager, page_count, read_page
 from browl.pages import (
     MAX_IRI_CHARS,
     PANEL_HEADERS,
@@ -445,9 +445,9 @@ async def search_page(request: Request) -> Response:
     asked = replace(asked, properties=tuple(iri for iri in offered if iri in asked.properties))
     prefix = settings.reserved_prefix
     page_path = f"/{prefix}/{SEARCH_PATH}"
-    if PAGE_PARAM in request.query_params and asked.page == 1:
-        # The first page's URL is without `page`, so each page has one URL.
-        return Response(status_code=301, headers={"Location": href(request, with_query(page_path, _params(asked)))})
+    first = href(request, with_query(page_path, _params(asked)))
+    if (redirect := first_page_redirect(request, asked.page, first)) is not None:
+        return redirect
     results = SearchResults((), more=False)  # the page's form alone
     if normalized:
         results = await backend.search(generation, query)
