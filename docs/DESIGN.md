@@ -1383,11 +1383,10 @@ Tabs (U-28; see [2.9](#29-page-layout)):
   per member: its name linked to its page, then at most 5 of its other types (`MAX_MEMBER_TYPES`), by name, muted,
   and "+N more" past them (`type_count`), read in name order (`type_index`) for the whole page at once, at most one
   more per individual, so an individual with very many types can't make a page large. Sorted by casefolded display
-  name, then IRI, and paged as the Usage tab is (50 to a page, P-45's pager, `page=` and `panel=1` alike, `page=1`
-  redirected by `pager.first_page_redirect`, which the Usage tab and the search page share); each page is a range read
-  of `member` and one capped read of its members' types. Anonymous individuals have no page and aren't listed; their
-  class assertions stay on the class's Usage tab. A page is a `MemberPage` (`browl.individuals`), built apart from its
-  HTML for the JSON API (P-33). Uberon's tab takes 4 ms at p95, the list 3 ms
+  name, then IRI, and paged as the Usage tab is (50 to a page, P-45's pager, `page=` and `panel=1` alike); each page
+  is a range read of `member` and one capped read of its members' types. Anonymous individuals have no page and aren't
+  listed; their class assertions stay on the class's Usage tab. A page is a `MemberPage` (`browl.individuals`), built
+  apart from its HTML for the JSON API (P-33). Uberon's tab takes 4 ms at p95, the list 3 ms
   ([`research/P-48`](../research/P-48/README.md)), within N-3.
 
 **Individuals' pages** _(P-47; U-18)_: a named individual (`owl:NamedIndividual`) is an entity, with a page
@@ -1802,10 +1801,8 @@ Every page has the same frame (U-27, U-28, U-29):
   has any, and with none shows "None."; the JSON API, an empty list. Its pager's links are `rel="nofollow"`, as the
   tree pages' are. Its heading shows the count, "Individuals (37)", when they fit on one page; past that, the heading
   row holds "Showing 51–100 of 700" and the pager instead, as the search page's Results heading does, so they take no
-  line of their own. The row is part of the panel htmx swaps, so it changes with the page, and it stays in view: in a
-  window at least 32rem tall, the page fills the window and the lines scroll in their own panel under it, as the search
-  page's results do; in a shorter one, the page scrolls and the row sticks under the navigation bar. A view grouped by
-  direct type is Later (U-51).
+  line of their own. The row changes with the page and stays in view as the lines scroll, as the search page's
+  Results heading does. A view grouped by direct type is Later (U-51).
   - _Sketch for U-51:_ the list could be sorted by type (`individuals?by=type`) instead of by name, an individual
     listed once per direct type and the untyped ones last, under "No named type". The type goes in a column of its
     own, beside the individual's line, shown on a group's first line and on each page's first line, so a type with
