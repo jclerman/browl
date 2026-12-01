@@ -15,6 +15,7 @@ import browl.lookup
 from browl.derived import ALL_INDIVIDUALS, EntityType
 from browl.individuals import MAX_MEMBER_TYPES, PAGE_MEMBERS, read_member_page
 from browl.jobs import Stage
+from browl.usage_tab import UsageTab
 from tests.helpers import LiveServer, connect, derived_stage, make_app
 from tests.test_lookup import HASH_SCRIPT
 
@@ -463,3 +464,58 @@ def test_pager_stays_in_view(page: Page, server: LiveServer, height: int) -> Non
     assert bar is not None and box is not None
     assert bar["y"] + bar["height"] <= box["y"] + 1 and box["y"] + box["height"] <= height
     expect(pager(page).get_by_role("link", name="Next")).to_be_in_viewport()
+
+
+def test_list_is_region(server: LiveServer, page: Page) -> None:
+    """Check that the list's panel, which paging focuses, is a region named by its heading."""
+    page.goto(f"{server.url}/_browl/individuals")
+    expect(page.get_by_role("region", name="Individuals")).to_have_attribute("id", "tab-panel")
+
+
+def test_paging_in_short_window_shows_top(page: Page, server: LiveServer) -> None:
+    """Check that paging where the page scrolls, not the panel, shows the new page's top, under the heading row."""
+    page.set_viewport_size({"width": 1280, "height": 400})
+    page.goto(f"{server.url}/_browl/individuals")
+    page.locator(".member-list li").last.scroll_into_view_if_needed()
+    pager(page).get_by_role("link", name="Next").click()
+    expect(first_line(page)).to_have_text(re.compile(rf"^big{PAGE_MEMBERS:03}"))
+    expect(first_line(page)).to_be_in_viewport()
+    head = page.locator(".list-head").bounding_box()
+    line = first_line(page).bounding_box()
+    assert head is not None and line is not None
+    assert head["y"] + head["height"] <= line["y"] + 1
+
+
+def test_heading_row_below_wrapped_bar(page: Page, server: LiveServer) -> None:
+    """Check that in a narrow, short window, where the navigation bar wraps, the heading row sticks below it."""
+    page.set_viewport_size({"width": 480, "height": 400})
+    page.goto(f"{server.url}/_browl/individuals")
+    bar = page.locator(".site-bar")
+    height = bar.evaluate("(bar) => bar.offsetHeight")
+    assert height > 60  # wrapped: taller than the 3.25rem fallback
+    page.locator(".member-list li").last.scroll_into_view_if_needed()
+    expect(page.locator("html")).to_have_css("--site-bar-height", f"{height}px")
+    bar_box, head = bar.bounding_box(), page.locator(".list-head").bounding_box()
+    assert bar_box is not None and head is not None
+    assert bar_box["y"] + bar_box["height"] <= head["y"] + 1
+
+
+@pytest.mark.parametrize("first", ["usage", "individuals"])
+def test_back_to_other_paged_tab(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch, first: str) -> None:
+    """Check that Back to a paged tab's entry from another paged tab loads that tab, not its panel under the other."""
+
+    async def read_usage_tab(request: object, state: object, iri: str, page: int) -> UsageTab:
+        return UsageTab(count=300, page=page, pages=3, groups=[])
+
+    monkeypatch.setattr(browl.lookup, "read_usage_tab", read_usage_tab)
+    other = "individuals" if first == "usage" else "usage"
+    page.goto(f"{server.url}/Big?tab={first}")
+    page.get_by_role("navigation", name=re.compile(r"pages$")).get_by_role("link", name="Next").click()
+    expect(page).to_have_url(f"{server.url}/Big?tab={first}&page=2")
+    page.get_by_role("tab", name=re.compile(rf"^{other}", re.IGNORECASE)).click()
+    expect(page).to_have_url(f"{server.url}/Big?tab={other}")
+    page.go_back()
+    expect(page).to_have_url(f"{server.url}/Big?tab={first}")
+    selected = page.get_by_role("tab", selected=True)
+    expect(selected).to_have_text(re.compile(rf"^{first}", re.IGNORECASE))
+    expect(page.get_by_role("navigation", name=re.compile(rf"^{first} pages$", re.IGNORECASE))).to_be_visible()

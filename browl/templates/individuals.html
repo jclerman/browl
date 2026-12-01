@@ -4,7 +4,7 @@
 {% block content %}
 {# The list of every named individual (`browl.individuals`, DESIGN.md §2.9, Navigation bar), by name. Its pages,
    heading row and all, are swapped into the panel, as the Usage tab's are (`static/tabs.js`). #}
-<div id="tab-panel" class="individuals-page" tabindex="-1" aria-labelledby="individuals-name">
+<div id="tab-panel" class="individuals-page" role="region" tabindex="-1" aria-labelledby="individuals-name">
   {{- individuals_panel(members, pager, name) -}}
 </div>
 {% endblock %}

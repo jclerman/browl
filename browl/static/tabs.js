@@ -1,11 +1,11 @@
 // Page tabs (DESIGN.md §2.9): the keyboard support, and the tabs' state and URL once htmx swaps a panel in; and the
-// Usage tab's paging (§2.8), whose pages htmx swaps in too, each a history entry. It listens on the document, so it
-// also serves tabs the hash-IRI script adds.
+// paged tabs' and the individuals list's paging (§2.8, §2.9), whose pages htmx swaps in too, each a history entry. It
+// listens on the document, so it also serves tabs the hash-IRI script adds.
 (() => {
   "use strict";
   const TAB = '[role="tablist"] > [role="tab"]';
   const PAGER = ".pager";
-  // The history state's key for the Usage panel an entry shows, which Back and Forward fetch; htmx's own is `htmx`.
+  // The history state's key for the paged panel an entry shows, which Back and Forward fetch; htmx's own is `htmx`.
   const PANEL = "browlPanel";
 
   const tabsOf = (tab) => Array.from(tab.parentElement.querySelectorAll(':scope > [role="tab"]'));
@@ -30,7 +30,7 @@
 
   const shownPager = () => document.querySelector(`#tab-panel ${PAGER}`);
 
-  // A history state that records the Usage panel shown, if it has paging; for another tab's, the tabs drop it.
+  // A history state that records the panel shown, if it has paging; else none.
   function withPanel(state) {
     const { [PANEL]: _, ...next } = state ?? {};
     const pager = shownPager();
@@ -101,7 +101,7 @@
     }
   });
 
-  let pageLoading = null; // the request for a Usage page's panel, while it's pending
+  let pageLoading = null; // the request for a page's panel, while it's pending
   document.addEventListener("htmx:beforeRequest", (event) => {
     if (controlOfRequest(event)) {
       pageLoading = event.detail.xhr;
@@ -114,7 +114,7 @@
   });
 
   // Before htmx's `hx-sync` handling, which aborts the pending request. A click on the selected tab cancels another
-  // tab's (in htmx:beforeRequest, below), but leaves a Usage page's to load, as that's the selected tab's too.
+  // tab's (in htmx:beforeRequest, below), but leaves a page's to load, as that's the selected tab's too.
   document.addEventListener("htmx:confirm", (event) => {
     const tab = tabOfRequest(event);
     if (tab && isSelected(tab) && pageLoading) {
@@ -154,7 +154,7 @@
   });
 
   // A panel that couldn't be fetched (e.g. the site is loading, or the network failed) is left to the tab's page, or
-  // the Usage page's.
+  // the paged page's.
   for (const name of ["htmx:responseError", "htmx:sendError"]) {
     document.addEventListener(name, (event) => {
       const tab = tabOfRequest(event);
@@ -169,7 +169,7 @@
     });
   }
 
-  // The Usage tab's paging: Previous, Next and the form (`usage.html`) fetch a page's panel with htmx, and push its
+  // Paging: Previous, Next and the form (`pager.html`) fetch a page's panel with htmx, and push its
   // page's URL; Back and Forward fetch the panel each entry records. Not htmx's own history, which would fight the
   // hash-IRI script.
 
@@ -200,6 +200,13 @@
     }
     const panel = event.detail.target;
     panel.scrollTop = 0;
+    // Where the page scrolls rather than the panel (a short window, or the one-page view), up to the panel's top,
+    // below the sticky navigation bar.
+    const below = document.querySelector(".site-bar")?.getBoundingClientRect().bottom ?? 0;
+    const above = below - panel.getBoundingClientRect().top;
+    if (above > 0) {
+      window.scrollBy(0, -above);
+    }
     // htmx refocuses the control with the same `id`; the panel, if the new page lacks it (e.g. Next on the last).
     if (hadFocus && !panel.contains(document.activeElement)) {
       panel.focus({ preventScroll: true });
@@ -221,11 +228,17 @@
       return; // the hash-IRI script's
     }
     // Every other entry of this page's is one the paging pushed, or one that showed a tab since; one that records no
-    // Usage panel, or one whose panel isn't the tab shown, names another tab's URL. Pushed entries outlive a reload.
-    const url = event.state?.[PANEL];
+    // panel, or one whose panel is another tab's than the one shown, names another tab's URL, so it's loaded. Pushed
+    // entries outlive a reload.
+    const url = event.state?.[PANEL] && new URL(event.state[PANEL], location.href);
     const pager = shownPager();
-    if (url && pager && new URL(url, location.href).origin === location.origin) {
-      htmx.ajax("GET", url, { source: pager, target: "#tab-panel" });
+    const tabOf = (panel) => panel.searchParams.get("tab");
+    if (
+      url?.origin === location.origin &&
+      pager &&
+      tabOf(url) === tabOf(new URL(pager.dataset.panel, location.href))
+    ) {
+      htmx.ajax("GET", url.href, { source: pager, target: "#tab-panel" });
     } else {
       location.reload();
     }
