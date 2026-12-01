@@ -54,10 +54,10 @@
       </form>
       {# A menu on narrow screens; on wide ones the stylesheet shows its links in the bar, and hides its button. #}
       <details class="site-menu">
-        {# On narrow screens the button names the tree page shown, as its link is hidden in the closed menu. #}
-        <summary>Browse{% if frame.current_tree %}<span class="current-tree">: {{ frame.current_tree }}</span>{% endif %}</summary>
+        {# On narrow screens the button names the page shown, as its link is hidden in the closed menu. #}
+        <summary>Browse{% if frame.current_browse %}<span class="current-browse">: {{ frame.current_browse }}</span>{% endif %}</summary>
         <ul>
-          {% for link, label, current in frame.trees %}
+          {% for link, label, current in frame.browse %}
           <li><a href="{{ link }}"{% if current %} aria-current="page"{% endif %}>{{ label }}</a></li>
           {% endfor %}
           {% if frame.is_admin %}

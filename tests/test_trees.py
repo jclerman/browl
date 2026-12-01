@@ -236,7 +236,7 @@ def test_navigation_marks_tree(client: TestClient, slug: str) -> None:
     marked = re.findall(r'<a href="([^"]*)" aria-current="page">([^<]*)</a>', html)
     label = {tree.slug: tree.label for tree in TREES}[slug]
     assert marked == [(f"/_browl/tree/{slug}", label)]
-    assert f'<span class="current-tree">: {label}</span>' in html
+    assert f'<span class="current-browse">: {label}</span>' in html
     entity_page = client.get("/Top").text
     assert not re.findall(r'<a href="[^"]*" aria-current="page">', entity_page.split("</header>")[0])
 

@@ -39,7 +39,7 @@ from browl.derived import (
 from browl.fuseki import SparqlError, SparqlTimeoutError
 from browl.hierarchy_column import IndividualTypes, fetch_types, read_column
 from browl.home import read_home
-from browl.individuals import MemberPage, individuals_label, member_count, member_pager, read_member_page
+from browl.individuals import MemberPage, individuals_label, member_count, read_member_page
 from browl.individuals import PageNotFoundError as MembersPageNotFoundError
 from browl.jobs import JobState
 from browl.links import EntityLink, entity_name
@@ -47,6 +47,7 @@ from browl.loading import dataset_name
 from browl.overview import read_overview
 from browl.pager import PAGE_PARAM, Pager, first_page_redirect, make_pager, page_params, read_page
 from browl.pages import (
+    INDIVIDUALS_LABEL,
     PANEL_HEADERS,
     TREES,
     app_path,
@@ -144,22 +145,28 @@ class _Found:
         entities: The entities with that URL, by IRI then type.
         hash_prefix: Whether hash entities have URLs with that path; always False when a fragment was looked up.
         meta: What the derived database was built from, if the ontology is among the entities; else None.
-        members: How many members the class among the entities has, for its Individuals tab; 0 if there's none, or
+        class_id: The `entity.id` of the class whose page it is, for its Individuals tab; None if there's none, or
             the URL is several IRIs'.
+        members: How many members that class has; 0 if there's none.
     """
 
     entities: list[Entity]
     hash_prefix: bool
     meta: Meta | None
+    class_id: int | None = None
     members: int = 0
 
 
-def _found(connection: sqlite3.Connection, entities: list[Entity], hash_prefix: bool) -> _Found:
-    """Return what a URL leads to, reading the meta only for the home page, and the member count only for a class."""
+def _found(connection: sqlite3.Connection, entities: list[Entity], hash_prefix: bool, own: list[Entity]) -> _Found:
+    """Return what a URL leads to, reading the meta only for the home page, and the member count only for a class.
+
+    The class is among `own`, the entities of the IRI whose page it is.
+    """
     meta = read_meta(connection) if any(entity.type == EntityType.ONTOLOGY for entity in entities) else None
-    class_ = _class_of(entities)
-    members = 0 if class_ is None else member_count(connection, class_.id)
-    return _Found(entities, hash_prefix, meta, members)
+    class_ = _class_of(own)
+    if class_ is None:
+        return _Found(entities, hash_prefix, meta)
+    return _Found(entities, hash_prefix, meta, class_.id, member_count(connection, class_.id))
 
 
 def _class_of(entities: list[Entity]) -> Entity | None:
@@ -177,7 +184,8 @@ def _tabs(members: int) -> tuple[Tab, ...]:
 def _find(connection: sqlite3.Connection, path: str, fragment: str | None) -> _Found:
     """Return what a URL's path and fragment lead to."""
     hash_prefix = fragment is None and is_hash_prefix(connection, path)
-    return _found(connection, entities_at(connection, path, fragment), hash_prefix)
+    entities = entities_at(connection, path, fragment)
+    return _found(connection, entities, hash_prefix, entities)
 
 
 def _find_iri(connection: sqlite3.Connection, iri: str) -> _Found:
@@ -186,9 +194,7 @@ def _find_iri(connection: sqlite3.Connection, iri: str) -> _Found:
     The member count is its own class's, whether or not other IRIs share its URL, as its fallback URL shows its page.
     """
     own = entities_with_iri(connection, iri)
-    found = _found(connection, entities_at(connection, own[0].path, own[0].fragment) if own else [], hash_prefix=False)
-    class_ = _class_of(own)
-    return dataclasses.replace(found, members=0 if class_ is None else member_count(connection, class_.id))
+    return _found(connection, entities_at(connection, own[0].path, own[0].fragment) if own else [], False, own)
 
 
 def request_path(request: Request) -> str:
@@ -281,11 +287,12 @@ async def _page(
         found: What the URL leads to: at least one entity.
         query: What the request's query asks of the page's tabs.
         at: Where the page is served.
-        hash_path: The URL's path, when hash entities share it, so the page includes the hash-IRI script.
+        hash_path: The URL's path, when hash entities share it, so the page includes the hash-IRI script. Such a page
+            shows a paged tab's first page rather than 404 a page it lacks or a malformed one, as its fragment's
+            entity may have it.
         noindex: Whether to ask search engines not to index the page, which is also at another URL.
-        lenient: Whether to show the first tab rather than 404 a tab the page lacks (`choose_tab`); always so for a
-            page with the hash-IRI script, which also shows the Usage tab's first page rather than 404 a page it
-            lacks, as its fragment's entity may have it; and so for the Individuals tab.
+        lenient: Whether to show the first tab rather than 404 a tab the page lacks (`choose_tab`); always so with
+            `hash_path`.
     """
     entities, meta = found.entities, found.meta
     hash_script = None if hash_path is None else _hash_script(request, prefix, hash_path, prefix_only=False)
@@ -310,6 +317,14 @@ async def _page(
         home_context = {"home": home, "name": name, "trees": trees, "reasoners": REASONER_LABELS}
         return templates.TemplateResponse(request, "home.html", home_context | common)
     assert tab is not None  # an entity page has tabs
+    page = None
+    # The tab asked for: a lenient page may show another, but `page=1` is redirected all the same.
+    if query.tab is not None and query.tab in PAGED_TABS:
+        page = read_page(request)
+        if (redirect := _first_page_redirect(request, query, at, query.tab, page)) is not None:
+            return redirect
+        if page is None and hash_path is None and tab.slug == query.tab:
+            return not_found(request)
     links = tab_links(tabs, tab, href(request, at.page), at.fragment, href(request, at.panel or at.page))
     entity = entities[0]
     found_types = {each.type for each in entities}
@@ -326,11 +341,6 @@ async def _page(
             is_individual = individual is not None
             context["overview"] = await read_overview(request, state, entity.iri, individual=is_individual)
         elif tab.slug == USAGE:
-            page = read_page(request)
-            if (redirect := _first_page_redirect(request, query, at, USAGE, page)) is not None:
-                return redirect
-            if page is None and hash_path is None:
-                return not_found(request)
             try:
                 usage = await read_usage_tab(request, state, entity.iri, page or 1)
             except PageNotFoundError:
@@ -348,19 +358,22 @@ async def _page(
                 context["poll"] = _Poll(url, POLL_S, remaining_text(usage.remaining_s))
             count = usage.count
         elif tab.slug == INDIVIDUALS:
-            page = read_page(request)
-            if (redirect := _first_page_redirect(request, query, at, INDIVIDUALS, page)) is not None:
-                return redirect
-            if page is None and hash_path is None:
-                return not_found(request)
-            class_ = _class_of(entities)
-            assert class_ is not None  # it has the tab
-            members = await _member_page(request, state, class_, page or 1, lenient=hash_path is not None)
+            members = await _member_page(request, state, found, page or 1, lenient=hash_path is not None)
             if members is None:
                 return not_found(request)
             context["members"] = members
             params = [(TAB_PARAM, INDIVIDUALS)]
-            context["pager"] = member_pager(request, members, at.page, params, fragment=at.fragment, panel=at.panel)
+            context["pager"] = make_pager(
+                request,
+                INDIVIDUALS_LABEL,
+                members.page,
+                members.pages,
+                at.page,
+                params,
+                fragment=at.fragment,
+                htmx=True,
+                panel=at.panel,
+            )
     context["tabs"] = _usage_label(request, links, entity.iri, count)
     if query.panel:
         return templates.TemplateResponse(request, "entity_panel.html", context, headers=PANEL_HEADERS)
@@ -384,18 +397,18 @@ def _first_page_redirect(
     return first_page_redirect(request, page, href(request, with_query(at.page, [(TAB_PARAM, slug)]), at.fragment))
 
 
-async def _member_page(
-    request: Request, state: JobState, class_: Entity, page: int, lenient: bool
-) -> MemberPage | None:
+async def _member_page(request: Request, state: JobState, found: _Found, page: int, lenient: bool) -> MemberPage | None:
     """Return a page of a class's Individuals tab; None if it's past the last, unless `lenient`, when it's the first."""
+    assert found.class_id is not None  # it has the tab
+    class_id, count = found.class_id, found.members
     prefix: str = request.app.state.settings.reserved_prefix
     root = link_root(request.scope)
 
     def read(connection: sqlite3.Connection) -> MemberPage | None:
         try:
-            return read_member_page(connection, class_.id, page, prefix, root)
+            return read_member_page(connection, class_id, page, prefix, root, count)
         except MembersPageNotFoundError:
-            return read_member_page(connection, class_.id, 1, prefix, root) if lenient else None
+            return read_member_page(connection, class_id, 1, prefix, root, count) if lenient else None
 
     return await read_derived(request, read, state)
 

@@ -14,8 +14,17 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from browl.derived import ALL_INDIVIDUALS
 from browl.links import EntityLink, read_entity_links
-from browl.pager import Pager, first_page_redirect, make_pager, page_count, read_page
-from browl.pages import INDIVIDUALS_PATH, PANEL_HEADERS, href, link_root, not_found, read_derived, templates
+from browl.pager import first_page_redirect, make_pager, page_count, read_page
+from browl.pages import (
+    INDIVIDUALS_LABEL,
+    INDIVIDUALS_PATH,
+    PANEL_HEADERS,
+    href,
+    link_root,
+    not_found,
+    read_derived,
+    templates,
+)
 from browl.tabs import read_tab_query
 
 PAGE_MEMBERS = 50
@@ -23,9 +32,6 @@ PAGE_MEMBERS = 50
 
 MAX_MEMBER_TYPES = 5
 """The most of an individual's other types its line shows, by name; "+N more" counts the rest."""
-
-INDIVIDUALS_LABEL = "Individuals"
-"""The tab's label, before its count, and the list page's title."""
 
 router = APIRouter()
 """The list page's route, under the reserved prefix."""
@@ -90,7 +96,9 @@ def member_count(connection: sqlite3.Connection, class_id: int) -> int:
     return 0 if last is None else last + 1
 
 
-def read_member_page(connection: sqlite3.Connection, class_id: int, page: int, prefix: str, root: str) -> MemberPage:
+def read_member_page(
+    connection: sqlite3.Connection, class_id: int, page: int, prefix: str, root: str, count: int | None = None
+) -> MemberPage:
     """Return a page of a class's members, or with `ALL_INDIVIDUALS`, of every named individual.
 
     Args:
@@ -99,11 +107,13 @@ def read_member_page(connection: sqlite3.Connection, class_id: int, page: int, p
         page: The page's number, from 1.
         prefix: The reserved prefix, for links.
         root: The app's root path, for links (`browl.pages.link_root`).
+        count: How many members there are (`member_count`), if known.
 
     Raises:
         PageNotFoundError: The page is past the last; the first never is.
     """
-    count = member_count(connection, class_id)
+    if count is None:
+        count = member_count(connection, class_id)
     pages = page_count(count, PAGE_MEMBERS)
     if page > pages:
         raise PageNotFoundError(page)
@@ -134,31 +144,6 @@ def read_member_page(connection: sqlite3.Connection, class_id: int, page: int, p
     return MemberPage(count=count, page=page, pages=pages, members=members, links=links)
 
 
-def member_pager(
-    request: Request,
-    members: MemberPage,
-    url: str,
-    params: list[tuple[str, str]],
-    *,
-    fragment: str | None = None,
-    panel: str | None = None,
-    nofollow: bool = False,
-) -> Pager | None:
-    """Return the tab's or the list's pager, swapping pages in with htmx (`browl.pager.make_pager`)."""
-    return make_pager(
-        request,
-        INDIVIDUALS_LABEL,
-        members.page,
-        members.pages,
-        url,
-        params,
-        fragment=fragment,
-        htmx=True,
-        panel=panel,
-        nofollow=nofollow,
-    )
-
-
 def individuals_label(count: int) -> str:
     """Return the tab's label, with its count, e.g. "Individuals (1,280)"."""
     return f"{INDIVIDUALS_LABEL} ({count:,})"
@@ -178,7 +163,7 @@ async def individuals_page(request: Request) -> Response:
     path = f"/{prefix}/{INDIVIDUALS_PATH}"
     if not query.panel and (redirect := first_page_redirect(request, page, href(request, path))) is not None:
         return redirect
-    request.state.current_tree = INDIVIDUALS_PATH  # marked in the navigation bar
+    request.state.current_browse = INDIVIDUALS_PATH  # marked in the navigation bar
     root = link_root(request.scope)
     try:
         members = await read_derived(
@@ -186,8 +171,8 @@ async def individuals_page(request: Request) -> Response:
         )
     except PageNotFoundError:
         return not_found(request)
-    pager = member_pager(request, members, path, [], nofollow=True)
+    pager = make_pager(request, INDIVIDUALS_LABEL, members.page, members.pages, path, [], htmx=True, nofollow=True)
     context = {"members": members, "pager": pager, "name": INDIVIDUALS_LABEL}
     if query.panel:
-        return templates.TemplateResponse(request, "members_panel.html", context, headers=PANEL_HEADERS)
+        return templates.TemplateResponse(request, "individuals_panel.html", context, headers=PANEL_HEADERS)
     return templates.TemplateResponse(request, "individuals.html", context)

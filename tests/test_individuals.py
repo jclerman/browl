@@ -1,6 +1,7 @@
 """Tests for the Individuals tab on class pages and the list of every named individual (U-18, P-48)."""
 
 import re
+import urllib.parse
 from collections.abc import Callable, Iterator
 from contextlib import closing
 
@@ -9,10 +10,13 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from playwright.sync_api import Locator, Page, expect
 
+import browl.individuals
+import browl.lookup
 from browl.derived import ALL_INDIVIDUALS, EntityType
 from browl.individuals import MAX_MEMBER_TYPES, PAGE_MEMBERS, read_member_page
 from browl.jobs import Stage
 from tests.helpers import LiveServer, connect, derived_stage, make_app
+from tests.test_lookup import HASH_SCRIPT
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -71,9 +75,14 @@ LINE = re.compile(r"<li>(.*?)</li>", re.DOTALL)
 TAG = re.compile(r"<[^>]+>")
 
 
-def run(client: TestClient, app: FastAPI, entities: list[tuple[str, EntityType]] = ENTITIES) -> None:
-    """Run a load job whose derived database holds the entities, with `NAMES` and `TYPES`."""
-    stage = derived_stage(entities, f"{EX}onto", "Onto", names=NAMES, types=TYPES)
+def run(
+    client: TestClient,
+    app: FastAPI,
+    entities: list[tuple[str, EntityType]] = ENTITIES,
+    types: list[tuple[str, str]] = TYPES,
+) -> None:
+    """Run a load job whose derived database holds the entities, with `NAMES` and the types."""
+    stage = derived_stage(entities, f"{EX}onto", "Onto", names=NAMES, types=types)
     app.state.jobs.register(Stage.PRE_CACHING, stage)
     client.portal.call(app.state.jobs.start)
     client.portal.call(app.state.jobs.wait)
@@ -198,6 +207,7 @@ def test_tab_paging(client: TestClient) -> None:
     redirect = client.get("/Big?tab=individuals&page=1", follow_redirects=False)
     assert (redirect.status_code, redirect.headers["Location"]) == (301, "/Big?tab=individuals")
     assert client.get("/Big?tab=individuals&page=1&panel=1").status_code == 200
+    assert client.get("/Big?tab=individuals&page=4&panel=1").status_code == 404
     for page in ("4", "0", "02", "x"):
         assert client.get(f"/Big?tab=individuals&page={page}").status_code == 404
     panel = client.get("/Big?tab=individuals&page=2&panel=1")
@@ -237,6 +247,7 @@ def test_list(client: TestClient) -> None:
     response = client.get("/_browl/individuals")
     assert response.status_code == 200
     assert '<a href="/_browl/individuals" aria-current="page">Individuals</a>' in response.text
+    assert '<summary>Browse<span class="current-browse">: Individuals</span></summary>' in response.text
     assert "<title>Individuals ·" in response.text
     shown = lines(response.text)
     assert len(shown) == PAGE_MEMBERS and shown[0] == "big000 Big"
@@ -267,6 +278,7 @@ def test_list_none(app: FastAPI) -> None:
         assert '<p class="note">None.</p>' in response.text
         assert '<h1 id="individuals-name">Individuals</h1>' in response.text and "Showing" not in response.text
         assert '<a href="/_browl/individuals" aria-current="page">' in response.text
+        assert client.get("/_browl/individuals?page=2").status_code == 404
         assert '<a href="/_browl/individuals">Individuals</a>' in client.get("/Animal").text
         assert 'id="tab-individuals"' not in client.get("/Animal").text
 
@@ -277,6 +289,86 @@ def test_fallback_redirect_keeps_page(client: TestClient) -> None:
     fallback = "/_browl/iri?iri=http%3A%2F%2Fexample.org%2FDog&tab=individuals&page=2"
     redirect = client.get(fallback, follow_redirects=False)
     assert (redirect.status_code, redirect.headers["Location"]) == (302, "/Dog?tab=individuals&page=2")
+    empty = client.get("/_browl/iri?iri=http%3A%2F%2Fexample.org%2FEmpty&tab=individuals", follow_redirects=False)
+    assert (empty.status_code, empty.headers["Location"]) == (302, "/Empty")  # no members: the tab is dropped
+
+
+def test_count_read_once(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a page of a class's tab reads its member count once, as does the fallback route."""
+    counted: list[int] = []
+
+    def member_count(connection: object, class_id: int) -> int:
+        counted.append(class_id)
+        return count(connection, class_id)
+
+    count = browl.individuals.member_count
+    monkeypatch.setattr(browl.lookup, "member_count", member_count)
+    monkeypatch.setattr(browl.individuals, "member_count", member_count)
+    assert client.get("/Big?tab=individuals&page=2").status_code == 200
+    assert len(counted) == 1
+    assert client.get("/_browl/iri?iri=http%3A%2F%2Fexample.org%2FBig", follow_redirects=False).status_code == 302
+    assert len(counted) == 2
+
+
+HASHED = [
+    (f"{EX}h", CLASS),
+    (f"{EX}h#C", CLASS),
+    (f"{EX}k", INDIVIDUAL),
+    (f"{EX}k#C", CLASS),
+    *[(iri, INDIVIDUAL) for iri in BIG[:2]],
+]
+"""Hash IRIs: at `/h` a class with members, and at `/k` an individual; each path's `#C` a class with members."""
+HASHED_TYPES = [(iri, class_) for iri in BIG[:2] for class_ in (f"{EX}h", f"{EX}h#C", f"{EX}k#C")]
+
+
+def test_hash_page_numbers(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check the tab's pages on a page with the hash-IRI script, which its fragment's entity may also have.
+
+    A page past the last or malformed shows the URL's own entity's first page, and the script; `page=1` is redirected
+    away, even where the URL's own entity has no Individuals tab. The script's lookup pages through its own route.
+    """
+    monkeypatch.setattr(browl.individuals, "PAGE_MEMBERS", 1)
+    with TestClient(app) as client:
+        run(client, app, entities=HASHED, types=HASHED_TYPES)
+        assert client.get("/h?tab=individuals&page=2").status_code == 200
+        for page in ("3", "x"):
+            hashed = client.get(f"/h?tab=individuals&page={page}")  # h#C's URL too
+            assert hashed.status_code == 200 and HASH_SCRIPT in hashed.text
+            assert lines(hashed.text)[0].startswith("big000 ")
+        for path in ("/h", "/k"):
+            redirect = client.get(f"{path}?tab=individuals&page=1", follow_redirects=False)
+            assert (redirect.status_code, redirect.headers["Location"]) == (301, f"{path}?tab=individuals")
+        params = {"path": "/h", "fragment": "C", "tab": "individuals"}
+        panel = client.get("/_browl/hash", params=params)
+        query = urllib.parse.urlencode({**params, "page": "2", "panel": "1"}).replace("&", "&amp;")
+        assert f'hx-get="/_browl/hash?{query}"' in panel.text
+        assert 'href="/h?tab=individuals&amp;page=2#C"' in panel.text
+        assert client.get("/_browl/hash", params={**params, "page": "3"}).status_code == 404
+
+
+def test_fallback_url_tab(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check a class's Individuals tab at its fallback URL: its pager's links keep `iri=`."""
+    monkeypatch.setattr(browl.individuals, "PAGE_MEMBERS", 1)
+    entities = [("urn:example:C", CLASS), *[(iri, INDIVIDUAL) for iri in BIG[:2]]]
+    with TestClient(app) as client:
+        run(client, app, entities=entities, types=[(iri, "urn:example:C") for iri in BIG[:2]])
+        url = "/_browl/iri?iri=urn%3Aexample%3AC&amp;tab=individuals"
+        response = client.get("/_browl/iri?iri=urn:example:C&tab=individuals")
+        assert response.status_code == 200
+        assert ">Individuals (2)</a>" in response.text
+        assert lines(response.text) == ["big000"]
+        assert f'href="{url}&amp;page=2"' in response.text
+        assert f'hx-get="{url}&amp;page=2&amp;panel=1"' in response.text
+
+
+def test_punned_class(app: FastAPI) -> None:
+    """Check that a class that's also an individual has the tab, listing its members."""
+    entities = [(f"{EX}pun", CLASS), (f"{EX}pun", INDIVIDUAL), (f"{EX}rex", INDIVIDUAL), (f"{EX}Dog", CLASS)]
+    with TestClient(app) as client:
+        run(client, app, entities=entities, types=[(f"{EX}rex", f"{EX}pun"), (f"{EX}rex", f"{EX}Dog")])
+        response = client.get("/pun?tab=individuals")
+        assert response.status_code == 200 and ">Individuals (1)</a>" in response.text
+        assert lines(response.text) == ["Rex Dog"]
 
 
 # Paging in a browser: htmx swaps a page's panel in, and without JS the links and form load whole pages.
