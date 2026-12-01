@@ -169,9 +169,10 @@
   }
   showCurrent();
 
-  // A tree page's open rows stick below the navigation bar, whose height varies as it wraps.
+  // A tree page's open rows, and the individuals list's paging in a short window, stick below the navigation bar, whose
+  // height varies as it wraps.
   const bar = document.querySelector(".site-bar");
-  if (bar && document.querySelector(".tree-page")) {
+  if (bar && document.querySelector(".tree-page, .individuals-page")) {
     new ResizeObserver(() => {
       document.documentElement.style.setProperty("--site-bar-height", `${bar.offsetHeight}px`);
     }).observe(bar);

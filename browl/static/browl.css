@@ -1886,6 +1886,59 @@ code {
   }
 }
 
+/* The list of every named individual (U-18): in a window tall enough, the page fills it, and the list scrolls in its
+   panel beneath its heading, as the search page's results do, with the paging stuck at the panel's top, as the Usage
+   tab's is; so the paging stays in view, and a page swapped in starts at its top (`static/tabs.js`). In a shorter
+   window the page scrolls as one, and the paging sticks under the navigation bar, whose height `static/tree.js`
+   measures. */
+.individuals-page .pager {
+  position: sticky;
+  top: var(--site-bar-height, 3.25rem);
+  z-index: 1;
+  margin-bottom: 0;
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.individuals-page .member-list {
+  margin-top: var(--sp-4);
+}
+
+@supports selector(:has(a)) {
+  @media screen and (height >= 32rem) {
+    body:has(.individuals-page) {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+      height: 100vh;
+      height: 100dvh;
+    }
+
+    body:has(.individuals-page) .content {
+      display: grid;
+      grid-template-rows: minmax(0, 1fr);
+      min-height: 0;
+      padding-bottom: 0;
+    }
+
+    .individuals-page {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+      min-height: 0;
+    }
+
+    .individuals-page .list-panel {
+      min-height: 0;
+      padding-bottom: var(--sp-4);
+      overflow-y: auto;
+    }
+
+    .individuals-page .pager {
+      top: 0;
+    }
+  }
+}
+
 /* Search (U-10): the box's suggestions and the results page's hits, laid out as DESIGN.md §2.9, Search, describes. */
 
 .search-list {

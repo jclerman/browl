@@ -1799,7 +1799,10 @@ Every page has the same frame (U-27, U-28, U-29):
   individual (they have no hierarchy), with lines, order and paging as on a class's Individuals tab
   ([2.8](#28-entity-pages)), from `member`'s stand-in rows. Like a tree page, it's linked whether or not the ontology
   has any, and with none shows "None."; the JSON API, an empty list. Its pager's links are `rel="nofollow"`, as the
-  tree pages' are. A view grouped by direct type is Later (U-51).
+  tree pages' are. Its paging stays in view: in a window at least 32rem tall, the page fills the window and the list
+  scrolls in its panel under the heading, as the search page's results do, with the pager stuck at the panel's top, as
+  the Usage tab's is; in a shorter one, the page scrolls and the pager sticks under the navigation bar. A view grouped
+  by direct type is Later (U-51).
   - _Sketch for U-51:_ the list could be sorted by type (`individuals?by=type`) instead of by name, an individual
     listed once per direct type and the untyped ones last, under "No named type". The type goes in a column of its
     own, beside the individual's line, shown on a group's first line and on each page's first line, so a type with

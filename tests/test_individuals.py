@@ -284,3 +284,20 @@ def test_paging_without_javascript(page: Page, server: LiveServer, first: str) -
     pager(page).get_by_role("button", name="Go").click()
     expect(page).to_have_url(f"{server.url}{first}")
     expect(first_line(page)).to_have_text(re.compile(r"^big000"))
+
+
+@pytest.mark.parametrize("height", [800, 400])
+def test_pager_stays_in_view(page: Page, server: LiveServer, height: int) -> None:
+    """Check that the list's paging stays in view, under the navigation bar, once its last line is scrolled to.
+
+    In a tall window the list scrolls in its panel; in a short one, the whole page scrolls.
+    """
+    page.set_viewport_size({"width": 1280, "height": height})
+    page.goto(f"{server.url}/_browl/individuals")
+    page.locator(".member-list li").last.scroll_into_view_if_needed()
+    expect(page.locator(".member-list li").last).to_be_in_viewport()
+    bar = page.locator(".site-bar").bounding_box()
+    box = pager(page).bounding_box()
+    assert bar is not None and box is not None
+    assert bar["y"] + bar["height"] <= box["y"] + 1 and box["y"] + box["height"] <= height
+    expect(pager(page).get_by_role("link", name="Next")).to_be_in_viewport()
