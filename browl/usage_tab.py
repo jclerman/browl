@@ -38,12 +38,13 @@ from browl.derived import UsageRootKind
 from browl.fuseki import CONSTRUCT_MAX_BYTES, ResultTooLargeError, SparqlError, filled_query
 from browl.jobs import JobState
 from browl.links import LOOKUP_BATCH, EntityLink, read_entity_links
+from browl.names import sort_name
 from browl.owlapi import FragmentError, check_java_thread, ntriples_ontology, run_java
 from browl.pager import page_count
 from browl.pages import link_root, read_derived
 from browl.precache.core import PREFIXES, logged_iri, sparql_file
 from browl.precache.owner_map import is_mapped
-from browl.precache.usage_table import SubjectGroup, sort_name
+from browl.precache.usage_table import SubjectGroup
 from browl.rdf import IRI, RDF, BlankNode, Literal, RDFSyntaxError, literal_digest, ntriples_iris, ntriples_term
 from browl.tasks import caught, task_group
 from browl.usage_tables import TableNotReadyError
@@ -348,7 +349,7 @@ def sorted_usages(connection: sqlite3.Connection, usages: Iterable[Usage]) -> li
 
 
 def _sort_names(connection: sqlite3.Connection, iris: Iterable[str]) -> dict[str, str]:
-    """Return the name each IRI in `entity` sorts by (`browl.precache.usage_table.sort_name`)."""
+    """Return the name each IRI in `entity` sorts by (`browl.names.sort_name`)."""
     names: dict[str, str] = {}
     for batch in batched(sorted(iris), LOOKUP_BATCH):
         rows = connection.execute(

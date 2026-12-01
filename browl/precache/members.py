@@ -4,8 +4,8 @@ import functools
 import sqlite3
 
 from browl.derived import ALL_INDIVIDUALS, EntityType
+from browl.names import sort_name
 from browl.precache.core import PreCacheContext, batched, hook, sparql_file
-from browl.precache.usage_table import sort_name
 from browl.rdf import Term
 
 NO_CLASS_RANK = -1

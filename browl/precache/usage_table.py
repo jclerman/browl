@@ -21,6 +21,7 @@ from enum import IntEnum
 
 from browl.derived import UsageRootKind
 from browl.fuseki import FusekiClient, SparqlError, filled_query
+from browl.names import sort_name
 from browl.precache.core import PREFIXES, DerivedWriter, batched, sparql_file
 from browl.rdf import IRI, OWL, RDF, RDFS, Literal, Term
 from browl.tasks import task_group
@@ -330,11 +331,6 @@ def _start(connection: sqlite3.Connection) -> _Scan:
             connection.execute(statement)
     ordered, ids = _name_order(connection)
     return _Scan({iri: rank for rank, iri in enumerate(ordered)}, ids)
-
-
-def sort_name(iri: str, display_name: str | None) -> str:
-    """Return the name an entity IRI sorts by, given its first entity's display name: that, else the IRI, casefolded."""
-    return (display_name or iri).casefold()
 
 
 def _name_order(connection: sqlite3.Connection) -> tuple[list[str], list[int]]:

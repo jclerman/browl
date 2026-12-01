@@ -191,3 +191,8 @@ def language_ranks(
         yield
     finally:
         connection.execute("DROP TABLE language_rank")
+
+
+def sort_name(iri: str, display_name: str | None) -> str:
+    """Return the name an entity IRI sorts by, given its first entity's display name: that, else the IRI, casefolded."""
+    return (display_name or iri).casefold()
