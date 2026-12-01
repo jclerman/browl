@@ -2,6 +2,7 @@
 
 import faulthandler
 import re
+from importlib.metadata import entry_points
 
 import jpype
 import pytest
@@ -85,9 +86,11 @@ TEST_COUNT = 8
 # fixtures would clash with the outer run's. Also without pytest's faulthandler plugin: this process's JVM handles
 # SIGSEGV and SIGBUS itself (it turns a null dereference in compiled code into a NullPointerException), and the plugin,
 # on finishing, would put back the handlers from before the JVM started, so the JVM's next routine fault would crash
-# the process (#152).
-INI = "[pytest]\naddopts = --strict-markers -p no:randomly -p no:playwright -p no:faulthandler\nmarkers =\n" + "".join(
-    f"    {mark}\n" for mark in FIXTURE_MARKS.values()
+# the process (#152). And without pytest-sugar, which turns on when the outer run's stdout is a terminal and changes
+# the summary line `assert_outcomes` reads (#193). `test_inner_plugins_classified` checks every installed plugin.
+INI = (
+    "[pytest]\naddopts = --strict-markers -p no:randomly -p no:playwright -p no:faulthandler -p no:sugar\nmarkers =\n"
+    + "".join(f"    {mark}\n" for mark in FIXTURE_MARKS.values())
 )
 
 
@@ -234,3 +237,14 @@ def test_faulthandler_untouched(inner: pytest.Pytester, monkeypatch: pytest.Monk
     inner.makepyfile("def test_x():\n    pass\n")
     inner.runpytest().assert_outcomes(passed=1)
     assert calls == []
+
+
+HARMLESS_PLUGINS = {"anyio", "platformdirs", "pytest_cov", "xdist", "xdist.looponfail"}
+"""Installed pytest plugins inner runs keep, as they don't change the output the tests check."""
+
+
+def test_inner_plugins_classified(inner: pytest.Pytester) -> None:
+    """Check that each installed pytest plugin an inner run loads is known to be harmless; disable others in `INI`."""
+    config = inner.parseconfigure()
+    loaded = {plugin.name for plugin in entry_points(group="pytest11") if config.pluginmanager.has_plugin(plugin.name)}
+    assert loaded <= HARMLESS_PLUGINS
