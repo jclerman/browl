@@ -72,7 +72,8 @@ CREATE TABLE member (
     class INTEGER NOT NULL,
     position INTEGER NOT NULL,
     individual INTEGER NOT NULL,
-    class_rank INTEGER NOT NULL,
+    type_index INTEGER,
+    type_count INTEGER NOT NULL,
     PRIMARY KEY (class, position)
 ) WITHOUT ROWID;
 CREATE TABLE name_value (
@@ -200,8 +201,8 @@ INDEXES: dict[str, tuple[str, ...]] = {
         "CREATE UNIQUE INDEX entity_iri_type ON entity (iri, type)",
         "CREATE INDEX entity_path ON entity (path, fragment)",
     ),
-    # An individual's types, in name order (`class_rank`), for the members' lines (`browl.individuals`).
-    "member": ("CREATE INDEX member_individual ON member (individual, class_rank)",),
+    # An individual's types, in name order (`type_index`), for the members' lines (`browl.individuals`).
+    "member": ("CREATE INDEX member_individual ON member (individual, type_index)",),
     "name_value": ("CREATE INDEX name_value_entity ON name_value (entity)",),
     "annotation_value": ("CREATE INDEX annotation_value_entity ON annotation_value (entity)",),
     "search_property": ("CREATE UNIQUE INDEX search_property_iri ON search_property (iri)",),

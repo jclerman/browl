@@ -12,7 +12,8 @@ CREATE TABLE member (
     class INTEGER NOT NULL,
     position INTEGER NOT NULL,
     individual INTEGER NOT NULL,
-    class_rank INTEGER NOT NULL,
+    type_index INTEGER,
+    type_count INTEGER NOT NULL,
     PRIMARY KEY (class, position)
 ) WITHOUT ROWID
 ```
@@ -21,12 +22,13 @@ CREATE TABLE member (
 
 ## Columns
 
-| Name       | Type    | Default | Nullable | Children | Parents             | Comment                                                                                                                                                                                         |
-| ---------- | ------- | ------- | -------- | -------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| class      | INTEGER |         | false    |          |                     | The class (entity.id); 0 for the stand-in, which no entity has.                                                                                                                                 |
-| position   | INTEGER |         | false    |          |                     | The individual's place in the class's list, from 0.                                                                                                                                             |
-| individual | INTEGER |         | false    |          | [entity](entity.md) | The named individual (entity.id).                                                                                                                                                               |
-| class_rank | INTEGER |         | false    |          |                     | The class's place among the classes with members, by case-folded display name, then IRI, from 0, so the member_individual index lists an individual's types by name; -1 in the stand-in's rows. |
+| Name       | Type    | Default | Nullable | Children | Parents             | Comment                                                                                                                                                                        |
+| ---------- | ------- | ------- | -------- | -------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| class      | INTEGER |         | false    |          |                     | The class (entity.id); 0 for the stand-in, which no entity has.                                                                                                                |
+| position   | INTEGER |         | false    |          |                     | The individual's place in the class's list, from 0.                                                                                                                            |
+| individual | INTEGER |         | false    |          | [entity](entity.md) | The named individual (entity.id).                                                                                                                                              |
+| type_index | INTEGER |         | true     |          |                     | The class's place among the individual's types, by case-folded display name, then IRI, from 0, so the member_individual index lists them by name; NULL in the stand-in's rows. |
+| type_count | INTEGER |         | false    |          |                     | How many types the individual has, in each of its rows, so a page needs no count.                                                                                              |
 
 ## Constraints
 
@@ -40,7 +42,7 @@ CREATE TABLE member (
 
 | Name                      | Definition                                                        |
 | ------------------------- | ----------------------------------------------------------------- |
-| member_individual         | CREATE INDEX member_individual ON member (individual, class_rank) |
+| member_individual         | CREATE INDEX member_individual ON member (individual, type_index) |
 | sqlite_autoindex_member_1 | PRIMARY KEY (class, position)                                     |
 
 ## Relations
@@ -54,7 +56,8 @@ erDiagram
   INTEGER class PK
   INTEGER position PK
   INTEGER individual
-  INTEGER class_rank
+  INTEGER type_index
+  INTEGER type_count
 }
 "entity" {
   INTEGER id

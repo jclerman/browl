@@ -222,9 +222,10 @@ comments:
       class: The class (entity.id); 0 for the stand-in, which no entity has.
       position: The individual's place in the class's list, from 0.
       individual: The named individual (entity.id).
-      class_rank: >-
-        The class's place among the classes with members, by case-folded display name, then IRI, from 0, so the
-        member_individual index lists an individual's types by name; -1 in the stand-in's rows.
+      type_index: >-
+        The class's place among the individual's types, by case-folded display name, then IRI, from 0, so the
+        member_individual index lists them by name; NULL in the stand-in's rows.
+      type_count: How many types the individual has, in each of its rows, so a page needs no count.
   - table: name_value
     tableComment: >-
       Each entity's values of the name properties (NAME_PROPERTIES), for display names: one row per value and name

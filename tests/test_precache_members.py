@@ -34,9 +34,10 @@ ONTOLOGY = f"""@prefix : <{EX}> .
 :odd a owl:NamedIndividual , [ a owl:Restriction ; owl:onProperty :p ; owl:someValuesFrom :Dog ] .
 :typed a :Dog .
 [] a :Dog .
+[] a owl:NamedIndividual , :Dog .
 """
 """Rex with an asserted indirect type; Zed with none; odd with only a class expression; typed, an individual that isn't
-declared; and an anonymous one."""
+declared; and two anonymous ones, one declared."""
 IMPORTED = f"""<{EX}Cat> a <http://www.w3.org/2002/07/owl#Class> .
 <{EX}tom> a <http://www.w3.org/2002/07/owl#NamedIndividual> , <{EX}Cat> .
 <{EX}fido> a <{EX}Cat> .
@@ -72,20 +73,21 @@ async def test_members_on_real_fuseki(fuseki_url: str, data_dir: Path) -> None:
 
     with closing(connect(settings, generation, HOOKS_USED)) as connection:
         rows = connection.execute(
-            "SELECT coalesce(c.iri, 'all'), m.position, i.iri FROM member AS m JOIN entity AS i ON i.id = m.individual"
+            "SELECT coalesce(c.iri, 'all'), m.position, i.iri, m.type_index, m.type_count"
+            " FROM member AS m JOIN entity AS i ON i.id = m.individual"
             " LEFT JOIN entity AS c ON c.id = m.class AND m.class <> ? ORDER BY m.class = ?, c.iri, m.position",
             (ALL_INDIVIDUALS, ALL_INDIVIDUALS),
         ).fetchall()
-    local = [(iri.removeprefix(EX), position, member.removeprefix(EX)) for iri, position, member in rows]
+    local = [(iri.removeprefix(EX), position, member.removeprefix(EX), *rest) for iri, position, member, *rest in rows]
     assert local == [
-        ("Animal", 0, "rex"),
-        ("Cat", 0, "fido"),
-        ("Cat", 1, "tom"),
-        ("Dog", 0, "fido"),
-        ("Dog", 1, "rex"),
-        ("all", 0, "fido"),
-        ("all", 1, "odd"),  # no name: sorts by its IRI, http://…
-        ("all", 2, "tom"),
-        ("all", 3, "rex"),
-        ("all", 4, "zed"),
+        ("Animal", 0, "rex", 0, 2),
+        ("Cat", 0, "fido", 1, 2),  # Cat has no name: sorts by its IRI, after Dog
+        ("Cat", 1, "tom", 0, 1),
+        ("Dog", 0, "fido", 0, 2),
+        ("Dog", 1, "rex", 1, 2),
+        ("all", 0, "fido", None, 2),
+        ("all", 1, "odd", None, 0),  # no name: sorts by its IRI, http://…
+        ("all", 2, "tom", None, 1),
+        ("all", 3, "rex", None, 2),
+        ("all", 4, "zed", None, 0),
     ]

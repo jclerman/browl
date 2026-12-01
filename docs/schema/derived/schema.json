@@ -233,20 +233,26 @@
           "comment": "The named individual (entity.id)."
         },
         {
-          "name": "class_rank",
+          "name": "type_index",
+          "type": "INTEGER",
+          "nullable": true,
+          "comment": "The class's place among the individual's types, by case-folded display name, then IRI, from 0, so the member_individual index lists them by name; NULL in the stand-in's rows."
+        },
+        {
+          "name": "type_count",
           "type": "INTEGER",
           "nullable": false,
-          "comment": "The class's place among the classes with members, by case-folded display name, then IRI, from 0, so the member_individual index lists an individual's types by name; -1 in the stand-in's rows."
+          "comment": "How many types the individual has, in each of its rows, so a page needs no count."
         }
       ],
       "indexes": [
         {
           "name": "member_individual",
-          "def": "CREATE INDEX member_individual ON member (individual, class_rank)",
+          "def": "CREATE INDEX member_individual ON member (individual, type_index)",
           "table": "member",
           "columns": [
             "individual",
-            "class_rank"
+            "type_index"
           ]
         },
         {
@@ -289,7 +295,7 @@
           ]
         }
       ],
-      "def": "CREATE TABLE member (\n    class INTEGER NOT NULL,\n    position INTEGER NOT NULL,\n    individual INTEGER NOT NULL,\n    class_rank INTEGER NOT NULL,\n    PRIMARY KEY (class, position)\n) WITHOUT ROWID"
+      "def": "CREATE TABLE member (\n    class INTEGER NOT NULL,\n    position INTEGER NOT NULL,\n    individual INTEGER NOT NULL,\n    type_index INTEGER,\n    type_count INTEGER NOT NULL,\n    PRIMARY KEY (class, position)\n) WITHOUT ROWID"
     },
     {
       "name": "name_value",

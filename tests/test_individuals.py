@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from playwright.sync_api import Locator, Page, expect
 
 from browl.derived import ALL_INDIVIDUALS, EntityType
-from browl.individuals import MAX_MEMBER_TYPES, PAGE_MEMBERS
+from browl.individuals import MAX_MEMBER_TYPES, PAGE_MEMBERS, read_member_page
 from browl.jobs import Stage
 from tests.helpers import LiveServer, connect, derived_stage, make_app
 
@@ -22,6 +22,11 @@ MANY = [f"{EX}T{number}" for number in range(MAX_MEMBER_TYPES + 3)]
 """The types of the individual with more than its line shows."""
 BIG = [f"{EX}big{number:03}" for number in range(PAGE_MEMBERS * 2 + 3)]
 """The members of a class with three pages of them."""
+TIES = [
+    *[(f"{EX}{name}", CLASS) for name in ("TieB", "TieA")],
+    *[(f"{EX}{name}", INDIVIDUAL) for name in ("twinB", "twinA")],
+]
+"""Classes and individuals whose names tie but for case, each declared before the one whose IRI sorts first."""
 ENTITIES = [
     *[(f"{EX}{name}", CLASS) for name in ("Animal", "Dog", "Cat", "Empty", "Big")],
     *[(iri, CLASS) for iri in MANY],
@@ -43,6 +48,10 @@ NAMES = {
     f"{EX}Big": ("Big", None),
     **{iri: (iri.removeprefix(EX), None) for iri in BIG},
     **{iri: (f"Type {chr(ord('h') - number)}", None) for number, iri in enumerate(MANY)},  # by name, the reverse
+    f"{EX}TieA": ("tie", None),
+    f"{EX}TieB": ("Tie", None),
+    f"{EX}twinA": ("twin", None),
+    f"{EX}twinB": ("Twin", None),
 }
 TYPES = [
     (f"{EX}rex", f"{EX}Dog"),
@@ -56,6 +65,7 @@ TYPES = [
     (f"{EX}Dog", f"{EX}Animal"),  # a class, not an individual (as if punning the other way): left out
     *[(f"{EX}many", iri) for iri in MANY],
     *[(iri, f"{EX}Big") for iri in BIG],
+    *[(f"{EX}{individual}", f"{EX}{class_}") for individual in ("twinB", "twinA") for class_ in ("TieB", "TieA")],
 ]
 LINE = re.compile(r"<li>(.*?)</li>", re.DOTALL)
 TAG = re.compile(r"<[^>]+>")
@@ -88,15 +98,16 @@ def lines(page: str) -> list[str]:
     return [" ".join(TAG.sub("", line).split()) for line in LINE.findall(page.split('class="member-list"', 1)[-1])]
 
 
-def members(app: FastAPI, class_iri: str | None) -> list[tuple[int, str, int]]:
-    """Return a class's `member` rows, or the stand-in's for None: (position, individual IRI, class rank)."""
+def members(app: FastAPI, class_iri: str | None) -> list[tuple[int, str, int | None, int]]:
+    """Return a class's `member` rows, or the stand-in's for None: (position, individual, type index, count)."""
     with closing(connect(app.state.settings, 1)) as connection:
         if class_iri is None:
             where, params = "m.class = ?", (ALL_INDIVIDUALS,)
         else:
             where, params = "m.class = (SELECT id FROM entity WHERE iri = ? AND type = 'class')", (class_iri,)
         return connection.execute(
-            "SELECT m.position, e.iri, m.class_rank FROM member AS m JOIN entity AS e ON e.id = m.individual"
+            "SELECT m.position, e.iri, m.type_index, m.type_count"
+            " FROM member AS m JOIN entity AS e ON e.id = m.individual"
             f" WHERE {where} ORDER BY m.position",
             params,
         ).fetchall()
@@ -108,14 +119,16 @@ def test_member_table(client: TestClient, app: FastAPI) -> None:
     An asserted indirect type lists the individual under both classes; a type or individual that isn't an entity of
     that kind is left out; an individual with no type is only under the stand-in.
     """
-    dog = members(app, f"{EX}Dog")
-    assert [(position, iri) for position, iri, _ in dog] == [(0, f"{EX}fido"), (1, f"{EX}rex")]
-    assert [iri for _, iri, _ in members(app, f"{EX}Animal")] == [f"{EX}pun", f"{EX}rex"]
-    assert [iri for _, iri, _ in members(app, f"{EX}Cat")] == [f"{EX}tom"]
+    # Each row has the individual's type index among its types by name, and its type count.
+    assert members(app, f"{EX}Dog") == [(0, f"{EX}fido", 0, 1), (1, f"{EX}rex", 1, 2)]
+    assert members(app, f"{EX}Animal") == [(0, f"{EX}pun", 0, 1), (1, f"{EX}rex", 0, 2)]
+    assert members(app, f"{EX}Cat") == [(0, f"{EX}tom", 0, 1)]
     assert members(app, f"{EX}Empty") == []
+    # MANY's sort in reverse: T0, "Type h", is last.
+    assert [row[2:] for iri in MANY for row in members(app, iri)] == [(len(MANY) - 1 - n, len(MANY)) for n in range(8)]
     every = members(app, None)
-    assert [position for position, _, _ in every] == list(range(len(every)))
-    assert [iri for _, iri, _ in every] == [
+    assert [position for position, *_ in every] == list(range(len(every)))
+    assert [iri for _, iri, *_ in every] == [
         *BIG,
         f"{EX}fido",
         f"{EX}many",
@@ -124,10 +137,20 @@ def test_member_table(client: TestClient, app: FastAPI) -> None:
         f"{EX}tom",
         f"{EX}zed",
     ]
-    assert {rank for _, _, rank in every} == {-1}
-    # The classes with members ranked by name: Animal, Big, Cat, Dog, then MANY's, which sort in reverse.
-    ranks = {iri: rank for iri in (f"{EX}Animal", f"{EX}Big", f"{EX}Dog") for _, _, rank in members(app, iri)}
-    assert ranks == {f"{EX}Animal": 0, f"{EX}Big": 1, f"{EX}Dog": 3}
+    assert {index for _, _, index, _ in every} == {None}
+    counts = {iri.removeprefix(EX): count for _, iri, _, count in every if not iri.startswith(f"{EX}big")}
+    assert counts == {"fido": 1, "many": len(MANY), "pun": 1, "rex": 2, "tom": 1, "zed": 0}
+
+
+def test_ties(app: FastAPI) -> None:
+    """Check that individuals, and an individual's types, whose names tie but for case are ordered by IRI."""
+    with TestClient(app) as client:
+        run(client, app, entities=TIES)
+        twins = [f"{EX}twinA", f"{EX}twinB"]
+        assert [iri for _, iri, *_ in members(app, None)] == twins
+        assert members(app, f"{EX}TieA") == [(0, twins[0], 0, 2), (1, twins[1], 0, 2)]
+        assert members(app, f"{EX}TieB") == [(0, twins[0], 1, 2), (1, twins[1], 1, 2)]
+        assert lines(client.get("/_browl/individuals").text) == ["twin tie, Tie", "Twin tie, Tie"]
 
 
 def test_tab(client: TestClient) -> None:
@@ -154,6 +177,10 @@ def test_many_types(client: TestClient) -> None:
     response = client.get("/T0?tab=individuals")
     names = [f"Type {chr(ord('h') - number)}" for number in range(1, len(MANY))][::-1]  # T0's own left out
     assert lines(response.text) == [f"Many {', '.join(names[:MAX_MEMBER_TYPES])}, +2 more"]
+    # T7, "Type a", sorts first: the line shows the five after it, so it's left out before the limit.
+    first = client.get("/T7?tab=individuals")
+    names = [f"Type {chr(ord('h') - number)}" for number in range(len(MANY) - 1)][::-1]  # T7's own left out
+    assert lines(first.text) == [f"Many {', '.join(names[:MAX_MEMBER_TYPES])}, +2 more"]
     listed = client.get("/_browl/individuals?page=3")
     shown = sorted(name for name, _ in (NAMES[iri] for iri in MANY))[:MAX_MEMBER_TYPES]
     assert f"Many {', '.join(shown)}, +3 more" in lines(listed.text)
@@ -176,6 +203,33 @@ def test_tab_paging(client: TestClient) -> None:
     panel = client.get("/Big?tab=individuals&page=2&panel=1")
     assert panel.headers["X-Robots-Tag"] == "noindex"
     assert "<html" not in panel.text and lines(panel.text)[0] == f"big{PAGE_MEMBERS:03}"
+
+
+def test_page_reads_bounded(client: TestClient, app: FastAPI) -> None:
+    """Check that a page reads its lines' types in one statement, at most one type past a line's for each."""
+    statements: list[str] = []
+    with closing(connect(app.state.settings, 1)) as connection:
+        (t0,) = connection.execute("SELECT id FROM entity WHERE iri = ? AND type = 'class'", (MANY[0],)).fetchone()
+        connection.set_trace_callback(statements.append)
+        read_member_page(connection, ALL_INDIVIDUALS, 3, "_browl", "/")
+        read_member_page(connection, t0, 1, "_browl", "/")
+        connection.set_trace_callback(None)
+        reads = [statement for statement in statements if "FROM member" in statement]
+        assert len(reads) == 6  # the count, the lines, then their types, for each page
+        assert len(connection.execute(reads[-1]).fetchall()) == MAX_MEMBER_TYPES + 1
+
+
+@pytest.mark.parametrize("count", [PAGE_MEMBERS, PAGE_MEMBERS + 1])
+def test_page_boundary(app: FastAPI, count: int) -> None:
+    """Check that exactly a page of members has no second page, and one more has a second page of one line."""
+    with TestClient(app) as client:
+        run(client, app, entities=[(f"{EX}Big", CLASS), *[(iri, INDIVIDUAL) for iri in BIG[:count]]])
+        second = client.get("/Big?tab=individuals&page=2")
+        if count == PAGE_MEMBERS:
+            assert second.status_code == 404
+            assert 'class="pager"' not in client.get("/Big?tab=individuals").text
+        else:
+            assert lines(second.text) == [f"big{PAGE_MEMBERS:03}"]
 
 
 def test_list(client: TestClient) -> None:

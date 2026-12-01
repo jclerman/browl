@@ -2,8 +2,8 @@
 
 Both read `member` (`browl.precache.members`): a class's members, or every named individual under the stand-in class
 (`browl.derived.ALL_INDIVIDUALS`), numbered in name order, so a page is a range read. Each line is an individual and up
-to `MAX_MEMBER_TYPES` of its other types, by name. The list page, `individuals` under the reserved prefix, is served
-here; the tab is an entity page's (`browl.lookup`).
+to `MAX_MEMBER_TYPES` of its other types, by name, read for the whole page at once with a cap per individual. The list
+page, `individuals` under the reserved prefix, is served here; the tab is an entity page's (`browl.lookup`).
 """
 
 import sqlite3
@@ -40,7 +40,7 @@ class Member(BaseModel):
 
     Attributes:
         iri: The individual's IRI.
-        types: Its first `MAX_MEMBER_TYPES` types by name (`member.class_rank`), but for the class whose tab it's on.
+        types: Its first `MAX_MEMBER_TYPES` types by name (`member.type_index`), but for the class whose tab it's on.
         more_types: How many more types it has, past those.
     """
 
@@ -108,35 +108,30 @@ def read_member_page(connection: sqlite3.Connection, class_id: int, page: int, p
     if page > pages:
         raise PageNotFoundError(page)
     start = (page - 1) * PAGE_MEMBERS
+    span = (class_id, start, start + PAGE_MEMBERS)
     rows = connection.execute(
-        "SELECT m.individual, e.iri FROM member AS m JOIN entity AS e ON e.id = m.individual"
+        "SELECT m.individual, e.iri, m.type_count FROM member AS m JOIN entity AS e ON e.id = m.individual"
         " WHERE m.class = ? AND m.position >= ? AND m.position < ? ORDER BY m.position",
-        (class_id, start, start + PAGE_MEMBERS),
+        span,
     ).fetchall()
-    members = [_member(connection, class_id, individual, iri) for individual, iri in rows]
+    # One read of the page's types, at most one past the line's for each, as one may be the class shown.
+    types: dict[int, list[str]] = {individual: [] for individual, _, _ in rows}
+    for individual, type_iri in connection.execute(
+        "SELECT t.individual, e.iri FROM member AS m JOIN member AS t ON t.individual = m.individual"
+        " JOIN entity AS e ON e.id = t.class"
+        " WHERE m.class = ? AND m.position >= ? AND m.position < ? AND t.type_index <= ? AND t.class <> ?"
+        " ORDER BY t.individual, t.type_index",
+        (*span, MAX_MEMBER_TYPES, class_id),
+    ):
+        types[individual].append(type_iri)
+    shown_class = 0 if class_id == ALL_INDIVIDUALS else 1
+    members = []
+    for individual, iri, type_count in rows:
+        shown = types[individual][:MAX_MEMBER_TYPES]
+        members.append(Member(iri=iri, types=shown, more_types=type_count - shown_class - len(shown)))
     iris = [iri for member in members for iri in (member.iri, *member.types)]
     links = read_entity_links(connection, iris, prefix, root)
     return MemberPage(count=count, page=page, pages=pages, members=members, links=links)
-
-
-def _member(connection: sqlite3.Connection, class_id: int, individual: int, iri: str) -> Member:
-    """Return an individual's line: its first types by name, but for the class shown, then how many more it has.
-
-    Read from the `member_individual` index, a range per individual, so one with very many types keeps the page small.
-    """
-    types = [
-        type_iri
-        for (type_iri,) in connection.execute(
-            "SELECT e.iri FROM member AS m JOIN entity AS e ON e.id = m.class"
-            " WHERE m.individual = ? AND m.class_rank >= 0 AND m.class <> ? ORDER BY m.class_rank LIMIT ?",
-            (individual, class_id, MAX_MEMBER_TYPES),
-        )
-    ]
-    (total,) = connection.execute(
-        "SELECT count(*) FROM member WHERE individual = ? AND class_rank >= 0", (individual,)
-    ).fetchone()
-    shown_class = 0 if class_id == ALL_INDIVIDUALS else 1
-    return Member(iri=iri, types=types, more_types=total - shown_class - len(types))
 
 
 def member_pager(

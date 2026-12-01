@@ -70,7 +70,8 @@ COLUMNS = {
         ("class", "INTEGER", 1, 1),
         ("position", "INTEGER", 1, 2),
         ("individual", "INTEGER", 1, 0),
-        ("class_rank", "INTEGER", 1, 0),
+        ("type_index", "INTEGER", 0, 0),
+        ("type_count", "INTEGER", 1, 0),
     ],
     "name_value": [
         ("entity", "INTEGER", 1, 0),

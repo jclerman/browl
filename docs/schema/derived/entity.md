@@ -78,7 +78,8 @@ erDiagram
   INTEGER class PK
   INTEGER position PK
   INTEGER individual
-  INTEGER class_rank
+  INTEGER type_index
+  INTEGER type_count
 }
 "name_value" {
   INTEGER entity
