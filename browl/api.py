@@ -441,10 +441,11 @@ async def entity_usage(
     groups = [
         UsageGroup(
             subject=None if group.subject is None else linked([group.subject], links)[0],
-            usages=group.usages,
+            usages=size,
             axioms=[whole_axiom(axiom, links) for axiom in group.axioms],
         )
         for group in usage.groups
+        if (size := group.usages) is not None  # each has it, read by subject
     ]
     return UsagePage(
         page=page,

@@ -549,23 +549,21 @@ class UsageGroup(BaseModel):
     Attributes:
         subject: The entity whose axioms they are, or an IRI that's no entity's; None for those with no single subject.
         usages: How many usages the subject has in all. Its axioms are those of its first
-            `browl.usage_tab.PAGE_USAGES` (50), so they may be fewer. None for axioms no subject on the page claims,
-            which none should be.
+            `browl.usage_tab.PAGE_USAGES` (50), so they may be fewer.
         axioms: The axioms, whole, by kind and text.
     """
 
     model_config = ConfigDict(frozen=True)
 
     subject: EntityLink | None
-    usages: int | None
+    usages: int
     axioms: list[AnyAxiom]
 
 
 class UsagePage(Page[UsageGroup]):
     """A page of an entity's Usage tab, by subject: `page_size` and `total` count subjects, as `items` holds them.
 
-    The usages with no single subject count as one subject. Rarely, a page ends with a group of axioms no subject on it
-    claims, which `page_size` doesn't count.
+    The usages with no single subject count as one subject.
 
     Attributes:
         usages: How many usages the entity has in all, as its Usage tab's label counts them; some may not be listed.

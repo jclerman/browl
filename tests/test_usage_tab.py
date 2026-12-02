@@ -38,7 +38,6 @@ from browl.precache.stage import pre_cache
 from browl.rdf import IRI, RDF
 from browl.settings import Settings
 from browl.usage_tab import (
-    UsageFragments,
     UsageGroup,
     UsageTab,
     fetch_usage_fragments,
@@ -811,25 +810,6 @@ def test_pager_hash_route() -> None:
     assert pager.action_panel == "/_browl/hash?path=/onto&fragment=Foo&panel=1"
 
 
-def test_unclaimed_on_page(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that a page's axioms about none of its subjects, which shouldn't happen, follow them, with no subject."""
-    subject, entity = (owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{NS}{name}") for name in "AE")
-    claimed = owl.SubClassOf(sub=subject, super=entity)
-    stray = owl.SubClassOf(sub=owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{NS}C"), super=entity)
-
-    async def fragments(*args: object) -> UsageFragments:
-        return UsageFragments(b"", b"")
-
-    async def parsed(*args: object) -> tuple[dict[str, list[owl.AnyAxiom]], list[owl.AnyAxiom]]:
-        return {subject.iri: [claimed]}, [stray]
-
-    monkeypatch.setattr(browl.usage_tab, "fetch_usage_fragments", fragments)
-    monkeypatch.setattr(browl.usage_tab, "run_java", parsed)
-    usage = Usage(UsageSource.OBJECT, subject.iri, predicate=IRI(f"{NS}p"))
-    groups = asyncio.run(read_usage_page(None, entity.iri, [usage], False)).groups  # type: ignore[arg-type]
-    assert groups == [UsageGroup(subject=subject.iri, axioms=[claimed]), UsageGroup(subject=None, axioms=[stray])]
-
-
 def test_java_failure(jvm: None, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a Java exception while reading a page's axioms is a `FragmentError`, which fails only the tab."""
 
@@ -863,9 +843,9 @@ CLASSES = "".join(f"<{NS}{name}> {RDF_TYPE} <{OWL_NS}Class> .\n" for name in "AB
 
 
 def test_shared_and_unclaimed(jvm: None, caplog: pytest.LogCaptureFixture) -> None:
-    """Check that an axiom about two subjects goes to the first that lacks one, and one about none goes with no subject.
+    """Check that an axiom about two subjects goes to the first that lacks one, and one about none is left out, logged.
 
-    That one is logged, and a fragment the OWLAPI can't parse fails.
+    None should be about none (DESIGN.md §2.8). A fragment the OWLAPI can't parse fails.
     """
     triples = (
         f"{CLASSES}<{NS}A> <{OWL_NS}disjointWith> <{NS}B> .\n<{NS}B> {SUBCLASS} <{NS}E> .\n"
@@ -876,8 +856,8 @@ def test_shared_and_unclaimed(jvm: None, caplog: pytest.LogCaptureFixture) -> No
     by_subject, rest = asyncio.run(owlapi.run_java(browl.usage_tab.usage_axioms, triples, general, f"{NS}E", subjects))
     texts = {subject: [axiom.manchester.replace(NS, "") for axiom in axioms] for subject, axioms in by_subject.items()}
     assert texts == {f"{NS}A": ["<A> DisjointWith <B>"], f"{NS}B": ["<B> SubClassOf <E>"]}
-    assert [axiom.manchester.replace(NS, "") for axiom in rest] == ["<C> SubClassOf <E>", "<D> SubClassOf <E>"]
-    assert "Showing 1 axioms of the usages of http://example.org/axioms#E with no subject" in caplog.text
+    assert [axiom.manchester.replace(NS, "") for axiom in rest] == ["<D> SubClassOf <E>"]
+    assert "Leaving out 1 axioms of a page of the usages of http://example.org/axioms#E" in caplog.text
     with pytest.raises(browl.owlapi.FragmentError, match="couldn't parse"):
         asyncio.run(owlapi.run_java(browl.usage_tab.usage_axioms, b"not N-Triples", b"", f"{NS}E", subjects))
 

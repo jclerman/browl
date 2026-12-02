@@ -105,7 +105,7 @@ class UsageGroup(BaseModel):
             two written with the subject first (`browl.owl.Axiom.with_first`); with their annotations
             (`browl.owl.Axiom.annotations`).
         usages: With the page read by subject (`read_usage_tab`'s `per_subject`), how many usages the subject has in
-            all, of which the axioms are the first few's; else None, as for axioms that no subject on the page claims.
+            all, of which the axioms are the first few's; else None.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -311,9 +311,8 @@ async def read_usage_tab(
     except (SparqlError, RDFSyntaxError, FragmentError):
         logger.exception("Couldn't show page %d of the usages of %s", page, logged_iri(iri))
         return unshown()
-    if sizes is not None:  # a group per subject, in order, then any axioms no subject claims (`read_usage_page`)
-        counted = [group.model_copy(update={"usages": size}) for group, size in zip(shown, sizes, strict=False)]
-        shown = counted + shown[len(counted) :]
+    if sizes is not None:  # a group per subject, in order (`read_usage_page`)
+        shown = [group.model_copy(update={"usages": size}) for group, size in zip(shown, sizes, strict=True)]
     mentioned: list[str] = [group.subject for group in shown if group.subject is not None]
     mentioned += (each for group in shown for axiom in group.axioms for each in axiom.iris())
     prefix: str = request.app.state.settings.reserved_prefix
@@ -373,8 +372,6 @@ async def read_usage_page(store: UsageStore, iri: str, chunk: Sequence[Usage], c
         )
         for index, (subject, _) in enumerate(groups)
     ]
-    if general and all(subject is not None for subject, _ in groups):  # unclaimed axioms (`usage_axioms`)
-        shown.append(UsageGroup(subject=None, axioms=general))
     return UsagePage(shown, fragments.annotations_left_out)
 
 
@@ -662,8 +659,9 @@ def usage_axioms(
     """Parse a page's fragments (`fetch_usage_fragments`) and return its axioms, by subject, and those with none.
 
     An axiom of the first fragment goes to the subject it's about (`browl.axioms.axioms_about`); one about two of the
-    page's subjects, such as `DisjointClasses(A, B)`, to the first that has fewer axioms than usages. Axioms about none
-    of them (none should be) are logged, and go with those of no subject. Each keeps its annotations, and gains those
+    page's subjects, such as `DisjointClasses(A, B)`, to the first that has fewer axioms than usages. One about none
+    of them can't be one of the page's usages, as OWL's RDF mapping writes an axiom's subject as its main triple's
+    (DESIGN.md §2.8), so it's logged and left out. Each keeps its annotations, and gains those
     of the third fragment's axioms that are the same without their annotations. Those are parsed apart, as the OWLAPI
     makes an axiom of a reified one even without its triple, and the query fetches some that aren't the page's: the
     subject's others with a blank object and the same predicate. The anonymous individuals' assertions are parsed apart
@@ -706,14 +704,14 @@ def usage_axioms(
                 general += [axiom for axiom in ontology.getAxioms() if _is_usage(axiom)]
         if unclaimed:
             logger.warning(
-                "Showing %d axioms of the usages of %s with no subject, as they're about none of the page's subjects",
+                "Leaving out %d axioms of a page of the usages of %s, as they're about none of its subjects",
                 len(unclaimed),
                 logged_iri(iri),
             )
         by_subject = {
             subject: _usage_nodes(merged_annotations(axioms, extra), subject) for subject, axioms in found.items()
         }
-        return by_subject, _usage_nodes([*general, *merged_annotations(unclaimed, extra)])
+        return by_subject, _usage_nodes(general)
     except jpype.JException as error:
         raise FragmentError(f"the OWLAPI failed on a Usage tab's fragment: {error}") from error
 

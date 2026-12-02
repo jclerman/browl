@@ -1349,9 +1349,15 @@ Tabs (U-28; see [2.9](#29-page-layout)):
       entities, a class's `HasKey`, the chains that imply a property, the annotation assertions on the IRI, and its
       annotated declarations), which follows OWL's RDF mapping, where an axiom's main triple has its subject as
       subject. A two-member axiom about two page subjects, `DisjointClasses(A, B)`, goes to the first that has fewer
-      axioms than usages. An axiom about none
-      (none should be) is logged and goes with those of no subject. The second fragment is parsed apart, since a
-      negative property assertion or an n-ary axiom there would be about each subject it names. Every usage of every
+      axioms than usages. None can be about no page subject: each axiom the fragment holds comes from a usage's own
+      triple, the closure of a blank node a triple of the subject's leads to, or a reified axiom whose
+      `owl:annotatedSource` is the subject (the owner map's roots, 2.5), so its main triple's subject is the page
+      subject, and the declaration types fetched with them are only declarations; an IRI-named `owl:Axiom`,
+      restriction, `owl:AllDisjointClasses` or SWRL rule, whose type isn't fetched, parses as no axiom at all. One
+      that were about none would be logged and left out, and none was: on every API page (100 subjects) of Uberon
+      and HPO, 18,483 and 18,773, 3,023 of NCBITaxon's (P-33), and on every page of the tests' ontology. The second
+      fragment is parsed apart, since a negative property assertion or an n-ary axiom there would be about each
+      subject it names. Every usage of every
       entity of `tests/data/axioms.ofn` is on exactly one page, as the axiom it is alone, under its subject, with
       pages of 1, 3 and 50; and on the pages measured below, every subject had one axiom per usage.
     - **Timings** _(P-27b, `research/P-27b/bench.py`)_: the first page with its count, as the tab reads it (count,
