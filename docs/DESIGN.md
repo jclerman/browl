@@ -2408,7 +2408,8 @@ Settled in P-33:
 - **Built** _(P-33)_. The routes are `browl.api`, their models `browl.api_models`; they call the pages' own reads
   (`read_annotations_panel` and `read_axioms_panel` read the Overview's panels apart, `read_children` and
   `read_nodes` take `group_names=None` for every member of a group, `read_usage_tab` and `read_member_page` a page
-  size, `SearchQuery.exact` stops before the prefix matches). Details settled while building:
+  size, `read_usage_tab` also `per_subject` to page by subject, `SearchQuery.exact` stops before the prefix matches).
+  Details settled while building:
   - A page past the last is 404 (page 1 always exists, empty if there's nothing). `page` is at most 10⁹.
   - The Usage page is paged by subject: its `items` are the usages by subject, as the tab groups them, the usages
     with no single subject as one, and `page_size` and `total` count them; `usages` gives the entity's count, as the
@@ -2441,6 +2442,7 @@ Settled in P-33:
     `tree/{hierarchy}/roots` with an unknown slug is 404, as the tree page is.
   - Search takes `values=direct` too, as the web search does; a result's property is named as the web search's
     filter labels it; the first page lists the matching common values (§2.6) in `common`.
+  - A token is `browl_` and a random UUID (2.11); a bearer value not of that form gets 401 without a lookup.
   - A bad parameter is 400 on the API only; elsewhere FastAPI's 422 stands. 401 sends `WWW-Authenticate: Bearer`.
     CORS preflights allow `GET` and the `Authorization` header.
 - **Not done.** Entity URLs don't answer `Accept: application/json`; that waits for U-23's content negotiation. Rate
@@ -2593,7 +2595,7 @@ go into this document.
 | P-43 | Sticky search filters: kept in the browser on request, used by the navigation bar's box, with a "Filtered" indicator that clears them (2.6, Proposed) | U-48 | P-20 | To do | [#133](https://github.com/jclerman/browl/issues/133) |
 | P-44 | Admin search settings: name properties and their order, language ranking, properties left out, which are prose and which are searched by default, stored per ontology IRI over the environment's defaults; a settings page from the ontology's properties and languages; applied by pre-caching into a new file beside the served one (2.6, Proposed) | A-11, O-13 | P-22, P-42 | To do | [#134](https://github.com/jclerman/browl/issues/134) |
 | P-46 | Prose search: an FTS5 index of the prose properties' values, ranked by BM25, searched when chosen; the results page shows its hits apart from name matches, with the matched words marked (2.6, Proposed) | U-50 | P-42 | To do | [#140](https://github.com/jclerman/browl/issues/140) |
-| P-33 | JSON API over the pages' data: routes under `api/v1/` returning the models the pages render, and API tokens (2.8, 2.11, 2.13) | U-42 | P-16, P-17, P-18, P-19, P-27, P-38, P-47, P-48, P-49 | In progress | [#76](https://github.com/jclerman/browl/issues/76) |
+| P-33 | JSON API over the pages' data: routes under `api/v1/` returning the models the pages render, and API tokens (2.8, 2.11, 2.13) | U-42 | P-16, P-17, P-18, P-19, P-27, P-38, P-47, P-48, P-49 | In progress (built on its branch; not merged) | [#76](https://github.com/jclerman/browl/issues/76) |
 | P-21 | Page cache keyed by generation | O-10, N-3 | P-16 | To do | [#40](https://github.com/jclerman/browl/issues/40) |
 | P-22 | Google sign-in, admin-route protection, dev no-auth mode (cancelling a job: P-36) | A-1, O-6, O-7 | P-6 | Done | [#17](https://github.com/jclerman/browl/issues/17) |
 | P-23 | Admin list management page and persistence | A-7 | P-22 | Done | [#19](https://github.com/jclerman/browl/issues/19) |
