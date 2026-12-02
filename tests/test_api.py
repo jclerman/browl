@@ -887,7 +887,7 @@ def test_search_common(client: TestClient, app: FastAPI, monkeypatch: pytest.Mon
         {
             "value": "Heart",
             "property": {"iri": LABEL, "name": "rdfs:label"},
-            "entities": {"object-property": 7},
+            "type_counts": {"object-property": 7},
             "exact": True,
         }
     ]

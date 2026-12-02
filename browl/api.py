@@ -606,7 +606,7 @@ async def search(
         CommonMatch(
             value=found.value,
             property=ref(found.property),
-            entities={api_value(EntityType, kind): count for kind, count, _ in found.counts},
+            type_counts={api_value(EntityType, kind): count for kind, count, _ in found.counts},
             exact=found.exact,
         )
         for found in results.common

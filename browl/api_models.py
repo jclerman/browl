@@ -664,7 +664,7 @@ class CommonMatch(BaseModel):
     Attributes:
         value: The value, as written.
         property: The property it's asserted with.
-        entities: How many entities of each type have it, among the types `type=` allows, e.g. `{"class": 2291619}`.
+        type_counts: How many entities of each type have it, among the types `type=` allows, e.g. `{"class": 2291619}`.
         exact: Whether it's the whole query, once normalized, rather than a prefix match.
     """
 
@@ -672,7 +672,7 @@ class CommonMatch(BaseModel):
 
     value: str
     property: PropertyRef
-    entities: dict[EntityType, int]
+    type_counts: dict[EntityType, int]
     exact: bool
 
 

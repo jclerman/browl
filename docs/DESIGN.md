@@ -2441,7 +2441,8 @@ Settled in P-33:
   - `hierarchy=` naming a hierarchy the IRI isn't in, or none for an IRI in no hierarchy (an individual), is 400;
     `tree/{hierarchy}/roots` with an unknown slug is 404, as the tree page is.
   - Search takes `values=direct` too, as the web search does; a result's property is named as the web search's
-    filter labels it; the first page lists the matching common values (§2.6) in `common`.
+    filter labels it; the first page lists the matching common values (§2.6) in `common`, each with how many
+    entities of each type have it, `type_counts` (not `entities`, the IRI map above).
   - A token is `browl_` and a random UUID (2.11); a bearer value not of that form gets 401 without a lookup.
   - A bad parameter is 400 on the API only; elsewhere FastAPI's 422 stands. 401 sends `WWW-Authenticate: Bearer`.
     CORS preflights allow `GET` and the `Authorization` header.
