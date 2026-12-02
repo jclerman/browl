@@ -82,14 +82,27 @@ def test_parametrized(number, browser):
 TEST_COUNT = 8
 """How many tests `TESTS` has, not counting the doctest."""
 
-# The inner runs' options: the marks registered, for `--strict-markers`, and without pytest-playwright, whose own
-# fixtures would clash with the outer run's. Also without pytest's faulthandler plugin: this process's JVM handles
-# SIGSEGV and SIGBUS itself (it turns a null dereference in compiled code into a NullPointerException), and the plugin,
-# on finishing, would put back the handlers from before the JVM started, so the JVM's next routine fault would crash
-# the process (#152). And without pytest-sugar, which turns on when the outer run's stdout is a terminal and changes
-# the summary line `assert_outcomes` reads (#193). `test_inner_plugins_classified` checks every installed plugin.
+DISABLED_PLUGINS = {
+    # pytest-playwright: its own fixtures would clash with the outer run's.
+    "playwright",
+    # pytest's own faulthandler plugin: this process's JVM handles SIGSEGV and SIGBUS itself (it turns a null
+    # dereference in compiled code into a NullPointerException), and the plugin, on finishing, would put back the
+    # handlers from before the JVM started, so the JVM's next routine fault would crash the process (#152).
+    "faulthandler",
+    # pytest-sugar: it turns on when the outer run's stdout is a terminal and changes the summary line
+    # `assert_outcomes` reads (#193).
+    "sugar",
+}
+"""Plugins the inner runs go without."""
+
+HARMLESS_PLUGINS = {"anyio", "platformdirs", "pytest_cov", "xdist", "xdist.looponfail"}
+"""Installed pytest plugins inner runs keep, as they don't change the output the tests check."""
+
+# The inner runs' options: the marks registered, for `--strict-markers`, and the plugins disabled.
 INI = (
-    "[pytest]\naddopts = --strict-markers -p no:randomly -p no:playwright -p no:faulthandler -p no:sugar\nmarkers =\n"
+    "[pytest]\naddopts = --strict-markers"
+    + "".join(f" -p no:{plugin}" for plugin in sorted(DISABLED_PLUGINS))
+    + "\nmarkers =\n"
     + "".join(f"    {mark}\n" for mark in FIXTURE_MARKS.values())
 )
 
@@ -239,12 +252,17 @@ def test_faulthandler_untouched(inner: pytest.Pytester, monkeypatch: pytest.Monk
     assert calls == []
 
 
-HARMLESS_PLUGINS = {"anyio", "platformdirs", "pytest_cov", "xdist", "xdist.looponfail"}
-"""Installed pytest plugins inner runs keep, as they don't change the output the tests check."""
+def test_inner_plugins_classified(inner: pytest.Pytester, pytestconfig: pytest.Config) -> None:
+    """Check that each installed pytest plugin is either harmless to the inner runs or disabled in them, not both.
 
-
-def test_inner_plugins_classified(inner: pytest.Pytester) -> None:
-    """Check that each installed pytest plugin an inner run loads is known to be harmless; disable others in `INI`."""
+    A new plugin fails this until it's added to `HARMLESS_PLUGINS` or `DISABLED_PLUGINS`; a name in either that no
+    longer exists fails it too.
+    """
+    assert not HARMLESS_PLUGINS & DISABLED_PLUGINS
+    installed = {plugin.name for plugin in entry_points(group="pytest11")}
+    # A disabled plugin is installed or one of pytest's own, which the outer run loads.
+    known = installed | {name for name in DISABLED_PLUGINS if pytestconfig.pluginmanager.has_plugin(name)}
+    assert installed <= HARMLESS_PLUGINS | DISABLED_PLUGINS
+    assert known >= HARMLESS_PLUGINS | DISABLED_PLUGINS
     config = inner.parseconfigure()
-    loaded = {plugin.name for plugin in entry_points(group="pytest11") if config.pluginmanager.has_plugin(plugin.name)}
-    assert loaded <= HARMLESS_PLUGINS
+    assert not {name for name in DISABLED_PLUGINS if config.pluginmanager.has_plugin(name)}
