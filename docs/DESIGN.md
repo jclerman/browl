@@ -2423,7 +2423,11 @@ Settled in P-33:
     with no single subject as one, and `page_size` and `total` count them; `usages` gives the entity's count, as the
     tab's label. A group lists the axioms of its subject's first `PAGE_USAGES` (50) usages, and says how many it has
     in all (`usages`), so a page holds at most 100 × 50; a page of such subjects can be too large to give (500), when
-    a smaller `page_size` helps. From the usage table, a page is one range of `usage_subject` and a capped range of
+    a smaller `page_size` helps. That's the Usage tab's caps on a page's fragments (2.8: 64 MiB, 5,000 IRIs, 2,000
+    axiom annotations); the annotations bind first, on `hasDbXref`'s pages, whose usages are axiom annotations. No
+    page of Uberon, HPO or NCBITaxon comes near: at 100 subjects, the most were 1,389 annotations (Uberon's
+    `hasDbXref`, 1,537 usages), 322 IRIs and 1.1 MB, every page of Uberon and HPO measured and NCBITaxon's largest;
+    at 25, 443 annotations. From the usage table, a page is one range of `usage_subject` and a capped range of
     `usage` per subject (2.5); before it's built, the stream is grouped as the tab's is. The HTML tab still pages by
     usage. A heavily used entity's usages waiting for the usage table get 503 with `Retry-After` (the tab's poll
     interval); usages or an individual's types that can't be read get 500. The annotations and axioms panels
