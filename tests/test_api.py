@@ -1,8 +1,11 @@
 """Tests for the JSON API (P-33, U-42; DESIGN.md §2.13, JSON API) and its tokens (§2.11)."""
 
+import dataclasses
+import re
 import sqlite3
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -16,10 +19,10 @@ import browl.api_tokens
 import browl.hierarchy
 import browl.links
 import browl.overview
-from browl import owl
+from browl import derived, owl
 from browl.admin import SWAGGER_UI_URL
 from browl.annotations import LiteralValue
-from browl.api_models import AXIOM_MODELS
+from browl.api_models import API_ENUMS, AXIOM_MODELS, AxiomCountKind, kebab
 from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest, is_token, new_token
 from browl.auth import SESSION_COOKIE
 from browl.derived import EntityType
@@ -28,7 +31,7 @@ from browl.jobs import STATE_DB, JobState, Stage
 from browl.overview import ReadAxioms
 from browl.pages import CONTENT_SECURITY_POLICY, RETRY_AFTER_S
 from browl.rdf import IRI, RDFS
-from browl.search import MAX_OFFSET
+from browl.search import MAX_OFFSET, CommonValue, SearchQuery, SearchResults
 from browl.usage_tab import POLL_S, PageNotFoundError, UsageGroup, UsageTab
 from tests.helpers import AUTH_ON, derived_stage, make_app, no_value_annotations, session_cookie
 
@@ -155,11 +158,19 @@ def test_info(app: FastAPI) -> None:
 
 
 def test_ontology(client: TestClient) -> None:
-    """Check that `ontology` gives the home page's data."""
+    """Check that `ontology` gives the home page's data, its counts by the API's spellings."""
     home = get(client, "ontology")
     assert home["meta"]["ontology_iri"] == ex("onto")
     assert home["meta"]["title"] == "Onto"
-    assert home["entity_counts"]["class"] == 12
+    assert home["entity_counts"] == {"class": 12, "object-property": 2, "named-individual": 3}
+    assert set(home["axiom_counts"]) <= {kind.value for kind in AxiomCountKind}
+
+
+@pytest.mark.parametrize(("api", "source"), API_ENUMS.items())
+def test_api_enums(api: type[StrEnum], source: type[StrEnum]) -> None:
+    """Check that each API enum spells its source's values in lower case, words joined by dashes, member for member."""
+    assert {member.name: member.value for member in api} == {member.name: kebab(member.value) for member in source}
+    assert all(re.fullmatch(r"[a-z]+(-[a-z]+)*", member.value) for member in api)
 
 
 def test_ontology_without_iri(app: FastAPI) -> None:
@@ -198,6 +209,10 @@ def test_openapi(client: TestClient) -> None:
     assert set(AXIOM_MODELS) <= set(models)
     assert models["SubClassOf"]["properties"]["kind"]["const"] == "SubClassOf"
     assert "axiom_type" in models["OtherAxiom"]["properties"]
+    assert models["AnnotationProperty"]["properties"]["kind"]["const"] == "annotation-property"
+    enums = [model["enum"] for model in models.values() if "enum" in model]
+    assert {"class", "object-property"} <= set(models["EntityType"]["enum"])
+    assert all(re.fullmatch(r"[a-z]+(-[a-z]+)*", value) for values in enums for value in values), enums
     assert schema["components"]["securitySchemes"]["HTTPBearer"]["scheme"] == "bearer"
     assert len(AXIOM_MODELS) == 38
 
@@ -503,7 +518,7 @@ def test_entity_shared_url(client: TestClient) -> None:
 
 def test_entity_punned(client: TestClient) -> None:
     """Check that a punned IRI's header has each of its types."""
-    assert get(client, "entity", iri=PUN)["types"] == ["class", "object_property"]
+    assert get(client, "entity", iri=PUN)["types"] == ["class", "object-property"]
 
 
 def test_entity_equivalents(client: TestClient) -> None:
@@ -571,12 +586,19 @@ def test_axioms(client: TestClient, overview: None) -> None:
     """Check the axioms panel: by section, each axiom of its kind, its text as the frame shows it, with names."""
     panel = get(client, "entity/axioms", iri=HASH)
     sub, other = panel["sections"]
-    assert (sub["section"], sub["label"], sub["entity_kind"]) == ("sub_class_of", "SubClass Of", "Class")
+    assert (sub["section"], sub["label"], sub["entity_kind"]) == ("sub-class-of", "SubClass Of", "class")
     named, restriction = sub["axioms"]
     assert named["kind"] == "SubClassOf"
     assert named["text"] == f"<{ex('Top')}>"
     assert named["names"] == {ex("Top"): "Heart", f"{RDFS}comment": "rdfs:comment", XSD_STRING: "xsd:string"}
-    assert named["annotations"][0]["value"]["lexical"] == "why"
+    assert named["annotations"] == [
+        {
+            "type": "Annotation",
+            "property": {"type": "Entity", "kind": "annotation-property", "iri": f"{RDFS}comment"},
+            "value": {"type": "Literal", "lexical": "why", "datatype": XSD_STRING, "language": None},
+            "annotations": [],
+        }
+    ]
     assert restriction["text"] == f"<{ex('p')}> some <{ex('Top')}>"
     assert restriction["names"] == {ex("p"): "http://example.org/p", ex("Top"): "Heart"}
     assert other["section"] == "other"
@@ -830,9 +852,35 @@ def test_search_all(client: TestClient) -> None:
 
 def test_search_filters(client: TestClient) -> None:
     """Check the type and property filters, and that an unknown property is 400."""
-    assert get(client, "search", q="heart", type="object_property")["items"] == []
+    assert get(client, "search", q="heart", type="object-property")["items"] == []
+    assert get(client, "search", q="heart", type=["object-property", "class"])["total"] == 1
+    assert error(client, "search", 400, q="heart", type="object_property")[0]["loc"] == ["query", "type", 0]
     assert get(client, "search", q="heart", property=LABEL)["total"] == 1
     assert "no such property" in error(client, "search", 400, q="heart", property=ex("nope"))
+
+
+def test_search_common(client: TestClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a common value that matches is counted, by entity type, on the first page alone."""
+    backend = app.state.search
+    search = backend.search
+
+    async def with_common(generation: int, query: SearchQuery) -> SearchResults:
+        found = await search(generation, query)
+        common = CommonValue("Heart", LABEL, ((derived.EntityType.OBJECT_PROPERTY, 7, 9),), exact=True)
+        return dataclasses.replace(found, common=(common,) if query.offset == 0 else ())
+
+    monkeypatch.setattr(backend, "search", with_common)
+    page = get(client, "search", q="heart")
+    assert page["common"] == [
+        {
+            "value": "Heart",
+            "property": {"iri": LABEL, "name": "rdfs:label"},
+            "entities": {"object-property": 7},
+            "exact": True,
+        }
+    ]
+    assert page["total"] == 1
+    assert get(client, "search", q="heart", match="all", page=2, page_size=1)["common"] == []
 
 
 def test_search_paging(client: TestClient) -> None:

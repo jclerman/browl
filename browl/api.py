@@ -24,17 +24,21 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 import browl
+from browl import derived
 from browl.admin import SWAGGER_UI_URL, with_root_server
 from browl.api_models import (
     API_TITLE,
+    AxiomCountKind,
     CommonMatch,
     EntityAnnotations,
     EntityAxioms,
     EntityHeader,
+    EntityType,
     HierarchyNode,
     Individual,
     IndividualTypes,
     Info,
+    Ontology,
     Page,
     Parents,
     PropertyRef,
@@ -42,13 +46,17 @@ from browl.api_models import (
     SearchResult,
     UsageGroup,
     UsagePage,
+    annotation_groups,
+    annotations_panel,
+    api_value,
     axiom_sections,
     hierarchy_node,
+    left_out,
     linked,
     whole_axiom,
 )
 from browl.api_tokens import require_api_access
-from browl.derived import ALL_INDIVIDUALS, Entity, EntityType, entities_with_iri, read_meta, ready_generation
+from browl.derived import ALL_INDIVIDUALS, Entity, entities_with_iri, read_meta, ready_generation
 from browl.fuseki import SparqlError
 from browl.hierarchy import (
     CHILD_PAGE,
@@ -60,7 +68,7 @@ from browl.hierarchy import (
     read_nodes,
 )
 from browl.hierarchy_column import fetch_types
-from browl.home import Home, read_home
+from browl.home import read_home
 from browl.individuals import PAGE_MEMBERS, member_count, read_member_page
 from browl.individuals import PageNotFoundError as MembersPageNotFoundError
 from browl.jobs import JobState
@@ -123,11 +131,22 @@ async def info() -> Info:
 
 
 @public.get("/ontology")
-async def ontology(request: Request) -> Home:
+async def ontology(request: Request) -> Ontology:
     """Return the served ontology's metadata, counts, prefixes, imports and annotations, as its home page shows them."""
     state = await request.app.state.jobs.current()
     meta = await read_derived(request, read_meta, state)
-    return await read_home(request, state, meta)
+    home = await read_home(request, state, meta)
+    return Ontology(
+        meta=home.meta,
+        entity_counts={api_value(EntityType, kind): count for kind, count in home.entity_counts.items()},
+        axiom_counts={api_value(AxiomCountKind, kind): count for kind, count in home.axiom_counts.items()},
+        prefixes=home.prefixes,
+        prefix_count=home.prefix_count,
+        triples=home.triples,
+        imports=None if home.imports is None else list(home.imports),
+        annotations=annotations_panel(home.annotations),
+        links=home.links,
+    )
 
 
 @public.get("/openapi.json", include_in_schema=False)
@@ -249,7 +268,7 @@ async def entity(request: Request, iri: IRIParam) -> EntityHeader:
             curie=first.curie,
             name=entity_name(first),
             href=links[iri].href,
-            types=[entity.type for entity in entities],
+            types=[api_value(EntityType, entity.type) for entity in entities],
             equivalents=linked(sorted(equivalents, key=lambda each: links[each].name.casefold()), links),
             more_equivalents=more,
         )
@@ -265,9 +284,9 @@ async def entity_annotations(request: Request, iri: IRIParam) -> EntityAnnotatio
     panel, links = await read_annotations_panel(request, state, iri)
     return EntityAnnotations(
         iri=iri,
-        groups=panel.groups,
+        groups=annotation_groups(panel.groups),
         too_many=panel.too_many,
-        annotations_left_out=panel.annotations_left_out,
+        annotations_left_out=left_out(panel.annotations_left_out),
         links=links,
     )
 
@@ -280,14 +299,14 @@ async def entity_axioms(request: Request, iri: IRIParam) -> EntityAxioms:
     """
     state = await request.app.state.jobs.current()
     entities = await _entities(request, state, iri)
-    individual = any(entity.type == EntityType.NAMED_INDIVIDUAL for entity in entities)
+    individual = any(entity.type == derived.EntityType.NAMED_INDIVIDUAL for entity in entities)
     panel, links = await read_axioms_panel(request, state, iri, individual=individual)
     return EntityAxioms(
         iri=iri,
         sections=None if panel.groups is None else axiom_sections(panel.groups, links),
         too_many=panel.too_many,
         more_equivalents=panel.more_equivalents,
-        annotations_left_out=panel.annotations_left_out,
+        annotations_left_out=left_out(panel.annotations_left_out),
     )
 
 
@@ -426,7 +445,7 @@ async def entity_usage(
         page_size=page_size,
         total=usage.count,
         items=groups,
-        annotations_left_out=usage.annotations_left_out,
+        annotations_left_out=left_out(usage.annotations_left_out),
     )
 
 
@@ -466,7 +485,7 @@ async def class_individuals(
     """Return a page of a class's Individuals tab: its named individuals, by name, each with some other types."""
     state = await request.app.state.jobs.current()
     entities = await _entities(request, state, iri)
-    class_ = next((each for each in entities if each.type == EntityType.CLASS), None)
+    class_ = next((each for each in entities if each.type == derived.EntityType.CLASS), None)
     if class_ is None:
         raise _bad("The entity isn't a class.")
     return await _members(request, state, class_.id, page, page_size)
@@ -486,7 +505,7 @@ async def individual_types(request: Request, iri: IRIParam) -> IndividualTypes:
     """Return an individual's direct named types, as its hierarchy column reads them; at most `MAX_ANCESTORS`."""
     state = await request.app.state.jobs.current()
     entities = await _entities(request, state, iri)
-    if not any(each.type == EntityType.NAMED_INDIVIDUAL for each in entities):
+    if not any(each.type == derived.EntityType.NAMED_INDIVIDUAL for each in entities):
         raise _bad("The entity isn't a named individual.")
     generation, clause = ready_store(state)
     try:
@@ -512,7 +531,10 @@ async def search(
             " their later words, that start with it, as the web search shows.",
         ),
     ] = "exact",
-    type: Annotated[list[EntityType] | None, Query(description="The entity types to find; all if none.")] = None,
+    type: Annotated[
+        list[EntityType] | None,
+        Query(description="The entity types to find, e.g. `class` or `object-property`; all if none."),
+    ] = None,
     property: Annotated[
         list[str] | None, Query(description="The properties to search, by IRI; those the web search does if none.")
     ] = None,
@@ -534,7 +556,7 @@ async def search(
     try:
         query = SearchQuery(
             q,
-            types=frozenset(type or ()) or None,
+            types=frozenset(derived.EntityType[each.name] for each in type or ()) or None,
             properties=frozenset(property or ()) or None,
             order=tuple(names),
             entailed=values == "all",
@@ -565,7 +587,7 @@ async def search(
             iri=hit.iri,
             name=links[hit.iri].name,
             href=links[hit.iri].href,
-            types=list(hit.types),
+            types=[api_value(EntityType, each) for each in hit.types],
             value=hit.value,
             language=hit.language,
             property=ref(hit.property),
@@ -577,7 +599,7 @@ async def search(
         CommonMatch(
             value=found.value,
             property=ref(found.property),
-            entities={kind: count for kind, count, _ in found.counts},
+            entities={api_value(EntityType, kind): count for kind, count, _ in found.counts},
             exact=found.exact,
         )
         for found in results.common

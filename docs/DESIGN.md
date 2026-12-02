@@ -2409,10 +2409,18 @@ Settled in P-33:
     groups them. A heavily used entity's usages waiting for the usage table get 503 with `Retry-After` (the tab's
     poll interval); usages or an individual's types that can't be read get 500. The annotations and axioms panels
     report theirs as the page does: no groups, with `too_many` or a reason annotations were left out.
-  - An axiom's `kind` is its node type (`SubClassOf`); an `OtherAxiom` adds `axiom_type`, the OWLAPI's name. An
-    equivalent class only the equivalence group implies is an `EquivalentClasses` with `implied: true`. A frame
-    section's `entity_kind` is `browl.owl.EntityKind`'s value (`Class`). Annotations are `browl.owl.Annotation`'s
-    JSON; the annotations panel, like the home page's data, names its IRIs in `links` (IRI, name, page).
+  - Every enumerated value the API gives or takes is in lower case, its words joined by dashes: entity types
+    (`class`, `object-property`, `named-individual`, …) in the header, search's `type=`, its results and common
+    values, and the ontology's counts; a frame section (`sub-class-of`) and its `entity_kind`, in the same words as
+    the types (and `datatype`); why axiom annotations are left out (`too-many`); the ontology's axiom-count kinds
+    (`datatype-definition`). The API's own enums (`browl.api_models`) spell the pages' member for member, so
+    `EntityType`'s stored values (`object_property`), and with them the derived database and the pages' URLs and
+    parameters, don't change.
+  - An axiom's `kind` keeps its OWL 2 functional-syntax name, its node type (`SubClassOf`), as do the `type`s of the
+    nodes within it (`Annotation`, `Literal`); an `OtherAxiom` adds `axiom_type`, the OWLAPI's name. An equivalent
+    class only the equivalence group implies is an `EquivalentClasses` with `implied: true`. An axiom annotation is
+    `browl.owl.Annotation`'s JSON, but for its property's `kind`, `annotation-property`; the annotations panel, like
+    the home page's data, names its IRIs in `links` (IRI, name, page).
   - The header's equivalents are the class's equivalence group's other members, up to `MAX_EQUIVALENTS`, as the
     Overview shows them.
   - `hierarchy=` naming a hierarchy the IRI isn't in, or none for an IRI in no hierarchy (an individual), is 400;
