@@ -155,12 +155,16 @@ async def openapi(request: Request) -> JSONResponse:
 
     Without it, Swagger UI's "Try it out" would call paths missing the root path when the app is served under one.
     """
-    schema = request.app.openapi()
+    return JSONResponse(with_root_server(request.app.openapi(), request))
+
+
+def with_root_server(schema: dict[str, Any], request: Request) -> dict[str, Any]:
+    """Return an OpenAPI schema with the app's root path as its first server, if it's served under one."""
     root_path = link_root(request.scope)
     servers = schema.get("servers", [])
     if root_path and root_path not in {server.get("url") for server in servers}:
         schema = {**schema, "servers": [{"url": root_path}, *servers]}
-    return JSONResponse(schema)
+    return schema
 
 
 @router.get("/docs", include_in_schema=False)

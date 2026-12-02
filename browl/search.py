@@ -79,6 +79,8 @@ class SearchQuery:
             rest, each by label (`SearchProperty.label`).
         entailed: Whether values entailed through a sub-property count too, or only direct ones: a chosen property's
             sub-properties' values, transitively, rank after its own (rule 5).
+        exact: Whether only exact matches count, a value that is the whole text once normalized, as the JSON API's
+            `match=exact` asks (DESIGN.md §2.13); else prefix matches follow them, as the web search shows.
         limit: How many results to return.
         offset: How many of the best results to skip, for paging.
         count_to: How many results to count, at most, for `SearchResults.count`; 0 to count none, so a query reads
@@ -90,6 +92,7 @@ class SearchQuery:
     properties: frozenset[str] | None = None
     order: tuple[str, ...] = ()
     entailed: bool = True
+    exact: bool = False
     limit: Annotated[int, Field(ge=1, le=MAX_LIMIT)] = SEARCH_LIMIT
     offset: Annotated[int, Field(ge=0, le=MAX_OFFSET)] = 0
     count_to: Annotated[int, Field(ge=0, le=MAX_COUNT)] = 0
@@ -492,7 +495,7 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
 
     whole = [tier for tier in tiers if not tier[0].word]
     exact_matches = (match for tier in whole for match in matches(tier, key_length) if match.normalized == text)
-    if not take(exact_matches, exact=True):
+    if not take(exact_matches, exact=True) and not query.exact:
         for tier in tiers:
             # A word row whose key is the query itself isn't an exact match, as the value is longer.
             word = tier[0].word
@@ -641,13 +644,16 @@ def _common(
 ) -> tuple[CommonValue, ...]:
     """Return the common values that match a normalized query, of the properties and types it searches.
 
-    They match as indexed values do, from the start of the value or of a later word, and rank exact first, then by the
+    They match as indexed values do, only exactly if the query asks that (`SearchQuery.exact`), from the start of
+    the value or of a later word, and rank exact first, then by the
     property's place, then by normalized value and value.
     """
     found: dict[tuple[int, str], list[tuple[EntityType, int, int]]] = {}
     keys: dict[tuple[int, str], str] = {}
     for property_id, value, kind, normalized, entities, of_type in fixed.common:
         if property_id not in places or (query.types is not None and kind not in query.types):
+            continue
+        if query.exact and normalized != text:
             continue
         starts = [0, *word_starts(normalized[:MAX_QUERY_CHARS])]
         if any(normalized.startswith(text, start) for start in starts):

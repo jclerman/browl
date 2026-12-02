@@ -15,7 +15,7 @@ from browl.jobs import JobState
 from browl.jobtypes import ImportResult
 from browl.links import EntityLink, read_entity_links
 from browl.loading import dataset_name
-from browl.overview import AnnotationsPanel, annotation_iris, annotations_panel, read_annotations
+from browl.overview import AnnotationsPanel, ReadAnnotations, annotation_iris, annotations_panel, read_annotations
 from browl.pages import link_root, read_derived
 from browl.settings import Settings
 from browl.usages import ready_store
@@ -74,14 +74,16 @@ async def read_home(request: Request, state: JobState, meta: Meta) -> Home:
     Args:
         request: The request.
         state: The job state the page read its entities with, so all its data is of one generation.
-        meta: The ready generation's `meta` row, which has an ontology IRI, as the home page is the ontology's.
+        meta: The ready generation's `meta` row. The home page is the ontology's, so it has an IRI; the JSON API reads
+            it whether or not it does, and an ontology without one has no annotations.
 
     Raises:
         NotCurrentError: No generation is ready, or its derived database isn't current (`browl.pages.read_derived`).
     """
-    assert meta.ontology_iri is not None  # the home page is the ontology's
     generation, clause = ready_store(state)
-    annotations = await read_annotations(request, dataset_name(generation), meta.ontology_iri, clause)
+    annotations = ReadAnnotations([])
+    if meta.ontology_iri is not None:
+        annotations = await read_annotations(request, dataset_name(generation), meta.ontology_iri, clause)
     mentioned = annotation_iris(annotations.pairs)
     settings: Settings = request.app.state.settings
     prefix, root = settings.reserved_prefix, link_root(request.scope)

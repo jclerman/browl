@@ -63,6 +63,7 @@ class MemberPage(BaseModel):
     Attributes:
         count: How many individuals there are in all.
         page: The page's number, from 1.
+        page_size: How many individuals a page holds, but the last.
         pages: How many pages there are; at least one, which is empty if there are none.
         members: The page's individuals, in name order: by display name, case-folded, then IRI.
         links: How the page shows each IRI on it, by IRI (`browl.links.read_entity_links`).
@@ -72,6 +73,7 @@ class MemberPage(BaseModel):
 
     count: int = Field(ge=0)
     page: int = Field(ge=1)
+    page_size: int = Field(ge=1)
     pages: int = Field(ge=1)
     members: list[Member]
     links: dict[str, EntityLink]
@@ -79,7 +81,7 @@ class MemberPage(BaseModel):
     @property
     def first(self) -> int:
         """Return the page's first individual's place in the list, from 1."""
-        return (self.page - 1) * PAGE_MEMBERS + 1
+        return (self.page - 1) * self.page_size + 1
 
     @property
     def last(self) -> int:
@@ -97,7 +99,13 @@ def member_count(connection: sqlite3.Connection, class_id: int) -> int:
 
 
 def read_member_page(
-    connection: sqlite3.Connection, class_id: int, page: int, prefix: str, root: str, count: int | None = None
+    connection: sqlite3.Connection,
+    class_id: int,
+    page: int,
+    prefix: str,
+    root: str,
+    count: int | None = None,
+    page_size: int | None = None,
 ) -> MemberPage:
     """Return a page of a class's members, or with `ALL_INDIVIDUALS`, of every named individual.
 
@@ -108,17 +116,20 @@ def read_member_page(
         prefix: The reserved prefix, for links.
         root: The app's root path, for links (`browl.pages.link_root`).
         count: How many members there are (`member_count`), if known.
+        page_size: How many members a page holds; `PAGE_MEMBERS` if not given.
 
     Raises:
         PageNotFoundError: The page is past the last; the first never is.
     """
     if count is None:
         count = member_count(connection, class_id)
-    pages = page_count(count, PAGE_MEMBERS)
+    if page_size is None:
+        page_size = PAGE_MEMBERS
+    pages = page_count(count, page_size)
     if page > pages:
         raise PageNotFoundError(page)
-    start = (page - 1) * PAGE_MEMBERS
-    span = (class_id, start, start + PAGE_MEMBERS)
+    start = (page - 1) * page_size
+    span = (class_id, start, start + page_size)
     rows = connection.execute(
         "SELECT m.individual, e.iri, m.type_count FROM member AS m JOIN entity AS e ON e.id = m.individual"
         " WHERE m.class = ? AND m.position >= ? AND m.position < ? ORDER BY m.position",
@@ -141,7 +152,7 @@ def read_member_page(
         members.append(Member(iri=iri, types=shown, more_types=type_count - shown_class - len(shown)))
     iris = [iri for member in members for iri in (member.iri, *member.types)]
     links = read_entity_links(connection, iris, prefix, root)
-    return MemberPage(count=count, page=page, pages=pages, members=members, links=links)
+    return MemberPage(count=count, page=page, page_size=page_size, pages=pages, members=members, links=links)
 
 
 def individuals_label(count: int) -> str:

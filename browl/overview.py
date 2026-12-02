@@ -188,27 +188,92 @@ async def read_overview(request: Request, state: JobState, iri: str, *, individu
     root = link_root(request.scope)
 
     def read_links(connection: sqlite3.Connection) -> tuple[dict[str, EntityLink], list[AxiomGroup] | None, bool]:
-        """Read the links, and, as it's CPU-bound, group the axioms here too, off the event loop."""
-        if axioms is None:
-            return read_entity_links(connection, mentioned, prefix, root), None, False
-        equivalents = _read_equivalents(connection, iri)
-        more = len(equivalents) > MAX_EQUIVALENTS
-        del equivalents[MAX_EQUIVALENTS:]
-        links = read_entity_links(connection, [*mentioned, *equivalents], prefix, root)
-        groups = frame_groups(axioms, iri, equivalents, lambda each: shown_name(each, links), individual=individual)
-        return links, groups, more
+        return _frame(connection, iri, axioms, mentioned, prefix, root, individual)
 
     links, axiom_groups, more_equivalents = await read_derived(request, read_links, state)
     return Overview(
         annotations=annotations_panel(annotations, links, settings),
-        axioms=AxiomsPanel(
-            groups=axiom_groups,
-            too_many=read_axioms.too_many,
-            more_equivalents=more_equivalents,
-            annotations_left_out=read_axioms.annotations_left_out,
-        ),
+        axioms=_axioms_panel(read_axioms, axiom_groups, more_equivalents),
         links=links,
     )
+
+
+async def read_annotations_panel(
+    request: Request, state: JobState, iri: str
+) -> tuple[AnnotationsPanel, dict[str, EntityLink]]:
+    """Return an entity's annotations panel alone, with the links of the IRIs it mentions, for the JSON API.
+
+    Raises:
+        NotCurrentError: No generation is ready, or its derived database isn't current.
+    """
+    generation, clause = ready_store(state)
+    annotations = await read_annotations(request, dataset_name(generation), iri, clause)
+    settings: Settings = request.app.state.settings
+    prefix, root = settings.reserved_prefix, link_root(request.scope)
+    mentioned = annotation_iris(annotations.pairs)
+    links = await read_derived(
+        request, lambda connection: read_entity_links(connection, mentioned, prefix, root), state
+    )
+    return annotations_panel(annotations, links, settings), links
+
+
+async def read_axioms_panel(
+    request: Request, state: JobState, iri: str, *, individual: bool = False
+) -> tuple[AxiomsPanel, dict[str, EntityLink]]:
+    """Return an entity's logical-axioms panel alone, with the links of the IRIs it mentions, for the JSON API.
+
+    Args:
+        request: The request.
+        state: The job state to read the ready generation of.
+        iri: The entity's IRI.
+        individual: Whether the IRI is a named individual (`read_overview`).
+
+    Raises:
+        NotCurrentError: No generation is ready, or its derived database isn't current.
+    """
+    generation, clause = ready_store(state)
+    read = await _read_axioms(request, dataset_name(generation), iri, clause)
+    prefix: str = request.app.state.settings.reserved_prefix
+    root = link_root(request.scope)
+    mentioned = [each for axiom in read.axioms or () for each in axiom.iris()]
+
+    def read_links(connection: sqlite3.Connection) -> tuple[dict[str, EntityLink], list[AxiomGroup] | None, bool]:
+        return _frame(connection, iri, read.axioms, mentioned, prefix, root, individual)
+
+    links, groups, more = await read_derived(request, read_links, state)
+    return _axioms_panel(read, groups, more), links
+
+
+def _axioms_panel(read: ReadAxioms, groups: list[AxiomGroup] | None, more_equivalents: bool) -> AxiomsPanel:
+    return AxiomsPanel(
+        groups=groups,
+        too_many=read.too_many,
+        more_equivalents=more_equivalents,
+        annotations_left_out=read.annotations_left_out,
+    )
+
+
+def _frame(
+    connection: sqlite3.Connection,
+    iri: str,
+    axioms: list[AnyAxiom] | None,
+    mentioned: list[str],
+    prefix: str,
+    root: str,
+    individual: bool,
+) -> tuple[dict[str, EntityLink], list[AxiomGroup] | None, bool]:
+    """Return the links of the IRIs mentioned, the axioms' frame sections, and whether equivalents are left out.
+
+    It reads the class's implied equivalents too, and, as grouping is CPU-bound, runs off the event loop.
+    """
+    if axioms is None:
+        return read_entity_links(connection, mentioned, prefix, root), None, False
+    equivalents = read_equivalents(connection, iri)
+    more = len(equivalents) > MAX_EQUIVALENTS
+    del equivalents[MAX_EQUIVALENTS:]
+    links = read_entity_links(connection, [*mentioned, *equivalents], prefix, root)
+    groups = frame_groups(axioms, iri, equivalents, lambda each: shown_name(each, links), individual=individual)
+    return links, groups, more
 
 
 async def read_annotations(request: Request, dataset: str, iri: str, clause: str) -> ReadAnnotations:
@@ -309,7 +374,7 @@ async def _read_axioms(request: Request, dataset: str, iri: str, clause: str) ->
     return ReadAxioms(axioms, annotations_left_out=left_out)
 
 
-def _read_equivalents(connection: sqlite3.Connection, iri: str) -> list[IRI]:
+def read_equivalents(connection: sqlite3.Connection, iri: str) -> list[IRI]:
     """Return the IRIs of the other members of a class's equivalence group (the `equiv_group` table), if it's in one.
 
     At most `MAX_EQUIVALENTS` + 1 of them, so the caller can tell whether there are more; unsorted, so a huge group's

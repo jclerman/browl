@@ -191,7 +191,9 @@ async def _read_count(request: Request, store: UsageStore, iri: str) -> int | No
         return None
 
 
-async def read_usage_tab(request: Request, state: JobState, iri: str, page: int) -> UsageTab:
+async def read_usage_tab(
+    request: Request, state: JobState, iri: str, page: int, page_size: int | None = None
+) -> UsageTab:
     """Return a page of an entity's Usage tab, from the store of the job state's ready generation.
 
     A failure to read, fetch or parse the usages fails only the tab's content, not the page: the full error is logged,
@@ -202,17 +204,20 @@ async def read_usage_tab(request: Request, state: JobState, iri: str, page: int)
         state: The job state the page read its entity with, so the tab shows the same generation.
         iri: The entity's IRI.
         page: The page's number, from 1.
+        page_size: How many usages a page holds, the JSON API's; `PAGE_USAGES`, the tab's, if not given.
 
     Raises:
         PageNotFoundError: The page is past the last.
         NotCurrentError: No generation is ready, or its derived database isn't current.
     """
+    if page_size is None:
+        page_size = PAGE_USAGES
     store = _store(request, state)
-    start = (page - 1) * PAGE_USAGES
+    start = (page - 1) * page_size
     table = None
     if store.tables is not None:
         try:
-            table = await read_table_page(store, iri, start, start + PAGE_USAGES)
+            table = await read_table_page(store, iri, start, start + page_size)
         except TableNotReadyError:
             pass
         except sqlite3.Error:
@@ -222,7 +227,7 @@ async def read_usage_tab(request: Request, state: JobState, iri: str, page: int)
     if count is None:
         return UsageTab(count=None, page=page, pages=None, groups=None)
     listed = table.listed if table is not None else count  # with the table, no blank pages (below)
-    pages = page_count(listed, PAGE_USAGES)
+    pages = page_count(listed, page_size)
     if page > pages:
         raise PageNotFoundError(f"page {page} of {pages}")
 
@@ -254,11 +259,11 @@ async def read_usage_tab(request: Request, state: JobState, iri: str, page: int)
         except (SparqlError, RDFSyntaxError):
             logger.exception("Couldn't read the usages of %s", logged_iri(iri))
             return unshown()
-        pages = page_count(len(usages), PAGE_USAGES)  # no blank pages for usages counted but not listed
+        pages = page_count(len(usages), page_size)  # no blank pages for usages counted but not listed
         if page > pages:
             raise PageNotFoundError(f"page {page} of {pages} listed")
         ordered = await read_derived(request, lambda connection: sorted_usages(connection, usages), state)
-        chunk = ordered[start : start + PAGE_USAGES]
+        chunk = ordered[start : start + page_size]
         continued = bool(chunk) and start > 0 and ordered[start - 1].subject == chunk[0].subject
     try:
         shown, left_out = await read_usage_page(store, iri, chunk, continued)
