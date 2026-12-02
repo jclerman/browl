@@ -32,7 +32,7 @@ from browl.overview import ReadAxioms
 from browl.pages import CONTENT_SECURITY_POLICY, RETRY_AFTER_S
 from browl.rdf import IRI, RDFS
 from browl.search import MAX_OFFSET, CommonValue, SearchQuery, SearchResults
-from browl.usage_tab import POLL_S, PageNotFoundError, UsageGroup, UsageTab
+from browl.usage_tab import PAGE_USAGES, POLL_S, PageNotFoundError, UsageGroup, UsageTab
 from tests.helpers import AUTH_ON, derived_stage, make_app, no_value_annotations, session_cookie
 
 pytestmark = pytest.mark.usefixtures("data_dir")
@@ -725,31 +725,35 @@ def usage(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     """Make the Usage tab's read give `HASH` as used by Top's SubClassOf, recording each call's arguments."""
     calls: list[Any] = []
 
-    async def read(request: object, state: object, iri: str, page: int, page_size: int) -> UsageTab:
-        calls.append((iri, page, page_size))
+    async def read(
+        request: object, state: object, iri: str, page: int, page_size: int, per_subject: int | None = None
+    ) -> UsageTab:
+        calls.append((iri, page, page_size, per_subject))
         if page > 1:
             raise PageNotFoundError(page)
         top, hash_ = (owl.Entity(kind=owl.EntityKind.CLASS, iri=each) for each in (ex("Top"), HASH))
         axiom = owl.SubClassOf(sub=top, super=hash_)
-        group = UsageGroup(subject=IRI(ex("Top")), axioms=[axiom])
+        group = UsageGroup(subject=IRI(ex("Top")), axioms=[axiom], usages=60)
         links = {ex("Top"): browl.links.EntityLink(ex("Top"), "Heart", "/Top")}
-        return UsageTab(count=1, page=page, pages=1, groups=[group], links=links)
+        return UsageTab(count=61, page=page, pages=1, groups=[group], subjects=2, links=links)
 
     monkeypatch.setattr(browl.api, "read_usage_tab", read)
     return calls
 
 
 def test_usage(client: TestClient, usage: list[Any]) -> None:
-    """Check a page of usages: by subject, each axiom whole."""
-    page = get(client, "entity/usage", iri=HASH, page_size=200)
-    assert (page["page"], page["page_size"], page["total"]) == (1, 200, 1)
+    """Check a page of usages: by subject, which the page's size and total count, each axiom whole."""
+    page = get(client, "entity/usage", iri=HASH, page_size=100)
+    assert (page["page"], page["page_size"], page["total"], page["usages"]) == (1, 100, 2, 61)
     [group] = page["items"]
     assert group["subject"] == {"iri": ex("Top"), "name": "Heart", "href": "/Top"}
+    assert group["usages"] == 60
     [axiom] = group["axioms"]
     assert (axiom["kind"], axiom["text"]) == ("SubClassOf", f"<{ex('Top')}> SubClassOf <{HASH}>")
     assert axiom["entities"] == {ex("Top"): {"name": "Heart", "href": "/Top"}, HASH: {"name": HASH, "href": None}}
-    assert usage == [(HASH, 1, 200)]
-    assert error(client, "entity/usage", 400, iri=HASH, page_size=201)[0]["loc"] == ["query", "page_size"]
+    assert usage == [(HASH, 1, 100, PAGE_USAGES)]
+    assert get(client, "entity/usage", iri=HASH)["page_size"] == 25
+    assert error(client, "entity/usage", 400, iri=HASH, page_size=101)[0]["loc"] == ["query", "page_size"]
     assert "past the last" in error(client, "entity/usage", 404, iri=HASH, page=2)
 
 
@@ -764,7 +768,7 @@ def test_usage(client: TestClient, usage: list[Any]) -> None:
 def test_usage_unshown(client: TestClient, monkeypatch: pytest.MonkeyPatch, tab: UsageTab, status: int) -> None:
     """Check that usages being prepared are 503 with `Retry-After`, and those that can't be read 500."""
 
-    async def read(*args: object) -> UsageTab:
+    async def read(*args: object, **kwargs: object) -> UsageTab:
         return tab
 
     monkeypatch.setattr(browl.api, "read_usage_tab", read)

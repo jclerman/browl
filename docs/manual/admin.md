@@ -139,8 +139,9 @@ admin pages refuse you from your next request.
 browl serves what its pages show as JSON too, for programs: read-only routes under `/_browl/api/v1/`, documented, with
 every model, at `/_browl/api/v1/docs`, which anyone may open. An entity is named by its IRI, as in
 `/_browl/api/v1/entity?iri=…`, and a paged route takes `page` and `page_size` and answers with `page`, `page_size`,
-`total`, `total_exact` and `items`. Search (`/_browl/api/v1/search?q=…`) finds only exact matches unless asked for
-`match=all`, and says which property each result matched through.
+`total`, `total_exact` and `items`. Usage (`/_browl/api/v1/entity/usage?iri=…`) is paged by subject: each item is one
+subject's axioms that use the entity, with how many usages it has. Search (`/_browl/api/v1/search?q=…`) finds only exact
+matches unless asked for `match=all`, and says which property each result matched through.
 
 `info` (browl's version), `ontology` (the home page's data) and the docs are public. The other routes need an API
 token, sent as `Authorization: Bearer` and the token, or an admin signed in (so the docs' **Try it out** works for

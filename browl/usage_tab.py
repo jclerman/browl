@@ -50,6 +50,8 @@ from browl.tasks import caught, task_group
 from browl.usage_tables import TableNotReadyError
 from browl.usages import (
     MAX_STREAMED_USAGES,
+    TablePage,
+    TableSubjects,
     TooManyUsagesError,
     Usage,
     UsageCounts,
@@ -57,6 +59,7 @@ from browl.usages import (
     UsageStore,
     count_usages,
     read_table_page,
+    read_table_subjects,
     read_usages,
     read_values,
     ready_store,
@@ -101,6 +104,8 @@ class UsageGroup(BaseModel):
         axioms: The usages' axioms, sorted by kind and text (`browl.axioms.convert_axioms`), a symmetric one between
             two written with the subject first (`browl.owl.Axiom.with_first`); with their annotations
             (`browl.owl.Axiom.annotations`).
+        usages: With the page read by subject (`read_usage_tab`'s `per_subject`), how many usages the subject has in
+            all, of which the axioms are the first few's; else None, as for axioms that no subject on the page claims.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -108,6 +113,7 @@ class UsageGroup(BaseModel):
     subject: IRI | None
     continued: bool = False
     axioms: list[owl.AnyAxiom]
+    usages: int | None = None
 
 
 class UsageTab(BaseModel):
@@ -117,7 +123,10 @@ class UsageTab(BaseModel):
         count: How many usages the entity has (`browl.usages.count_usages`); None if they couldn't be counted.
         page: The page's number, from 1.
         pages: How many pages there are: of the usages listed, once they're read, as the count can include some that
-            aren't (`browl.usages`); else from the count. None if they couldn't be counted.
+            aren't (`browl.usages`); else from the count. None if they couldn't be counted. Read by subject, of the
+            subjects.
+        subjects: Read by subject, how many subjects the usages listed have, once they're read, those with no subject
+            counting as one; else None.
         groups: The page's usages, by subject, in the order shown: by the subject's display name, case-folded, then IRI;
             then those with no single subject; then the subjects that aren't entities. Empty if none of the usages
             counted can be listed. None if they couldn't be read, are too many to stream (`preparing`), or are too
@@ -138,6 +147,7 @@ class UsageTab(BaseModel):
     page: int
     pages: int | None
     groups: list[UsageGroup] | None
+    subjects: int | None = None
     preparing: bool = False
     remaining_s: float | None = None
     too_many: bool = False
@@ -192,7 +202,12 @@ async def _read_count(request: Request, store: UsageStore, iri: str) -> int | No
 
 
 async def read_usage_tab(
-    request: Request, state: JobState, iri: str, page: int, page_size: int | None = None
+    request: Request,
+    state: JobState,
+    iri: str,
+    page: int,
+    page_size: int | None = None,
+    per_subject: int | None = None,
 ) -> UsageTab:
     """Return a page of an entity's Usage tab, from the store of the job state's ready generation.
 
@@ -204,7 +219,10 @@ async def read_usage_tab(
         state: The job state the page read its entity with, so the tab shows the same generation.
         iri: The entity's IRI.
         page: The page's number, from 1.
-        page_size: How many usages a page holds, the JSON API's; `PAGE_USAGES`, the tab's, if not given.
+        page_size: How many usages a page holds, the JSON API's; `PAGE_USAGES`, the tab's, if not given. With
+            `per_subject`, how many subjects.
+        per_subject: For the JSON API, the most usages a page shows of each subject, its page counting subjects, the
+            usages with no subject as one (`UsageGroup.usages`); if None, the page counts usages, as the tab does.
 
     Raises:
         PageNotFoundError: The page is past the last.
@@ -214,10 +232,13 @@ async def read_usage_tab(
         page_size = PAGE_USAGES
     store = _store(request, state)
     start = (page - 1) * page_size
-    table = None
+    table: TablePage | TableSubjects | None = None
     if store.tables is not None:
         try:
-            table = await read_table_page(store, iri, start, start + page_size)
+            if per_subject is None:
+                table = await read_table_page(store, iri, start, start + page_size)
+            else:
+                table = await read_table_subjects(store, iri, start, start + page_size, per_subject)
         except TableNotReadyError:
             pass
         except sqlite3.Error:
@@ -226,7 +247,10 @@ async def read_usage_tab(
     count = table.count if table is not None else await _read_count(request, store, iri)
     if count is None:
         return UsageTab(count=None, page=page, pages=None, groups=None)
-    listed = table.listed if table is not None else count  # with the table, no blank pages (below)
+    subjects = table.subjects if isinstance(table, TableSubjects) else None
+    listed = count  # without the table, the count bounds the usages listed, and so their subjects
+    if table is not None:  # no blank pages (below)
+        listed = table.listed if isinstance(table, TablePage) else table.subjects
     pages = page_count(listed, page_size)
     if page > pages:
         raise PageNotFoundError(f"page {page} of {pages}")
@@ -239,14 +263,18 @@ async def read_usage_tab(
             page=page,
             pages=pages,
             groups=None,
+            subjects=subjects,
             preparing=preparing,
             remaining_s=remaining,
             too_many=too_many,
         )
 
-    if table is not None:
+    sizes: list[int] | None = None
+    if isinstance(table, TablePage):
         chunk = table.usages
         continued = table.previous is not None and bool(chunk) and table.previous.subject == chunk[0].subject
+    elif isinstance(table, TableSubjects):
+        chunk, continued, sizes = table.usages, False, table.sizes
     else:
         if count > MAX_STREAMED_USAGES:
             failed = store.tables is not None and store.tables.failed(store.generation)
@@ -259,12 +287,22 @@ async def read_usage_tab(
         except (SparqlError, RDFSyntaxError):
             logger.exception("Couldn't read the usages of %s", logged_iri(iri))
             return unshown()
-        pages = page_count(len(usages), page_size)  # no blank pages for usages counted but not listed
-        if page > pages:
-            raise PageNotFoundError(f"page {page} of {pages} listed")
-        ordered = await read_derived(request, lambda connection: sorted_usages(connection, usages), state)
-        chunk = ordered[start : start + page_size]
-        continued = bool(chunk) and start > 0 and ordered[start - 1].subject == chunk[0].subject
+        if per_subject is None:
+            pages = page_count(len(usages), page_size)  # no blank pages for usages counted but not listed
+            if page > pages:
+                raise PageNotFoundError(f"page {page} of {pages} listed")
+            ordered = await read_derived(request, lambda connection: sorted_usages(connection, usages), state)
+            chunk = ordered[start : start + page_size]
+            continued = bool(chunk) and start > 0 and ordered[start - 1].subject == chunk[0].subject
+        else:
+            ordered = await read_derived(request, lambda connection: sorted_usages(connection, usages), state)
+            runs = [each for _, each in _grouped(ordered)]
+            subjects, pages = len(runs), page_count(len(runs), page_size)
+            if page > pages:
+                raise PageNotFoundError(f"page {page} of {pages} subjects listed")
+            picked = runs[start : start + page_size]
+            chunk = [usage for each in picked for usage in each[:per_subject]]
+            continued, sizes = False, [len(each) for each in picked]
     try:
         shown, left_out = await read_usage_page(store, iri, chunk, continued)
     except TooManyAxiomsError as error:
@@ -273,6 +311,9 @@ async def read_usage_tab(
     except (SparqlError, RDFSyntaxError, FragmentError):
         logger.exception("Couldn't show page %d of the usages of %s", page, logged_iri(iri))
         return unshown()
+    if sizes is not None:  # a group per subject, in order, then any axioms no subject claims (`read_usage_page`)
+        counted = [group.model_copy(update={"usages": size}) for group, size in zip(shown, sizes, strict=False)]
+        shown = counted + shown[len(counted) :]
     mentioned: list[str] = [group.subject for group in shown if group.subject is not None]
     mentioned += (each for group in shown for axiom in group.axioms for each in axiom.iris())
     prefix: str = request.app.state.settings.reserved_prefix
@@ -280,7 +321,15 @@ async def read_usage_tab(
     links = await read_derived(
         request, lambda connection: read_entity_links(connection, mentioned, prefix, root), state
     )
-    return UsageTab(count=count, page=page, pages=pages, groups=shown, annotations_left_out=left_out, links=links)
+    return UsageTab(
+        count=count,
+        page=page,
+        pages=pages,
+        groups=shown,
+        subjects=subjects,
+        annotations_left_out=left_out,
+        links=links,
+    )
 
 
 class UsagePage(NamedTuple):

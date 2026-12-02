@@ -798,8 +798,12 @@ by value. Fuseki can (`?s ?p <entity>`), so P-27 keeps two things instead ([S-7 
        rank, then source, predicate, value and root, as `sorted_usages` orders a stream, into a `WITHOUT ROWID`
        table keyed by (entity, position), in key order. A subject's usages of a property as predicate are alike, so
        their place among the subject's values is the row's number less its peers' first.
-    5. Each entity's count is the listed usages plus the triples with a blank subject the owner map lacks, as Fuseki's
-       count has them (`browl.usages.count_usages`), so the label doesn't change when the table is ready.
+    5. Another `INSERT … SELECT` groups each entity's usages by subject into `usage_subject`: each subject's run of
+       positions (its first and how many), numbered in the tab's order, the usages with no subject as one, so the JSON
+       API's page of subjects (2.13) is a range of it and one range of `usage` per subject, capped. _(P-33)_
+    6. Each entity's count is the listed usages plus the triples with a blank subject the owner map lacks, as Fuseki's
+       count has them (`browl.usages.count_usages`), so the label doesn't change when the table is ready; its row also
+       holds how many subjects it has.
   - **Each row** stores the usage's source, subject (`entity.id`, else a term), the axiom's kind
     (`UsageKind`: from its main predicate, an assertion for any predicate not among OWL's, RDF's and RDFS's axioms',
     an axiom annotation, or no subject) and main predicate (for an assertion, its property), for U-34's filters, and
@@ -2370,13 +2374,13 @@ Settled in P-33:
   `MAX_GROUP_NAMES`. A class's children are its subclasses; its members, and an individual's types, have their own
   routes. Later: several hierarchies in one request, and, for relation trees, where an edge came from
   (`SubClassOf(P some D)` or an equivalence definition), an optional field the models can gain without breaking.
-- **Paging.** Paged routes take a 1-based `page=` and `page_size=`, which defaults to the HTML page's size and may not
-  exceed a per-route maximum (400 if it does, not a smaller page): children and roots 500 (`CHILD_PAGE`), up to 1,000;
-  Usage 50 (`PAGE_USAGES`), up to 200; individuals 50 (`PAGE_MEMBERS`), up to 500; search 50, up to 100 (search's
-  `MAX_LIMIT`). Every page has one envelope: `page`, `page_size`, `total`, `total_exact` and `items`. `total_exact` is
-  false where the count stops early: search counts at most `MAX_COUNT` results and pages no deeper than `MAX_OFFSET`.
-  Responses aren't cached: each page is one indexed SQLite read, or a range of the usage table, but for Usage of a
-  heavily used entity while that table is built, which is brief (measure later if it matters).
+- **Paging.** Paged routes take a 1-based `page=` and `page_size=`, which defaults to the HTML page's size (Usage's
+  apart) and may not exceed a per-route maximum (400 if it does, not a smaller page): children and roots 500
+  (`CHILD_PAGE`), up to 1,000; Usage 25 subjects (`USAGE_PAGE`), up to 100; individuals 50 (`PAGE_MEMBERS`), up to 500;
+  search 50, up to 100 (search's `MAX_LIMIT`). Every page has one envelope: `page`, `page_size`, `total`, `total_exact`
+  and `items`. `total_exact` is false where the count stops early: search counts at most `MAX_COUNT` results and pages
+  no deeper than `MAX_OFFSET`. Responses aren't cached: each page is one indexed SQLite read, or a range of the usage
+  table, but for Usage of a heavily used entity while that table is built, which is brief (measure later if it matters).
 - **Axioms.** One Pydantic model per axiom kind (`SubClassOf`, `DisjointClasses`, …), each a subclass of one base,
   served as a union discriminated by `kind`, so the OpenAPI schema documents each. Each carries its kind, its
   Manchester text as the entity's frame shows it (the part after the frame keyword, e.g. the superclass expression),
@@ -2406,9 +2410,14 @@ Settled in P-33:
   `read_nodes` take `group_names=None` for every member of a group, `read_usage_tab` and `read_member_page` a page
   size, `SearchQuery.exact` stops before the prefix matches). Details settled while building:
   - A page past the last is 404 (page 1 always exists, empty if there's nothing). `page` is at most 10⁹.
-  - The Usage page's `page_size` and `total` count usages, and its `items` are the usages by subject, as the tab
-    groups them. A heavily used entity's usages waiting for the usage table get 503 with `Retry-After` (the tab's
-    poll interval); usages or an individual's types that can't be read get 500. The annotations and axioms panels
+  - The Usage page is paged by subject: its `items` are the usages by subject, as the tab groups them, the usages
+    with no single subject as one, and `page_size` and `total` count them; `usages` gives the entity's count, as the
+    tab's label. A group lists the axioms of its subject's first `PAGE_USAGES` (50) usages, and says how many it has
+    in all (`usages`), so a page holds at most 100 × 50; a page of such subjects can be too large to give (500), when
+    a smaller `page_size` helps. From the usage table, a page is one range of `usage_subject` and a capped range of
+    `usage` per subject (2.5); before it's built, the stream is grouped as the tab's is. The HTML tab still pages by
+    usage. A heavily used entity's usages waiting for the usage table get 503 with `Retry-After` (the tab's poll
+    interval); usages or an individual's types that can't be read get 500. The annotations and axioms panels
     report theirs as the page does: no groups, with `too_many` or a reason annotations were left out.
   - Every enumerated value the API gives or takes is in lower case, its words joined by dashes: entity types
     (`class`, `object-property`, `named-individual`, …) in the header, search's `type=`, its results and common

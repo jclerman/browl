@@ -92,8 +92,11 @@ VERSION_PATH = f"{API_PATH}/v1"
 MAX_CHILD_PAGE = 1_000
 """The largest `page_size` of a page of children or roots."""
 
-MAX_USAGE_PAGE = 200
-"""The largest `page_size` of a page of usages."""
+USAGE_PAGE = 25
+"""The default `page_size` of a page of usages, which counts subjects."""
+
+MAX_USAGE_PAGE = 100
+"""The largest `page_size` of a page of usages, which counts subjects; each lists at most `PAGE_USAGES` usages."""
 
 MAX_MEMBER_PAGE = 500
 """The largest `page_size` of a page of individuals."""
@@ -409,17 +412,19 @@ async def entity_usage(
     iri: IRIParam,
     page: PageParam = 1,
     page_size: Annotated[
-        int, Query(ge=1, le=MAX_USAGE_PAGE, description="How many usages a page holds.")
-    ] = PAGE_USAGES,
+        int, Query(ge=1, le=MAX_USAGE_PAGE, description="How many subjects a page holds, each with its usages.")
+    ] = USAGE_PAGE,
 ) -> UsagePage:
     """Return a page of an entity's Usage tab: the axioms of other entities that mention it, by subject.
 
-    An entity with very many usages may wait for the usage table's build after a load: 503, with `Retry-After`.
+    A page holds `page_size` subjects, by name, those with no single subject as one, each with how many usages it has
+    and the axioms of its first `PAGE_USAGES`. An entity with very many usages may wait for the usage table's build
+    after a load: 503, with `Retry-After`.
     """
     state = await request.app.state.jobs.current()
     await _entities(request, state, iri)
     try:
-        usage = await read_usage_tab(request, state, iri, page, page_size)
+        usage = await read_usage_tab(request, state, iri, page, page_size, per_subject=PAGE_USAGES)
     except PageNotFoundError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"Page {page} is past the last.") from error
     if usage.preparing:
@@ -430,13 +435,13 @@ async def entity_usage(
         )
     if usage.too_many:
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "The page's usages are too large to give.")
-    if usage.groups is None or usage.count is None:
+    if usage.groups is None or usage.count is None or usage.subjects is None:
         raise _unreadable("usages")
     links = usage.links
     groups = [
         UsageGroup(
             subject=None if group.subject is None else linked([group.subject], links)[0],
-            continued=group.continued,
+            usages=group.usages,
             axioms=[whole_axiom(axiom, links) for axiom in group.axioms],
         )
         for group in usage.groups
@@ -444,8 +449,9 @@ async def entity_usage(
     return UsagePage(
         page=page,
         page_size=page_size,
-        total=usage.count,
+        total=usage.subjects,
         items=groups,
+        usages=usage.count,
         annotations_left_out=left_out(usage.annotations_left_out),
     )
 

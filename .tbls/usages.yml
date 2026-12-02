@@ -81,6 +81,16 @@ comments:
       detail: >-
         For a triple with the entity as predicate, its place among its subject's values of it
         (browl.usages.Usage.index); for a root, the derived database's usage_root.id; else 0.
+  - table: usage_subject
+    tableComment: >-
+      Every entity's usages by subject: each run of its usages, in the Usage tab's order, that share a subject (an
+      entity, an IRI that's no entity's, or none), so the JSON API's page of subjects is one range read
+      (browl.usages.read_table_subjects).
+    columnComments:
+      entity: The entity they're usages of, by the derived database's entity.id.
+      number: The subject's place among the entity's subjects, from 0, in the tab's order.
+      position: The position of the subject's first usage (usage.position).
+      size: How many usages the subject has, at positions from position on.
   - table: usage_count
     tableComment: >-
       Per entity with usages, how many it has and how many can be listed; an entity with no row has none.
@@ -90,3 +100,4 @@ comments:
       count: >-
         How many usages it has, as browl.usages.count_usages counts them: the listed ones, and those in triples with a
         blank subject the owner map lacks, such as anonymous individuals'.
+      subjects: How many subjects its listed usages have (its rows in usage_subject), those with none counting as one.

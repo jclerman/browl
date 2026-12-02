@@ -183,6 +183,79 @@
       "def": "CREATE TABLE usage (\n    entity INTEGER NOT NULL,\n    position INTEGER NOT NULL,\n    subject INTEGER,\n    subject_term INTEGER,\n    source INTEGER NOT NULL,\n    kind INTEGER NOT NULL,\n    predicate INTEGER,\n    detail INTEGER NOT NULL,\n    PRIMARY KEY (entity, position)\n) WITHOUT ROWID"
     },
     {
+      "name": "usage_subject",
+      "type": "table",
+      "comment": "Every entity's usages by subject: each run of its usages, in the Usage tab's order, that share a subject (an entity, an IRI that's no entity's, or none), so the JSON API's page of subjects is one range read (browl.usages.read_table_subjects).",
+      "columns": [
+        {
+          "name": "entity",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "The entity they're usages of, by the derived database's entity.id."
+        },
+        {
+          "name": "number",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "The subject's place among the entity's subjects, from 0, in the tab's order."
+        },
+        {
+          "name": "position",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "The position of the subject's first usage (usage.position)."
+        },
+        {
+          "name": "size",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "How many usages the subject has, at positions from position on."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "sqlite_autoindex_usage_subject_1",
+          "def": "PRIMARY KEY (entity, number)",
+          "table": "usage_subject",
+          "columns": [
+            "entity",
+            "number"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "entity",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (entity)",
+          "table": "usage_subject",
+          "columns": [
+            "entity"
+          ]
+        },
+        {
+          "name": "number",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (number)",
+          "table": "usage_subject",
+          "columns": [
+            "number"
+          ]
+        },
+        {
+          "name": "sqlite_autoindex_usage_subject_1",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (entity, number)",
+          "table": "usage_subject",
+          "columns": [
+            "entity",
+            "number"
+          ]
+        }
+      ],
+      "def": "CREATE TABLE usage_subject (\n    entity INTEGER NOT NULL,\n    number INTEGER NOT NULL,\n    position INTEGER NOT NULL,\n    size INTEGER NOT NULL,\n    PRIMARY KEY (entity, number)\n) WITHOUT ROWID"
+    },
+    {
       "name": "usage_count",
       "type": "table",
       "comment": "Per entity with usages, how many it has and how many can be listed; an entity with no row has none.",
@@ -204,6 +277,12 @@
           "type": "INTEGER",
           "nullable": false,
           "comment": "How many usages it has, as browl.usages.count_usages counts them: the listed ones, and those in triples with a blank subject the owner map lacks, such as anonymous individuals'."
+        },
+        {
+          "name": "subjects",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "How many subjects its listed usages have (its rows in usage_subject), those with none counting as one."
         }
       ],
       "constraints": [
@@ -217,7 +296,7 @@
           ]
         }
       ],
-      "def": "CREATE TABLE usage_count (\n    entity INTEGER PRIMARY KEY,\n    listed INTEGER NOT NULL,\n    count INTEGER NOT NULL\n)"
+      "def": "CREATE TABLE usage_count (\n    entity INTEGER PRIMARY KEY,\n    listed INTEGER NOT NULL,\n    count INTEGER NOT NULL,\n    subjects INTEGER NOT NULL\n)"
     }
   ],
   "relations": [

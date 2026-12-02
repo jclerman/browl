@@ -544,28 +544,35 @@ class Parents(BaseModel):
 
 
 class UsageGroup(BaseModel):
-    """A subject's usages of the entity on a page of its Usage tab, or those with no single subject.
+    """A subject's usages of the entity, from its Usage tab, or those with no single subject: a page's item.
 
     Attributes:
-        subject: The entity whose axioms they are; None for those with no single subject.
-        continued: Whether the subject's usages started on an earlier page.
+        subject: The entity whose axioms they are, or an IRI that's no entity's; None for those with no single subject.
+        usages: How many usages the subject has in all. Its axioms are those of its first
+            `browl.usage_tab.PAGE_USAGES` (50), so they may be fewer. None for axioms no subject on the page claims,
+            which none should be.
         axioms: The axioms, whole, by kind and text.
     """
 
     model_config = ConfigDict(frozen=True)
 
     subject: EntityLink | None
-    continued: bool = False
+    usages: int | None
     axioms: list[AnyAxiom]
 
 
 class UsagePage(Page[UsageGroup]):
-    """A page of an entity's Usage tab: `page_size` and `total` count usages; `items` holds them by subject.
+    """A page of an entity's Usage tab, by subject: `page_size` and `total` count subjects, as `items` holds them.
+
+    The usages with no single subject count as one subject. Rarely, a page ends with a group of axioms no subject on it
+    claims, which `page_size` doesn't count.
 
     Attributes:
+        usages: How many usages the entity has in all, as its Usage tab's label counts them; some may not be listed.
         annotations_left_out: Why the axioms are without their annotations, if they are; else None.
     """
 
+    usages: int
     annotations_left_out: LeftOut | None = None
 
 
