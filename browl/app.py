@@ -9,6 +9,7 @@ from typing import Literal
 
 import httpx2
 from fastapi import APIRouter, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
@@ -17,6 +18,8 @@ import browl
 from browl import (
     admin,
     admins_page,
+    api,
+    api_tokens,
     auth,
     derived,
     imports,
@@ -34,7 +37,7 @@ from browl.admins import AdminStore
 from browl.derived import DerivedReader, NotCurrentError
 from browl.fuseki import FusekiClient, dataset_clause, ping
 from browl.jobs import STATE_DB, JobContext, JobRunner, JobState, Stage, StageFunction
-from browl.pages import STATIC_DIR, PageFrame, SiteGate, derived_not_current
+from browl.pages import API_PATH, STATIC_DIR, PageFrame, SiteGate, derived_not_current
 from browl.precache.core import has_loaded_imports
 from browl.settings import Settings, load_settings
 from browl.usage_tables import UsageTables
@@ -186,11 +189,15 @@ def create_app(
     app.state.settings = settings
     app.state.oidc = auth.oidc_client(settings, oidc_transport)
     app.state.admins = AdminStore(settings.data_dir / STATE_DB)  # the job runner creates and migrates it
+    app.state.api_tokens = api_tokens.TokenStore(settings.data_dir / STATE_DB)  # likewise
     app.state.exchange_limit = auth.ExchangeLimit()
     app.include_router(router, prefix=reserved)
     app.include_router(auth.router, prefix=reserved)
     app.include_router(admin.router, prefix=reserved)
     app.include_router(admins_page.router, prefix=reserved)
+    app.include_router(api_tokens.router, prefix=reserved)
+    app.include_router(api.public, prefix=reserved)
+    app.include_router(api.router, prefix=reserved)
     app.include_router(lookup.reserved_router, prefix=reserved)
     app.include_router(trees.router, prefix=reserved)
     app.include_router(search_page.router, prefix=reserved)
@@ -198,10 +205,16 @@ def create_app(
     app.mount(f"{reserved}/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(lookup.catch_all_router)  # last, so every other route comes first (§2.3, Lookup)
     no_pages = [f"{reserved}/health", f"{reserved}/static"]
-    app.add_middleware(SiteGate, exempt=[*no_pages, f"{reserved}/admin"])
-    # Outside the gate, so its "loading" and "not available" pages have the frame too.
-    app.add_middleware(PageFrame, passthrough=no_pages, csp_exempt=[f"{reserved}/admin/docs"])
+    app.add_middleware(SiteGate, exempt=[*no_pages, f"{reserved}/admin", *api.public_paths(reserved)])
+    # Outside the gate, so its "loading" and "not available" pages have the frame too. The API's JSON needs no link.
+    app.add_middleware(
+        PageFrame,
+        passthrough=[*no_pages, f"{reserved}/{API_PATH}"],
+        csp_exempt=[f"{reserved}/admin/docs", f"{reserved}/{api.VERSION_PATH}/docs"],
+    )
     app.add_middleware(auth.AdminMark, passthrough=no_pages)
+    # Outside the gate and the admin check, so their refusals, and preflights, get the API's CORS headers.
+    app.add_middleware(api.ApiCors)
     # Outermost, so every layer within can read the session. Lax, so the session comes back with Google's redirect.
     app.add_middleware(
         SessionMiddleware,
@@ -214,4 +227,5 @@ def create_app(
     app.add_exception_handler(NotCurrentError, derived_not_current)
     app.add_exception_handler(auth.SignInRequiredError, auth.sign_in_required)
     app.add_exception_handler(auth.NotAdminError, auth.not_admin)
+    app.add_exception_handler(RequestValidationError, api.validation_error)
     return app

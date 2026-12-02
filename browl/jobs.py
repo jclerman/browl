@@ -146,6 +146,18 @@ MIGRATIONS: list[str] = [
     DROP TABLE sign_out;
     ALTER TABLE sign_out_new RENAME TO sign_out;
     """,
+    # Version 10 (P-33): the JSON API's tokens, each by its SHA-256 digest, never the token itself.
+    """
+    CREATE TABLE api_token (
+        id INTEGER PRIMARY KEY,
+        digest TEXT NOT NULL UNIQUE,
+        owner TEXT NOT NULL CHECK (owner = lower(owner)),
+        label TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        last_used_at TEXT
+    );
+    CREATE INDEX api_token_owner ON api_token (owner);
+    """,
 ]
 """The persistent database's schema migrations: entry n migrates from version n to n + 1."""
 
