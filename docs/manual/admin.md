@@ -150,7 +150,8 @@ you):
 curl -H "Authorization: Bearer browl_…" "https://your.site/_browl/api/v1/entity?iri=http://purl.obolibrary.org/obo/UBERON_0000948"
 ```
 
-On the **API tokens** page, give a token a label and choose **Create**. The token is shown once, then: copy it at once.
+On the **API tokens** page, give a token a label and choose **Create**. A token is `browl_` and a random UUID, such as
+`browl_0b6c8f3e-6f1a-4c5d-9e2b-7a4d1c3e5f60`. It's shown once, then: copy it at once.
 browl keeps only a digest of it, so can't show it again; create another if you lose it. The page lists your tokens,
 with when each was created and last used; **Revoke** one to stop it working at once. A token works only while its
 owner is an admin, so removing an admin stops their tokens too. Each admin sees and revokes only their own.

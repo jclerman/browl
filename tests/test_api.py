@@ -20,7 +20,7 @@ from browl import owl
 from browl.admin import SWAGGER_UI_URL
 from browl.annotations import LiteralValue
 from browl.api_models import AXIOM_MODELS
-from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest
+from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest, is_token, new_token
 from browl.auth import SESSION_COOKIE
 from browl.derived import EntityType
 from browl.hierarchy_column import IndividualTypes
@@ -327,7 +327,7 @@ def create(client: TestClient, label: str = "laptop") -> str:
     response = client.post(TOKENS, data={"label": label}, headers=SAME_SITE)
     assert response.status_code == 200, response.text
     token = response.text.split('<code class="token" dir="ltr">', 1)[1].split("<", 1)[0]
-    assert token.startswith(TOKEN_PREFIX)
+    assert is_token(token)
     return token
 
 
@@ -351,6 +351,7 @@ def test_refused_without_access(secured: TestClient) -> None:
     assert "API token" in response.json()["detail"]
     assert secured.get(f"{API}/ontology").status_code == 200  # public
     assert with_token(secured, "browl_not-a-token") == 401
+    assert with_token(secured, new_token()) == 401  # well formed, but unknown
     response = secured.get(f"{API}/entity", params={"iri": HASH}, headers={"Authorization": "Basic eDp5"})
     assert response.status_code == 401
 
@@ -471,7 +472,8 @@ def test_database_error(secured: TestClient, monkeypatch: pytest.MonkeyPatch) ->
         raise sqlite3.OperationalError("disk I/O error")
 
     monkeypatch.setattr(TokenStore, "find", broken)
-    assert with_token(secured, "browl_x") == 500
+    assert with_token(secured, new_token()) == 500
+    assert with_token(secured, "browl_x") == 401  # not a token's form, so not looked up
 
 
 # Entities.

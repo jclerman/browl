@@ -10,8 +10,8 @@ removing an admin disables their tokens at once.
 import asyncio
 import hashlib
 import logging
-import secrets
 import sqlite3
+import uuid
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -44,9 +44,6 @@ LAST_USED_STEP = timedelta(minutes=1)
 MAX_FORM_BYTES = 4096
 """The largest request body the API tokens page's forms accept: a label or a token's number, with room to spare."""
 
-_TOKEN_BYTES = 32
-"""The random bytes in a token, after its prefix."""
-
 bearer = HTTPBearer(auto_error=False, description="An API token, which an admin creates on the API tokens page.")
 """The API's `Authorization: Bearer …` header; absent or of another scheme, it's None, and a session may be used."""
 
@@ -74,15 +71,39 @@ def digest(token: str) -> str:
     """Return a token's SHA-256 digest, in hex, as the table stores it.
 
     Examples:
-        >>> digest("browl_x")[:16]
-        '3be9e754a0e1464f'
+        >>> digest("browl_0b6c8f3e-6f1a-4c5d-9e2b-7a4d1c3e5f60")[:16]
+        '03407a864da6c612'
     """
     return hashlib.sha256(token.encode()).hexdigest()
 
 
 def new_token() -> str:
-    """Return a new random token: `TOKEN_PREFIX`, then 43 URL-safe characters."""
-    return f"{TOKEN_PREFIX}{secrets.token_urlsafe(_TOKEN_BYTES)}"
+    """Return a new random token: `TOKEN_PREFIX`, then a random (version 4) UUID, which `os.urandom` draws.
+
+    That's 122 random bits, in the UUID's 36-character form, e.g. `browl_0b6c8f3e-6f1a-4c5d-9e2b-7a4d1c3e5f60`.
+    """
+    return f"{TOKEN_PREFIX}{uuid.uuid4()}"
+
+
+def is_token(text: str) -> bool:
+    """Return whether a text has a token's form (`new_token`), so one that hasn't is refused without a lookup.
+
+    Examples:
+        >>> is_token("browl_0b6c8f3e-6f1a-4c5d-9e2b-7a4d1c3e5f60")
+        True
+        >>> is_token("browl_0B6C8F3E-6F1A-4C5D-9E2B-7A4D1C3E5F60")  # not as `new_token` writes it
+        False
+        >>> is_token("browl_0b6c8f3e-6f1a-1c5d-9e2b-7a4d1c3e5f60")  # version 1
+        False
+    """
+    rest = text.removeprefix(TOKEN_PREFIX)
+    if rest == text:
+        return False
+    try:
+        parsed = uuid.UUID(rest)
+    except ValueError:
+        return False
+    return parsed.version == 4 and str(parsed) == rest
 
 
 def parse_label(text: str) -> str:
@@ -237,7 +258,8 @@ async def require_api_access(
             if user is not None and await asyncio.to_thread(has_api_access, settings, admins, user):
                 return
             raise _refused("An API token (Authorization: Bearer …) or an admin's session is required.")
-        token = await asyncio.to_thread(tokens.find, credentials.credentials)
+        given = credentials.credentials
+        token = await asyncio.to_thread(tokens.find, given) if is_token(given) else None
         if token is None or not await asyncio.to_thread(has_api_access, settings, admins, token.owner):
             raise _refused("The API token isn't valid: it's unknown, revoked, or its owner has no API access.")
         await asyncio.to_thread(tokens.used, token, datetime.now(UTC))

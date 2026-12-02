@@ -2200,8 +2200,10 @@ applied to `async` handlers, because it would store unrun coroutine objects rath
   created and last used. A request's token is valid while it's unrevoked and its owner is an admin, checked on each
   request, so removing an admin disables their tokens. Later, an "api-access" permission, granted by a role of its own
   (name TBD), replaces the admin check ([2.13](#213-url-space-for-the-services-own-pages), JSON API), in one place,
-  `browl.api_tokens.has_api_access`, which also decides for a signed-in session. A token is `browl_` and 43 random
-  URL-safe characters (32 bytes), so a leaked one is recognizable; revoking deletes its row. An admin holds at most
+  `browl.api_tokens.has_api_access`, which also decides for a signed-in session. A token is `browl_` and a random
+  (version 4) UUID, `browl_` + `str(uuid.uuid4())`, whose 122 random bits come from `os.urandom`; the prefix makes a
+  leaked one recognizable, and a bearer value not of that form is refused without a lookup. Revoking deletes its row.
+  An admin holds at most
   `MAX_TOKENS` (100). Its last use is recorded to within a minute (`LAST_USED_STEP`), so a busy client writes the
   database at most once a minute. _(P-33)_
 - `AUTH_DISABLED=true` turns authentication off for development. It logs a prominent warning at startup and is never the
