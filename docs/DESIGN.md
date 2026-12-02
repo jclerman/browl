@@ -2186,7 +2186,8 @@ applied to `async` handlers, because it would store unrun coroutine objects rath
 ### 2.11 Authentication and admins
 
 - Google sign-in via OpenID Connect (Authlib); the session is a signed cookie. Only routes under
-  `/{RESERVED_PREFIX}/admin` require it. _(Q16)_
+  `/{RESERVED_PREFIX}/admin` require it, and the JSON API's non-public routes, which also take an API token. _(Q16;
+  P-33)_
 - An admin is a signed-in user whose verified email is in the seed list (from configuration) or in the `admin` table in
   a persistent SQLite file. Seed admins can't be removed in the UI. Whole-domain rules are not supported. _(Q16a)_
 - Email addresses are shown lowercased, as configured, added or signed in with, but compared in one canonical form
@@ -2194,6 +2195,11 @@ applied to `async` handlers, because it would store unrun coroutine objects rath
   ignores, so `J.Doe@gmail.com` and `jdoe@gmail.com` are one admin. The `admin` and `sign_out` tables are keyed by
   it; `admin` also keeps the address as added, to show. Gmail's other equivalences (`+` tags, `googlemail.com`)
   aren't applied. _(P-23)_
+- API tokens _(P-33)_: an admin creates and revokes their own on the admin pages. A token is shown once, when created;
+  the persistent SQLite file keeps only its SHA-256 digest, with its owner's canonical email, a label, and when it was
+  created and last used. A request's token is valid while it's unrevoked and its owner is an admin, checked on each
+  request, so removing an admin disables their tokens. Later, an "api-access" permission, granted by a role of its own
+  (name TBD), replaces the admin check ([2.13](#213-url-space-for-the-services-own-pages), JSON API).
 - `AUTH_DISABLED=true` turns authentication off for development. It logs a prominent warning at startup and is never the
   default. _(Q16)_
 
@@ -2310,8 +2316,8 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | `admin/sign-in?next=…`, `admin/oidc-callback`, `admin/sign-out` | Sign-in with Google, Google's redirect back, and sign-out (a POST): the admin routes anyone may use ([2.11](#211-authentication-and-admins), P-22) |
 | `admin/upload` | The upload form (A-2, A-3) and the load job's status. The form is parsed as it streams in, the file written straight to the jobs volume, never held whole in memory or spooled to a temporary file; its reasoner field must come before its file. The job is claimed only once the file's name has been checked and its first 8 KiB found to look like the syntax the name says, so a malformed request or a mislabelled, OWL/XML or compressed file leaves the served ontology alone. A post a browser sent from another site's page (by `Sec-Fetch-Site`) is refused, against CSRF (P-6). While a job runs, the form is disabled, and a post (e.g. from a page loaded earlier) is refused with 409. With JS, `static/upload.js` sends the form from the page (an `XMLHttpRequest`, for its upload progress; htmx's swaps don't fit a response that's a redirect or a whole refusal page): under the form, a progress bar and the bytes sent of the file's size, and the Upload button disabled from the click until the response, so a large upload can't be sent twice (a second post would be refused, and the browser would abandon the first). The response's redirect is then followed, as by the plain form; a refused upload's page takes the place of the page's content, polling while a job runs. The status doesn't poll while the form is sent, so a poll can't find a refused upload's job ended and load the page afresh, losing the refusal. Without JS (U-17), the plain form posts (P-31) |
 | `admin/status` | The load job's outcome (running, ready or failed), start time and elapsed time. A stepper: a box per stage, each the same width, colored by its state (done, running, not started, failed, or skipped, as reasoning is without a reasoner), with an icon, the state's label, a tooltip saying what the stage does (`browl.job_view.STAGE_LABELS`), the reasoner's name under reasoning's, and how long the stage took, or the current one's time so far (P-31). Below it, a details panel for the running stage: its label and time so far, what it's doing (`detail`, and the IRI it's on, `detail_iri`), and a progress bar when it can tell how far it has got (P-31). Then the failure's reason, the uploaded file (name, syntax, size), the triple count and the imports, collapsed unless one was dropped (A-5, A-6); and once the job has ended, "After publishing": a panel for each background build still running, such as the usage table's (P-27c), with its time so far and progress, or a line saying it failed (P-31). An HTML fragment for htmx requests (`HX-Request`), which polls itself while a job runs (a poll that finds the job ended gets `HX-Redirect` to a fresh GET of the page it's on, the upload page if `HX-Current-URL` has its path, else the status page), and while a background build runs, with `?background`, which gets no redirect; else a page, which polls the same way, or refreshes itself while a job runs if JS is off (P-5) |
-| `admin/docs`, `admin/openapi.json` | FastAPI's API docs (Swagger UI only, no ReDoc), as admin routes, so admin sign-in covers them; moved from FastAPI's default root paths, where they would shadow ontology entities. Swagger UI loads its assets from a CDN at an exact pinned version: an accepted exception to the no-CDN rule ([2.2](#22-libraries-and-components)), for admin pages only (P-5) |
-| `api/…` | JSON API (U-42, P-33), below |
+| `admin/docs`, `admin/openapi.json` | FastAPI's API docs (Swagger UI only, no ReDoc), as admin routes, so admin sign-in covers them; moved from FastAPI's default root paths, where they would shadow ontology entities. Swagger UI loads its assets from a CDN at an exact pinned version: an accepted exception to the no-CDN rule ([2.2](#22-libraries-and-components)), for admin pages and the public API docs, `api/v1/docs`, only (P-5, P-33) |
+| `api/v1/…` | JSON API (U-42, P-33), below |
 | `health` | Liveness check for the container; also reports whether Fuseki answers |
 
 While a load job runs, every other URL (the ontology's pages, the other routes above, and paths nothing serves) gets
@@ -2326,31 +2332,72 @@ failure reason is shown only on the admin status (P-5).
 Pages link to the service's own routes by root-relative paths, never by URLs built from the request's scheme and
 `Host`, which a proxy may change and a client may forge (P-5).
 
-**JSON API** (U-42, P-33). Read-only routes that return, as JSON, the same data the HTML pages show,
+**JSON API** (U-42, P-33). Read-only routes under `api/v1/` that return, as JSON, the same data the HTML pages show,
 from the same functions ([2.8](#28-entity-pages), "Panel data apart from its HTML"). An entity is named by its IRI in
-the query string, as in `iri?iri=…`, so hash IRIs and IRIs that share a URL need no special handling. The routes, tentatively:
+the query string, as in `iri?iri=…`, so hash IRIs and IRIs that share a URL need no special handling. The version in
+the path leaves room for incompatible changes, such as relation trees (U-38) changing what parents and children mean.
 
-| Path | Returns |
-| --- | --- |
-| `api/entity?iri=…` | The page header: IRI, CURIE, display name, entity type, equivalent entities |
-| `api/entity/annotations?iri=…` | The annotations panel, grouped by property |
-| `api/entity/axioms?iri=…` | The logical-axioms panel, grouped by kind (SubClass Of, Equivalent To, …) |
-| `api/entity/parents?iri=…`, `api/entity/children?iri=…` | Direct parents or children in the entity's hierarchy, with child and descendant counts (U-7) |
-| `api/entity/usage?iri=…&page=…` | One page of the Usage tab (U-26) |
-| `api/entity/individuals?iri=…&page=…` | _(P-48)_ One page of a class's Individuals tab (U-18) |
-| `api/individuals?page=…` | _(P-48)_ One page of the list of individuals; an empty list if there are none |
-| `api/search?q=…` | Search results, with the filters of U-10 |
-| `api/ontology` | The home page's metadata (U-1) |
+| Path | Returns | Access |
+| --- | --- | --- |
+| `api/v1/info` | browl's name and version (`browl.__version__`) | Public |
+| `api/v1/ontology` | The home page's metadata (U-1) | Public |
+| `api/v1/docs`, `api/v1/openapi.json` | Swagger UI and the OpenAPI schema of the `api/v1/` routes only | Public |
+| `api/v1/entity?iri=…` | The page header: IRI, CURIE, display name, entity types, equivalent entities | API |
+| `api/v1/entity/annotations?iri=…` | The annotations panel, grouped by property, with axiom annotations (P-49) | API |
+| `api/v1/entity/axioms?iri=…` | The logical-axioms panel, grouped by kind (SubClass Of, Equivalent To, …), and an individual's property assertions (P-47) | API |
+| `api/v1/entity/parents?iri=…&hierarchy=…` | Direct parents in a hierarchy, with child and descendant counts (U-7); capped at `MAX_ANCESTORS`, unpaged | API |
+| `api/v1/entity/children?iri=…&hierarchy=…` | One page of direct children in a hierarchy, with their counts | API |
+| `api/v1/tree/{hierarchy}/roots` | One page of a hierarchy's roots, with their counts | API |
+| `api/v1/entity/usage?iri=…` | One page of the Usage tab (U-26) | API |
+| `api/v1/class/individuals?iri=…` | One page of a class's Individuals tab (U-18) | API |
+| `api/v1/individual/types?iri=…` | An individual's direct named types, as its hierarchy column reads them (P-47) | API |
+| `api/v1/individuals` | One page of the list of individuals; an empty page if there are none | API |
+| `api/v1/search?q=…` | One page of search results (U-10), below | API |
 
-To settle when it's built:
+Settled in P-33:
 
-- Whether the entity URL also returns JSON when asked for it with `Accept: application/json`, beside U-23's RDF.
-- Public API docs. The OpenAPI docs are admin routes today, and their CDN exception covers admin pages only; a public
-  API needs public docs, so either the exception widens or Swagger UI's assets are served from the app.
-- While no ontology is ready, the API answers 503 with a JSON body rather than the "loading" page.
-- Whether the page cache ([2.10](#210-page-cache)) also keeps JSON responses. Building one costs about the same as a
-  page's data, about 10 ms, so it may not need to.
-- Rate or size limits on routes that page through large results (children of a class with many subclasses, Usage).
+- **Hierarchies.** `hierarchy=` takes a tree page's slug (`classes`, `object-properties`, `data-properties`,
+  `annotation-properties`); relation trees (U-38) will add slugs from O-12's configuration, and a response then also
+  names the tree's property by IRI. Left out, it's the hierarchy of the entity's type; an IRI with types in more than
+  one hierarchy (punning) gets 400, listing them. A node of an equivalence group lists all its members, not
+  `MAX_GROUP_NAMES`. A class's children are its subclasses; its members, and an individual's types, have their own
+  routes. Later: several hierarchies in one request, and, for relation trees, where an edge came from
+  (`SubClassOf(P some D)` or an equivalence definition), an optional field the models can gain without breaking.
+- **Paging.** Paged routes take a 1-based `page=` and `page_size=`, which defaults to the HTML page's size and may not
+  exceed a per-route maximum (400 if it does, not a smaller page): children and roots 500 (`CHILD_PAGE`), up to 1,000;
+  Usage 50 (`PAGE_USAGES`), up to 200; individuals 50 (`PAGE_MEMBERS`), up to 500; search 50, up to 100 (search's
+  `MAX_LIMIT`). Every page has one envelope: `page`, `page_size`, `total`, `total_exact` and `items`. `total_exact` is
+  false where the count stops early: search counts at most `MAX_COUNT` results and pages no deeper than `MAX_OFFSET`.
+  Responses aren't cached: each page is one indexed SQLite read, or a range of the usage table, but for Usage of a
+  heavily used entity while that table is built, which is brief (measure later if it matters).
+- **Axioms.** One Pydantic model per axiom kind (`SubClassOf`, `DisjointClasses`, …), each a subclass of one base,
+  served as a union discriminated by `kind`, so the OpenAPI schema documents each. Each carries its kind, its
+  Manchester text as the entity's frame shows it (the part after the frame keyword, e.g. the superclass expression),
+  with full IRIs; a map from each IRI it mentions to its display name; and its annotations (P-49). Other
+  representations (e.g. OBOGraphs JSON) can be added later as further fields, without changing these.
+- **Search.** `match=exact|all`, default `exact`: a result's value is the whole query (after normalization, so
+  case-insensitively), on any searched property, so "chest" matches an entity whose synonym is "Chest", not one
+  labeled "chest wall"; `all` adds prefix matches, as the web search shows. The web search is unchanged. `type=` and
+  `property=` (repeated) filter as in U-10, and with no `property=` the same properties are searched as by the web
+  search. Each result gives the entity, the value matched, the property it matched through (IRI and display name, e.g.
+  `rdfs:label`, exact synonym) and whether the match is exact. No autocomplete route.
+- **Access.** The routes marked API require an API token (`Authorization: Bearer …`) or an admin's session cookie
+  (for Swagger UI's "Try it out" on the same site); for now a token is valid only while its owner is an admin
+  ([2.11](#211-authentication-and-admins)). Later, an "api-access" permission on a role of its own (name TBD) replaces
+  that check. Without either, 401 with a JSON body.
+- **CORS.** `api/v1/` responses send `Access-Control-Allow-Origin: *` without credentials, so a page on another site
+  can call the public routes, and the others with a token; a session cookie is never sent cross-origin.
+- **Errors and availability.** Errors are JSON (FastAPI's `{"detail": …}`): an unknown IRI is 404, a bad parameter
+  400. While no ontology is ready, the site gate (above) answers `api/v1/` routes, but `info` and the docs, with 503
+  and a JSON body, with `Retry-After` while a load runs, rather than the "loading" page.
+- **Docs.** `api/v1/docs` is public. Swagger UI loads its assets from a CDN at an exact pinned version, as
+  `admin/docs` does; the CDN exception ([2.2](#22-libraries-and-components)) widens to this page. `admin/docs` keeps
+  documenting every route.
+- **Not done.** Entity URLs don't answer `Accept: application/json`; that waits for U-23's content negotiation. Rate
+  limiting comes later, and where browl runs as replicas (e.g. on Kubernetes) belongs upstream, at the ingress. The
+  page cache (P-21) doesn't keep JSON responses.
+- **Version.** `api/v1/info` reports `browl.__version__`, which changes only at a release; deriving it from git (a
+  dynamic-versioning plugin) will tell builds between releases apart.
 
 ### 2.14 Risks
 
@@ -2496,7 +2543,7 @@ go into this document.
 | P-43 | Sticky search filters: kept in the browser on request, used by the navigation bar's box, with a "Filtered" indicator that clears them (2.6, Proposed) | U-48 | P-20 | To do | [#133](https://github.com/jclerman/browl/issues/133) |
 | P-44 | Admin search settings: name properties and their order, language ranking, properties left out, which are prose and which are searched by default, stored per ontology IRI over the environment's defaults; a settings page from the ontology's properties and languages; applied by pre-caching into a new file beside the served one (2.6, Proposed) | A-11, O-13 | P-22, P-42 | To do | [#134](https://github.com/jclerman/browl/issues/134) |
 | P-46 | Prose search: an FTS5 index of the prose properties' values, ranked by BM25, searched when chosen; the results page shows its hits apart from name matches, with the matched words marked (2.6, Proposed) | U-50 | P-42 | To do | [#140](https://github.com/jclerman/browl/issues/140) |
-| P-33 | JSON API over the pages' data: routes under `api/` returning the models the pages render (2.8, 2.13) | U-42 | P-16, P-17, P-18, P-19, P-27, P-38, P-47, P-48, P-49 | To do | [#76](https://github.com/jclerman/browl/issues/76) |
+| P-33 | JSON API over the pages' data: routes under `api/v1/` returning the models the pages render, and API tokens (2.8, 2.11, 2.13) | U-42 | P-16, P-17, P-18, P-19, P-27, P-38, P-47, P-48, P-49 | In progress | [#76](https://github.com/jclerman/browl/issues/76) |
 | P-21 | Page cache keyed by generation | O-10, N-3 | P-16 | To do | [#40](https://github.com/jclerman/browl/issues/40) |
 | P-22 | Google sign-in, admin-route protection, dev no-auth mode (cancelling a job: P-36) | A-1, O-6, O-7 | P-6 | Done | [#17](https://github.com/jclerman/browl/issues/17) |
 | P-23 | Admin list management page and persistence | A-7 | P-22 | Done | [#19](https://github.com/jclerman/browl/issues/19) |
