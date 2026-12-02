@@ -1,6 +1,6 @@
 {
   "name": "Database schema: `state`",
-  "desc": "The schema of the SQLite database browl calls `state`, which holds the app's own persistent state. These pages are generated from the code by [tbls](https://github.com/k1LoW/tbls) (`make schema-docs`; overview in [docs/SCHEMA.md](../../SCHEMA.md)): edit `.tbls/state.yml`, not them.\n\nbrowl keeps this SQLite file, `DATA_DIR/state.sqlite3`, for the load job's state (stage, generation numbers, errors), shared by all the app's workers, the admins added in the UI, and when accounts signed out. It's authoritative and persistent, and migrates forward from its recorded version when browl starts ([DESIGN.md 2.4](../../DESIGN.md#24-load-pipeline)).\n",
+  "desc": "The schema of the SQLite database browl calls `state`, which holds the app's own persistent state. These pages are generated from the code by [tbls](https://github.com/k1LoW/tbls) (`make schema-docs`; overview in [docs/SCHEMA.md](../../SCHEMA.md)): edit `.tbls/state.yml`, not them.\n\nbrowl keeps this SQLite file, `DATA_DIR/state.sqlite3`, for the load job's state (stage, generation numbers, errors), shared by all the app's workers, the admins added in the UI, when accounts signed out, and the JSON API's tokens. It's authoritative and persistent, and migrates forward from its recorded version when browl starts ([DESIGN.md 2.4](../../DESIGN.md#24-load-pipeline)).\n",
   "tables": [
     {
       "name": "job",
@@ -293,6 +293,97 @@
         }
       ],
       "def": "CREATE TABLE \"sign_out\" (\n        email TEXT PRIMARY KEY CHECK (email = lower(email)),\n        signed_out_at TEXT NOT NULL\n    )"
+    },
+    {
+      "name": "api_token",
+      "type": "table",
+      "comment": "The JSON API's tokens (DESIGN.md 2.11, P-33), managed on the admin pages' API tokens page: a request's token is valid while its row is here and its owner is an admin. Only each token's digest is kept, never the token.",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": true,
+          "comment": "The token's number, by which its owner revokes it."
+        },
+        {
+          "name": "digest",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The token's SHA-256 digest, in hex (browl.api_tokens.digest), which a request's token is looked up by."
+        },
+        {
+          "name": "owner",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The email address of the admin who created it, in its canonical form (browl.admins.canonical_email)."
+        },
+        {
+          "name": "label",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "What its owner called it, to tell it apart."
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "When it was created, ISO 8601 with a time zone."
+        },
+        {
+          "name": "last_used_at",
+          "type": "TEXT",
+          "nullable": true,
+          "comment": "When a request last used it, ISO 8601 with a time zone, to within LAST_USED_STEP (a minute); NULL if none has."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "api_token_owner",
+          "def": "CREATE INDEX api_token_owner ON api_token (owner)",
+          "table": "api_token",
+          "columns": [
+            "owner"
+          ]
+        },
+        {
+          "name": "sqlite_autoindex_api_token_1",
+          "def": "UNIQUE (digest)",
+          "table": "api_token",
+          "columns": [
+            "digest"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "id",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "api_token",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "sqlite_autoindex_api_token_1",
+          "type": "UNIQUE",
+          "def": "UNIQUE (digest)",
+          "table": "api_token",
+          "columns": [
+            "digest"
+          ]
+        },
+        {
+          "name": "-",
+          "type": "CHECK",
+          "def": "CHECK (owner = lower(owner))",
+          "table": "api_token",
+          "columns": [
+            "owner"
+          ]
+        }
+      ],
+      "def": "CREATE TABLE api_token (\n        id INTEGER PRIMARY KEY,\n        digest TEXT NOT NULL UNIQUE,\n        owner TEXT NOT NULL CHECK (owner = lower(owner)),\n        label TEXT NOT NULL,\n        created_at TEXT NOT NULL,\n        last_used_at TEXT\n    )"
     }
   ],
   "driver": {

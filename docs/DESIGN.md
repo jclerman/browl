@@ -2199,7 +2199,11 @@ applied to `async` handlers, because it would store unrun coroutine objects rath
   the persistent SQLite file keeps only its SHA-256 digest, with its owner's canonical email, a label, and when it was
   created and last used. A request's token is valid while it's unrevoked and its owner is an admin, checked on each
   request, so removing an admin disables their tokens. Later, an "api-access" permission, granted by a role of its own
-  (name TBD), replaces the admin check ([2.13](#213-url-space-for-the-services-own-pages), JSON API).
+  (name TBD), replaces the admin check ([2.13](#213-url-space-for-the-services-own-pages), JSON API), in one place,
+  `browl.api_tokens.has_api_access`, which also decides for a signed-in session. A token is `browl_` and 43 random
+  URL-safe characters (32 bytes), so a leaked one is recognizable; revoking deletes its row. An admin holds at most
+  `MAX_TOKENS` (100). Its last use is recorded to within a minute (`LAST_USED_STEP`), so a busy client writes the
+  database at most once a minute. _(P-33)_
 - `AUTH_DISABLED=true` turns authentication off for development. It logs a prominent warning at startup and is never the
   default. _(Q16)_
 
@@ -2316,6 +2320,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | `admin/sign-in?next=…`, `admin/oidc-callback`, `admin/sign-out` | Sign-in with Google, Google's redirect back, and sign-out (a POST): the admin routes anyone may use ([2.11](#211-authentication-and-admins), P-22) |
 | `admin/upload` | The upload form (A-2, A-3) and the load job's status. The form is parsed as it streams in, the file written straight to the jobs volume, never held whole in memory or spooled to a temporary file; its reasoner field must come before its file. The job is claimed only once the file's name has been checked and its first 8 KiB found to look like the syntax the name says, so a malformed request or a mislabelled, OWL/XML or compressed file leaves the served ontology alone. A post a browser sent from another site's page (by `Sec-Fetch-Site`) is refused, against CSRF (P-6). While a job runs, the form is disabled, and a post (e.g. from a page loaded earlier) is refused with 409. With JS, `static/upload.js` sends the form from the page (an `XMLHttpRequest`, for its upload progress; htmx's swaps don't fit a response that's a redirect or a whole refusal page): under the form, a progress bar and the bytes sent of the file's size, and the Upload button disabled from the click until the response, so a large upload can't be sent twice (a second post would be refused, and the browser would abandon the first). The response's redirect is then followed, as by the plain form; a refused upload's page takes the place of the page's content, polling while a job runs. The status doesn't poll while the form is sent, so a poll can't find a refused upload's job ended and load the page afresh, losing the refusal. Without JS (U-17), the plain form posts (P-31) |
 | `admin/status` | The load job's outcome (running, ready or failed), start time and elapsed time. A stepper: a box per stage, each the same width, colored by its state (done, running, not started, failed, or skipped, as reasoning is without a reasoner), with an icon, the state's label, a tooltip saying what the stage does (`browl.job_view.STAGE_LABELS`), the reasoner's name under reasoning's, and how long the stage took, or the current one's time so far (P-31). Below it, a details panel for the running stage: its label and time so far, what it's doing (`detail`, and the IRI it's on, `detail_iri`), and a progress bar when it can tell how far it has got (P-31). Then the failure's reason, the uploaded file (name, syntax, size), the triple count and the imports, collapsed unless one was dropped (A-5, A-6); and once the job has ended, "After publishing": a panel for each background build still running, such as the usage table's (P-27c), with its time so far and progress, or a line saying it failed (P-31). An HTML fragment for htmx requests (`HX-Request`), which polls itself while a job runs (a poll that finds the job ended gets `HX-Redirect` to a fresh GET of the page it's on, the upload page if `HX-Current-URL` has its path, else the status page), and while a background build runs, with `?background`, which gets no redirect; else a page, which polls the same way, or refreshes itself while a job runs if JS is off (P-5) |
+| `admin/tokens` | _(P-33)_ The admin's own API tokens ([2.11](#211-authentication-and-admins)): a form to create one, which the response shows once, and a list of them, with when each was created and last used, each with Revoke (a POST to `admin/tokens/revoke`, which asks first, as Remove on the admins page does). With `AUTH_DISABLED`, no one owns a token, so none is made |
 | `admin/docs`, `admin/openapi.json` | FastAPI's API docs (Swagger UI only, no ReDoc), as admin routes, so admin sign-in covers them; moved from FastAPI's default root paths, where they would shadow ontology entities. Swagger UI loads its assets from a CDN at an exact pinned version: an accepted exception to the no-CDN rule ([2.2](#22-libraries-and-components)), for admin pages and the public API docs, `api/v1/docs`, only (P-5, P-33) |
 | `api/v1/…` | JSON API (U-42, P-33), below |
 | `health` | Liveness check for the container; also reports whether Fuseki answers |
@@ -2393,6 +2398,27 @@ Settled in P-33:
 - **Docs.** `api/v1/docs` is public. Swagger UI loads its assets from a CDN at an exact pinned version, as
   `admin/docs` does; the CDN exception ([2.2](#22-libraries-and-components)) widens to this page. `admin/docs` keeps
   documenting every route.
+- **Built** _(P-33)_. The routes are `browl.api`, their models `browl.api_models`; they call the pages' own reads
+  (`read_annotations_panel` and `read_axioms_panel` read the Overview's panels apart, `read_children` and
+  `read_nodes` take `group_names=None` for every member of a group, `read_usage_tab` and `read_member_page` a page
+  size, `SearchQuery.exact` stops before the prefix matches). Details settled while building:
+  - A page past the last is 404 (page 1 always exists, empty if there's nothing). `page` is at most 10⁹.
+  - The Usage page's `page_size` and `total` count usages, and its `items` are the usages by subject, as the tab
+    groups them. A heavily used entity's usages waiting for the usage table get 503 with `Retry-After` (the tab's
+    poll interval); usages or an individual's types that can't be read get 500. The annotations and axioms panels
+    report theirs as the page does: no groups, with `too_many` or a reason annotations were left out.
+  - An axiom's `kind` is its node type (`SubClassOf`); an `OtherAxiom` adds `axiom_type`, the OWLAPI's name. An
+    equivalent class only the equivalence group implies is an `EquivalentClasses` with `implied: true`. A frame
+    section's `entity_kind` is `browl.owl.EntityKind`'s value (`Class`). Annotations are `browl.owl.Annotation`'s
+    JSON; the annotations panel, like the home page's data, names its IRIs in `links` (IRI, name, page).
+  - The header's equivalents are the class's equivalence group's other members, up to `MAX_EQUIVALENTS`, as the
+    Overview shows them.
+  - `hierarchy=` naming a hierarchy the IRI isn't in, or none for an IRI in no hierarchy (an individual), is 400;
+    `tree/{hierarchy}/roots` with an unknown slug is 404, as the tree page is.
+  - Search takes `values=direct` too, as the web search does; a result's property is named as the web search's
+    filter labels it; the first page lists the matching common values (§2.6) in `common`.
+  - A bad parameter is 400 on the API only; elsewhere FastAPI's 422 stands. 401 sends `WWW-Authenticate: Bearer`.
+    CORS preflights allow `GET` and the `Authorization` header.
 - **Not done.** Entity URLs don't answer `Accept: application/json`; that waits for U-23's content negotiation. Rate
   limiting comes later, and where browl runs as replicas (e.g. on Kubernetes) belongs upstream, at the ingress. The
   page cache (P-21) doesn't keep JSON responses.

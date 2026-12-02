@@ -8,8 +8,8 @@ desc: >
 
 
   browl keeps this SQLite file, `DATA_DIR/state.sqlite3`, for the load job's state (stage, generation numbers, errors),
-  shared by all the app's workers, the admins added in the UI, and when accounts signed out. It's authoritative and
-  persistent, and migrates forward from its recorded version when browl starts
+  shared by all the app's workers, the admins added in the UI, when accounts signed out, and the JSON API's tokens.
+  It's authoritative and persistent, and migrates forward from its recorded version when browl starts
   ([DESIGN.md 2.4](../../DESIGN.md#24-load-pipeline)).
 dsn: sqlite://.cache/schema-dbs/state.sqlite3
 docPath: docs/schema/state
@@ -79,3 +79,15 @@ comments:
     columnComments:
       email: The account's email address in its canonical form (browl.admins.canonical_email).
       signed_out_at: When it last signed out, ISO 8601 with a time zone.
+  - table: api_token
+    tableComment: >-
+      The JSON API's tokens (DESIGN.md 2.11, P-33), managed on the admin pages' API tokens page: a request's token is
+      valid while its row is here and its owner is an admin. Only each token's digest is kept, never the token.
+    columnComments:
+      id: The token's number, by which its owner revokes it.
+      digest: The token's SHA-256 digest, in hex (browl.api_tokens.digest), which a request's token is looked up by.
+      owner: The email address of the admin who created it, in its canonical form (browl.admins.canonical_email).
+      label: What its owner called it, to tell it apart.
+      created_at: When it was created, ISO 8601 with a time zone.
+      last_used_at: >-
+        When a request last used it, ISO 8601 with a time zone, to within LAST_USED_STEP (a minute); NULL if none has.
