@@ -2380,7 +2380,8 @@ Settled in P-33:
 - **Axioms.** One Pydantic model per axiom kind (`SubClassOf`, `DisjointClasses`, …), each a subclass of one base,
   served as a union discriminated by `kind`, so the OpenAPI schema documents each. Each carries its kind, its
   Manchester text as the entity's frame shows it (the part after the frame keyword, e.g. the superclass expression),
-  with full IRIs; a map from each IRI it mentions to its display name; and its annotations (P-49). Other
+  with full IRIs; a map from each IRI it mentions to its display name and page (`entities`, below); and its
+  annotations (P-49). Other
   representations (e.g. OBOGraphs JSON) can be added later as further fields, without changing these.
 - **Search.** `match=exact|all`, default `exact`: a result's value is the whole query (after normalization, so
   case-insensitively), on any searched property, so "chest" matches an entity whose synonym is "Chest", not one
@@ -2419,8 +2420,12 @@ Settled in P-33:
   - An axiom's `kind` keeps its OWL 2 functional-syntax name, its node type (`SubClassOf`), as do the `type`s of the
     nodes within it (`Annotation`, `Literal`); an `OtherAxiom` adds `axiom_type`, the OWLAPI's name. An equivalent
     class only the equivalence group implies is an `EquivalentClasses` with `implied: true`. An axiom annotation is
-    `browl.owl.Annotation`'s JSON, but for its property's `kind`, `annotation-property`; the annotations panel, like
-    the home page's data, names its IRIs in `links` (IRI, name, page).
+    `browl.owl.Annotation`'s JSON, but for its property's `kind`, `annotation-property`.
+  - Whatever mentions IRIs names them in one map, `entities`: an axiom, the annotations panel and the `ontology`
+    route's annotations, each from IRI to `{name, href}` (`EntityRef`): the name the pages show (a display name; for an
+    IRI with no page, a standard vocabulary's prefixed name, `rdfs:label`, else the IRI) and the page's root-relative
+    link, null if it has none here. Objects that are themselves an entity (the header, tree nodes, individuals, search
+    results) keep their own `href`.
   - The header's equivalents are the class's equivalence group's other members, up to `MAX_EQUIVALENTS`, as the
     Overview shows them.
   - `hierarchy=` naming a hierarchy the IRI isn't in, or none for an IRI in no hierarchy (an individual), is 400;

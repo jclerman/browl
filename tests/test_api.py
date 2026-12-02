@@ -164,6 +164,7 @@ def test_ontology(client: TestClient) -> None:
     assert home["meta"]["title"] == "Onto"
     assert home["entity_counts"] == {"class": 12, "object-property": 2, "named-individual": 3}
     assert set(home["axiom_counts"]) <= {kind.value for kind in AxiomCountKind}
+    assert home["entities"] == {}  # the annotations' IRIs, which the test ontology has none of
 
 
 @pytest.mark.parametrize(("api", "source"), API_ENUMS.items())
@@ -578,7 +579,7 @@ def test_annotations(client: TestClient, overview: None) -> None:
             ],
         }
     ]
-    assert panel["links"][LABEL]["href"] is None
+    assert panel["entities"] == {LABEL: {"name": "rdfs:label", "href": None}}
     assert (panel["too_many"], panel["annotations_left_out"]) == (False, None)
 
 
@@ -590,7 +591,11 @@ def test_axioms(client: TestClient, overview: None) -> None:
     named, restriction = sub["axioms"]
     assert named["kind"] == "SubClassOf"
     assert named["text"] == f"<{ex('Top')}>"
-    assert named["names"] == {ex("Top"): "Heart", f"{RDFS}comment": "rdfs:comment", XSD_STRING: "xsd:string"}
+    assert named["entities"] == {
+        ex("Top"): {"name": "Heart", "href": "/Top"},
+        f"{RDFS}comment": {"name": "rdfs:comment", "href": None},
+        XSD_STRING: {"name": "xsd:string", "href": None},
+    }
     assert named["annotations"] == [
         {
             "type": "Annotation",
@@ -600,7 +605,10 @@ def test_axioms(client: TestClient, overview: None) -> None:
         }
     ]
     assert restriction["text"] == f"<{ex('p')}> some <{ex('Top')}>"
-    assert restriction["names"] == {ex("p"): "http://example.org/p", ex("Top"): "Heart"}
+    assert restriction["entities"] == {
+        ex("p"): {"name": "http://example.org/p", "href": "/p"},
+        ex("Top"): {"name": "Heart", "href": "/Top"},
+    }
     assert other["section"] == "other"
     assert other["axioms"][0]["kind"] == "OtherAxiom"
     assert other["axioms"][0]["axiom_type"] == "SWRLRule"
@@ -739,7 +747,7 @@ def test_usage(client: TestClient, usage: list[Any]) -> None:
     assert group["subject"] == {"iri": ex("Top"), "name": "Heart", "href": "/Top"}
     [axiom] = group["axioms"]
     assert (axiom["kind"], axiom["text"]) == ("SubClassOf", f"<{ex('Top')}> SubClassOf <{HASH}>")
-    assert axiom["names"] == {ex("Top"): "Heart", HASH: HASH}
+    assert axiom["entities"] == {ex("Top"): {"name": "Heart", "href": "/Top"}, HASH: {"name": HASH, "href": None}}
     assert usage == [(HASH, 1, 200)]
     assert error(client, "entity/usage", 400, iri=HASH, page_size=201)[0]["loc"] == ["query", "page_size"]
     assert "past the last" in error(client, "entity/usage", 404, iri=HASH, page=2)

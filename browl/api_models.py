@@ -166,6 +166,29 @@ class Page[T](BaseModel):
     items: list[T]
 
 
+class EntityRef(BaseModel):
+    """How the API names an IRI that an object mentions, and where its page is: a value of an `entities` map.
+
+    Attributes:
+        name: The name the pages show for it: an entity's display name, else its IRI; for an IRI with no page here, in
+            a standard vocabulary, its prefixed name (`rdfs:label`), else the IRI.
+        href: Its page's root-relative link; None if it has no page here.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    href: str | None
+
+
+def entity_refs(iris: Iterable[str], links: Mapping[str, EntityLink]) -> dict[str, EntityRef]:
+    """Return an `entities` map: each IRI's name and page, by IRI, from the links read for them."""
+    return {
+        iri: EntityRef(name=shown_name(iri, links), href=None if (link := links.get(iri)) is None else link.href)
+        for iri in iris
+    }
+
+
 class AnnotationProperty(BaseModel):
     """An annotation's property: an entity node (`browl.owl.Entity`), whose kind is always `annotation-property`.
 
@@ -330,7 +353,7 @@ class Ontology(BaseModel):
         imports: Its imports, direct and indirect, each loaded, with its triple count, or dropped, with why; None if
             unknown.
         annotations: Its annotations panel.
-        links: Each IRI the annotations mention, their properties included, with its name and page.
+        entities: The name and page of each IRI the annotations mention, their properties included, by IRI.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -343,7 +366,7 @@ class Ontology(BaseModel):
     triples: int | None
     imports: list[ImportResult] | None
     annotations: AnnotationsPanel
-    links: dict[str, EntityLink]
+    entities: dict[str, EntityRef]
 
 
 class EntityHeader(BaseModel):
@@ -380,7 +403,7 @@ class EntityAnnotations(BaseModel):
             they couldn't be read, or are too many to show.
         too_many: Whether they're too many to show (`browl.annotations.MAX_ANNOTATIONS`).
         annotations_left_out: Why the values are without their axiom annotations, if they are; else None.
-        links: Each IRI they mention, properties included, with its name and page.
+        entities: The name and page of each IRI they mention, properties included, by IRI.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -389,7 +412,7 @@ class EntityAnnotations(BaseModel):
     groups: list[AnnotationGroup] | None
     too_many: bool = False
     annotations_left_out: LeftOut | None = None
-    links: dict[str, EntityLink]
+    entities: dict[str, EntityRef]
 
 
 class Axiom(BaseModel):
@@ -399,7 +422,7 @@ class Axiom(BaseModel):
         kind: Its kind, by its OWL 2 functional-syntax name (`SubClassOf`), or `OtherAxiom`.
         text: It in Manchester syntax, every entity a full IRI (`<…>`), as the panel shows it: in a frame's section,
             the part after the section's keyword (a superclass's expression under SubClass Of); in the Usage tab, whole.
-        names: The name shown for each IRI it and its annotations mention, by IRI.
+        entities: The name and page of each IRI it and its annotations mention, by IRI.
         annotations: Its annotations, nested ones within (DESIGN.md §2.8, Axiom annotations).
         implied: Whether it's an equivalent class that no axiom states, only the class's equivalence group implies.
     """
@@ -408,7 +431,7 @@ class Axiom(BaseModel):
 
     kind: str
     text: str
-    names: dict[str, str]
+    entities: dict[str, EntityRef]
     annotations: list[AxiomAnnotation] = []
     implied: bool = False
 
@@ -657,10 +680,6 @@ class SearchPage(Page[SearchResult]):
     common: list[CommonMatch] = []
 
 
-def _names(iris: Iterable[str], links: Mapping[str, EntityLink]) -> dict[str, str]:
-    return {iri: shown_name(iri, links) for iri in iris}
-
-
 def _annotation_iris(annotations: Iterable[owl.Annotation]) -> list[str]:
     return [iri for annotation in annotations for iri in annotation.iris()]
 
@@ -681,7 +700,7 @@ def line_axiom(line: FrameLine, links: Mapping[str, EntityLink]) -> Axiom:
     return _model(
         line.axiom,
         text=owl.manchester_text(tokens),
-        names=_names(iris, links),
+        entities=entity_refs(iris, links),
         annotations=axiom_annotations(line.annotations),
     )
 
@@ -691,7 +710,7 @@ def whole_axiom(axiom: owl.Axiom, links: Mapping[str, EntityLink]) -> Axiom:
     return _model(
         axiom,
         text=axiom.manchester,
-        names=_names(axiom.iris(), links),
+        entities=entity_refs(axiom.iris(), links),
         annotations=axiom_annotations(axiom.annotations),
     )
 

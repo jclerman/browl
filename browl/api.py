@@ -50,6 +50,7 @@ from browl.api_models import (
     annotations_panel,
     api_value,
     axiom_sections,
+    entity_refs,
     hierarchy_node,
     left_out,
     linked,
@@ -145,7 +146,7 @@ async def ontology(request: Request) -> Ontology:
         triples=home.triples,
         imports=None if home.imports is None else list(home.imports),
         annotations=annotations_panel(home.annotations),
-        links=home.links,
+        entities=entity_refs(home.links, home.links),
     )
 
 
@@ -287,7 +288,7 @@ async def entity_annotations(request: Request, iri: IRIParam) -> EntityAnnotatio
         groups=annotation_groups(panel.groups),
         too_many=panel.too_many,
         annotations_left_out=left_out(panel.annotations_left_out),
-        links=links,
+        entities=entity_refs(links, links),
     )
 
 
