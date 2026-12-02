@@ -43,6 +43,26 @@ NCBITaxon's steps:
   the scratch file). Building the ranks and ids from one sorted list of tuples, rather than sorting the IRIs by key,
   measured the same peak on 3 M synthetic IRIs (656 vs 667 MiB), so it wasn't changed.
 
+## The subjects' step (P-33)
+
+P-33 added a step to the writing: `usage_subject`, each entity's runs of usages by subject, filled by one
+`INSERT … SELECT … GROUP BY entity, subject, subject_term` over `usage` (`_SUBJECTS`), and `usage_count.subjects`
+counted from it. `bench.py` now times it apart (`subjects_s`), with the positions' statement (`positions_s`) and the
+whole writing step (`finish_s`); the file's tables' sizes include `usage_subject`.
+
+| | total | scan | positions | subjects | file | of which `usage_subject` | subject runs |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| NCBITaxon | 304 s (was 253 s) | 197 s | 57 s | 40 s | 915 MiB (was 528) | 387 MiB | 21.4 M |
+| Uberon | 7.5–8.4 s | 5.2–6.1 s | 1.1 s | 0.4 s | 19.5 MiB (was 14) | 5.4 MiB | 362 K |
+| HPO | 6.0–7.0 s | 4.2–5.1 s | 0.9 s | 0.4 s | 16.3 MiB (was 11) | 5.1 MiB | 329 K |
+
+- NCBITaxon's subjects' step is 13% of its build, 40 s of the 51 s more it took; the rest is the scan's and Fuseki's
+  run-to-run spread (186–197 s). A first run, which overlapped for a minute with another job reading a copy of the
+  table, took 344 s, of which the subjects' step 50 s. Its process peaked at 1.7–2.7 GB, from 1.4.
+- Nearly every NCBITaxon usage is its subject's only one for that entity (21.4 M runs of 21.9 M usages), so
+  `usage_subject` is almost a row per usage, and the file grows by three quarters.
+- Uberon and HPO: 3 runs each; the step takes 0.4 s, 5% of the build.
+
 ## History
 
 - A first version took 302 s, with the scan's rows handled in plain Python and the ranks sorted in SQL. The scan's own

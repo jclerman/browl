@@ -778,8 +778,8 @@ by value. Fuseki can (`?s ?p <entity>`), so P-27 keeps two things instead ([S-7 
   code like the derived database, and used only once complete. Measured on S-7's setup
   ([`research/P-27c`](../research/P-27c/README.md)): NCBITaxon 253 s (21.9 M usages, from 24.0 M triples in all; a
   528 MiB file, 25 bytes per usage; the process peaked at 1.4 GB), Uberon 6.9–7.7 s (601 K usages, 14 MiB) and HPO
-  5.3–6.0 s (467 K, 11 MiB). As NCBITaxon's took under 5 minutes, the table holds every entity, and streaming is only
-  for the minutes before it's ready.
+  5.3–6.0 s (467 K, 11 MiB); 304 s on NCBITaxon once P-33 added `usage_subject` (step 5). As NCBITaxon's took about 5
+  minutes, the table holds every entity, and streaming is only for the minutes before it's ready.
   - **The build** (`browl.precache.usage_table.fill_usage_table`), on a thread of its own that owns the file's
     connection, as the derived database's is (`browl.precache.stage.on_thread`), with the generation's derived
     database attached read-only:
@@ -800,7 +800,9 @@ by value. Fuseki can (`?s ?p <entity>`), so P-27 keeps two things instead ([S-7 
        their place among the subject's values is the row's number less its peers' first.
     5. Another `INSERT … SELECT` groups each entity's usages by subject into `usage_subject`: each subject's run of
        positions (its first and how many), numbered in the tab's order, the usages with no subject as one, so the JSON
-       API's page of subjects (2.13) is a range of it and one range of `usage` per subject, capped. _(P-33)_
+       API's page of subjects (2.13) is a range of it and one range of `usage` per subject, capped. _(P-33)_ It took
+       40 s of NCBITaxon's build, which took 304 s in all (Uberon and HPO 0.4 s of 6–8 s), and, as nearly every
+       NCBITaxon usage is its subject's only one, holds 21.4 M runs, so its file grew from 528 to 915 MiB.
     6. Each entity's count is the listed usages plus the triples with a blank subject the owner map lacks, as Fuseki's
        count has them (`browl.usages.count_usages`), so the label doesn't change when the table is ready; its row also
        holds how many subjects it has.
