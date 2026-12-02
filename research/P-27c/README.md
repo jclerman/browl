@@ -45,10 +45,12 @@ NCBITaxon's steps:
 
 ## The subjects' step (P-33)
 
-P-33 added a step to the writing: `usage_subject`, each entity's runs of usages by subject, filled by one
-`INSERT … SELECT … GROUP BY entity, subject, subject_term` over `usage` (`_SUBJECTS`), and `usage_count.subjects`
-counted from it. `bench.py` now times it apart (`subjects_s`), with the positions' statement (`positions_s`) and the
-whole writing step (`finish_s`); the file's tables' sizes include `usage_subject`.
+P-33 added a step to the writing: `usage_subject`, each entity's runs of usages by subject, so the JSON API can page
+them by subject. `bench.py` times the positions' statement (`positions_s`), the counts' (`counts_s`), the subjects'
+(`subjects_s`) and the whole writing step (`finish_s`); the file's tables' sizes include `usage_subject`.
+
+It first filled `usage_subject` for every entity, by one `INSERT … SELECT … GROUP BY entity, subject, subject_term`
+over `usage`, and counted `usage_count` from it:
 
 | | total | scan | positions | subjects | file | of which `usage_subject` | subject runs |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -56,12 +58,34 @@ whole writing step (`finish_s`); the file's tables' sizes include `usage_subject
 | Uberon | 7.5–8.4 s | 5.2–6.1 s | 1.1 s | 0.4 s | 19.5 MiB (was 14) | 5.4 MiB | 362 K |
 | HPO | 6.0–7.0 s | 4.2–5.1 s | 0.9 s | 0.4 s | 16.3 MiB (was 11) | 5.1 MiB | 329 K |
 
-- NCBITaxon's subjects' step is 13% of its build, 40 s of the 51 s more it took; the rest is the scan's and Fuseki's
-  run-to-run spread (186–197 s). A first run, which overlapped for a minute with another job reading a copy of the
-  table, took 344 s, of which the subjects' step 50 s. Its process peaked at 1.7–2.7 GB, from 1.4.
-- Nearly every NCBITaxon usage is its subject's only one for that entity (21.4 M runs of 21.9 M usages), so
-  `usage_subject` is almost a row per usage, and the file grows by three quarters.
-- Uberon and HPO: 3 runs each; the step takes 0.4 s, 5% of the build.
+Nearly every NCBITaxon usage is its subject's only one for that entity (21.4 M runs of 21.9 M usages): only 11 of its
+267,509 used entities have a subject of several usages. For any other entity the n-th subject is the n-th usage, so
+the table's rows say nothing the reads can't work out. So now only those entities get rows, and the reads take any
+other's subject n as its usage at position n, one usage each (`usage_count.subjects` equal to its `listed`):
+
+- **The counts** (`_COUNTS`) come first, from `usage`: each entity's usages, less those whose subject is the previous
+  usage's (a join of each `usage` row with the next by key), since a subject's usages are one run in the tab's order.
+  Both read `usage` in key order with no sort: 6 s on NCBITaxon.
+- **The subjects** (`_SUBJECTS`): the same `GROUP BY`, over only the entities whose subjects are fewer than their
+  usages: 7.9 s on NCBITaxon, whose 11 such entities hold 4.76 M of its usages and 4.33 M runs.
+
+| | total | scan | positions | counts | subjects | file | of which `usage_subject` | subject runs | entities with runs |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| NCBITaxon | 270 s | 189 s | 59 s | 6.0 s | 7.9 s | 608 MiB | 80 MiB | 4.33 M | 11 |
+| Uberon | 7.6–8.7 s | 5.3–6.2 s | 1.1 s | 0.2 s | 0.4 s | 18.3 MiB | 4.3 MiB | 281 K | 6,181 |
+| HPO | 5.9–6.7 s | 4.2–4.9 s | 0.8–0.9 s | 0.1 s | 0.3 s | 14.5 MiB | 3.3 MiB | 206 K | 3,366 |
+
+- NCBITaxon's counts and subjects took 14 s, against the full table's 40 s, and its file 608 MiB, against 915 (528
+  without `usage_subject`). Its build, 270 s, is 17 s over the 253 s before P-33: the counts' and subjects' 14 s, and
+  the scan's run-to-run spread (186–197 s). Its process peaked at 1.9 GB (1.4 GB before P-33, 1.7–2.7 GB with the full table).
+- Many more of Uberon's and HPO's entities have a subject of several usages (6,181 of 15,713, and 3,366 of 16,275), so
+  their files shrink less: by 1.2 and 1.8 MiB. Their counts and subjects take 0.4–0.6 s, as the full
+  table did. 3 runs each; NCBITaxon one.
+- Measured on a copy of NCBITaxon's full table, ways to tell which entities have a subject of several usages: the
+  self-join (as built) 5.3 s; the same in Python, reading `usage` in order, 8.0 s; `count(DISTINCT subject)` per
+  entity 9.3 s; `lag()` over each entity's usages 18 s; the full `GROUP BY` 39 s. Each entity's runs, found as the
+  usages whose subject isn't the previous one's and numbered with `row_number()` and `lead()`, took 5.2 s against
+  the restricted `GROUP BY`'s 7.4 s; not worth a second way of finding the runs.
 
 ## History
 

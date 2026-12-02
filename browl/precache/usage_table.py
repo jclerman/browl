@@ -3,9 +3,10 @@
 It's built in the background once a generation is live (`browl.usage_tables`), from one bulk query over every triple
 (`usage-scan.rq`) and the derived database's owner map, which the build's connection attaches as `derived`. Each usage
 is a row of `usage`, keyed by the entity it refers to and its position in the tab's order (`browl.usage_tab`), so any
-page is one range read. Each run of an entity's usages with one subject is a row of `usage_subject`, so the JSON API
-can page them by subject, each page a range read too. This module is the build's code and schema, which its key covers
-(`browl.precache.keys`).
+page is one range read. The JSON API pages them by subject, each page a range read too: an entity's subjects are its
+usages' runs that share one, and where a subject has several, each run is a row of `usage_subject`; where none has
+(nearly every entity, as `usage_count.subjects` equals its `listed`), it has no rows, its n-th subject being its n-th
+usage. This module is the build's code and schema, which its key covers (`browl.precache.keys`).
 
 A usage is identified as `browl.usages.Usage` identifies it: a triple with the entity as object by its subject and
 predicate; a triple with the entity as predicate by its subject and its place among that subject's values of the
@@ -187,10 +188,25 @@ CREATE TEMP TABLE term_rank (id INTEGER PRIMARY KEY, rank INTEGER NOT NULL);
 """
 _STAGE_ROW = "INSERT INTO scratch.stage VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
 # A subject's usages are one run in the tab's order, as it sorts by subject first, and the usages with none are one run.
+# So an entity's subjects are its usages less those whose subject is the previous one's: one lookup by key per usage,
+# with no sort (5 s on NCBITaxon's 21.9 M, where grouping them all by subject took 40 s).
+_COUNTS = """
+INSERT INTO usage_count (entity, listed, count, subjects)
+SELECT u.entity, u.listed, u.listed, u.listed - coalesce(r.repeats, 0)
+FROM (SELECT entity, count(*) AS listed FROM usage GROUP BY entity) AS u
+LEFT JOIN (
+    SELECT a.entity, count(*) AS repeats FROM usage AS a
+    JOIN usage AS b ON b.entity = a.entity AND b.position = a.position + 1
+    WHERE b.subject IS a.subject AND b.subject_term IS a.subject_term
+    GROUP BY a.entity
+) AS r ON r.entity = u.entity
+"""
+# Only the entities with a subject of several usages get rows; the reads take any other's n-th subject as usage n.
 _SUBJECTS = """
 INSERT INTO usage_subject (entity, number, position, size)
 SELECT entity, row_number() OVER (PARTITION BY entity ORDER BY min(position)) - 1, min(position), count(*)
-FROM usage GROUP BY entity, subject, subject_term
+FROM usage WHERE entity IN (SELECT entity FROM usage_count WHERE subjects < listed)
+GROUP BY entity, subject, subject_term
 """
 # The tab's order (`browl.usage_tab.sorted_usages`): subjects by name, then IRI; then by source, predicate, and root.
 # A subject's usages of a property as predicate are alike, so they're numbered among themselves: their `detail`.
@@ -380,17 +396,17 @@ def _not_in(types: Sequence[str]) -> str:
 
 
 def _finish(connection: sqlite3.Connection, scan: _Scan) -> None:
-    """Stage the owner map's roots, number every entity's usages in the tab's order, find its subjects, and count."""
+    """Stage the owner map's roots, number and count every entity's usages and subjects, and list the shared subjects.
+
+    An entity's subjects are listed in `usage_subject` only if one has several usages (`_SUBJECTS`).
+    """
     _stage_roots(connection, scan)
     connection.executemany("INSERT INTO term (id, iri) VALUES (?, ?)", ((n, iri) for iri, n in scan.terms.items()))
     ordered = sorted(scan.terms.items())
     connection.executemany("INSERT INTO term_rank VALUES (?, ?)", ((n, rank) for rank, (_, n) in enumerate(ordered)))
     connection.execute(_POSITIONS)
+    connection.execute(_COUNTS)
     connection.execute(_SUBJECTS)
-    connection.execute(
-        "INSERT INTO usage_count (entity, listed, count, subjects)"
-        " SELECT entity, sum(size), sum(size), count(*) FROM usage_subject GROUP BY entity"
-    )
     # The count is Fuseki's (`browl.usages.count_usages`): triples with a blank subject the owner map lacks count too.
     held = dict(connection.execute(f"SELECT entity, object + predicate FROM {DERIVED}.usage_blank"))
     unlisted = [(entity, count - held.get(entity, 0)) for entity, count in scan.blank.items()]

@@ -25,7 +25,7 @@ CREATE TABLE usage_count (
 | entity   | INTEGER |         | true     |          |         | The entity, by the derived database's entity.id.                                                                                                                                  |
 | listed   | INTEGER |         | false    |          |         | How many usages it has in the usage table.                                                                                                                                        |
 | count    | INTEGER |         | false    |          |         | How many usages it has, as browl.usages.count_usages counts them: the listed ones, and those in triples with a blank subject the owner map lacks, such as anonymous individuals'. |
-| subjects | INTEGER |         | false    |          |         | How many subjects its listed usages have (its rows in usage_subject), those with none counting as one.                                                                            |
+| subjects | INTEGER |         | false    |          |         | How many subjects its listed usages have, those with none counting as one: its rows in usage_subject if it has fewer than listed, else none.                                      |
 
 ## Constraints
 

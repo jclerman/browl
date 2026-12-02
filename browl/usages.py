@@ -476,8 +476,8 @@ type _TableRow = tuple[int, int | None, str | None, int, str | None, int]
 async def read_table_subjects(store: UsageStore, iri: str, start: int, stop: int, most: int) -> TableSubjects | None:
     """Return an entity's count, and its subjects `start` to `stop` (not included), from the usage table.
 
-    An entity's subjects are the runs of its usages in the tab's order that share one (`usage_subject`): an entity's,
-    an IRI that's no entity's, or none.
+    An entity's subjects are the runs of its usages in the tab's order that share one: an entity's, an IRI that's no
+    entity's, or none.
 
     Args:
         store: Where to read them; its `tables` must be given.
@@ -516,29 +516,36 @@ def _subject_rows(
     """Return an entity's count and subjects, and the sizes and first `most` `usage` rows of subjects `start` to `stop`.
 
     Each subject's rows are a range of positions, so the read is one range of `usage_subject` and one of `usage` each.
+    An entity none of whose subjects has several usages has no `usage_subject` rows: its subjects are its usages, one
+    each, so the read is one range of `usage`.
     """
-    _, count, subjects = _table_count(connection, entity)
+    listed, count, subjects = _table_count(connection, entity)
+    if subjects == listed:
+        stop = min(stop, listed)
+        rows = _usage_rows(connection, entity, start, stop if most > 0 else start)
+        return count, subjects, [1] * max(stop - start, 0), rows
     sizes: list[int] = []
-    rows: list[_TableRow] = []
+    rows = []
     for position, size in connection.execute(
         "SELECT position, size FROM usage_subject WHERE entity = ? AND number >= ? AND number < ? ORDER BY number",
         (entity, start, stop),
     ).fetchall():
         sizes.append(size)
-        rows += connection.execute(
-            f"{_ROWS} WHERE u.entity = ? AND u.position >= ? AND u.position < ? ORDER BY u.position",
-            (entity, position, position + min(size, most)),
-        ).fetchall()
+        rows += _usage_rows(connection, entity, position, position + min(size, most))
     return count, subjects, sizes, rows
 
 
 def _table_rows(connection: sqlite3.Connection, entity: int, start: int, stop: int) -> tuple[int, int, list[_TableRow]]:
     """Return an entity's listed usages and count, and its `usage` rows from `start` to `stop`, with their terms."""
     listed, count, _ = _table_count(connection, entity)
-    rows = connection.execute(
+    return listed, count, _usage_rows(connection, entity, start, stop)
+
+
+def _usage_rows(connection: sqlite3.Connection, entity: int, start: int, stop: int) -> list[_TableRow]:
+    """Return an entity's `usage` rows from `start` to `stop`, with their terms."""
+    return connection.execute(
         f"{_ROWS} WHERE u.entity = ? AND u.position >= ? AND u.position < ? ORDER BY u.position", (entity, start, stop)
     ).fetchall()
-    return listed, count, rows
 
 
 def _table_count(connection: sqlite3.Connection, entity: int) -> tuple[int, int, int]:

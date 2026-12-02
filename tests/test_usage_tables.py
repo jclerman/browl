@@ -173,6 +173,16 @@ async def test_matches_streamed(store: UsageStore, settings: Settings) -> None:
     iris = entity_iris(settings, store)
     assert len(iris) > 40
     await assert_table_matches(store, iris)
+    assert store.tables is not None
+    kinds = await store.tables.read(
+        store.generation,
+        lambda connection: connection.execute(
+            "SELECT sum(subjects < listed), sum(subjects = listed AND listed > 1),"
+            " (SELECT count(DISTINCT entity) FROM usage_subject) FROM usage_count"
+        ).fetchone(),
+    )
+    shared, single, rows = kinds
+    assert shared > 0 and single > 0 and rows == shared  # both kinds; rows only for a subject of several usages
     assert await read_table_page(store, "http://example.org/nothing", 0, 1) is None
     assert await read_table_subjects(store, "http://example.org/nothing", 0, 1, 1) is None
 

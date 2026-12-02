@@ -2,7 +2,7 @@
 
 ## Description
 
-Every entity's usages by subject: each run of its usages, in the Usage tab's order, that share a subject (an entity, an IRI that's no entity's, or none), so the JSON API's page of subjects is one range read (browl.usages.read_table_subjects).
+The usages by subject of each entity with a subject of several usages (usage_count.subjects less than its listed): each run of its usages, in the Usage tab's order, that share a subject (an entity, an IRI that's no entity's, or none), so the JSON API's page of subjects is one range read (browl.usages.read_table_subjects). An entity with no rows has a subject per usage: its n-th subject is its usage at position n.
 
 <details>
 <summary><strong>Table Definition</strong></summary>

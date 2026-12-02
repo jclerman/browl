@@ -778,8 +778,9 @@ by value. Fuseki can (`?s ?p <entity>`), so P-27 keeps two things instead ([S-7 
   code like the derived database, and used only once complete. Measured on S-7's setup
   ([`research/P-27c`](../research/P-27c/README.md)): NCBITaxon 253 s (21.9 M usages, from 24.0 M triples in all; a
   528 MiB file, 25 bytes per usage; the process peaked at 1.4 GB), Uberon 6.9–7.7 s (601 K usages, 14 MiB) and HPO
-  5.3–6.0 s (467 K, 11 MiB); 304 s on NCBITaxon once P-33 added `usage_subject` (step 5). As NCBITaxon's took about 5
-  minutes, the table holds every entity, and streaming is only for the minutes before it's ready.
+  5.3–6.0 s (467 K, 11 MiB); 270 s and a 608 MiB file on NCBITaxon once P-33 added `usage_subject` (step 5). As
+  NCBITaxon's took about 5 minutes, the table holds every entity, and streaming is only for the minutes before it's
+  ready.
   - **The build** (`browl.precache.usage_table.fill_usage_table`), on a thread of its own that owns the file's
     connection, as the derived database's is (`browl.precache.stage.on_thread`), with the generation's derived
     database attached read-only:
@@ -798,11 +799,18 @@ by value. Fuseki can (`?s ?p <entity>`), so P-27 keeps two things instead ([S-7 
        rank, then source, predicate, value and root, as `sorted_usages` orders a stream, into a `WITHOUT ROWID`
        table keyed by (entity, position), in key order. A subject's usages of a property as predicate are alike, so
        their place among the subject's values is the row's number less its peers' first.
-    5. Another `INSERT … SELECT` groups each entity's usages by subject into `usage_subject`: each subject's run of
-       positions (its first and how many), numbered in the tab's order, the usages with no subject as one, so the JSON
-       API's page of subjects (2.13) is a range of it and one range of `usage` per subject, capped. _(P-33)_ It took
-       40 s of NCBITaxon's build, which took 304 s in all (Uberon and HPO 0.4 s of 6–8 s), and, as nearly every
-       NCBITaxon usage is its subject's only one, holds 21.4 M runs, so its file grew from 528 to 915 MiB.
+    5. Each entity's usages are counted from `usage`, and its subjects as its usages less those whose subject is the
+       previous usage's (a join of each row with the next by key), since a subject's usages are one run in the tab's
+       order; both read it in key order, with no sort. Then another `INSERT … SELECT` groups by subject the usages of
+       only the entities with fewer subjects than usages into `usage_subject`: each subject's run of positions (its
+       first and how many), numbered in the tab's order, the usages with no subject as one. Any other entity's
+       subjects are its usages, one each, so its n-th subject is its usage at position n, and it has no rows. So the
+       JSON API's page of subjects (2.13) is a range of `usage_subject` and one range of `usage` per subject, capped,
+       or for an entity with no rows one range of `usage`. _(P-33)_ On NCBITaxon only 11 of 267,509 used entities
+       have a subject of several usages, with 4.3 M runs; the step took 14 s of its build, which took 270 s in all,
+       and its file grew from 528 to 608 MiB (Uberon and HPO 0.4–0.6 s of 6–9 s, and 6,181 and 3,366 entities with
+       runs). Filling `usage_subject` for every entity had taken 40 s and grown the file to 915 MiB, with 21.4 M runs
+       of NCBITaxon's 21.9 M usages.
     6. Each entity's count is the listed usages plus the triples with a blank subject the owner map lacks, as Fuseki's
        count has them (`browl.usages.count_usages`), so the label doesn't change when the table is ready; its row also
        holds how many subjects it has.
@@ -2428,10 +2436,11 @@ Settled in P-33:
     page of Uberon, HPO or NCBITaxon comes near: at 100 subjects, the most were 1,389 annotations (Uberon's
     `hasDbXref`, 1,537 usages), 322 IRIs and 1.1 MB, every page of Uberon and HPO measured and NCBITaxon's largest;
     at 25, 443 annotations. From the usage table, a page is one range of `usage_subject` and a capped range of
-    `usage` per subject (2.5); before it's built, the stream is grouped as the tab's is. The HTML tab still pages by
-    usage. A heavily used entity's usages waiting for the usage table get 503 with `Retry-After` (the tab's poll
-    interval); usages or an individual's types that can't be read get 500. The annotations and axioms panels
-    report theirs as the page does: no groups, with `too_many` or a reason annotations were left out.
+    `usage` per subject, or one range of `usage` where each subject has one usage (2.5); before it's built, the
+    stream is grouped as the tab's is. The HTML tab still pages by usage. A heavily used entity's usages waiting for
+    the usage table get 503 with `Retry-After` (the tab's poll interval); usages or an individual's types that can't
+    be read get 500. The annotations and axioms panels report theirs as the page does: no groups, with `too_many` or a
+    reason annotations were left out.
   - Every enumerated value the API gives or takes is in lower case, its words joined by dashes: entity types
     (`class`, `object-property`, `named-individual`, …) in the header, search's `type=`, its results and common
     values, and the ontology's counts; a frame section (`sub-class-of`) and its `entity_kind`, in the same words as
