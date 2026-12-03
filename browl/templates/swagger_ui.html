@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+{# Swagger UI (`browl.swagger_ui`), as FastAPI's `get_swagger_ui_html` writes it, with the CDN's files checked by
+   Subresource Integrity. The page is exempt from the pages' policy (`browl.pages.PageFrame`), as its init script is
+   inline. #}
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="stylesheet" href="{{ css.url }}" integrity="{{ css.integrity }}" crossorigin="anonymous">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', path='browl-logo.svg').path }}">
+  <title>{{ title }}</title>
+</head>
+<body>
+  <div id="swagger-ui"></div>
+  <script src="{{ js.url }}" integrity="{{ js.integrity }}" crossorigin="anonymous"></script>
+  <script>
+    const ui = SwaggerUIBundle({
+      url: {{ openapi_url|tojson }},
+      dom_id: "#swagger-ui",
+      layout: "BaseLayout",
+      deepLinking: true,
+      showExtensions: true,
+      showCommonExtensions: true,
+      {% if oauth2_redirect_url %}oauth2RedirectUrl: window.location.origin + {{ oauth2_redirect_url|tojson }},{% endif %}
+      presets: [SwaggerUIBundle.presets.apis, SwaggerUIBundle.SwaggerUIStandalonePreset],
+    });
+  </script>
+</body>
+</html>

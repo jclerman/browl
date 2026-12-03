@@ -24,7 +24,6 @@ import browl.hierarchy
 import browl.links
 import browl.overview
 from browl import derived, owl
-from browl.admin import SWAGGER_UI_URL
 from browl.admins import AdminStore
 from browl.annotations import LiteralValue
 from browl.api_models import API_ENUMS, AxiomCountKind, kebab
@@ -37,6 +36,7 @@ from browl.overview import ReadAxioms
 from browl.pages import CONTENT_SECURITY_POLICY, RETRY_AFTER_S
 from browl.rdf import IRI, RDFS
 from browl.search import MAX_OFFSET, CommonValue, SearchQuery, SearchResults
+from browl.swagger_ui import SWAGGER_UI_URL
 from browl.usage_tab import PAGE_USAGES, POLL_S, PageNotFoundError, UsageGroup, UsageTab
 from tests.helpers import AUTH_ON, derived_stage, make_app, no_value_annotations, session_cookie
 

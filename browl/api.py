@@ -16,7 +16,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.routing import iter_route_contexts
@@ -26,7 +25,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 import browl
 from browl import derived
-from browl.admin import SWAGGER_UI_URL, with_root_server
+from browl.admin import with_root_server
 from browl.api_models import (
     API_TITLE,
     AnnotationsPanel,
@@ -84,6 +83,7 @@ from browl.search import MAX_COUNT, MAX_LIMIT, MAX_OFFSET, SearchBackend, Search
 from browl.search_page import PAGE_SIZE as SEARCH_PAGE
 from browl.search_page import property_choices
 from browl.settings import Settings
+from browl.swagger_ui import swagger_ui_html
 from browl.usage_tab import PAGE_USAGES, POLL_S, PageNotFoundError, read_usage_tab
 from browl.usages import ready_store
 
@@ -177,12 +177,7 @@ async def api_openapi(request: Request) -> JSONResponse:
 @public.get("/docs", include_in_schema=False)
 async def api_swagger_ui(request: Request) -> HTMLResponse:
     """Show the API's docs in Swagger UI."""
-    return get_swagger_ui_html(
-        openapi_url=request.url_for("api_openapi").path,
-        title=f"{API_TITLE} - Swagger UI",
-        swagger_js_url=f"{SWAGGER_UI_URL}/swagger-ui-bundle.js",
-        swagger_css_url=f"{SWAGGER_UI_URL}/swagger-ui.css",
-    )
+    return swagger_ui_html(request, openapi_url=request.url_for("api_openapi").path, title=f"{API_TITLE} - Swagger UI")
 
 
 def _not_found(iri: str) -> HTTPException:

@@ -8,7 +8,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Request, Response, status
-from fastapi.openapi.docs import get_swagger_ui_html, get_swagger_ui_oauth2_redirect_html
+from fastapi.openapi.docs import get_swagger_ui_oauth2_redirect_html
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from browl.auth import require_admin
@@ -16,6 +16,7 @@ from browl.job_view import Activity, progress_context, usage_table_activity
 from browl.jobs import JobRunningError, JobState
 from browl.jobtypes import Reasoner
 from browl.pages import is_htmx, link_root, same_origin, templates
+from browl.swagger_ui import swagger_ui_html
 from browl.upload import FORMATS, StorageError, UploadError, receive_upload
 from browl.usage_tables import UsageTables
 
@@ -26,9 +27,6 @@ STATUS_POLL_S = 2
 
 BACKGROUND_POLL = "background"
 """The query parameter of the status fragment's polls while only background work runs (`job_status`)."""
-
-SWAGGER_UI_URL = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.35.0"
-"""Swagger UI for the API docs, pinned to an exact version: an accepted exception to the no-CDN rule (§2.13)."""
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)])
 """The admin routes; every one needs an admin signed in."""
@@ -170,11 +168,10 @@ def with_root_server(schema: dict[str, Any], request: Request) -> dict[str, Any]
 @router.get("/docs", include_in_schema=False)
 async def swagger_ui(request: Request) -> HTMLResponse:
     """Show the API docs in Swagger UI."""
-    return get_swagger_ui_html(
+    return swagger_ui_html(
+        request,
         openapi_url=request.url_for("openapi").path,
         title=f"{request.app.title} - Swagger UI",
-        swagger_js_url=f"{SWAGGER_UI_URL}/swagger-ui-bundle.js",
-        swagger_css_url=f"{SWAGGER_UI_URL}/swagger-ui.css",
         oauth2_redirect_url=request.url_for("swagger_ui_redirect").path,
     )
 
