@@ -58,7 +58,12 @@ class _Assets(HTMLParser):
     ("path", "schema"), [("/_browl/admin/docs", "/_browl/admin/openapi.json"), ("/_browl/api/v1/docs", None)]
 )
 def test_integrity(path: str, schema: str | None) -> None:
-    """Check that both docs pages load the pinned files with their hashes, anonymously, and start Swagger UI."""
+    """Check that both docs pages load the pinned files with their hashes, anonymously, and start Swagger UI.
+
+    Swagger UI starts with the plugin that names union members in its type summaries, which wraps the hook its JSON
+    Schema views get their functions from. Whether it works is checked by hand in a browser: Swagger UI comes from a
+    CDN, out of reach of the offline browser tests.
+    """
     with TestClient(make_app()) as client:
         response = client.get(path)
     assert response.status_code == 200
@@ -73,3 +78,5 @@ def test_integrity(path: str, schema: str | None) -> None:
     assert "SwaggerUIBundle({" in init
     assert f'url: "{schema or "/_browl/api/v1/openapi.json"}"' in init
     assert ("oauth2RedirectUrl" in init) == (schema is not None)
+    assert "plugins: [NameUnionMembers]," in init
+    assert "withJSONSchema202012SystemContext: (original, system) =>" in init

@@ -2429,7 +2429,10 @@ Settled in P-33:
   `AnyAxiom`, `ClassExpression` and `DataRange` as schemas of their own (`browl.api_models.named_unions`): written out
   in full at each use, as Pydantic writes them, class expressions refer to each other directly, and Swagger UI, which
   inlines an operation's schemas when it's opened, froze on `entity/axioms` and `entity/usage` (a test bounds how many
-  schemas each operation inlines to).
+  schemas each operation inlines to). A small Swagger UI plugin in the template names a union's members by their
+  titles in a field's one-line type, `array<(SubClassOf | EquivalentClasses | …)>` rather than
+  `array<(object | object | …)>`, by wrapping the hook that hands the JSON Schema views their `getType`; Swagger UI
+  comes from the CDN, so the plugin was checked by hand in a browser, not by the offline browser tests.
 - **Built** _(P-33)_. The routes are `browl.api`, their models `browl.api_models`, but for the axioms', which are
   `browl.owl`'s (a snapshot test, `tests/data/api-openapi.json`, makes a change to the schema deliberate); they call the
   pages' own reads (`read_annotations_panel` and `read_axioms_panel` read the Overview's panels apart, `read_children`
