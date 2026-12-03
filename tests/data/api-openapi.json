@@ -3741,7 +3741,7 @@
         "description": "One page of a paged route's items.",
         "properties": {
           "items": {
-            "description": "The page's items.",
+            "description": "The items on this page.",
             "items": {
               "$ref": "#/components/schemas/HierarchyNode"
             },
@@ -3749,23 +3749,23 @@
             "type": "array"
           },
           "page": {
-            "description": "The page's number, from 1.",
+            "description": "The page's number, starting at 1.",
             "title": "Page",
             "type": "integer"
           },
           "page_size": {
-            "description": "How many items a page holds, but the last.",
+            "description": "The most items a page holds. Every page has this many items except the last, which may have fewer.",
             "title": "Page Size",
             "type": "integer"
           },
           "total": {
-            "description": "How many items there are in all, or, if `total_exact` is false, at least.",
+            "description": "The number of items across all pages. If `total_exact` is false, the true number may be higher.",
             "title": "Total",
             "type": "integer"
           },
           "total_exact": {
             "default": true,
-            "description": "Whether `total` is exact: false where counting stops early, as search's does.",
+            "description": "Whether `total` is the true number of items. It's false only when counting stopped early, as search's does for very many results.",
             "title": "Total Exact",
             "type": "boolean"
           }
@@ -3783,7 +3783,7 @@
         "description": "One page of a paged route's items.",
         "properties": {
           "items": {
-            "description": "The page's items.",
+            "description": "The items on this page.",
             "items": {
               "$ref": "#/components/schemas/Individual"
             },
@@ -3791,23 +3791,23 @@
             "type": "array"
           },
           "page": {
-            "description": "The page's number, from 1.",
+            "description": "The page's number, starting at 1.",
             "title": "Page",
             "type": "integer"
           },
           "page_size": {
-            "description": "How many items a page holds, but the last.",
+            "description": "The most items a page holds. Every page has this many items except the last, which may have fewer.",
             "title": "Page Size",
             "type": "integer"
           },
           "total": {
-            "description": "How many items there are in all, or, if `total_exact` is false, at least.",
+            "description": "The number of items across all pages. If `total_exact` is false, the true number may be higher.",
             "title": "Total",
             "type": "integer"
           },
           "total_exact": {
             "default": true,
-            "description": "Whether `total` is exact: false where counting stops early, as search's does.",
+            "description": "Whether `total` is the true number of items. It's false only when counting stopped early, as search's does for very many results.",
             "title": "Total Exact",
             "type": "boolean"
           }
@@ -4008,7 +4008,7 @@
             "type": "array"
           },
           "items": {
-            "description": "The page's items.",
+            "description": "The items on this page.",
             "items": {
               "$ref": "#/components/schemas/SearchResult"
             },
@@ -4016,23 +4016,23 @@
             "type": "array"
           },
           "page": {
-            "description": "The page's number, from 1.",
+            "description": "The page's number, starting at 1.",
             "title": "Page",
             "type": "integer"
           },
           "page_size": {
-            "description": "How many items a page holds, but the last.",
+            "description": "The most items a page holds. Every page has this many items except the last, which may have fewer.",
             "title": "Page Size",
             "type": "integer"
           },
           "total": {
-            "description": "How many items there are in all, or, if `total_exact` is false, at least.",
+            "description": "The number of items across all pages. If `total_exact` is false, the true number may be higher.",
             "title": "Total",
             "type": "integer"
           },
           "total_exact": {
             "default": true,
-            "description": "Whether `total` is exact: false where counting stops early, as search's does.",
+            "description": "Whether `total` is the true number of items. It's false only when counting stopped early, as search's does for very many results.",
             "title": "Total Exact",
             "type": "boolean"
           }
@@ -4596,7 +4596,7 @@
             "type": "object"
           },
           "items": {
-            "description": "The page's items.",
+            "description": "The items on this page.",
             "items": {
               "$ref": "#/components/schemas/UsageGroup"
             },
@@ -4604,23 +4604,23 @@
             "type": "array"
           },
           "page": {
-            "description": "The page's number, from 1.",
+            "description": "The page's number, starting at 1.",
             "title": "Page",
             "type": "integer"
           },
           "page_size": {
-            "description": "How many items a page holds, but the last.",
+            "description": "The most items a page holds. Every page has this many items except the last, which may have fewer.",
             "title": "Page Size",
             "type": "integer"
           },
           "total": {
-            "description": "How many items there are in all, or, if `total_exact` is false, at least.",
+            "description": "The number of items across all pages. If `total_exact` is false, the true number may be higher.",
             "title": "Total",
             "type": "integer"
           },
           "total_exact": {
             "default": true,
-            "description": "Whether `total` is exact: false where counting stops early, as search's does.",
+            "description": "Whether `total` is the true number of items. It's false only when counting stopped early, as search's does for very many results.",
             "title": "Total Exact",
             "type": "boolean"
           },

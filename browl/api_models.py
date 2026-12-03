@@ -139,11 +139,13 @@ class Page[T](Documented, BaseModel):
     """One page of a paged route's items.
 
     Attributes:
-        page: The page's number, from 1.
-        page_size: How many items a page holds, but the last.
-        total: How many items there are in all, or, if `total_exact` is false, at least.
-        total_exact: Whether `total` is exact: false where counting stops early, as search's does.
-        items: The page's items.
+        page: The page's number, starting at 1.
+        page_size: The most items a page holds. Every page has this many items except the last, which may have
+            fewer.
+        total: The number of items across all pages. If `total_exact` is false, the true number may be higher.
+        total_exact: Whether `total` is the true number of items. It's false only when counting stopped early, as
+            search's does for very many results.
+        items: The items on this page.
     """
 
     model_config = ConfigDict(frozen=True)
