@@ -2455,13 +2455,15 @@ Settled in P-33:
     (`datatype-definition`). The API's own enums (`browl.api_models`) spell the pages' member for member, so
     `EntityType`'s stored values (`object_property`), and with them the derived database and the pages' URLs and
     parameters, don't change.
-  - Inside an axiom, or an axiom annotation (`browl.owl.Annotation`, in the annotations panel too), values keep
-    OWL's spelling: its `type` is its OWL 2 functional-syntax name (`SubClassOf`), as are the `type`s of the nodes
-    within it (`Annotation`, `Literal`), and an entity's `kind` is OWL's (`Class`, `AnnotationProperty`). An
-    `OtherAxiom` has `axiom_type`, the OWLAPI's name, and `functional`, its functional syntax. The frame's text for a
-    line (what follows the section's keyword) isn't served: a client has the whole `manchester` and the structure. A
-    section has each axiom once, though the frame shows an n-ary one on a line per other member, with the annotations
-    of each line's axioms. An equivalent class only the equivalence group implies, which no axiom states, is an IRI in
+  - Inside an axiom, or an axiom annotation (`browl.owl.Annotation`, in the annotations panel too), values keep OWL's
+    spelling: its `type` is its OWL 2 functional-syntax name (`SubClassOf`), as are the `type`s of the nodes within it
+    (`Annotation`, `Literal`), and an entity's `kind` is OWL's (`Class`, `AnnotationProperty`). An `OtherAxiom` has
+    `axiom_type`, the OWLAPI's name, and `functional`, its functional syntax. The frame's text for a line (what follows
+    the section's keyword) isn't served: a client has the whole `manchester` and the structure. A section has each
+    stated axiom once, with exactly its own annotations, in the frame's order: an n-ary one, which the frame shows on a
+    line per other member, once; and each of the axioms the frame merges into one line, those that differ only in
+    annotations, or under Equivalent To and Same As state the same equivalent, whose line shows the annotations of all
+    (`FrameLine.stated`). An equivalent class only the equivalence group implies, which no axiom states, is an IRI in
     the Equivalent To section's `implied_equivalents`.
   - Whatever mentions IRIs names them in one map per response, `entities`: the axioms panel (its axioms, their
     annotations and implied equivalents), a Usage page's axioms, and the annotations panel (`AnnotationsPanel`, one

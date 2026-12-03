@@ -7,6 +7,7 @@ their section, as annotations are under theirs (P-47).
 """
 
 import functools
+import typing
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from enum import StrEnum
 from typing import Annotated, TypeGuard
@@ -146,6 +147,9 @@ class FrameLine(BaseModel):
         operands: What the line shows of the axiom, in order; empty to show it whole, or a characteristic by its
             keyword. A negative assertion's are its property and object.
         annotations: The annotations of the axioms the line shows, each once (DESIGN.md §2.8, Axiom annotations).
+        stated: The stated axioms the line shows, each with exactly its own annotations, as `axiom` is written (an
+            Other axiom with the entity first); several if they differ only in annotations, or under Equivalent To
+            and Same As, state the same equivalent. The JSON API serves these; the page shows `annotations`.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -153,6 +157,7 @@ class FrameLine(BaseModel):
     axiom: AnyAxiom | None
     operands: tuple[Operand, ...] = ()
     annotations: tuple[owl.Annotation, ...] = ()
+    stated: tuple[AnyAxiom, ...] = ()
 
     def manchester_tokens(self) -> tuple[Token, ...]:
         """Return the line in Manchester syntax, as tokens with their spacing (`browl.owl.Node.manchester_tokens`).
@@ -246,7 +251,7 @@ def frame_groups(
     """Return an entity's axioms as a frame's sections, in the order the page shows them (DESIGN.md §2.8).
 
     Axioms that differ only in their annotations are one line, as are those that state one equivalent; a line holds the
-    annotations of each, each once.
+    annotations of each, each once, and the axioms themselves, each with its own (`FrameLine.stated`).
 
     Args:
         axioms: The entity's axioms (`browl.axioms.entity_axioms`), with their annotations.
@@ -257,18 +262,20 @@ def frame_groups(
         individual: Whether the entity is a named individual, whose Types section is shown even if it has no types.
     """
     # Each section's lines, by what makes them one: the line without annotations, or under Equivalent To and Same As
-    # its equivalent, which several axioms, or the equivalence group, may state; with their annotations. A section by
-    # property has a group for each.
-    sections: dict[_Key, dict[object, tuple[FrameLine, dict[owl.Annotation, None]]]] = {}
+    # its equivalent, which several axioms, or the equivalence group, may state; with their annotations, and the
+    # stated axioms. A section by property has a group for each.
+    sections: dict[_Key, dict[object, _Merged]] = {}
     for axiom in axioms:
         for (kind, section, by), line in _sections(axiom.without_annotations(), iri):
             same = line.operands[0] if section in (Section.EQUIVALENT_TO, Section.SAME_AS) else line
-            _, annotations = sections.setdefault((kind, section, by), {}).setdefault(same, (line, {}))
+            _, annotations, stated = sections.setdefault((kind, section, by), {}).setdefault(same, (line, {}, {}))
             annotations.update(dict.fromkeys(axiom.annotations))
+            if line.axiom is not None:
+                stated[_annotated(line.axiom, axiom.annotations)] = None
     for each in equivalents:
         entity = Entity(kind=EntityKind.CLASS, iri=each)
         sections.setdefault((EntityKind.CLASS, Section.EQUIVALENT_TO, None), {}).setdefault(
-            entity, (FrameLine(axiom=None, operands=(entity,)), {})
+            entity, (FrameLine(axiom=None, operands=(entity,)), {}, {})
         )
     if individual:
         sections.setdefault((EntityKind.NAMED_INDIVIDUAL, Section.TYPES, None), {})
@@ -286,8 +293,8 @@ def frame_groups(
             lines=tuple(
                 sorted(
                     (
-                        line.model_copy(update={"annotations": tuple(annotations)}) if annotations else line
-                        for line, annotations in sections[kind, section, by].values()
+                        line.model_copy(update={"annotations": tuple(annotations), "stated": tuple(stated)})
+                        for line, annotations, stated in sections[kind, section, by].values()
                     ),
                     key=line_key,
                 )
@@ -300,6 +307,14 @@ def frame_groups(
 
 type _Key = tuple[EntityKind | None, Section, Entity | None]
 """A group of a frame's lines: its section's kind, the section, and for a section by property, the property."""
+
+type _Merged = tuple[FrameLine, dict[owl.Annotation, None], dict[AnyAxiom, None]]
+"""A frame's line, with the annotations of the axioms it shows, each once, and those axioms (`FrameLine.stated`)."""
+
+
+def _annotated(axiom: AnyAxiom, annotations: tuple[owl.Annotation, ...]) -> AnyAxiom:
+    """Return an axiom with annotations: a line's, unannotated, with those of the stated axiom it shows."""
+    return typing.cast(AnyAxiom, axiom.model_copy(update={"annotations": annotations}))
 
 
 def _sections(axiom: AnyAxiom, iri: str) -> Iterator[tuple[_Key, FrameLine]]:

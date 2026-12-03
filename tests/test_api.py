@@ -749,6 +749,41 @@ def test_axioms_nary_once(client: TestClient, monkeypatch: pytest.MonkeyPatch) -
     assert [annotation["value"]["lexical"] for annotation in served["annotations"]] == ["why"]
 
 
+def note(text: str) -> owl.Annotation:
+    """Return an `rdfs:comment` annotation."""
+    return owl.Annotation(
+        property=owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=f"{RDFS}comment"),
+        value=owl.Literal(lexical=text, datatype=XSD_STRING),
+    )
+
+
+def test_axioms_as_stated(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a section gives each stated axiom once, with exactly its own annotations, as the frame doesn't.
+
+    The frame shows `EquivalentClasses(H T)` and `EquivalentClasses(H T O)` on one line for T, with both's annotations,
+    and two axioms that differ only in annotations as one line.
+    """
+    hash_, top, other = (owl.Entity(kind=owl.EntityKind.CLASS, iri=iri) for iri in (HASH, ex("Top"), ex("Other")))
+    pair = owl.EquivalentClasses(members=(hash_, top), annotations=(note("pair"),))
+    triple = owl.EquivalentClasses(members=(hash_, top, other), annotations=(note("triple"),))
+    sub = [owl.SubClassOf(sub=hash_, super=top, annotations=(note(text),)) for text in ("one", "two")]
+
+    async def stated(*args: object) -> ReadAxioms:
+        return ReadAxioms([pair, triple, *sub])
+
+    monkeypatch.setattr(browl.overview, "_read_axioms", stated)
+    equivalent, sub_class = get(client, "entity/axioms", iri=HASH)["sections"]
+
+    def served(section: dict[str, Any]) -> list[tuple[str, list[str]]]:
+        return [
+            (axiom["manchester"], [each["value"]["lexical"] for each in axiom["annotations"]])
+            for axiom in section["axioms"]
+        ]
+
+    assert served(equivalent) == [(pair.manchester, ["pair"]), (triple.manchester, ["triple"])]
+    assert served(sub_class) == [(sub[0].manchester, ["one"]), (sub[1].manchester, ["two"])]
+
+
 def test_axioms_unreadable(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that axioms too many to show give no sections, and say so."""
 

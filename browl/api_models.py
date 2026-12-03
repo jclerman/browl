@@ -13,7 +13,6 @@ axiom or an annotation, a `browl.owl` node, values keep OWL's spelling: `"type":
 """
 
 import re
-import typing
 from collections.abc import Iterable, Mapping
 from enum import StrEnum
 from typing import Annotated, Literal
@@ -360,8 +359,9 @@ class AxiomSection(BaseModel):
         entity_kind: The kind of entity it's for, e.g. `class`; None for Other axioms. A punned IRI has sections for
             each kind.
         property: For an individual's property assertions, the property whose values its axioms give; else None.
-        axioms: Its axioms, whole, in the order shown, each with its annotations; an axiom the frame shows on several
-            lines (`EquivalentClasses(A B C)` under A's Equivalent To), once.
+        axioms: Its stated axioms, whole, each once, with exactly its own annotations, in the order shown: an axiom the
+            frame shows on several lines (`EquivalentClasses(A B C)` under A's Equivalent To) once, and axioms the frame
+            merges into one line (differing only in annotations, or stating the same equivalent) each.
         implied_equivalents: Under Equivalent To, the IRIs of the equivalent classes that no axiom states, only the
             class's equivalence group implies, through a chain of equivalences or a cycle of subclass axioms; else
             empty.
@@ -594,24 +594,23 @@ def axiom_iris(axioms: Iterable[owl.Axiom]) -> list[str]:
 
 
 def _section(group: AxiomGroup, links: Mapping[str, EntityLink]) -> AxiomSection:
-    # A frame's line is an axiom without its annotations, which the line holds, or None for an implied equivalent; an
-    # axiom on several lines is one, with the annotations of each.
-    axioms: dict[owl.Axiom, dict[owl.Annotation, None]] = {}
-    implied: list[str] = []
-    for line in group.lines:
-        if line.axiom is None:
-            implied += [operand.iri for operand in line.operands if isinstance(operand, owl.Entity)]
-        else:
-            axioms.setdefault(line.axiom, {}).update(dict.fromkeys(line.annotations))
+    # Each stated axiom once, with exactly its own annotations, in the order of the first line that shows it: a line
+    # may show several (`FrameLine.stated`), and an n-ary axiom is on several lines. A line with no axiom is an implied
+    # equivalent.
+    axioms = dict.fromkeys(axiom for line in group.lines for axiom in line.stated)
+    implied: list[str] = [
+        operand.iri
+        for line in group.lines
+        if line.axiom is None
+        for operand in line.operands
+        if isinstance(operand, owl.Entity)
+    ]
     return AxiomSection(
         section=api_value(Section, group.section),
         label=group.label,
         entity_kind=None if group.kind is None else api_value(SectionKind, group.kind),
         property=None if group.property is None else _link(group.property.iri, links),
-        axioms=[
-            typing.cast(owl.AnyAxiom, axiom.model_copy(update={"annotations": tuple(annotations)}))
-            for axiom, annotations in axioms.items()
-        ],
+        axioms=list(axioms),
         implied_equivalents=implied,
     )
 
