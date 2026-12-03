@@ -55,6 +55,11 @@ _VALUES = PREFIXES + sparql_file("usage-values.rq")
 _ENTITY = "$entity"
 _NO_SUBJECTS = "VALUES ?subject { }"
 _DIGEST = re.compile(r'"[0-9a-f]+"')  # a literal's digest's hex digits, as `usage_root.object` holds them
+_ROWS = (
+    "SELECT u.position, u.subject, s.iri, u.source, p.iri, u.detail FROM usage AS u"
+    " LEFT JOIN term AS s ON s.id = u.subject_term LEFT JOIN term AS p ON p.id = u.predicate"
+)
+"""The usage table's `usage` rows (`_TableRow`), with their subjects' and predicates' terms, for a `WHERE` to follow."""
 
 
 class TooManyUsagesError(Exception):
@@ -392,6 +397,23 @@ def _corrections(connection: sqlite3.Connection, iri: str) -> int | None:
 
 
 @dataclass(frozen=True)
+class TableSubjects:
+    """Some of an entity's subjects, with their first usages, from the usage table (`read_table_subjects`).
+
+    Attributes:
+        count: How many usages the entity has, as `count_usages` counts them.
+        subjects: How many subjects its listed usages have, those with no subject counting as one.
+        usages: The subjects' first usages, at most so many each, in the tab's order.
+        sizes: How many usages each subject has in all, in order.
+    """
+
+    count: int
+    subjects: int
+    usages: list[Usage]
+    sizes: list[int]
+
+
+@dataclass(frozen=True)
 class TablePage:
     """An entity's usages at some positions in the tab's order, from the usage table (`read_table_page`).
 
@@ -419,7 +441,7 @@ async def read_table_count(store: UsageStore, iri: str) -> int | None:
     entity = await store.derived.read(store.generation, lambda connection: _entity_id(connection, iri))
     if entity is None:
         return None
-    _, count = await store.tables.read(store.generation, lambda connection: _table_count(connection, entity))
+    _, count, _ = await store.tables.read(store.generation, lambda connection: _table_count(connection, entity))
     return count
 
 
@@ -456,22 +478,79 @@ type _TableRow = tuple[int, int | None, str | None, int, str | None, int]
 """A `usage` row: its position, subject's `entity.id` or else IRI, source, predicate's IRI and detail."""
 
 
+async def read_table_subjects(store: UsageStore, iri: str, start: int, stop: int, most: int) -> TableSubjects | None:
+    """Return an entity's count, and its subjects `start` to `stop` (not included), from the usage table.
+
+    An entity's subjects are the runs of its usages in the tab's order that share one: an entity's, an IRI that's no
+    entity's, or none.
+
+    Args:
+        store: Where to read them; its `tables` must be given.
+        iri: The entity's IRI.
+        start: The first subject's place, from 0.
+        stop: The place after the last; `start` for none.
+        most: The most usages to read of each subject, at least 1.
+
+    Returns:
+        The subjects; None if the IRI isn't an entity's.
+
+    Raises:
+        TableNotReadyError: The generation's usage table isn't ready.
+        NotCurrentError: The generation's derived database isn't current.
+    """
+    assert store.tables is not None
+    entity = await store.derived.read(store.generation, lambda connection: _entity_id(connection, iri))
+    if entity is None:
+        return None
+    count, subjects, sizes, rows = await store.tables.read(
+        store.generation, lambda connection: _subject_rows(connection, entity, start, stop, most)
+    )
+    usages = await store.derived.read(store.generation, lambda connection: _table_usages(connection, rows))
+    return TableSubjects(count, subjects, usages, sizes)
+
+
+def _subject_rows(
+    connection: sqlite3.Connection, entity: int, start: int, stop: int, most: int
+) -> tuple[int, int, list[int], list[_TableRow]]:
+    """Return an entity's count and subjects, and the sizes and first `most` `usage` rows of subjects `start` to `stop`.
+
+    Each subject's rows are a range of positions, so the read is one range of `usage_subject` and one of `usage` each.
+    An entity none of whose subjects has several usages has no `usage_subject` rows: its subjects are its usages, one
+    each, so the read is one range of `usage`.
+    """
+    listed, count, subjects = _table_count(connection, entity)
+    if subjects == listed:
+        stop = min(stop, listed)
+        rows = _usage_rows(connection, entity, start, stop)
+        return count, subjects, [1] * max(stop - start, 0), rows
+    sizes: list[int] = []
+    rows = []
+    for position, size in connection.execute(
+        "SELECT position, size FROM usage_subject WHERE entity = ? AND number >= ? AND number < ? ORDER BY number",
+        (entity, start, stop),
+    ).fetchall():
+        sizes.append(size)
+        rows += _usage_rows(connection, entity, position, position + min(size, most))
+    return count, subjects, sizes, rows
+
+
 def _table_rows(connection: sqlite3.Connection, entity: int, start: int, stop: int) -> tuple[int, int, list[_TableRow]]:
     """Return an entity's listed usages and count, and its `usage` rows from `start` to `stop`, with their terms."""
-    listed, count = _table_count(connection, entity)
-    rows = connection.execute(
-        "SELECT u.position, u.subject, s.iri, u.source, p.iri, u.detail FROM usage AS u"
-        " LEFT JOIN term AS s ON s.id = u.subject_term LEFT JOIN term AS p ON p.id = u.predicate"
-        " WHERE u.entity = ? AND u.position >= ? AND u.position < ? ORDER BY u.position",
-        (entity, start, stop),
+    listed, count, _ = _table_count(connection, entity)
+    return listed, count, _usage_rows(connection, entity, start, stop)
+
+
+def _usage_rows(connection: sqlite3.Connection, entity: int, start: int, stop: int) -> list[_TableRow]:
+    """Return an entity's `usage` rows from `start` to `stop`, with their terms."""
+    return connection.execute(
+        f"{_ROWS} WHERE u.entity = ? AND u.position >= ? AND u.position < ? ORDER BY u.position", (entity, start, stop)
     ).fetchall()
-    return listed, count, rows
 
 
-def _table_count(connection: sqlite3.Connection, entity: int) -> tuple[int, int]:
-    """Return an entity's listed usages and count."""
-    row = connection.execute("SELECT listed, count FROM usage_count WHERE entity = ?", (entity,)).fetchone()
-    return row if row is not None else (0, 0)
+def _table_count(connection: sqlite3.Connection, entity: int) -> tuple[int, int, int]:
+    """Return an entity's listed usages, its count, and its listed usages' subjects."""
+    row = connection.execute("SELECT listed, count, subjects FROM usage_count WHERE entity = ?", (entity,)).fetchone()
+    return row if row is not None else (0, 0, 0)
 
 
 def _table_usages(connection: sqlite3.Connection, rows: list[_TableRow]) -> list[Usage]:

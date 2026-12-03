@@ -21,7 +21,7 @@ import jinja2
 from fastapi import HTTPException, status
 from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 from starlette.templating import Jinja2Templates
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -88,6 +88,10 @@ bar links after the tree pages."""
 
 INDIVIDUALS_LABEL = "Individuals"
 """The navigation bar's link to that list, and its title; the Individuals tab's label, before its count."""
+
+API_PATH = "api"
+"""The JSON API's path under the reserved prefix (DESIGN.md §2.13), above its versions, such as `api/v1`
+(`browl.api`); its responses are JSON, the gate's included."""
 
 SEARCH_PATH = "search"
 """The search route's path under the reserved prefix (`browl.search_page`), which the navigation bar's box opens."""
@@ -331,6 +335,22 @@ def unavailable_page(request: Request, site: Site, job: JobState) -> Response:
     return templates.TemplateResponse(request, template, context, status_code=503, headers=headers)
 
 
+def is_api(scope: Scope) -> bool:
+    """Return whether a request is for the JSON API (`API_PATH`), which answers in JSON, refusals included."""
+    return is_under(app_path(scope), f"/{scope['app'].state.settings.reserved_prefix}/{API_PATH}")
+
+
+def unavailable_json(site: Site) -> Response:
+    """Return the JSON API's answer while no ontology is ready: 503, with `Retry-After` while a load runs."""
+    headers = {"Cache-Control": "no-store"}
+    if site == Site.LOADING:
+        headers["Retry-After"] = str(RETRY_AFTER_S)
+        detail = "The ontology is loading. Try again shortly."
+    else:
+        detail = "No ontology is available."
+    return JSONResponse({"detail": detail}, status_code=503, headers=headers)
+
+
 async def read_derived[T](
     request: Request, function: Callable[[sqlite3.Connection], T], state: JobState | None = None
 ) -> T:
@@ -360,6 +380,8 @@ async def derived_not_current(request: Request, error: Exception) -> Response:
     restart (DESIGN.md §2.4), until it next reads the state. If the state can't be read, the page shows no progress.
     """
     logger.warning("Serving the loading page for %s: %s", request.url.path, error)
+    if is_api(request.scope):
+        return unavailable_json(Site.LOADING)
     try:
         job = await request.app.state.jobs.current()
     except (sqlite3.Error, OSError):
@@ -379,6 +401,11 @@ def link_root(scope: Scope) -> str:
     if root and (not root.startswith("/") or root.startswith("//")):
         raise ValueError(f"The root path must be empty or start with a single /, not {root!r}")
     return root.rstrip("/")
+
+
+def links_root(request: Request) -> tuple[str, str]:
+    """Return the reserved prefix and the app's root path (`link_root`), which links are built from."""
+    return request.app.state.settings.reserved_prefix, link_root(request.scope)
 
 
 def app_path(scope: Scope) -> str:
@@ -405,6 +432,8 @@ def clear_page_cache() -> None:
 class SiteGate:
     """Serve the "loading" or "not available" page in place of every page but the exempt ones (U-16, DESIGN.md §2.13).
 
+    The JSON API's routes get JSON instead (`unavailable_json`).
+
     Args:
         app: The application it wraps.
         exempt: Path prefixes always passed through, each a whole path or a path followed by `/`.
@@ -429,7 +458,8 @@ class SiteGate:
         if job.site == Site.AVAILABLE or self.is_exempt(app_path(scope)):
             await self.app(scope, receive, send)
             return
-        await unavailable_page(request, job.site, job)(scope, receive, send)
+        response = unavailable_json(job.site) if is_api(scope) else unavailable_page(request, job.site, job)
+        await response(scope, receive, send)
 
 
 class PageFrame:

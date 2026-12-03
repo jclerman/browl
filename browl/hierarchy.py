@@ -44,8 +44,8 @@ class TreeNode(BaseModel):
     Attributes:
         id: Its representative's `entity.id`, which stands for it in `edge` and `counts`.
         link: Its representative's link, labeled with its display name.
-        equivalents: The other members of its equivalence group that its label names, by name (`MAX_GROUP_NAMES`);
-            empty if it's no group.
+        equivalents: The other members of its equivalence group that its label names, by name (`MAX_GROUP_NAMES`),
+            or all of them if read so (`read_nodes`); empty if it's no group.
         more_equivalents: How many other members its label doesn't name.
         children: How many immediate children it has (U-7).
         descendants: How many distinct descendants it has (U-8).
@@ -140,7 +140,12 @@ def read_node(
 
 
 def read_nodes(
-    connection: sqlite3.Connection, hierarchy: EntityType, nodes: Iterable[int], prefix: str, root: str
+    connection: sqlite3.Connection,
+    hierarchy: EntityType,
+    nodes: Iterable[int],
+    prefix: str,
+    root: str,
+    group_names: int | None = MAX_GROUP_NAMES,
 ) -> list[TreeNode]:
     """Return nodes by their representatives' `entity.id`s, in a node's children's order; those not in it left out.
 
@@ -150,13 +155,15 @@ def read_nodes(
         nodes: The nodes' representatives (`node_ids`).
         prefix: The reserved prefix, for links.
         root: The app's root path, for links (`browl.pages.link_root`).
+        group_names: The most members of an equivalence group a node names, its representative included; None for
+            all, as the JSON API gives them (DESIGN.md §2.13).
     """
     rows = connection.execute(
         "SELECT c.node, e.iri, c.children, c.descendants FROM counts AS c JOIN entity AS e ON e.id = c.node"
         f" WHERE c.hierarchy = ? AND c.node IN (SELECT value FROM json_each(?)) ORDER BY {_ORDER}",
         (hierarchy, json.dumps(list(dict.fromkeys(nodes)))),
     ).fetchall()
-    return _nodes(connection, rows, prefix, root)
+    return _nodes(connection, rows, prefix, root, group_names)
 
 
 def count_roots(connection: sqlite3.Connection, hierarchy: EntityType) -> int:
@@ -173,6 +180,7 @@ def read_children(
     root: str,
     offset: int = 0,
     limit: int = CHILD_PAGE,
+    group_names: int | None = MAX_GROUP_NAMES,
 ) -> ChildPage:
     """Return a page of a node's children, or of the hierarchy's roots, by display name, then IRI.
 
@@ -184,6 +192,7 @@ def read_children(
         root: The app's root path, for links (`browl.pages.link_root`).
         offset: How many to skip.
         limit: The most to return.
+        group_names: The most members of an equivalence group a node names (`read_nodes`); None for all.
     """
     total = count_roots(connection, hierarchy) if parent is None else parent.children
     source, where, params = _children(hierarchy, None if parent is None else parent.id)
@@ -193,14 +202,18 @@ def read_children(
         f"SELECT {columns} FROM {source} {counts} WHERE {where} ORDER BY {_ORDER} LIMIT ? OFFSET ?",
         (*params, limit, offset),
     ).fetchall()
-    return ChildPage(nodes=_nodes(connection, rows, prefix, root), offset=offset, total=total)
+    return ChildPage(nodes=_nodes(connection, rows, prefix, root, group_names), offset=offset, total=total)
 
 
 def _nodes(
-    connection: sqlite3.Connection, rows: list[tuple[int, str, int, int]], prefix: str, root: str
+    connection: sqlite3.Connection,
+    rows: list[tuple[int, str, int, int]],
+    prefix: str,
+    root: str,
+    group_names: int | None,
 ) -> list[TreeNode]:
     """Return the nodes for rows of (representative, its IRI, children, descendants), with their groups and links."""
-    groups = _group_members(connection, [row[0] for row in rows])
+    groups = _group_members(connection, [row[0] for row in rows], group_names)
     iris = [row[1] for row in rows] + [iri for members, _ in groups.values() for iri in members]
     links = read_entity_links(connection, iris, prefix, root)
     nodes = []
@@ -220,14 +233,22 @@ def _nodes(
     return nodes
 
 
-def _group_members(connection: sqlite3.Connection, nodes: list[int]) -> dict[int, tuple[list[str], int]]:
+def _group_members(
+    connection: sqlite3.Connection, nodes: list[int], names: int | None
+) -> dict[int, tuple[list[str], int]]:
     """Return the other members of each node's equivalence group that its label names, by name, and how many more.
 
+    Args:
+        connection: The derived database.
+        nodes: The nodes' representatives.
+        names: The most members a label names, its representative included; None for all.
+
     Returns:
-        For each node that's a group, by representative, the IRIs of its first `MAX_GROUP_NAMES - 1` other members,
-        and how many others there are beyond them.
+        For each node that's a group, by representative, the IRIs of its first `names - 1` other members, or all, and
+        how many others there are beyond them.
     """
     groups: dict[int, tuple[list[str], int]] = {}
+    capped = "" if names is None else " WHERE number < ?"
     for batch in batched(nodes, LOOKUP_BATCH):
         rows = connection.execute(
             "SELECT representative, iri, size FROM (SELECT g.representative, e.iri,"
@@ -235,8 +256,8 @@ def _group_members(connection: sqlite3.Connection, nodes: list[int]) -> dict[int
             "  count(*) OVER (PARTITION BY g.representative) AS size"
             "  FROM equiv_group AS g JOIN entity AS e ON e.id = g.entity"
             f"  WHERE g.representative IN ({', '.join('?' * len(batch))}) AND g.entity != g.representative)"
-            " WHERE number < ? ORDER BY representative, number",
-            (*batch, MAX_GROUP_NAMES),
+            f"{capped} ORDER BY representative, number",
+            batch if names is None else (*batch, names),
         )
         for node, iri, size in rows:
             members, _ = groups.setdefault(node, ([], 0))

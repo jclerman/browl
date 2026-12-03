@@ -772,14 +772,14 @@ by value. Fuseki can (`?s ?p <entity>`), so P-27 keeps two things instead ([S-7 
   before and after P-47 ([`research/P-47`](../research/P-47/README.md)); 9 s on Uberon and 6.5 s on HPO. Filtering
   on node kind instead gives the same map in 70 s, since it makes TDB2 decode every triple's nodes.
 - **The usage table** _(P-27c)_, built in the background once a generation is live, not by pre-caching: every usage,
-  keyed by the entity it refers to and its position in the Usage tab's order, so any page of any entity's Usage tab,
-  and its count, is one range read ([2.8](#28-entity-pages)). It's in its own SQLite file per generation
-  (`DATA_DIR/usages/{generation}.sqlite3`, `browl.precache.usage_table.SCHEMA`, [`SCHEMA.md`](SCHEMA.md)), keyed by
-  code like the derived database, and used only once complete. Measured on S-7's setup
-  ([`research/P-27c`](../research/P-27c/README.md)): NCBITaxon 253 s (21.9 M usages, from 24.0 M triples in all; a
-  528 MiB file, 25 bytes per usage; the process peaked at 1.4 GB), Uberon 6.9–7.7 s (601 K usages, 14 MiB) and HPO
-  5.3–6.0 s (467 K, 11 MiB). As NCBITaxon's took under 5 minutes, the table holds every entity, and streaming is only
-  for the minutes before it's ready.
+  keyed by the entity it refers to and its position in the Usage tab's order, so any page of any entity's Usage tab, and
+  its count, is one range read ([2.8](#28-entity-pages)). It's in its own SQLite file per generation
+  (`DATA_DIR/usages/{generation}.sqlite3`, `browl.precache.usage_table.SCHEMA`, [`SCHEMA.md`](SCHEMA.md)), keyed by code
+  like the derived database, and used only once complete. Measured on S-7's setup
+  ([`research/P-27c`](../research/P-27c/README.md)): NCBITaxon 253 s (21.9 M usages, from 24.0 M triples in all; a 528
+  MiB file, 25 bytes per usage; the process peaked at 1.4 GB), Uberon 6.9–7.7 s (601 K usages, 14 MiB) and HPO 5.3–6.0 s
+  (467 K, 11 MiB), before P-33 added `usage_subject` (step 5). As NCBITaxon's took about 5 minutes, the table holds
+  every entity, and streaming is only for the minutes before it's ready.
   - **The build** (`browl.precache.usage_table.fill_usage_table`), on a thread of its own that owns the file's
     connection, as the derived database's is (`browl.precache.stage.on_thread`), with the generation's derived
     database attached read-only:
@@ -798,8 +798,21 @@ by value. Fuseki can (`?s ?p <entity>`), so P-27 keeps two things instead ([S-7 
        rank, then source, predicate, value and root, as `sorted_usages` orders a stream, into a `WITHOUT ROWID`
        table keyed by (entity, position), in key order. A subject's usages of a property as predicate are alike, so
        their place among the subject's values is the row's number less its peers' first.
-    5. Each entity's count is the listed usages plus the triples with a blank subject the owner map lacks, as Fuseki's
-       count has them (`browl.usages.count_usages`), so the label doesn't change when the table is ready.
+    5. Each entity's usages are counted from `usage`, and its subjects as its usages less those whose subject is the
+       previous usage's (a join of each row with the next by key), since a subject's usages are one run in the tab's
+       order; both read it in key order, with no sort. Then another `INSERT … SELECT` groups by subject the usages of
+       only the entities with fewer subjects than usages into `usage_subject`: each subject's run of positions (its
+       first and how many), numbered in the tab's order, the usages with no subject as one. Any other entity's
+       subjects are its usages, one each, so its n-th subject is its usage at position n, and it has no rows. So the
+       JSON API's page of subjects (2.13) is a range of `usage_subject` and one range of `usage` per subject, capped,
+       or for an entity with no rows one range of `usage`. _(P-33)_ On NCBITaxon only 11 of 267,509 used entities
+       have a subject of several usages, with 4.3 M runs; the step took 14 s of its build, which took 270 s in all,
+       and its file grew from 528 to 608 MiB (Uberon and HPO 0.4–0.6 s of 6–9 s, and 6,181 and 3,366 entities with
+       runs). Filling `usage_subject` for every entity had taken 40 s and grown the file to 915 MiB, with 21.4 M runs
+       of NCBITaxon's 21.9 M usages.
+    6. Each entity's count is the listed usages plus the triples with a blank subject the owner map lacks, as Fuseki's
+       count has them (`browl.usages.count_usages`), so the label doesn't change when the table is ready; its row also
+       holds how many subjects it has.
   - **Each row** stores the usage's source, subject (`entity.id`, else a term), the axiom's kind
     (`UsageKind`: from its main predicate, an assertion for any predicate not among OWL's, RDF's and RDFS's axioms',
     an axiom annotation, or no subject) and main predicate (for an assertion, its property), for U-34's filters, and
@@ -1340,16 +1353,18 @@ Tabs (U-28; see [2.9](#29-page-layout)):
       either mentions. If the fragments mention more than `MAX_FRAGMENT_IRIS` IRIs, or are larger together than one
       query's result may be (`CONSTRUCT_MAX_BYTES`, which keeps the OWLAPI's input within its heap; the literals
       written in pass no query's cap), the page says it's too large to show instead.
-    - **Matching axioms to subjects:** an axiom of the first fragment goes to the page subject it's about, as the
-      OWLAPI lists an entity's axioms (`browl.axioms.axioms_about`: `getAxioms(entity)` for each of the IRI's
-      entities, a class's `HasKey`, the chains that imply a property, the annotation assertions on the IRI, and its
-      annotated declarations), which follows OWL's RDF mapping, where an axiom's main triple has its subject as
-      subject. A two-member axiom about two page subjects, `DisjointClasses(A, B)`, goes to the first that has fewer
-      axioms than usages. An axiom about none
-      (none should be) is logged and goes with those of no subject. The second fragment is parsed apart, since a
-      negative property assertion or an n-ary axiom there would be about each subject it names. Every usage of every
-      entity of `tests/data/axioms.ofn` is on exactly one page, as the axiom it is alone, under its subject, with
-      pages of 1, 3 and 50; and on the pages measured below, every subject had one axiom per usage.
+    - **Matching axioms to subjects:** an axiom of the first fragment goes to the page subject it's about, as the OWLAPI
+      lists an entity's axioms (`browl.axioms.axioms_about`: `getAxioms(entity)` for each of the IRI's entities, a
+      class's `HasKey`, the chains that imply a property, the annotation assertions on the IRI, and its annotated
+      declarations), which follows OWL's RDF mapping, where an axiom's main triple has its subject as subject. A
+      two-member axiom about two page subjects, `DisjointClasses(A, B)`, goes to the first that has fewer axioms than
+      usages. None can be about no page subject: each axiom the fragment holds comes from a usage's own triple, the
+      closure of a blank node a triple of the subject's leads to, or a reified axiom whose `owl:annotatedSource` is the
+      subject (the owner map's roots, 2.5), so its main triple's subject is the page subject, and the declaration types
+      fetched with them are only declarations; an IRI-named `owl:Axiom`, restriction, `owl:AllDisjointClasses` or SWRL
+      rule, whose type isn't fetched, parses as no axiom at all. One that were about none would be logged and left out;
+      sweeps of the API's pages found none ([`research/P-33`](../research/P-33/README.md)). The second fragment is
+      parsed apart, since a negative property assertion or an n-ary axiom there would be about each subject it names.
     - **Timings** _(P-27b, `research/P-27b/bench.py`)_: the first page with its count, as the tab reads it (count,
       stream, sort, fragments, parse, links and HTML), for the 30 largest entities up to T and 150 at random, 3 runs
       each after a warm-up, on S-7's setup: HPO 9 ms at p50, 88 ms at p95, 175 ms at most (`hasRelatedSynonym`,
@@ -2186,7 +2201,8 @@ applied to `async` handlers, because it would store unrun coroutine objects rath
 ### 2.11 Authentication and admins
 
 - Google sign-in via OpenID Connect (Authlib); the session is a signed cookie. Only routes under
-  `/{RESERVED_PREFIX}/admin` require it. _(Q16)_
+  `/{RESERVED_PREFIX}/admin` require it, and the JSON API's non-public routes, which also take an API token. _(Q16;
+  P-33)_
 - An admin is a signed-in user whose verified email is in the seed list (from configuration) or in the `admin` table in
   a persistent SQLite file. Seed admins can't be removed in the UI. Whole-domain rules are not supported. _(Q16a)_
 - Email addresses are shown lowercased, as configured, added or signed in with, but compared in one canonical form
@@ -2194,6 +2210,18 @@ applied to `async` handlers, because it would store unrun coroutine objects rath
   ignores, so `J.Doe@gmail.com` and `jdoe@gmail.com` are one admin. The `admin` and `sign_out` tables are keyed by
   it; `admin` also keeps the address as added, to show. Gmail's other equivalences (`+` tags, `googlemail.com`)
   aren't applied. _(P-23)_
+- API tokens _(P-33)_: an admin creates and revokes their own on the admin pages. A token is shown once, when created;
+  the persistent SQLite file keeps only its SHA-256 digest, with its owner's canonical email, a label, and when it was
+  created and last used. A request's token is valid while it's unrevoked and its owner is an admin, checked on each
+  request. Removing an admin deletes their tokens, in the same transaction, so re-adding them doesn't revive one; a seed
+  admin dropped from the settings, who can't be removed in the UI, has theirs deleted at the next startup
+  (`TokenStore.remove_orphans`). Later, an "api-access" permission, granted by a role of its own (name TBD), replaces
+  the admin check ([2.13](#213-url-space-for-the-services-own-pages), JSON API), in one place,
+  `browl.api_tokens.has_api_access`, which also decides for a signed-in session. A token is `browl_` +
+  `str(uuid.uuid4())`, whose 122 random bits come from `os.urandom`; the prefix makes a leaked one recognizable, and a
+  bearer value not of that form is refused (401) without a lookup. Revoking deletes its row. An admin holds at most
+  `MAX_TOKENS` (100). Its last use is recorded to within a minute (`LAST_USED_STEP`), so a busy client writes the
+  database at most once a minute. _(P-33)_
 - `AUTH_DISABLED=true` turns authentication off for development. It logs a prominent warning at startup and is never the
   default. _(Q16)_
 
@@ -2310,8 +2338,9 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | `admin/sign-in?next=…`, `admin/oidc-callback`, `admin/sign-out` | Sign-in with Google, Google's redirect back, and sign-out (a POST): the admin routes anyone may use ([2.11](#211-authentication-and-admins), P-22) |
 | `admin/upload` | The upload form (A-2, A-3) and the load job's status. The form is parsed as it streams in, the file written straight to the jobs volume, never held whole in memory or spooled to a temporary file; its reasoner field must come before its file. The job is claimed only once the file's name has been checked and its first 8 KiB found to look like the syntax the name says, so a malformed request or a mislabelled, OWL/XML or compressed file leaves the served ontology alone. A post a browser sent from another site's page (by `Sec-Fetch-Site`) is refused, against CSRF (P-6). While a job runs, the form is disabled, and a post (e.g. from a page loaded earlier) is refused with 409. With JS, `static/upload.js` sends the form from the page (an `XMLHttpRequest`, for its upload progress; htmx's swaps don't fit a response that's a redirect or a whole refusal page): under the form, a progress bar and the bytes sent of the file's size, and the Upload button disabled from the click until the response, so a large upload can't be sent twice (a second post would be refused, and the browser would abandon the first). The response's redirect is then followed, as by the plain form; a refused upload's page takes the place of the page's content, polling while a job runs. The status doesn't poll while the form is sent, so a poll can't find a refused upload's job ended and load the page afresh, losing the refusal. Without JS (U-17), the plain form posts (P-31) |
 | `admin/status` | The load job's outcome (running, ready or failed), start time and elapsed time. A stepper: a box per stage, each the same width, colored by its state (done, running, not started, failed, or skipped, as reasoning is without a reasoner), with an icon, the state's label, a tooltip saying what the stage does (`browl.job_view.STAGE_LABELS`), the reasoner's name under reasoning's, and how long the stage took, or the current one's time so far (P-31). Below it, a details panel for the running stage: its label and time so far, what it's doing (`detail`, and the IRI it's on, `detail_iri`), and a progress bar when it can tell how far it has got (P-31). Then the failure's reason, the uploaded file (name, syntax, size), the triple count and the imports, collapsed unless one was dropped (A-5, A-6); and once the job has ended, "After publishing": a panel for each background build still running, such as the usage table's (P-27c), with its time so far and progress, or a line saying it failed (P-31). An HTML fragment for htmx requests (`HX-Request`), which polls itself while a job runs (a poll that finds the job ended gets `HX-Redirect` to a fresh GET of the page it's on, the upload page if `HX-Current-URL` has its path, else the status page), and while a background build runs, with `?background`, which gets no redirect; else a page, which polls the same way, or refreshes itself while a job runs if JS is off (P-5) |
-| `admin/docs`, `admin/openapi.json` | FastAPI's API docs (Swagger UI only, no ReDoc), as admin routes, so admin sign-in covers them; moved from FastAPI's default root paths, where they would shadow ontology entities. Swagger UI loads its assets from a CDN at an exact pinned version: an accepted exception to the no-CDN rule ([2.2](#22-libraries-and-components)), for admin pages only (P-5) |
-| `api/…` | JSON API (U-42, P-33), below |
+| `admin/tokens` | _(P-33)_ The admin's own API tokens ([2.11](#211-authentication-and-admins)): a form to create one, which the response shows once, and a list of them, with when each was created and last used, each with Revoke (a POST to `admin/tokens/revoke`, which asks first, as Remove on the admins page does). With `AUTH_DISABLED`, no one owns a token, so none is made |
+| `admin/docs`, `admin/openapi.json` | FastAPI's API docs (Swagger UI only, no ReDoc), as admin routes, so admin sign-in covers them; moved from FastAPI's default root paths, where they would shadow ontology entities. Swagger UI loads its assets from a CDN at an exact pinned version: an accepted exception to the no-CDN rule ([2.2](#22-libraries-and-components)), for admin pages and the public API docs, `api/v1/docs`, only, checked by Subresource Integrity (P-5, P-33) |
+| `api/v1/…` | JSON API (U-42, P-33), below |
 | `health` | Liveness check for the container; also reports whether Fuseki answers |
 
 While a load job runs, every other URL (the ontology's pages, the other routes above, and paths nothing serves) gets
@@ -2326,31 +2355,147 @@ failure reason is shown only on the admin status (P-5).
 Pages link to the service's own routes by root-relative paths, never by URLs built from the request's scheme and
 `Host`, which a proxy may change and a client may forge (P-5).
 
-**JSON API** (U-42, P-33). Read-only routes that return, as JSON, the same data the HTML pages show,
+**JSON API** (U-42, P-33). Read-only routes under `api/v1/` that return, as JSON, the same data the HTML pages show,
 from the same functions ([2.8](#28-entity-pages), "Panel data apart from its HTML"). An entity is named by its IRI in
-the query string, as in `iri?iri=…`, so hash IRIs and IRIs that share a URL need no special handling. The routes, tentatively:
+the query string, as in `iri?iri=…`, so hash IRIs and IRIs that share a URL need no special handling. The version in
+the path leaves room for incompatible changes, such as relation trees (U-38) changing what parents and children mean.
 
-| Path | Returns |
-| --- | --- |
-| `api/entity?iri=…` | The page header: IRI, CURIE, display name, entity type, equivalent entities |
-| `api/entity/annotations?iri=…` | The annotations panel, grouped by property |
-| `api/entity/axioms?iri=…` | The logical-axioms panel, grouped by kind (SubClass Of, Equivalent To, …) |
-| `api/entity/parents?iri=…`, `api/entity/children?iri=…` | Direct parents or children in the entity's hierarchy, with child and descendant counts (U-7) |
-| `api/entity/usage?iri=…&page=…` | One page of the Usage tab (U-26) |
-| `api/entity/individuals?iri=…&page=…` | _(P-48)_ One page of a class's Individuals tab (U-18) |
-| `api/individuals?page=…` | _(P-48)_ One page of the list of individuals; an empty list if there are none |
-| `api/search?q=…` | Search results, with the filters of U-10 |
-| `api/ontology` | The home page's metadata (U-1) |
+| Path | Returns | Access |
+| --- | --- | --- |
+| `api/v1/info` | browl's name and version (`browl.__version__`) | Public |
+| `api/v1/ontology` | The home page's metadata (U-1) | Public |
+| `api/v1/docs`, `api/v1/openapi.json` | Swagger UI and the OpenAPI schema of the `api/v1/` routes only | Public |
+| `api/v1/entity?iri=…` | The page header: IRI, CURIE, display name, entity types, equivalent entities | API |
+| `api/v1/entity/annotations?iri=…` | The annotations panel, grouped by property, with axiom annotations (P-49) | API |
+| `api/v1/entity/axioms?iri=…` | The logical-axioms panel, grouped by kind (SubClass Of, Equivalent To, …), and an individual's property assertions (P-47) | API |
+| `api/v1/entity/parents?iri=…&hierarchy=…` | Direct parents in a hierarchy, with child and descendant counts (U-7); capped at `MAX_ANCESTORS`, unpaged | API |
+| `api/v1/entity/children?iri=…&hierarchy=…` | One page of direct children in a hierarchy, with their counts | API |
+| `api/v1/tree/{hierarchy}/roots` | One page of a hierarchy's roots, with their counts | API |
+| `api/v1/entity/usage?iri=…` | One page of the Usage tab (U-26) | API |
+| `api/v1/class/individuals?iri=…` | One page of a class's Individuals tab (U-18) | API |
+| `api/v1/individual/types?iri=…` | An individual's direct named types, as its hierarchy column reads them (P-47) | API |
+| `api/v1/individuals` | One page of the list of individuals; an empty page if there are none | API |
+| `api/v1/search?q=…` | One page of search results (U-10), below | API |
 
-To settle when it's built:
+Settled in P-33:
 
-- Whether the entity URL also returns JSON when asked for it with `Accept: application/json`, beside U-23's RDF.
-- Public API docs. The OpenAPI docs are admin routes today, and their CDN exception covers admin pages only; a public
-  API needs public docs, so either the exception widens or Swagger UI's assets are served from the app.
-- While no ontology is ready, the API answers 503 with a JSON body rather than the "loading" page.
-- Whether the page cache ([2.10](#210-page-cache)) also keeps JSON responses. Building one costs about the same as a
-  page's data, about 10 ms, so it may not need to.
-- Rate or size limits on routes that page through large results (children of a class with many subclasses, Usage).
+- **Hierarchies.** `hierarchy=` takes a tree page's slug (`classes`, `object-properties`, `data-properties`,
+  `annotation-properties`); relation trees (U-38) will add slugs from O-12's configuration, and a response then also
+  names the tree's property by IRI. Left out, it's the hierarchy of the entity's type; an IRI with types in more than
+  one hierarchy (punning) gets 400, listing them. A node of an equivalence group lists more of its members than a tree's
+  label (`MAX_GROUP_NAMES`): up to `MAX_NODE_EQUIVALENTS` (100), with their count (`equivalent_count`) and whether some
+  are left out (`more_equivalents`), as a group has no bound and a page holds up to 1,000 nodes. A class's children are
+  its subclasses; its members, and an individual's types, have their own routes. Later: several hierarchies in one
+  request, and, for relation trees, where an edge came from (`SubClassOf(P some D)` or an equivalence definition), an
+  optional field the models can gain without breaking.
+- **Paging.** Paged routes take a 1-based `page=` and `page_size=`, which defaults to the HTML page's size (Usage's
+  apart) and may not exceed a per-route maximum (400 if it does, not a smaller page): children and roots 500
+  (`CHILD_PAGE`), up to 1,000; Usage 25 subjects (`USAGE_PAGE`), up to 100; individuals 50 (`PAGE_MEMBERS`), up to 500;
+  search 50, up to 100 (search's `MAX_LIMIT`). Every page has one envelope: `page`, `page_size`, `total`, `total_exact`
+  and `items`. `total_exact` is false where the count stops early: search counts at most `MAX_COUNT` results and pages
+  no deeper than `MAX_OFFSET`. Responses aren't cached: each page is one indexed SQLite read, or a range of the usage
+  table, but for Usage of a heavily used entity while that table is built, which is brief (measure later if it matters).
+- **Axioms.** An axiom is `browl.owl`'s own node for its kind (`SubClassOf`, `DisjointClasses`, …), served as
+  `browl.owl.AnyAxiom`, a union discriminated by `type`, so the OpenAPI schema documents each kind and every
+  expression within it. Each carries its structure (its roles, such as `sub` and `super`, as nested expression trees),
+  its annotations (P-49) and its whole Manchester syntax, with full IRIs (`manchester`). A response that holds axioms
+  has one map from each IRI they mention to its display name and page (`entities`, below). Other representations
+  (e.g. OBOGraphs JSON) can be added later as further fields, without changing these.
+- **Search.** `match=exact|all`, default `exact`: a result's value is the whole query (after normalization, so
+  case-insensitively), on any searched property, so "chest" matches an entity whose synonym is "Chest", not one labeled
+  "chest wall"; `all` adds prefix matches, as the web search shows. The web search is unchanged. `type=` and `property=`
+  (repeated, at most `MAX_SEARCH_PROPERTIES`, 100, else 400) filter as in U-10, and with no `property=` the same
+  properties are searched as by the web search. Each result gives the entity, the value matched, the property it matched
+  through (IRI and display name, e.g. `rdfs:label`, exact synonym) and whether the match is exact. No autocomplete
+  route.
+- **Access.** The routes marked API require an API token (`Authorization: Bearer …`) or an admin's session cookie
+  (for Swagger UI's "Try it out" on the same site); for now a token is valid only while its owner is an admin
+  ([2.11](#211-authentication-and-admins)). Later, an "api-access" permission on a role of its own (name TBD) replaces
+  that check. Without either, 401 with a JSON body.
+- **CORS.** `api/v1/` responses send `Access-Control-Allow-Origin: *` without credentials, so a page on another site
+  can call the public routes, and the others with a token; a session cookie is never sent cross-origin.
+- **Errors and availability.** Errors are JSON (FastAPI's `{"detail": …}`): an unknown IRI is 404, a bad parameter
+  400, and an unexpected error 500, without its details, with the CORS header too (`browl.api.server_error`, which
+  Starlette calls outside the middleware). Failing to record a token's last use is logged, not an error. While no
+  ontology is ready, the site gate (above) answers `api/v1/` routes, but `info` and the docs, with 503 and a JSON
+  body, with `Retry-After` while a load runs, rather than the "loading" page.
+- **Docs.** `api/v1/docs` is public. Swagger UI loads its assets from a CDN at an exact pinned version, as
+  `admin/docs` does; the CDN exception ([2.2](#22-libraries-and-components)) widens to this page. Both pages are
+  browl's own template (`browl.swagger_ui`; FastAPI's `get_swagger_ui_html` can't add attributes), which loads the
+  two files with Subresource Integrity (`integrity="sha384-…"`, `crossorigin="anonymous"`), so a file changed on the
+  CDN doesn't run, same-origin, on a page an admin may be signed in to. The hashes are kept by version
+  (`SWAGGER_UI_INTEGRITY`), and a test fails if the pinned version has none. The pages stay exempt from the pages'
+  policy, for their inline init script. `admin/docs` keeps documenting every route. Both schemas name the unions
+  `AnyAxiom`, `ClassExpression` and `DataRange` as schemas of their own (`browl.api_models.named_unions`): written out
+  in full at each use, as Pydantic writes them, class expressions refer to each other directly, and Swagger UI, which
+  inlines an operation's schemas when it's opened, froze on `entity/axioms` and `entity/usage` (a test bounds how many
+  schemas each operation inlines to). A small Swagger UI plugin in the template names a union's members by their
+  titles in a field's one-line type, `array<(SubClassOf | EquivalentClasses | …)>` rather than
+  `array<(object | object | …)>`, by wrapping the hook that hands the JSON Schema views their `getType`; Swagger UI
+  comes from the CDN, so the plugin was checked by hand in a browser, not by the offline browser tests. The schemas
+  are described from the docstrings (`browl.documented`, with `docstring-parser`): a schema's description is its
+  class's docstring but its sections, and each property's is its `Attributes:` entry, looked up along the class's
+  bases, nearest first, unless the field has one of its own. They're set as the schema is generated, by a
+  `__get_pydantic_json_schema__` hook that the models (`browl.owl.Node` among them), enums and dataclasses mix in, or,
+  for a class in a module the build keys cover, an annotation (`Described`); `__doc__` is unchanged. References meant
+  for developers (a Python name in backticks, a DESIGN.md section, an issue) are taken out, and a test checks that
+  every property is described and none of them are left.
+- **Built** _(P-33)_. The routes are `browl.api`, their models `browl.api_models`, but for the axioms', which are
+  `browl.owl`'s (a snapshot test, `tests/data/api-openapi.json`, makes a change to the schema deliberate); they call the
+  pages' own reads (`read_annotations_panel` and `read_axioms_panel` read the Overview's panels apart, `read_children`
+  and `read_nodes` take a larger `group_names`, `read_usage_tab` and `read_member_page` a page size, `read_usage_tab`
+  also `per_subject` to page by subject, `SearchQuery.exact` stops before the prefix matches). Details settled while
+  building:
+  - A page past the last is 404 (page 1 always exists, empty if there's nothing); for search, while its total is
+    exact. `page` is at most 10⁹.
+  - The Usage page is paged by subject: its `items` are the usages by subject, as the tab groups them, the usages with
+    no single subject as one, and `page_size` and `total` count them; `usages` gives the entity's count, as the tab's
+    label. A group lists the axioms of its subject's first `PAGE_USAGES` (50) usages, and says how many it has in all
+    (`usages`), so a page holds at most 100 × 50; a page of such subjects can be too large to give (500), when a smaller
+    `page_size` helps. That's the Usage tab's caps on a page's fragments (2.8: 64 MiB, 5,000 IRIs, 2,000 axiom
+    annotations); the annotations bind first, on `hasDbXref`'s pages, whose usages are axiom annotations. No page of
+    Uberon, HPO or NCBITaxon comes near: at 100 subjects, the most were 1,389 annotations (Uberon's `hasDbXref`, 1,537
+    usages), 322 IRIs and 1.1 MB, every page of Uberon and HPO measured and NCBITaxon's largest; at 25, 443 annotations.
+    From the usage table, a page is one range of `usage_subject` and a capped range of `usage` per subject, or one range
+    of `usage` where each subject has one usage (2.5); before it's built, the stream is grouped as the tab's is. The
+    HTML tab still pages by usage. A heavily used entity's usages waiting for the usage table get 503 with `Retry-After`
+    (the tab's poll interval); usages or an individual's types that can't be read get 500, as do an entity's usages too
+    many to stream when the usage table's build failed, saying so. The annotations and axioms panels report theirs as
+    the page does: no groups, with `too_many` or a reason annotations were left out.
+  - Every enumerated value the API's own fields give or take is in lower case, its words joined by dashes
+    (`object-property`, `sub-class-of`), from the API's own enums (`browl.api_models`), which spell the pages' member
+    for member, so `EntityType`'s stored values (`object_property`), and with them the derived database and the pages'
+    URLs and parameters, don't change.
+  - Inside an axiom, or an axiom annotation (`browl.owl.Annotation`, in the annotations panel too), values keep OWL's
+    spelling: its `type` is its OWL 2 functional-syntax name (`SubClassOf`), as are the `type`s of the nodes within it
+    (`Annotation`, `Literal`), and an entity's `kind` is OWL's (`Class`, `AnnotationProperty`). An `OtherAxiom` has
+    `axiom_type`, the OWLAPI's name, and `functional`, its functional syntax. The frame's text for a line (what follows
+    the section's keyword) isn't served: a client has the whole `manchester` and the structure. A section has each
+    stated axiom once, with exactly its own annotations, in the frame's order: an n-ary one, which the frame shows on a
+    line per other member, once; and each of the axioms the frame merges into one line, those that differ only in
+    annotations, or under Equivalent To and Same As state the same equivalent, whose line shows the annotations of all
+    (`FrameLine.stated`). An equivalent class only the equivalence group implies, which no axiom states, is an IRI in
+    the Equivalent To section's `implied_equivalents`.
+  - Whatever mentions IRIs names them in one map per response, `entities`: the axioms panel (its axioms, their
+    annotations and implied equivalents), a Usage page's axioms, and the annotations panel (`AnnotationsPanel`, one
+    model and shape for `entity/annotations` and the `ontology` route's `annotations`), each from IRI to `{name, href}`
+    (`EntityRef`): the name the pages show (a display name; for an IRI with no page, a standard vocabulary's prefixed
+    name, `rdfs:label`, else the IRI) and the page's root-relative link, null if it has none here. Objects that are
+    themselves an entity (the header, tree nodes, individuals, search results) keep their own `href`.
+  - The header's equivalents are the class's equivalence group's other members, up to `MAX_EQUIVALENTS`, as the
+    Overview shows them.
+  - `hierarchy=` naming a hierarchy the IRI isn't in, or none for an IRI in no hierarchy (an individual), is 400;
+    `tree/{hierarchy}/roots` with an unknown slug is 404, as the tree page is.
+  - Search takes `values=direct` too, as the web search does; a result's property is named as the web search's
+    filter labels it; the first page lists the matching common values (§2.6) in `common`, each with how many
+    entities of each type have it, `type_counts` (not `entities`, the IRI map above).
+  - A bad parameter is 400 on the API only; elsewhere FastAPI's 422 stands. 401 sends `WWW-Authenticate: Bearer`.
+    CORS preflights allow `GET` and the `Authorization` header.
+- **Not done.** Entity URLs don't answer `Accept: application/json`; that waits for U-23's content negotiation. Rate
+  limiting comes later, and where browl runs as replicas (e.g. on Kubernetes) belongs upstream, at the ingress. The
+  page cache (P-21) doesn't keep JSON responses.
+- **Version.** `api/v1/info` reports `browl.__version__`, which changes only at a release; deriving it from git (a
+  dynamic-versioning plugin) will tell builds between releases apart.
 
 ### 2.14 Risks
 
@@ -2395,14 +2540,12 @@ flowchart LR
     subgraph P4["Phase 4: Browsing"]
         P39["P-39 Deprecated struck through"]
         P40["P-40 Shorter tree URLs"]
-        P48["P-48 Individuals tab and list"]
     end
     subgraph P5["Phase 5: Search, caching, auth"]
         P43["P-43 Sticky search filters"]
         P44["P-44 Admin search settings"]
         P46["P-46 Prose search"]
         P21["P-21 Page cache"]
-        P33["P-33 JSON API"]
     end
     subgraph P6["Phase 6: Hardening"]
         P24["P-24 Performance check"]
@@ -2416,8 +2559,6 @@ flowchart LR
     S5b["S-5b OLS4 comparison"]
 
     P39 --> P25
-    P48 --> P33
-    P48 --> P25
 ```
 
 ### Phase 0: Spikes
@@ -2482,7 +2623,7 @@ go into this document.
 | P-27 | Usage tab on entity pages: the blank-node owner map, streaming up to 20 K usages per request, and the usage table built in the background after a load (2.5, 2.8) | U-26 | P-9, P-16, S-4, S-7 | Done | [#41](https://github.com/jclerman/browl/issues/41) (sub-issues [#108](https://github.com/jclerman/browl/issues/108), [#109](https://github.com/jclerman/browl/issues/109), [#110](https://github.com/jclerman/browl/issues/110)) |
 | P-45 | Shared results pager: one pager model and macro for the Usage tab and the search results page, htmx optional; on the results page at the top, with "Page n of N", a form to go to any page, and the number of results counted up to `MAX_OFFSET + PAGE_SIZE + 1` IRIs, not by the autocomplete; measure the count's cost on NCBITaxon (2.6, 2.9) | U-10, U-17, U-26 | P-20, P-27, P-41 | Done | [#139](https://github.com/jclerman/browl/issues/139) |
 | P-47 | Individuals' pages: named individuals as entities, searchable, with their Overview sections, Usage tab and hierarchy column; anonymous individuals' assertions listed (2.5, 2.8, 2.9) | U-10, U-18 | P-16, P-27, P-38, P-42 | Done | [#162](https://github.com/jclerman/browl/issues/162) |
-| P-48 | Individuals tab on class pages and the navigation bar's list of all individuals, by name with P-45's pager, from one `member` table filled at pre-caching (2.5, 2.8, 2.9, Proposed) | U-18, U-27, U-28 | P-47, P-45 | To do | [#164](https://github.com/jclerman/browl/issues/164) |
+| P-48 | Individuals tab on class pages and the navigation bar's list of all individuals, by name with P-45's pager, from one `member` table filled at pre-caching (2.5, 2.8, 2.9, Proposed) | U-18, U-27, U-28 | P-47, P-45 | Done | [#164](https://github.com/jclerman/browl/issues/164) |
 | P-49 | Axiom annotations inline, in muted bordered boxes, after the annotation value or axiom they annotate: on the Overview's panels and every Usage tab line (2.8) | U-35 | P-16, P-27 | Done | [#163](https://github.com/jclerman/browl/issues/163) |
 
 ### Phase 5: Search, caching, auth
@@ -2496,7 +2637,7 @@ go into this document.
 | P-43 | Sticky search filters: kept in the browser on request, used by the navigation bar's box, with a "Filtered" indicator that clears them (2.6, Proposed) | U-48 | P-20 | To do | [#133](https://github.com/jclerman/browl/issues/133) |
 | P-44 | Admin search settings: name properties and their order, language ranking, properties left out, which are prose and which are searched by default, stored per ontology IRI over the environment's defaults; a settings page from the ontology's properties and languages; applied by pre-caching into a new file beside the served one (2.6, Proposed) | A-11, O-13 | P-22, P-42 | To do | [#134](https://github.com/jclerman/browl/issues/134) |
 | P-46 | Prose search: an FTS5 index of the prose properties' values, ranked by BM25, searched when chosen; the results page shows its hits apart from name matches, with the matched words marked (2.6, Proposed) | U-50 | P-42 | To do | [#140](https://github.com/jclerman/browl/issues/140) |
-| P-33 | JSON API over the pages' data: routes under `api/` returning the models the pages render (2.8, 2.13) | U-42 | P-16, P-17, P-18, P-19, P-27, P-38, P-47, P-48, P-49 | To do | [#76](https://github.com/jclerman/browl/issues/76) |
+| P-33 | JSON API over the pages' data: routes under `api/v1/` returning the models the pages render, and API tokens (2.8, 2.11, 2.13) | U-42 | P-16, P-17, P-18, P-19, P-27, P-38, P-47, P-48, P-49 | Done | [#76](https://github.com/jclerman/browl/issues/76) |
 | P-21 | Page cache keyed by generation | O-10, N-3 | P-16 | To do | [#40](https://github.com/jclerman/browl/issues/40) |
 | P-22 | Google sign-in, admin-route protection, dev no-auth mode (cancelling a job: P-36) | A-1, O-6, O-7 | P-6 | Done | [#17](https://github.com/jclerman/browl/issues/17) |
 | P-23 | Admin list management page and persistence | A-7 | P-22 | Done | [#19](https://github.com/jclerman/browl/issues/19) |

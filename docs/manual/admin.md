@@ -12,6 +12,7 @@ menu).
 - [Imports](#imports)
 - [When a load fails](#when-a-load-fails)
 - [Managing admins](#managing-admins)
+- [The JSON API and its tokens](#the-json-api-and-its-tokens)
 - [The API docs](#the-api-docs)
 
 ## Signing in
@@ -133,7 +134,39 @@ To add one, enter their Google account's email address. Addresses match whatever
 whatever dots they have before the `@`. To remove one, choose **Remove**. Removing yourself takes effect at once: the
 admin pages refuse you from your next request.
 
+## The JSON API and its tokens
+
+browl serves what its pages show as JSON too, for programs: read-only routes under `/_browl/api/v1/`, documented, with
+every model, at `/_browl/api/v1/docs`, which anyone may open. An entity is named by its IRI, as in
+`/_browl/api/v1/entity?iri=…`, and a paged route takes `page` and `page_size` and answers with `page`, `page_size`,
+`total`, `total_exact` and `items`. Usage (`/_browl/api/v1/entity/usage?iri=…`) is paged by subject: each item is one
+subject's axioms that use the entity, with how many usages it has. Search (`/_browl/api/v1/search?q=…`) finds only exact
+matches unless asked for `match=all`, and says which property each result matched through.
+
+![The JSON API's docs: its title and description, the Authorize button, the public routes info and ontology, then the Ontology routes, with the entity route open to show its iri parameter and a Try it out button](screenshots/api-docs.png)
+
+`info` (browl's version), `ontology` (the home page's data) and the docs are public. The other routes need an API
+token, sent as `Authorization: Bearer` and the token, or an admin signed in (so the docs' **Try it out** works for
+you):
+
+```sh
+curl -H "Authorization: Bearer browl_…" "https://your.site/_browl/api/v1/entity?iri=http://purl.obolibrary.org/obo/UBERON_0000948"
+```
+
+On the **API tokens** page, give a token a label and choose **Create**. A token is `browl_` and a random UUID, such as
+`browl_0b6c8f3e-6f1a-4c5d-9e2b-7a4d1c3e5f60`. It's shown once, then: copy it at once.
+browl keeps only a digest of it, so can't show it again; create another if you lose it. The page lists your tokens,
+with when each was created and last used; **Revoke** one to stop it working at once. A token works only while its
+owner is an admin: removing an admin deletes their tokens, so adding them back doesn't bring the tokens back, and so
+does dropping a seed admin from `SEED_ADMINS`, at the next start. Each admin sees and revokes only their own.
+
+![The API tokens page just after creating a token labelled notebook: the new token, browl_ and a UUID, in a box saying to copy it now as it isn't shown again, above the list of tokens and the form to create another](screenshots/admin-tokens-created.png)
+
+![The API tokens page listing two tokens, ci and notebook, each created today, never used, with a Revoke button](screenshots/admin-tokens.png)
+
+While a load runs, or no ontology is loaded, the API answers 503, with `Retry-After` while a load runs.
+
 ## The API docs
 
-The admin pages include the interactive documentation of browl's HTTP routes, at `/_browl/admin/docs`. It's for
-developers and integrators; browl has no public JSON API yet.
+The admin pages include the interactive documentation of all browl's HTTP routes, the admin routes and the JSON API's,
+at `/_browl/admin/docs`. It's for developers and integrators; the JSON API's own docs are public, as above.

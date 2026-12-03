@@ -5,7 +5,8 @@ Usage: poetry run python research/P-27c/bench.py URL NAME [--runs N]
 Builds the usage table (`browl.usage_tables.build_file`, `browl.precache.usage_table.fill_usage_table`) for generation 1
 (dataset `gen-1`, no imports) into data/NAME/usages/, from the derived database P-27b's bench built
 (research/P-27b/data/NAME/derived, linked as data/NAME/derived). Times the build's phases (preparing the ranks and
-counting, the scan, and the writing: the roots, positions and counts), samples the process's resident memory, and
+counting, the scan, and the writing: the roots, positions, counts and subjects), and within the writing the positions',
+counts' and subjects' statements (`_POSITIONS`, `_COUNTS`, `_SUBJECTS`), samples the process's resident memory, and
 records the file's size and rows. Writes data/NAME-build.json. Start Fuseki with research/S-7/fuseki.sh; see
 research/S-7/README.md.
 """
@@ -23,12 +24,48 @@ from pathlib import Path
 import httpx2
 
 from browl.fuseki import FusekiClient
+from browl.precache import usage_table
 from browl.precache.stage import on_thread
 from browl.precache.usage_table import Progress, fill_usage_table
 from browl.usage_tables import build_file, table_path
 
 HERE = Path(__file__).parent
 DATA = HERE / "data"
+
+
+class TimedConnection:
+    """A connection whose `execute` times the writing's positions, counts and subjects statements, into `times`."""
+
+    def __init__(self, connection: sqlite3.Connection, times: dict[str, float]) -> None:
+        self._connection, self._times = connection, times
+
+    def __getattr__(self, name: str):
+        return getattr(self._connection, name)
+
+    def execute(self, sql: str, *args):
+        names = {
+            usage_table._POSITIONS: "positions_s",
+            usage_table._COUNTS: "counts_s",
+            usage_table._SUBJECTS: "subjects_s",
+        }
+        start = time.monotonic()
+        try:
+            return self._connection.execute(sql, *args)
+        finally:
+            if sql in names:
+                self._times[names[sql]] = round(time.monotonic() - start, 1)
+
+
+def timed_finish(times: dict[str, float]):
+    """Return the build's `_finish`, run on a connection that times its statements."""
+    finish = usage_table._finish
+
+    def run(connection: sqlite3.Connection, scan: object) -> None:
+        start = time.monotonic()
+        finish(TimedConnection(connection, times), scan)
+        times["finish_s"] = round(time.monotonic() - start, 1)
+
+    return run
 
 
 def rss_mib() -> float:
@@ -52,16 +89,24 @@ async def build(url: str, name: str) -> dict:
                 await asyncio.sleep(0.5)
 
         sampler = asyncio.create_task(sample())
+        times: dict[str, float] = {}
+        original = usage_table._finish
+        usage_table._finish = timed_finish(times)
         start = time.monotonic()
-        async with on_thread(build_file(data_dir, 1, "bench"), "usage-table") as db:
-            await fill_usage_table(sparql, "gen-1", "", db, progress)
-            marks["filled"] = time.monotonic()
+        try:
+            async with on_thread(build_file(data_dir, 1, "bench"), "usage-table") as db:
+                await fill_usage_table(sparql, "gen-1", "", db, progress)
+                marks["filled"] = time.monotonic()
+        finally:
+            usage_table._finish = original
         end = time.monotonic()
         sampler.cancel()
     path = table_path(data_dir, 1)
     with sqlite3.connect(path) as connection:
         rows = connection.execute("SELECT count(*) FROM usage").fetchone()[0]
         entities = connection.execute("SELECT count(*) FROM usage_count").fetchone()[0]
+        subjects = connection.execute("SELECT count(*) FROM usage_subject").fetchone()[0]
+        shared = connection.execute("SELECT count(*) FROM usage_count WHERE subjects < listed").fetchone()[0]
         top = connection.execute("SELECT entity, listed, count FROM usage_count ORDER BY count DESC LIMIT 5").fetchall()
         sizes = dict(connection.execute("SELECT name, sum(pgsize) FROM dbstat GROUP BY name"))
     scan_s = progress.scanned_at - progress.started
@@ -71,9 +116,15 @@ async def build(url: str, name: str) -> dict:
         "scan_s": round(scan_s, 1),
         "write_s": round(end - progress.scanned_at, 1),
         "write_share": round((end - progress.scanned_at) / (end - progress.started), 2),
+        "finish_s": times.get("finish_s"),
+        "positions_s": times.get("positions_s"),
+        "counts_s": times.get("counts_s"),
+        "subjects_s": times.get("subjects_s"),
         "triples": progress.triples,
         "usages": rows,
         "entities_with_usages": entities,
+        "subject_runs": subjects,
+        "entities_with_runs": shared,
         "top": top,
         "file_MiB": round(path.stat().st_size / 2**20, 1),
         "table_MiB": {key: round(value / 2**20, 1) for key, value in sizes.items()},

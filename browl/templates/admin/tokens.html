@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{# The admin's own API tokens (DESIGN.md §2.11): a new one shown once, then the list, each with Revoke, which asks first
+   (`static/confirm.js`); without JS (U-17), the form posts at once. #}
+{% block head %}<script src="{{ url_for('static', path='confirm.js').path }}" defer></script>{% endblock %}
+{% block title %}API tokens{% endblock %}
+{% block content %}
+{% set current = "tokens_page" %}{% include "admin/_nav.html" %}
+<h1>API tokens</h1>
+<p>A token lets a program use the <a href="{{ api_docs }}">JSON API</a>'s routes that need one, sent as
+  <code>Authorization: Bearer</code> and the token. It works while you're an admin, until you revoke it.</p>
+{% if auth_disabled %}
+<p class="note">Sign-in is off (<code>AUTH_DISABLED</code>), so the API needs no token.</p>
+{% endif %}
+{% if error %}
+<p id="tokens-error" class="failure" role="alert">{{ error }}</p>
+{% endif %}
+{% if created %}
+<div class="new-token" role="status">
+  <p><strong>Your new token.</strong> Copy it now: it isn't shown again.</p>
+  <p><code class="token" dir="ltr">{{ created }}</code></p>
+</div>
+{% endif %}
+{% if signed_in %}
+{% if tokens %}
+<table class="admins">
+  <thead><tr><th scope="col">Label</th><th scope="col">Created</th><th scope="col">Last used</th><th scope="col"><span class="visually-hidden">Revoke</span></th></tr></thead>
+  <tbody>
+    {% for token in tokens %}
+    <tr>
+      <td>{{ token.label }}</td>
+      <td><time datetime="{{ token.created_at.isoformat() }}">{{ token.created_at.strftime("%Y-%m-%d") }}</time></td>
+      <td>{% if token.last_used_at %}<time datetime="{{ token.last_used_at.isoformat() }}">{{ token.last_used_at.strftime("%Y-%m-%d") }}</time>{% else %}<span class="note">Never</span>{% endif %}</td>
+      <td>
+        <form method="post" action="{{ url_for('revoke_token').path }}" data-confirm="Revoke the token “{{ token.label }}”? Programs using it lose access at once.">
+          <input type="hidden" name="id" value="{{ token.id }}">
+          <button type="submit" aria-label="Revoke {{ token.label }}">Revoke</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="note">You have no tokens.</p>
+{% endif %}
+<h2>Create a token</h2>
+<form class="add-admin" method="post" action="{{ url_for('create_token').path }}">
+  <p>
+    <label for="token-label">Label, to tell it apart</label>
+    <input type="text" id="token-label" name="label" value="{{ entered }}" required maxlength="{{ max_label_chars }}"
+           autocomplete="off"{% if error %} aria-describedby="tokens-error"{% endif %}>
+    <button type="submit">Create</button>
+  </p>
+</form>
+{% endif %}
+{% endblock %}

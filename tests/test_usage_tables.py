@@ -1,6 +1,7 @@
 """Tests for the usage table (P-27c): its build, its rows against the streamed usages, and its background lifecycle."""
 
 import asyncio
+import itertools
 import sqlite3
 import threading
 import time
@@ -25,7 +26,7 @@ from browl.precache.stage import HOOKS, on_thread
 from browl.precache.usage_table import Progress, Source, UsageKind, fill_usage_table
 from browl.rdf import IRI, OWL, RDF, RDFS, Literal
 from browl.settings import Settings
-from browl.usage_tab import PageNotFoundError, UsageTab, read_usage_tab, sorted_usages
+from browl.usage_tab import PageNotFoundError, UsageGroup, UsageTab, read_usage_tab, sorted_usages
 from browl.usage_tables import (
     TableNotReadyError,
     UsageTables,
@@ -36,7 +37,16 @@ from browl.usage_tables import (
     remove_others,
     table_path,
 )
-from browl.usages import UsageCounts, UsageSource, UsageStore, count_usages, read_table_page, read_usages
+from browl.usages import (
+    Usage,
+    UsageCounts,
+    UsageSource,
+    UsageStore,
+    count_usages,
+    read_table_page,
+    read_table_subjects,
+    read_usages,
+)
 from tests.helpers import connect as connect_derived
 from tests.helpers import loaded, make_settings, ontology_ntriples
 
@@ -121,10 +131,31 @@ async def assert_table_matches(store: UsageStore, iris: list[str]) -> None:
             part = await read_table_page(store, iri, start, start + 2)
             assert part is not None
             assert (part.previous, part.usages) == (ordered[start - 1], ordered[start : start + 2]), (iri, start)
+        await assert_subjects_match(store, iri, count, ordered)
 
 
-async def tab_page(store: UsageStore, settings: Settings, iri: str, page: int) -> UsageTab:
-    """Return a page of an entity's Usage tab, as the app reads it from the store."""
+async def assert_subjects_match(store: UsageStore, iri: str, count: int, ordered: list[Usage]) -> None:
+    """Check that an entity's subjects, read by subject, are the runs of its streamed usages, the first few of each."""
+    runs = [list(run) for _, run in itertools.groupby(ordered, key=lambda usage: usage.subject)]
+    found = await read_table_subjects(store, iri, 0, len(runs) + 2, 2)
+    assert found is not None
+    assert (found.count, found.subjects, found.sizes) == (count, len(runs), [len(run) for run in runs]), iri
+    assert found.usages == [usage for run in runs for usage in run[:2]], iri
+    for start, run in enumerate(runs):
+        part = await read_table_subjects(store, iri, start, start + 1, 1)
+        assert part is not None
+        assert (part.usages, part.sizes) == (run[:1], [len(run)]), (iri, start)
+
+
+async def tab_page(
+    store: UsageStore,
+    settings: Settings,
+    iri: str,
+    page: int,
+    page_size: int | None = None,
+    per_subject: int | None = None,
+) -> UsageTab:
+    """Return a page of an entity's Usage tab, as the app reads it from the store; by subject with `per_subject`."""
     state = SimpleNamespace(
         sparql=store.sparql,
         derived=store.derived,
@@ -134,7 +165,7 @@ async def tab_page(store: UsageStore, settings: Settings, iri: str, page: int) -
     )
     request = SimpleNamespace(app=SimpleNamespace(state=state), scope={"type": "http"})
     jobs = JobState(generation=store.generation, ready_generation=store.generation)
-    return await read_usage_tab(request, jobs, iri, page)  # type: ignore[arg-type]
+    return await read_usage_tab(request, jobs, iri, page, page_size, per_subject)  # type: ignore[arg-type]
 
 
 async def test_matches_streamed(store: UsageStore, settings: Settings) -> None:
@@ -142,7 +173,18 @@ async def test_matches_streamed(store: UsageStore, settings: Settings) -> None:
     iris = entity_iris(settings, store)
     assert len(iris) > 40
     await assert_table_matches(store, iris)
+    assert store.tables is not None
+    kinds = await store.tables.read(
+        store.generation,
+        lambda connection: connection.execute(
+            "SELECT sum(subjects < listed), sum(subjects = listed AND listed > 1),"
+            " (SELECT count(DISTINCT entity) FROM usage_subject) FROM usage_count"
+        ).fetchone(),
+    )
+    shared, single, rows = kinds
+    assert shared > 0 and single > 0 and rows == shared  # both kinds; rows only for a subject of several usages
     assert await read_table_page(store, "http://example.org/nothing", 0, 1) is None
+    assert await read_table_subjects(store, "http://example.org/nothing", 0, 1, 1) is None
 
 
 async def test_imports(fuseki_url: str, ntriples: bytes, settings: Settings) -> None:
@@ -185,6 +227,19 @@ async def test_anonymous_individuals(
         assert (last.count, last.pages) == (6, 5)
         with pytest.raises(PageNotFoundError):
             await tab_page(tabled, settings, f"{NS}A", 6)
+        by_subject = await tab_page(tabled, settings, f"{NS}A", 1, 50, per_subject=50)
+        assert (by_subject.count, by_subject.subjects, by_subject.pages) == (6, 2, 1)  # B, then those with none
+        assert by_subject.groups is not None
+        assert [(group.subject, group.usages) for group in by_subject.groups] == [(f"{NS}B", 1), (None, 4)]
+        with pytest.raises(PageNotFoundError):
+            await tab_page(tabled, settings, f"{NS}A", 2, 50, per_subject=50)
+        # Streamed, by subject: page 2 of 2, one subject a page, at most 2 of its usages; then past the last.
+        streamed = await tab_page(found, settings, f"{NS}A", 2, 1, per_subject=2)
+        assert (streamed.count, streamed.subjects, streamed.pages) == (6, 2, 2)
+        assert streamed.groups is not None
+        assert [(group.subject, group.usages, len(group.axioms)) for group in streamed.groups] == [(None, 4, 2)]
+        with pytest.raises(PageNotFoundError):
+            await tab_page(found, settings, f"{NS}A", 3, 1, per_subject=2)
 
 
 async def test_several_values(jvm: None, fuseki_url: str, settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -214,9 +269,15 @@ async def test_several_values(jvm: None, fuseki_url: str, settings: Settings, mo
             [group] = tab.groups
             [axiom] = group.axioms
             shown.append(axiom.manchester.removeprefix(f"<{NS}A> <{NS}note> "))
+        by_subject = [await tab_page(each, settings, f"{NS}note", 1, 1, per_subject=2) for each in (tabled, found)]
     # In N-Triples order: a literal's quote, then an IRI's `<`, then a blank node's `_:`.
     assert shown[:3] == ['"lit"@en', f"<{NS}B>", f"<{NS}C>"]
     assert shown[3].startswith("_:")
+    assert [(each.subjects, each.pages, each.groups) for each in by_subject] == [
+        (1, 1, [UsageGroup(subject=IRI(f"{NS}A"), axioms=each.groups[0].axioms, usages=4)]) for each in by_subject
+    ]
+    assert [len(each.groups[0].axioms) for each in by_subject] == [2, 2]  # the first two usages' axioms
+    assert by_subject[0].groups == by_subject[1].groups  # from the table, and streamed
 
 
 async def test_subjects_ordered(fuseki_url: str, settings: Settings) -> None:

@@ -769,8 +769,21 @@ code {
   text-decoration: none;
 }
 
-.add-admin input[type="email"] {
+.add-admin input[type="email"],
+.add-admin input[type="text"] {
   width: min(30ch, 100%);
+}
+
+/* The API tokens page's new token, shown once: boxed, and wrapping anywhere, as it has no spaces. */
+.new-token {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--sp-2) var(--sp-3);
+  max-width: var(--measure);
+}
+
+.new-token .token {
+  overflow-wrap: anywhere;
 }
 
 .upload {

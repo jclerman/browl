@@ -1,7 +1,6 @@
 """Tests for the FastAPI application and its health route."""
 
 import asyncio
-import re
 import tomllib
 from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC, datetime
@@ -16,10 +15,10 @@ import browl
 import browl.app
 import browl.usage_tables
 from browl import admin
-from browl.admin import SWAGGER_UI_URL
 from browl.app import _start_usage_table, create_app
 from browl.fuseki import FusekiClient
 from browl.jobs import JobRunner, JobState, Site, Stage
+from browl.swagger_ui import SWAGGER_UI_URL
 from browl.usage_tables import UsageTables
 from tests.helpers import derived_stage, make_app, make_settings
 
@@ -156,11 +155,10 @@ def test_api_docs_are_under_admin(prefix: str) -> None:
         client.portal.call(jobs.start)
         client.portal.call(jobs.wait)
         page = client.get(f"/{prefix}/admin/docs").text
-        assert f"url: '/{prefix}/admin/openapi.json'" in page
-        assert f"window.location.origin + '/{prefix}/admin/docs/oauth2-redirect'" in page
+        assert f'url: "/{prefix}/admin/openapi.json"' in page
+        assert f'window.location.origin + "/{prefix}/admin/docs/oauth2-redirect"' in page
         assert f'src="{SWAGGER_UI_URL}/swagger-ui-bundle.js"' in page
         assert f'href="{SWAGGER_UI_URL}/swagger-ui.css"' in page
-        assert re.fullmatch(r"https://cdn\.jsdelivr\.net/npm/swagger-ui-dist@\d+\.\d+\.\d+", SWAGGER_UI_URL)
         assert "oauth2" in client.get(f"/{prefix}/admin/docs/oauth2-redirect").text
         assert not any(
             "docs" in path or "openapi" in path for path in client.get(f"/{prefix}/admin/openapi.json").json()["paths"]

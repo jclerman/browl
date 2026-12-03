@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+{# Swagger UI (`browl.swagger_ui`), as FastAPI's `get_swagger_ui_html` writes it, with the CDN's files checked by
+   Subresource Integrity. The page is exempt from the pages' policy (`browl.pages.PageFrame`), as its init script is
+   inline. #}
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="stylesheet" href="{{ css.url }}" integrity="{{ css.integrity }}" crossorigin="anonymous">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', path='browl-logo.svg').path }}">
+  <title>{{ title }}</title>
+  <style>
+    /* The type summaries name schemas by title (`NameUnionMembers`, below), so keep their case. */
+    .swagger-ui .json-schema-2020-12__attribute--primary { text-transform: none; }
+  </style>
+</head>
+<body>
+  <div id="swagger-ui"></div>
+  <script src="{{ js.url }}" integrity="{{ js.integrity }}" crossorigin="anonymous"></script>
+  <script>
+    // Swagger UI summarizes a schema's type on one line, as in `array<(object | object)>`, naming none of a union's
+    // members, which are mostly objects. This plugin names each titled object inside such a summary by its title, as
+    // in `array<(SubClassOf | EquivalentClasses)>`. The summary's `getType` recurses within its own closure, so the
+    // plugin hands it a copy of the schema in which each such object is replaced by a stand-in whose type is the title.
+    // The JSON Schema 2020-12 views (OpenAPI 3.1's models and schemas) take `getType` from the context that
+    // `withJSONSchema202012SystemContext` gives them, which makes its own unless handed one, not from the system's
+    // `fn.jsonSchema202012`, so the plugin wraps that hook, handing it a named copy of the system's.
+    const NameUnionMembers = () => {
+      const COMBINERS = ["items", "prefixItems", "oneOf", "anyOf", "allOf"];
+      const isSchema = (s) => s !== null && typeof s === "object" && !Array.isArray(s);
+      const withNames = (getType) => {
+        const copies = new WeakMap();
+        const name = (schema) =>
+          isSchema(schema) && schema.title != null && getType(schema) === "object"
+            ? {type: [String(schema.title)]}
+            : copy(schema);
+        const copy = (schema) => {
+          if (!isSchema(schema) || !COMBINERS.some((k) => Object.hasOwn(schema, k))) return schema;
+          if (copies.has(schema)) return copies.get(schema);
+          const out = {...schema};
+          copies.set(schema, out);  // before recursing, so a cycle in the schema stays a cycle in the copy
+          for (const k of COMBINERS) {
+            if (Array.isArray(schema[k])) out[k] = schema[k].map(name);
+            else if (isSchema(schema[k])) out[k] = name(schema[k]);
+          }
+          return out;
+        };
+        return (schema, ...rest) => getType(copy(schema), ...rest);
+      };
+      return {
+        wrapComponents: {
+          withJSONSchema202012SystemContext: (original, system) => (Component, overrides = {}) =>
+            original(Component, {
+              ...overrides,
+              fn: {
+                ...overrides.fn,
+                getType: withNames(overrides.fn?.getType ?? system.fn.jsonSchema202012.getType),
+              },
+            }),
+        },
+      };
+    };
+    const ui = SwaggerUIBundle({
+      url: {{ openapi_url|tojson }},
+      dom_id: "#swagger-ui",
+      layout: "BaseLayout",
+      deepLinking: true,
+      showExtensions: true,
+      showCommonExtensions: true,
+      {% if oauth2_redirect_url %}oauth2RedirectUrl: window.location.origin + {{ oauth2_redirect_url|tojson }},{% endif %}
+      presets: [SwaggerUIBundle.presets.apis, SwaggerUIBundle.SwaggerUIStandalonePreset],
+      plugins: [NameUnionMembers],
+    });
+  </script>
+</body>
+</html>

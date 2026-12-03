@@ -217,10 +217,10 @@ INDEXES: dict[str, tuple[str, ...]] = {
 
 @validated_dataclass(frozen=True)
 class Meta:
-    """What the derived database was built from.
+    """What the derived database was built from: the ontology's header, and the load that read it.
 
     The IRIs, title and version info are the upload's, unchecked: a page may link an IRI only if it's `http` or
-    `https`, since autoescaping doesn't stop a `javascript:` IRI in an `href` (P-17).
+    `https`, since autoescaping doesn't stop a `javascript:` IRI in an `href` (P-17), and so should an API client.
 
     Attributes:
         generation: The load job's generation number.

@@ -1,0 +1,5569 @@
+{
+  "components": {
+    "schemas": {
+      "Annotation": {
+        "description": "An annotation of an axiom, or of another annotation, written `property value`.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The annotation's own annotations, nested on it.",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "property": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The annotation property."
+          },
+          "type": {
+            "const": "Annotation",
+            "default": "Annotation",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          },
+          "value": {
+            "description": "The value.",
+            "discriminator": {
+              "mapping": {
+                "AnonymousIndividual": "#/components/schemas/AnonymousIndividual",
+                "IRI": "#/components/schemas/IRIReference",
+                "Literal": "#/components/schemas/Literal"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IRIReference"
+              },
+              {
+                "$ref": "#/components/schemas/AnonymousIndividual"
+              },
+              {
+                "$ref": "#/components/schemas/Literal"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "property",
+          "value"
+        ],
+        "title": "Annotation",
+        "type": "object"
+      },
+      "AnnotationAssertion": {
+        "description": "An annotation assertion, written `subject property value`, as a property assertion is.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "property": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The annotation property."
+          },
+          "subject": {
+            "description": "The subject: an IRI, or an anonymous individual.",
+            "discriminator": {
+              "mapping": {
+                "AnonymousIndividual": "#/components/schemas/AnonymousIndividual",
+                "IRI": "#/components/schemas/IRIReference"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IRIReference"
+              },
+              {
+                "$ref": "#/components/schemas/AnonymousIndividual"
+              }
+            ],
+            "title": "Subject"
+          },
+          "type": {
+            "const": "AnnotationAssertion",
+            "default": "AnnotationAssertion",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          },
+          "value": {
+            "description": "The value.",
+            "discriminator": {
+              "mapping": {
+                "AnonymousIndividual": "#/components/schemas/AnonymousIndividual",
+                "IRI": "#/components/schemas/IRIReference",
+                "Literal": "#/components/schemas/Literal"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IRIReference"
+              },
+              {
+                "$ref": "#/components/schemas/AnonymousIndividual"
+              },
+              {
+                "$ref": "#/components/schemas/Literal"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "subject",
+          "property",
+          "value",
+          "manchester"
+        ],
+        "title": "AnnotationAssertion",
+        "type": "object"
+      },
+      "AnnotationGroup": {
+        "description": "An annotation property's values on an entity.",
+        "properties": {
+          "property": {
+            "description": "The annotation property's IRI.",
+            "title": "Property",
+            "type": "string"
+          },
+          "values": {
+            "description": "Its values, in the order the panel shows them.",
+            "items": {
+              "$ref": "#/components/schemas/AnnotationValue"
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "property",
+          "values"
+        ],
+        "title": "AnnotationGroup",
+        "type": "object"
+      },
+      "AnnotationPropertyDomain": {
+        "description": "An annotation property's domain.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "domain": {
+            "$ref": "#/components/schemas/IRIReference",
+            "description": "The IRI."
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "property": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The annotation property."
+          },
+          "type": {
+            "const": "AnnotationPropertyDomain",
+            "default": "AnnotationPropertyDomain",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property",
+          "domain",
+          "manchester"
+        ],
+        "title": "AnnotationPropertyDomain",
+        "type": "object"
+      },
+      "AnnotationPropertyRange": {
+        "description": "An annotation property's range.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "property": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The annotation property."
+          },
+          "range": {
+            "$ref": "#/components/schemas/IRIReference",
+            "description": "The IRI."
+          },
+          "type": {
+            "const": "AnnotationPropertyRange",
+            "default": "AnnotationPropertyRange",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property",
+          "range",
+          "manchester"
+        ],
+        "title": "AnnotationPropertyRange",
+        "type": "object"
+      },
+      "AnnotationValue": {
+        "discriminator": {
+          "mapping": {
+            "iri": "#/components/schemas/IRIValue",
+            "literal": "#/components/schemas/LiteralValue"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/IRIValue"
+          },
+          {
+            "$ref": "#/components/schemas/LiteralValue"
+          }
+        ]
+      },
+      "AnnotationsPanel": {
+        "description": "An annotations panel, an entity's or the ontology's: the values, by property, with their axiom annotations.",
+        "properties": {
+          "annotations_left_out": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeftOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the values are without their axiom annotations, if they are; else None."
+          },
+          "entities": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/EntityRef"
+            },
+            "description": "The name and page of each IRI they mention, properties included, by IRI.",
+            "title": "Entities",
+            "type": "object"
+          },
+          "groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AnnotationGroup"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The annotations, by property, each value with its axiom annotations, as the panel orders them; None if they couldn't be read, or are too many to show.",
+            "title": "Groups"
+          },
+          "too_many": {
+            "default": false,
+            "description": "Whether they're too many to show: more than 1,000.",
+            "title": "Too Many",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "groups",
+          "entities"
+        ],
+        "title": "AnnotationsPanel",
+        "type": "object"
+      },
+      "AnonymousIndividual": {
+        "description": "An anonymous individual (a blank node).",
+        "properties": {
+          "id": {
+            "description": "Its node ID, as the OWLAPI writes it (`_:genid1`).",
+            "title": "Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "AnonymousIndividual",
+            "default": "AnonymousIndividual",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "AnonymousIndividual",
+        "type": "object"
+      },
+      "AnyAxiom": {
+        "discriminator": {
+          "mapping": {
+            "AnnotationAssertion": "#/components/schemas/AnnotationAssertion",
+            "AnnotationPropertyDomain": "#/components/schemas/AnnotationPropertyDomain",
+            "AnnotationPropertyRange": "#/components/schemas/AnnotationPropertyRange",
+            "AsymmetricObjectProperty": "#/components/schemas/AsymmetricObjectProperty",
+            "ClassAssertion": "#/components/schemas/ClassAssertion",
+            "DataPropertyAssertion": "#/components/schemas/DataPropertyAssertion",
+            "DataPropertyDomain": "#/components/schemas/DataPropertyDomain",
+            "DataPropertyRange": "#/components/schemas/DataPropertyRange",
+            "DatatypeDefinition": "#/components/schemas/DatatypeDefinition",
+            "DifferentIndividuals": "#/components/schemas/DifferentIndividuals",
+            "DisjointClasses": "#/components/schemas/DisjointClasses",
+            "DisjointDataProperties": "#/components/schemas/DisjointDataProperties",
+            "DisjointObjectProperties": "#/components/schemas/DisjointObjectProperties",
+            "DisjointUnion": "#/components/schemas/DisjointUnion",
+            "EquivalentClasses": "#/components/schemas/EquivalentClasses",
+            "EquivalentDataProperties": "#/components/schemas/EquivalentDataProperties",
+            "EquivalentObjectProperties": "#/components/schemas/EquivalentObjectProperties",
+            "FunctionalDataProperty": "#/components/schemas/FunctionalDataProperty",
+            "FunctionalObjectProperty": "#/components/schemas/FunctionalObjectProperty",
+            "HasKey": "#/components/schemas/HasKey",
+            "InverseFunctionalObjectProperty": "#/components/schemas/InverseFunctionalObjectProperty",
+            "InverseObjectProperties": "#/components/schemas/InverseObjectProperties",
+            "IrreflexiveObjectProperty": "#/components/schemas/IrreflexiveObjectProperty",
+            "NegativeDataPropertyAssertion": "#/components/schemas/NegativeDataPropertyAssertion",
+            "NegativeObjectPropertyAssertion": "#/components/schemas/NegativeObjectPropertyAssertion",
+            "ObjectPropertyAssertion": "#/components/schemas/ObjectPropertyAssertion",
+            "ObjectPropertyDomain": "#/components/schemas/ObjectPropertyDomain",
+            "ObjectPropertyRange": "#/components/schemas/ObjectPropertyRange",
+            "OtherAxiom": "#/components/schemas/OtherAxiom",
+            "ReflexiveObjectProperty": "#/components/schemas/ReflexiveObjectProperty",
+            "SameIndividual": "#/components/schemas/SameIndividual",
+            "SubAnnotationPropertyOf": "#/components/schemas/SubAnnotationPropertyOf",
+            "SubClassOf": "#/components/schemas/SubClassOf",
+            "SubDataPropertyOf": "#/components/schemas/SubDataPropertyOf",
+            "SubObjectPropertyOf": "#/components/schemas/SubObjectPropertyOf",
+            "SubPropertyChainOf": "#/components/schemas/SubPropertyChainOf",
+            "SymmetricObjectProperty": "#/components/schemas/SymmetricObjectProperty",
+            "TransitiveObjectProperty": "#/components/schemas/TransitiveObjectProperty"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SubClassOf"
+          },
+          {
+            "$ref": "#/components/schemas/EquivalentClasses"
+          },
+          {
+            "$ref": "#/components/schemas/DisjointClasses"
+          },
+          {
+            "$ref": "#/components/schemas/DisjointUnion"
+          },
+          {
+            "$ref": "#/components/schemas/HasKey"
+          },
+          {
+            "$ref": "#/components/schemas/SubObjectPropertyOf"
+          },
+          {
+            "$ref": "#/components/schemas/SubPropertyChainOf"
+          },
+          {
+            "$ref": "#/components/schemas/EquivalentObjectProperties"
+          },
+          {
+            "$ref": "#/components/schemas/DisjointObjectProperties"
+          },
+          {
+            "$ref": "#/components/schemas/InverseObjectProperties"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectPropertyDomain"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectPropertyRange"
+          },
+          {
+            "$ref": "#/components/schemas/FunctionalObjectProperty"
+          },
+          {
+            "$ref": "#/components/schemas/InverseFunctionalObjectProperty"
+          },
+          {
+            "$ref": "#/components/schemas/ReflexiveObjectProperty"
+          },
+          {
+            "$ref": "#/components/schemas/IrreflexiveObjectProperty"
+          },
+          {
+            "$ref": "#/components/schemas/SymmetricObjectProperty"
+          },
+          {
+            "$ref": "#/components/schemas/AsymmetricObjectProperty"
+          },
+          {
+            "$ref": "#/components/schemas/TransitiveObjectProperty"
+          },
+          {
+            "$ref": "#/components/schemas/SubDataPropertyOf"
+          },
+          {
+            "$ref": "#/components/schemas/EquivalentDataProperties"
+          },
+          {
+            "$ref": "#/components/schemas/DisjointDataProperties"
+          },
+          {
+            "$ref": "#/components/schemas/DataPropertyDomain"
+          },
+          {
+            "$ref": "#/components/schemas/DataPropertyRange"
+          },
+          {
+            "$ref": "#/components/schemas/FunctionalDataProperty"
+          },
+          {
+            "$ref": "#/components/schemas/DatatypeDefinition"
+          },
+          {
+            "$ref": "#/components/schemas/ClassAssertion"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectPropertyAssertion"
+          },
+          {
+            "$ref": "#/components/schemas/NegativeObjectPropertyAssertion"
+          },
+          {
+            "$ref": "#/components/schemas/DataPropertyAssertion"
+          },
+          {
+            "$ref": "#/components/schemas/NegativeDataPropertyAssertion"
+          },
+          {
+            "$ref": "#/components/schemas/SameIndividual"
+          },
+          {
+            "$ref": "#/components/schemas/DifferentIndividuals"
+          },
+          {
+            "$ref": "#/components/schemas/SubAnnotationPropertyOf"
+          },
+          {
+            "$ref": "#/components/schemas/AnnotationPropertyDomain"
+          },
+          {
+            "$ref": "#/components/schemas/AnnotationPropertyRange"
+          },
+          {
+            "$ref": "#/components/schemas/AnnotationAssertion"
+          },
+          {
+            "$ref": "#/components/schemas/OtherAxiom"
+          }
+        ]
+      },
+      "AsymmetricObjectProperty": {
+        "description": "An object property is asymmetric.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "property": {
+            "description": "The object property expression.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "Property"
+          },
+          "type": {
+            "const": "AsymmetricObjectProperty",
+            "default": "AsymmetricObjectProperty",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property",
+          "manchester"
+        ],
+        "title": "AsymmetricObjectProperty",
+        "type": "object"
+      },
+      "AxiomCountKind": {
+        "description": "A kind of axiom the ontology's counts count, as the API spells it.",
+        "enum": [
+          "logical",
+          "declaration",
+          "annotation",
+          "datatype-definition"
+        ],
+        "title": "AxiomCountKind",
+        "type": "string"
+      },
+      "AxiomSection": {
+        "description": "A section of an entity's frame (SubClass Of, Equivalent To, \u2026), with its axioms.",
+        "properties": {
+          "axioms": {
+            "description": "Its stated axioms, whole, each once, with exactly its own annotations, in the order shown: an axiom the frame shows on several lines (`EquivalentClasses(A B C)` under A's Equivalent To) once, and axioms the frame merges into one line (differing only in annotations, or stating the same equivalent) each.",
+            "items": {
+              "$ref": "#/components/schemas/AnyAxiom"
+            },
+            "title": "Axioms",
+            "type": "array"
+          },
+          "entity_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SectionKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of entity it's for, e.g. `class`; None for Other axioms. A punned IRI has sections for each kind."
+          },
+          "implied_equivalents": {
+            "default": [],
+            "description": "Under Equivalent To, the IRIs of the equivalent classes that no axiom states, only the class's equivalence group implies, through a chain of equivalences or a cycle of subclass axioms; else empty.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Implied Equivalents",
+            "type": "array"
+          },
+          "label": {
+            "description": "Its label, as the panel shows it.",
+            "title": "Label",
+            "type": "string"
+          },
+          "property": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EntityLink"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For an individual's property assertions, the property whose values its axioms give; else None."
+          },
+          "section": {
+            "$ref": "#/components/schemas/Section",
+            "description": "The section."
+          }
+        },
+        "required": [
+          "section",
+          "label",
+          "entity_kind",
+          "axioms"
+        ],
+        "title": "AxiomSection",
+        "type": "object"
+      },
+      "ClassAssertion": {
+        "description": "An individual is an instance of a class expression.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "class": {
+            "$ref": "#/components/schemas/ClassExpression",
+            "description": "The class expression.",
+            "title": "Class"
+          },
+          "individual": {
+            "description": "The individual.",
+            "discriminator": {
+              "mapping": {
+                "AnonymousIndividual": "#/components/schemas/AnonymousIndividual",
+                "Entity": "#/components/schemas/Entity"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/AnonymousIndividual"
+              }
+            ],
+            "title": "Individual"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "type": {
+            "const": "ClassAssertion",
+            "default": "ClassAssertion",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "individual",
+          "class",
+          "manchester"
+        ],
+        "title": "ClassAssertion",
+        "type": "object"
+      },
+      "ClassExpression": {
+        "discriminator": {
+          "mapping": {
+            "DataAllValuesFrom": "#/components/schemas/DataAllValuesFrom",
+            "DataExactCardinality": "#/components/schemas/DataExactCardinality",
+            "DataHasValue": "#/components/schemas/DataHasValue",
+            "DataMaxCardinality": "#/components/schemas/DataMaxCardinality",
+            "DataMinCardinality": "#/components/schemas/DataMinCardinality",
+            "DataSomeValuesFrom": "#/components/schemas/DataSomeValuesFrom",
+            "Entity": "#/components/schemas/Entity",
+            "ObjectAllValuesFrom": "#/components/schemas/ObjectAllValuesFrom",
+            "ObjectComplementOf": "#/components/schemas/ObjectComplementOf",
+            "ObjectExactCardinality": "#/components/schemas/ObjectExactCardinality",
+            "ObjectHasSelf": "#/components/schemas/ObjectHasSelf",
+            "ObjectHasValue": "#/components/schemas/ObjectHasValue",
+            "ObjectIntersectionOf": "#/components/schemas/ObjectIntersectionOf",
+            "ObjectMaxCardinality": "#/components/schemas/ObjectMaxCardinality",
+            "ObjectMinCardinality": "#/components/schemas/ObjectMinCardinality",
+            "ObjectOneOf": "#/components/schemas/ObjectOneOf",
+            "ObjectSomeValuesFrom": "#/components/schemas/ObjectSomeValuesFrom",
+            "ObjectUnionOf": "#/components/schemas/ObjectUnionOf"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/Entity"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectIntersectionOf"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectUnionOf"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectComplementOf"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectOneOf"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectSomeValuesFrom"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectAllValuesFrom"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectHasValue"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectHasSelf"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectMinCardinality"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectMaxCardinality"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectExactCardinality"
+          },
+          {
+            "$ref": "#/components/schemas/DataSomeValuesFrom"
+          },
+          {
+            "$ref": "#/components/schemas/DataAllValuesFrom"
+          },
+          {
+            "$ref": "#/components/schemas/DataHasValue"
+          },
+          {
+            "$ref": "#/components/schemas/DataMinCardinality"
+          },
+          {
+            "$ref": "#/components/schemas/DataMaxCardinality"
+          },
+          {
+            "$ref": "#/components/schemas/DataExactCardinality"
+          }
+        ]
+      },
+      "CommonMatch": {
+        "description": "A common value that matches the query: on too many entities to list, so counted, not listed.\n\nA name-like value on more than 10% of the ontology's entities, and on at least 1,000 of them, tells no entities apart, so search doesn't index it entity by entity: NCBITaxon's `GC_ID:1` database cross-reference, on 2.3 M classes, is one. A query matches it as it matches other values, with the same `match=`, `type=`, `property=` and `values=`, and gets it here, with counts, rather than as results: none of `items` is there for it, and `total` doesn't count it. Most ontologies have none.",
+        "properties": {
+          "exact": {
+            "description": "Whether it's the whole query, once normalized, rather than a prefix match.",
+            "title": "Exact",
+            "type": "boolean"
+          },
+          "property": {
+            "$ref": "#/components/schemas/PropertyRef",
+            "description": "The property it's asserted with."
+          },
+          "type_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many entities of each type have it, among the types `type=` allows, e.g. `{\"class\": 2291619}`.",
+            "propertyNames": {
+              "$ref": "#/components/schemas/EntityType"
+            },
+            "title": "Type Counts",
+            "type": "object"
+          },
+          "value": {
+            "description": "The value, as written.",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "property",
+          "type_counts",
+          "exact"
+        ],
+        "title": "CommonMatch",
+        "type": "object"
+      },
+      "DataAllValuesFrom": {
+        "description": "A universal restriction on a data property (`only`).",
+        "properties": {
+          "filler": {
+            "$ref": "#/components/schemas/DataRange",
+            "description": "The data range.",
+            "title": "Filler"
+          },
+          "property": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The data property."
+          },
+          "type": {
+            "const": "DataAllValuesFrom",
+            "default": "DataAllValuesFrom",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property",
+          "filler"
+        ],
+        "title": "DataAllValuesFrom",
+        "type": "object"
+      },
+      "DataComplementOf": {
+        "description": "A data range's complement (`not`).",
+        "properties": {
+          "operand": {
+            "$ref": "#/components/schemas/DataRange",
+            "description": "The data range.",
+            "title": "Operand"
+          },
+          "type": {
+            "const": "DataComplementOf",
+            "default": "DataComplementOf",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operand"
+        ],
+        "title": "DataComplementOf",
+        "type": "object"
+      },
+      "DataExactCardinality": {
+        "description": "An exact cardinality restriction on a data property (`exactly`).",
+        "properties": {
+          "cardinality": {
+            "description": "The number.",
+            "minimum": 0.0,
+            "title": "Cardinality",
+            "type": "integer"
+          },
+          "filler": {
+            "$ref": "#/components/schemas/DataRange",
+            "description": "The data range.",
+            "title": "Filler"
+          },
+          "property": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The data property."
+          },
+          "type": {
+            "const": "DataExactCardinality",
+            "default": "DataExactCardinality",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cardinality",
+          "property",
+          "filler"
+        ],
+        "title": "DataExactCardinality",
+        "type": "object"
+      },
+      "DataHasValue": {
+        "description": "A value restriction on a data property (`value`).",
+        "properties": {
+          "filler": {
+            "$ref": "#/components/schemas/Literal",
+            "description": "The literal."
+          },
+          "property": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The data property."
+          },
+          "type": {
+            "const": "DataHasValue",
+            "default": "DataHasValue",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property",
+          "filler"
+        ],
+        "title": "DataHasValue",
+        "type": "object"
+      },
+      "DataIntersectionOf": {
+        "description": "An intersection of data ranges (`and`).",
+        "properties": {
+          "operands": {
+            "description": "The data ranges.",
+            "items": {
+              "$ref": "#/components/schemas/DataRange"
+            },
+            "title": "Operands",
+            "type": "array"
+          },
+          "type": {
+            "const": "DataIntersectionOf",
+            "default": "DataIntersectionOf",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operands"
+        ],
+        "title": "DataIntersectionOf",
+        "type": "object"
+      },
+      "DataMaxCardinality": {
+        "description": "A maximum cardinality restriction on a data property (`max`).",
+        "properties": {
+          "cardinality": {
+            "description": "The number.",
+            "minimum": 0.0,
+            "title": "Cardinality",
+            "type": "integer"
+          },
+          "filler": {
+            "$ref": "#/components/schemas/DataRange",
+            "description": "The data range.",
+            "title": "Filler"
+          },
+          "property": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The data property."
+          },
+          "type": {
+            "const": "DataMaxCardinality",
+            "default": "DataMaxCardinality",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cardinality",
+          "property",
+          "filler"
+        ],
+        "title": "DataMaxCardinality",
+        "type": "object"
+      },
+      "DataMinCardinality": {
+        "description": "A minimum cardinality restriction on a data property (`min`).",
+        "properties": {
+          "cardinality": {
+            "description": "The number.",
+            "minimum": 0.0,
+            "title": "Cardinality",
+            "type": "integer"
+          },
+          "filler": {
+            "$ref": "#/components/schemas/DataRange",
+            "description": "The data range.",
+            "title": "Filler"
+          },
+          "property": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The data property."
+          },
+          "type": {
+            "const": "DataMinCardinality",
+            "default": "DataMinCardinality",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cardinality",
+          "property",
+          "filler"
+        ],
+        "title": "DataMinCardinality",
+        "type": "object"
+      },
+      "DataOneOf": {
+        "description": "An enumeration of literals.",
+        "properties": {
+          "items": {
+            "description": "The literals.",
+            "items": {
+              "$ref": "#/components/schemas/Literal"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "type": {
+            "const": "DataOneOf",
+            "default": "DataOneOf",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "DataOneOf",
+        "type": "object"
+      },
+      "DataPropertyAssertion": {
+        "description": "A data property assertion.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "object": {
+            "$ref": "#/components/schemas/Literal",
+            "description": "The literal."
+          },
+          "property": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The data property."
+          },
+          "subject": {
+            "description": "The subject.",
+            "discriminator": {
+              "mapping": {
+                "AnonymousIndividual": "#/components/schemas/AnonymousIndividual",
+                "Entity": "#/components/schemas/Entity"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/AnonymousIndividual"
+              }
+            ],
+            "title": "Subject"
+          },
+          "type": {
+            "const": "DataPropertyAssertion",
+            "default": "DataPropertyAssertion",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "property",
+          "object",
+          "manchester"
+        ],
+        "title": "DataPropertyAssertion",
+        "type": "object"
+      },
+      "DataPropertyDomain": {
+        "description": "A data property's domain.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "domain": {
+            "$ref": "#/components/schemas/ClassExpression",
+            "description": "The class expression.",
+            "title": "Domain"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "property": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The data property."
+          },
+          "type": {
+            "const": "DataPropertyDomain",
+            "default": "DataPropertyDomain",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property",
+          "domain",
+          "manchester"
+        ],
+        "title": "DataPropertyDomain",
+        "type": "object"
+      },
+      "DataPropertyRange": {
+        "description": "A data property's range, which the OWLAPI writes `Range:`, with a colon.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "property": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The data property."
+          },
+          "range": {
+            "$ref": "#/components/schemas/DataRange",
+            "description": "The data range.",
+            "title": "Range"
+          },
+          "type": {
+            "const": "DataPropertyRange",
+            "default": "DataPropertyRange",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property",
+          "range",
+          "manchester"
+        ],
+        "title": "DataPropertyRange",
+        "type": "object"
+      },
+      "DataRange": {
+        "discriminator": {
+          "mapping": {
+            "DataComplementOf": "#/components/schemas/DataComplementOf",
+            "DataIntersectionOf": "#/components/schemas/DataIntersectionOf",
+            "DataOneOf": "#/components/schemas/DataOneOf",
+            "DataUnionOf": "#/components/schemas/DataUnionOf",
+            "DatatypeRestriction": "#/components/schemas/DatatypeRestriction",
+            "Entity": "#/components/schemas/Entity"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/Entity"
+          },
+          {
+            "$ref": "#/components/schemas/DataIntersectionOf"
+          },
+          {
+            "$ref": "#/components/schemas/DataUnionOf"
+          },
+          {
+            "$ref": "#/components/schemas/DataComplementOf"
+          },
+          {
+            "$ref": "#/components/schemas/DataOneOf"
+          },
+          {
+            "$ref": "#/components/schemas/DatatypeRestriction"
+          }
+        ]
+      },
+      "DataSomeValuesFrom": {
+        "description": "An existential restriction on a data property (`some`).",
+        "properties": {
+          "filler": {
+            "$ref": "#/components/schemas/DataRange",
+            "description": "The data range.",
+            "title": "Filler"
+          },
+          "property": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The data property."
+          },
+          "type": {
+            "const": "DataSomeValuesFrom",
+            "default": "DataSomeValuesFrom",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property",
+          "filler"
+        ],
+        "title": "DataSomeValuesFrom",
+        "type": "object"
+      },
+      "DataUnionOf": {
+        "description": "A union of data ranges (`or`).",
+        "properties": {
+          "operands": {
+            "description": "The data ranges.",
+            "items": {
+              "$ref": "#/components/schemas/DataRange"
+            },
+            "title": "Operands",
+            "type": "array"
+          },
+          "type": {
+            "const": "DataUnionOf",
+            "default": "DataUnionOf",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operands"
+        ],
+        "title": "DataUnionOf",
+        "type": "object"
+      },
+      "DatatypeDefinition": {
+        "description": "A datatype defined as a data range.\n\nWritten with `EquivalentTo`, as in a Manchester syntax frame; the OWLAPI renders it as nothing.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "datatype": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The datatype."
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "range": {
+            "$ref": "#/components/schemas/DataRange",
+            "description": "The data range.",
+            "title": "Range"
+          },
+          "type": {
+            "const": "DatatypeDefinition",
+            "default": "DatatypeDefinition",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "datatype",
+          "range",
+          "manchester"
+        ],
+        "title": "DatatypeDefinition",
+        "type": "object"
+      },
+      "DatatypeRestriction": {
+        "description": "A datatype restricted by facets (`xsd:integer[>= 0]`).",
+        "properties": {
+          "datatype": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The datatype."
+          },
+          "restrictions": {
+            "description": "The facets and their values.",
+            "items": {
+              "$ref": "#/components/schemas/FacetRestriction"
+            },
+            "title": "Restrictions",
+            "type": "array"
+          },
+          "type": {
+            "const": "DatatypeRestriction",
+            "default": "DatatypeRestriction",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "datatype",
+          "restrictions"
+        ],
+        "title": "DatatypeRestriction",
+        "type": "object"
+      },
+      "DifferentIndividuals": {
+        "description": "Individuals are different.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "members": {
+            "description": "The individuals.",
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "AnonymousIndividual": "#/components/schemas/AnonymousIndividual",
+                  "Entity": "#/components/schemas/Entity"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/Entity"
+                },
+                {
+                  "$ref": "#/components/schemas/AnonymousIndividual"
+                }
+              ]
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "type": {
+            "const": "DifferentIndividuals",
+            "default": "DifferentIndividuals",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "members",
+          "manchester"
+        ],
+        "title": "DifferentIndividuals",
+        "type": "object"
+      },
+      "DisjointClasses": {
+        "description": "A disjoint-classes axiom.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "members": {
+            "description": "The class expressions.",
+            "items": {
+              "$ref": "#/components/schemas/ClassExpression"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "type": {
+            "const": "DisjointClasses",
+            "default": "DisjointClasses",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "members",
+          "manchester"
+        ],
+        "title": "DisjointClasses",
+        "type": "object"
+      },
+      "DisjointDataProperties": {
+        "description": "A disjoint-properties axiom between data properties.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "members": {
+            "description": "The data properties.",
+            "items": {
+              "$ref": "#/components/schemas/Entity"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "type": {
+            "const": "DisjointDataProperties",
+            "default": "DisjointDataProperties",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "members",
+          "manchester"
+        ],
+        "title": "DisjointDataProperties",
+        "type": "object"
+      },
+      "DisjointObjectProperties": {
+        "description": "A disjoint-properties axiom between object property expressions.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "members": {
+            "description": "The object property expressions.",
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "Entity": "#/components/schemas/Entity",
+                  "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/Entity"
+                },
+                {
+                  "$ref": "#/components/schemas/ObjectInverseOf"
+                }
+              ]
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "type": {
+            "const": "DisjointObjectProperties",
+            "default": "DisjointObjectProperties",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "members",
+          "manchester"
+        ],
+        "title": "DisjointObjectProperties",
+        "type": "object"
+      },
+      "DisjointUnion": {
+        "description": "A disjoint-union axiom: a class is the disjoint union of class expressions.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "class": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The class."
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "members": {
+            "description": "The class expressions.",
+            "items": {
+              "$ref": "#/components/schemas/ClassExpression"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "type": {
+            "const": "DisjointUnion",
+            "default": "DisjointUnion",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "class",
+          "members",
+          "manchester"
+        ],
+        "title": "DisjointUnion",
+        "type": "object"
+      },
+      "Entity": {
+        "description": "A named entity: a class, datatype, property or named individual.",
+        "properties": {
+          "iri": {
+            "description": "Its IRI.",
+            "title": "Iri",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/EntityKind",
+            "description": "Its kind."
+          },
+          "type": {
+            "const": "Entity",
+            "default": "Entity",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "iri",
+          "kind"
+        ],
+        "title": "Entity",
+        "type": "object"
+      },
+      "EntityAxioms": {
+        "description": "An entity's logical-axioms panel: its frame's sections, an individual's property assertions among them.",
+        "properties": {
+          "annotations_left_out": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeftOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the axioms are without their annotations, if they are; else None."
+          },
+          "entities": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/EntityRef"
+            },
+            "description": "The name and page of each IRI the sections' axioms, their annotations and implied equivalents mention, by IRI.",
+            "title": "Entities",
+            "type": "object"
+          },
+          "iri": {
+            "description": "The entity's IRI.",
+            "title": "Iri",
+            "type": "string"
+          },
+          "more_equivalents": {
+            "default": false,
+            "description": "Whether the class's equivalence group has more members than are shown as implied.",
+            "title": "More Equivalents",
+            "type": "boolean"
+          },
+          "sections": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AxiomSection"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The sections, in the order shown; None if the axioms couldn't be read, or are too many to show.",
+            "title": "Sections"
+          },
+          "too_many": {
+            "default": false,
+            "description": "Whether they're too many to show: more than 1,000.",
+            "title": "Too Many",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "iri",
+          "sections",
+          "entities"
+        ],
+        "title": "EntityAxioms",
+        "type": "object"
+      },
+      "EntityHeader": {
+        "description": "An entity page's header.",
+        "properties": {
+          "curie": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its CURIE; None if no prefix covers it.",
+            "title": "Curie"
+          },
+          "equivalents": {
+            "description": "The other members of its class's equivalence group, by IRI, if it's in one: those its axioms state, and those the group implies.",
+            "items": {
+              "$ref": "#/components/schemas/EntityLink"
+            },
+            "title": "Equivalents",
+            "type": "array"
+          },
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its page's root-relative link.",
+            "title": "Href"
+          },
+          "iri": {
+            "description": "Its IRI.",
+            "title": "Iri",
+            "type": "string"
+          },
+          "more_equivalents": {
+            "default": false,
+            "description": "Whether the group has more members than 1,000, left out.",
+            "title": "More Equivalents",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Its display name, else its IRI, as its page shows it.",
+            "title": "Name",
+            "type": "string"
+          },
+          "types": {
+            "description": "Its types; a punned IRI has several.",
+            "items": {
+              "$ref": "#/components/schemas/EntityType"
+            },
+            "title": "Types",
+            "type": "array"
+          }
+        },
+        "required": [
+          "iri",
+          "name",
+          "href",
+          "curie",
+          "types",
+          "equivalents"
+        ],
+        "title": "EntityHeader",
+        "type": "object"
+      },
+      "EntityKind": {
+        "description": "An entity's kind, by its OWL 2 name.",
+        "enum": [
+          "Class",
+          "Datatype",
+          "ObjectProperty",
+          "DataProperty",
+          "AnnotationProperty",
+          "NamedIndividual"
+        ],
+        "title": "EntityKind",
+        "type": "string"
+      },
+      "EntityLink": {
+        "description": "How a page shows an entity it mentions.",
+        "properties": {
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its page's root-relative link; None if the IRI has no page, and it's shown as text.",
+            "title": "Href"
+          },
+          "iri": {
+            "description": "The entity's IRI.",
+            "title": "Iri",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its display name, else its IRI, cut short.",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "iri",
+          "name",
+          "href"
+        ],
+        "title": "EntityLink",
+        "type": "object"
+      },
+      "EntityRef": {
+        "description": "How the API names an IRI that an object mentions, and where its page is: a value of an `entities` map.",
+        "properties": {
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its page's root-relative link; None if it has no page here.",
+            "title": "Href"
+          },
+          "name": {
+            "description": "The name the pages show for it: an entity's display name, else its IRI; for an IRI with no page here, in a standard vocabulary, its prefixed name (`rdfs:label`), else the IRI.",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "href"
+        ],
+        "title": "EntityRef",
+        "type": "object"
+      },
+      "EntityType": {
+        "description": "An entity's type, as the API spells it, a punned IRI's each.\n\nThe same words name the kind of entity an axiom section is for (`SectionKind`), which adds `datatype`.",
+        "enum": [
+          "ontology",
+          "class",
+          "object-property",
+          "data-property",
+          "annotation-property",
+          "named-individual"
+        ],
+        "title": "EntityType",
+        "type": "string"
+      },
+      "EquivalentClasses": {
+        "description": "An equivalent-classes axiom.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "members": {
+            "description": "The class expressions.",
+            "items": {
+              "$ref": "#/components/schemas/ClassExpression"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "type": {
+            "const": "EquivalentClasses",
+            "default": "EquivalentClasses",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "members",
+          "manchester"
+        ],
+        "title": "EquivalentClasses",
+        "type": "object"
+      },
+      "EquivalentDataProperties": {
+        "description": "An equivalent-properties axiom between data properties, which the OWLAPI always writes as a list.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "members": {
+            "description": "The data properties.",
+            "items": {
+              "$ref": "#/components/schemas/Entity"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "type": {
+            "const": "EquivalentDataProperties",
+            "default": "EquivalentDataProperties",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "members",
+          "manchester"
+        ],
+        "title": "EquivalentDataProperties",
+        "type": "object"
+      },
+      "EquivalentObjectProperties": {
+        "description": "An equivalent-properties axiom between object property expressions.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "members": {
+            "description": "The object property expressions.",
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "Entity": "#/components/schemas/Entity",
+                  "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/Entity"
+                },
+                {
+                  "$ref": "#/components/schemas/ObjectInverseOf"
+                }
+              ]
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "type": {
+            "const": "EquivalentObjectProperties",
+            "default": "EquivalentObjectProperties",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "members",
+          "manchester"
+        ],
+        "title": "EquivalentObjectProperties",
+        "type": "object"
+      },
+      "FacetRestriction": {
+        "description": "A constraining facet and its value, in a datatype restriction.",
+        "properties": {
+          "facet": {
+            "description": "The facet's IRI, such as `xsd:minInclusive`'s; Manchester syntax writes those OWL 2 names as symbols.",
+            "title": "Facet",
+            "type": "string"
+          },
+          "type": {
+            "const": "FacetRestriction",
+            "default": "FacetRestriction",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          },
+          "value": {
+            "$ref": "#/components/schemas/Literal",
+            "description": "The value."
+          }
+        },
+        "required": [
+          "facet",
+          "value"
+        ],
+        "title": "FacetRestriction",
+        "type": "object"
+      },
+      "FunctionalDataProperty": {
+        "description": "A data property is functional.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "property": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The data property."
+          },
+          "type": {
+            "const": "FunctionalDataProperty",
+            "default": "FunctionalDataProperty",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property",
+          "manchester"
+        ],
+        "title": "FunctionalDataProperty",
+        "type": "object"
+      },
+      "FunctionalObjectProperty": {
+        "description": "An object property is functional.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "property": {
+            "description": "The object property expression.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "Property"
+          },
+          "type": {
+            "const": "FunctionalObjectProperty",
+            "default": "FunctionalObjectProperty",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property",
+          "manchester"
+        ],
+        "title": "FunctionalObjectProperty",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HasKey": {
+        "description": "A key axiom: individuals of a class are identified by the values of properties.\n\nIts properties are separated by commas, where the OWLAPI writes nothing between them.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "class": {
+            "$ref": "#/components/schemas/ClassExpression",
+            "description": "The class expression.",
+            "title": "Class"
+          },
+          "data_properties": {
+            "description": "The data properties.",
+            "items": {
+              "$ref": "#/components/schemas/Entity"
+            },
+            "title": "Data Properties",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "object_properties": {
+            "description": "The object property expressions.",
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "Entity": "#/components/schemas/Entity",
+                  "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/Entity"
+                },
+                {
+                  "$ref": "#/components/schemas/ObjectInverseOf"
+                }
+              ]
+            },
+            "title": "Object Properties",
+            "type": "array"
+          },
+          "type": {
+            "const": "HasKey",
+            "default": "HasKey",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "class",
+          "object_properties",
+          "data_properties",
+          "manchester"
+        ],
+        "title": "HasKey",
+        "type": "object"
+      },
+      "HierarchyNode": {
+        "description": "A node of a hierarchy: an entity, or a group of equivalent classes, which its representative stands for.",
+        "properties": {
+          "children": {
+            "description": "How many immediate children it has.",
+            "title": "Children",
+            "type": "integer"
+          },
+          "descendants": {
+            "description": "How many distinct descendants it has.",
+            "title": "Descendants",
+            "type": "integer"
+          },
+          "equivalent_count": {
+            "default": 0,
+            "description": "How many other members its group has in all.",
+            "title": "Equivalent Count",
+            "type": "integer"
+          },
+          "equivalents": {
+            "description": "The other members of its equivalence group, by name, the first 100; empty if it's no group.",
+            "items": {
+              "$ref": "#/components/schemas/EntityLink"
+            },
+            "title": "Equivalents",
+            "type": "array"
+          },
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its representative's page's root-relative link.",
+            "title": "Href"
+          },
+          "iri": {
+            "description": "Its representative's IRI.",
+            "title": "Iri",
+            "type": "string"
+          },
+          "more_equivalents": {
+            "default": false,
+            "description": "Whether its group has more other members than `equivalents` lists.",
+            "title": "More Equivalents",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Its representative's name.",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "iri",
+          "name",
+          "href",
+          "equivalents",
+          "children",
+          "descendants"
+        ],
+        "title": "HierarchyNode",
+        "type": "object"
+      },
+      "IRIReference": {
+        "description": "An IRI that isn't an entity: an annotation property's domain or range, or an annotation's subject or value.",
+        "properties": {
+          "iri": {
+            "description": "The IRI.",
+            "title": "Iri",
+            "type": "string"
+          },
+          "type": {
+            "const": "IRI",
+            "default": "IRI",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "iri"
+        ],
+        "title": "IRIReference",
+        "type": "object"
+      },
+      "IRIValue": {
+        "description": "An annotation's value that's an IRI.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "Its axiom annotations.",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "iri": {
+            "description": "The IRI.",
+            "title": "Iri",
+            "type": "string"
+          },
+          "type": {
+            "const": "iri",
+            "default": "iri",
+            "description": "Always `iri`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "iri"
+        ],
+        "title": "IRIValue",
+        "type": "object"
+      },
+      "ImportResult": {
+        "description": "An ontology the served ontology imports, directly or not, and whether it was loaded.",
+        "properties": {
+          "imported_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The IRI of the import that imports it; None if the upload does.",
+            "title": "Imported By"
+          },
+          "iri": {
+            "description": "Its IRI, as declared in the `owl:imports` that imports it.",
+            "title": "Iri",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it was dropped, e.g. \"only http and https imports are fetched\"; None if it was fetched.",
+            "title": "Reason"
+          },
+          "triples": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many triples its named graph holds, once loaded; None before then, or if it was dropped.",
+            "title": "Triples"
+          }
+        },
+        "required": [
+          "iri"
+        ],
+        "title": "ImportResult",
+        "type": "object"
+      },
+      "Individual": {
+        "description": "A named individual, in a class's Individuals tab or the list of them all.",
+        "properties": {
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its page's root-relative link.",
+            "title": "Href"
+          },
+          "iri": {
+            "description": "Its IRI.",
+            "title": "Iri",
+            "type": "string"
+          },
+          "more_types": {
+            "description": "How many more types it has.",
+            "title": "More Types",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Its name.",
+            "title": "Name",
+            "type": "string"
+          },
+          "types": {
+            "description": "Its first 5 types by name, but the class whose tab it's on.",
+            "items": {
+              "$ref": "#/components/schemas/EntityLink"
+            },
+            "title": "Types",
+            "type": "array"
+          }
+        },
+        "required": [
+          "iri",
+          "name",
+          "href",
+          "types",
+          "more_types"
+        ],
+        "title": "Individual",
+        "type": "object"
+      },
+      "IndividualTypes": {
+        "description": "An individual's direct named types, as its hierarchy column reads them.",
+        "properties": {
+          "iri": {
+            "description": "The individual's IRI.",
+            "title": "Iri",
+            "type": "string"
+          },
+          "more": {
+            "default": false,
+            "description": "Whether it may have more, left out.",
+            "title": "More",
+            "type": "boolean"
+          },
+          "types": {
+            "description": "Its types, by IRI, at most 300.",
+            "items": {
+              "$ref": "#/components/schemas/EntityLink"
+            },
+            "title": "Types",
+            "type": "array"
+          }
+        },
+        "required": [
+          "iri",
+          "types"
+        ],
+        "title": "IndividualTypes",
+        "type": "object"
+      },
+      "Info": {
+        "description": "browl's own name and version.",
+        "properties": {
+          "name": {
+            "description": "Always \"browl\".",
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "description": "Its version, which changes at a release.",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version"
+        ],
+        "title": "Info",
+        "type": "object"
+      },
+      "InverseFunctionalObjectProperty": {
+        "description": "An object property is inverse-functional.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "property": {
+            "description": "The object property expression.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "Property"
+          },
+          "type": {
+            "const": "InverseFunctionalObjectProperty",
+            "default": "InverseFunctionalObjectProperty",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property",
+          "manchester"
+        ],
+        "title": "InverseFunctionalObjectProperty",
+        "type": "object"
+      },
+      "InverseObjectProperties": {
+        "description": "An inverse-properties axiom.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "first": {
+            "description": "One object property expression.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "First"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "second": {
+            "description": "Its inverse.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "Second"
+          },
+          "type": {
+            "const": "InverseObjectProperties",
+            "default": "InverseObjectProperties",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "first",
+          "second",
+          "manchester"
+        ],
+        "title": "InverseObjectProperties",
+        "type": "object"
+      },
+      "IrreflexiveObjectProperty": {
+        "description": "An object property is irreflexive.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "property": {
+            "description": "The object property expression.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "Property"
+          },
+          "type": {
+            "const": "IrreflexiveObjectProperty",
+            "default": "IrreflexiveObjectProperty",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property",
+          "manchester"
+        ],
+        "title": "IrreflexiveObjectProperty",
+        "type": "object"
+      },
+      "LeftOut": {
+        "description": "Why a panel's axiom annotations are left out: too many to show, or unreadable.",
+        "enum": [
+          "too-many",
+          "failed"
+        ],
+        "title": "LeftOut",
+        "type": "string"
+      },
+      "Literal": {
+        "description": "A literal.",
+        "properties": {
+          "datatype": {
+            "description": "Its datatype's IRI.",
+            "title": "Datatype",
+            "type": "string"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its language tag, if it has one.",
+            "title": "Language"
+          },
+          "lexical": {
+            "description": "Its lexical form.",
+            "title": "Lexical",
+            "type": "string"
+          },
+          "type": {
+            "const": "Literal",
+            "default": "Literal",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lexical",
+          "datatype"
+        ],
+        "title": "Literal",
+        "type": "object"
+      },
+      "LiteralValue": {
+        "description": "An annotation's value that's a literal.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "Its axiom annotations.",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "datatype": {
+            "description": "Its datatype's IRI.",
+            "title": "Datatype",
+            "type": "string"
+          },
+          "direction": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ltr",
+                  "rtl"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its base direction, `ltr` or `rtl`, if it has one (RDF 1.2).",
+            "title": "Direction"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z]+(-[a-z0-9]+)*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its language tag, lowercased, if it has one.",
+            "title": "Language"
+          },
+          "lexical": {
+            "description": "Its lexical form.",
+            "title": "Lexical",
+            "type": "string"
+          },
+          "type": {
+            "const": "literal",
+            "default": "literal",
+            "description": "Always `literal`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lexical",
+          "datatype"
+        ],
+        "title": "LiteralValue",
+        "type": "object"
+      },
+      "Meta": {
+        "description": "What the derived database was built from: the ontology's header, and the load that read it.\n\nThe IRIs, title and version info are the upload's, unchecked: a page may link an IRI only if it's `http` or `https`, since autoescaping doesn't stop a `javascript:` IRI in an `href`, and so should an API client.",
+        "properties": {
+          "generation": {
+            "description": "The load job's generation number.",
+            "title": "Generation",
+            "type": "integer"
+          },
+          "loaded_at": {
+            "description": "When the load job started; a rebuild after a restart keeps it.",
+            "format": "date-time",
+            "title": "Loaded At",
+            "type": "string"
+          },
+          "ontology_iri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The ontology's IRI; None if it has none.",
+            "title": "Ontology Iri"
+          },
+          "reasoner": {
+            "$ref": "#/components/schemas/Reasoner",
+            "description": "The reasoner the load ran."
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its display name; None if it has none, and pages show the IRI.",
+            "title": "Title"
+          },
+          "version_info": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its `owl:versionInfo`; None if it has none.",
+            "title": "Version Info"
+          },
+          "version_iri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its version IRI; None if it has none.",
+            "title": "Version Iri"
+          }
+        },
+        "required": [
+          "generation",
+          "reasoner",
+          "loaded_at"
+        ],
+        "title": "Meta",
+        "type": "object"
+      },
+      "NegativeDataPropertyAssertion": {
+        "description": "A negative data property assertion.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "object": {
+            "$ref": "#/components/schemas/Literal",
+            "description": "The literal."
+          },
+          "property": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The data property."
+          },
+          "subject": {
+            "description": "The subject.",
+            "discriminator": {
+              "mapping": {
+                "AnonymousIndividual": "#/components/schemas/AnonymousIndividual",
+                "Entity": "#/components/schemas/Entity"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/AnonymousIndividual"
+              }
+            ],
+            "title": "Subject"
+          },
+          "type": {
+            "const": "NegativeDataPropertyAssertion",
+            "default": "NegativeDataPropertyAssertion",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "property",
+          "object",
+          "manchester"
+        ],
+        "title": "NegativeDataPropertyAssertion",
+        "type": "object"
+      },
+      "NegativeObjectPropertyAssertion": {
+        "description": "A negative object property assertion.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "object": {
+            "description": "The object.",
+            "discriminator": {
+              "mapping": {
+                "AnonymousIndividual": "#/components/schemas/AnonymousIndividual",
+                "Entity": "#/components/schemas/Entity"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/AnonymousIndividual"
+              }
+            ],
+            "title": "Object"
+          },
+          "property": {
+            "description": "The object property expression.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "Property"
+          },
+          "subject": {
+            "description": "The subject.",
+            "discriminator": {
+              "mapping": {
+                "AnonymousIndividual": "#/components/schemas/AnonymousIndividual",
+                "Entity": "#/components/schemas/Entity"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/AnonymousIndividual"
+              }
+            ],
+            "title": "Subject"
+          },
+          "type": {
+            "const": "NegativeObjectPropertyAssertion",
+            "default": "NegativeObjectPropertyAssertion",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "property",
+          "object",
+          "manchester"
+        ],
+        "title": "NegativeObjectPropertyAssertion",
+        "type": "object"
+      },
+      "ObjectAllValuesFrom": {
+        "description": "A universal restriction on an object property (`only`).",
+        "properties": {
+          "filler": {
+            "$ref": "#/components/schemas/ClassExpression",
+            "description": "The class expression.",
+            "title": "Filler"
+          },
+          "property": {
+            "description": "The object property expression.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "Property"
+          },
+          "type": {
+            "const": "ObjectAllValuesFrom",
+            "default": "ObjectAllValuesFrom",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property",
+          "filler"
+        ],
+        "title": "ObjectAllValuesFrom",
+        "type": "object"
+      },
+      "ObjectComplementOf": {
+        "description": "A class expression's complement (`not`), its operand in parentheses, as the OWLAPI writes it.",
+        "properties": {
+          "operand": {
+            "$ref": "#/components/schemas/ClassExpression",
+            "description": "The class expression.",
+            "title": "Operand"
+          },
+          "type": {
+            "const": "ObjectComplementOf",
+            "default": "ObjectComplementOf",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operand"
+        ],
+        "title": "ObjectComplementOf",
+        "type": "object"
+      },
+      "ObjectExactCardinality": {
+        "description": "An exact cardinality restriction on an object property (`exactly`).",
+        "properties": {
+          "cardinality": {
+            "description": "The number.",
+            "minimum": 0.0,
+            "title": "Cardinality",
+            "type": "integer"
+          },
+          "filler": {
+            "$ref": "#/components/schemas/ClassExpression",
+            "description": "The class expression.",
+            "title": "Filler"
+          },
+          "property": {
+            "description": "The object property expression.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "Property"
+          },
+          "type": {
+            "const": "ObjectExactCardinality",
+            "default": "ObjectExactCardinality",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cardinality",
+          "property",
+          "filler"
+        ],
+        "title": "ObjectExactCardinality",
+        "type": "object"
+      },
+      "ObjectHasSelf": {
+        "description": "A self-restriction on an object property (`Self`).",
+        "properties": {
+          "property": {
+            "description": "The object property expression.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "Property"
+          },
+          "type": {
+            "const": "ObjectHasSelf",
+            "default": "ObjectHasSelf",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property"
+        ],
+        "title": "ObjectHasSelf",
+        "type": "object"
+      },
+      "ObjectHasValue": {
+        "description": "A value restriction on an object property (`value`).",
+        "properties": {
+          "filler": {
+            "description": "The individual.",
+            "discriminator": {
+              "mapping": {
+                "AnonymousIndividual": "#/components/schemas/AnonymousIndividual",
+                "Entity": "#/components/schemas/Entity"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/AnonymousIndividual"
+              }
+            ],
+            "title": "Filler"
+          },
+          "property": {
+            "description": "The object property expression.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "Property"
+          },
+          "type": {
+            "const": "ObjectHasValue",
+            "default": "ObjectHasValue",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property",
+          "filler"
+        ],
+        "title": "ObjectHasValue",
+        "type": "object"
+      },
+      "ObjectIntersectionOf": {
+        "description": "An intersection of class expressions (`and`).",
+        "properties": {
+          "operands": {
+            "description": "The class expressions.",
+            "items": {
+              "$ref": "#/components/schemas/ClassExpression"
+            },
+            "title": "Operands",
+            "type": "array"
+          },
+          "type": {
+            "const": "ObjectIntersectionOf",
+            "default": "ObjectIntersectionOf",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operands"
+        ],
+        "title": "ObjectIntersectionOf",
+        "type": "object"
+      },
+      "ObjectInverseOf": {
+        "description": "The inverse of an object property.",
+        "properties": {
+          "property": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The object property."
+          },
+          "type": {
+            "const": "ObjectInverseOf",
+            "default": "ObjectInverseOf",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property"
+        ],
+        "title": "ObjectInverseOf",
+        "type": "object"
+      },
+      "ObjectMaxCardinality": {
+        "description": "A maximum cardinality restriction on an object property (`max`).",
+        "properties": {
+          "cardinality": {
+            "description": "The number.",
+            "minimum": 0.0,
+            "title": "Cardinality",
+            "type": "integer"
+          },
+          "filler": {
+            "$ref": "#/components/schemas/ClassExpression",
+            "description": "The class expression.",
+            "title": "Filler"
+          },
+          "property": {
+            "description": "The object property expression.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "Property"
+          },
+          "type": {
+            "const": "ObjectMaxCardinality",
+            "default": "ObjectMaxCardinality",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cardinality",
+          "property",
+          "filler"
+        ],
+        "title": "ObjectMaxCardinality",
+        "type": "object"
+      },
+      "ObjectMinCardinality": {
+        "description": "A minimum cardinality restriction on an object property (`min`).",
+        "properties": {
+          "cardinality": {
+            "description": "The number.",
+            "minimum": 0.0,
+            "title": "Cardinality",
+            "type": "integer"
+          },
+          "filler": {
+            "$ref": "#/components/schemas/ClassExpression",
+            "description": "The class expression.",
+            "title": "Filler"
+          },
+          "property": {
+            "description": "The object property expression.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "Property"
+          },
+          "type": {
+            "const": "ObjectMinCardinality",
+            "default": "ObjectMinCardinality",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cardinality",
+          "property",
+          "filler"
+        ],
+        "title": "ObjectMinCardinality",
+        "type": "object"
+      },
+      "ObjectOneOf": {
+        "description": "An enumeration of individuals.",
+        "properties": {
+          "items": {
+            "description": "The individuals.",
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "AnonymousIndividual": "#/components/schemas/AnonymousIndividual",
+                  "Entity": "#/components/schemas/Entity"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/Entity"
+                },
+                {
+                  "$ref": "#/components/schemas/AnonymousIndividual"
+                }
+              ]
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "type": {
+            "const": "ObjectOneOf",
+            "default": "ObjectOneOf",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ObjectOneOf",
+        "type": "object"
+      },
+      "ObjectPropertyAssertion": {
+        "description": "An object property assertion.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "object": {
+            "description": "The object.",
+            "discriminator": {
+              "mapping": {
+                "AnonymousIndividual": "#/components/schemas/AnonymousIndividual",
+                "Entity": "#/components/schemas/Entity"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/AnonymousIndividual"
+              }
+            ],
+            "title": "Object"
+          },
+          "property": {
+            "description": "The object property expression.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "Property"
+          },
+          "subject": {
+            "description": "The subject.",
+            "discriminator": {
+              "mapping": {
+                "AnonymousIndividual": "#/components/schemas/AnonymousIndividual",
+                "Entity": "#/components/schemas/Entity"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/AnonymousIndividual"
+              }
+            ],
+            "title": "Subject"
+          },
+          "type": {
+            "const": "ObjectPropertyAssertion",
+            "default": "ObjectPropertyAssertion",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "property",
+          "object",
+          "manchester"
+        ],
+        "title": "ObjectPropertyAssertion",
+        "type": "object"
+      },
+      "ObjectPropertyDomain": {
+        "description": "An object property's domain.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "domain": {
+            "$ref": "#/components/schemas/ClassExpression",
+            "description": "The class expression.",
+            "title": "Domain"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "property": {
+            "description": "The object property expression.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "Property"
+          },
+          "type": {
+            "const": "ObjectPropertyDomain",
+            "default": "ObjectPropertyDomain",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property",
+          "domain",
+          "manchester"
+        ],
+        "title": "ObjectPropertyDomain",
+        "type": "object"
+      },
+      "ObjectPropertyRange": {
+        "description": "An object property's range.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "property": {
+            "description": "The object property expression.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "Property"
+          },
+          "range": {
+            "$ref": "#/components/schemas/ClassExpression",
+            "description": "The class expression.",
+            "title": "Range"
+          },
+          "type": {
+            "const": "ObjectPropertyRange",
+            "default": "ObjectPropertyRange",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property",
+          "range",
+          "manchester"
+        ],
+        "title": "ObjectPropertyRange",
+        "type": "object"
+      },
+      "ObjectSomeValuesFrom": {
+        "description": "An existential restriction on an object property (`some`).",
+        "properties": {
+          "filler": {
+            "$ref": "#/components/schemas/ClassExpression",
+            "description": "The class expression.",
+            "title": "Filler"
+          },
+          "property": {
+            "description": "The object property expression.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "Property"
+          },
+          "type": {
+            "const": "ObjectSomeValuesFrom",
+            "default": "ObjectSomeValuesFrom",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property",
+          "filler"
+        ],
+        "title": "ObjectSomeValuesFrom",
+        "type": "object"
+      },
+      "ObjectUnionOf": {
+        "description": "A union of class expressions (`or`).",
+        "properties": {
+          "operands": {
+            "description": "The class expressions.",
+            "items": {
+              "$ref": "#/components/schemas/ClassExpression"
+            },
+            "title": "Operands",
+            "type": "array"
+          },
+          "type": {
+            "const": "ObjectUnionOf",
+            "default": "ObjectUnionOf",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operands"
+        ],
+        "title": "ObjectUnionOf",
+        "type": "object"
+      },
+      "Ontology": {
+        "description": "The served ontology, as its home page shows it.",
+        "properties": {
+          "annotations": {
+            "$ref": "#/components/schemas/AnnotationsPanel",
+            "description": "Its annotations panel."
+          },
+          "axiom_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many of the ontology's own axioms, without its imports, there are of each kind.",
+            "propertyNames": {
+              "$ref": "#/components/schemas/AxiomCountKind"
+            },
+            "title": "Axiom Counts",
+            "type": "object"
+          },
+          "entity_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many entities have each type, the ontology's own left out; a type with none has no key.",
+            "propertyNames": {
+              "$ref": "#/components/schemas/EntityType"
+            },
+            "title": "Entity Counts",
+            "type": "object"
+          },
+          "imports": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ImportResult"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its imports, direct and indirect, each loaded, with its triple count, or dropped, with why; None if unknown.",
+            "title": "Imports"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta",
+            "description": "Its IRIs, title, version info, reasoner and load time."
+          },
+          "prefix_count": {
+            "description": "How many prefixes there are in all.",
+            "title": "Prefix Count",
+            "type": "integer"
+          },
+          "prefixes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The prefixes the site's CURIEs use, name \u2192 namespace, by name: the first 1,000.",
+            "title": "Prefixes",
+            "type": "object"
+          },
+          "triples": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many triples the ontology holds, without its imports; None if unknown.",
+            "title": "Triples"
+          }
+        },
+        "required": [
+          "meta",
+          "entity_counts",
+          "axiom_counts",
+          "prefixes",
+          "prefix_count",
+          "triples",
+          "imports",
+          "annotations"
+        ],
+        "title": "Ontology",
+        "type": "object"
+      },
+      "OtherAxiom": {
+        "description": "An axiom of a kind no other node type covers, such as a SWRL rule, as plain text in functional syntax.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "axiom_type": {
+            "description": "Its kind, as the OWLAPI names it (`AxiomType`).",
+            "title": "Axiom Type",
+            "type": "string"
+          },
+          "functional": {
+            "description": "The axiom in functional syntax, as the OWLAPI writes it, without its annotations, which are in `annotations` where a page shows them.",
+            "title": "Functional",
+            "type": "string"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "type": {
+            "const": "OtherAxiom",
+            "default": "OtherAxiom",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "axiom_type",
+          "functional",
+          "manchester"
+        ],
+        "title": "OtherAxiom",
+        "type": "object"
+      },
+      "Page_HierarchyNode_": {
+        "description": "One page of a paged route's items.",
+        "properties": {
+          "items": {
+            "description": "The items on this page.",
+            "items": {
+              "$ref": "#/components/schemas/HierarchyNode"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "description": "The page's number, starting at 1.",
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "description": "The most items a page holds. Every page has this many items except the last, which may have fewer.",
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "description": "The number of items across all pages. If `total_exact` is false, the true number may be higher.",
+            "title": "Total",
+            "type": "integer"
+          },
+          "total_exact": {
+            "default": true,
+            "description": "Whether `total` is the true number of items. It's false only when counting stopped early, as search's does for very many results.",
+            "title": "Total Exact",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "page",
+          "page_size",
+          "total",
+          "items"
+        ],
+        "title": "Page[HierarchyNode]",
+        "type": "object"
+      },
+      "Page_Individual_": {
+        "description": "One page of a paged route's items.",
+        "properties": {
+          "items": {
+            "description": "The items on this page.",
+            "items": {
+              "$ref": "#/components/schemas/Individual"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "description": "The page's number, starting at 1.",
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "description": "The most items a page holds. Every page has this many items except the last, which may have fewer.",
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "description": "The number of items across all pages. If `total_exact` is false, the true number may be higher.",
+            "title": "Total",
+            "type": "integer"
+          },
+          "total_exact": {
+            "default": true,
+            "description": "Whether `total` is the true number of items. It's false only when counting stopped early, as search's does for very many results.",
+            "title": "Total Exact",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "page",
+          "page_size",
+          "total",
+          "items"
+        ],
+        "title": "Page[Individual]",
+        "type": "object"
+      },
+      "Parents": {
+        "description": "An entity's direct parents in a hierarchy.",
+        "properties": {
+          "hierarchy": {
+            "description": "The hierarchy's slug.",
+            "title": "Hierarchy",
+            "type": "string"
+          },
+          "iri": {
+            "description": "The entity's IRI.",
+            "title": "Iri",
+            "type": "string"
+          },
+          "more": {
+            "default": false,
+            "description": "Whether it has more than 300, left out.",
+            "title": "More",
+            "type": "boolean"
+          },
+          "parents": {
+            "description": "The parents, by name.",
+            "items": {
+              "$ref": "#/components/schemas/HierarchyNode"
+            },
+            "title": "Parents",
+            "type": "array"
+          }
+        },
+        "required": [
+          "iri",
+          "hierarchy",
+          "parents"
+        ],
+        "title": "Parents",
+        "type": "object"
+      },
+      "PropertyRef": {
+        "description": "A property a search matched through.",
+        "properties": {
+          "iri": {
+            "description": "Its IRI.",
+            "title": "Iri",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its label, as the web search shows it, e.g. \"label\" or \"exact synonym\".",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "iri",
+          "name"
+        ],
+        "title": "PropertyRef",
+        "type": "object"
+      },
+      "Reasoner": {
+        "description": "The reasoner an admin chooses for a load job; `none` skips the reasoning stage.",
+        "enum": [
+          "none",
+          "elk",
+          "hermit"
+        ],
+        "title": "Reasoner",
+        "type": "string"
+      },
+      "ReflexiveObjectProperty": {
+        "description": "An object property is reflexive.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "property": {
+            "description": "The object property expression.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "Property"
+          },
+          "type": {
+            "const": "ReflexiveObjectProperty",
+            "default": "ReflexiveObjectProperty",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property",
+          "manchester"
+        ],
+        "title": "ReflexiveObjectProperty",
+        "type": "object"
+      },
+      "SameIndividual": {
+        "description": "Individuals are the same.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "members": {
+            "description": "The individuals.",
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "AnonymousIndividual": "#/components/schemas/AnonymousIndividual",
+                  "Entity": "#/components/schemas/Entity"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/Entity"
+                },
+                {
+                  "$ref": "#/components/schemas/AnonymousIndividual"
+                }
+              ]
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "type": {
+            "const": "SameIndividual",
+            "default": "SameIndividual",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "members",
+          "manchester"
+        ],
+        "title": "SameIndividual",
+        "type": "object"
+      },
+      "SearchPage": {
+        "description": "A page of search results, best first; `total` counts at most 1,101.",
+        "properties": {
+          "common": {
+            "default": [],
+            "description": "The common values that match (`CommonMatch`), best first: on the first page only, and empty on later ones; they aren't among `items`, nor counted in `total`.",
+            "items": {
+              "$ref": "#/components/schemas/CommonMatch"
+            },
+            "title": "Common",
+            "type": "array"
+          },
+          "items": {
+            "description": "The items on this page.",
+            "items": {
+              "$ref": "#/components/schemas/SearchResult"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "description": "The page's number, starting at 1.",
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "description": "The most items a page holds. Every page has this many items except the last, which may have fewer.",
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "description": "The number of items across all pages. If `total_exact` is false, the true number may be higher.",
+            "title": "Total",
+            "type": "integer"
+          },
+          "total_exact": {
+            "default": true,
+            "description": "Whether `total` is the true number of items. It's false only when counting stopped early, as search's does for very many results.",
+            "title": "Total Exact",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "page",
+          "page_size",
+          "total",
+          "items"
+        ],
+        "title": "SearchPage",
+        "type": "object"
+      },
+      "SearchResult": {
+        "description": "An entity a search found, with its best-matching value.",
+        "properties": {
+          "exact": {
+            "description": "Whether the value is the whole query, once normalized, rather than a prefix match.",
+            "title": "Exact",
+            "type": "boolean"
+          },
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its page's root-relative link.",
+            "title": "Href"
+          },
+          "iri": {
+            "description": "Its IRI; a punned IRI is one result.",
+            "title": "Iri",
+            "type": "string"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The value's language tag; None if it has none.",
+            "title": "Language"
+          },
+          "name": {
+            "description": "Its name.",
+            "title": "Name",
+            "type": "string"
+          },
+          "property": {
+            "$ref": "#/components/schemas/PropertyRef",
+            "description": "The property the value is asserted with."
+          },
+          "types": {
+            "description": "Its types that the query's `type=` allows.",
+            "items": {
+              "$ref": "#/components/schemas/EntityType"
+            },
+            "title": "Types",
+            "type": "array"
+          },
+          "value": {
+            "description": "The value matched, as written.",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "iri",
+          "name",
+          "href",
+          "types",
+          "value",
+          "language",
+          "property",
+          "exact"
+        ],
+        "title": "SearchResult",
+        "type": "object"
+      },
+      "Section": {
+        "description": "A section of an entity's frame, as the API spells it.",
+        "enum": [
+          "sub-class-of",
+          "equivalent-to",
+          "disjoint-with",
+          "disjoint-union-of",
+          "keys",
+          "general",
+          "domains",
+          "ranges",
+          "characteristics",
+          "sub-property-of",
+          "inverse-of",
+          "chains",
+          "types",
+          "same-as",
+          "different-from",
+          "object-assertions",
+          "data-assertions",
+          "negative-assertions",
+          "other"
+        ],
+        "title": "Section",
+        "type": "string"
+      },
+      "SectionKind": {
+        "description": "The kind of entity an axiom section is for, as the API spells it.\n\nNot an axiom's entities' kinds (`EntityKind`), which OWL 2 spells, as in `ObjectProperty`: the schema names the two apart.",
+        "enum": [
+          "class",
+          "datatype",
+          "object-property",
+          "data-property",
+          "annotation-property",
+          "named-individual"
+        ],
+        "title": "SectionKind",
+        "type": "string"
+      },
+      "SubAnnotationPropertyOf": {
+        "description": "A subproperty axiom between annotation properties.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "sub": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The subproperty."
+          },
+          "super": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The superproperty."
+          },
+          "type": {
+            "const": "SubAnnotationPropertyOf",
+            "default": "SubAnnotationPropertyOf",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sub",
+          "super",
+          "manchester"
+        ],
+        "title": "SubAnnotationPropertyOf",
+        "type": "object"
+      },
+      "SubClassOf": {
+        "description": "A subclass axiom.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "sub": {
+            "$ref": "#/components/schemas/ClassExpression",
+            "description": "The subclass.",
+            "title": "Sub"
+          },
+          "super": {
+            "$ref": "#/components/schemas/ClassExpression",
+            "description": "The superclass.",
+            "title": "Super"
+          },
+          "type": {
+            "const": "SubClassOf",
+            "default": "SubClassOf",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sub",
+          "super",
+          "manchester"
+        ],
+        "title": "SubClassOf",
+        "type": "object"
+      },
+      "SubDataPropertyOf": {
+        "description": "A subproperty axiom between data properties.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "sub": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The subproperty."
+          },
+          "super": {
+            "$ref": "#/components/schemas/Entity",
+            "description": "The superproperty."
+          },
+          "type": {
+            "const": "SubDataPropertyOf",
+            "default": "SubDataPropertyOf",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sub",
+          "super",
+          "manchester"
+        ],
+        "title": "SubDataPropertyOf",
+        "type": "object"
+      },
+      "SubObjectPropertyOf": {
+        "description": "A subproperty axiom between object property expressions.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "sub": {
+            "description": "The subproperty.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "Sub"
+          },
+          "super": {
+            "description": "The superproperty.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "Super"
+          },
+          "type": {
+            "const": "SubObjectPropertyOf",
+            "default": "SubObjectPropertyOf",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sub",
+          "super",
+          "manchester"
+        ],
+        "title": "SubObjectPropertyOf",
+        "type": "object"
+      },
+      "SubPropertyChainOf": {
+        "description": "A property chain that implies an object property.\n\nOWL 2 writes it `SubObjectPropertyOf(ObjectPropertyChain(\u2026) \u2026)`; the OWLAPI, and browl, as its own kind of axiom.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "chain": {
+            "description": "The object property expressions, in order.",
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "Entity": "#/components/schemas/Entity",
+                  "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/Entity"
+                },
+                {
+                  "$ref": "#/components/schemas/ObjectInverseOf"
+                }
+              ]
+            },
+            "title": "Chain",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "super": {
+            "description": "The object property expression.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "Super"
+          },
+          "type": {
+            "const": "SubPropertyChainOf",
+            "default": "SubPropertyChainOf",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "chain",
+          "super",
+          "manchester"
+        ],
+        "title": "SubPropertyChainOf",
+        "type": "object"
+      },
+      "SymmetricObjectProperty": {
+        "description": "An object property is symmetric.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "property": {
+            "description": "The object property expression.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "Property"
+          },
+          "type": {
+            "const": "SymmetricObjectProperty",
+            "default": "SymmetricObjectProperty",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property",
+          "manchester"
+        ],
+        "title": "SymmetricObjectProperty",
+        "type": "object"
+      },
+      "TransitiveObjectProperty": {
+        "description": "An object property is transitive.",
+        "properties": {
+          "annotations": {
+            "default": [],
+            "description": "The axiom's annotations, but those left out: those nested deeper than 49, and all of them when they're too many to show or can't be read, as a page notes (and a response's `annotations_left_out`).",
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "manchester": {
+            "description": "The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<\u2026>`; its annotations are left out.",
+            "readOnly": true,
+            "title": "Manchester",
+            "type": "string"
+          },
+          "property": {
+            "description": "The object property expression.",
+            "discriminator": {
+              "mapping": {
+                "Entity": "#/components/schemas/Entity",
+                "ObjectInverseOf": "#/components/schemas/ObjectInverseOf"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Entity"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectInverseOf"
+              }
+            ],
+            "title": "Property"
+          },
+          "type": {
+            "const": "TransitiveObjectProperty",
+            "default": "TransitiveObjectProperty",
+            "description": "The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in `SubClassOf`.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property",
+          "manchester"
+        ],
+        "title": "TransitiveObjectProperty",
+        "type": "object"
+      },
+      "UsageGroup": {
+        "description": "A subject's usages of the entity, from its Usage tab, or those with no single subject: a page's item.",
+        "properties": {
+          "axioms": {
+            "description": "The axioms, whole, each with its annotations.",
+            "items": {
+              "$ref": "#/components/schemas/AnyAxiom"
+            },
+            "title": "Axioms",
+            "type": "array"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EntityLink"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The entity whose axioms they are, or an IRI that's no entity's; None for those with no single subject."
+          },
+          "usages": {
+            "description": "How many usages the subject has in all. Its axioms are those of its first 50, so they may be fewer.",
+            "title": "Usages",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "subject",
+          "usages",
+          "axioms"
+        ],
+        "title": "UsageGroup",
+        "type": "object"
+      },
+      "UsagePage": {
+        "description": "A page of an entity's Usage tab, by subject: `page_size` and `total` count subjects, as `items` holds them.\n\nThe usages with no single subject count as one subject.",
+        "properties": {
+          "annotations_left_out": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeftOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the axioms are without their annotations, if they are; else None."
+          },
+          "entities": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/EntityRef"
+            },
+            "description": "The name and page of each IRI the page's axioms and their annotations mention, by IRI.",
+            "title": "Entities",
+            "type": "object"
+          },
+          "items": {
+            "description": "The items on this page.",
+            "items": {
+              "$ref": "#/components/schemas/UsageGroup"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "description": "The page's number, starting at 1.",
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "description": "The most items a page holds. Every page has this many items except the last, which may have fewer.",
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "description": "The number of items across all pages. If `total_exact` is false, the true number may be higher.",
+            "title": "Total",
+            "type": "integer"
+          },
+          "total_exact": {
+            "default": true,
+            "description": "Whether `total` is the true number of items. It's false only when counting stopped early, as search's does for very many results.",
+            "title": "Total Exact",
+            "type": "boolean"
+          },
+          "usages": {
+            "description": "How many usages the entity has in all, as its Usage tab's label counts them; some may not be listed.",
+            "title": "Usages",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "page",
+          "page_size",
+          "total",
+          "items",
+          "usages",
+          "entities"
+        ],
+        "title": "UsagePage",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "description": "An API token, which an admin creates on the API tokens page.",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "Read-only JSON of what browl's pages show. Routes but the public ones need an API token, which an admin creates on the admin pages' API tokens page, sent as `Authorization: Bearer \u2026`.",
+    "title": "browl JSON API",
+    "version": "VERSION"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/_browl/api/v1/class/individuals": {
+      "get": {
+        "description": "Return a page of a class's Individuals tab: its named individuals, by name, each with some other types.",
+        "operationId": "class_individuals__browl_api_v1_class_individuals_get",
+        "parameters": [
+          {
+            "description": "The entity's IRI.",
+            "in": "query",
+            "name": "iri",
+            "required": true,
+            "schema": {
+              "description": "The entity's IRI.",
+              "minLength": 1,
+              "title": "Iri",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The page's number, from 1.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "The page's number, from 1.",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How many individuals a page holds.",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "How many individuals a page holds.",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Individual_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Class Individuals",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    },
+    "/_browl/api/v1/entity": {
+      "get": {
+        "description": "Return an entity's page header: IRI, CURIE, name, types and equivalent entities.",
+        "operationId": "entity__browl_api_v1_entity_get",
+        "parameters": [
+          {
+            "description": "The entity's IRI.",
+            "in": "query",
+            "name": "iri",
+            "required": true,
+            "schema": {
+              "description": "The entity's IRI.",
+              "minLength": 1,
+              "title": "Iri",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntityHeader"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Entity",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    },
+    "/_browl/api/v1/entity/annotations": {
+      "get": {
+        "description": "Return an entity's annotations panel: its annotations by property, with their axiom annotations.",
+        "operationId": "entity_annotations__browl_api_v1_entity_annotations_get",
+        "parameters": [
+          {
+            "description": "The entity's IRI.",
+            "in": "query",
+            "name": "iri",
+            "required": true,
+            "schema": {
+              "description": "The entity's IRI.",
+              "minLength": 1,
+              "title": "Iri",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnotationsPanel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Entity Annotations",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    },
+    "/_browl/api/v1/entity/axioms": {
+      "get": {
+        "description": "Return an entity's logical-axioms panel, by section (SubClass Of, Equivalent To, \u2026), each axiom whole.\n\nAn individual's property assertions are in its sections, by property.",
+        "operationId": "entity_axioms__browl_api_v1_entity_axioms_get",
+        "parameters": [
+          {
+            "description": "The entity's IRI.",
+            "in": "query",
+            "name": "iri",
+            "required": true,
+            "schema": {
+              "description": "The entity's IRI.",
+              "minLength": 1,
+              "title": "Iri",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntityAxioms"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Entity Axioms",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    },
+    "/_browl/api/v1/entity/children": {
+      "get": {
+        "description": "Return a page of an entity's direct children in a hierarchy, by name, with their counts.\n\nA class's children are its subclasses; its members are at class/individuals.",
+        "operationId": "entity_children__browl_api_v1_entity_children_get",
+        "parameters": [
+          {
+            "description": "The entity's IRI.",
+            "in": "query",
+            "name": "iri",
+            "required": true,
+            "schema": {
+              "description": "The entity's IRI.",
+              "minLength": 1,
+              "title": "Iri",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The hierarchy, by its tree page's slug: `classes`, `object-properties`, `data-properties` or `annotation-properties`. Left out, the hierarchy of the entity's type; an IRI with types in several (punning) must choose.",
+            "in": "query",
+            "name": "hierarchy",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The hierarchy, by its tree page's slug: `classes`, `object-properties`, `data-properties` or `annotation-properties`. Left out, the hierarchy of the entity's type; an IRI with types in several (punning) must choose.",
+              "title": "Hierarchy"
+            }
+          },
+          {
+            "description": "The page's number, from 1.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "The page's number, from 1.",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How many nodes a page holds.",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "description": "How many nodes a page holds.",
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_HierarchyNode_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Entity Children",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    },
+    "/_browl/api/v1/entity/parents": {
+      "get": {
+        "description": "Return an entity's direct parents in a hierarchy, with their child and descendant counts, unpaged.\n\nAt most `MAX_ANCESTORS`; `more` says if there are others.",
+        "operationId": "entity_parents__browl_api_v1_entity_parents_get",
+        "parameters": [
+          {
+            "description": "The entity's IRI.",
+            "in": "query",
+            "name": "iri",
+            "required": true,
+            "schema": {
+              "description": "The entity's IRI.",
+              "minLength": 1,
+              "title": "Iri",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The hierarchy, by its tree page's slug: `classes`, `object-properties`, `data-properties` or `annotation-properties`. Left out, the hierarchy of the entity's type; an IRI with types in several (punning) must choose.",
+            "in": "query",
+            "name": "hierarchy",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The hierarchy, by its tree page's slug: `classes`, `object-properties`, `data-properties` or `annotation-properties`. Left out, the hierarchy of the entity's type; an IRI with types in several (punning) must choose.",
+              "title": "Hierarchy"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Parents"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Entity Parents",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    },
+    "/_browl/api/v1/entity/usage": {
+      "get": {
+        "description": "Return a page of an entity's Usage tab: the axioms of other entities that mention it, by subject.\n\nA page holds `page_size` subjects, by name, those with no single subject as one, each with how many usages it has\nand the axioms of its first `PAGE_USAGES`. An entity with very many usages may wait for the usage table's build\nafter a load: 503, with `Retry-After`.",
+        "operationId": "entity_usage__browl_api_v1_entity_usage_get",
+        "parameters": [
+          {
+            "description": "The entity's IRI.",
+            "in": "query",
+            "name": "iri",
+            "required": true,
+            "schema": {
+              "description": "The entity's IRI.",
+              "minLength": 1,
+              "title": "Iri",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The page's number, from 1.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "The page's number, from 1.",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How many subjects a page holds, each with its usages.",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "description": "How many subjects a page holds, each with its usages.",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsagePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Entity Usage",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    },
+    "/_browl/api/v1/individual/types": {
+      "get": {
+        "description": "Return an individual's direct named types, as its hierarchy column reads them; at most `MAX_ANCESTORS`.",
+        "operationId": "individual_types__browl_api_v1_individual_types_get",
+        "parameters": [
+          {
+            "description": "The entity's IRI.",
+            "in": "query",
+            "name": "iri",
+            "required": true,
+            "schema": {
+              "description": "The entity's IRI.",
+              "minLength": 1,
+              "title": "Iri",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndividualTypes"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Individual Types",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    },
+    "/_browl/api/v1/individuals": {
+      "get": {
+        "description": "Return a page of the list of every named individual, by name; an empty page if there are none.",
+        "operationId": "individuals__browl_api_v1_individuals_get",
+        "parameters": [
+          {
+            "description": "The page's number, from 1.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "The page's number, from 1.",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How many individuals a page holds.",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "How many individuals a page holds.",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Individual_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Individuals",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    },
+    "/_browl/api/v1/info": {
+      "get": {
+        "description": "Return browl's name and version.",
+        "operationId": "info__browl_api_v1_info_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Info"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Info",
+        "tags": [
+          "Public"
+        ]
+      }
+    },
+    "/_browl/api/v1/ontology": {
+      "get": {
+        "description": "Return the served ontology's metadata, counts, prefixes, imports and annotations, as its home page shows them.",
+        "operationId": "ontology__browl_api_v1_ontology_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ontology"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Ontology",
+        "tags": [
+          "Public"
+        ]
+      }
+    },
+    "/_browl/api/v1/search": {
+      "get": {
+        "description": "Return a page of search results, best first, each with the value and property it matched through.\n\nThe total counts at most `MAX_COUNT` results, and paging stops `MAX_OFFSET` results deep.",
+        "operationId": "search__browl_api_v1_search_get",
+        "parameters": [
+          {
+            "description": "The text to find.",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "description": "The text to find.",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`exact`: values that are the whole text, ignoring case and accents; `all` adds values, or their later words, that start with it, as the web search shows.",
+            "in": "query",
+            "name": "match",
+            "required": false,
+            "schema": {
+              "default": "exact",
+              "description": "`exact`: values that are the whole text, ignoring case and accents; `all` adds values, or their later words, that start with it, as the web search shows.",
+              "enum": [
+                "exact",
+                "all"
+              ],
+              "title": "Match",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The entity types to find, e.g. `class` or `object-property`; all if none.",
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/EntityType"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The entity types to find, e.g. `class` or `object-property`; all if none.",
+              "title": "Type"
+            }
+          },
+          {
+            "description": "The properties to search, by IRI; those the web search does if none.",
+            "in": "query",
+            "name": "property",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 100,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The properties to search, by IRI; those the web search does if none.",
+              "title": "Property"
+            }
+          },
+          {
+            "description": "`direct`: without values entailed by sub-properties.",
+            "in": "query",
+            "name": "values",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "description": "`direct`: without values entailed by sub-properties.",
+              "enum": [
+                "all",
+                "direct"
+              ],
+              "title": "Values",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The page's number, from 1.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "The page's number, from 1.",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How many results a page holds.",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "How many results a page holds.",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Search",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    },
+    "/_browl/api/v1/tree/{hierarchy}/roots": {
+      "get": {
+        "description": "Return a page of a hierarchy's roots, by name, with their counts.\n\nThe hierarchy is its tree page's slug: `classes`, `object-properties`, `data-properties` or\n`annotation-properties`.",
+        "operationId": "tree_roots__browl_api_v1_tree__hierarchy__roots_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "hierarchy",
+            "required": true,
+            "schema": {
+              "title": "Hierarchy",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The page's number, from 1.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "The page's number, from 1.",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How many nodes a page holds.",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "description": "How many nodes a page holds.",
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_HierarchyNode_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Tree Roots",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    }
+  }
+}

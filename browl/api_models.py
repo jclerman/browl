@@ -1,0 +1,677 @@
+"""The JSON API's response models (DESIGN.md §2.13, JSON API), and their conversion from the pages' data.
+
+The pages' own models (`browl.overview`, `browl.hierarchy`, `browl.usage_tab`, `browl.individuals`, `browl.search`)
+hold what each panel shows; these give the same data in a stable shape. An axiom, and an axiom annotation, is
+`browl.owl`'s own node, served as `browl.owl.AnyAxiom` (or `browl.owl.Annotation`): its structure, discriminated by
+`type`, with its whole Manchester syntax (`manchester`), so the OpenAPI schema documents every kind. A response that
+holds axioms names the IRIs they mention once, in its `entities` map.
+
+The API's own fields spell every enumerated value they give or take in lower case, its words joined by dashes, as in
+`object-property` or `sub-class-of`, whatever the pages' own enums store: `EntityType`, `SectionKind`, `Section`,
+`LeftOut` and `AxiomCountKind` are the API's, each member named as its source's (`api_value`). Inside an axiom or an
+annotation, a `browl.owl` node, values keep OWL's spelling: `"type": "SubClassOf"`, `"kind": "Class"`.
+"""
+
+from collections.abc import Iterable, Mapping
+from enum import StrEnum
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
+
+import browl.annotations
+import browl.axioms
+import browl.derived
+import browl.frames
+import browl.overview
+from browl import owl
+from browl.documented import Described, Documented
+from browl.frames import AxiomGroup
+from browl.hierarchy import TreeNode
+from browl.jobtypes import ImportResult
+from browl.links import EntityLink, no_link
+from browl.overview import shown_name
+
+API_TITLE = "browl JSON API"
+"""The title of the API's OpenAPI schema and docs page."""
+
+NAMED_UNIONS: dict[str, Any] = {
+    "AnyAxiom": owl.AnyAxiom,
+    "ClassExpression": owl.ClassExpression,
+    "DataRange": owl.DataRange,
+}
+"""The unions of `browl.owl`'s nodes that the OpenAPI schema names as schemas of their own (`named_unions`)."""
+
+
+def api_value[E: StrEnum](enum: type[E], value: StrEnum) -> E:
+    """Return the member of an API enum named as a source enum's member is, e.g. `EntityType.OBJECT_PROPERTY`."""
+    return enum[value.name]
+
+
+class EntityType(Documented, StrEnum):
+    """An entity's type (`browl.derived.EntityType`), as the API spells it, a punned IRI's each.
+
+    The same words name the kind of entity an axiom section is for (`SectionKind`), which adds `datatype`.
+    """
+
+    ONTOLOGY = "ontology"
+    CLASS = "class"
+    OBJECT_PROPERTY = "object-property"
+    DATA_PROPERTY = "data-property"
+    ANNOTATION_PROPERTY = "annotation-property"
+    NAMED_INDIVIDUAL = "named-individual"
+
+
+class SectionKind(Documented, StrEnum):
+    """The kind of entity an axiom section is for (`browl.owl.EntityKind`), as the API spells it.
+
+    Not an axiom's entities' kinds (`EntityKind`), which OWL 2 spells, as in `ObjectProperty`: the schema names the two
+    apart.
+    """
+
+    CLASS = "class"
+    DATATYPE = "datatype"
+    OBJECT_PROPERTY = "object-property"
+    DATA_PROPERTY = "data-property"
+    ANNOTATION_PROPERTY = "annotation-property"
+    NAMED_INDIVIDUAL = "named-individual"
+
+
+class Section(Documented, StrEnum):
+    """A section of an entity's frame (`browl.frames.Section`), as the API spells it."""
+
+    SUB_CLASS_OF = "sub-class-of"
+    EQUIVALENT_TO = "equivalent-to"
+    DISJOINT_WITH = "disjoint-with"
+    DISJOINT_UNION_OF = "disjoint-union-of"
+    KEYS = "keys"
+    GENERAL = "general"
+    DOMAINS = "domains"
+    RANGES = "ranges"
+    CHARACTERISTICS = "characteristics"
+    SUB_PROPERTY_OF = "sub-property-of"
+    INVERSE_OF = "inverse-of"
+    CHAINS = "chains"
+    TYPES = "types"
+    SAME_AS = "same-as"
+    DIFFERENT_FROM = "different-from"
+    OBJECT_ASSERTIONS = "object-assertions"
+    DATA_ASSERTIONS = "data-assertions"
+    NEGATIVE_ASSERTIONS = "negative-assertions"
+    OTHER = "other"
+
+
+class LeftOut(Documented, StrEnum):
+    """Why a panel's axiom annotations are left out (`browl.axioms.LeftOut`): too many to show, or unreadable."""
+
+    TOO_MANY = "too-many"
+    FAILED = "failed"
+
+
+class AxiomCountKind(Documented, StrEnum):
+    """A kind of axiom the ontology's counts count (`browl.derived.AxiomKind`), as the API spells it."""
+
+    LOGICAL = "logical"
+    DECLARATION = "declaration"
+    ANNOTATION = "annotation"
+    DATATYPE_DEFINITION = "datatype-definition"
+
+
+def left_out(value: browl.axioms.LeftOut | None) -> LeftOut | None:
+    """Return why a panel's axiom annotations are left out as the API spells it; None if they aren't."""
+    return None if value is None else api_value(LeftOut, value)
+
+
+class Info(Documented, BaseModel):
+    """browl's own name and version.
+
+    Attributes:
+        name: Always "browl".
+        version: Its version (`browl.__version__`), which changes at a release.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    version: str
+
+
+class Page[T](Documented, BaseModel):
+    """One page of a paged route's items.
+
+    Attributes:
+        page: The page's number, starting at 1.
+        page_size: The most items a page holds. Every page has this many items except the last, which may have
+            fewer.
+        total: The number of items across all pages. If `total_exact` is false, the true number may be higher.
+        total_exact: Whether `total` is the true number of items. It's false only when counting stopped early, as
+            search's does for very many results.
+        items: The items on this page.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    page: int
+    page_size: int
+    total: int
+    total_exact: bool = True
+    items: list[T]
+
+
+class EntityRef(Documented, BaseModel):
+    """How the API names an IRI that an object mentions, and where its page is: a value of an `entities` map.
+
+    Attributes:
+        name: The name the pages show for it: an entity's display name, else its IRI; for an IRI with no page here, in
+            a standard vocabulary, its prefixed name (`rdfs:label`), else the IRI.
+        href: Its page's root-relative link; None if it has no page here.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    href: str | None
+
+
+def entity_refs(iris: Iterable[str], links: Mapping[str, EntityLink]) -> dict[str, EntityRef]:
+    """Return an `entities` map: each IRI's name and page, by IRI, from the links read for them."""
+    return {
+        iri: EntityRef(name=shown_name(iri, links), href=None if (link := links.get(iri)) is None else link.href)
+        for iri in iris
+    }
+
+
+class IRIValue(Documented, BaseModel):
+    """An annotation's value that's an IRI (`browl.annotations.IRIValue`).
+
+    Attributes:
+        type: Always `iri`.
+        iri: The IRI.
+        annotations: Its axiom annotations (DESIGN.md §2.8, Axiom annotations).
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    type: Literal["iri"] = "iri"
+    iri: str
+    annotations: list[owl.Annotation] = []
+
+
+class LiteralValue(Documented, BaseModel):
+    """An annotation's value that's a literal (`browl.annotations.LiteralValue`).
+
+    Attributes:
+        type: Always `literal`.
+        lexical: Its lexical form.
+        datatype: Its datatype's IRI.
+        language: Its language tag, lowercased, if it has one.
+        direction: Its base direction, `ltr` or `rtl`, if it has one (RDF 1.2).
+        annotations: Its axiom annotations (DESIGN.md §2.8, Axiom annotations).
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    type: Literal["literal"] = "literal"
+    lexical: str
+    datatype: str
+    language: Annotated[str, StringConstraints(pattern=r"^[a-z]+(-[a-z0-9]+)*$")] | None = None
+    direction: Literal["ltr", "rtl"] | None = None
+    annotations: list[owl.Annotation] = []
+
+
+type AnnotationValue = Annotated[IRIValue | LiteralValue, Field(discriminator="type")]
+"""An annotation's value in the annotations panel."""
+
+
+class AnnotationGroup(Documented, BaseModel):
+    """An annotation property's values on an entity (`browl.annotations.AnnotationGroup`).
+
+    Attributes:
+        property: The annotation property's IRI.
+        values: Its values, in the order the panel shows them.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    property: str
+    values: list[AnnotationValue]
+
+
+def _annotation_value(value: browl.annotations.AnnotationValue) -> AnnotationValue:
+    annotations = list(value.annotations)
+    if isinstance(value, browl.annotations.IRIValue):
+        return IRIValue(iri=value.iri, annotations=annotations)
+    return LiteralValue(
+        lexical=value.lexical,
+        datatype=value.datatype,
+        language=value.language,
+        direction=value.direction,
+        annotations=annotations,
+    )
+
+
+def annotation_groups(groups: Iterable[browl.annotations.AnnotationGroup] | None) -> list[AnnotationGroup] | None:
+    """Return an annotations panel's groups as the API gives them; None for none."""
+    if groups is None:
+        return None
+    return [
+        AnnotationGroup(property=group.property, values=[_annotation_value(value) for value in group.values])
+        for group in groups
+    ]
+
+
+class AnnotationsPanel(Documented, BaseModel):
+    """An annotations panel, an entity's or the ontology's: the values, by property, with their axiom annotations.
+
+    Attributes:
+        groups: The annotations, by property, each value with its axiom annotations, as the panel orders them; None if
+            they couldn't be read, or are too many to show.
+        too_many: Whether they're too many to show: more than `browl.annotations.MAX_ANNOTATIONS` (1,000).
+        annotations_left_out: Why the values are without their axiom annotations, if they are; else None.
+        entities: The name and page of each IRI they mention, properties included, by IRI.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    groups: list[AnnotationGroup] | None
+    too_many: bool = False
+    annotations_left_out: LeftOut | None = None
+    entities: dict[str, EntityRef]
+
+
+def annotations_panel(panel: browl.overview.AnnotationsPanel, links: Mapping[str, EntityLink]) -> AnnotationsPanel:
+    """Return an annotations panel as the API gives it, with the links read for the IRIs it mentions."""
+    return AnnotationsPanel(
+        groups=annotation_groups(panel.groups),
+        too_many=panel.too_many,
+        annotations_left_out=left_out(panel.annotations_left_out),
+        entities=entity_refs(links, links),
+    )
+
+
+class Ontology(Documented, BaseModel):
+    """The served ontology, as its home page shows it (`browl.home.Home`).
+
+    Attributes:
+        meta: Its IRIs, title, version info, reasoner and load time.
+        entity_counts: How many entities have each type, the ontology's own left out; a type with none has no key.
+        axiom_counts: How many of the ontology's own axioms, without its imports, there are of each kind.
+        prefixes: The prefixes the site's CURIEs use, name → namespace, by name: the first
+            `browl.home.MAX_PREFIXES` (1,000).
+        prefix_count: How many prefixes there are in all.
+        triples: How many triples the ontology holds, without its imports; None if unknown.
+        imports: Its imports, direct and indirect, each loaded, with its triple count, or dropped, with why; None if
+            unknown.
+        annotations: Its annotations panel.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    meta: Annotated[browl.derived.Meta, Described(browl.derived.Meta)]
+    entity_counts: dict[EntityType, int]
+    axiom_counts: dict[AxiomCountKind, int]
+    prefixes: dict[str, str]
+    prefix_count: int
+    triples: int | None
+    imports: list[Annotated[ImportResult, Described(ImportResult)]] | None
+    annotations: AnnotationsPanel
+
+
+class LinkedEntity(Documented, BaseModel):
+    """An entity named, with a link to its page: the fields of every model that is one.
+
+    Attributes:
+        iri: Its IRI.
+        name: Its name, as its page shows it: its display name, else its IRI.
+        href: Its page's root-relative link.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    iri: str
+    name: str
+    href: str | None
+
+
+class EntityHeader(LinkedEntity):
+    """An entity page's header.
+
+    Attributes:
+        iri: Its IRI.
+        curie: Its CURIE; None if no prefix covers it.
+        name: Its display name, else its IRI, as its page shows it.
+        href: Its page's root-relative link.
+        types: Its types; a punned IRI has several.
+        equivalents: The other members of its class's equivalence group, by IRI, if it's in one: those its axioms
+            state, and those the group implies.
+        more_equivalents: Whether the group has more members than `browl.overview.MAX_EQUIVALENTS` (1,000), left out.
+    """
+
+    curie: str | None
+    types: list[EntityType]
+    equivalents: list[EntityLink]
+    more_equivalents: bool = False
+
+
+class AxiomSection(Documented, BaseModel):
+    """A section of an entity's frame (SubClass Of, Equivalent To, …), with its axioms.
+
+    Attributes:
+        section: The section.
+        label: Its label, as the panel shows it.
+        entity_kind: The kind of entity it's for, e.g. `class`; None for Other axioms. A punned IRI has sections for
+            each kind.
+        property: For an individual's property assertions, the property whose values its axioms give; else None.
+        axioms: Its stated axioms, whole, each once, with exactly its own annotations, in the order shown: an axiom the
+            frame shows on several lines (`EquivalentClasses(A B C)` under A's Equivalent To) once, and axioms the frame
+            merges into one line (differing only in annotations, or stating the same equivalent) each.
+        implied_equivalents: Under Equivalent To, the IRIs of the equivalent classes that no axiom states, only the
+            class's equivalence group implies, through a chain of equivalences or a cycle of subclass axioms; else
+            empty.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    section: Section
+    label: str
+    entity_kind: SectionKind | None
+    property: EntityLink | None = None
+    axioms: list[owl.AnyAxiom]
+    implied_equivalents: list[str] = []
+
+
+class EntityAxioms(Documented, BaseModel):
+    """An entity's logical-axioms panel: its frame's sections, an individual's property assertions among them.
+
+    Attributes:
+        iri: The entity's IRI.
+        sections: The sections, in the order shown; None if the axioms couldn't be read, or are too many to show.
+        too_many: Whether they're too many to show: more than `browl.axioms.MAX_AXIOMS` (1,000).
+        more_equivalents: Whether the class's equivalence group has more members than are shown as implied.
+        annotations_left_out: Why the axioms are without their annotations, if they are; else None.
+        entities: The name and page of each IRI the sections' axioms, their annotations and implied equivalents
+            mention, by IRI.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    iri: str
+    sections: list[AxiomSection] | None
+    too_many: bool = False
+    more_equivalents: bool = False
+    annotations_left_out: LeftOut | None = None
+    entities: dict[str, EntityRef]
+
+
+class HierarchyNode(LinkedEntity):
+    """A node of a hierarchy: an entity, or a group of equivalent classes, which its representative stands for.
+
+    Attributes:
+        iri: Its representative's IRI.
+        name: Its representative's name.
+        href: Its representative's page's root-relative link.
+        equivalents: The other members of its equivalence group, by name, the first `browl.api.MAX_NODE_EQUIVALENTS`
+            (100); empty if it's no group.
+        equivalent_count: How many other members its group has in all.
+        more_equivalents: Whether its group has more other members than `equivalents` lists.
+        children: How many immediate children it has.
+        descendants: How many distinct descendants it has.
+    """
+
+    equivalents: list[EntityLink]
+    equivalent_count: int = 0
+    more_equivalents: bool = False
+    children: int
+    descendants: int
+
+
+class Parents(Documented, BaseModel):
+    """An entity's direct parents in a hierarchy.
+
+    Attributes:
+        iri: The entity's IRI.
+        hierarchy: The hierarchy's slug.
+        parents: The parents, by name.
+        more: Whether it has more than `browl.hierarchy.MAX_ANCESTORS` (300), left out.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    iri: str
+    hierarchy: str
+    parents: list[HierarchyNode]
+    more: bool = False
+
+
+class UsageGroup(Documented, BaseModel):
+    """A subject's usages of the entity, from its Usage tab, or those with no single subject: a page's item.
+
+    Attributes:
+        subject: The entity whose axioms they are, or an IRI that's no entity's; None for those with no single subject.
+        usages: How many usages the subject has in all. Its axioms are those of its first
+            `browl.usage_tab.PAGE_USAGES` (50), so they may be fewer.
+        axioms: The axioms, whole, each with its annotations.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    subject: EntityLink | None
+    usages: int
+    axioms: list[owl.AnyAxiom]
+
+
+class UsagePage(Page[UsageGroup]):
+    """A page of an entity's Usage tab, by subject: `page_size` and `total` count subjects, as `items` holds them.
+
+    The usages with no single subject count as one subject.
+
+    Attributes:
+        usages: How many usages the entity has in all, as its Usage tab's label counts them; some may not be listed.
+        annotations_left_out: Why the axioms are without their annotations, if they are; else None.
+        entities: The name and page of each IRI the page's axioms and their annotations mention, by IRI.
+    """
+
+    usages: int
+    annotations_left_out: LeftOut | None = None
+    entities: dict[str, EntityRef]
+
+
+class Individual(LinkedEntity):
+    """A named individual, in a class's Individuals tab or the list of them all.
+
+    Attributes:
+        iri: Its IRI.
+        name: Its name.
+        href: Its page's root-relative link.
+        types: Its first `browl.individuals.MAX_MEMBER_TYPES` (5) types by name, but the class whose tab it's on.
+        more_types: How many more types it has.
+    """
+
+    types: list[EntityLink]
+    more_types: int
+
+
+class IndividualTypes(Documented, BaseModel):
+    """An individual's direct named types, as its hierarchy column reads them.
+
+    Attributes:
+        iri: The individual's IRI.
+        types: Its types, by IRI, at most `browl.hierarchy.MAX_ANCESTORS` (300).
+        more: Whether it may have more, left out.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    iri: str
+    types: list[EntityLink]
+    more: bool = False
+
+
+class PropertyRef(Documented, BaseModel):
+    """A property a search matched through.
+
+    Attributes:
+        iri: Its IRI.
+        name: Its label, as the web search shows it, e.g. "label" or "exact synonym".
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    iri: str
+    name: str
+
+
+class SearchResult(LinkedEntity):
+    """An entity a search found, with its best-matching value.
+
+    Attributes:
+        iri: Its IRI; a punned IRI is one result.
+        name: Its name.
+        href: Its page's root-relative link.
+        types: Its types that the query's `type=` allows.
+        value: The value matched, as written.
+        language: The value's language tag; None if it has none.
+        property: The property the value is asserted with.
+        exact: Whether the value is the whole query, once normalized, rather than a prefix match.
+    """
+
+    types: list[EntityType]
+    value: str
+    language: str | None
+    property: PropertyRef
+    exact: bool
+
+
+class CommonMatch(Documented, BaseModel):
+    """A common value that matches the query: on too many entities to list, so counted, not listed (DESIGN.md §2.6).
+
+    A name-like value on more than 10% of the ontology's entities, and on at least 1,000 of them
+    (`browl.search.COMMON_SHARE`, `COMMON_MIN`), tells no entities apart, so search doesn't index it entity by entity:
+    NCBITaxon's `GC_ID:1` database cross-reference, on 2.3 M classes, is one. A query matches it as it matches other
+    values, with the same `match=`, `type=`, `property=` and `values=`, and gets it here, with counts, rather than as
+    results: none of `items` is there for it, and `total` doesn't count it. Most ontologies have none.
+
+    Attributes:
+        value: The value, as written.
+        property: The property it's asserted with.
+        type_counts: How many entities of each type have it, among the types `type=` allows, e.g. `{"class": 2291619}`.
+        exact: Whether it's the whole query, once normalized, rather than a prefix match.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    value: str
+    property: PropertyRef
+    type_counts: dict[EntityType, int]
+    exact: bool
+
+
+class SearchPage(Page[SearchResult]):
+    """A page of search results, best first; `total` counts at most `browl.search.MAX_COUNT` (1,101).
+
+    Attributes:
+        common: The common values that match (`CommonMatch`), best first: on the first page only, and empty on later
+            ones; they aren't among `items`, nor counted in `total`.
+    """
+
+    common: list[CommonMatch] = []
+
+
+def _link(iri: str, links: Mapping[str, EntityLink]) -> EntityLink:
+    return links.get(iri) or no_link(iri)
+
+
+def axiom_iris(axioms: Iterable[owl.Axiom]) -> list[str]:
+    """Return the IRIs axioms and their annotations mention, each once, in order."""
+    return list(dict.fromkeys(iri for axiom in axioms for iri in axiom.iris()))
+
+
+def _section(group: AxiomGroup, links: Mapping[str, EntityLink]) -> AxiomSection:
+    # Each stated axiom once, with exactly its own annotations, in the order of the first line that shows it: a line
+    # may show several (`FrameLine.stated`), and an n-ary axiom is on several lines. A line with no axiom is an implied
+    # equivalent.
+    axioms = dict.fromkeys(axiom for line in group.lines for axiom in line.stated)
+    implied: list[str] = [
+        operand.iri
+        for line in group.lines
+        if line.axiom is None
+        for operand in line.operands
+        if isinstance(operand, owl.Entity)
+    ]
+    return AxiomSection(
+        section=api_value(Section, group.section),
+        label=group.label,
+        entity_kind=None if group.kind is None else api_value(SectionKind, group.kind),
+        property=None if group.property is None else _link(group.property.iri, links),
+        axioms=list(axioms),
+        implied_equivalents=implied,
+    )
+
+
+def axiom_sections(
+    groups: Iterable[AxiomGroup], links: Mapping[str, EntityLink]
+) -> tuple[list[AxiomSection], dict[str, EntityRef]]:
+    """Return a frame's sections (`browl.frames.frame_groups`), their axioms whole, and the `entities` map for them."""
+    sections = [_section(group, links) for group in groups]
+    axioms = [axiom for section in sections for axiom in section.axioms]
+    implied = [iri for section in sections for iri in section.implied_equivalents]
+    return sections, entity_refs(dict.fromkeys([*axiom_iris(axioms), *implied]), links)
+
+
+def hierarchy_node(node: TreeNode) -> HierarchyNode:
+    """Return a hierarchy node as the API gives it."""
+    return HierarchyNode(
+        iri=node.link.iri,
+        name=node.link.name,
+        href=node.link.href,
+        equivalents=node.equivalents,
+        equivalent_count=len(node.equivalents) + node.more_equivalents,
+        more_equivalents=node.more_equivalents > 0,
+        children=node.children,
+        descendants=node.descendants,
+    )
+
+
+def linked(iris: Iterable[str], links: Mapping[str, EntityLink]) -> list[EntityLink]:
+    """Return IRIs' links, an IRI without a page as text (`browl.links.no_link`)."""
+    return [_link(iri, links) for iri in iris]
+
+
+def named_unions(schema: dict[str, Any]) -> dict[str, Any]:
+    """Return an OpenAPI schema with each union of `NAMED_UNIONS` a schema of its own, which its uses reference.
+
+    Pydantic writes a union out in full wherever a field has it, so class expressions, which nest class expressions,
+    refer to each other directly: a tool that inlines references, cutting each chain only where a schema repeats in
+    it, builds a tree with a branch for each order of the union's members, more than any browser can. Swagger UI does,
+    when an operation whose response has axioms is opened, and freezes. Through a named union, each chain repeats the
+    union's schema within two steps.
+    """
+    kinds = {_union_kinds(TypeAdapter(union).json_schema()): name for name, union in NAMED_UNIONS.items()}
+    named: dict[str, dict[str, Any]] = {}
+
+    def walk(node: Any) -> Any:
+        if isinstance(node, list):
+            return [walk(each) for each in node]
+        if not isinstance(node, dict):
+            return node
+        name = kinds.get(_union_kinds(node))
+        if name is None:
+            return {key: walk(value) for key, value in node.items()}
+        union = ("oneOf", "discriminator")
+        named.setdefault(name, {key: walk(node[key]) for key in union})
+        return {"$ref": f"#/components/schemas/{name}"} | {
+            key: walk(value) for key, value in node.items() if key not in union
+        }
+
+    walked: dict[str, Any] = walk(schema)
+    if named:
+        components = walked.setdefault("components", {})
+        components["schemas"] = dict(sorted((components.get("schemas", {}) | named).items()))
+    return walked
+
+
+def _union_kinds(node: dict[str, Any]) -> frozenset[str] | None:
+    """Return the `type` values of a discriminated union's schema's members; None if it's no such union's."""
+    discriminator = node.get("discriminator")
+    if not isinstance(discriminator, dict) or discriminator.get("propertyName") != "type" or "oneOf" not in node:
+        return None
+    return frozenset(discriminator.get("mapping", {}))

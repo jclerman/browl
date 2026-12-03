@@ -140,7 +140,7 @@ async def add_admin(request: Request, email: Annotated[str, Form()] = "") -> Res
 
 @router.post("/admins/remove", response_class=HTMLResponse, dependencies=[Depends(same_origin)])
 async def remove_admin(request: Request, email: Annotated[str, Form()] = "") -> Response:
-    """Remove an admin, then show the list; a seed admin is refused (A-7).
+    """Remove an admin, and delete their API tokens, then show the list; a seed admin is refused (A-7).
 
     One already removed, e.g. by another admin meanwhile, is no error. An admin who removes themselves is refused
     the admin pages from their next request.

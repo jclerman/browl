@@ -90,7 +90,7 @@ class SearchRequest:
         text: The query's text, as given.
         types: The entity types to find, in `EntityType`'s order; empty for all.
         properties: The properties to search, by IRI, each once, sorted; empty for those searched by default. Once
-            checked against the served ontology's (`_choices`), in their walk order
+            checked against the served ontology's (`property_choices`), in their walk order
             (`browl.search.SearchBackend.properties`).
         direct: Whether only direct values count.
         page: The page of results it shows, from 1.
@@ -170,7 +170,7 @@ class PropertyChoice:
 def read_request(request: Request) -> SearchRequest | None:
     """Return what a search URL asks for; None if a parameter is repeated where it mustn't be, or isn't valid.
 
-    The properties `property=` names are checked once the served ontology's are read (`_choices`).
+    The properties `property=` names are checked once the served ontology's are read (`property_choices`).
     """
     params = request.query_params
     single = single_params(request, (QUERY_PARAM, VALUES_PARAM, SUGGEST_PARAM))
@@ -321,7 +321,7 @@ def property_label(found: SearchProperty, names: Mapping[str, str]) -> str:
     return cut_name(found.name or names.get(found.iri) or found.label)
 
 
-def _choices(
+def property_choices(
     properties: Sequence[SearchProperty], names: Mapping[str, str], chosen: Sequence[str]
 ) -> list[PropertyChoice]:
     """Return the properties the results page offers: the name-like ones with values, or sub-properties with values.
@@ -438,7 +438,7 @@ async def search_page(request: Request) -> Response:
     state = await request.app.state.jobs.current()
     generation = ready_generation(state)
     backend: SearchBackend = request.app.state.search
-    choices = _choices(await backend.properties(generation, list(names)), names, asked.properties)
+    choices = property_choices(await backend.properties(generation, list(names)), names, asked.properties)
     offered = [choice.iri for choice in choices]
     if not set(asked.properties) <= set(offered):
         return not_found(request)

@@ -9,7 +9,7 @@ from enum import StrEnum
 
 
 class Reasoner(StrEnum):
-    """The reasoner an admin chooses for a job (A-3); `NONE` skips the reasoning stage."""
+    """The reasoner an admin chooses for a load job; `none` skips the reasoning stage."""
 
     NONE = "none"
     ELK = "elk"

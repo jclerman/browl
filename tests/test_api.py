@@ -1,0 +1,1394 @@
+"""Tests for the JSON API (P-33, U-42; DESIGN.md §2.13, JSON API) and its tokens (§2.11)."""
+
+import contextlib
+import dataclasses
+import html
+import json
+import logging
+import os
+import re
+import sqlite3
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+from pathlib import Path
+from typing import Any, get_args
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import browl
+import browl.api
+import browl.api_tokens
+import browl.app
+import browl.axioms
+import browl.frames
+import browl.hierarchy
+import browl.links
+import browl.overview
+from browl import derived, owl
+from browl.admins import AdminStore
+from browl.annotations import IRIValue, LiteralValue
+from browl.api import MAX_PAGE
+from browl.api_models import NAMED_UNIONS, AxiomCountKind, LeftOut, Section, SectionKind, named_unions
+from browl.api_models import EntityType as ApiEntityType
+from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest, is_token, new_token
+from browl.auth import SESSION_COOKIE
+from browl.derived import EntityType
+from browl.hierarchy_column import IndividualTypes
+from browl.jobs import STATE_DB, JobState, Stage
+from browl.overview import ReadAxioms
+from browl.pages import CONTENT_SECURITY_POLICY, RETRY_AFTER_S
+from browl.rdf import IRI, RDFS
+from browl.search import MAX_OFFSET, CommonValue, SearchQuery, SearchResults
+from browl.swagger_ui import SWAGGER_UI_URL
+from browl.usage_tab import PAGE_USAGES, POLL_S, PageNotFoundError, UsageGroup, UsageTab
+from tests.helpers import AUTH_ON, derived_stage, make_app, no_value_annotations, session_cookie
+
+pytestmark = pytest.mark.usefixtures("data_dir")
+
+API = "/_browl/api/v1"
+TOKENS = "/_browl/admin/tokens"
+SEED = "seed@example.org"
+SAME_SITE = {"Sec-Fetch-Site": "same-origin"}
+EX = "http://example.org/"
+SUB_CLASS = f"{RDFS}subClassOf"
+EQUIVALENT = "http://www.w3.org/2002/07/owl#equivalentClass"
+LABEL = f"{RDFS}label"
+OPENAPI_SNAPSHOT = Path(__file__).parent / "data" / "api-openapi.json"
+"""The API's OpenAPI schema as `api/v1/openapi.json` serves it, but its version; `test_openapi_snapshot` checks it."""
+UPDATE_SNAPSHOT = "UPDATE_API_SNAPSHOT"
+"""Set to 1 to have `test_openapi_snapshot` write the served schema to `OPENAPI_SNAPSHOT` rather than check it."""
+HASH = f"{EX}vocab#H"
+"""A hash IRI, at /vocab#H."""
+SHARED = ("http://other.org/y", "https://other.org/y")
+"""The `http` and `https` forms of an IRI, which share the URL /other.org/y."""
+PUN = f"{EX}pun"
+"""A class and an object property."""
+CLASS, OBJECT_PROPERTY, INDIVIDUAL = EntityType.CLASS, EntityType.OBJECT_PROPERTY, EntityType.NAMED_INDIVIDUAL
+DATA_PROPERTY, ANNOTATION_PROPERTY = EntityType.DATA_PROPERTY, EntityType.ANNOTATION_PROPERTY
+
+
+API_ENUMS: dict[type[StrEnum], type[StrEnum]] = {
+    ApiEntityType: derived.EntityType,
+    SectionKind: owl.EntityKind,
+    Section: browl.frames.Section,
+    LeftOut: browl.axioms.LeftOut,
+    AxiomCountKind: derived.AxiomKind,
+}
+"""Each API enum (`browl.api_models`), with the enum whose values it spells (`kebab`), member for member."""
+
+
+def kebab(name: str) -> str:
+    """Return an enum's value as the API spells it: in lower case, its words joined by dashes.
+
+    Examples:
+        >>> kebab("ObjectProperty"), kebab("sub_class_of"), kebab("class")
+        ('object-property', 'sub-class-of', 'class')
+    """
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", name).replace("_", "-").lower()
+
+
+def ex(name: str) -> str:
+    """Return the IRI of a name in `EX`."""
+    return f"{EX}{name}"
+
+
+ENTITIES = [
+    *[(ex(name), CLASS) for name in ("Top", "Left", "Right", "Bottom", "Same", "Alias", "Alias2", "Sub")],
+    (HASH, CLASS),
+    *[(iri, CLASS) for iri in SHARED],
+    (PUN, CLASS),
+    (PUN, OBJECT_PROPERTY),
+    (ex("p"), OBJECT_PROPERTY),
+    *[(ex(name), DATA_PROPERTY) for name in ("d", "d2")],
+    *[(ex(name), ANNOTATION_PROPERTY) for name in ("note", "subnote", "short")],
+    *[(ex(name), INDIVIDUAL) for name in ("rex", "fido", "zed")],
+]
+EDGES = [
+    (ex("Left"), SUB_CLASS, ex("Top")),
+    (ex("Right"), SUB_CLASS, ex("Top")),
+    (ex("Bottom"), SUB_CLASS, ex("Left")),
+    (ex("Bottom"), SUB_CLASS, ex("Right")),
+    (ex("Same"), SUB_CLASS, ex("Left")),
+    (ex("Same"), EQUIVALENT, ex("Alias")),  # Alias, Alias2 and Same are one node, Alias its representative
+    (ex("Alias2"), EQUIVALENT, ex("Same")),
+    (ex("Sub"), SUB_CLASS, ex("Same")),
+    (HASH, SUB_CLASS, ex("Top")),
+    (PUN, SUB_CLASS, ex("Top")),
+    (PUN, f"{RDFS}subPropertyOf", ex("p")),
+    (ex("d2"), f"{RDFS}subPropertyOf", ex("d")),
+    (ex("subnote"), f"{RDFS}subPropertyOf", ex("note")),
+]
+NAMES = {
+    ex("Top"): ("Heart", "ex:Top"),
+    ex("Left"): ("Heart wall", None),
+    ex("Right"): ("Right", None),
+    ex("Bottom"): ("Bottom", None),
+    ex("Same"): ("same", None),
+    ex("Alias"): ("Alias", None),
+    ex("Alias2"): ("Alias2", None),
+    HASH: ("Hash", None),
+    ex("rex"): ("Rex", None),
+    ex("fido"): ("fido", None),
+    ex("zed"): ("Zed", None),
+}
+VALUES = [
+    (ex("Top"), LABEL, "Heart", "en"),
+    (ex("Left"), LABEL, "Heart wall", "en"),
+    (HASH, LABEL, "Hash", None),
+    (ex("Right"), ex("short"), "Pump", None),  # a sub-property of rdfs:label's value (`SUB_PROPERTIES`)
+]
+SUB_PROPERTIES = [(ex("short"), LABEL)]
+TYPES = [(ex("rex"), ex("Top")), (ex("fido"), ex("Top")), (ex("rex"), HASH)]
+
+
+def load(client: TestClient, app: FastAPI) -> None:
+    """Run a load job whose derived database holds the test ontology."""
+    stage = derived_stage(ENTITIES, ex("onto"), "Onto", names=NAMES, edges=EDGES, annotation_values=VALUES, types=TYPES,
+                           sub_properties=SUB_PROPERTIES)  # fmt: skip
+    app.state.jobs.register(Stage.PRE_CACHING, stage)
+    client.portal.call(app.state.jobs.start)
+    client.portal.call(app.state.jobs.wait)
+
+
+@pytest.fixture
+def app() -> FastAPI:
+    """Return an app with authentication off."""
+    return make_app()
+
+
+@pytest.fixture
+def client(app: FastAPI) -> Iterator[TestClient]:
+    """Yield a test client of the app, with the test ontology loaded."""
+    with TestClient(app) as test_client:
+        load(test_client, app)
+        yield test_client
+
+
+@pytest.fixture
+def secured(data_dir: Path) -> Iterator[TestClient]:
+    """Yield a client of an app with authentication on and the ontology loaded; it doesn't follow redirects."""
+    app = make_app(**AUTH_ON)
+    with TestClient(app, follow_redirects=False) as test_client:
+        load(test_client, app)
+        yield test_client
+
+
+def get(client: TestClient, route: str, **params: Any) -> Any:
+    """Return a route's JSON, checking it succeeded."""
+    response = client.get(f"{API}/{route}", params=params)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def error(client: TestClient, route: str, status: int, **params: Any) -> Any:
+    """Return a route's JSON error's detail, checking its status."""
+    response = client.get(f"{API}/{route}", params=params)
+    assert response.status_code == status, response.text
+    assert response.headers["Content-Type"] == "application/json"
+    return response.json()["detail"]
+
+
+# Public routes and docs.
+
+
+def test_info(app: FastAPI) -> None:
+    """Check that `info` gives browl's name and version, even with no ontology loaded."""
+    with TestClient(app) as client:
+        assert get(client, "info") == {"name": "browl", "version": browl.__version__}
+
+
+def test_ontology(client: TestClient) -> None:
+    """Check that `ontology` gives the home page's data, its counts by the API's spellings."""
+    home = get(client, "ontology")
+    assert home["meta"]["ontology_iri"] == ex("onto")
+    assert home["meta"]["title"] == "Onto"
+    assert home["entity_counts"] == {
+        "class": 12,
+        "object-property": 2,
+        "data-property": 2,
+        "annotation-property": 3,
+        "named-individual": 3,
+    }
+    assert set(home["axiom_counts"]) <= {kind.value for kind in AxiomCountKind}
+    assert home["annotations"]["entities"] == {}  # the annotations' IRIs, which the test ontology has none of
+
+
+@pytest.mark.parametrize(("api", "source"), API_ENUMS.items())
+def test_api_enums(api: type[StrEnum], source: type[StrEnum]) -> None:
+    """Check that each API enum spells its source's values in lower case, words joined by dashes, member for member."""
+    assert {member.name: member.value for member in api} == {member.name: kebab(member.value) for member in source}
+    assert all(re.fullmatch(r"[a-z]+(-[a-z]+)*", member.value) for member in api)
+
+
+def test_ontology_without_iri(app: FastAPI) -> None:
+    """Check that an ontology without an IRI has its metadata, without annotations, which need one."""
+    with TestClient(app) as client:
+        app.state.jobs.register(Stage.PRE_CACHING, derived_stage([(ex("A"), CLASS)]))
+        client.portal.call(app.state.jobs.start)
+        client.portal.call(app.state.jobs.wait)
+        home = get(client, "ontology")
+    assert home["meta"]["ontology_iri"] is None
+    assert home["annotations"]["groups"] == []
+
+
+def test_openapi(client: TestClient) -> None:
+    """Check that the API's schema has its routes alone, every axiom kind's model, and the bearer scheme."""
+    schema = get(client, "openapi.json")
+    assert sorted(schema["paths"]) == sorted(
+        f"/_browl/api/v1/{path}"
+        for path in (
+            "info",
+            "ontology",
+            "entity",
+            "entity/annotations",
+            "entity/axioms",
+            "entity/parents",
+            "entity/children",
+            "tree/{hierarchy}/roots",
+            "entity/usage",
+            "class/individuals",
+            "individuals",
+            "individual/types",
+            "search",
+        )
+    )
+    models = schema["components"]["schemas"]
+    kinds = [axiom.__name__ for axiom in get_args(get_args(owl.AnyAxiom)[0])]
+    assert len(kinds) == 38
+    assert set(kinds) <= set(models)
+    assert models["SubClassOf"]["properties"]["type"]["const"] == "SubClassOf"
+    assert "manchester" in models["SubClassOf"]["properties"]
+    assert "axiom_type" in models["OtherAxiom"]["properties"]
+    assert {"class", "object-property"} <= set(models["EntityType"]["enum"])
+    api_enums = [models[api.__name__]["enum"] for api in API_ENUMS]
+    assert all(re.fullmatch(r"[a-z]+(-[a-z]+)*", value) for values in api_enums for value in values), api_enums
+    assert schema["components"]["securitySchemes"]["HTTPBearer"]["scheme"] == "bearer"
+
+
+def test_openapi_snapshot(client: TestClient) -> None:
+    """Check the API's schema against the one committed, so that a change to it, `browl.owl`'s included, is deliberate.
+
+    `UPDATE_API_SNAPSHOT=1 poetry run pytest tests/test_api.py -k openapi_snapshot` writes it afresh.
+    """
+    schema = get(client, "openapi.json")
+    schema["info"]["version"] = "VERSION"  # changes at each release
+    served = json.dumps(schema, indent=2, sort_keys=True) + "\n"  # as pre-commit formats it
+    if os.environ.get(UPDATE_SNAPSHOT) == "1":
+        OPENAPI_SNAPSHOT.write_text(served, encoding="utf-8")
+    committed = OPENAPI_SNAPSHOT.read_text(encoding="utf-8") if OPENAPI_SNAPSHOT.exists() else None
+    assert served == committed, (
+        f"The API's OpenAPI schema differs from {OPENAPI_SNAPSHOT.name}. If the change is deliberate, write it afresh"
+        f" with `{UPDATE_SNAPSHOT}=1 poetry run pytest tests/test_api.py -k openapi_snapshot`, and commit it."
+    )
+
+
+UNDESCRIBED = {"HTTPValidationError", "ValidationError"}
+"""The schemas whose properties may have no description: FastAPI's own, for its 422 responses."""
+
+DEVELOPER_ONLY = re.compile(r"Attributes:|DESIGN\.md|§|`browl\.")
+"""What no description in the API's schema may hold: a docstring's `Attributes:` section, or a reference for browl's
+developers (`browl.documented.public_text`)."""
+
+
+def properties(schema: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return a schema's properties' schemas."""
+    return list(schema.get("properties", {}).values())
+
+
+def test_openapi_descriptions(client: TestClient) -> None:
+    """Check that every property of the API's schemas is described, and that no description is for developers only."""
+    schemas = get(client, "openapi.json")["components"]["schemas"]
+    undescribed = [
+        f"{name}.{key}"
+        for name, schema in schemas.items()
+        if name not in UNDESCRIBED
+        for key, prop in schema.get("properties", {}).items()
+        if not prop.get("description", "").strip()
+    ]
+    assert not undescribed
+    assert {name for name in UNDESCRIBED if schemas[name].get("properties")} == UNDESCRIBED
+    descriptions = [
+        (name, description)
+        for name, schema in schemas.items()
+        for description in (
+            schema.get("description"),
+            *(p.get("description") for p in schema.get("properties", {}).values()),
+        )
+        if description
+    ]
+    assert not [each for each in descriptions if DEVELOPER_ONLY.search(each[1])]
+    assert schemas["UsageGroup"]["properties"]["usages"]["description"].endswith(
+        f"its first {PAGE_USAGES}, so they may be fewer."
+    )
+
+
+def test_openapi_root_path(app: FastAPI) -> None:
+    """Check that, under a root path, the schema names it as its server, so "Try it out" calls the right paths."""
+    with TestClient(app, root_path="/browl") as client:
+        schema = client.get(f"/browl{API}/openapi.json").json()
+    assert schema["servers"][0] == {"url": "/browl"}
+
+
+def test_admin_docs_document_api(client: TestClient) -> None:
+    """Check that the admin docs still document every route, the API's included."""
+    schema = client.get("/_browl/admin/openapi.json").json()
+    assert f"{API}/entity" in schema["paths"]
+
+
+MAX_INLINED = 10_000
+"""The most schemas an operation's responses may inline to, cutting each chain where a schema repeats in it.
+
+Swagger UI inlines an operation's schemas so when it's opened: with class expressions referring to each other
+directly, `entity/usage` inlined to more than ten million, and froze the browser. Named unions (`named_unions`) make it
+some 2,000.
+"""
+
+
+def _inlined(node: Any, schemas: dict[str, Any]) -> int:
+    """Return how many schemas a node inlines to, cutting chains where a schema repeats: `MAX_INLINED + 1` at most."""
+    count = 0
+
+    def walk(node: Any, chain: frozenset[str]) -> None:
+        nonlocal count
+        if isinstance(node, list):
+            for each in node:
+                walk(each, chain)
+        elif isinstance(node, dict):
+            for key, value in node.items():
+                if key == "$ref" and (name := value.rsplit("/", 1)[1]) not in chain:
+                    count += 1
+                    if count > MAX_INLINED:
+                        raise OverflowError
+                    walk(schemas[name], chain | {name})
+                elif key != "discriminator":  # its mapping repeats `oneOf`
+                    walk(value, chain)
+
+    with contextlib.suppress(OverflowError):
+        walk(node, frozenset())
+    return count
+
+
+@pytest.mark.parametrize("path", [f"{API}/openapi.json", "/_browl/admin/openapi.json"])
+def test_openapi_inlines_small(client: TestClient, path: str) -> None:
+    """Check that each operation's responses inline to few schemas, so Swagger UI can open it, on both docs pages."""
+    schema = client.get(path).json()
+    schemas = schema["components"]["schemas"]
+    sizes = {
+        route: _inlined(operation["responses"], schemas)
+        for route, operations in schema["paths"].items()
+        for operation in operations.values()
+    }
+    assert max(sizes.values()) <= MAX_INLINED, {route: size for route, size in sizes.items() if size > MAX_INLINED}
+    assert sizes[f"{API}/entity/usage"] > 100  # it does count the axioms
+
+
+def test_named_unions(client: TestClient) -> None:
+    """Check that the schema names each union of `NAMED_UNIONS`, with every member, and writes none out in full."""
+    schema = get(client, "openapi.json")
+    schemas = schema["components"]["schemas"]
+    for name, union in NAMED_UNIONS.items():
+        members = [model.__name__ for model in get_args(get_args(union)[0])]
+        assert [ref["$ref"].rsplit("/", 1)[1] for ref in schemas[name]["oneOf"]] == members
+        assert set(schemas[name]["discriminator"]["mapping"]) == set(members)
+        assert json.dumps(schema).count(f'"#/components/schemas/{name}"') > 1  # used, by reference
+    assert schemas["ObjectSomeValuesFrom"]["properties"]["filler"] == {
+        "$ref": "#/components/schemas/ClassExpression",
+        "title": "Filler",
+        "description": "The class expression.",
+    }
+    assert named_unions(schema) == schema  # none left to name
+
+
+def test_docs(secured: TestClient) -> None:
+    """Check that the API's docs are public, load Swagger UI from the pinned CDN, and have no policy to block it."""
+    response = secured.get(f"{API}/docs")
+    assert response.status_code == 200
+    assert f"{SWAGGER_UI_URL}/swagger-ui-bundle.js" in response.text
+    assert f"{API}/openapi.json" in response.text
+    assert "Content-Security-Policy" not in response.headers
+    assert secured.get(f"{API}/openapi.json").status_code == 200
+
+
+def test_json_has_no_policy(client: TestClient) -> None:
+    """Check that JSON gets the security headers, but not the pages' policy."""
+    response = client.get(f"{API}/entity", params={"iri": HASH})
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert "Content-Security-Policy" not in response.headers
+    assert client.get("/_browl/search").headers["Content-Security-Policy"] == CONTENT_SECURITY_POLICY
+
+
+# Availability.
+
+
+@pytest.mark.parametrize("route", ["ontology", "entity?iri=x", "search?q=x", "nowhere"])
+def test_not_available(app: FastAPI, route: str) -> None:
+    """Check that with no ontology loaded, the API answers 503 in JSON, without `Retry-After`."""
+    with TestClient(app) as client:
+        response = client.get(f"{API}/{route}")
+    assert response.status_code == 503
+    assert response.json() == {"detail": "No ontology is available."}
+    assert "Retry-After" not in response.headers
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_loading(client: TestClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that while a load runs, the API answers 503 in JSON with `Retry-After`, but for `info` and the docs."""
+    running = JobState(generation=2, stage=Stage.LOADING, started_at=datetime.now(UTC), ready_generation=1)
+    assert running.running
+
+    async def current() -> JobState:
+        return running
+
+    monkeypatch.setattr(app.state.jobs, "current", current)
+    response = client.get(f"{API}/entity", params={"iri": HASH})
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == str(RETRY_AFTER_S)
+    assert "loading" in response.json()["detail"]
+    for route in ("info", "docs", "openapi.json"):
+        assert client.get(f"{API}/{route}").status_code == 200
+
+
+def test_derived_not_current(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a derived database that isn't current yet gets 503 in JSON, not the "loading" page."""
+    client.app.state.derived.close()  # type: ignore[attr-defined]
+    monkeypatch.setattr(client.app.state.derived, "keys", {"other": "keys"})  # type: ignore[attr-defined]
+    response = client.get(f"{API}/entity", params={"iri": HASH})
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == str(RETRY_AFTER_S)
+
+
+# Errors and CORS.
+
+
+def test_unknown_iri(client: TestClient) -> None:
+    """Check that an IRI no entity has gets 404 in JSON, on every entity route."""
+    for route in ("entity", "entity/annotations", "entity/axioms", "entity/parents", "entity/children",
+                  "entity/usage", "class/individuals", "individual/types"):  # fmt: skip
+        assert "No entity has the IRI" in error(client, route, 404, iri=ex("nothing"))
+
+
+def test_bad_parameters(client: TestClient) -> None:
+    """Check that a missing or invalid parameter gets 400 with FastAPI's errors, in JSON."""
+    assert error(client, "entity", 400)[0]["loc"] == ["query", "iri"]
+    assert error(client, "individuals", 400, page=0)[0]["loc"] == ["query", "page"]
+    assert error(client, "search", 400, q="x", match="some")[0]["loc"] == ["query", "match"]
+    assert error(client, "search", 400, q="x", type="thing")[0]["loc"] == ["query", "type", 0]
+
+
+def test_unknown_route(client: TestClient) -> None:
+    """Check that a path no route serves gets 404 in JSON."""
+    assert error(client, "nowhere", 404) == "Not Found"
+
+
+def test_other_validation_unchanged(client: TestClient) -> None:
+    """Check that outside the API, an invalid form still gets FastAPI's 422."""
+    response = client.post(f"{TOKENS}/revoke", data={"id": "x"}, headers=SAME_SITE)
+    assert response.status_code == 422
+
+
+def test_cors(secured: TestClient) -> None:
+    """Check that API responses, refusals included, allow any origin without credentials, and preflights pass."""
+    origin = {"Origin": "https://elsewhere.example"}
+    for route in ("info", "entity?iri=x"):
+        response = secured.get(f"{API}/{route}", headers=origin)
+        assert response.headers["Access-Control-Allow-Origin"] == "*"
+        assert "Access-Control-Allow-Credentials" not in response.headers
+    preflight = secured.options(
+        f"{API}/entity",
+        headers=origin | {"Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "authorization"},
+    )
+    assert preflight.status_code == 200
+    assert preflight.headers["Access-Control-Allow-Origin"] == "*"
+    assert "authorization" in preflight.headers["Access-Control-Allow-Headers"].lower()
+    assert "Access-Control-Allow-Origin" not in secured.get("/_browl/search", headers=origin).headers
+
+
+def test_cors_gate_and_root_path(app: FastAPI) -> None:
+    """Check that the gate's 503 has the CORS header, and that under a root path, errors are JSON with it too."""
+    origin = {"Origin": "https://elsewhere.example"}
+    with TestClient(app) as client:
+        response = client.get(f"{API}/entity", params={"iri": HASH}, headers=origin)
+        assert (response.status_code, response.headers["Access-Control-Allow-Origin"]) == (503, "*")
+        load(client, app)
+    with TestClient(app, root_path="/browl") as client:
+        response = client.get(f"/browl{API}/entity", params={"iri": ex("nothing")}, headers=origin)
+        assert (response.status_code, response.headers["Access-Control-Allow-Origin"]) == (404, "*")
+        assert "No entity has the IRI" in response.json()["detail"]
+        response = client.get(f"/browl{API}/entity", headers=origin)
+        assert (response.status_code, response.json()["detail"][0]["loc"]) == (400, ["query", "iri"])
+
+
+# Access and tokens.
+
+
+def create(client: TestClient, label: str = "laptop") -> str:
+    """Create a token on the API tokens page, returning it as the page shows it."""
+    response = client.post(TOKENS, data={"label": label}, headers=SAME_SITE)
+    assert response.status_code == 200, response.text
+    token = response.text.split('<code class="token" dir="ltr">', 1)[1].split("<", 1)[0]
+    assert is_token(token)
+    return token
+
+
+def sign_in(client: TestClient, data_dir: Path, email: str) -> None:
+    """Give the client a session signed in as an email address."""
+    client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, email))
+
+
+def with_token(client: TestClient, token: str, route: str = "entity") -> int:
+    """Return the status of an API request with a token and no session."""
+    client.cookies.clear()
+    response = client.get(f"{API}/{route}", params={"iri": HASH}, headers={"Authorization": f"Bearer {token}"})
+    return response.status_code
+
+
+def test_refused_without_access(secured: TestClient) -> None:
+    """Check that the non-public routes need a token or a session: 401 in JSON, saying how to authenticate."""
+    response = secured.get(f"{API}/entity", params={"iri": HASH})
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+    assert "API token" in response.json()["detail"]
+    assert secured.get(f"{API}/ontology").status_code == 200  # public
+    assert with_token(secured, "browl_not-a-token") == 401
+    assert with_token(secured, new_token()) == 401  # well formed, but unknown
+    response = secured.get(f"{API}/entity", params={"iri": HASH}, headers={"Authorization": "Basic eDp5"})
+    assert response.status_code == 401
+
+
+def test_session(secured: TestClient, data_dir: Path) -> None:
+    """Check that an admin's session is let through, as for Swagger UI's "Try it out", but not a non-admin's."""
+    sign_in(secured, data_dir, SEED)
+    assert secured.get(f"{API}/entity", params={"iri": HASH}).status_code == 200
+    sign_in(secured, data_dir, "someone@example.org")
+    assert secured.get(f"{API}/entity", params={"iri": HASH}).status_code == 401
+
+
+def test_token_lifecycle(secured: TestClient, data_dir: Path) -> None:
+    """Check that a token is shown once, stored only as its digest, works, records its use, and stops once revoked."""
+    sign_in(secured, data_dir, SEED)
+    token = create(secured)
+    page = secured.get(TOKENS).text
+    assert token not in page
+    assert "laptop" in page
+    assert "Never" in page
+    with sqlite3.connect(data_dir / STATE_DB) as connection:
+        rows = connection.execute("SELECT digest, owner, label FROM api_token").fetchall()
+    assert rows == [(digest(token), SEED, "laptop")]
+    assert token not in (data_dir / STATE_DB).read_bytes().decode("latin-1")
+    assert with_token(secured, token) == 200
+    [row] = TokenStore(data_dir / STATE_DB).tokens(SEED)
+    assert row.last_used_at is not None
+    sign_in(secured, data_dir, SEED)
+    response = secured.post(f"{TOKENS}/revoke", data={"id": str(row.id)}, headers=SAME_SITE)
+    assert (response.status_code, response.headers["Location"]) == (303, TOKENS)
+    assert TokenStore(data_dir / STATE_DB).tokens(SEED) == []
+    assert with_token(secured, token) == 401
+
+
+def test_owner_no_longer_admin(secured: TestClient, data_dir: Path) -> None:
+    """Check that removing an admin deletes their tokens, so one doesn't work again if they're added back."""
+    sign_in(secured, data_dir, SEED)
+    added = secured.post("/_browl/admin/admins", data={"email": "New@example.org"}, headers=SAME_SITE)
+    assert added.status_code == 303
+    sign_in(secured, data_dir, "new@example.org")
+    token = create(secured)
+    assert with_token(secured, token) == 200
+    sign_in(secured, data_dir, SEED)
+    secured.post("/_browl/admin/admins/remove", data={"email": "new@example.org"}, headers=SAME_SITE)
+    assert with_token(secured, token) == 401
+    assert TokenStore(data_dir / STATE_DB).find(token) is None
+    sign_in(secured, data_dir, SEED)
+    secured.post("/_browl/admin/admins", data={"email": "new@example.org"}, headers=SAME_SITE)
+    assert with_token(secured, token) == 401
+
+
+def test_former_seed_admin_tokens(data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Check that startup deletes the tokens of owners no longer admins, such as a seed admin dropped from settings."""
+    with TestClient(make_app(**AUTH_ON)):  # creates the database
+        pass
+    store = TokenStore(data_dir / STATE_DB)
+    now = datetime.now(UTC)
+    kept, _ = store.create(SEED.upper(), "seed", now)
+    dropped, _ = store.create("former@example.org", "former", now)
+    listed, _ = store.create("listed@example.org", "listed", now)
+    AdminStore(data_dir / STATE_DB).add("listed@example.org", SEED, now)
+    with caplog.at_level(logging.INFO), TestClient(make_app(**AUTH_ON)):
+        pass
+    assert [store.find(token) is not None for token in (kept, dropped, listed)] == [True, False, True]
+    assert "Deleted 1 API tokens" in caplog.text
+
+
+def test_former_admin_tokens_unreadable(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that startup goes on if the tokens of former admins can't be deleted, as `has_api_access` refuses them."""
+
+    def broken(*args: object) -> int:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(TokenStore, "remove_orphans", broken)
+    with TestClient(make_app(**AUTH_ON)) as client:
+        assert client.get(f"{API}/info").status_code == 200
+
+
+@pytest.mark.parametrize("token_id", ["0", str(2**63)])
+def test_revoke_out_of_range(secured: TestClient, data_dir: Path, token_id: str) -> None:
+    """Check that a token number no token can have is refused as invalid, not a server error."""
+    sign_in(secured, data_dir, SEED)
+    assert secured.post(f"{TOKENS}/revoke", data={"id": token_id}, headers=SAME_SITE).status_code == 422
+
+
+def test_bad_token_with_session(secured: TestClient, data_dir: Path) -> None:
+    """Check that a bad token is refused though an admin's session comes with it: a token given is what counts."""
+    sign_in(secured, data_dir, SEED)
+    response = secured.get(f"{API}/entity", params={"iri": HASH}, headers={"Authorization": f"Bearer {new_token()}"})
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize("action", ["list", "create", "revoke"])
+def test_tokens_page_database_error(
+    secured: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    """Check that the tokens page says so, with 500, when its tokens can't be read, created or revoked."""
+
+    def broken(*args: object) -> None:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    sign_in(secured, data_dir, SEED)
+    monkeypatch.setattr(TokenStore, {"list": "tokens", "create": "create", "revoke": "revoke"}[action], broken)
+    if action == "list":
+        response = secured.get(TOKENS)
+    elif action == "create":
+        response = secured.post(TOKENS, data={"label": "x"}, headers=SAME_SITE)
+    else:
+        response = secured.post(f"{TOKENS}/revoke", data={"id": "1"}, headers=SAME_SITE)
+    assert response.status_code == 500
+    message = {
+        "list": "Your tokens couldn't be read.",
+        "create": "Couldn't create the token",
+        "revoke": "Couldn't revoke",
+    }
+    assert message[action] in html.unescape(response.text)
+
+
+def test_revoke_only_own(secured: TestClient, data_dir: Path) -> None:
+    """Check that an admin can't revoke another's token, nor see it listed."""
+    store = TokenStore(data_dir / STATE_DB)
+    token, row = store.create("other@example.org", "theirs", datetime.now(UTC))
+    sign_in(secured, data_dir, SEED)
+    assert "theirs" not in secured.get(TOKENS).text
+    secured.post(f"{TOKENS}/revoke", data={"id": str(row.id)}, headers=SAME_SITE)
+    assert store.find(token) is not None
+
+
+@pytest.mark.parametrize("label", ["", "   ", "x" * 101, "a\nb"])
+def test_bad_label(secured: TestClient, data_dir: Path, label: str) -> None:
+    """Check that an empty, overlong or control-character label is refused, and no token made."""
+    sign_in(secured, data_dir, SEED)
+    response = secured.post(TOKENS, data={"label": label}, headers=SAME_SITE)
+    assert response.status_code == 422
+    assert TOKEN_PREFIX not in response.text
+    assert TokenStore(data_dir / STATE_DB).tokens(SEED) == []
+
+
+def test_too_many_tokens(secured: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an admin holding `MAX_TOKENS` can't create another."""
+    monkeypatch.setattr(browl.api_tokens, "MAX_TOKENS", 1)
+    sign_in(secured, data_dir, SEED)
+    create(secured)
+    response = secured.post(TOKENS, data={"label": "two"}, headers=SAME_SITE)
+    assert response.status_code == 409
+    assert "the most allowed" in response.text
+    assert MAX_TOKENS == 100
+
+
+def test_tokens_page_needs_admin(secured: TestClient, data_dir: Path) -> None:
+    """Check that the tokens page is an admin page, and refuses another site's posts."""
+    assert secured.get(TOKENS).status_code == 303  # to sign in
+    sign_in(secured, data_dir, SEED)
+    assert secured.post(TOKENS, data={"label": "x"}, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    assert 'aria-current="page">API tokens' in secured.get(TOKENS).text
+
+
+def test_auth_disabled(client: TestClient) -> None:
+    """Check that with `AUTH_DISABLED`, the API needs no token, and the page makes none, as it would have no owner."""
+    assert client.get(f"{API}/entity", params={"iri": HASH}).status_code == 200
+    page = client.get(TOKENS)
+    assert "the API needs no token" in page.text
+    assert client.post(TOKENS, data={"label": "x"}, headers=SAME_SITE).status_code == 409
+    response = client.post(f"{TOKENS}/revoke", data={"id": "1"}, headers=SAME_SITE, follow_redirects=False)
+    assert response.status_code == 303
+
+
+def test_last_used_step(data_dir: Path) -> None:
+    """Check that a token's last use is recorded at most once per `LAST_USED_STEP`."""
+    with TestClient(make_app()):  # creates the database
+        pass
+    store = TokenStore(data_dir / STATE_DB)
+    now = datetime.now(UTC)
+    token, row = store.create(SEED, "x", now)
+    store.used(row, now)
+    used = store.find(token)
+    assert used is not None and used.last_used_at == now
+    store.used(used, now + LAST_USED_STEP / 2)
+    assert store.find(token) == used
+    store.used(used, now + LAST_USED_STEP + timedelta(seconds=1))
+    again = store.find(token)
+    assert again is not None and again.last_used_at == now + LAST_USED_STEP + timedelta(seconds=1)
+
+
+def test_database_error(secured: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a token that can't be checked gets 500 in JSON, not a pass."""
+
+    def broken(*args: object) -> None:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(TokenStore, "find", broken)
+    assert with_token(secured, new_token()) == 500
+    assert with_token(secured, "browl_x") == 401  # not a token's form, so not looked up
+
+
+def test_last_use_unrecorded(secured: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch,
+                             caplog: pytest.LogCaptureFixture) -> None:  # fmt: skip
+    """Check that a token's use that can't be recorded, e.g. with the database locked, doesn't fail the request."""
+    sign_in(secured, data_dir, SEED)
+    token = create(secured)
+
+    def locked(*args: object) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(TokenStore, "used", locked)
+    assert with_token(secured, token) == 200
+    assert "Couldn't record API token" in caplog.text
+
+
+def test_server_error(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an unexpected error is 500 in JSON on the API, without its details and with CORS; elsewhere text."""
+
+    def broken(*args: object) -> None:
+        raise sqlite3.OperationalError("secret detail")
+
+    monkeypatch.setattr(browl.api, "read_equivalents", broken)
+    monkeypatch.setattr(browl.app, "ping", broken)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        load(client, app)
+        response = client.get(f"{API}/entity", params={"iri": HASH}, headers={"Origin": "https://elsewhere.example"})
+        assert response.status_code == 500
+        assert response.json() == {"detail": "Internal server error."}
+        assert response.headers["Access-Control-Allow-Origin"] == "*"
+        page = client.get("/_browl/health")
+    assert (page.status_code, page.headers["Content-Type"], page.text) == (
+        500,
+        "text/plain; charset=utf-8",
+        "Internal Server Error",
+    )
+
+
+# Entities.
+
+
+def test_entity_hash_iri(client: TestClient) -> None:
+    """Check a hash IRI's header: its name, link with its fragment, and type."""
+    header = get(client, "entity", iri=HASH)
+    assert header == {
+        "iri": HASH,
+        "curie": None,
+        "name": "Hash",
+        "href": "/vocab#H",
+        "types": ["class"],
+        "equivalents": [],
+        "more_equivalents": False,
+    }
+
+
+def test_entity_shared_url(client: TestClient) -> None:
+    """Check that each of the IRIs that share a URL is its own entity, linked at its fallback URL."""
+    for iri in SHARED:
+        header = get(client, "entity", iri=iri)
+        assert header["iri"] == iri
+        assert header["href"].startswith("/_browl/iri?iri=")
+
+
+def test_entity_punned(client: TestClient) -> None:
+    """Check that a punned IRI's header has each of its types."""
+    assert get(client, "entity", iri=PUN)["types"] == ["class", "object-property"]
+
+
+def test_entity_equivalents(client: TestClient) -> None:
+    """Check that a class's header lists the other members of its equivalence group, by name, with the CURIE."""
+    header = get(client, "entity", iri=ex("Same"))
+    assert [each["iri"] for each in header["equivalents"]] == [ex("Alias"), ex("Alias2")]
+    assert get(client, "entity", iri=ex("Top"))["curie"] == "ex:Top"
+
+
+def test_more_equivalents(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that equivalents past `MAX_EQUIVALENTS` are left out, in the header and the axioms, and each says so."""
+
+    async def none(*args: object) -> ReadAxioms:
+        return ReadAxioms([])
+
+    monkeypatch.setattr(browl.overview, "MAX_EQUIVALENTS", 1)
+    monkeypatch.setattr(browl.overview, "_read_axioms", none)
+    header = get(client, "entity", iri=ex("Same"))
+    assert (len(header["equivalents"]), header["more_equivalents"]) == (1, True)
+    panel = get(client, "entity/axioms", iri=ex("Same"))
+    assert (len(panel["sections"][0]["implied_equivalents"]), panel["more_equivalents"]) == (1, True)
+    assert get(client, "entity", iri=HASH)["more_equivalents"] is False
+
+
+@pytest.fixture
+def overview(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the overview's reads find a label, and a SubClassOf with an annotation, without Fuseki or the OWLAPI."""
+
+    async def annotations(*args: object) -> list[object]:
+        return [(IRI(LABEL), LiteralValue(lexical="Hash", datatype=IRI(f"{RDF_LANG}"), language="en"))]
+
+    async def axioms(*args: object) -> ReadAxioms:
+        hash_, top = (owl.Entity(kind=owl.EntityKind.CLASS, iri=iri) for iri in (HASH, ex("Top")))
+        part = owl.Entity(kind=owl.EntityKind.OBJECT_PROPERTY, iri=ex("p"))
+        note = owl.Annotation(
+            property=owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=f"{RDFS}comment"),
+            value=owl.Literal(lexical="why", datatype=XSD_STRING),
+        )
+        return ReadAxioms(
+            [
+                owl.SubClassOf(sub=hash_, super=top, annotations=(note,)),
+                owl.SubClassOf(sub=hash_, super=owl.ObjectSomeValuesFrom(property=part, filler=top)),
+                owl.OtherAxiom(axiom_type="SWRLRule", functional="DLSafeRule(Body() Head())"),
+            ]
+        )
+
+    monkeypatch.setattr(browl.overview, "fetch_annotations", annotations)
+    monkeypatch.setattr(browl.overview, "fetch_value_annotations", no_value_annotations)
+    monkeypatch.setattr(browl.overview, "_read_axioms", axioms)
+
+
+RDF_LANG = "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString"
+XSD_STRING = "http://www.w3.org/2001/XMLSchema#string"
+
+
+def test_annotations(client: TestClient, overview: None) -> None:
+    """Check the annotations panel: by property, with the property's link."""
+    panel = get(client, "entity/annotations", iri=HASH)
+    home = get(client, "ontology")["annotations"]
+    assert set(panel) == set(home)  # one shape on both routes
+    assert panel["groups"] == [
+        {
+            "property": LABEL,
+            "values": [
+                {
+                    "type": "literal",
+                    "lexical": "Hash",
+                    "datatype": RDF_LANG,
+                    "language": "en",
+                    "direction": None,
+                    "annotations": [],
+                }
+            ],
+        }
+    ]
+    assert panel["entities"] == {LABEL: {"name": "rdfs:label", "href": None}}
+    assert (panel["too_many"], panel["annotations_left_out"]) == (False, None)
+
+
+def test_axioms(client: TestClient, overview: None) -> None:
+    """Check the axioms panel: by section, each axiom `browl.owl`'s whole, and the IRIs they mention by name."""
+    panel = get(client, "entity/axioms", iri=HASH)
+    sub, other = panel["sections"]
+    assert (sub["section"], sub["label"], sub["entity_kind"]) == ("sub-class-of", "SubClass Of", "class")
+    assert sub["implied_equivalents"] == []
+    named, restriction = sub["axioms"]
+    hash_, top = ({"type": "Entity", "kind": "Class", "iri": iri} for iri in (HASH, ex("Top")))
+    assert named == {
+        "type": "SubClassOf",
+        "sub": hash_,
+        "super": top,
+        "annotations": [
+            {
+                "type": "Annotation",
+                "property": {"type": "Entity", "kind": "AnnotationProperty", "iri": f"{RDFS}comment"},
+                "value": {"type": "Literal", "lexical": "why", "datatype": XSD_STRING, "language": None},
+                "annotations": [],
+            }
+        ],
+        "manchester": f"<{HASH}> SubClassOf <{ex('Top')}>",
+    }
+    assert restriction["super"]["type"] == "ObjectSomeValuesFrom"
+    assert restriction["manchester"] == f"<{HASH}> SubClassOf <{ex('p')}> some <{ex('Top')}>"
+    assert other["section"] == "other"
+    assert other["axioms"][0]["type"] == "OtherAxiom"
+    assert other["axioms"][0]["axiom_type"] == "SWRLRule"
+    assert other["axioms"][0]["functional"] == "DLSafeRule(Body() Head())"
+    assert panel["entities"] == {
+        HASH: {"name": "Hash", "href": "/vocab#H"},
+        ex("Top"): {"name": "Heart", "href": "/Top"},
+        f"{RDFS}comment": {"name": "rdfs:comment", "href": None},
+        XSD_STRING: {"name": "xsd:string", "href": None},
+        ex("p"): {"name": "http://example.org/p", "href": "/p"},
+    }
+
+
+@pytest.mark.parametrize("iri", [*SHARED, PUN])
+def test_shared_and_punned_panels(client: TestClient, overview: None, iri: str) -> None:
+    """Check that IRIs that share a URL, and a punned IRI, have their panels, as any other."""
+    assert get(client, "entity/annotations", iri=iri)["groups"] is not None
+    assert get(client, "entity/axioms", iri=iri)["sections"] is not None
+    hierarchy = {"hierarchy": "classes"} if iri == PUN else {}
+    assert get(client, "entity/children", iri=iri, **hierarchy)["items"] == []
+    assert get(client, "entity/parents", iri=iri, **hierarchy)["iri"] == iri
+
+
+def test_annotations_iri_value(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an IRI-valued annotation is given by its IRI, which `entities` names."""
+
+    async def annotations(*args: object) -> list[object]:
+        return [(IRI(f"{RDFS}seeAlso"), IRIValue(iri=IRI(ex("Top"))))]
+
+    monkeypatch.setattr(browl.overview, "fetch_annotations", annotations)
+    monkeypatch.setattr(browl.overview, "fetch_value_annotations", no_value_annotations)
+    panel = get(client, "entity/annotations", iri=HASH)
+    assert panel["groups"] == [
+        {"property": f"{RDFS}seeAlso", "values": [{"type": "iri", "iri": ex("Top"), "annotations": []}]}
+    ]
+    assert panel["entities"][ex("Top")] == {"name": "Heart", "href": "/Top"}
+
+
+def test_axioms_individual(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check an individual's axioms: its Types, even with none, and its property assertions, by property."""
+    rex, fido = (owl.Entity(kind=owl.EntityKind.NAMED_INDIVIDUAL, iri=ex(name)) for name in ("rex", "fido"))
+    part = owl.Entity(kind=owl.EntityKind.OBJECT_PROPERTY, iri=ex("p"))
+    read: list[owl.AnyAxiom] = []
+
+    async def axioms(*args: object) -> ReadAxioms:
+        return ReadAxioms(read)
+
+    monkeypatch.setattr(browl.overview, "_read_axioms", axioms)
+    [types] = get(client, "entity/axioms", iri=ex("rex"))["sections"]
+    assert (types["section"], types["entity_kind"], types["axioms"]) == ("types", "named-individual", [])
+    read.append(owl.ObjectPropertyAssertion(property=part, subject=rex, object=fido))
+    types, assertions = get(client, "entity/axioms", iri=ex("rex"))["sections"]
+    assert assertions["section"] == "object-assertions"
+    assert assertions["property"] == {"iri": ex("p"), "name": "http://example.org/p", "href": "/p"}
+    assert [axiom["type"] for axiom in assertions["axioms"]] == ["ObjectPropertyAssertion"]
+
+
+def test_axioms_implied(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an equivalent class only the group implies is in the section's implied equivalents, by IRI."""
+
+    async def none(*args: object) -> ReadAxioms:
+        return ReadAxioms([])
+
+    monkeypatch.setattr(browl.overview, "_read_axioms", none)
+    panel = get(client, "entity/axioms", iri=ex("Same"))
+    [section] = panel["sections"]
+    assert (section["section"], section["axioms"]) == ("equivalent-to", [])
+    assert section["implied_equivalents"] == [ex("Alias"), ex("Alias2")]
+    assert set(panel["entities"]) == {ex("Alias"), ex("Alias2")}
+
+
+def test_axioms_nary_once(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an axiom the frame shows on several lines is in its section once, with its annotations."""
+    hash_, top, other = (owl.Entity(kind=owl.EntityKind.CLASS, iri=iri) for iri in (HASH, ex("Top"), ex("Other")))
+    note = owl.Annotation(
+        property=owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=f"{RDFS}comment"),
+        value=owl.Literal(lexical="why", datatype=XSD_STRING),
+    )
+    axiom = owl.EquivalentClasses(members=(hash_, top, other), annotations=(note,))
+
+    async def nary(*args: object) -> ReadAxioms:
+        return ReadAxioms([axiom])
+
+    monkeypatch.setattr(browl.overview, "_read_axioms", nary)
+    [section] = get(client, "entity/axioms", iri=HASH)["sections"]
+    [served] = section["axioms"]
+    assert section["section"] == "equivalent-to"
+    assert served["manchester"] == axiom.manchester
+    assert [annotation["value"]["lexical"] for annotation in served["annotations"]] == ["why"]
+
+
+def note(text: str) -> owl.Annotation:
+    """Return an `rdfs:comment` annotation."""
+    return owl.Annotation(
+        property=owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=f"{RDFS}comment"),
+        value=owl.Literal(lexical=text, datatype=XSD_STRING),
+    )
+
+
+def test_axioms_as_stated(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a section gives each stated axiom once, with exactly its own annotations, as the frame doesn't.
+
+    The frame shows `EquivalentClasses(H T)` and `EquivalentClasses(H T O)` on one line for T, with both's annotations,
+    and two axioms that differ only in annotations as one line.
+    """
+    hash_, top, other = (owl.Entity(kind=owl.EntityKind.CLASS, iri=iri) for iri in (HASH, ex("Top"), ex("Other")))
+    pair = owl.EquivalentClasses(members=(hash_, top), annotations=(note("pair"),))
+    triple = owl.EquivalentClasses(members=(hash_, top, other), annotations=(note("triple"),))
+    sub = [owl.SubClassOf(sub=hash_, super=top, annotations=(note(text),)) for text in ("one", "two")]
+
+    async def stated(*args: object) -> ReadAxioms:
+        return ReadAxioms([pair, triple, *sub])
+
+    monkeypatch.setattr(browl.overview, "_read_axioms", stated)
+    equivalent, sub_class = get(client, "entity/axioms", iri=HASH)["sections"]
+
+    def served(section: dict[str, Any]) -> list[tuple[str, list[str]]]:
+        return [
+            (axiom["manchester"], [each["value"]["lexical"] for each in axiom["annotations"]])
+            for axiom in section["axioms"]
+        ]
+
+    assert served(equivalent) == [(pair.manchester, ["pair"]), (triple.manchester, ["triple"])]
+    assert served(sub_class) == [(sub[0].manchester, ["one"]), (sub[1].manchester, ["two"])]
+
+
+def test_axioms_unreadable(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that axioms too many to show give no sections, and say so."""
+
+    async def too_many(*args: object) -> ReadAxioms:
+        return ReadAxioms(None, too_many=True)
+
+    monkeypatch.setattr(browl.overview, "_read_axioms", too_many)
+    panel = get(client, "entity/axioms", iri=HASH)
+    assert (panel["sections"], panel["too_many"], panel["entities"]) == (None, True, {})
+
+
+# Hierarchies.
+
+
+def names(nodes: list[dict[str, Any]]) -> list[str]:
+    """Return nodes' names."""
+    return [node["name"] for node in nodes]
+
+
+def test_parents(client: TestClient) -> None:
+    """Check an entity's direct parents, by name, with their counts; a hash IRI's included."""
+    parents = get(client, "entity/parents", iri=ex("Bottom"))
+    assert parents["hierarchy"] == "classes"
+    assert names(parents["parents"]) == ["Heart wall", "Right"]
+    assert parents["parents"][0]["children"] == 2
+    assert names(get(client, "entity/parents", iri=HASH)["parents"]) == ["Heart"]
+    assert get(client, "entity/parents", iri=ex("Top"))["parents"] == []
+
+
+def test_parents_capped(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that parents past `MAX_ANCESTORS` are left out, and `more` says so."""
+    monkeypatch.setattr(browl.api, "MAX_ANCESTORS", 1)
+    parents = get(client, "entity/parents", iri=ex("Bottom"))
+    assert (len(parents["parents"]), parents["more"]) == (1, True)
+
+
+def test_group_lists_all_members(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an equivalence group's node lists every other member, not just those a tree's label names."""
+    monkeypatch.setattr(browl.hierarchy, "MAX_GROUP_NAMES", 1)
+    [node] = get(client, "entity/parents", iri=ex("Sub"))["parents"]
+    assert node["iri"] == ex("Alias")
+    assert names(node["equivalents"]) == ["Alias2", "same"]
+
+
+def test_group_members_capped(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a node lists at most `MAX_NODE_EQUIVALENTS` other members of its group, and counts them all."""
+    [node] = get(client, "entity/parents", iri=ex("Sub"))["parents"]
+    assert (node["equivalent_count"], node["more_equivalents"]) == (2, False)
+    monkeypatch.setattr(browl.api, "_GROUP_NAMES", 2)  # the representative, and one other member
+    [node] = get(client, "entity/parents", iri=ex("Sub"))["parents"]
+    assert (names(node["equivalents"]), node["equivalent_count"], node["more_equivalents"]) == (["Alias2"], 2, True)
+    assert browl.api.MAX_NODE_EQUIVALENTS == 100
+
+
+def test_children(client: TestClient) -> None:
+    """Check a page of children, by name, in the page envelope; a group's children under any member."""
+    page = get(client, "entity/children", iri=ex("Top"))
+    assert (page["page"], page["page_size"], page["total"], page["total_exact"]) == (1, 500, 4, True)
+    assert names(page["items"]) == ["Hash", "Heart wall", "http://example.org/pun", "Right"]
+    assert names(get(client, "entity/children", iri=ex("Alias2"))["items"]) == ["http://example.org/Sub"]
+    second = get(client, "entity/children", iri=ex("Top"), page=2, page_size=3)
+    assert (second["total"], names(second["items"])) == (4, ["Right"])
+
+
+def test_children_paging_limits(client: TestClient) -> None:
+    """Check that a page size over the maximum is refused, not cut, and a page past the last is 404."""
+    assert error(client, "entity/children", 400, iri=ex("Top"), page_size=1001)[0]["loc"] == ["query", "page_size"]
+    assert get(client, "entity/children", iri=ex("Top"), page_size=1000)["page_size"] == 1000
+    assert "past the last" in error(client, "entity/children", 404, iri=ex("Top"), page=3, page_size=2)
+    assert get(client, "entity/children", iri=ex("Bottom"))["items"] == []  # page 1 of none
+    assert error(client, "entity/children", 404, iri=ex("Bottom"), page=2) == "Page 2 is past the last."
+
+
+def test_punned_hierarchy(client: TestClient) -> None:
+    """Check that a punned IRI in two hierarchies must choose one, listing them, and gets the one it chooses."""
+    detail = error(client, "entity/parents", 400, iri=PUN)
+    assert "classes, object-properties" in detail
+    assert names(get(client, "entity/parents", iri=PUN, hierarchy="classes")["parents"]) == ["Heart"]
+    parents = get(client, "entity/parents", iri=PUN, hierarchy="object-properties")
+    assert (parents["hierarchy"], [node["iri"] for node in parents["parents"]]) == ("object-properties", [ex("p")])
+
+
+def test_hierarchy_errors(client: TestClient) -> None:
+    """Check that an unknown hierarchy, or one the IRI isn't in, or none for an individual, is 400."""
+    assert "No hierarchy is called" in error(client, "entity/children", 400, iri=HASH, hierarchy="nope")
+    assert "isn't in the data-properties" in error(
+        client, "entity/children", 400, iri=HASH, hierarchy="data-properties"
+    )
+    assert "individual/types" in error(client, "entity/parents", 400, iri=ex("rex"))
+
+
+def test_property_hierarchies(client: TestClient) -> None:
+    """Check the data and annotation property hierarchies: their roots, and a property's children and parents."""
+    assert names(get(client, "tree/data-properties/roots")["items"]) == ["http://example.org/d"]
+    assert names(get(client, "entity/children", iri=ex("d"))["items"]) == ["http://example.org/d2"]
+    roots = [node["iri"] for node in get(client, "tree/annotation-properties/roots")["items"]]
+    assert ex("note") in roots and ex("subnote") not in roots
+    parents = get(client, "entity/parents", iri=ex("subnote"))
+    assert (parents["hierarchy"], [node["iri"] for node in parents["parents"]]) == (
+        "annotation-properties",
+        [ex("note")],
+    )
+
+
+def test_no_node(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an entity of a hierarchy's type with no node in it is 400 on its parents and children."""
+    monkeypatch.setattr(browl.api, "node_ids", lambda *args: {})
+    for route in ("entity/parents", "entity/children"):
+        assert error(client, route, 400, iri=HASH) == "The entity isn't in the classes hierarchy."
+
+
+def test_page_upper_bound(client: TestClient) -> None:
+    """Check that a page past `MAX_PAGE` is refused, on every paged route."""
+    for route, params in [("entity/children", {"iri": ex("Top")}), ("tree/classes/roots", {}), ("individuals", {}),
+                          ("class/individuals", {"iri": ex("Top")}), ("entity/usage", {"iri": HASH}),
+                          ("search", {"q": "x"})]:  # fmt: skip
+        assert error(client, route, 400, page=MAX_PAGE + 1, **params)[0]["loc"] == ["query", "page"]
+    assert "past the last" in error(client, "individuals", 404, page=MAX_PAGE)
+
+
+def test_roots(client: TestClient) -> None:
+    """Check a page of a hierarchy's roots; an unknown hierarchy is 404."""
+    page = get(client, "tree/classes/roots")
+    assert names(page["items"]) == ["Heart", "http://other.org/y", "https://other.org/y"]
+    assert page["total"] == len(page["items"])
+    assert get(client, "tree/object-properties/roots")["items"][0]["iri"] == ex("p")
+    assert error(client, "tree/nope/roots", 404) == "No hierarchy is called 'nope'."
+
+
+# Usage.
+
+
+@pytest.fixture
+def usage(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """Make the Usage tab's read give `HASH` as used by Top's SubClassOf, recording each call's arguments."""
+    calls: list[Any] = []
+
+    async def read(
+        request: object, state: object, iri: str, page: int, page_size: int, per_subject: int | None = None
+    ) -> UsageTab:
+        calls.append((iri, page, page_size, per_subject))
+        if page > 1:
+            raise PageNotFoundError(page)
+        top, hash_ = (owl.Entity(kind=owl.EntityKind.CLASS, iri=each) for each in (ex("Top"), HASH))
+        axiom = owl.SubClassOf(sub=top, super=hash_)
+        group = UsageGroup(subject=IRI(ex("Top")), axioms=[axiom], usages=60)
+        links = {ex("Top"): browl.links.EntityLink(ex("Top"), "Heart", "/Top")}
+        return UsageTab(count=61, page=page, pages=1, groups=[group], subjects=2, links=links)
+
+    monkeypatch.setattr(browl.api, "read_usage_tab", read)
+    return calls
+
+
+def test_usage(client: TestClient, usage: list[Any]) -> None:
+    """Check a page of usages: by subject, which the page's size and total count, each axiom whole."""
+    page = get(client, "entity/usage", iri=HASH, page_size=100)
+    assert (page["page"], page["page_size"], page["total"], page["usages"]) == (1, 100, 2, 61)
+    [group] = page["items"]
+    assert group["subject"] == {"iri": ex("Top"), "name": "Heart", "href": "/Top"}
+    assert group["usages"] == 60
+    [axiom] = group["axioms"]
+    assert (axiom["type"], axiom["manchester"]) == ("SubClassOf", f"<{ex('Top')}> SubClassOf <{HASH}>")
+    assert page["entities"] == {ex("Top"): {"name": "Heart", "href": "/Top"}, HASH: {"name": HASH, "href": None}}
+    assert usage == [(HASH, 1, 100, PAGE_USAGES)]
+    assert get(client, "entity/usage", iri=HASH)["page_size"] == 25
+    assert error(client, "entity/usage", 400, iri=HASH, page_size=101)[0]["loc"] == ["query", "page_size"]
+    assert "past the last" in error(client, "entity/usage", 404, iri=HASH, page=2)
+
+
+@pytest.mark.parametrize(
+    ("tab", "status"),
+    [
+        (UsageTab(count=99, page=1, pages=2, groups=None, preparing=True), 503),
+        (UsageTab(count=99, page=1, pages=2, groups=None, too_many=True), 500),
+        (UsageTab(count=None, page=1, pages=None, groups=None), 500),
+    ],
+)
+def test_usage_unshown(client: TestClient, monkeypatch: pytest.MonkeyPatch, tab: UsageTab, status: int) -> None:
+    """Check that usages being prepared are 503 with `Retry-After`, and those that can't be read 500."""
+
+    async def read(*args: object, **kwargs: object) -> UsageTab:
+        return tab
+
+    monkeypatch.setattr(browl.api, "read_usage_tab", read)
+    response = client.get(f"{API}/entity/usage", params={"iri": HASH})
+    assert response.status_code == status
+    assert ("Retry-After" in response.headers) == (status == 503)
+    if status == 503:
+        assert response.headers["Retry-After"] == str(POLL_S)
+
+
+# Individuals.
+
+
+def test_class_individuals(client: TestClient) -> None:
+    """Check a page of a class's individuals, by name, each with its other types."""
+    page = get(client, "class/individuals", iri=ex("Top"))
+    assert (page["total"], page["page_size"]) == (2, 50)
+    fido, rex = page["items"]
+    assert (fido["name"], fido["types"], fido["more_types"]) == ("fido", [], 0)
+    assert (rex["name"], [each["iri"] for each in rex["types"]]) == ("Rex", [HASH])
+    second = get(client, "class/individuals", iri=ex("Top"), page=2, page_size=1)
+    assert names(second["items"]) == ["Rex"]
+    assert "isn't a class" in error(client, "class/individuals", 400, iri=ex("rex"))
+    assert "past the last" in error(client, "class/individuals", 404, iri=ex("Top"), page=3, page_size=1)
+    assert error(client, "class/individuals", 400, iri=ex("Top"), page_size=501)[0]["loc"] == ["query", "page_size"]
+
+
+def test_individuals(client: TestClient) -> None:
+    """Check a page of every named individual; with none, an empty page."""
+    page = get(client, "individuals", page_size=500)
+    assert (page["total"], names(page["items"])) == (3, ["fido", "Rex", "Zed"])
+
+
+def test_no_individuals(app: FastAPI) -> None:
+    """Check that an ontology with no individuals gives an empty first page."""
+    with TestClient(app) as client:
+        app.state.jobs.register(Stage.PRE_CACHING, derived_stage([(ex("A"), CLASS)]))
+        client.portal.call(app.state.jobs.start)
+        client.portal.call(app.state.jobs.wait)
+        page = get(client, "individuals")
+    assert (page["total"], page["items"]) == (0, [])
+
+
+def test_individual_types(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check an individual's named types, as its column reads them; another entity is 400."""
+
+    async def fetched(sparql: object, dataset: str, iri: str, clause: str) -> IndividualTypes:
+        assert iri == ex("rex")
+        return IndividualTypes((ex("Top"), HASH), more=True)
+
+    monkeypatch.setattr(browl.api, "fetch_types", fetched)
+    types = get(client, "individual/types", iri=ex("rex"))
+    assert [each["name"] for each in types["types"]] == ["Heart", "Hash"]
+    assert types["more"] is True
+    assert "isn't a named individual" in error(client, "individual/types", 400, iri=HASH)
+
+
+def test_individual_types_fail(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that types that can't be read are 500 in JSON."""
+
+    async def failed(*args: object) -> IndividualTypes:
+        raise browl.api.SparqlError("down")
+
+    monkeypatch.setattr(browl.api, "fetch_types", failed)
+    assert "couldn't be read" in error(client, "individual/types", 500, iri=ex("rex"))
+
+
+# Search.
+
+
+def test_search_exact_by_default(client: TestClient) -> None:
+    """Check that search finds whole values by default, ignoring case, and reports the property matched through."""
+    page = get(client, "search", q="HEART")
+    assert (page["total"], page["total_exact"]) == (1, True)
+    [result] = page["items"]
+    assert result == {
+        "iri": ex("Top"),
+        "name": "Heart",
+        "href": "/Top",
+        "types": ["class"],
+        "value": "Heart",
+        "language": "en",
+        "property": {"iri": LABEL, "name": "rdfs:label"},  # as the web search labels it
+        "exact": True,
+    }
+
+
+def test_search_all(client: TestClient) -> None:
+    """Check that `match=all` adds prefix matches, after the exact ones."""
+    page = get(client, "search", q="heart", match="all")
+    assert [(each["name"], each["exact"]) for each in page["items"]] == [("Heart", True), ("Heart wall", False)]
+
+
+def test_search_filters(client: TestClient) -> None:
+    """Check the type and property filters, and that an unknown property is 400."""
+    assert get(client, "search", q="heart", type="object-property")["items"] == []
+    assert get(client, "search", q="heart", type=["object-property", "class"])["total"] == 1
+    assert error(client, "search", 400, q="heart", type="object_property")[0]["loc"] == ["query", "type", 0]
+    assert get(client, "search", q="heart", property=LABEL)["total"] == 1
+    assert "no such property" in error(client, "search", 400, q="heart", property=ex("nope"))
+
+
+def test_search_values_direct(client: TestClient) -> None:
+    """Check that `values=direct` leaves out values entailed through a sub-property, which the default counts."""
+    found = get(client, "search", q="pump", property=LABEL)
+    assert [(each["iri"], each["property"]["iri"]) for each in found["items"]] == [(ex("Right"), ex("short"))]
+    assert get(client, "search", q="pump", property=LABEL, values="direct")["items"] == []
+    assert error(client, "search", 400, q="pump", values="some")[0]["loc"] == ["query", "values"]
+
+
+def test_search_common(client: TestClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a common value that matches is counted, by entity type, on the first page alone."""
+    backend = app.state.search
+    search = backend.search
+
+    async def with_common(generation: int, query: SearchQuery) -> SearchResults:
+        found = await search(generation, query)
+        common = CommonValue("Heart", LABEL, ((derived.EntityType.OBJECT_PROPERTY, 7, 9),), exact=True)
+        return dataclasses.replace(found, common=(common,) if query.offset == 0 else ())
+
+    monkeypatch.setattr(backend, "search", with_common)
+    page = get(client, "search", q="heart")
+    assert page["common"] == [
+        {
+            "value": "Heart",
+            "property": {"iri": LABEL, "name": "rdfs:label"},
+            "type_counts": {"object-property": 7},
+            "exact": True,
+        }
+    ]
+    assert page["total"] == 1
+    assert get(client, "search", q="heart", match="all", page=2, page_size=1)["common"] == []
+
+
+def test_search_paging(client: TestClient) -> None:
+    """Check search's page size limit, its depth limit, and a later page."""
+    assert error(client, "search", 400, q="x", page_size=101)[0]["loc"] == ["query", "page_size"]
+    assert "can't page past" in error(client, "search", 400, q="x", page=MAX_OFFSET // 50 + 2)
+    page = get(client, "search", q="heart", match="all", page=2, page_size=1)
+    assert (page["total"], names(page["items"])) == (2, ["Heart wall"])
+    assert get(client, "search", q="  ")["total"] == 0
+
+
+def test_search_past_last(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a page past the last result is 404, unless the total isn't exact, and page 1 always exists."""
+    assert error(client, "search", 404, q="heart", page=2) == "Page 2 is past the last."
+    assert get(client, "search", q="nothing")["items"] == []
+    monkeypatch.setattr(browl.api, "MAX_COUNT", 1)
+    page = get(client, "search", q="heart", match="all", page=3, page_size=1)
+    assert (page["total"], page["total_exact"], page["items"]) == (1, False, [])
+
+
+def test_search_total_inexact(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a count that reaches `MAX_COUNT` isn't exact."""
+    monkeypatch.setattr(browl.api, "MAX_COUNT", 1)
+    page = get(client, "search", q="heart", match="all", page_size=1)
+    assert (page["total"], page["total_exact"]) == (1, False)
+
+
+def test_search_properties_capped(client: TestClient) -> None:
+    """Check that a search with more than `MAX_SEARCH_PROPERTIES` `property=` values is 400."""
+    properties = [LABEL] * (browl.api.MAX_SEARCH_PROPERTIES + 1)
+    assert error(client, "search", 400, q="heart", property=properties)[0]["loc"] == ["query", "property"]
+    assert get(client, "search", q="heart", property=properties[1:])["total"] == 1
+
+
+def test_search_bad_query(client: TestClient) -> None:
+    """Check that a query that's too long is 400."""
+    assert "isn't valid" in error(client, "search", 400, q="x" * 1001)
