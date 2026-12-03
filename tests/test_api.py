@@ -1,6 +1,7 @@
 """Tests for the JSON API (P-33, U-42; DESIGN.md §2.13, JSON API) and its tokens (§2.11)."""
 
 import dataclasses
+import html
 import json
 import logging
 import os
@@ -27,7 +28,8 @@ import browl.links
 import browl.overview
 from browl import derived, owl
 from browl.admins import AdminStore
-from browl.annotations import LiteralValue
+from browl.annotations import IRIValue, LiteralValue
+from browl.api import MAX_PAGE
 from browl.api_models import AxiomCountKind, LeftOut, Section, SectionKind
 from browl.api_models import EntityType as ApiEntityType
 from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest, is_token, new_token
@@ -64,6 +66,7 @@ SHARED = ("http://other.org/y", "https://other.org/y")
 PUN = f"{EX}pun"
 """A class and an object property."""
 CLASS, OBJECT_PROPERTY, INDIVIDUAL = EntityType.CLASS, EntityType.OBJECT_PROPERTY, EntityType.NAMED_INDIVIDUAL
+DATA_PROPERTY, ANNOTATION_PROPERTY = EntityType.DATA_PROPERTY, EntityType.ANNOTATION_PROPERTY
 
 
 API_ENUMS: dict[type[StrEnum], type[StrEnum]] = {
@@ -98,6 +101,8 @@ ENTITIES = [
     (PUN, CLASS),
     (PUN, OBJECT_PROPERTY),
     (ex("p"), OBJECT_PROPERTY),
+    *[(ex(name), DATA_PROPERTY) for name in ("d", "d2")],
+    *[(ex(name), ANNOTATION_PROPERTY) for name in ("note", "subnote", "short")],
     *[(ex(name), INDIVIDUAL) for name in ("rex", "fido", "zed")],
 ]
 EDGES = [
@@ -112,6 +117,8 @@ EDGES = [
     (HASH, SUB_CLASS, ex("Top")),
     (PUN, SUB_CLASS, ex("Top")),
     (PUN, f"{RDFS}subPropertyOf", ex("p")),
+    (ex("d2"), f"{RDFS}subPropertyOf", ex("d")),
+    (ex("subnote"), f"{RDFS}subPropertyOf", ex("note")),
 ]
 NAMES = {
     ex("Top"): ("Heart", "ex:Top"),
@@ -130,13 +137,16 @@ VALUES = [
     (ex("Top"), LABEL, "Heart", "en"),
     (ex("Left"), LABEL, "Heart wall", "en"),
     (HASH, LABEL, "Hash", None),
+    (ex("Right"), ex("short"), "Pump", None),  # a sub-property of rdfs:label's value (`SUB_PROPERTIES`)
 ]
+SUB_PROPERTIES = [(ex("short"), LABEL)]
 TYPES = [(ex("rex"), ex("Top")), (ex("fido"), ex("Top")), (ex("rex"), HASH)]
 
 
 def load(client: TestClient, app: FastAPI) -> None:
     """Run a load job whose derived database holds the test ontology."""
-    stage = derived_stage(ENTITIES, ex("onto"), "Onto", names=NAMES, edges=EDGES, annotation_values=VALUES, types=TYPES)
+    stage = derived_stage(ENTITIES, ex("onto"), "Onto", names=NAMES, edges=EDGES, annotation_values=VALUES, types=TYPES,
+                           sub_properties=SUB_PROPERTIES)  # fmt: skip
     app.state.jobs.register(Stage.PRE_CACHING, stage)
     client.portal.call(app.state.jobs.start)
     client.portal.call(app.state.jobs.wait)
@@ -194,7 +204,13 @@ def test_ontology(client: TestClient) -> None:
     home = get(client, "ontology")
     assert home["meta"]["ontology_iri"] == ex("onto")
     assert home["meta"]["title"] == "Onto"
-    assert home["entity_counts"] == {"class": 12, "object-property": 2, "named-individual": 3}
+    assert home["entity_counts"] == {
+        "class": 12,
+        "object-property": 2,
+        "data-property": 2,
+        "annotation-property": 3,
+        "named-individual": 3,
+    }
     assert set(home["axiom_counts"]) <= {kind.value for kind in AxiomCountKind}
     assert home["annotations"]["entities"] == {}  # the annotations' IRIs, which the test ontology has none of
 
@@ -385,6 +401,21 @@ def test_cors(secured: TestClient) -> None:
     assert "Access-Control-Allow-Origin" not in secured.get("/_browl/search", headers=origin).headers
 
 
+def test_cors_gate_and_root_path(app: FastAPI) -> None:
+    """Check that the gate's 503 has the CORS header, and that under a root path, errors are JSON with it too."""
+    origin = {"Origin": "https://elsewhere.example"}
+    with TestClient(app) as client:
+        response = client.get(f"{API}/entity", params={"iri": HASH}, headers=origin)
+        assert (response.status_code, response.headers["Access-Control-Allow-Origin"]) == (503, "*")
+        load(client, app)
+    with TestClient(app, root_path="/browl") as client:
+        response = client.get(f"/browl{API}/entity", params={"iri": ex("nothing")}, headers=origin)
+        assert (response.status_code, response.headers["Access-Control-Allow-Origin"]) == (404, "*")
+        assert "No entity has the IRI" in response.json()["detail"]
+        response = client.get(f"/browl{API}/entity", headers=origin)
+        assert (response.status_code, response.json()["detail"][0]["loc"]) == (400, ["query", "iri"])
+
+
 # Access and tokens.
 
 
@@ -501,6 +532,39 @@ def test_revoke_out_of_range(secured: TestClient, data_dir: Path, token_id: str)
     """Check that a token number no token can have is refused as invalid, not a server error."""
     sign_in(secured, data_dir, SEED)
     assert secured.post(f"{TOKENS}/revoke", data={"id": token_id}, headers=SAME_SITE).status_code == 422
+
+
+def test_bad_token_with_session(secured: TestClient, data_dir: Path) -> None:
+    """Check that a bad token is refused though an admin's session comes with it: a token given is what counts."""
+    sign_in(secured, data_dir, SEED)
+    response = secured.get(f"{API}/entity", params={"iri": HASH}, headers={"Authorization": f"Bearer {new_token()}"})
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize("action", ["list", "create", "revoke"])
+def test_tokens_page_database_error(
+    secured: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    """Check that the tokens page says so, with 500, when its tokens can't be read, created or revoked."""
+
+    def broken(*args: object) -> None:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    sign_in(secured, data_dir, SEED)
+    monkeypatch.setattr(TokenStore, {"list": "tokens", "create": "create", "revoke": "revoke"}[action], broken)
+    if action == "list":
+        response = secured.get(TOKENS)
+    elif action == "create":
+        response = secured.post(TOKENS, data={"label": "x"}, headers=SAME_SITE)
+    else:
+        response = secured.post(f"{TOKENS}/revoke", data={"id": "1"}, headers=SAME_SITE)
+    assert response.status_code == 500
+    message = {
+        "list": "Your tokens couldn't be read.",
+        "create": "Couldn't create the token",
+        "revoke": "Couldn't revoke",
+    }
+    assert message[action] in html.unescape(response.text)
 
 
 def test_revoke_only_own(secured: TestClient, data_dir: Path) -> None:
@@ -653,6 +717,21 @@ def test_entity_equivalents(client: TestClient) -> None:
     assert get(client, "entity", iri=ex("Top"))["curie"] == "ex:Top"
 
 
+def test_more_equivalents(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that equivalents past `MAX_EQUIVALENTS` are left out, in the header and the axioms, and each says so."""
+
+    async def none(*args: object) -> ReadAxioms:
+        return ReadAxioms([])
+
+    monkeypatch.setattr(browl.overview, "MAX_EQUIVALENTS", 1)
+    monkeypatch.setattr(browl.overview, "_read_axioms", none)
+    header = get(client, "entity", iri=ex("Same"))
+    assert (len(header["equivalents"]), header["more_equivalents"]) == (1, True)
+    panel = get(client, "entity/axioms", iri=ex("Same"))
+    assert (len(panel["sections"][0]["implied_equivalents"]), panel["more_equivalents"]) == (1, True)
+    assert get(client, "entity", iri=HASH)["more_equivalents"] is False
+
+
 @pytest.fixture
 def overview(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make the overview's reads find a label, and a SubClassOf with an annotation, without Fuseki or the OWLAPI."""
@@ -743,6 +822,50 @@ def test_axioms(client: TestClient, overview: None) -> None:
         XSD_STRING: {"name": "xsd:string", "href": None},
         ex("p"): {"name": "http://example.org/p", "href": "/p"},
     }
+
+
+@pytest.mark.parametrize("iri", [*SHARED, PUN])
+def test_shared_and_punned_panels(client: TestClient, overview: None, iri: str) -> None:
+    """Check that IRIs that share a URL, and a punned IRI, have their panels, as any other."""
+    assert get(client, "entity/annotations", iri=iri)["groups"] is not None
+    assert get(client, "entity/axioms", iri=iri)["sections"] is not None
+    hierarchy = {"hierarchy": "classes"} if iri == PUN else {}
+    assert get(client, "entity/children", iri=iri, **hierarchy)["items"] == []
+    assert get(client, "entity/parents", iri=iri, **hierarchy)["iri"] == iri
+
+
+def test_annotations_iri_value(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an IRI-valued annotation is given by its IRI, which `entities` names."""
+
+    async def annotations(*args: object) -> list[object]:
+        return [(IRI(f"{RDFS}seeAlso"), IRIValue(iri=IRI(ex("Top"))))]
+
+    monkeypatch.setattr(browl.overview, "fetch_annotations", annotations)
+    monkeypatch.setattr(browl.overview, "fetch_value_annotations", no_value_annotations)
+    panel = get(client, "entity/annotations", iri=HASH)
+    assert panel["groups"] == [
+        {"property": f"{RDFS}seeAlso", "values": [{"type": "iri", "iri": ex("Top"), "annotations": []}]}
+    ]
+    assert panel["entities"][ex("Top")] == {"name": "Heart", "href": "/Top"}
+
+
+def test_axioms_individual(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check an individual's axioms: its Types, even with none, and its property assertions, by property."""
+    rex, fido = (owl.Entity(kind=owl.EntityKind.NAMED_INDIVIDUAL, iri=ex(name)) for name in ("rex", "fido"))
+    part = owl.Entity(kind=owl.EntityKind.OBJECT_PROPERTY, iri=ex("p"))
+    read: list[owl.AnyAxiom] = []
+
+    async def axioms(*args: object) -> ReadAxioms:
+        return ReadAxioms(read)
+
+    monkeypatch.setattr(browl.overview, "_read_axioms", axioms)
+    [types] = get(client, "entity/axioms", iri=ex("rex"))["sections"]
+    assert (types["section"], types["entity_kind"], types["axioms"]) == ("types", "named-individual", [])
+    read.append(owl.ObjectPropertyAssertion(property=part, subject=rex, object=fido))
+    types, assertions = get(client, "entity/axioms", iri=ex("rex"))["sections"]
+    assert assertions["section"] == "object-assertions"
+    assert assertions["property"] == {"iri": ex("p"), "name": "http://example.org/p", "href": "/p"}
+    assert [axiom["type"] for axiom in assertions["axioms"]] == ["ObjectPropertyAssertion"]
 
 
 def test_axioms_implied(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -903,6 +1026,35 @@ def test_hierarchy_errors(client: TestClient) -> None:
         client, "entity/children", 400, iri=HASH, hierarchy="data-properties"
     )
     assert "individual/types" in error(client, "entity/parents", 400, iri=ex("rex"))
+
+
+def test_property_hierarchies(client: TestClient) -> None:
+    """Check the data and annotation property hierarchies: their roots, and a property's children and parents."""
+    assert names(get(client, "tree/data-properties/roots")["items"]) == ["http://example.org/d"]
+    assert names(get(client, "entity/children", iri=ex("d"))["items"]) == ["http://example.org/d2"]
+    roots = [node["iri"] for node in get(client, "tree/annotation-properties/roots")["items"]]
+    assert ex("note") in roots and ex("subnote") not in roots
+    parents = get(client, "entity/parents", iri=ex("subnote"))
+    assert (parents["hierarchy"], [node["iri"] for node in parents["parents"]]) == (
+        "annotation-properties",
+        [ex("note")],
+    )
+
+
+def test_no_node(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an entity of a hierarchy's type with no node in it is 400 on its parents and children."""
+    monkeypatch.setattr(browl.api, "node_ids", lambda *args: {})
+    for route in ("entity/parents", "entity/children"):
+        assert error(client, route, 400, iri=HASH) == "The entity isn't in the classes hierarchy."
+
+
+def test_page_upper_bound(client: TestClient) -> None:
+    """Check that a page past `MAX_PAGE` is refused, on every paged route."""
+    for route, params in [("entity/children", {"iri": ex("Top")}), ("tree/classes/roots", {}), ("individuals", {}),
+                          ("class/individuals", {"iri": ex("Top")}), ("entity/usage", {"iri": HASH}),
+                          ("search", {"q": "x"})]:  # fmt: skip
+        assert error(client, route, 400, page=MAX_PAGE + 1, **params)[0]["loc"] == ["query", "page"]
+    assert "past the last" in error(client, "individuals", 404, page=MAX_PAGE)
 
 
 def test_roots(client: TestClient) -> None:
@@ -1066,6 +1218,14 @@ def test_search_filters(client: TestClient) -> None:
     assert error(client, "search", 400, q="heart", type="object_property")[0]["loc"] == ["query", "type", 0]
     assert get(client, "search", q="heart", property=LABEL)["total"] == 1
     assert "no such property" in error(client, "search", 400, q="heart", property=ex("nope"))
+
+
+def test_search_values_direct(client: TestClient) -> None:
+    """Check that `values=direct` leaves out values entailed through a sub-property, which the default counts."""
+    found = get(client, "search", q="pump", property=LABEL)
+    assert [(each["iri"], each["property"]["iri"]) for each in found["items"]] == [(ex("Right"), ex("short"))]
+    assert get(client, "search", q="pump", property=LABEL, values="direct")["items"] == []
+    assert error(client, "search", 400, q="pump", values="some")[0]["loc"] == ["query", "values"]
 
 
 def test_search_common(client: TestClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:

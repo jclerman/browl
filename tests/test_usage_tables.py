@@ -233,6 +233,13 @@ async def test_anonymous_individuals(
         assert [(group.subject, group.usages) for group in by_subject.groups] == [(f"{NS}B", 1), (None, 4)]
         with pytest.raises(PageNotFoundError):
             await tab_page(tabled, settings, f"{NS}A", 2, 50, per_subject=50)
+        # Streamed, by subject: page 2 of 2, one subject a page, at most 2 of its usages; then past the last.
+        streamed = await tab_page(found, settings, f"{NS}A", 2, 1, per_subject=2)
+        assert (streamed.count, streamed.subjects, streamed.pages) == (6, 2, 2)
+        assert streamed.groups is not None
+        assert [(group.subject, group.usages, len(group.axioms)) for group in streamed.groups] == [(None, 4, 2)]
+        with pytest.raises(PageNotFoundError):
+            await tab_page(found, settings, f"{NS}A", 3, 1, per_subject=2)
 
 
 async def test_several_values(jvm: None, fuseki_url: str, settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
