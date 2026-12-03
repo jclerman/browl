@@ -2,6 +2,7 @@
 
 import dataclasses
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -23,6 +24,7 @@ import browl.links
 import browl.overview
 from browl import derived, owl
 from browl.admin import SWAGGER_UI_URL
+from browl.admins import AdminStore
 from browl.annotations import LiteralValue
 from browl.api_models import API_ENUMS, AxiomCountKind, kebab
 from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest, is_token, new_token
@@ -427,9 +429,9 @@ def test_token_lifecycle(secured: TestClient, data_dir: Path) -> None:
 
 
 def test_owner_no_longer_admin(secured: TestClient, data_dir: Path) -> None:
-    """Check that an admin's token stops working once they're removed, and works again if they're added back."""
+    """Check that removing an admin deletes their tokens, so one doesn't work again if they're added back."""
     sign_in(secured, data_dir, SEED)
-    added = secured.post("/_browl/admin/admins", data={"email": "new@example.org"}, headers=SAME_SITE)
+    added = secured.post("/_browl/admin/admins", data={"email": "New@example.org"}, headers=SAME_SITE)
     assert added.status_code == 303
     sign_in(secured, data_dir, "new@example.org")
     token = create(secured)
@@ -437,6 +439,37 @@ def test_owner_no_longer_admin(secured: TestClient, data_dir: Path) -> None:
     sign_in(secured, data_dir, SEED)
     secured.post("/_browl/admin/admins/remove", data={"email": "new@example.org"}, headers=SAME_SITE)
     assert with_token(secured, token) == 401
+    assert TokenStore(data_dir / STATE_DB).find(token) is None
+    sign_in(secured, data_dir, SEED)
+    secured.post("/_browl/admin/admins", data={"email": "new@example.org"}, headers=SAME_SITE)
+    assert with_token(secured, token) == 401
+
+
+def test_former_seed_admin_tokens(data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Check that startup deletes the tokens of owners no longer admins, such as a seed admin dropped from settings."""
+    with TestClient(make_app(**AUTH_ON)):  # creates the database
+        pass
+    store = TokenStore(data_dir / STATE_DB)
+    now = datetime.now(UTC)
+    kept, _ = store.create(SEED.upper(), "seed", now)
+    dropped, _ = store.create("former@example.org", "former", now)
+    listed, _ = store.create("listed@example.org", "listed", now)
+    AdminStore(data_dir / STATE_DB).add("listed@example.org", SEED, now)
+    with caplog.at_level(logging.INFO), TestClient(make_app(**AUTH_ON)):
+        pass
+    assert [store.find(token) is not None for token in (kept, dropped, listed)] == [True, False, True]
+    assert "Deleted 1 API tokens" in caplog.text
+
+
+def test_former_admin_tokens_unreadable(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that startup goes on if the tokens of former admins can't be deleted, as `has_api_access` refuses them."""
+
+    def broken(*args: object) -> int:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(TokenStore, "remove_orphans", broken)
+    with TestClient(make_app(**AUTH_ON)) as client:
+        assert client.get(f"{API}/info").status_code == 200
 
 
 def test_revoke_only_own(secured: TestClient, data_dir: Path) -> None:

@@ -2218,7 +2218,9 @@ applied to `async` handlers, because it would store unrun coroutine objects rath
 - API tokens _(P-33)_: an admin creates and revokes their own on the admin pages. A token is shown once, when created;
   the persistent SQLite file keeps only its SHA-256 digest, with its owner's canonical email, a label, and when it was
   created and last used. A request's token is valid while it's unrevoked and its owner is an admin, checked on each
-  request, so removing an admin disables their tokens. Later, an "api-access" permission, granted by a role of its own
+  request. Removing an admin deletes their tokens, in the same transaction, so re-adding them doesn't revive one; a
+  seed admin dropped from the settings, who can't be removed in the UI, has theirs deleted at the next startup
+  (`TokenStore.remove_orphans`). Later, an "api-access" permission, granted by a role of its own
   (name TBD), replaces the admin check ([2.13](#213-url-space-for-the-services-own-pages), JSON API), in one place,
   `browl.api_tokens.has_api_access`, which also decides for a signed-in session. A token is `browl_` and a random
   (version 4) UUID, `browl_` + `str(uuid.uuid4())`, whose 122 random bits come from `os.urandom`; the prefix makes a

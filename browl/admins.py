@@ -88,7 +88,7 @@ class Admin:
 
 
 class AdminStore:
-    """The persistent database's `admin` and `sign_out` tables.
+    """The persistent database's `admin` and `sign_out` tables; removing an admin deletes their `api_token` rows.
 
     Args:
         path: The database file. It must exist: a missing one is an error, not created.
@@ -162,11 +162,21 @@ class AdminStore:
         return cursor.rowcount == 1
 
     def remove(self, email: str) -> bool:
-        """Remove an email address from the `admin` table, returning whether it was there.
+        """Remove an email address from the `admin` table, and delete its API tokens, returning whether it was there.
+
+        Both in one transaction, so a token can't outlive its owner's removal and work again if they're added back.
 
         Raises:
             sqlite3.Error: The database couldn't be written.
         """
+        key = canonical_email(email)
         with self._connect("rw") as connection:
-            cursor = connection.execute("DELETE FROM admin WHERE email = ?", (canonical_email(email),))
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = connection.execute("DELETE FROM admin WHERE email = ?", (key,))
+                connection.execute("DELETE FROM api_token WHERE owner = ?", (key,))
+                connection.execute("COMMIT")
+            except BaseException:
+                connection.execute("ROLLBACK")
+                raise
         return cursor.rowcount == 1

@@ -3,15 +3,18 @@
 An admin creates and revokes their own tokens on the API tokens page, under `/{RESERVED_PREFIX}/admin`. A token is
 shown once, when it's created; the persistent database's `api_token` table keeps only its SHA-256 digest, with its
 owner's canonical email (`browl.admins.canonical_email`), a label, and when it was created and last used. A request's
-token is valid while it's in the table and its owner may use the API (`has_api_access`), checked on each request, so
-removing an admin disables their tokens at once.
+token is valid while it's in the table and its owner may use the API (`has_api_access`), checked on each request.
+Removing an admin deletes their tokens; those of a seed admin dropped from the settings are deleted at startup
+(`TokenStore.remove_orphans`).
 """
 
 import asyncio
 import hashlib
+import json
 import logging
 import sqlite3
 import uuid
+from collections.abc import Iterable
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -207,6 +210,25 @@ class TokenStore:
                 "SELECT id, owner, label, created_at, last_used_at FROM api_token WHERE digest = ?", (digest(token),)
             ).fetchone()
         return None if row is None else ApiToken(*row)
+
+    def remove_orphans(self, seed_admins: Iterable[str]) -> int:
+        """Delete the tokens of owners who are no longer admins, neither seed admins nor in `admin`; return how many.
+
+        Removing an admin deletes their tokens (`browl.admins.AdminStore.remove`), but a seed admin dropped from
+        `SEED_ADMINS` keeps theirs, which `has_api_access` then refuses; deleting them at startup keeps them from
+        working again if the address is added back. It decides as `has_api_access` does, so changes with it.
+
+        Raises:
+            sqlite3.Error: The database couldn't be written.
+        """
+        seeds = json.dumps(sorted({canonical_email(email) for email in seed_admins}))
+        with self._connect("rw") as connection:
+            cursor = connection.execute(
+                "DELETE FROM api_token WHERE owner NOT IN (SELECT email FROM admin)"
+                " AND owner NOT IN (SELECT value FROM json_each(?))",
+                (seeds,),
+            )
+        return cursor.rowcount
 
     def used(self, token: ApiToken, at: datetime) -> None:
         """Record that a request used a token, unless one did within `LAST_USED_STEP` of it.

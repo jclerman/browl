@@ -155,7 +155,8 @@ On the **API tokens** page, give a token a label and choose **Create**. A token 
 `browl_0b6c8f3e-6f1a-4c5d-9e2b-7a4d1c3e5f60`. It's shown once, then: copy it at once.
 browl keeps only a digest of it, so can't show it again; create another if you lose it. The page lists your tokens,
 with when each was created and last used; **Revoke** one to stop it working at once. A token works only while its
-owner is an admin, so removing an admin stops their tokens too. Each admin sees and revokes only their own.
+owner is an admin: removing an admin deletes their tokens, so adding them back doesn't bring the tokens back, and so
+does dropping a seed admin from `SEED_ADMINS`, at the next start. Each admin sees and revokes only their own.
 
 While a load runs, or no ontology is loaded, the API answers 503, with `Retry-After` while a load runs.
 
