@@ -534,6 +534,8 @@ class _Boolean(Node):
 class _DataBoolean(_Boolean):
     """A data range's intersection or union, which the OWLAPI writes in parentheses wherever it is."""
 
+    operands: tuple[DataRange, ...]
+
     @classmethod
     def _class_manchester_layout(cls) -> tuple[LayoutItem, ...]:
         return _OPEN, Slot("operands", _keyword(cls.keyword)), _CLOSE
@@ -580,7 +582,6 @@ class DataIntersectionOf(_DataBoolean):
     keyword = "and"
 
     type: typing.Literal[NodeType.DATA_INTERSECTION_OF] = NodeType.DATA_INTERSECTION_OF
-    operands: tuple[DataRange, ...]
 
 
 class DataUnionOf(_DataBoolean):
@@ -593,7 +594,6 @@ class DataUnionOf(_DataBoolean):
     keyword = "or"
 
     type: typing.Literal[NodeType.DATA_UNION_OF] = NodeType.DATA_UNION_OF
-    operands: tuple[DataRange, ...]
 
 
 class ObjectComplementOf(Node):
@@ -780,12 +780,19 @@ class _Cardinality(_Restriction):
     The OWLAPI gives a restriction without a filler `owl:Thing`'s, or `rdfs:Literal`'s, so every one has a filler.
     """
 
+    cardinality: NonNegativeInt
+
     @classmethod
     def _class_manchester_layout(cls) -> tuple[LayoutItem, ...]:
         return Slot("property"), _keyword(cls.keyword), Slot("cardinality"), Slot("filler", nested=cls.nested)
 
 
-class ObjectMinCardinality(_Cardinality):
+class _ObjectCardinality(_Cardinality):
+    property: ObjectPropertyExpression
+    filler: ClassExpression
+
+
+class ObjectMinCardinality(_ObjectCardinality):
     """A minimum cardinality restriction on an object property (`min`).
 
     Attributes:
@@ -797,12 +804,9 @@ class ObjectMinCardinality(_Cardinality):
     keyword = "min"
 
     type: typing.Literal[NodeType.OBJECT_MIN_CARDINALITY] = NodeType.OBJECT_MIN_CARDINALITY
-    property: ObjectPropertyExpression
-    cardinality: NonNegativeInt
-    filler: ClassExpression
 
 
-class ObjectMaxCardinality(_Cardinality):
+class ObjectMaxCardinality(_ObjectCardinality):
     """A maximum cardinality restriction on an object property (`max`).
 
     Attributes:
@@ -814,12 +818,9 @@ class ObjectMaxCardinality(_Cardinality):
     keyword = "max"
 
     type: typing.Literal[NodeType.OBJECT_MAX_CARDINALITY] = NodeType.OBJECT_MAX_CARDINALITY
-    property: ObjectPropertyExpression
-    cardinality: NonNegativeInt
-    filler: ClassExpression
 
 
-class ObjectExactCardinality(_Cardinality):
+class ObjectExactCardinality(_ObjectCardinality):
     """An exact cardinality restriction on an object property (`exactly`).
 
     Attributes:
@@ -831,12 +832,16 @@ class ObjectExactCardinality(_Cardinality):
     keyword = "exactly"
 
     type: typing.Literal[NodeType.OBJECT_EXACT_CARDINALITY] = NodeType.OBJECT_EXACT_CARDINALITY
-    property: ObjectPropertyExpression
-    cardinality: NonNegativeInt
-    filler: ClassExpression
 
 
-class DataMinCardinality(_Cardinality):
+class _DataCardinality(_Cardinality):
+    nested = False
+
+    property: Entity
+    filler: DataRange
+
+
+class DataMinCardinality(_DataCardinality):
     """A minimum cardinality restriction on a data property (`min`).
 
     Attributes:
@@ -846,15 +851,11 @@ class DataMinCardinality(_Cardinality):
     """
 
     keyword = "min"
-    nested = False
 
     type: typing.Literal[NodeType.DATA_MIN_CARDINALITY] = NodeType.DATA_MIN_CARDINALITY
-    property: Entity
-    cardinality: NonNegativeInt
-    filler: DataRange
 
 
-class DataMaxCardinality(_Cardinality):
+class DataMaxCardinality(_DataCardinality):
     """A maximum cardinality restriction on a data property (`max`).
 
     Attributes:
@@ -864,15 +865,11 @@ class DataMaxCardinality(_Cardinality):
     """
 
     keyword = "max"
-    nested = False
 
     type: typing.Literal[NodeType.DATA_MAX_CARDINALITY] = NodeType.DATA_MAX_CARDINALITY
-    property: Entity
-    cardinality: NonNegativeInt
-    filler: DataRange
 
 
-class DataExactCardinality(_Cardinality):
+class DataExactCardinality(_DataCardinality):
     """An exact cardinality restriction on a data property (`exactly`).
 
     Attributes:
@@ -882,12 +879,8 @@ class DataExactCardinality(_Cardinality):
     """
 
     keyword = "exactly"
-    nested = False
 
     type: typing.Literal[NodeType.DATA_EXACT_CARDINALITY] = NodeType.DATA_EXACT_CARDINALITY
-    property: Entity
-    cardinality: NonNegativeInt
-    filler: DataRange
 
 
 FACETS = {
