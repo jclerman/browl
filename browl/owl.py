@@ -531,8 +531,22 @@ class _Boolean(Node):
         return (Slot("operands", _keyword(cls.keyword), nested=True),)
 
 
+class _ObjectBoolean(_Boolean):
+    """An intersection or union of class expressions.
+
+    Attributes:
+        operands: The class expressions.
+    """
+
+    operands: tuple[ClassExpression, ...]
+
+
 class _DataBoolean(_Boolean):
-    """A data range's intersection or union, which the OWLAPI writes in parentheses wherever it is."""
+    """A data range's intersection or union, which the OWLAPI writes in parentheses wherever it is.
+
+    Attributes:
+        operands: The data ranges.
+    """
 
     operands: tuple[DataRange, ...]
 
@@ -541,7 +555,7 @@ class _DataBoolean(_Boolean):
         return _OPEN, Slot("operands", _keyword(cls.keyword)), _CLOSE
 
 
-class ObjectIntersectionOf(_Boolean):
+class ObjectIntersectionOf(_ObjectBoolean):
     """An intersection of class expressions (`and`).
 
     Example:
@@ -556,10 +570,9 @@ class ObjectIntersectionOf(_Boolean):
     keyword = "and"
 
     type: typing.Literal[NodeType.OBJECT_INTERSECTION_OF] = NodeType.OBJECT_INTERSECTION_OF
-    operands: tuple[ClassExpression, ...]
 
 
-class ObjectUnionOf(_Boolean):
+class ObjectUnionOf(_ObjectBoolean):
     """A union of class expressions (`or`).
 
     Attributes:
@@ -569,7 +582,6 @@ class ObjectUnionOf(_Boolean):
     keyword = "or"
 
     type: typing.Literal[NodeType.OBJECT_UNION_OF] = NodeType.OBJECT_UNION_OF
-    operands: tuple[ClassExpression, ...]
 
 
 class DataIntersectionOf(_DataBoolean):
@@ -667,7 +679,33 @@ class _Restriction(Node):
         return Slot("property"), _keyword(cls.keyword), Slot("filler", nested=cls.nested)
 
 
-class ObjectSomeValuesFrom(_Restriction):
+class _ObjectRestriction(_Restriction):
+    """An existential or universal restriction on an object property.
+
+    Attributes:
+        property: The object property expression.
+        filler: The class expression.
+    """
+
+    property: ObjectPropertyExpression
+    filler: ClassExpression
+
+
+class _DataRestriction(_Restriction):
+    """An existential or universal restriction on a data property.
+
+    Attributes:
+        property: The data property.
+        filler: The data range.
+    """
+
+    nested = False
+
+    property: Entity
+    filler: DataRange
+
+
+class ObjectSomeValuesFrom(_ObjectRestriction):
     """An existential restriction on an object property (`some`).
 
     Attributes:
@@ -678,11 +716,9 @@ class ObjectSomeValuesFrom(_Restriction):
     keyword = "some"
 
     type: typing.Literal[NodeType.OBJECT_SOME_VALUES_FROM] = NodeType.OBJECT_SOME_VALUES_FROM
-    property: ObjectPropertyExpression
-    filler: ClassExpression
 
 
-class ObjectAllValuesFrom(_Restriction):
+class ObjectAllValuesFrom(_ObjectRestriction):
     """A universal restriction on an object property (`only`).
 
     Attributes:
@@ -693,8 +729,6 @@ class ObjectAllValuesFrom(_Restriction):
     keyword = "only"
 
     type: typing.Literal[NodeType.OBJECT_ALL_VALUES_FROM] = NodeType.OBJECT_ALL_VALUES_FROM
-    property: ObjectPropertyExpression
-    filler: ClassExpression
 
 
 class ObjectHasValue(_Restriction):
@@ -713,7 +747,7 @@ class ObjectHasValue(_Restriction):
     filler: Individual
 
 
-class DataSomeValuesFrom(_Restriction):
+class DataSomeValuesFrom(_DataRestriction):
     """An existential restriction on a data property (`some`).
 
     Attributes:
@@ -722,14 +756,11 @@ class DataSomeValuesFrom(_Restriction):
     """
 
     keyword = "some"
-    nested = False
 
     type: typing.Literal[NodeType.DATA_SOME_VALUES_FROM] = NodeType.DATA_SOME_VALUES_FROM
-    property: Entity
-    filler: DataRange
 
 
-class DataAllValuesFrom(_Restriction):
+class DataAllValuesFrom(_DataRestriction):
     """A universal restriction on a data property (`only`).
 
     Attributes:
@@ -738,11 +769,8 @@ class DataAllValuesFrom(_Restriction):
     """
 
     keyword = "only"
-    nested = False
 
     type: typing.Literal[NodeType.DATA_ALL_VALUES_FROM] = NodeType.DATA_ALL_VALUES_FROM
-    property: Entity
-    filler: DataRange
 
 
 class DataHasValue(_Restriction):
@@ -788,6 +816,13 @@ class _Cardinality(_Restriction):
 
 
 class _ObjectCardinality(_Cardinality):
+    """A cardinality restriction on an object property.
+
+    Attributes:
+        property: The object property expression.
+        filler: The class expression.
+    """
+
     property: ObjectPropertyExpression
     filler: ClassExpression
 
@@ -835,6 +870,13 @@ class ObjectExactCardinality(_ObjectCardinality):
 
 
 class _DataCardinality(_Cardinality):
+    """A cardinality restriction on a data property.
+
+    Attributes:
+        property: The data property.
+        filler: The data range.
+    """
+
     nested = False
 
     property: Entity
@@ -1391,7 +1433,17 @@ class _Characteristic(Axiom):
         return _keyword(cls.keyword), Slot("property")
 
 
-class FunctionalObjectProperty(_Characteristic):
+class _ObjectCharacteristic(_Characteristic):
+    """An object property characteristic.
+
+    Attributes:
+        property: The object property expression.
+    """
+
+    property: ObjectPropertyExpression
+
+
+class FunctionalObjectProperty(_ObjectCharacteristic):
     """An object property is functional.
 
     Attributes:
@@ -1401,10 +1453,9 @@ class FunctionalObjectProperty(_Characteristic):
     keyword = "Functional:"
 
     type: typing.Literal[NodeType.FUNCTIONAL_OBJECT_PROPERTY] = NodeType.FUNCTIONAL_OBJECT_PROPERTY
-    property: ObjectPropertyExpression
 
 
-class InverseFunctionalObjectProperty(_Characteristic):
+class InverseFunctionalObjectProperty(_ObjectCharacteristic):
     """An object property is inverse-functional.
 
     Attributes:
@@ -1414,10 +1465,9 @@ class InverseFunctionalObjectProperty(_Characteristic):
     keyword = "InverseFunctional:"
 
     type: typing.Literal[NodeType.INVERSE_FUNCTIONAL_OBJECT_PROPERTY] = NodeType.INVERSE_FUNCTIONAL_OBJECT_PROPERTY
-    property: ObjectPropertyExpression
 
 
-class ReflexiveObjectProperty(_Characteristic):
+class ReflexiveObjectProperty(_ObjectCharacteristic):
     """An object property is reflexive.
 
     Attributes:
@@ -1427,10 +1477,9 @@ class ReflexiveObjectProperty(_Characteristic):
     keyword = "Reflexive:"
 
     type: typing.Literal[NodeType.REFLEXIVE_OBJECT_PROPERTY] = NodeType.REFLEXIVE_OBJECT_PROPERTY
-    property: ObjectPropertyExpression
 
 
-class IrreflexiveObjectProperty(_Characteristic):
+class IrreflexiveObjectProperty(_ObjectCharacteristic):
     """An object property is irreflexive.
 
     Attributes:
@@ -1440,10 +1489,9 @@ class IrreflexiveObjectProperty(_Characteristic):
     keyword = "Irreflexive:"
 
     type: typing.Literal[NodeType.IRREFLEXIVE_OBJECT_PROPERTY] = NodeType.IRREFLEXIVE_OBJECT_PROPERTY
-    property: ObjectPropertyExpression
 
 
-class SymmetricObjectProperty(_Characteristic):
+class SymmetricObjectProperty(_ObjectCharacteristic):
     """An object property is symmetric.
 
     Attributes:
@@ -1453,10 +1501,9 @@ class SymmetricObjectProperty(_Characteristic):
     keyword = "Symmetric:"
 
     type: typing.Literal[NodeType.SYMMETRIC_OBJECT_PROPERTY] = NodeType.SYMMETRIC_OBJECT_PROPERTY
-    property: ObjectPropertyExpression
 
 
-class AsymmetricObjectProperty(_Characteristic):
+class AsymmetricObjectProperty(_ObjectCharacteristic):
     """An object property is asymmetric.
 
     Attributes:
@@ -1466,10 +1513,9 @@ class AsymmetricObjectProperty(_Characteristic):
     keyword = "Asymmetric:"
 
     type: typing.Literal[NodeType.ASYMMETRIC_OBJECT_PROPERTY] = NodeType.ASYMMETRIC_OBJECT_PROPERTY
-    property: ObjectPropertyExpression
 
 
-class TransitiveObjectProperty(_Characteristic):
+class TransitiveObjectProperty(_ObjectCharacteristic):
     """An object property is transitive.
 
     Attributes:
@@ -1479,7 +1525,6 @@ class TransitiveObjectProperty(_Characteristic):
     keyword = "Transitive:"
 
     type: typing.Literal[NodeType.TRANSITIVE_OBJECT_PROPERTY] = NodeType.TRANSITIVE_OBJECT_PROPERTY
-    property: ObjectPropertyExpression
 
 
 class FunctionalDataProperty(_Characteristic):
@@ -1538,7 +1583,35 @@ class _PropertyAssertion(Axiom):
         return (_keyword("not"), _OPEN, *triple, _CLOSE) if cls.negative else triple
 
 
-class ObjectPropertyAssertion(_PropertyAssertion):
+class _ObjectPropertyAssertion(_PropertyAssertion):
+    """An object property assertion, positive or negative.
+
+    Attributes:
+        subject: The subject.
+        property: The object property expression.
+        object: The object.
+    """
+
+    subject: Individual
+    property: ObjectPropertyExpression
+    object: Individual
+
+
+class _DataPropertyAssertion(_PropertyAssertion):
+    """A data property assertion, positive or negative.
+
+    Attributes:
+        subject: The subject.
+        property: The data property.
+        object: The literal.
+    """
+
+    subject: Individual
+    property: Entity
+    object: Literal
+
+
+class ObjectPropertyAssertion(_ObjectPropertyAssertion):
     """An object property assertion.
 
     Attributes:
@@ -1548,12 +1621,9 @@ class ObjectPropertyAssertion(_PropertyAssertion):
     """
 
     type: typing.Literal[NodeType.OBJECT_PROPERTY_ASSERTION] = NodeType.OBJECT_PROPERTY_ASSERTION
-    subject: Individual
-    property: ObjectPropertyExpression
-    object: Individual
 
 
-class NegativeObjectPropertyAssertion(_PropertyAssertion):
+class NegativeObjectPropertyAssertion(_ObjectPropertyAssertion):
     """A negative object property assertion.
 
     Attributes:
@@ -1565,12 +1635,9 @@ class NegativeObjectPropertyAssertion(_PropertyAssertion):
     negative = True
 
     type: typing.Literal[NodeType.NEGATIVE_OBJECT_PROPERTY_ASSERTION] = NodeType.NEGATIVE_OBJECT_PROPERTY_ASSERTION
-    subject: Individual
-    property: ObjectPropertyExpression
-    object: Individual
 
 
-class DataPropertyAssertion(_PropertyAssertion):
+class DataPropertyAssertion(_DataPropertyAssertion):
     """A data property assertion.
 
     Attributes:
@@ -1580,12 +1647,9 @@ class DataPropertyAssertion(_PropertyAssertion):
     """
 
     type: typing.Literal[NodeType.DATA_PROPERTY_ASSERTION] = NodeType.DATA_PROPERTY_ASSERTION
-    subject: Individual
-    property: Entity
-    object: Literal
 
 
-class NegativeDataPropertyAssertion(_PropertyAssertion):
+class NegativeDataPropertyAssertion(_DataPropertyAssertion):
     """A negative data property assertion.
 
     Attributes:
@@ -1597,9 +1661,6 @@ class NegativeDataPropertyAssertion(_PropertyAssertion):
     negative = True
 
     type: typing.Literal[NodeType.NEGATIVE_DATA_PROPERTY_ASSERTION] = NodeType.NEGATIVE_DATA_PROPERTY_ASSERTION
-    subject: Individual
-    property: Entity
-    object: Literal
 
 
 class SameIndividual(_Nary):
