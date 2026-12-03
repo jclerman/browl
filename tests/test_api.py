@@ -738,6 +738,7 @@ def test_children_paging_limits(client: TestClient) -> None:
     assert get(client, "entity/children", iri=ex("Top"), page_size=1000)["page_size"] == 1000
     assert "past the last" in error(client, "entity/children", 404, iri=ex("Top"), page=3, page_size=2)
     assert get(client, "entity/children", iri=ex("Bottom"))["items"] == []  # page 1 of none
+    assert error(client, "entity/children", 404, iri=ex("Bottom"), page=2) == "Page 2 is past the last."
 
 
 def test_punned_hierarchy(client: TestClient) -> None:
@@ -952,6 +953,15 @@ def test_search_paging(client: TestClient) -> None:
     page = get(client, "search", q="heart", match="all", page=2, page_size=1)
     assert (page["total"], names(page["items"])) == (2, ["Heart wall"])
     assert get(client, "search", q="  ")["total"] == 0
+
+
+def test_search_past_last(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a page past the last result is 404, unless the total isn't exact, and page 1 always exists."""
+    assert error(client, "search", 404, q="heart", page=2) == "Page 2 is past the last."
+    assert get(client, "search", q="nothing")["items"] == []
+    monkeypatch.setattr(browl.api, "MAX_COUNT", 1)
+    page = get(client, "search", q="heart", match="all", page=3, page_size=1)
+    assert (page["total"], page["total_exact"], page["items"]) == (1, False, [])
 
 
 def test_search_total_inexact(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

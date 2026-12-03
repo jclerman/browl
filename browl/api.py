@@ -76,7 +76,8 @@ from browl.jobs import JobState
 from browl.links import entity_name, read_entity_links
 from browl.loading import dataset_name
 from browl.names import name_properties, normalize
-from browl.overview import MAX_EQUIVALENTS, read_annotations_panel, read_axioms_panel, read_equivalents
+from browl.overview import read_annotations_panel, read_axioms_panel, read_equivalents
+from browl.pager import page_count
 from browl.pages import API_PATH, TREES, TreePage, is_api, is_under, link_root, read_derived
 from browl.rdf import RDFSyntaxError
 from browl.search import MAX_COUNT, MAX_LIMIT, MAX_OFFSET, SearchBackend, SearchQuery
@@ -197,8 +198,8 @@ def _unreadable(what: str) -> HTTPException:
     return HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, f"The {what} couldn't be read just now.")
 
 
-def _page_past(page: int, pages: int) -> HTTPException:
-    return HTTPException(status.HTTP_404_NOT_FOUND, f"Page {page} is past the last, {pages}.")
+def _page_past(page: int) -> HTTPException:
+    return HTTPException(status.HTTP_404_NOT_FOUND, f"Page {page} is past the last.")
 
 
 def _links_root(request: Request) -> tuple[str, str]:
@@ -262,9 +263,7 @@ async def entity(request: Request, iri: IRIParam) -> EntityHeader:
     prefix, root = _links_root(request)
 
     def read(connection: sqlite3.Connection) -> EntityHeader:
-        equivalents = read_equivalents(connection, iri)
-        more = len(equivalents) > MAX_EQUIVALENTS
-        del equivalents[MAX_EQUIVALENTS:]
+        equivalents, more = read_equivalents(connection, iri)
         links = read_entity_links(connection, [iri, *equivalents], prefix, root)
         first = entities[0]
         return EntityHeader(
@@ -347,8 +346,8 @@ async def entity_parents(request: Request, iri: IRIParam, hierarchy: HierarchyPa
 
 
 def _child_page(page: int, page_size: int, total: int, nodes: list[HierarchyNode]) -> Page[HierarchyNode]:
-    if page > 1 and (page - 1) * page_size >= total:
-        raise _page_past(page, -(-total // page_size))
+    if page > page_count(total, page_size):
+        raise _page_past(page)
     return Page[HierarchyNode](page=page, page_size=page_size, total=total, items=nodes)
 
 
@@ -428,7 +427,7 @@ async def entity_usage(
     try:
         usage = await read_usage_tab(request, state, iri, page, page_size, per_subject=PAGE_USAGES)
     except PageNotFoundError as error:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Page {page} is past the last.") from error
+        raise _page_past(page) from error
     if usage.preparing:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -486,7 +485,7 @@ async def _members(request: Request, state: JobState, class_id: int, page: int, 
     try:
         return await read_derived(request, read, state)
     except MembersPageNotFoundError as error:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Page {page} is past the last.") from error
+        raise _page_past(page) from error
 
 
 @router.get("/class/individuals")
@@ -586,6 +585,10 @@ async def search(
     if unknown := sorted(set(property or ()) - set(labels)):
         raise _bad(f"Search has no such property: {', '.join(unknown)}.")
     results = await backend.search(generation, query)
+    count = 0 if results.count is None or not normalize(q) else results.count
+    exact = count < MAX_COUNT
+    if exact and page > page_count(count, page_size):
+        raise _page_past(page)
     prefix, root = _links_root(request)
     iris = [hit.iri for hit in results.hits]
     links = await read_derived(request, lambda connection: read_entity_links(connection, iris, prefix, root), state)
@@ -615,10 +618,7 @@ async def search(
         )
         for found in results.common
     ]
-    count = 0 if results.count is None or not normalize(q) else results.count
-    return SearchPage(
-        page=page, page_size=page_size, total=count, total_exact=count < MAX_COUNT, items=items, common=common
-    )
+    return SearchPage(page=page, page_size=page_size, total=count, total_exact=exact, items=items, common=common)
 
 
 async def validation_error(request: Request, error: Exception) -> Response:

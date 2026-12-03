@@ -2428,7 +2428,8 @@ Settled in P-33:
   `read_member_page` a page size, `read_usage_tab` also `per_subject` to page by subject, `SearchQuery.exact` stops
   before the prefix matches).
   Details settled while building:
-  - A page past the last is 404 (page 1 always exists, empty if there's nothing). `page` is at most 10⁹.
+  - A page past the last is 404 (page 1 always exists, empty if there's nothing); for search, while its total is
+    exact. `page` is at most 10⁹.
   - The Usage page is paged by subject: its `items` are the usages by subject, as the tab groups them, the usages
     with no single subject as one, and `page_size` and `total` count them; `usages` gives the entity's count, as the
     tab's label. A group lists the axioms of its subject's first `PAGE_USAGES` (50) usages, and says how many it has

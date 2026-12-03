@@ -268,9 +268,7 @@ def _frame(
     """
     if axioms is None:
         return read_entity_links(connection, mentioned, prefix, root), None, False
-    equivalents = read_equivalents(connection, iri)
-    more = len(equivalents) > MAX_EQUIVALENTS
-    del equivalents[MAX_EQUIVALENTS:]
+    equivalents, more = read_equivalents(connection, iri)
     links = read_entity_links(connection, [*mentioned, *equivalents], prefix, root)
     groups = frame_groups(axioms, iri, equivalents, lambda each: shown_name(each, links), individual=individual)
     return links, groups, more
@@ -374,11 +372,10 @@ async def _read_axioms(request: Request, dataset: str, iri: str, clause: str) ->
     return ReadAxioms(axioms, annotations_left_out=left_out)
 
 
-def read_equivalents(connection: sqlite3.Connection, iri: str) -> list[IRI]:
+def read_equivalents(connection: sqlite3.Connection, iri: str) -> tuple[list[IRI], bool]:
     """Return the IRIs of the other members of a class's equivalence group (the `equiv_group` table), if it's in one.
 
-    At most `MAX_EQUIVALENTS` + 1 of them, so the caller can tell whether there are more; unsorted, so a huge group's
-    query stops early.
+    At most `MAX_EQUIVALENTS` of them, unsorted, so a huge group's query stops early, and whether there are more.
     """
     rows = connection.execute(
         "SELECT o.iri FROM entity AS e JOIN equiv_group AS g ON g.entity = e.id"
@@ -392,4 +389,4 @@ def read_equivalents(connection: sqlite3.Connection, iri: str) -> list[IRI]:
             equivalents.append(IRI(each))
         except RDFSyntaxError:  # the loaders check IRIs, so it shouldn't happen; but it fails only this line
             logger.warning("Not showing an equivalent of %s with an invalid IRI: %s", logged_iri(iri), logged_iri(each))
-    return equivalents
+    return equivalents[:MAX_EQUIVALENTS], len(equivalents) > MAX_EQUIVALENTS
