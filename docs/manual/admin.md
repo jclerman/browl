@@ -143,6 +143,8 @@ every model, at `/_browl/api/v1/docs`, which anyone may open. An entity is named
 subject's axioms that use the entity, with how many usages it has. Search (`/_browl/api/v1/search?q=…`) finds only exact
 matches unless asked for `match=all`, and says which property each result matched through.
 
+![The JSON API's docs: its title and description, the Authorize button, the public routes info and ontology, then the Ontology routes, with the entity route open to show its iri parameter and a Try it out button](screenshots/api-docs.png)
+
 `info` (browl's version), `ontology` (the home page's data) and the docs are public. The other routes need an API
 token, sent as `Authorization: Bearer` and the token, or an admin signed in (so the docs' **Try it out** works for
 you):
@@ -157,6 +159,10 @@ browl keeps only a digest of it, so can't show it again; create another if you l
 with when each was created and last used; **Revoke** one to stop it working at once. A token works only while its
 owner is an admin: removing an admin deletes their tokens, so adding them back doesn't bring the tokens back, and so
 does dropping a seed admin from `SEED_ADMINS`, at the next start. Each admin sees and revokes only their own.
+
+![The API tokens page just after creating a token labelled notebook: the new token, browl_ and a UUID, in a box saying to copy it now as it isn't shown again, above the list of tokens and the form to create another](screenshots/admin-tokens-created.png)
+
+![The API tokens page listing two tokens, ci and notebook, each created today, never used, with a Revoke button](screenshots/admin-tokens.png)
 
 While a load runs, or no ontology is loaded, the API answers 503, with `Retry-After` while a load runs.
 

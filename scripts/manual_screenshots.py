@@ -1,22 +1,35 @@
-"""Take the manual's screenshots (docs/manual/screenshots/) from a running browl with sign-in off.
+"""Take the manual's screenshots (docs/manual/screenshots/) from a running browl, signed in as a seed admin.
 
-Uploads the demo ontology, `docs/manual/screenshots/pets.ttl`, with ELK, then captures the pages the manual shows.
-Run it against a throwaway stack, never one serving a real ontology, since it replaces the ontology:
+Uploads the demo ontology, `docs/manual/screenshots/pets.ttl`, with ELK, then captures the pages the manual shows, and
+creates two API tokens to show the API tokens page. Run it against a throwaway stack, never one serving a real
+ontology, since it replaces the ontology and signs in without Google:
 
-    BROWL_PORT=127.0.0.1:8765 docker compose -p browl-manual -f docker-compose.yml -f override.yml up -d --build
-    poetry run python scripts/manual_screenshots.py http://localhost:8765
+    BROWL_PORT=127.0.0.1:8765 docker compose -p browl-manual -f docker-compose.yml -f override.yml up -d --build --wait
+    BROWL_SESSION_KEY="$(docker compose -p browl-manual exec -T app cat /data/session.key)" \
+        poetry run python scripts/manual_screenshots.py http://localhost:8765
 
-where `override.yml` sets the app's `BASE_URL: http://localhost:8765/` and `AUTH_DISABLED: "true"`. Remove the stack
-afterwards with `docker compose -p browl-manual down -v`.
+where `override.yml` sets the app's `BASE_URL: http://localhost:8765/`, `AUTH_DISABLED: "false"`,
+`SEED_ADMINS: '["admin@example.org"]'`, and placeholder `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` (any text: sign-in
+itself isn't used), overriding any in `.env`. Sign-in stays on because an API token needs an owner. The script signs
+in by making the session cookie the app would set for `--admin` (`admin@example.org` by default), signed with the
+stack's session key, which the app makes on first start. Remove the stack afterwards with
+`docker compose -p browl-manual down -v`.
 """
 
 import argparse
+import json
 import logging
+import os
 import time
+from base64 import b64encode
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote
 
+from itsdangerous import TimestampSigner
 from playwright.sync_api import Page, ViewportSize, expect, sync_playwright
+
+from browl.auth import SESSION_COOKIE
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +41,12 @@ LOAD_TIMEOUT_MS = 180_000
 HOME = "/example.org/pets"
 TREE_OPEN = ("LivingThing", "Animal", "Pet", "Vertebrate", "Mammal")
 """The classes open in the tree's screenshot: pet shows the class the reasoner placed under it."""
+API_ENTITY = "/_browl/api/v1/entity"
+"""The operation open in the API docs' screenshot."""
+API_DOCS_VIEWPORT: ViewportSize = {"width": 1280, "height": 1000}
+"""Taller than `VIEWPORT`, so the API docs' screenshot shows the open operation's parameter under the docs' title."""
+TOKEN_LABELS = ("notebook", "ci")
+"""The API tokens the script creates, the first shown as just created, then both listed."""
 
 
 def shoot(page: Page, name: str, full_page: bool = False) -> None:
@@ -55,16 +74,31 @@ def entity_path(local_name: str) -> str:
     return "/example.org/pets/" + local_name
 
 
+def session_cookie(key: str, email: str) -> str:
+    """Return a session cookie's value for an account signed in now, as Starlette's `SessionMiddleware` makes it.
+
+    The session holds the keys `browl.auth` sets on sign-in: the email address, and when the account signed in.
+    """
+    session = {"email": email, "signed_in_at": datetime.now(UTC).isoformat()}
+    return TimestampSigner(key).sign(b64encode(json.dumps(session).encode())).decode()
+
+
 def main() -> None:
     """Upload the demo ontology and take the screenshots."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("base_url", help="the throwaway browl's address, e.g. http://localhost:8765")
-    base = parser.parse_args().base_url.rstrip("/")
+    parser.add_argument("--admin", default="admin@example.org", help="the seed admin to sign in as")
+    args = parser.parse_args()
+    base = args.base_url.rstrip("/")
+    key = os.environ.get("BROWL_SESSION_KEY")
+    if not key:
+        parser.error("set BROWL_SESSION_KEY to the stack's session key (see the docstring)")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         page = browser.new_page(viewport=VIEWPORT, color_scheme="light")
+        page.context.add_cookies([{"name": SESSION_COOKIE, "value": session_cookie(key, args.admin), "url": base}])
 
         page.goto(f"{base}/_browl/admin/upload")
         page.get_by_label("ELK").check()
@@ -75,6 +109,16 @@ def main() -> None:
         page.goto(f"{base}/_browl/admin/status")
         expect(page.get_by_text("Published").first).to_be_visible()
         shoot(page, "admin-status")
+
+        page.goto(f"{base}/_browl/admin/tokens")
+        for label in TOKEN_LABELS:
+            page.get_by_label("Label").fill(label)
+            page.get_by_role("button", name="Create").click()
+            expect(page.locator(".new-token")).to_be_visible()
+            if label == TOKEN_LABELS[0]:
+                shoot(page, "admin-tokens-created")
+        page.goto(f"{base}/_browl/admin/tokens")
+        shoot(page, "admin-tokens")
 
         page.goto(base + HOME)
         shoot(page, "home")
@@ -105,6 +149,12 @@ def main() -> None:
 
         page.goto(f"{base}/_browl/search?q=dog")
         shoot(page, "search-results")
+
+        page.set_viewport_size(API_DOCS_VIEWPORT)
+        page.goto(f"{base}/_browl/api/v1/docs")
+        page.locator(f'.opblock-summary-path[data-path="{API_ENTITY}"]').click()
+        expect(page.locator(".opblock.is-open .parameters")).to_be_visible()
+        shoot(page, "api-docs")
 
         browser.close()
 
