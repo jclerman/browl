@@ -10,7 +10,7 @@ every route but `info` and the docs with 503 (`browl.pages.unavailable_json`). R
 
 import sqlite3
 from collections.abc import Sequence
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.encoders import jsonable_encoder
@@ -77,7 +77,7 @@ from browl.loading import dataset_name
 from browl.names import name_properties, normalize
 from browl.overview import read_annotations_panel, read_axioms_panel, read_equivalents
 from browl.pager import page_count
-from browl.pages import API_PATH, TREES, TreePage, is_api, is_under, link_root, read_derived
+from browl.pages import API_PATH, TREES, TreePage, is_api, is_under, links_root, read_derived
 from browl.rdf import RDFSyntaxError
 from browl.search import MAX_COUNT, MAX_LIMIT, MAX_OFFSET, SearchBackend, SearchQuery
 from browl.search_page import PAGE_SIZE as SEARCH_PAGE
@@ -111,7 +111,7 @@ MAX_SEARCH_PROPERTIES = 100
 MAX_PAGE = 1_000_000_000
 """The largest `page` any paged route takes: far past any ontology's last, but small enough to keep offsets in range."""
 
-PUBLIC_PATHS = ("info", "docs", "openapi.json")
+UNGATED_PATHS = ("info", "docs", "openapi.json")
 """The routes under `VERSION_PATH` the site gate lets through while no ontology is ready."""
 
 _PREFLIGHT_MAX_AGE_S = 600
@@ -128,6 +128,8 @@ router = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Ontology"], dependencies=[D
 
 IRIParam = Annotated[str, Query(description="The entity's IRI.", min_length=1)]
 PageParam = Annotated[int, Query(ge=1, le=MAX_PAGE, description="The page's number, from 1.")]
+ChildPageSize = Annotated[int, Query(ge=1, le=MAX_CHILD_PAGE, description="How many nodes a page holds.")]
+MemberPageSize = Annotated[int, Query(ge=1, le=MAX_MEMBER_PAGE, description="How many individuals a page holds.")]
 HierarchyParam = Annotated[
     str | None,
     Query(
@@ -205,11 +207,6 @@ def _page_past(page: int) -> HTTPException:
     return HTTPException(status.HTTP_404_NOT_FOUND, f"Page {page} is past the last.")
 
 
-def _links_root(request: Request) -> tuple[str, str]:
-    """Return the reserved prefix and the app's root path, which links are built from."""
-    return request.app.state.settings.reserved_prefix, link_root(request.scope)
-
-
 async def _entities(request: Request, state: JobState, iri: str) -> list[Entity]:
     """Return an IRI's entities, one per type.
 
@@ -232,7 +229,7 @@ def _slugs(trees: Sequence[TreePage]) -> str:
 
 
 def _tree(slug: str) -> TreePage | None:
-    """Return the hierarchy a slug names; None if none. Relation trees (U-38) will add slugs here."""
+    """Return the hierarchy a slug names; None if none."""
     return next((tree for tree in TREES if tree.slug == slug), None)
 
 
@@ -263,7 +260,7 @@ async def entity(request: Request, iri: IRIParam) -> EntityHeader:
     """Return an entity's page header: IRI, CURIE, name, types and equivalent entities."""
     state = await request.app.state.jobs.current()
     entities = await _entities(request, state, iri)
-    prefix, root = _links_root(request)
+    prefix, root = links_root(request)
 
     def read(connection: sqlite3.Connection) -> EntityHeader:
         equivalents, more = read_equivalents(connection, iri)
@@ -319,7 +316,7 @@ async def entity_parents(request: Request, iri: IRIParam, hierarchy: HierarchyPa
     """
     state = await request.app.state.jobs.current()
     tree = choose_hierarchy(await _entities(request, state, iri), hierarchy)
-    prefix, root = _links_root(request)
+    prefix, root = links_root(request)
 
     def read(connection: sqlite3.Connection) -> Parents | None:
         node = node_ids(connection, tree.hierarchy, [iri]).get(iri)
@@ -347,9 +344,6 @@ def _child_page(page: int, page_size: int, total: int, nodes: list[HierarchyNode
     return Page[HierarchyNode](page=page, page_size=page_size, total=total, items=nodes)
 
 
-ChildPageSize = Annotated[int, Query(ge=1, le=MAX_CHILD_PAGE, description="How many nodes a page holds.")]
-
-
 @router.get("/entity/children")
 async def entity_children(
     request: Request,
@@ -364,7 +358,7 @@ async def entity_children(
     """
     state = await request.app.state.jobs.current()
     tree = choose_hierarchy(await _entities(request, state, iri), hierarchy)
-    prefix, root = _links_root(request)
+    prefix, root = links_root(request)
 
     def read(connection: sqlite3.Connection) -> tuple[int, list[HierarchyNode]] | None:
         node_id = node_ids(connection, tree.hierarchy, [iri]).get(iri)
@@ -393,7 +387,7 @@ async def tree_roots(
     tree = _tree(hierarchy)
     if tree is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No hierarchy is called {hierarchy!r}.")
-    prefix, root = _links_root(request)
+    prefix, root = links_root(request)
 
     def read(connection: sqlite3.Connection) -> tuple[int, list[HierarchyNode]]:
         offset = (page - 1) * page_size
@@ -440,15 +434,11 @@ async def entity_usage(
     if usage.groups is None or usage.count is None or usage.subjects is None:
         raise _unreadable("usages")
     links = usage.links
-    groups = [
-        UsageGroup(
-            subject=None if group.subject is None else linked([group.subject], links)[0],
-            usages=size,
-            axioms=list(group.axioms),
-        )
-        for group in usage.groups
-        if (size := group.usages) is not None  # each has it, read by subject
-    ]
+    groups = []
+    for group in usage.groups:
+        assert group.usages is not None  # each has it, read by subject
+        subject = None if group.subject is None else linked([group.subject], links)[0]
+        groups.append(UsageGroup(subject=subject, usages=group.usages, axioms=list(group.axioms)))
     return UsagePage(
         page=page,
         page_size=page_size,
@@ -460,12 +450,9 @@ async def entity_usage(
     )
 
 
-MemberPageSize = Annotated[int, Query(ge=1, le=MAX_MEMBER_PAGE, description="How many individuals a page holds.")]
-
-
 async def _members(request: Request, state: JobState, class_id: int, page: int, page_size: int) -> Page[Individual]:
     """Return a page of a class's members, or with `ALL_INDIVIDUALS`, of every named individual."""
-    prefix, root = _links_root(request)
+    prefix, root = links_root(request)
 
     def read(connection: sqlite3.Connection) -> Page[Individual]:
         count = member_count(connection, class_id)
@@ -523,7 +510,7 @@ async def individual_types(request: Request, iri: IRIParam) -> IndividualTypes:
         types = await fetch_types(request.app.state.sparql, dataset_name(generation), iri, clause)
     except (SparqlError, RDFSyntaxError) as error:
         raise _unreadable("types") from error
-    prefix, root = _links_root(request)
+    prefix, root = links_root(request)
     links = await read_derived(
         request, lambda connection: read_entity_links(connection, types.iris, prefix, root), state
     )
@@ -535,9 +522,8 @@ async def search(
     request: Request,
     q: Annotated[str, Query(description="The text to find.")],
     match: Annotated[
-        str,
+        Literal["exact", "all"],
         Query(
-            pattern="^(exact|all)$",
             description="`exact`: values that are the whole text, ignoring case and accents; `all` adds values, or"
             " their later words, that start with it, as the web search shows.",
         ),
@@ -554,7 +540,7 @@ async def search(
         ),
     ] = None,
     values: Annotated[
-        str, Query(pattern="^(all|direct)$", description="`direct`: without values entailed by sub-properties.")
+        Literal["all", "direct"], Query(description="`direct`: without values entailed by sub-properties.")
     ] = "all",
     page: PageParam = 1,
     page_size: Annotated[int, Query(ge=1, le=MAX_LIMIT, description="How many results a page holds.")] = SEARCH_PAGE,
@@ -594,7 +580,7 @@ async def search(
     exact = count < MAX_COUNT
     if exact and page > page_count(count, page_size):
         raise _page_past(page)
-    prefix, root = _links_root(request)
+    prefix, root = links_root(request)
     iris = [hit.iri for hit in results.hits]
     links = await read_derived(request, lambda connection: read_entity_links(connection, iris, prefix, root), state)
 
@@ -679,6 +665,6 @@ class ApiCors:
             await self.app(scope, receive, send)
 
 
-def public_paths(reserved: str) -> list[str]:
+def ungated_paths(reserved: str) -> list[str]:
     """Return the API's paths the site gate lets through, given `/{RESERVED_PREFIX}`."""
-    return [f"{reserved}/{VERSION_PATH}/{path}" for path in PUBLIC_PATHS]
+    return [f"{reserved}/{VERSION_PATH}/{path}" for path in UNGATED_PATHS]

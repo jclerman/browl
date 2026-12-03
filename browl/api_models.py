@@ -6,13 +6,12 @@ hold what each panel shows; these give the same data in a stable shape. An axiom
 `type`, with its whole Manchester syntax (`manchester`), so the OpenAPI schema documents every kind. A response that
 holds axioms names the IRIs they mention once, in its `entities` map.
 
-The API's own fields spell every enumerated value they give or take in lower case, its words joined by dashes
-(`kebab`), as in `object-property` or `sub-class-of`, whatever the pages' own enums store: `EntityType`, `SectionKind`,
-`Section`, `LeftOut` and `AxiomCountKind` are the API's, each member named as its source's (`api_value`). Inside an
-axiom or an annotation, a `browl.owl` node, values keep OWL's spelling: `"type": "SubClassOf"`, `"kind": "Class"`.
+The API's own fields spell every enumerated value they give or take in lower case, its words joined by dashes, as in
+`object-property` or `sub-class-of`, whatever the pages' own enums store: `EntityType`, `SectionKind`, `Section`,
+`LeftOut` and `AxiomCountKind` are the API's, each member named as its source's (`api_value`). Inside an axiom or an
+annotation, a `browl.owl` node, values keep OWL's spelling: `"type": "SubClassOf"`, `"kind": "Class"`.
 """
 
-import re
 from collections.abc import Iterable, Mapping
 from enum import StrEnum
 from typing import Annotated, Literal
@@ -23,26 +22,16 @@ import browl.annotations
 import browl.axioms
 import browl.derived
 import browl.frames
+import browl.overview
 from browl import owl
 from browl.frames import AxiomGroup
 from browl.hierarchy import TreeNode
 from browl.jobtypes import ImportResult
 from browl.links import EntityLink, no_link
-from browl.overview import AnnotationsPanel as PanelAnnotations
 from browl.overview import shown_name
 
 API_TITLE = "browl JSON API"
 """The title of the API's OpenAPI schema and docs page."""
-
-
-def kebab(name: str) -> str:
-    """Return an enum's value as the API spells it: in lower case, its words joined by dashes.
-
-    Examples:
-        >>> kebab("ObjectProperty"), kebab("sub_class_of"), kebab("class")
-        ('object-property', 'sub-class-of', 'class')
-    """
-    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", name).replace("_", "-").lower()
 
 
 def api_value[E: StrEnum](enum: type[E], value: StrEnum) -> E:
@@ -116,16 +105,6 @@ class AxiomCountKind(StrEnum):
     DECLARATION = "declaration"
     ANNOTATION = "annotation"
     DATATYPE_DEFINITION = "datatype-definition"
-
-
-API_ENUMS: dict[type[StrEnum], type[StrEnum]] = {
-    EntityType: browl.derived.EntityType,
-    SectionKind: owl.EntityKind,
-    Section: browl.frames.Section,
-    LeftOut: browl.axioms.LeftOut,
-    AxiomCountKind: browl.derived.AxiomKind,
-}
-"""Each API enum, with the enum whose values it spells (`kebab`), member for member."""
 
 
 def left_out(value: browl.axioms.LeftOut | None) -> LeftOut | None:
@@ -288,7 +267,7 @@ class AnnotationsPanel(BaseModel):
     entities: dict[str, EntityRef]
 
 
-def annotations_panel(panel: PanelAnnotations, links: Mapping[str, EntityLink]) -> AnnotationsPanel:
+def annotations_panel(panel: browl.overview.AnnotationsPanel, links: Mapping[str, EntityLink]) -> AnnotationsPanel:
     """Return an annotations panel as the API gives it, with the links read for the IRIs it mentions."""
     return AnnotationsPanel(
         groups=annotation_groups(panel.groups),
@@ -325,7 +304,23 @@ class Ontology(BaseModel):
     annotations: AnnotationsPanel
 
 
-class EntityHeader(BaseModel):
+class LinkedEntity(BaseModel):
+    """An entity named, with a link to its page: the fields of every model that is one.
+
+    Attributes:
+        iri: Its IRI.
+        name: Its name, as its page shows it: its display name, else its IRI.
+        href: Its page's root-relative link.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    iri: str
+    name: str
+    href: str | None
+
+
+class EntityHeader(LinkedEntity):
     """An entity page's header.
 
     Attributes:
@@ -339,12 +334,7 @@ class EntityHeader(BaseModel):
         more_equivalents: Whether the group has more members than `browl.overview.MAX_EQUIVALENTS`, left out.
     """
 
-    model_config = ConfigDict(frozen=True)
-
-    iri: str
     curie: str | None
-    name: str
-    href: str | None
     types: list[EntityType]
     equivalents: list[EntityLink]
     more_equivalents: bool = False
@@ -400,7 +390,7 @@ class EntityAxioms(BaseModel):
     entities: dict[str, EntityRef]
 
 
-class HierarchyNode(BaseModel):
+class HierarchyNode(LinkedEntity):
     """A node of a hierarchy: an entity, or a group of equivalent classes, which its representative stands for.
 
     Attributes:
@@ -415,11 +405,6 @@ class HierarchyNode(BaseModel):
         descendants: How many distinct descendants it has.
     """
 
-    model_config = ConfigDict(frozen=True)
-
-    iri: str
-    name: str
-    href: str | None
     equivalents: list[EntityLink]
     equivalent_count: int = 0
     more_equivalents: bool = False
@@ -478,7 +463,7 @@ class UsagePage(Page[UsageGroup]):
     entities: dict[str, EntityRef]
 
 
-class Individual(BaseModel):
+class Individual(LinkedEntity):
     """A named individual, in a class's Individuals tab or the list of them all.
 
     Attributes:
@@ -489,11 +474,6 @@ class Individual(BaseModel):
         more_types: How many more types it has.
     """
 
-    model_config = ConfigDict(frozen=True)
-
-    iri: str
-    name: str
-    href: str | None
     types: list[EntityLink]
     more_types: int
 
@@ -528,7 +508,7 @@ class PropertyRef(BaseModel):
     name: str
 
 
-class SearchResult(BaseModel):
+class SearchResult(LinkedEntity):
     """An entity a search found, with its best-matching value.
 
     Attributes:
@@ -542,11 +522,6 @@ class SearchResult(BaseModel):
         exact: Whether the value is the whole query, once normalized, rather than a prefix match.
     """
 
-    model_config = ConfigDict(frozen=True)
-
-    iri: str
-    name: str
-    href: str | None
     types: list[EntityType]
     value: str
     language: str | None

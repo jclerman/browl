@@ -219,7 +219,7 @@ def create_app(
     app.mount(f"{reserved}/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(lookup.catch_all_router)  # last, so every other route comes first (§2.3, Lookup)
     no_pages = [f"{reserved}/health", f"{reserved}/static"]
-    app.add_middleware(SiteGate, exempt=[*no_pages, f"{reserved}/admin", *api.public_paths(reserved)])
+    app.add_middleware(SiteGate, exempt=[*no_pages, f"{reserved}/admin", *api.ungated_paths(reserved)])
     # Outside the gate, so its "loading" and "not available" pages have the frame too. The API's JSON needs no link.
     app.add_middleware(
         PageFrame,

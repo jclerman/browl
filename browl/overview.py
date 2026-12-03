@@ -34,7 +34,7 @@ from browl.loading import dataset_name
 from browl.names import name_property_iris
 from browl.owl import Annotation, AnyAxiom, prefixed_name
 from browl.owlapi import FragmentError, run_java
-from browl.pages import link_root, read_derived, templates
+from browl.pages import links_root, read_derived, templates
 from browl.precache.core import logged_iri
 from browl.rdf import IRI, RDFSyntaxError
 from browl.settings import Settings
@@ -184,8 +184,7 @@ async def read_overview(request: Request, state: JobState, iri: str, *, individu
     axioms = read_axioms.axioms
     mentioned = [each for axiom in axioms or () for each in axiom.iris()] + annotation_iris(annotations.pairs)
     settings: Settings = request.app.state.settings
-    prefix = settings.reserved_prefix
-    root = link_root(request.scope)
+    prefix, root = links_root(request)
 
     def read_links(connection: sqlite3.Connection) -> tuple[dict[str, EntityLink], list[AxiomGroup] | None, bool]:
         return _frame(connection, iri, axioms, mentioned, prefix, root, individual)
@@ -209,7 +208,7 @@ async def read_annotations_panel(
     generation, clause = ready_store(state)
     annotations = await read_annotations(request, dataset_name(generation), iri, clause)
     settings: Settings = request.app.state.settings
-    prefix, root = settings.reserved_prefix, link_root(request.scope)
+    prefix, root = links_root(request)
     mentioned = annotation_iris(annotations.pairs)
     links = await read_derived(
         request, lambda connection: read_entity_links(connection, mentioned, prefix, root), state
@@ -233,8 +232,7 @@ async def read_axioms_panel(
     """
     generation, clause = ready_store(state)
     read = await _read_axioms(request, dataset_name(generation), iri, clause)
-    prefix: str = request.app.state.settings.reserved_prefix
-    root = link_root(request.scope)
+    prefix, root = links_root(request)
     mentioned = [each for axiom in read.axioms or () for each in axiom.iris()]
 
     def read_links(connection: sqlite3.Connection) -> tuple[dict[str, EntityLink], list[AxiomGroup] | None, bool]:

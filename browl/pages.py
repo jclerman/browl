@@ -403,6 +403,11 @@ def link_root(scope: Scope) -> str:
     return root.rstrip("/")
 
 
+def links_root(request: Request) -> tuple[str, str]:
+    """Return the reserved prefix and the app's root path (`link_root`), which links are built from."""
+    return request.app.state.settings.reserved_prefix, link_root(request.scope)
+
+
 def app_path(scope: Scope) -> str:
     """Return a request's percent-decoded path relative to the app's root, as routes match it."""
     path: str = scope["path"]

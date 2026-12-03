@@ -20,13 +20,16 @@ import browl
 import browl.api
 import browl.api_tokens
 import browl.app
+import browl.axioms
+import browl.frames
 import browl.hierarchy
 import browl.links
 import browl.overview
 from browl import derived, owl
 from browl.admins import AdminStore
 from browl.annotations import LiteralValue
-from browl.api_models import API_ENUMS, AxiomCountKind, kebab
+from browl.api_models import AxiomCountKind, LeftOut, Section, SectionKind
+from browl.api_models import EntityType as ApiEntityType
 from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest, is_token, new_token
 from browl.auth import SESSION_COOKIE
 from browl.derived import EntityType
@@ -61,6 +64,26 @@ SHARED = ("http://other.org/y", "https://other.org/y")
 PUN = f"{EX}pun"
 """A class and an object property."""
 CLASS, OBJECT_PROPERTY, INDIVIDUAL = EntityType.CLASS, EntityType.OBJECT_PROPERTY, EntityType.NAMED_INDIVIDUAL
+
+
+API_ENUMS: dict[type[StrEnum], type[StrEnum]] = {
+    ApiEntityType: derived.EntityType,
+    SectionKind: owl.EntityKind,
+    Section: browl.frames.Section,
+    LeftOut: browl.axioms.LeftOut,
+    AxiomCountKind: derived.AxiomKind,
+}
+"""Each API enum (`browl.api_models`), with the enum whose values it spells (`kebab`), member for member."""
+
+
+def kebab(name: str) -> str:
+    """Return an enum's value as the API spells it: in lower case, its words joined by dashes.
+
+    Examples:
+        >>> kebab("ObjectProperty"), kebab("sub_class_of"), kebab("class")
+        ('object-property', 'sub-class-of', 'class')
+    """
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", name).replace("_", "-").lower()
 
 
 def ex(name: str) -> str:

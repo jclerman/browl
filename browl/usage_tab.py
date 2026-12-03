@@ -251,10 +251,10 @@ async def read_usage_tab(
     if count is None:
         return UsageTab(count=None, page=page, pages=None, groups=None)
     subjects = table.subjects if isinstance(table, TableSubjects) else None
-    listed = count  # without the table, the count bounds the usages listed, and so their subjects
+    paged = count  # what the pages count: without the table, the count bounds the usages listed, and their subjects
     if table is not None:  # no blank pages (below)
-        listed = table.listed if isinstance(table, TablePage) else table.subjects
-    pages = page_count(listed, page_size)
+        paged = table.listed if isinstance(table, TablePage) else table.subjects
+    pages = page_count(paged, page_size)
     if page > pages:
         raise PageNotFoundError(f"page {page} of {pages}")
 
@@ -291,15 +291,14 @@ async def read_usage_tab(
         except (SparqlError, RDFSyntaxError):
             logger.exception("Couldn't read the usages of %s", logged_iri(iri))
             return unshown()
+        ordered = await read_derived(request, lambda connection: sorted_usages(connection, usages), state)
         if per_subject is None:
             pages = page_count(len(usages), page_size)  # no blank pages for usages counted but not listed
             if page > pages:
                 raise PageNotFoundError(f"page {page} of {pages} listed")
-            ordered = await read_derived(request, lambda connection: sorted_usages(connection, usages), state)
             chunk = ordered[start : start + page_size]
             continued = bool(chunk) and start > 0 and ordered[start - 1].subject == chunk[0].subject
         else:
-            ordered = await read_derived(request, lambda connection: sorted_usages(connection, usages), state)
             runs = [each for _, each in _grouped(ordered)]
             subjects, pages = len(runs), page_count(len(runs), page_size)
             if page > pages:

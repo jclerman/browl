@@ -2091,9 +2091,9 @@
         },
         "required": [
           "iri",
-          "curie",
           "name",
           "href",
+          "curie",
           "types",
           "equivalents"
         ],
@@ -6757,7 +6757,10 @@
             "schema": {
               "default": "exact",
               "description": "`exact`: values that are the whole text, ignoring case and accents; `all` adds values, or their later words, that start with it, as the web search shows.",
-              "pattern": "^(exact|all)$",
+              "enum": [
+                "exact",
+                "all"
+              ],
               "title": "Match",
               "type": "string"
             }
@@ -6813,7 +6816,10 @@
             "schema": {
               "default": "all",
               "description": "`direct`: without values entailed by sub-properties.",
-              "pattern": "^(all|direct)$",
+              "enum": [
+                "all",
+                "direct"
+              ],
               "title": "Values",
               "type": "string"
             }

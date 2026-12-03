@@ -55,6 +55,11 @@ _VALUES = PREFIXES + sparql_file("usage-values.rq")
 _ENTITY = "$entity"
 _NO_SUBJECTS = "VALUES ?subject { }"
 _DIGEST = re.compile(r'"[0-9a-f]+"')  # a literal's digest's hex digits, as `usage_root.object` holds them
+_ROWS = (
+    "SELECT u.position, u.subject, s.iri, u.source, p.iri, u.detail FROM usage AS u"
+    " LEFT JOIN term AS s ON s.id = u.subject_term LEFT JOIN term AS p ON p.id = u.predicate"
+)
+"""The usage table's `usage` rows (`_TableRow`), with their subjects' and predicates' terms, for a `WHERE` to follow."""
 
 
 class TooManyUsagesError(Exception):
@@ -484,7 +489,7 @@ async def read_table_subjects(store: UsageStore, iri: str, start: int, stop: int
         iri: The entity's IRI.
         start: The first subject's place, from 0.
         stop: The place after the last; `start` for none.
-        most: The most usages to read of each subject.
+        most: The most usages to read of each subject, at least 1.
 
     Returns:
         The subjects; None if the IRI isn't an entity's.
@@ -504,12 +509,6 @@ async def read_table_subjects(store: UsageStore, iri: str, start: int, stop: int
     return TableSubjects(count, subjects, usages, sizes)
 
 
-_ROWS = (
-    "SELECT u.position, u.subject, s.iri, u.source, p.iri, u.detail FROM usage AS u"
-    " LEFT JOIN term AS s ON s.id = u.subject_term LEFT JOIN term AS p ON p.id = u.predicate"
-)
-
-
 def _subject_rows(
     connection: sqlite3.Connection, entity: int, start: int, stop: int, most: int
 ) -> tuple[int, int, list[int], list[_TableRow]]:
@@ -522,7 +521,7 @@ def _subject_rows(
     listed, count, subjects = _table_count(connection, entity)
     if subjects == listed:
         stop = min(stop, listed)
-        rows = _usage_rows(connection, entity, start, stop if most > 0 else start)
+        rows = _usage_rows(connection, entity, start, stop)
         return count, subjects, [1] * max(stop - start, 0), rows
     sizes: list[int] = []
     rows = []
