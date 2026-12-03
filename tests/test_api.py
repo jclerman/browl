@@ -173,7 +173,7 @@ def test_ontology(client: TestClient) -> None:
     assert home["meta"]["title"] == "Onto"
     assert home["entity_counts"] == {"class": 12, "object-property": 2, "named-individual": 3}
     assert set(home["axiom_counts"]) <= {kind.value for kind in AxiomCountKind}
-    assert home["entities"] == {}  # the annotations' IRIs, which the test ontology has none of
+    assert home["annotations"]["entities"] == {}  # the annotations' IRIs, which the test ontology has none of
 
 
 @pytest.mark.parametrize(("api", "source"), API_ENUMS.items())
@@ -657,7 +657,8 @@ XSD_STRING = "http://www.w3.org/2001/XMLSchema#string"
 def test_annotations(client: TestClient, overview: None) -> None:
     """Check the annotations panel: by property, with the property's link."""
     panel = get(client, "entity/annotations", iri=HASH)
-    assert panel["iri"] == HASH
+    home = get(client, "ontology")["annotations"]
+    assert set(panel) == set(home)  # one shape on both routes
     assert panel["groups"] == [
         {
             "property": LABEL,

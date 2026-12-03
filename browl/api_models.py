@@ -271,13 +271,14 @@ def annotation_groups(groups: Iterable[browl.annotations.AnnotationGroup] | None
 
 
 class AnnotationsPanel(BaseModel):
-    """An annotations panel: the values, by property, with their axiom annotations.
+    """An annotations panel, an entity's or the ontology's: the values, by property, with their axiom annotations.
 
     Attributes:
         groups: The annotations, by property, each value with its axiom annotations, as the panel orders them; None if
             they couldn't be read, or are too many to show.
         too_many: Whether they're too many to show (`browl.annotations.MAX_ANNOTATIONS`).
         annotations_left_out: Why the values are without their axiom annotations, if they are; else None.
+        entities: The name and page of each IRI they mention, properties included, by IRI.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -285,14 +286,16 @@ class AnnotationsPanel(BaseModel):
     groups: list[AnnotationGroup] | None
     too_many: bool = False
     annotations_left_out: LeftOut | None = None
+    entities: dict[str, EntityRef]
 
 
-def annotations_panel(panel: PanelAnnotations) -> AnnotationsPanel:
-    """Return an annotations panel as the API gives it."""
+def annotations_panel(panel: PanelAnnotations, links: Mapping[str, EntityLink]) -> AnnotationsPanel:
+    """Return an annotations panel as the API gives it, with the links read for the IRIs it mentions."""
     return AnnotationsPanel(
         groups=annotation_groups(panel.groups),
         too_many=panel.too_many,
         annotations_left_out=left_out(panel.annotations_left_out),
+        entities=entity_refs(links, links),
     )
 
 
@@ -309,7 +312,6 @@ class Ontology(BaseModel):
         imports: Its imports, direct and indirect, each loaded, with its triple count, or dropped, with why; None if
             unknown.
         annotations: Its annotations panel.
-        entities: The name and page of each IRI the annotations mention, their properties included, by IRI.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -322,7 +324,6 @@ class Ontology(BaseModel):
     triples: int | None
     imports: list[ImportResult] | None
     annotations: AnnotationsPanel
-    entities: dict[str, EntityRef]
 
 
 class EntityHeader(BaseModel):
@@ -348,27 +349,6 @@ class EntityHeader(BaseModel):
     types: list[EntityType]
     equivalents: list[EntityLink]
     more_equivalents: bool = False
-
-
-class EntityAnnotations(BaseModel):
-    """An entity's annotations panel (`AnnotationsPanel`), with its IRI.
-
-    Attributes:
-        iri: The entity's IRI.
-        groups: Its annotations, by property, each value with its axiom annotations, as the panel orders them; None if
-            they couldn't be read, or are too many to show.
-        too_many: Whether they're too many to show (`browl.annotations.MAX_ANNOTATIONS`).
-        annotations_left_out: Why the values are without their axiom annotations, if they are; else None.
-        entities: The name and page of each IRI they mention, properties included, by IRI.
-    """
-
-    model_config = ConfigDict(frozen=True)
-
-    iri: str
-    groups: list[AnnotationGroup] | None
-    too_many: bool = False
-    annotations_left_out: LeftOut | None = None
-    entities: dict[str, EntityRef]
 
 
 class AxiomSection(BaseModel):

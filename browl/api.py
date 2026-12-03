@@ -29,9 +29,9 @@ from browl import derived
 from browl.admin import SWAGGER_UI_URL, with_root_server
 from browl.api_models import (
     API_TITLE,
+    AnnotationsPanel,
     AxiomCountKind,
     CommonMatch,
-    EntityAnnotations,
     EntityAxioms,
     EntityHeader,
     EntityType,
@@ -47,7 +47,6 @@ from browl.api_models import (
     SearchResult,
     UsageGroup,
     UsagePage,
-    annotation_groups,
     annotations_panel,
     api_value,
     axiom_iris,
@@ -150,8 +149,7 @@ async def ontology(request: Request) -> Ontology:
         prefix_count=home.prefix_count,
         triples=home.triples,
         imports=None if home.imports is None else list(home.imports),
-        annotations=annotations_panel(home.annotations),
-        entities=entity_refs(home.links, home.links),
+        annotations=annotations_panel(home.annotations, home.links),
     )
 
 
@@ -281,18 +279,11 @@ async def entity(request: Request, iri: IRIParam) -> EntityHeader:
 
 
 @router.get("/entity/annotations")
-async def entity_annotations(request: Request, iri: IRIParam) -> EntityAnnotations:
+async def entity_annotations(request: Request, iri: IRIParam) -> AnnotationsPanel:
     """Return an entity's annotations panel: its annotations by property, with their axiom annotations."""
     state = await request.app.state.jobs.current()
     await _entities(request, state, iri)
-    panel, links = await read_annotations_panel(request, state, iri)
-    return EntityAnnotations(
-        iri=iri,
-        groups=annotation_groups(panel.groups),
-        too_many=panel.too_many,
-        annotations_left_out=left_out(panel.annotations_left_out),
-        entities=entity_refs(links, links),
-    )
+    return annotations_panel(*await read_annotations_panel(request, state, iri))
 
 
 @router.get("/entity/axioms")

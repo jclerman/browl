@@ -243,7 +243,7 @@
         ]
       },
       "AnnotationsPanel": {
-        "description": "An annotations panel: the values, by property, with their axiom annotations.\n\nAttributes:\n    groups: The annotations, by property, each value with its axiom annotations, as the panel orders them; None if\n        they couldn't be read, or are too many to show.\n    too_many: Whether they're too many to show (`browl.annotations.MAX_ANNOTATIONS`).\n    annotations_left_out: Why the values are without their axiom annotations, if they are; else None.",
+        "description": "An annotations panel, an entity's or the ontology's: the values, by property, with their axiom annotations.\n\nAttributes:\n    groups: The annotations, by property, each value with its axiom annotations, as the panel orders them; None if\n        they couldn't be read, or are too many to show.\n    too_many: Whether they're too many to show (`browl.annotations.MAX_ANNOTATIONS`).\n    annotations_left_out: Why the values are without their axiom annotations, if they are; else None.\n    entities: The name and page of each IRI they mention, properties included, by IRI.",
         "properties": {
           "annotations_left_out": {
             "anyOf": [
@@ -254,6 +254,13 @@
                 "type": "null"
               }
             ]
+          },
+          "entities": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/EntityRef"
+            },
+            "title": "Entities",
+            "type": "object"
           },
           "groups": {
             "anyOf": [
@@ -276,7 +283,8 @@
           }
         },
         "required": [
-          "groups"
+          "groups",
+          "entities"
         ],
         "title": "AnnotationsPanel",
         "type": "object"
@@ -1969,58 +1977,6 @@
           "kind"
         ],
         "title": "Entity",
-        "type": "object"
-      },
-      "EntityAnnotations": {
-        "description": "An entity's annotations panel (`AnnotationsPanel`), with its IRI.\n\nAttributes:\n    iri: The entity's IRI.\n    groups: Its annotations, by property, each value with its axiom annotations, as the panel orders them; None if\n        they couldn't be read, or are too many to show.\n    too_many: Whether they're too many to show (`browl.annotations.MAX_ANNOTATIONS`).\n    annotations_left_out: Why the values are without their axiom annotations, if they are; else None.\n    entities: The name and page of each IRI they mention, properties included, by IRI.",
-        "properties": {
-          "annotations_left_out": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/LeftOut"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "entities": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/EntityRef"
-            },
-            "title": "Entities",
-            "type": "object"
-          },
-          "groups": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/AnnotationGroup"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Groups"
-          },
-          "iri": {
-            "title": "Iri",
-            "type": "string"
-          },
-          "too_many": {
-            "default": false,
-            "title": "Too Many",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "iri",
-          "groups",
-          "entities"
-        ],
-        "title": "EntityAnnotations",
         "type": "object"
       },
       "EntityAxioms": {
@@ -4811,7 +4767,7 @@
         "type": "object"
       },
       "Ontology": {
-        "description": "The served ontology, as its home page shows it (`browl.home.Home`).\n\nAttributes:\n    meta: Its IRIs, title, version info, reasoner and load time.\n    entity_counts: How many entities have each type, the ontology's own left out; a type with none has no key.\n    axiom_counts: How many of the ontology's own axioms, without its imports, there are of each kind.\n    prefixes: The prefixes the site's CURIEs use, name \u2192 namespace, by name: the first `browl.home.MAX_PREFIXES`.\n    prefix_count: How many prefixes there are in all.\n    triples: How many triples the ontology holds, without its imports; None if unknown.\n    imports: Its imports, direct and indirect, each loaded, with its triple count, or dropped, with why; None if\n        unknown.\n    annotations: Its annotations panel.\n    entities: The name and page of each IRI the annotations mention, their properties included, by IRI.",
+        "description": "The served ontology, as its home page shows it (`browl.home.Home`).\n\nAttributes:\n    meta: Its IRIs, title, version info, reasoner and load time.\n    entity_counts: How many entities have each type, the ontology's own left out; a type with none has no key.\n    axiom_counts: How many of the ontology's own axioms, without its imports, there are of each kind.\n    prefixes: The prefixes the site's CURIEs use, name \u2192 namespace, by name: the first `browl.home.MAX_PREFIXES`.\n    prefix_count: How many prefixes there are in all.\n    triples: How many triples the ontology holds, without its imports; None if unknown.\n    imports: Its imports, direct and indirect, each loaded, with its triple count, or dropped, with why; None if\n        unknown.\n    annotations: Its annotations panel.",
         "properties": {
           "annotations": {
             "$ref": "#/components/schemas/AnnotationsPanel"
@@ -4824,13 +4780,6 @@
               "$ref": "#/components/schemas/AxiomCountKind"
             },
             "title": "Axiom Counts",
-            "type": "object"
-          },
-          "entities": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/EntityRef"
-            },
-            "title": "Entities",
             "type": "object"
           },
           "entity_counts": {
@@ -4891,8 +4840,7 @@
           "prefix_count",
           "triples",
           "imports",
-          "annotations",
-          "entities"
+          "annotations"
         ],
         "title": "Ontology",
         "type": "object"
@@ -6289,7 +6237,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntityAnnotations"
+                  "$ref": "#/components/schemas/AnnotationsPanel"
                 }
               }
             },

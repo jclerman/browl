@@ -2464,11 +2464,11 @@ Settled in P-33:
     of each line's axioms. An equivalent class only the equivalence group implies, which no axiom states, is an IRI in
     the Equivalent To section's `implied_equivalents`.
   - Whatever mentions IRIs names them in one map per response, `entities`: the axioms panel (its axioms, their
-    annotations and implied equivalents), a Usage page's axioms, the annotations panel and the `ontology` route's
-    annotations, each from IRI to `{name, href}` (`EntityRef`): the name the pages show (a display name; for an
-    IRI with no page, a standard vocabulary's prefixed name, `rdfs:label`, else the IRI) and the page's root-relative
-    link, null if it has none here. Objects that are themselves an entity (the header, tree nodes, individuals, search
-    results) keep their own `href`.
+    annotations and implied equivalents), a Usage page's axioms, and the annotations panel (`AnnotationsPanel`, one
+    model and shape for `entity/annotations` and the `ontology` route's `annotations`), each from IRI to `{name, href}`
+    (`EntityRef`): the name the pages show (a display name; for an IRI with no page, a standard vocabulary's prefixed
+    name, `rdfs:label`, else the IRI) and the page's root-relative link, null if it has none here. Objects that are
+    themselves an entity (the header, tree nodes, individuals, search results) keep their own `href`.
   - The header's equivalents are the class's equivalence group's other members, up to `MAX_EQUIVALENTS`, as the
     Overview shows them.
   - `hierarchy=` naming a hierarchy the IRI isn't in, or none for an IRI in no hierarchy (an individual), is 400;
