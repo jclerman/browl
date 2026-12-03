@@ -24,6 +24,7 @@ import browl.derived
 import browl.frames
 import browl.overview
 from browl import owl
+from browl.documented import Described, Documented
 from browl.frames import AxiomGroup
 from browl.hierarchy import TreeNode
 from browl.jobtypes import ImportResult
@@ -46,7 +47,7 @@ def api_value[E: StrEnum](enum: type[E], value: StrEnum) -> E:
     return enum[value.name]
 
 
-class EntityType(StrEnum):
+class EntityType(Documented, StrEnum):
     """An entity's type (`browl.derived.EntityType`), as the API spells it, a punned IRI's each.
 
     The same words name the kind of entity an axiom section is for (`SectionKind`), which adds `datatype`.
@@ -60,10 +61,11 @@ class EntityType(StrEnum):
     NAMED_INDIVIDUAL = "named-individual"
 
 
-class SectionKind(StrEnum):
+class SectionKind(Documented, StrEnum):
     """The kind of entity an axiom section is for (`browl.owl.EntityKind`), as the API spells it.
 
-    Named apart from `browl.owl.EntityKind`, which axioms in responses use, so the schema names each plainly.
+    Not an axiom's entities' kinds (`EntityKind`), which OWL 2 spells, as in `ObjectProperty`: the schema names the two
+    apart.
     """
 
     CLASS = "class"
@@ -74,7 +76,7 @@ class SectionKind(StrEnum):
     NAMED_INDIVIDUAL = "named-individual"
 
 
-class Section(StrEnum):
+class Section(Documented, StrEnum):
     """A section of an entity's frame (`browl.frames.Section`), as the API spells it."""
 
     SUB_CLASS_OF = "sub-class-of"
@@ -98,14 +100,14 @@ class Section(StrEnum):
     OTHER = "other"
 
 
-class LeftOut(StrEnum):
+class LeftOut(Documented, StrEnum):
     """Why a panel's axiom annotations are left out (`browl.axioms.LeftOut`): too many to show, or unreadable."""
 
     TOO_MANY = "too-many"
     FAILED = "failed"
 
 
-class AxiomCountKind(StrEnum):
+class AxiomCountKind(Documented, StrEnum):
     """A kind of axiom the ontology's counts count (`browl.derived.AxiomKind`), as the API spells it."""
 
     LOGICAL = "logical"
@@ -119,7 +121,7 @@ def left_out(value: browl.axioms.LeftOut | None) -> LeftOut | None:
     return None if value is None else api_value(LeftOut, value)
 
 
-class Info(BaseModel):
+class Info(Documented, BaseModel):
     """browl's own name and version.
 
     Attributes:
@@ -133,7 +135,7 @@ class Info(BaseModel):
     version: str
 
 
-class Page[T](BaseModel):
+class Page[T](Documented, BaseModel):
     """One page of a paged route's items.
 
     Attributes:
@@ -153,7 +155,7 @@ class Page[T](BaseModel):
     items: list[T]
 
 
-class EntityRef(BaseModel):
+class EntityRef(Documented, BaseModel):
     """How the API names an IRI that an object mentions, and where its page is: a value of an `entities` map.
 
     Attributes:
@@ -176,7 +178,7 @@ def entity_refs(iris: Iterable[str], links: Mapping[str, EntityLink]) -> dict[st
     }
 
 
-class IRIValue(BaseModel):
+class IRIValue(Documented, BaseModel):
     """An annotation's value that's an IRI (`browl.annotations.IRIValue`).
 
     Attributes:
@@ -192,7 +194,7 @@ class IRIValue(BaseModel):
     annotations: list[owl.Annotation] = []
 
 
-class LiteralValue(BaseModel):
+class LiteralValue(Documented, BaseModel):
     """An annotation's value that's a literal (`browl.annotations.LiteralValue`).
 
     Attributes:
@@ -218,7 +220,7 @@ type AnnotationValue = Annotated[IRIValue | LiteralValue, Field(discriminator="t
 """An annotation's value in the annotations panel."""
 
 
-class AnnotationGroup(BaseModel):
+class AnnotationGroup(Documented, BaseModel):
     """An annotation property's values on an entity (`browl.annotations.AnnotationGroup`).
 
     Attributes:
@@ -255,13 +257,13 @@ def annotation_groups(groups: Iterable[browl.annotations.AnnotationGroup] | None
     ]
 
 
-class AnnotationsPanel(BaseModel):
+class AnnotationsPanel(Documented, BaseModel):
     """An annotations panel, an entity's or the ontology's: the values, by property, with their axiom annotations.
 
     Attributes:
         groups: The annotations, by property, each value with its axiom annotations, as the panel orders them; None if
             they couldn't be read, or are too many to show.
-        too_many: Whether they're too many to show (`browl.annotations.MAX_ANNOTATIONS`).
+        too_many: Whether they're too many to show: more than `browl.annotations.MAX_ANNOTATIONS` (1,000).
         annotations_left_out: Why the values are without their axiom annotations, if they are; else None.
         entities: The name and page of each IRI they mention, properties included, by IRI.
     """
@@ -284,14 +286,15 @@ def annotations_panel(panel: browl.overview.AnnotationsPanel, links: Mapping[str
     )
 
 
-class Ontology(BaseModel):
+class Ontology(Documented, BaseModel):
     """The served ontology, as its home page shows it (`browl.home.Home`).
 
     Attributes:
         meta: Its IRIs, title, version info, reasoner and load time.
         entity_counts: How many entities have each type, the ontology's own left out; a type with none has no key.
         axiom_counts: How many of the ontology's own axioms, without its imports, there are of each kind.
-        prefixes: The prefixes the site's CURIEs use, name → namespace, by name: the first `browl.home.MAX_PREFIXES`.
+        prefixes: The prefixes the site's CURIEs use, name → namespace, by name: the first
+            `browl.home.MAX_PREFIXES` (1,000).
         prefix_count: How many prefixes there are in all.
         triples: How many triples the ontology holds, without its imports; None if unknown.
         imports: Its imports, direct and indirect, each loaded, with its triple count, or dropped, with why; None if
@@ -301,17 +304,17 @@ class Ontology(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    meta: browl.derived.Meta
+    meta: Annotated[browl.derived.Meta, Described(browl.derived.Meta)]
     entity_counts: dict[EntityType, int]
     axiom_counts: dict[AxiomCountKind, int]
     prefixes: dict[str, str]
     prefix_count: int
     triples: int | None
-    imports: list[ImportResult] | None
+    imports: list[Annotated[ImportResult, Described(ImportResult)]] | None
     annotations: AnnotationsPanel
 
 
-class LinkedEntity(BaseModel):
+class LinkedEntity(Documented, BaseModel):
     """An entity named, with a link to its page: the fields of every model that is one.
 
     Attributes:
@@ -338,7 +341,7 @@ class EntityHeader(LinkedEntity):
         types: Its types; a punned IRI has several.
         equivalents: The other members of its class's equivalence group, by IRI, if it's in one: those its axioms
             state, and those the group implies.
-        more_equivalents: Whether the group has more members than `browl.overview.MAX_EQUIVALENTS`, left out.
+        more_equivalents: Whether the group has more members than `browl.overview.MAX_EQUIVALENTS` (1,000), left out.
     """
 
     curie: str | None
@@ -347,7 +350,7 @@ class EntityHeader(LinkedEntity):
     more_equivalents: bool = False
 
 
-class AxiomSection(BaseModel):
+class AxiomSection(Documented, BaseModel):
     """A section of an entity's frame (SubClass Of, Equivalent To, …), with its axioms.
 
     Attributes:
@@ -374,13 +377,13 @@ class AxiomSection(BaseModel):
     implied_equivalents: list[str] = []
 
 
-class EntityAxioms(BaseModel):
+class EntityAxioms(Documented, BaseModel):
     """An entity's logical-axioms panel: its frame's sections, an individual's property assertions among them.
 
     Attributes:
         iri: The entity's IRI.
         sections: The sections, in the order shown; None if the axioms couldn't be read, or are too many to show.
-        too_many: Whether they're too many to show (`browl.axioms.MAX_AXIOMS`).
+        too_many: Whether they're too many to show: more than `browl.axioms.MAX_AXIOMS` (1,000).
         more_equivalents: Whether the class's equivalence group has more members than are shown as implied.
         annotations_left_out: Why the axioms are without their annotations, if they are; else None.
         entities: The name and page of each IRI the sections' axioms, their annotations and implied equivalents
@@ -419,14 +422,14 @@ class HierarchyNode(LinkedEntity):
     descendants: int
 
 
-class Parents(BaseModel):
+class Parents(Documented, BaseModel):
     """An entity's direct parents in a hierarchy.
 
     Attributes:
         iri: The entity's IRI.
         hierarchy: The hierarchy's slug.
         parents: The parents, by name.
-        more: Whether it has more than `browl.hierarchy.MAX_ANCESTORS`, left out.
+        more: Whether it has more than `browl.hierarchy.MAX_ANCESTORS` (300), left out.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -437,7 +440,7 @@ class Parents(BaseModel):
     more: bool = False
 
 
-class UsageGroup(BaseModel):
+class UsageGroup(Documented, BaseModel):
     """A subject's usages of the entity, from its Usage tab, or those with no single subject: a page's item.
 
     Attributes:
@@ -477,7 +480,7 @@ class Individual(LinkedEntity):
         iri: Its IRI.
         name: Its name.
         href: Its page's root-relative link.
-        types: Its first `browl.individuals.MAX_MEMBER_TYPES` types by name, but the class whose tab it's on.
+        types: Its first `browl.individuals.MAX_MEMBER_TYPES` (5) types by name, but the class whose tab it's on.
         more_types: How many more types it has.
     """
 
@@ -485,12 +488,12 @@ class Individual(LinkedEntity):
     more_types: int
 
 
-class IndividualTypes(BaseModel):
+class IndividualTypes(Documented, BaseModel):
     """An individual's direct named types, as its hierarchy column reads them.
 
     Attributes:
         iri: The individual's IRI.
-        types: Its types, by IRI, at most `browl.hierarchy.MAX_ANCESTORS`.
+        types: Its types, by IRI, at most `browl.hierarchy.MAX_ANCESTORS` (300).
         more: Whether it may have more, left out.
     """
 
@@ -501,7 +504,7 @@ class IndividualTypes(BaseModel):
     more: bool = False
 
 
-class PropertyRef(BaseModel):
+class PropertyRef(Documented, BaseModel):
     """A property a search matched through.
 
     Attributes:
@@ -536,7 +539,7 @@ class SearchResult(LinkedEntity):
     exact: bool
 
 
-class CommonMatch(BaseModel):
+class CommonMatch(Documented, BaseModel):
     """A common value that matches the query: on too many entities to list, so counted, not listed (DESIGN.md §2.6).
 
     A name-like value on more than 10% of the ontology's entities, and on at least 1,000 of them
@@ -561,7 +564,7 @@ class CommonMatch(BaseModel):
 
 
 class SearchPage(Page[SearchResult]):
-    """A page of search results, best first; `total` counts at most `browl.search.MAX_COUNT`.
+    """A page of search results, best first; `total` counts at most `browl.search.MAX_COUNT` (1,101).
 
     Attributes:
         common: The common values that match (`CommonMatch`), best first: on the first page only, and empty on later

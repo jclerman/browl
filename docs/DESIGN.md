@@ -2432,7 +2432,14 @@ Settled in P-33:
   schemas each operation inlines to). A small Swagger UI plugin in the template names a union's members by their
   titles in a field's one-line type, `array<(SubClassOf | EquivalentClasses | …)>` rather than
   `array<(object | object | …)>`, by wrapping the hook that hands the JSON Schema views their `getType`; Swagger UI
-  comes from the CDN, so the plugin was checked by hand in a browser, not by the offline browser tests.
+  comes from the CDN, so the plugin was checked by hand in a browser, not by the offline browser tests. The schemas
+  are described from the docstrings (`browl.documented`, with `docstring-parser`): a schema's description is its
+  class's docstring but its sections, and each property's is its `Attributes:` entry, looked up along the class's
+  bases, nearest first, unless the field has one of its own. They're set as the schema is generated, by a
+  `__get_pydantic_json_schema__` hook that the models (`browl.owl.Node` among them), enums and dataclasses mix in, or,
+  for a class in a module the build keys cover, an annotation (`Described`); `__doc__` is unchanged. References meant
+  for developers (a Python name in backticks, a DESIGN.md section, an issue) are taken out, and a test checks that
+  every property is described and none of them are left.
 - **Built** _(P-33)_. The routes are `browl.api`, their models `browl.api_models`, but for the axioms', which are
   `browl.owl`'s (a snapshot test, `tests/data/api-openapi.json`, makes a change to the schema deliberate); they call the
   pages' own reads (`read_annotations_panel` and `read_axioms_panel` read the Overview's panels apart, `read_children`

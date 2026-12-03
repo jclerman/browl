@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from itertools import batched
 
 from browl.derived import Entity
+from browl.documented import Documented
 from browl.pages import cut_name, join_link
 from browl.urls import fallback_path
 
@@ -15,7 +16,7 @@ limit on a statement's parameters."""
 
 
 @dataclass(frozen=True)
-class EntityLink:
+class EntityLink(Documented):
     """How a page shows an entity it mentions.
 
     Attributes:

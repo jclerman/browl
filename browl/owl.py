@@ -39,6 +39,7 @@ from typing import Annotated, Any, ClassVar, TypeGuard, override
 
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, computed_field, model_validator
 
+from browl.documented import Documented
 from browl.names import BUILTIN_PREFIXES
 from browl.rdf import IRI, RDF, XSD, XSD_LEXICAL_FORMS, XSD_STRING
 
@@ -251,7 +252,7 @@ def _is_concrete(node_type: type[Node]) -> bool:
     return isinstance(node_type.model_fields["type"].default, NodeType)
 
 
-class Node(BaseModel):
+class Node(Documented, BaseModel):
     """A node of the tree: an axiom, an expression, an entity or a literal.
 
     A node renders as Manchester syntax tokens (`manchester_tokens`), built from its Manchester layout: a sequence of
@@ -274,7 +275,8 @@ class Node(BaseModel):
     Attributes:
         manchester_layout: The class's Manchester layout (above), when all its nodes share one; else
             `_manchester_layout` builds it.
-        type: The node's type.
+        type: The node's type, which tells the kinds of node apart: OWL 2's name for it, where it has one, as in
+            `SubClassOf`.
     """
 
     model_config = ConfigDict(frozen=True, validate_by_name=True, validate_by_alias=True, serialize_by_alias=True)
@@ -945,7 +947,8 @@ class FacetRestriction(Node):
     """A constraining facet and its value, in a datatype restriction.
 
     Attributes:
-        facet: The facet's IRI (`FACETS`).
+        facet: The facet's IRI, such as `xsd:minInclusive`'s; Manchester syntax writes those OWL 2 names as
+            symbols (`browl.owl.FACETS`).
         value: The value.
     """
 
@@ -1008,8 +1011,11 @@ class Axiom(Node):
     Axiom annotations).
 
     Attributes:
-        annotations: The axiom's annotations, but those left out (past `browl.nesting.MAX_ANNOTATION_DEPTH`, or with a
-            note on the page when too many or unreadable).
+        annotations: The axiom's annotations, but those left out: those nested deeper than
+            `browl.nesting.MAX_ANNOTATION_DEPTH` (49), and all of them when they're too many to show or can't be read,
+            as a page notes (and a response's `annotations_left_out`).
+        manchester: The axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<…>`; its
+            annotations are left out.
     """
 
     annotations: tuple[Annotation, ...] = ()
@@ -1243,8 +1249,8 @@ class SubAnnotationPropertyOf(_SubPropertyOf):
 class SubPropertyChainOf(Axiom):
     """A property chain that implies an object property.
 
-    OWL 2 writes it `SubObjectPropertyOf(ObjectPropertyChain(…) …)`; the OWLAPI as its own kind of axiom, which P-16
-    shows apart.
+    OWL 2 writes it `SubObjectPropertyOf(ObjectPropertyChain(…) …)`; the OWLAPI, and browl, as its own kind of axiom
+    (P-16).
 
     Attributes:
         chain: The object property expressions, in order.

@@ -285,6 +285,46 @@ def test_openapi_snapshot(client: TestClient) -> None:
     )
 
 
+UNDESCRIBED = {"HTTPValidationError", "ValidationError"}
+"""The schemas whose properties may have no description: FastAPI's own, for its 422 responses."""
+
+DEVELOPER_ONLY = re.compile(r"Attributes:|DESIGN\.md|§|`browl\.")
+"""What no description in the API's schema may hold: a docstring's `Attributes:` section, or a reference for browl's
+developers (`browl.documented.public_text`)."""
+
+
+def properties(schema: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return a schema's properties' schemas."""
+    return list(schema.get("properties", {}).values())
+
+
+def test_openapi_descriptions(client: TestClient) -> None:
+    """Check that every property of the API's schemas is described, and that no description is for developers only."""
+    schemas = get(client, "openapi.json")["components"]["schemas"]
+    undescribed = [
+        f"{name}.{key}"
+        for name, schema in schemas.items()
+        if name not in UNDESCRIBED
+        for key, prop in schema.get("properties", {}).items()
+        if not prop.get("description", "").strip()
+    ]
+    assert not undescribed
+    assert {name for name in UNDESCRIBED if schemas[name].get("properties")} == UNDESCRIBED
+    descriptions = [
+        (name, description)
+        for name, schema in schemas.items()
+        for description in (
+            schema.get("description"),
+            *(p.get("description") for p in schema.get("properties", {}).values()),
+        )
+        if description
+    ]
+    assert not [each for each in descriptions if DEVELOPER_ONLY.search(each[1])]
+    assert schemas["UsageGroup"]["properties"]["usages"]["description"].endswith(
+        f"its first {PAGE_USAGES}, so they may be fewer."
+    )
+
+
 def test_openapi_root_path(app: FastAPI) -> None:
     """Check that, under a root path, the schema names it as its server, so "Try it out" calls the right paths."""
     with TestClient(app, root_path="/browl") as client:
@@ -357,6 +397,7 @@ def test_named_unions(client: TestClient) -> None:
     assert schemas["ObjectSomeValuesFrom"]["properties"]["filler"] == {
         "$ref": "#/components/schemas/ClassExpression",
         "title": "Filler",
+        "description": "The class expression.",
     }
     assert named_unions(schema) == schema  # none left to name
 
