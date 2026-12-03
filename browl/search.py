@@ -644,9 +644,8 @@ def _common(
 ) -> tuple[CommonValue, ...]:
     """Return the common values that match a normalized query, of the properties and types it searches.
 
-    They match as indexed values do, only exactly if the query asks that (`SearchQuery.exact`), from the start of
-    the value or of a later word, and rank exact first, then by the
-    property's place, then by normalized value and value.
+    They match as indexed values do, only exactly if the query asks that (`SearchQuery.exact`), from the start of the
+    value or of a later word, and rank exact first, then by the property's place, then by normalized value and value.
     """
     found: dict[tuple[int, str], list[tuple[EntityType, int, int]]] = {}
     keys: dict[tuple[int, str], str] = {}
