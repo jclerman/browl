@@ -136,6 +136,8 @@ class UsageTab(BaseModel):
         remaining_s: While preparing, about how long the usage table's build has left, in seconds
             (`browl.usage_tables.UsageTables.remaining_s`); None if that isn't known.
         too_many: Whether the page's axioms are too large to show (`fetch_usage_fragments`).
+        table_failed: Whether the entity has more usages than `MAX_STREAMED_USAGES` and the usage table's build
+            failed, so they can't be listed until it's built again; the page says they can't be shown.
         annotations_left_out: Why the page's axioms are shown without their annotations, if they are
             (`UsageFragments`); else None.
         links: Each IRI the page mentions, by IRI (`browl.links.read_entity_links`).
@@ -151,6 +153,7 @@ class UsageTab(BaseModel):
     preparing: bool = False
     remaining_s: float | None = None
     too_many: bool = False
+    table_failed: bool = False
     annotations_left_out: LeftOut | None = None
     links: dict[str, EntityLink] = {}
 
@@ -255,7 +258,7 @@ async def read_usage_tab(
     if page > pages:
         raise PageNotFoundError(f"page {page} of {pages}")
 
-    def unshown(preparing: bool = False, too_many: bool = False) -> UsageTab:
+    def unshown(preparing: bool = False, too_many: bool = False, table_failed: bool = False) -> UsageTab:
         """Return the page without its usages, which can't be shown; the page says why."""
         remaining = store.tables.remaining_s(store.generation) if preparing and store.tables is not None else None
         return UsageTab(
@@ -267,6 +270,7 @@ async def read_usage_tab(
             preparing=preparing,
             remaining_s=remaining,
             too_many=too_many,
+            table_failed=table_failed,
         )
 
     sizes: list[int] | None = None
@@ -278,7 +282,7 @@ async def read_usage_tab(
     else:
         if count > MAX_STREAMED_USAGES:
             failed = store.tables is not None and store.tables.failed(store.generation)
-            return unshown(preparing=not failed)
+            return unshown(preparing=not failed, table_failed=failed)
         try:
             usages = await read_usages(store, iri, MAX_STREAMED_USAGES)
         except TooManyUsagesError:  # more listed than counted, which the counts' rules don't allow

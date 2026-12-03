@@ -44,6 +44,9 @@ MAX_TOKENS = 100
 LAST_USED_STEP = timedelta(minutes=1)
 """How stale a token's last use may be before a request records a new one: one write a minute at most, per token."""
 
+MAX_TOKEN_ID = 2**63 - 1
+"""The largest token number the revoke form takes: SQLite's largest integer, past which a lookup would fail."""
+
 MAX_FORM_BYTES = 4096
 """The largest request body the API tokens page's forms accept: a label or a token's number, with room to spare."""
 
@@ -377,7 +380,7 @@ async def create_token(request: Request, label: Annotated[str, Form()] = "") -> 
 
 
 @router.post("/tokens/revoke", response_class=HTMLResponse, dependencies=[Depends(same_origin)])
-async def revoke_token(request: Request, token_id: Annotated[int, Form(alias="id")]) -> Response:
+async def revoke_token(request: Request, token_id: Annotated[int, Form(alias="id", ge=1, le=MAX_TOKEN_ID)]) -> Response:
     """Revoke one of the admin's API tokens, then show the list; one already revoked is no error."""
     user: str | None = request.state.user
     if user is None:

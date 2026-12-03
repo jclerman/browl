@@ -473,6 +473,13 @@ def test_former_admin_tokens_unreadable(data_dir: Path, monkeypatch: pytest.Monk
         assert client.get(f"{API}/info").status_code == 200
 
 
+@pytest.mark.parametrize("token_id", ["0", str(2**63)])
+def test_revoke_out_of_range(secured: TestClient, data_dir: Path, token_id: str) -> None:
+    """Check that a token number no token can have is refused as invalid, not a server error."""
+    sign_in(secured, data_dir, SEED)
+    assert secured.post(f"{TOKENS}/revoke", data={"id": token_id}, headers=SAME_SITE).status_code == 422
+
+
 def test_revoke_only_own(secured: TestClient, data_dir: Path) -> None:
     """Check that an admin can't revoke another's token, nor see it listed."""
     store = TokenStore(data_dir / STATE_DB)
@@ -828,6 +835,16 @@ def test_group_lists_all_members(client: TestClient, monkeypatch: pytest.MonkeyP
     assert names(node["equivalents"]) == ["Alias2", "same"]
 
 
+def test_group_members_capped(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a node lists at most `MAX_NODE_EQUIVALENTS` other members of its group, and counts them all."""
+    [node] = get(client, "entity/parents", iri=ex("Sub"))["parents"]
+    assert (node["equivalent_count"], node["more_equivalents"]) == (2, False)
+    monkeypatch.setattr(browl.api, "_GROUP_NAMES", 2)  # the representative, and one other member
+    [node] = get(client, "entity/parents", iri=ex("Sub"))["parents"]
+    assert (names(node["equivalents"]), node["equivalent_count"], node["more_equivalents"]) == (["Alias2"], 2, True)
+    assert browl.api.MAX_NODE_EQUIVALENTS == 100
+
+
 def test_children(client: TestClient) -> None:
     """Check a page of children, by name, in the page envelope; a group's children under any member."""
     page = get(client, "entity/children", iri=ex("Top"))
@@ -1075,6 +1092,13 @@ def test_search_total_inexact(client: TestClient, monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(browl.api, "MAX_COUNT", 1)
     page = get(client, "search", q="heart", match="all", page_size=1)
     assert (page["total"], page["total_exact"]) == (1, False)
+
+
+def test_search_properties_capped(client: TestClient) -> None:
+    """Check that a search with more than `MAX_SEARCH_PROPERTIES` `property=` values is 400."""
+    properties = [LABEL] * (browl.api.MAX_SEARCH_PROPERTIES + 1)
+    assert error(client, "search", 400, q="heart", property=properties)[0]["loc"] == ["query", "property"]
+    assert get(client, "search", q="heart", property=properties[1:])["total"] == 1
 
 
 def test_search_bad_query(client: TestClient) -> None:

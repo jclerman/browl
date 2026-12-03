@@ -2388,10 +2388,12 @@ Settled in P-33:
 - **Hierarchies.** `hierarchy=` takes a tree page's slug (`classes`, `object-properties`, `data-properties`,
   `annotation-properties`); relation trees (U-38) will add slugs from O-12's configuration, and a response then also
   names the tree's property by IRI. Left out, it's the hierarchy of the entity's type; an IRI with types in more than
-  one hierarchy (punning) gets 400, listing them. A node of an equivalence group lists all its members, not
-  `MAX_GROUP_NAMES`. A class's children are its subclasses; its members, and an individual's types, have their own
-  routes. Later: several hierarchies in one request, and, for relation trees, where an edge came from
-  (`SubClassOf(P some D)` or an equivalence definition), an optional field the models can gain without breaking.
+  one hierarchy (punning) gets 400, listing them. A node of an equivalence group lists more of its members than a tree's
+  label (`MAX_GROUP_NAMES`): up to `MAX_NODE_EQUIVALENTS` (100), with their count (`equivalent_count`) and whether some
+  are left out (`more_equivalents`), as a group has no bound and a page holds up to 1,000 nodes. A class's children are
+  its subclasses; its members, and an individual's types, have their own routes. Later: several hierarchies in one
+  request, and, for relation trees, where an edge came from (`SubClassOf(P some D)` or an equivalence definition), an
+  optional field the models can gain without breaking.
 - **Paging.** Paged routes take a 1-based `page=` and `page_size=`, which defaults to the HTML page's size (Usage's
   apart) and may not exceed a per-route maximum (400 if it does, not a smaller page): children and roots 500
   (`CHILD_PAGE`), up to 1,000; Usage 25 subjects (`USAGE_PAGE`), up to 100; individuals 50 (`PAGE_MEMBERS`), up to 500;
@@ -2406,11 +2408,12 @@ Settled in P-33:
   has one map from each IRI they mention to its display name and page (`entities`, below). Other representations
   (e.g. OBOGraphs JSON) can be added later as further fields, without changing these.
 - **Search.** `match=exact|all`, default `exact`: a result's value is the whole query (after normalization, so
-  case-insensitively), on any searched property, so "chest" matches an entity whose synonym is "Chest", not one
-  labeled "chest wall"; `all` adds prefix matches, as the web search shows. The web search is unchanged. `type=` and
-  `property=` (repeated) filter as in U-10, and with no `property=` the same properties are searched as by the web
-  search. Each result gives the entity, the value matched, the property it matched through (IRI and display name, e.g.
-  `rdfs:label`, exact synonym) and whether the match is exact. No autocomplete route.
+  case-insensitively), on any searched property, so "chest" matches an entity whose synonym is "Chest", not one labeled
+  "chest wall"; `all` adds prefix matches, as the web search shows. The web search is unchanged. `type=` and `property=`
+  (repeated, at most `MAX_SEARCH_PROPERTIES`, 100, else 400) filter as in U-10, and with no `property=` the same
+  properties are searched as by the web search. Each result gives the entity, the value matched, the property it matched
+  through (IRI and display name, e.g. `rdfs:label`, exact synonym) and whether the match is exact. No autocomplete
+  route.
 - **Access.** The routes marked API require an API token (`Authorization: Bearer …`) or an admin's session cookie
   (for Swagger UI's "Try it out" on the same site); for now a token is valid only while its owner is an admin
   ([2.11](#211-authentication-and-admins)). Later, an "api-access" permission on a role of its own (name TBD) replaces
@@ -2430,28 +2433,27 @@ Settled in P-33:
   (`SWAGGER_UI_INTEGRITY`), and a test fails if the pinned version has none. The pages stay exempt from the pages'
   policy, for their inline init script. `admin/docs` keeps documenting every route.
 - **Built** _(P-33)_. The routes are `browl.api`, their models `browl.api_models`, but for the axioms', which are
-  `browl.owl`'s (a snapshot test, `tests/data/api-openapi.json`, makes a change to the schema deliberate); they call
-  the pages' own reads (`read_annotations_panel` and `read_axioms_panel` read the Overview's panels apart,
-  `read_children` and `read_nodes` take `group_names=None` for every member of a group, `read_usage_tab` and
-  `read_member_page` a page size, `read_usage_tab` also `per_subject` to page by subject, `SearchQuery.exact` stops
-  before the prefix matches).
-  Details settled while building:
+  `browl.owl`'s (a snapshot test, `tests/data/api-openapi.json`, makes a change to the schema deliberate); they call the
+  pages' own reads (`read_annotations_panel` and `read_axioms_panel` read the Overview's panels apart, `read_children`
+  and `read_nodes` take a larger `group_names`, `read_usage_tab` and `read_member_page` a page size, `read_usage_tab`
+  also `per_subject` to page by subject, `SearchQuery.exact` stops before the prefix matches). Details settled while
+  building:
   - A page past the last is 404 (page 1 always exists, empty if there's nothing); for search, while its total is
     exact. `page` is at most 10⁹.
-  - The Usage page is paged by subject: its `items` are the usages by subject, as the tab groups them, the usages
-    with no single subject as one, and `page_size` and `total` count them; `usages` gives the entity's count, as the
-    tab's label. A group lists the axioms of its subject's first `PAGE_USAGES` (50) usages, and says how many it has
-    in all (`usages`), so a page holds at most 100 × 50; a page of such subjects can be too large to give (500), when
-    a smaller `page_size` helps. That's the Usage tab's caps on a page's fragments (2.8: 64 MiB, 5,000 IRIs, 2,000
-    axiom annotations); the annotations bind first, on `hasDbXref`'s pages, whose usages are axiom annotations. No
-    page of Uberon, HPO or NCBITaxon comes near: at 100 subjects, the most were 1,389 annotations (Uberon's
-    `hasDbXref`, 1,537 usages), 322 IRIs and 1.1 MB, every page of Uberon and HPO measured and NCBITaxon's largest;
-    at 25, 443 annotations. From the usage table, a page is one range of `usage_subject` and a capped range of
-    `usage` per subject, or one range of `usage` where each subject has one usage (2.5); before it's built, the
-    stream is grouped as the tab's is. The HTML tab still pages by usage. A heavily used entity's usages waiting for
-    the usage table get 503 with `Retry-After` (the tab's poll interval); usages or an individual's types that can't
-    be read get 500. The annotations and axioms panels report theirs as the page does: no groups, with `too_many` or a
-    reason annotations were left out.
+  - The Usage page is paged by subject: its `items` are the usages by subject, as the tab groups them, the usages with
+    no single subject as one, and `page_size` and `total` count them; `usages` gives the entity's count, as the tab's
+    label. A group lists the axioms of its subject's first `PAGE_USAGES` (50) usages, and says how many it has in all
+    (`usages`), so a page holds at most 100 × 50; a page of such subjects can be too large to give (500), when a smaller
+    `page_size` helps. That's the Usage tab's caps on a page's fragments (2.8: 64 MiB, 5,000 IRIs, 2,000 axiom
+    annotations); the annotations bind first, on `hasDbXref`'s pages, whose usages are axiom annotations. No page of
+    Uberon, HPO or NCBITaxon comes near: at 100 subjects, the most were 1,389 annotations (Uberon's `hasDbXref`, 1,537
+    usages), 322 IRIs and 1.1 MB, every page of Uberon and HPO measured and NCBITaxon's largest; at 25, 443 annotations.
+    From the usage table, a page is one range of `usage_subject` and a capped range of `usage` per subject, or one range
+    of `usage` where each subject has one usage (2.5); before it's built, the stream is grouped as the tab's is. The
+    HTML tab still pages by usage. A heavily used entity's usages waiting for the usage table get 503 with `Retry-After`
+    (the tab's poll interval); usages or an individual's types that can't be read get 500, as do an entity's usages too
+    many to stream when the usage table's build failed, saying so. The annotations and axioms panels report theirs as
+    the page does: no groups, with `too_many` or a reason annotations were left out.
   - Every enumerated value the API's own fields give or take is in lower case, its words joined by dashes: entity types
     (`class`, `object-property`, `named-individual`, …) in the header, search's `type=`, its results and common
     values, and the ontology's counts; a frame section (`sub-class-of`) and its `entity_kind`, in the same words as

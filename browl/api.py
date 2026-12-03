@@ -102,6 +102,12 @@ MAX_USAGE_PAGE = 100
 MAX_MEMBER_PAGE = 500
 """The largest `page_size` of a page of individuals."""
 
+MAX_NODE_EQUIVALENTS = 100
+"""The most other members of its equivalence group a hierarchy node lists; it counts them all."""
+
+MAX_SEARCH_PROPERTIES = 100
+"""The most `property=` values a search takes."""
+
 MAX_PAGE = 1_000_000_000
 """The largest `page` any paged route takes: far past any ontology's last, but small enough to keep offsets in range."""
 
@@ -110,6 +116,9 @@ PUBLIC_PATHS = ("info", "docs", "openapi.json")
 
 _PREFLIGHT_MAX_AGE_S = 600
 """How long a browser may keep a preflight request's answer."""
+
+_GROUP_NAMES = MAX_NODE_EQUIVALENTS + 1
+"""The `group_names` of the hierarchy's reads (`browl.hierarchy.read_nodes`), which count the representative."""
 
 public = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Public"])
 """The routes anyone may use."""
@@ -318,7 +327,7 @@ async def entity_parents(request: Request, iri: IRIParam, hierarchy: HierarchyPa
             return None
         # The node, then its parents, first in the walk: one more than the cap tells whether there are more.
         parents = read_ancestors_of(connection, tree.hierarchy, [node], MAX_ANCESTORS + 2).get(node, [])
-        nodes = read_nodes(connection, tree.hierarchy, parents[:MAX_ANCESTORS], prefix, root, group_names=None)
+        nodes = read_nodes(connection, tree.hierarchy, parents[:MAX_ANCESTORS], prefix, root, _GROUP_NAMES)
         return Parents(
             iri=iri,
             hierarchy=tree.slug,
@@ -363,7 +372,7 @@ async def entity_children(
         if node is None:
             return None
         offset = (page - 1) * page_size
-        children = read_children(connection, tree.hierarchy, node, prefix, root, offset, page_size, group_names=None)
+        children = read_children(connection, tree.hierarchy, node, prefix, root, offset, page_size, _GROUP_NAMES)
         return children.total, [hierarchy_node(each) for each in children.nodes]
 
     found = await read_derived(request, read, state)
@@ -388,7 +397,7 @@ async def tree_roots(
 
     def read(connection: sqlite3.Connection) -> tuple[int, list[HierarchyNode]]:
         offset = (page - 1) * page_size
-        roots = read_children(connection, tree.hierarchy, None, prefix, root, offset, page_size, group_names=None)
+        roots = read_children(connection, tree.hierarchy, None, prefix, root, offset, page_size, _GROUP_NAMES)
         return roots.total, [hierarchy_node(each) for each in roots.nodes]
 
     return _child_page(page, page_size, *await read_derived(request, read))
@@ -423,6 +432,11 @@ async def entity_usage(
         )
     if usage.too_many:
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "The page's usages are too large to give.")
+    if usage.table_failed:
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "The entity has too many usages to list without the usage table, whose build failed.",
+        )
     if usage.groups is None or usage.count is None or usage.subjects is None:
         raise _unreadable("usages")
     links = usage.links
@@ -533,7 +547,11 @@ async def search(
         Query(description="The entity types to find, e.g. `class` or `object-property`; all if none."),
     ] = None,
     property: Annotated[
-        list[str] | None, Query(description="The properties to search, by IRI; those the web search does if none.")
+        list[str] | None,
+        Query(
+            description="The properties to search, by IRI; those the web search does if none.",
+            max_length=MAX_SEARCH_PROPERTIES,
+        ),
     ] = None,
     values: Annotated[
         str, Query(pattern="^(all|direct)$", description="`direct`: without values entailed by sub-properties.")

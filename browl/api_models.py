@@ -407,7 +407,10 @@ class HierarchyNode(BaseModel):
         iri: Its representative's IRI.
         name: Its representative's name.
         href: Its representative's page's root-relative link.
-        equivalents: Every other member of its equivalence group, by name; empty if it's no group.
+        equivalents: The other members of its equivalence group, by name, the first `browl.api.MAX_NODE_EQUIVALENTS`
+            (100); empty if it's no group.
+        equivalent_count: How many other members its group has in all.
+        more_equivalents: Whether its group has more other members than `equivalents` lists.
         children: How many immediate children it has.
         descendants: How many distinct descendants it has.
     """
@@ -418,6 +421,8 @@ class HierarchyNode(BaseModel):
     name: str
     href: str | None
     equivalents: list[EntityLink]
+    equivalent_count: int = 0
+    more_equivalents: bool = False
     children: int
     descendants: int
 
@@ -632,6 +637,8 @@ def hierarchy_node(node: TreeNode) -> HierarchyNode:
         name=node.link.name,
         href=node.link.href,
         equivalents=node.equivalents,
+        equivalent_count=len(node.equivalents) + node.more_equivalents,
+        more_equivalents=node.more_equivalents > 0,
         children=node.children,
         descendants=node.descendants,
     )

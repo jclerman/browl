@@ -564,6 +564,11 @@ def test_preparing_polls(client: TestClient, monkeypatch: pytest.MonkeyPatch) ->
     page = panel(client, "Animal").text
     assert preparing(page) is None
     assert MESSAGE in page
+    api = client.get("/_browl/api/v1/entity/usage", params={"iri": f"{NS}Animal"})
+    assert (api.status_code, api.json()) == (
+        500,
+        {"detail": "The entity has too many usages to list without the usage table, whose build failed."},
+    )
 
 
 def test_no_usages(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

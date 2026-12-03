@@ -2653,7 +2653,7 @@
         "type": "object"
       },
       "HierarchyNode": {
-        "description": "A node of a hierarchy: an entity, or a group of equivalent classes, which its representative stands for.\n\nAttributes:\n    iri: Its representative's IRI.\n    name: Its representative's name.\n    href: Its representative's page's root-relative link.\n    equivalents: Every other member of its equivalence group, by name; empty if it's no group.\n    children: How many immediate children it has.\n    descendants: How many distinct descendants it has.",
+        "description": "A node of a hierarchy: an entity, or a group of equivalent classes, which its representative stands for.\n\nAttributes:\n    iri: Its representative's IRI.\n    name: Its representative's name.\n    href: Its representative's page's root-relative link.\n    equivalents: The other members of its equivalence group, by name, the first `browl.api.MAX_NODE_EQUIVALENTS`\n        (100); empty if it's no group.\n    equivalent_count: How many other members its group has in all.\n    more_equivalents: Whether its group has more other members than `equivalents` lists.\n    children: How many immediate children it has.\n    descendants: How many distinct descendants it has.",
         "properties": {
           "children": {
             "title": "Children",
@@ -2661,6 +2661,11 @@
           },
           "descendants": {
             "title": "Descendants",
+            "type": "integer"
+          },
+          "equivalent_count": {
+            "default": 0,
+            "title": "Equivalent Count",
             "type": "integer"
           },
           "equivalents": {
@@ -2684,6 +2689,11 @@
           "iri": {
             "title": "Iri",
             "type": "string"
+          },
+          "more_equivalents": {
+            "default": false,
+            "title": "More Equivalents",
+            "type": "boolean"
           },
           "name": {
             "title": "Name",
@@ -6784,6 +6794,7 @@
                   "items": {
                     "type": "string"
                   },
+                  "maxItems": 100,
                   "type": "array"
                 },
                 {
