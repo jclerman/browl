@@ -14,9 +14,9 @@ annotation, a `browl.owl` node, values keep OWL's spelling: `"type": "SubClassOf
 
 from collections.abc import Iterable, Mapping
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
 
 import browl.annotations
 import browl.axioms
@@ -32,6 +32,13 @@ from browl.overview import shown_name
 
 API_TITLE = "browl JSON API"
 """The title of the API's OpenAPI schema and docs page."""
+
+NAMED_UNIONS: dict[str, Any] = {
+    "AnyAxiom": owl.AnyAxiom,
+    "ClassExpression": owl.ClassExpression,
+    "DataRange": owl.DataRange,
+}
+"""The unions of `browl.owl`'s nodes that the OpenAPI schema names as schemas of their own (`named_unions`)."""
 
 
 def api_value[E: StrEnum](enum: type[E], value: StrEnum) -> E:
@@ -622,3 +629,44 @@ def hierarchy_node(node: TreeNode) -> HierarchyNode:
 def linked(iris: Iterable[str], links: Mapping[str, EntityLink]) -> list[EntityLink]:
     """Return IRIs' links, an IRI without a page as text (`browl.links.no_link`)."""
     return [_link(iri, links) for iri in iris]
+
+
+def named_unions(schema: dict[str, Any]) -> dict[str, Any]:
+    """Return an OpenAPI schema with each union of `NAMED_UNIONS` a schema of its own, which its uses reference.
+
+    Pydantic writes a union out in full wherever a field has it, so class expressions, which nest class expressions,
+    refer to each other directly: a tool that inlines references, cutting each chain only where a schema repeats in
+    it, builds a tree with a branch for each order of the union's members, more than any browser can. Swagger UI does,
+    when an operation whose response has axioms is opened, and freezes. Through a named union, each chain repeats the
+    union's schema within two steps.
+    """
+    kinds = {_union_kinds(TypeAdapter(union).json_schema()): name for name, union in NAMED_UNIONS.items()}
+    named: dict[str, dict[str, Any]] = {}
+
+    def walk(node: Any) -> Any:
+        if isinstance(node, list):
+            return [walk(each) for each in node]
+        if not isinstance(node, dict):
+            return node
+        name = kinds.get(_union_kinds(node))
+        if name is None:
+            return {key: walk(value) for key, value in node.items()}
+        union = ("oneOf", "discriminator")
+        named.setdefault(name, {key: walk(node[key]) for key in union})
+        return {"$ref": f"#/components/schemas/{name}"} | {
+            key: walk(value) for key, value in node.items() if key not in union
+        }
+
+    walked: dict[str, Any] = walk(schema)
+    if named:
+        components = walked.setdefault("components", {})
+        components["schemas"] = dict(sorted((components.get("schemas", {}) | named).items()))
+    return walked
+
+
+def _union_kinds(node: dict[str, Any]) -> frozenset[str] | None:
+    """Return the `type` values of a discriminated union's schema's members; None if it's no such union's."""
+    discriminator = node.get("discriminator")
+    if not isinstance(discriminator, dict) or discriminator.get("propertyName") != "type" or "oneOf" not in node:
+        return None
+    return frozenset(discriminator.get("mapping", {}))

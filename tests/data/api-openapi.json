@@ -309,6 +309,167 @@
         "title": "AnonymousIndividual",
         "type": "object"
       },
+      "AnyAxiom": {
+        "discriminator": {
+          "mapping": {
+            "AnnotationAssertion": "#/components/schemas/AnnotationAssertion",
+            "AnnotationPropertyDomain": "#/components/schemas/AnnotationPropertyDomain",
+            "AnnotationPropertyRange": "#/components/schemas/AnnotationPropertyRange",
+            "AsymmetricObjectProperty": "#/components/schemas/AsymmetricObjectProperty",
+            "ClassAssertion": "#/components/schemas/ClassAssertion",
+            "DataPropertyAssertion": "#/components/schemas/DataPropertyAssertion",
+            "DataPropertyDomain": "#/components/schemas/DataPropertyDomain",
+            "DataPropertyRange": "#/components/schemas/DataPropertyRange",
+            "DatatypeDefinition": "#/components/schemas/DatatypeDefinition",
+            "DifferentIndividuals": "#/components/schemas/DifferentIndividuals",
+            "DisjointClasses": "#/components/schemas/DisjointClasses",
+            "DisjointDataProperties": "#/components/schemas/DisjointDataProperties",
+            "DisjointObjectProperties": "#/components/schemas/DisjointObjectProperties",
+            "DisjointUnion": "#/components/schemas/DisjointUnion",
+            "EquivalentClasses": "#/components/schemas/EquivalentClasses",
+            "EquivalentDataProperties": "#/components/schemas/EquivalentDataProperties",
+            "EquivalentObjectProperties": "#/components/schemas/EquivalentObjectProperties",
+            "FunctionalDataProperty": "#/components/schemas/FunctionalDataProperty",
+            "FunctionalObjectProperty": "#/components/schemas/FunctionalObjectProperty",
+            "HasKey": "#/components/schemas/HasKey",
+            "InverseFunctionalObjectProperty": "#/components/schemas/InverseFunctionalObjectProperty",
+            "InverseObjectProperties": "#/components/schemas/InverseObjectProperties",
+            "IrreflexiveObjectProperty": "#/components/schemas/IrreflexiveObjectProperty",
+            "NegativeDataPropertyAssertion": "#/components/schemas/NegativeDataPropertyAssertion",
+            "NegativeObjectPropertyAssertion": "#/components/schemas/NegativeObjectPropertyAssertion",
+            "ObjectPropertyAssertion": "#/components/schemas/ObjectPropertyAssertion",
+            "ObjectPropertyDomain": "#/components/schemas/ObjectPropertyDomain",
+            "ObjectPropertyRange": "#/components/schemas/ObjectPropertyRange",
+            "OtherAxiom": "#/components/schemas/OtherAxiom",
+            "ReflexiveObjectProperty": "#/components/schemas/ReflexiveObjectProperty",
+            "SameIndividual": "#/components/schemas/SameIndividual",
+            "SubAnnotationPropertyOf": "#/components/schemas/SubAnnotationPropertyOf",
+            "SubClassOf": "#/components/schemas/SubClassOf",
+            "SubDataPropertyOf": "#/components/schemas/SubDataPropertyOf",
+            "SubObjectPropertyOf": "#/components/schemas/SubObjectPropertyOf",
+            "SubPropertyChainOf": "#/components/schemas/SubPropertyChainOf",
+            "SymmetricObjectProperty": "#/components/schemas/SymmetricObjectProperty",
+            "TransitiveObjectProperty": "#/components/schemas/TransitiveObjectProperty"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SubClassOf"
+          },
+          {
+            "$ref": "#/components/schemas/EquivalentClasses"
+          },
+          {
+            "$ref": "#/components/schemas/DisjointClasses"
+          },
+          {
+            "$ref": "#/components/schemas/DisjointUnion"
+          },
+          {
+            "$ref": "#/components/schemas/HasKey"
+          },
+          {
+            "$ref": "#/components/schemas/SubObjectPropertyOf"
+          },
+          {
+            "$ref": "#/components/schemas/SubPropertyChainOf"
+          },
+          {
+            "$ref": "#/components/schemas/EquivalentObjectProperties"
+          },
+          {
+            "$ref": "#/components/schemas/DisjointObjectProperties"
+          },
+          {
+            "$ref": "#/components/schemas/InverseObjectProperties"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectPropertyDomain"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectPropertyRange"
+          },
+          {
+            "$ref": "#/components/schemas/FunctionalObjectProperty"
+          },
+          {
+            "$ref": "#/components/schemas/InverseFunctionalObjectProperty"
+          },
+          {
+            "$ref": "#/components/schemas/ReflexiveObjectProperty"
+          },
+          {
+            "$ref": "#/components/schemas/IrreflexiveObjectProperty"
+          },
+          {
+            "$ref": "#/components/schemas/SymmetricObjectProperty"
+          },
+          {
+            "$ref": "#/components/schemas/AsymmetricObjectProperty"
+          },
+          {
+            "$ref": "#/components/schemas/TransitiveObjectProperty"
+          },
+          {
+            "$ref": "#/components/schemas/SubDataPropertyOf"
+          },
+          {
+            "$ref": "#/components/schemas/EquivalentDataProperties"
+          },
+          {
+            "$ref": "#/components/schemas/DisjointDataProperties"
+          },
+          {
+            "$ref": "#/components/schemas/DataPropertyDomain"
+          },
+          {
+            "$ref": "#/components/schemas/DataPropertyRange"
+          },
+          {
+            "$ref": "#/components/schemas/FunctionalDataProperty"
+          },
+          {
+            "$ref": "#/components/schemas/DatatypeDefinition"
+          },
+          {
+            "$ref": "#/components/schemas/ClassAssertion"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectPropertyAssertion"
+          },
+          {
+            "$ref": "#/components/schemas/NegativeObjectPropertyAssertion"
+          },
+          {
+            "$ref": "#/components/schemas/DataPropertyAssertion"
+          },
+          {
+            "$ref": "#/components/schemas/NegativeDataPropertyAssertion"
+          },
+          {
+            "$ref": "#/components/schemas/SameIndividual"
+          },
+          {
+            "$ref": "#/components/schemas/DifferentIndividuals"
+          },
+          {
+            "$ref": "#/components/schemas/SubAnnotationPropertyOf"
+          },
+          {
+            "$ref": "#/components/schemas/AnnotationPropertyDomain"
+          },
+          {
+            "$ref": "#/components/schemas/AnnotationPropertyRange"
+          },
+          {
+            "$ref": "#/components/schemas/AnnotationAssertion"
+          },
+          {
+            "$ref": "#/components/schemas/OtherAxiom"
+          }
+        ]
+      },
       "AsymmetricObjectProperty": {
         "description": "An object property is asymmetric.\n\nAttributes:\n    property: The object property expression.",
         "properties": {
@@ -374,165 +535,7 @@
         "properties": {
           "axioms": {
             "items": {
-              "discriminator": {
-                "mapping": {
-                  "AnnotationAssertion": "#/components/schemas/AnnotationAssertion",
-                  "AnnotationPropertyDomain": "#/components/schemas/AnnotationPropertyDomain",
-                  "AnnotationPropertyRange": "#/components/schemas/AnnotationPropertyRange",
-                  "AsymmetricObjectProperty": "#/components/schemas/AsymmetricObjectProperty",
-                  "ClassAssertion": "#/components/schemas/ClassAssertion",
-                  "DataPropertyAssertion": "#/components/schemas/DataPropertyAssertion",
-                  "DataPropertyDomain": "#/components/schemas/DataPropertyDomain",
-                  "DataPropertyRange": "#/components/schemas/DataPropertyRange",
-                  "DatatypeDefinition": "#/components/schemas/DatatypeDefinition",
-                  "DifferentIndividuals": "#/components/schemas/DifferentIndividuals",
-                  "DisjointClasses": "#/components/schemas/DisjointClasses",
-                  "DisjointDataProperties": "#/components/schemas/DisjointDataProperties",
-                  "DisjointObjectProperties": "#/components/schemas/DisjointObjectProperties",
-                  "DisjointUnion": "#/components/schemas/DisjointUnion",
-                  "EquivalentClasses": "#/components/schemas/EquivalentClasses",
-                  "EquivalentDataProperties": "#/components/schemas/EquivalentDataProperties",
-                  "EquivalentObjectProperties": "#/components/schemas/EquivalentObjectProperties",
-                  "FunctionalDataProperty": "#/components/schemas/FunctionalDataProperty",
-                  "FunctionalObjectProperty": "#/components/schemas/FunctionalObjectProperty",
-                  "HasKey": "#/components/schemas/HasKey",
-                  "InverseFunctionalObjectProperty": "#/components/schemas/InverseFunctionalObjectProperty",
-                  "InverseObjectProperties": "#/components/schemas/InverseObjectProperties",
-                  "IrreflexiveObjectProperty": "#/components/schemas/IrreflexiveObjectProperty",
-                  "NegativeDataPropertyAssertion": "#/components/schemas/NegativeDataPropertyAssertion",
-                  "NegativeObjectPropertyAssertion": "#/components/schemas/NegativeObjectPropertyAssertion",
-                  "ObjectPropertyAssertion": "#/components/schemas/ObjectPropertyAssertion",
-                  "ObjectPropertyDomain": "#/components/schemas/ObjectPropertyDomain",
-                  "ObjectPropertyRange": "#/components/schemas/ObjectPropertyRange",
-                  "OtherAxiom": "#/components/schemas/OtherAxiom",
-                  "ReflexiveObjectProperty": "#/components/schemas/ReflexiveObjectProperty",
-                  "SameIndividual": "#/components/schemas/SameIndividual",
-                  "SubAnnotationPropertyOf": "#/components/schemas/SubAnnotationPropertyOf",
-                  "SubClassOf": "#/components/schemas/SubClassOf",
-                  "SubDataPropertyOf": "#/components/schemas/SubDataPropertyOf",
-                  "SubObjectPropertyOf": "#/components/schemas/SubObjectPropertyOf",
-                  "SubPropertyChainOf": "#/components/schemas/SubPropertyChainOf",
-                  "SymmetricObjectProperty": "#/components/schemas/SymmetricObjectProperty",
-                  "TransitiveObjectProperty": "#/components/schemas/TransitiveObjectProperty"
-                },
-                "propertyName": "type"
-              },
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/SubClassOf"
-                },
-                {
-                  "$ref": "#/components/schemas/EquivalentClasses"
-                },
-                {
-                  "$ref": "#/components/schemas/DisjointClasses"
-                },
-                {
-                  "$ref": "#/components/schemas/DisjointUnion"
-                },
-                {
-                  "$ref": "#/components/schemas/HasKey"
-                },
-                {
-                  "$ref": "#/components/schemas/SubObjectPropertyOf"
-                },
-                {
-                  "$ref": "#/components/schemas/SubPropertyChainOf"
-                },
-                {
-                  "$ref": "#/components/schemas/EquivalentObjectProperties"
-                },
-                {
-                  "$ref": "#/components/schemas/DisjointObjectProperties"
-                },
-                {
-                  "$ref": "#/components/schemas/InverseObjectProperties"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectPropertyDomain"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectPropertyRange"
-                },
-                {
-                  "$ref": "#/components/schemas/FunctionalObjectProperty"
-                },
-                {
-                  "$ref": "#/components/schemas/InverseFunctionalObjectProperty"
-                },
-                {
-                  "$ref": "#/components/schemas/ReflexiveObjectProperty"
-                },
-                {
-                  "$ref": "#/components/schemas/IrreflexiveObjectProperty"
-                },
-                {
-                  "$ref": "#/components/schemas/SymmetricObjectProperty"
-                },
-                {
-                  "$ref": "#/components/schemas/AsymmetricObjectProperty"
-                },
-                {
-                  "$ref": "#/components/schemas/TransitiveObjectProperty"
-                },
-                {
-                  "$ref": "#/components/schemas/SubDataPropertyOf"
-                },
-                {
-                  "$ref": "#/components/schemas/EquivalentDataProperties"
-                },
-                {
-                  "$ref": "#/components/schemas/DisjointDataProperties"
-                },
-                {
-                  "$ref": "#/components/schemas/DataPropertyDomain"
-                },
-                {
-                  "$ref": "#/components/schemas/DataPropertyRange"
-                },
-                {
-                  "$ref": "#/components/schemas/FunctionalDataProperty"
-                },
-                {
-                  "$ref": "#/components/schemas/DatatypeDefinition"
-                },
-                {
-                  "$ref": "#/components/schemas/ClassAssertion"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectPropertyAssertion"
-                },
-                {
-                  "$ref": "#/components/schemas/NegativeObjectPropertyAssertion"
-                },
-                {
-                  "$ref": "#/components/schemas/DataPropertyAssertion"
-                },
-                {
-                  "$ref": "#/components/schemas/NegativeDataPropertyAssertion"
-                },
-                {
-                  "$ref": "#/components/schemas/SameIndividual"
-                },
-                {
-                  "$ref": "#/components/schemas/DifferentIndividuals"
-                },
-                {
-                  "$ref": "#/components/schemas/SubAnnotationPropertyOf"
-                },
-                {
-                  "$ref": "#/components/schemas/AnnotationPropertyDomain"
-                },
-                {
-                  "$ref": "#/components/schemas/AnnotationPropertyRange"
-                },
-                {
-                  "$ref": "#/components/schemas/AnnotationAssertion"
-                },
-                {
-                  "$ref": "#/components/schemas/OtherAxiom"
-                }
-              ]
+              "$ref": "#/components/schemas/AnyAxiom"
             },
             "title": "Axioms",
             "type": "array"
@@ -594,85 +597,7 @@
             "type": "array"
           },
           "class": {
-            "discriminator": {
-              "mapping": {
-                "DataAllValuesFrom": "#/components/schemas/DataAllValuesFrom",
-                "DataExactCardinality": "#/components/schemas/DataExactCardinality",
-                "DataHasValue": "#/components/schemas/DataHasValue",
-                "DataMaxCardinality": "#/components/schemas/DataMaxCardinality",
-                "DataMinCardinality": "#/components/schemas/DataMinCardinality",
-                "DataSomeValuesFrom": "#/components/schemas/DataSomeValuesFrom",
-                "Entity": "#/components/schemas/Entity",
-                "ObjectAllValuesFrom": "#/components/schemas/ObjectAllValuesFrom",
-                "ObjectComplementOf": "#/components/schemas/ObjectComplementOf",
-                "ObjectExactCardinality": "#/components/schemas/ObjectExactCardinality",
-                "ObjectHasSelf": "#/components/schemas/ObjectHasSelf",
-                "ObjectHasValue": "#/components/schemas/ObjectHasValue",
-                "ObjectIntersectionOf": "#/components/schemas/ObjectIntersectionOf",
-                "ObjectMaxCardinality": "#/components/schemas/ObjectMaxCardinality",
-                "ObjectMinCardinality": "#/components/schemas/ObjectMinCardinality",
-                "ObjectOneOf": "#/components/schemas/ObjectOneOf",
-                "ObjectSomeValuesFrom": "#/components/schemas/ObjectSomeValuesFrom",
-                "ObjectUnionOf": "#/components/schemas/ObjectUnionOf"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Entity"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectIntersectionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectUnionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectComplementOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectOneOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasSelf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectExactCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/DataMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataExactCardinality"
-              }
-            ],
+            "$ref": "#/components/schemas/ClassExpression",
             "title": "Class"
           },
           "individual": {
@@ -714,6 +639,87 @@
         "title": "ClassAssertion",
         "type": "object"
       },
+      "ClassExpression": {
+        "discriminator": {
+          "mapping": {
+            "DataAllValuesFrom": "#/components/schemas/DataAllValuesFrom",
+            "DataExactCardinality": "#/components/schemas/DataExactCardinality",
+            "DataHasValue": "#/components/schemas/DataHasValue",
+            "DataMaxCardinality": "#/components/schemas/DataMaxCardinality",
+            "DataMinCardinality": "#/components/schemas/DataMinCardinality",
+            "DataSomeValuesFrom": "#/components/schemas/DataSomeValuesFrom",
+            "Entity": "#/components/schemas/Entity",
+            "ObjectAllValuesFrom": "#/components/schemas/ObjectAllValuesFrom",
+            "ObjectComplementOf": "#/components/schemas/ObjectComplementOf",
+            "ObjectExactCardinality": "#/components/schemas/ObjectExactCardinality",
+            "ObjectHasSelf": "#/components/schemas/ObjectHasSelf",
+            "ObjectHasValue": "#/components/schemas/ObjectHasValue",
+            "ObjectIntersectionOf": "#/components/schemas/ObjectIntersectionOf",
+            "ObjectMaxCardinality": "#/components/schemas/ObjectMaxCardinality",
+            "ObjectMinCardinality": "#/components/schemas/ObjectMinCardinality",
+            "ObjectOneOf": "#/components/schemas/ObjectOneOf",
+            "ObjectSomeValuesFrom": "#/components/schemas/ObjectSomeValuesFrom",
+            "ObjectUnionOf": "#/components/schemas/ObjectUnionOf"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/Entity"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectIntersectionOf"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectUnionOf"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectComplementOf"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectOneOf"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectSomeValuesFrom"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectAllValuesFrom"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectHasValue"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectHasSelf"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectMinCardinality"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectMaxCardinality"
+          },
+          {
+            "$ref": "#/components/schemas/ObjectExactCardinality"
+          },
+          {
+            "$ref": "#/components/schemas/DataSomeValuesFrom"
+          },
+          {
+            "$ref": "#/components/schemas/DataAllValuesFrom"
+          },
+          {
+            "$ref": "#/components/schemas/DataHasValue"
+          },
+          {
+            "$ref": "#/components/schemas/DataMinCardinality"
+          },
+          {
+            "$ref": "#/components/schemas/DataMaxCardinality"
+          },
+          {
+            "$ref": "#/components/schemas/DataExactCardinality"
+          }
+        ]
+      },
       "CommonMatch": {
         "description": "A common value that matches the query: on too many entities to list, so counted, not listed (DESIGN.md \u00a72.6).\n\nA name-like value on more than 10% of the ontology's entities, and on at least 1,000 of them\n(`browl.search.COMMON_SHARE`, `COMMON_MIN`), tells no entities apart, so search doesn't index it entity by entity:\nNCBITaxon's `GC_ID:1` database cross-reference, on 2.3 M classes, is one. A query matches it as it matches other\nvalues, with the same `match=`, `type=`, `property=` and `values=`, and gets it here, with counts, rather than as\nresults: none of `items` is there for it, and `total` doesn't count it. Most ontologies have none.\n\nAttributes:\n    value: The value, as written.\n    property: The property it's asserted with.\n    type_counts: How many entities of each type have it, among the types `type=` allows, e.g. `{\"class\": 2291619}`.\n    exact: Whether it's the whole query, once normalized, rather than a prefix match.",
         "properties": {
@@ -752,37 +758,7 @@
         "description": "A universal restriction on a data property (`only`).\n\nAttributes:\n    property: The data property.\n    filler: The data range.",
         "properties": {
           "filler": {
-            "discriminator": {
-              "mapping": {
-                "DataComplementOf": "#/components/schemas/DataComplementOf",
-                "DataIntersectionOf": "#/components/schemas/DataIntersectionOf",
-                "DataOneOf": "#/components/schemas/DataOneOf",
-                "DataUnionOf": "#/components/schemas/DataUnionOf",
-                "DatatypeRestriction": "#/components/schemas/DatatypeRestriction",
-                "Entity": "#/components/schemas/Entity"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Entity"
-              },
-              {
-                "$ref": "#/components/schemas/DataIntersectionOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataUnionOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataComplementOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataOneOf"
-              },
-              {
-                "$ref": "#/components/schemas/DatatypeRestriction"
-              }
-            ],
+            "$ref": "#/components/schemas/DataRange",
             "title": "Filler"
           },
           "property": {
@@ -806,37 +782,7 @@
         "description": "A data range's complement (`not`).\n\nAttributes:\n    operand: The data range.",
         "properties": {
           "operand": {
-            "discriminator": {
-              "mapping": {
-                "DataComplementOf": "#/components/schemas/DataComplementOf",
-                "DataIntersectionOf": "#/components/schemas/DataIntersectionOf",
-                "DataOneOf": "#/components/schemas/DataOneOf",
-                "DataUnionOf": "#/components/schemas/DataUnionOf",
-                "DatatypeRestriction": "#/components/schemas/DatatypeRestriction",
-                "Entity": "#/components/schemas/Entity"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Entity"
-              },
-              {
-                "$ref": "#/components/schemas/DataIntersectionOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataUnionOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataComplementOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataOneOf"
-              },
-              {
-                "$ref": "#/components/schemas/DatatypeRestriction"
-              }
-            ],
+            "$ref": "#/components/schemas/DataRange",
             "title": "Operand"
           },
           "type": {
@@ -861,37 +807,7 @@
             "type": "integer"
           },
           "filler": {
-            "discriminator": {
-              "mapping": {
-                "DataComplementOf": "#/components/schemas/DataComplementOf",
-                "DataIntersectionOf": "#/components/schemas/DataIntersectionOf",
-                "DataOneOf": "#/components/schemas/DataOneOf",
-                "DataUnionOf": "#/components/schemas/DataUnionOf",
-                "DatatypeRestriction": "#/components/schemas/DatatypeRestriction",
-                "Entity": "#/components/schemas/Entity"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Entity"
-              },
-              {
-                "$ref": "#/components/schemas/DataIntersectionOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataUnionOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataComplementOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataOneOf"
-              },
-              {
-                "$ref": "#/components/schemas/DatatypeRestriction"
-              }
-            ],
+            "$ref": "#/components/schemas/DataRange",
             "title": "Filler"
           },
           "property": {
@@ -940,37 +856,7 @@
         "properties": {
           "operands": {
             "items": {
-              "discriminator": {
-                "mapping": {
-                  "DataComplementOf": "#/components/schemas/DataComplementOf",
-                  "DataIntersectionOf": "#/components/schemas/DataIntersectionOf",
-                  "DataOneOf": "#/components/schemas/DataOneOf",
-                  "DataUnionOf": "#/components/schemas/DataUnionOf",
-                  "DatatypeRestriction": "#/components/schemas/DatatypeRestriction",
-                  "Entity": "#/components/schemas/Entity"
-                },
-                "propertyName": "type"
-              },
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/Entity"
-                },
-                {
-                  "$ref": "#/components/schemas/DataIntersectionOf"
-                },
-                {
-                  "$ref": "#/components/schemas/DataUnionOf"
-                },
-                {
-                  "$ref": "#/components/schemas/DataComplementOf"
-                },
-                {
-                  "$ref": "#/components/schemas/DataOneOf"
-                },
-                {
-                  "$ref": "#/components/schemas/DatatypeRestriction"
-                }
-              ]
+              "$ref": "#/components/schemas/DataRange"
             },
             "title": "Operands",
             "type": "array"
@@ -997,37 +883,7 @@
             "type": "integer"
           },
           "filler": {
-            "discriminator": {
-              "mapping": {
-                "DataComplementOf": "#/components/schemas/DataComplementOf",
-                "DataIntersectionOf": "#/components/schemas/DataIntersectionOf",
-                "DataOneOf": "#/components/schemas/DataOneOf",
-                "DataUnionOf": "#/components/schemas/DataUnionOf",
-                "DatatypeRestriction": "#/components/schemas/DatatypeRestriction",
-                "Entity": "#/components/schemas/Entity"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Entity"
-              },
-              {
-                "$ref": "#/components/schemas/DataIntersectionOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataUnionOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataComplementOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataOneOf"
-              },
-              {
-                "$ref": "#/components/schemas/DatatypeRestriction"
-              }
-            ],
+            "$ref": "#/components/schemas/DataRange",
             "title": "Filler"
           },
           "property": {
@@ -1057,37 +913,7 @@
             "type": "integer"
           },
           "filler": {
-            "discriminator": {
-              "mapping": {
-                "DataComplementOf": "#/components/schemas/DataComplementOf",
-                "DataIntersectionOf": "#/components/schemas/DataIntersectionOf",
-                "DataOneOf": "#/components/schemas/DataOneOf",
-                "DataUnionOf": "#/components/schemas/DataUnionOf",
-                "DatatypeRestriction": "#/components/schemas/DatatypeRestriction",
-                "Entity": "#/components/schemas/Entity"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Entity"
-              },
-              {
-                "$ref": "#/components/schemas/DataIntersectionOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataUnionOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataComplementOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataOneOf"
-              },
-              {
-                "$ref": "#/components/schemas/DatatypeRestriction"
-              }
-            ],
+            "$ref": "#/components/schemas/DataRange",
             "title": "Filler"
           },
           "property": {
@@ -1200,85 +1026,7 @@
             "type": "array"
           },
           "domain": {
-            "discriminator": {
-              "mapping": {
-                "DataAllValuesFrom": "#/components/schemas/DataAllValuesFrom",
-                "DataExactCardinality": "#/components/schemas/DataExactCardinality",
-                "DataHasValue": "#/components/schemas/DataHasValue",
-                "DataMaxCardinality": "#/components/schemas/DataMaxCardinality",
-                "DataMinCardinality": "#/components/schemas/DataMinCardinality",
-                "DataSomeValuesFrom": "#/components/schemas/DataSomeValuesFrom",
-                "Entity": "#/components/schemas/Entity",
-                "ObjectAllValuesFrom": "#/components/schemas/ObjectAllValuesFrom",
-                "ObjectComplementOf": "#/components/schemas/ObjectComplementOf",
-                "ObjectExactCardinality": "#/components/schemas/ObjectExactCardinality",
-                "ObjectHasSelf": "#/components/schemas/ObjectHasSelf",
-                "ObjectHasValue": "#/components/schemas/ObjectHasValue",
-                "ObjectIntersectionOf": "#/components/schemas/ObjectIntersectionOf",
-                "ObjectMaxCardinality": "#/components/schemas/ObjectMaxCardinality",
-                "ObjectMinCardinality": "#/components/schemas/ObjectMinCardinality",
-                "ObjectOneOf": "#/components/schemas/ObjectOneOf",
-                "ObjectSomeValuesFrom": "#/components/schemas/ObjectSomeValuesFrom",
-                "ObjectUnionOf": "#/components/schemas/ObjectUnionOf"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Entity"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectIntersectionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectUnionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectComplementOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectOneOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasSelf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectExactCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/DataMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataExactCardinality"
-              }
-            ],
+            "$ref": "#/components/schemas/ClassExpression",
             "title": "Domain"
           },
           "manchester": {
@@ -1326,37 +1074,7 @@
             "$ref": "#/components/schemas/Entity"
           },
           "range": {
-            "discriminator": {
-              "mapping": {
-                "DataComplementOf": "#/components/schemas/DataComplementOf",
-                "DataIntersectionOf": "#/components/schemas/DataIntersectionOf",
-                "DataOneOf": "#/components/schemas/DataOneOf",
-                "DataUnionOf": "#/components/schemas/DataUnionOf",
-                "DatatypeRestriction": "#/components/schemas/DatatypeRestriction",
-                "Entity": "#/components/schemas/Entity"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Entity"
-              },
-              {
-                "$ref": "#/components/schemas/DataIntersectionOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataUnionOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataComplementOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataOneOf"
-              },
-              {
-                "$ref": "#/components/schemas/DatatypeRestriction"
-              }
-            ],
+            "$ref": "#/components/schemas/DataRange",
             "title": "Range"
           },
           "type": {
@@ -1374,41 +1092,44 @@
         "title": "DataPropertyRange",
         "type": "object"
       },
+      "DataRange": {
+        "discriminator": {
+          "mapping": {
+            "DataComplementOf": "#/components/schemas/DataComplementOf",
+            "DataIntersectionOf": "#/components/schemas/DataIntersectionOf",
+            "DataOneOf": "#/components/schemas/DataOneOf",
+            "DataUnionOf": "#/components/schemas/DataUnionOf",
+            "DatatypeRestriction": "#/components/schemas/DatatypeRestriction",
+            "Entity": "#/components/schemas/Entity"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/Entity"
+          },
+          {
+            "$ref": "#/components/schemas/DataIntersectionOf"
+          },
+          {
+            "$ref": "#/components/schemas/DataUnionOf"
+          },
+          {
+            "$ref": "#/components/schemas/DataComplementOf"
+          },
+          {
+            "$ref": "#/components/schemas/DataOneOf"
+          },
+          {
+            "$ref": "#/components/schemas/DatatypeRestriction"
+          }
+        ]
+      },
       "DataSomeValuesFrom": {
         "description": "An existential restriction on a data property (`some`).\n\nAttributes:\n    property: The data property.\n    filler: The data range.",
         "properties": {
           "filler": {
-            "discriminator": {
-              "mapping": {
-                "DataComplementOf": "#/components/schemas/DataComplementOf",
-                "DataIntersectionOf": "#/components/schemas/DataIntersectionOf",
-                "DataOneOf": "#/components/schemas/DataOneOf",
-                "DataUnionOf": "#/components/schemas/DataUnionOf",
-                "DatatypeRestriction": "#/components/schemas/DatatypeRestriction",
-                "Entity": "#/components/schemas/Entity"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Entity"
-              },
-              {
-                "$ref": "#/components/schemas/DataIntersectionOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataUnionOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataComplementOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataOneOf"
-              },
-              {
-                "$ref": "#/components/schemas/DatatypeRestriction"
-              }
-            ],
+            "$ref": "#/components/schemas/DataRange",
             "title": "Filler"
           },
           "property": {
@@ -1433,37 +1154,7 @@
         "properties": {
           "operands": {
             "items": {
-              "discriminator": {
-                "mapping": {
-                  "DataComplementOf": "#/components/schemas/DataComplementOf",
-                  "DataIntersectionOf": "#/components/schemas/DataIntersectionOf",
-                  "DataOneOf": "#/components/schemas/DataOneOf",
-                  "DataUnionOf": "#/components/schemas/DataUnionOf",
-                  "DatatypeRestriction": "#/components/schemas/DatatypeRestriction",
-                  "Entity": "#/components/schemas/Entity"
-                },
-                "propertyName": "type"
-              },
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/Entity"
-                },
-                {
-                  "$ref": "#/components/schemas/DataIntersectionOf"
-                },
-                {
-                  "$ref": "#/components/schemas/DataUnionOf"
-                },
-                {
-                  "$ref": "#/components/schemas/DataComplementOf"
-                },
-                {
-                  "$ref": "#/components/schemas/DataOneOf"
-                },
-                {
-                  "$ref": "#/components/schemas/DatatypeRestriction"
-                }
-              ]
+              "$ref": "#/components/schemas/DataRange"
             },
             "title": "Operands",
             "type": "array"
@@ -1502,37 +1193,7 @@
             "type": "string"
           },
           "range": {
-            "discriminator": {
-              "mapping": {
-                "DataComplementOf": "#/components/schemas/DataComplementOf",
-                "DataIntersectionOf": "#/components/schemas/DataIntersectionOf",
-                "DataOneOf": "#/components/schemas/DataOneOf",
-                "DataUnionOf": "#/components/schemas/DataUnionOf",
-                "DatatypeRestriction": "#/components/schemas/DatatypeRestriction",
-                "Entity": "#/components/schemas/Entity"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Entity"
-              },
-              {
-                "$ref": "#/components/schemas/DataIntersectionOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataUnionOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataComplementOf"
-              },
-              {
-                "$ref": "#/components/schemas/DataOneOf"
-              },
-              {
-                "$ref": "#/components/schemas/DatatypeRestriction"
-              }
-            ],
+            "$ref": "#/components/schemas/DataRange",
             "title": "Range"
           },
           "type": {
@@ -1648,85 +1309,7 @@
           },
           "members": {
             "items": {
-              "discriminator": {
-                "mapping": {
-                  "DataAllValuesFrom": "#/components/schemas/DataAllValuesFrom",
-                  "DataExactCardinality": "#/components/schemas/DataExactCardinality",
-                  "DataHasValue": "#/components/schemas/DataHasValue",
-                  "DataMaxCardinality": "#/components/schemas/DataMaxCardinality",
-                  "DataMinCardinality": "#/components/schemas/DataMinCardinality",
-                  "DataSomeValuesFrom": "#/components/schemas/DataSomeValuesFrom",
-                  "Entity": "#/components/schemas/Entity",
-                  "ObjectAllValuesFrom": "#/components/schemas/ObjectAllValuesFrom",
-                  "ObjectComplementOf": "#/components/schemas/ObjectComplementOf",
-                  "ObjectExactCardinality": "#/components/schemas/ObjectExactCardinality",
-                  "ObjectHasSelf": "#/components/schemas/ObjectHasSelf",
-                  "ObjectHasValue": "#/components/schemas/ObjectHasValue",
-                  "ObjectIntersectionOf": "#/components/schemas/ObjectIntersectionOf",
-                  "ObjectMaxCardinality": "#/components/schemas/ObjectMaxCardinality",
-                  "ObjectMinCardinality": "#/components/schemas/ObjectMinCardinality",
-                  "ObjectOneOf": "#/components/schemas/ObjectOneOf",
-                  "ObjectSomeValuesFrom": "#/components/schemas/ObjectSomeValuesFrom",
-                  "ObjectUnionOf": "#/components/schemas/ObjectUnionOf"
-                },
-                "propertyName": "type"
-              },
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/Entity"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectIntersectionOf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectUnionOf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectComplementOf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectOneOf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectSomeValuesFrom"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectAllValuesFrom"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectHasValue"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectHasSelf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectMinCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectMaxCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectExactCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/DataSomeValuesFrom"
-                },
-                {
-                  "$ref": "#/components/schemas/DataAllValuesFrom"
-                },
-                {
-                  "$ref": "#/components/schemas/DataHasValue"
-                },
-                {
-                  "$ref": "#/components/schemas/DataMinCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/DataMaxCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/DataExactCardinality"
-                }
-              ]
+              "$ref": "#/components/schemas/ClassExpression"
             },
             "title": "Members",
             "type": "array"
@@ -1857,85 +1440,7 @@
           },
           "members": {
             "items": {
-              "discriminator": {
-                "mapping": {
-                  "DataAllValuesFrom": "#/components/schemas/DataAllValuesFrom",
-                  "DataExactCardinality": "#/components/schemas/DataExactCardinality",
-                  "DataHasValue": "#/components/schemas/DataHasValue",
-                  "DataMaxCardinality": "#/components/schemas/DataMaxCardinality",
-                  "DataMinCardinality": "#/components/schemas/DataMinCardinality",
-                  "DataSomeValuesFrom": "#/components/schemas/DataSomeValuesFrom",
-                  "Entity": "#/components/schemas/Entity",
-                  "ObjectAllValuesFrom": "#/components/schemas/ObjectAllValuesFrom",
-                  "ObjectComplementOf": "#/components/schemas/ObjectComplementOf",
-                  "ObjectExactCardinality": "#/components/schemas/ObjectExactCardinality",
-                  "ObjectHasSelf": "#/components/schemas/ObjectHasSelf",
-                  "ObjectHasValue": "#/components/schemas/ObjectHasValue",
-                  "ObjectIntersectionOf": "#/components/schemas/ObjectIntersectionOf",
-                  "ObjectMaxCardinality": "#/components/schemas/ObjectMaxCardinality",
-                  "ObjectMinCardinality": "#/components/schemas/ObjectMinCardinality",
-                  "ObjectOneOf": "#/components/schemas/ObjectOneOf",
-                  "ObjectSomeValuesFrom": "#/components/schemas/ObjectSomeValuesFrom",
-                  "ObjectUnionOf": "#/components/schemas/ObjectUnionOf"
-                },
-                "propertyName": "type"
-              },
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/Entity"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectIntersectionOf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectUnionOf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectComplementOf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectOneOf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectSomeValuesFrom"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectAllValuesFrom"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectHasValue"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectHasSelf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectMinCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectMaxCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectExactCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/DataSomeValuesFrom"
-                },
-                {
-                  "$ref": "#/components/schemas/DataAllValuesFrom"
-                },
-                {
-                  "$ref": "#/components/schemas/DataHasValue"
-                },
-                {
-                  "$ref": "#/components/schemas/DataMinCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/DataMaxCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/DataExactCardinality"
-                }
-              ]
+              "$ref": "#/components/schemas/ClassExpression"
             },
             "title": "Members",
             "type": "array"
@@ -2202,85 +1707,7 @@
           },
           "members": {
             "items": {
-              "discriminator": {
-                "mapping": {
-                  "DataAllValuesFrom": "#/components/schemas/DataAllValuesFrom",
-                  "DataExactCardinality": "#/components/schemas/DataExactCardinality",
-                  "DataHasValue": "#/components/schemas/DataHasValue",
-                  "DataMaxCardinality": "#/components/schemas/DataMaxCardinality",
-                  "DataMinCardinality": "#/components/schemas/DataMinCardinality",
-                  "DataSomeValuesFrom": "#/components/schemas/DataSomeValuesFrom",
-                  "Entity": "#/components/schemas/Entity",
-                  "ObjectAllValuesFrom": "#/components/schemas/ObjectAllValuesFrom",
-                  "ObjectComplementOf": "#/components/schemas/ObjectComplementOf",
-                  "ObjectExactCardinality": "#/components/schemas/ObjectExactCardinality",
-                  "ObjectHasSelf": "#/components/schemas/ObjectHasSelf",
-                  "ObjectHasValue": "#/components/schemas/ObjectHasValue",
-                  "ObjectIntersectionOf": "#/components/schemas/ObjectIntersectionOf",
-                  "ObjectMaxCardinality": "#/components/schemas/ObjectMaxCardinality",
-                  "ObjectMinCardinality": "#/components/schemas/ObjectMinCardinality",
-                  "ObjectOneOf": "#/components/schemas/ObjectOneOf",
-                  "ObjectSomeValuesFrom": "#/components/schemas/ObjectSomeValuesFrom",
-                  "ObjectUnionOf": "#/components/schemas/ObjectUnionOf"
-                },
-                "propertyName": "type"
-              },
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/Entity"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectIntersectionOf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectUnionOf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectComplementOf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectOneOf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectSomeValuesFrom"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectAllValuesFrom"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectHasValue"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectHasSelf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectMinCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectMaxCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectExactCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/DataSomeValuesFrom"
-                },
-                {
-                  "$ref": "#/components/schemas/DataAllValuesFrom"
-                },
-                {
-                  "$ref": "#/components/schemas/DataHasValue"
-                },
-                {
-                  "$ref": "#/components/schemas/DataMinCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/DataMaxCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/DataExactCardinality"
-                }
-              ]
+              "$ref": "#/components/schemas/ClassExpression"
             },
             "title": "Members",
             "type": "array"
@@ -2521,85 +1948,7 @@
             "type": "array"
           },
           "class": {
-            "discriminator": {
-              "mapping": {
-                "DataAllValuesFrom": "#/components/schemas/DataAllValuesFrom",
-                "DataExactCardinality": "#/components/schemas/DataExactCardinality",
-                "DataHasValue": "#/components/schemas/DataHasValue",
-                "DataMaxCardinality": "#/components/schemas/DataMaxCardinality",
-                "DataMinCardinality": "#/components/schemas/DataMinCardinality",
-                "DataSomeValuesFrom": "#/components/schemas/DataSomeValuesFrom",
-                "Entity": "#/components/schemas/Entity",
-                "ObjectAllValuesFrom": "#/components/schemas/ObjectAllValuesFrom",
-                "ObjectComplementOf": "#/components/schemas/ObjectComplementOf",
-                "ObjectExactCardinality": "#/components/schemas/ObjectExactCardinality",
-                "ObjectHasSelf": "#/components/schemas/ObjectHasSelf",
-                "ObjectHasValue": "#/components/schemas/ObjectHasValue",
-                "ObjectIntersectionOf": "#/components/schemas/ObjectIntersectionOf",
-                "ObjectMaxCardinality": "#/components/schemas/ObjectMaxCardinality",
-                "ObjectMinCardinality": "#/components/schemas/ObjectMinCardinality",
-                "ObjectOneOf": "#/components/schemas/ObjectOneOf",
-                "ObjectSomeValuesFrom": "#/components/schemas/ObjectSomeValuesFrom",
-                "ObjectUnionOf": "#/components/schemas/ObjectUnionOf"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Entity"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectIntersectionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectUnionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectComplementOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectOneOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasSelf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectExactCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/DataMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataExactCardinality"
-              }
-            ],
+            "$ref": "#/components/schemas/ClassExpression",
             "title": "Class"
           },
           "data_properties": {
@@ -3383,85 +2732,7 @@
         "description": "A universal restriction on an object property (`only`).\n\nAttributes:\n    property: The object property expression.\n    filler: The class expression.",
         "properties": {
           "filler": {
-            "discriminator": {
-              "mapping": {
-                "DataAllValuesFrom": "#/components/schemas/DataAllValuesFrom",
-                "DataExactCardinality": "#/components/schemas/DataExactCardinality",
-                "DataHasValue": "#/components/schemas/DataHasValue",
-                "DataMaxCardinality": "#/components/schemas/DataMaxCardinality",
-                "DataMinCardinality": "#/components/schemas/DataMinCardinality",
-                "DataSomeValuesFrom": "#/components/schemas/DataSomeValuesFrom",
-                "Entity": "#/components/schemas/Entity",
-                "ObjectAllValuesFrom": "#/components/schemas/ObjectAllValuesFrom",
-                "ObjectComplementOf": "#/components/schemas/ObjectComplementOf",
-                "ObjectExactCardinality": "#/components/schemas/ObjectExactCardinality",
-                "ObjectHasSelf": "#/components/schemas/ObjectHasSelf",
-                "ObjectHasValue": "#/components/schemas/ObjectHasValue",
-                "ObjectIntersectionOf": "#/components/schemas/ObjectIntersectionOf",
-                "ObjectMaxCardinality": "#/components/schemas/ObjectMaxCardinality",
-                "ObjectMinCardinality": "#/components/schemas/ObjectMinCardinality",
-                "ObjectOneOf": "#/components/schemas/ObjectOneOf",
-                "ObjectSomeValuesFrom": "#/components/schemas/ObjectSomeValuesFrom",
-                "ObjectUnionOf": "#/components/schemas/ObjectUnionOf"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Entity"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectIntersectionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectUnionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectComplementOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectOneOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasSelf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectExactCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/DataMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataExactCardinality"
-              }
-            ],
+            "$ref": "#/components/schemas/ClassExpression",
             "title": "Filler"
           },
           "property": {
@@ -3500,85 +2771,7 @@
         "description": "A class expression's complement (`not`), its operand in parentheses, as the OWLAPI writes it.\n\nAttributes:\n    operand: The class expression.",
         "properties": {
           "operand": {
-            "discriminator": {
-              "mapping": {
-                "DataAllValuesFrom": "#/components/schemas/DataAllValuesFrom",
-                "DataExactCardinality": "#/components/schemas/DataExactCardinality",
-                "DataHasValue": "#/components/schemas/DataHasValue",
-                "DataMaxCardinality": "#/components/schemas/DataMaxCardinality",
-                "DataMinCardinality": "#/components/schemas/DataMinCardinality",
-                "DataSomeValuesFrom": "#/components/schemas/DataSomeValuesFrom",
-                "Entity": "#/components/schemas/Entity",
-                "ObjectAllValuesFrom": "#/components/schemas/ObjectAllValuesFrom",
-                "ObjectComplementOf": "#/components/schemas/ObjectComplementOf",
-                "ObjectExactCardinality": "#/components/schemas/ObjectExactCardinality",
-                "ObjectHasSelf": "#/components/schemas/ObjectHasSelf",
-                "ObjectHasValue": "#/components/schemas/ObjectHasValue",
-                "ObjectIntersectionOf": "#/components/schemas/ObjectIntersectionOf",
-                "ObjectMaxCardinality": "#/components/schemas/ObjectMaxCardinality",
-                "ObjectMinCardinality": "#/components/schemas/ObjectMinCardinality",
-                "ObjectOneOf": "#/components/schemas/ObjectOneOf",
-                "ObjectSomeValuesFrom": "#/components/schemas/ObjectSomeValuesFrom",
-                "ObjectUnionOf": "#/components/schemas/ObjectUnionOf"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Entity"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectIntersectionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectUnionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectComplementOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectOneOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasSelf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectExactCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/DataMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataExactCardinality"
-              }
-            ],
+            "$ref": "#/components/schemas/ClassExpression",
             "title": "Operand"
           },
           "type": {
@@ -3603,85 +2796,7 @@
             "type": "integer"
           },
           "filler": {
-            "discriminator": {
-              "mapping": {
-                "DataAllValuesFrom": "#/components/schemas/DataAllValuesFrom",
-                "DataExactCardinality": "#/components/schemas/DataExactCardinality",
-                "DataHasValue": "#/components/schemas/DataHasValue",
-                "DataMaxCardinality": "#/components/schemas/DataMaxCardinality",
-                "DataMinCardinality": "#/components/schemas/DataMinCardinality",
-                "DataSomeValuesFrom": "#/components/schemas/DataSomeValuesFrom",
-                "Entity": "#/components/schemas/Entity",
-                "ObjectAllValuesFrom": "#/components/schemas/ObjectAllValuesFrom",
-                "ObjectComplementOf": "#/components/schemas/ObjectComplementOf",
-                "ObjectExactCardinality": "#/components/schemas/ObjectExactCardinality",
-                "ObjectHasSelf": "#/components/schemas/ObjectHasSelf",
-                "ObjectHasValue": "#/components/schemas/ObjectHasValue",
-                "ObjectIntersectionOf": "#/components/schemas/ObjectIntersectionOf",
-                "ObjectMaxCardinality": "#/components/schemas/ObjectMaxCardinality",
-                "ObjectMinCardinality": "#/components/schemas/ObjectMinCardinality",
-                "ObjectOneOf": "#/components/schemas/ObjectOneOf",
-                "ObjectSomeValuesFrom": "#/components/schemas/ObjectSomeValuesFrom",
-                "ObjectUnionOf": "#/components/schemas/ObjectUnionOf"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Entity"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectIntersectionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectUnionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectComplementOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectOneOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasSelf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectExactCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/DataMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataExactCardinality"
-              }
-            ],
+            "$ref": "#/components/schemas/ClassExpression",
             "title": "Filler"
           },
           "property": {
@@ -3809,85 +2924,7 @@
         "properties": {
           "operands": {
             "items": {
-              "discriminator": {
-                "mapping": {
-                  "DataAllValuesFrom": "#/components/schemas/DataAllValuesFrom",
-                  "DataExactCardinality": "#/components/schemas/DataExactCardinality",
-                  "DataHasValue": "#/components/schemas/DataHasValue",
-                  "DataMaxCardinality": "#/components/schemas/DataMaxCardinality",
-                  "DataMinCardinality": "#/components/schemas/DataMinCardinality",
-                  "DataSomeValuesFrom": "#/components/schemas/DataSomeValuesFrom",
-                  "Entity": "#/components/schemas/Entity",
-                  "ObjectAllValuesFrom": "#/components/schemas/ObjectAllValuesFrom",
-                  "ObjectComplementOf": "#/components/schemas/ObjectComplementOf",
-                  "ObjectExactCardinality": "#/components/schemas/ObjectExactCardinality",
-                  "ObjectHasSelf": "#/components/schemas/ObjectHasSelf",
-                  "ObjectHasValue": "#/components/schemas/ObjectHasValue",
-                  "ObjectIntersectionOf": "#/components/schemas/ObjectIntersectionOf",
-                  "ObjectMaxCardinality": "#/components/schemas/ObjectMaxCardinality",
-                  "ObjectMinCardinality": "#/components/schemas/ObjectMinCardinality",
-                  "ObjectOneOf": "#/components/schemas/ObjectOneOf",
-                  "ObjectSomeValuesFrom": "#/components/schemas/ObjectSomeValuesFrom",
-                  "ObjectUnionOf": "#/components/schemas/ObjectUnionOf"
-                },
-                "propertyName": "type"
-              },
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/Entity"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectIntersectionOf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectUnionOf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectComplementOf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectOneOf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectSomeValuesFrom"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectAllValuesFrom"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectHasValue"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectHasSelf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectMinCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectMaxCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectExactCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/DataSomeValuesFrom"
-                },
-                {
-                  "$ref": "#/components/schemas/DataAllValuesFrom"
-                },
-                {
-                  "$ref": "#/components/schemas/DataHasValue"
-                },
-                {
-                  "$ref": "#/components/schemas/DataMinCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/DataMaxCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/DataExactCardinality"
-                }
-              ]
+              "$ref": "#/components/schemas/ClassExpression"
             },
             "title": "Operands",
             "type": "array"
@@ -3933,85 +2970,7 @@
             "type": "integer"
           },
           "filler": {
-            "discriminator": {
-              "mapping": {
-                "DataAllValuesFrom": "#/components/schemas/DataAllValuesFrom",
-                "DataExactCardinality": "#/components/schemas/DataExactCardinality",
-                "DataHasValue": "#/components/schemas/DataHasValue",
-                "DataMaxCardinality": "#/components/schemas/DataMaxCardinality",
-                "DataMinCardinality": "#/components/schemas/DataMinCardinality",
-                "DataSomeValuesFrom": "#/components/schemas/DataSomeValuesFrom",
-                "Entity": "#/components/schemas/Entity",
-                "ObjectAllValuesFrom": "#/components/schemas/ObjectAllValuesFrom",
-                "ObjectComplementOf": "#/components/schemas/ObjectComplementOf",
-                "ObjectExactCardinality": "#/components/schemas/ObjectExactCardinality",
-                "ObjectHasSelf": "#/components/schemas/ObjectHasSelf",
-                "ObjectHasValue": "#/components/schemas/ObjectHasValue",
-                "ObjectIntersectionOf": "#/components/schemas/ObjectIntersectionOf",
-                "ObjectMaxCardinality": "#/components/schemas/ObjectMaxCardinality",
-                "ObjectMinCardinality": "#/components/schemas/ObjectMinCardinality",
-                "ObjectOneOf": "#/components/schemas/ObjectOneOf",
-                "ObjectSomeValuesFrom": "#/components/schemas/ObjectSomeValuesFrom",
-                "ObjectUnionOf": "#/components/schemas/ObjectUnionOf"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Entity"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectIntersectionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectUnionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectComplementOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectOneOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasSelf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectExactCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/DataMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataExactCardinality"
-              }
-            ],
+            "$ref": "#/components/schemas/ClassExpression",
             "title": "Filler"
           },
           "property": {
@@ -4056,85 +3015,7 @@
             "type": "integer"
           },
           "filler": {
-            "discriminator": {
-              "mapping": {
-                "DataAllValuesFrom": "#/components/schemas/DataAllValuesFrom",
-                "DataExactCardinality": "#/components/schemas/DataExactCardinality",
-                "DataHasValue": "#/components/schemas/DataHasValue",
-                "DataMaxCardinality": "#/components/schemas/DataMaxCardinality",
-                "DataMinCardinality": "#/components/schemas/DataMinCardinality",
-                "DataSomeValuesFrom": "#/components/schemas/DataSomeValuesFrom",
-                "Entity": "#/components/schemas/Entity",
-                "ObjectAllValuesFrom": "#/components/schemas/ObjectAllValuesFrom",
-                "ObjectComplementOf": "#/components/schemas/ObjectComplementOf",
-                "ObjectExactCardinality": "#/components/schemas/ObjectExactCardinality",
-                "ObjectHasSelf": "#/components/schemas/ObjectHasSelf",
-                "ObjectHasValue": "#/components/schemas/ObjectHasValue",
-                "ObjectIntersectionOf": "#/components/schemas/ObjectIntersectionOf",
-                "ObjectMaxCardinality": "#/components/schemas/ObjectMaxCardinality",
-                "ObjectMinCardinality": "#/components/schemas/ObjectMinCardinality",
-                "ObjectOneOf": "#/components/schemas/ObjectOneOf",
-                "ObjectSomeValuesFrom": "#/components/schemas/ObjectSomeValuesFrom",
-                "ObjectUnionOf": "#/components/schemas/ObjectUnionOf"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Entity"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectIntersectionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectUnionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectComplementOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectOneOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasSelf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectExactCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/DataMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataExactCardinality"
-              }
-            ],
+            "$ref": "#/components/schemas/ClassExpression",
             "title": "Filler"
           },
           "property": {
@@ -4306,85 +3187,7 @@
             "type": "array"
           },
           "domain": {
-            "discriminator": {
-              "mapping": {
-                "DataAllValuesFrom": "#/components/schemas/DataAllValuesFrom",
-                "DataExactCardinality": "#/components/schemas/DataExactCardinality",
-                "DataHasValue": "#/components/schemas/DataHasValue",
-                "DataMaxCardinality": "#/components/schemas/DataMaxCardinality",
-                "DataMinCardinality": "#/components/schemas/DataMinCardinality",
-                "DataSomeValuesFrom": "#/components/schemas/DataSomeValuesFrom",
-                "Entity": "#/components/schemas/Entity",
-                "ObjectAllValuesFrom": "#/components/schemas/ObjectAllValuesFrom",
-                "ObjectComplementOf": "#/components/schemas/ObjectComplementOf",
-                "ObjectExactCardinality": "#/components/schemas/ObjectExactCardinality",
-                "ObjectHasSelf": "#/components/schemas/ObjectHasSelf",
-                "ObjectHasValue": "#/components/schemas/ObjectHasValue",
-                "ObjectIntersectionOf": "#/components/schemas/ObjectIntersectionOf",
-                "ObjectMaxCardinality": "#/components/schemas/ObjectMaxCardinality",
-                "ObjectMinCardinality": "#/components/schemas/ObjectMinCardinality",
-                "ObjectOneOf": "#/components/schemas/ObjectOneOf",
-                "ObjectSomeValuesFrom": "#/components/schemas/ObjectSomeValuesFrom",
-                "ObjectUnionOf": "#/components/schemas/ObjectUnionOf"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Entity"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectIntersectionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectUnionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectComplementOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectOneOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasSelf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectExactCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/DataMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataExactCardinality"
-              }
-            ],
+            "$ref": "#/components/schemas/ClassExpression",
             "title": "Domain"
           },
           "manchester": {
@@ -4462,85 +3265,7 @@
             "title": "Property"
           },
           "range": {
-            "discriminator": {
-              "mapping": {
-                "DataAllValuesFrom": "#/components/schemas/DataAllValuesFrom",
-                "DataExactCardinality": "#/components/schemas/DataExactCardinality",
-                "DataHasValue": "#/components/schemas/DataHasValue",
-                "DataMaxCardinality": "#/components/schemas/DataMaxCardinality",
-                "DataMinCardinality": "#/components/schemas/DataMinCardinality",
-                "DataSomeValuesFrom": "#/components/schemas/DataSomeValuesFrom",
-                "Entity": "#/components/schemas/Entity",
-                "ObjectAllValuesFrom": "#/components/schemas/ObjectAllValuesFrom",
-                "ObjectComplementOf": "#/components/schemas/ObjectComplementOf",
-                "ObjectExactCardinality": "#/components/schemas/ObjectExactCardinality",
-                "ObjectHasSelf": "#/components/schemas/ObjectHasSelf",
-                "ObjectHasValue": "#/components/schemas/ObjectHasValue",
-                "ObjectIntersectionOf": "#/components/schemas/ObjectIntersectionOf",
-                "ObjectMaxCardinality": "#/components/schemas/ObjectMaxCardinality",
-                "ObjectMinCardinality": "#/components/schemas/ObjectMinCardinality",
-                "ObjectOneOf": "#/components/schemas/ObjectOneOf",
-                "ObjectSomeValuesFrom": "#/components/schemas/ObjectSomeValuesFrom",
-                "ObjectUnionOf": "#/components/schemas/ObjectUnionOf"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Entity"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectIntersectionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectUnionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectComplementOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectOneOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasSelf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectExactCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/DataMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataExactCardinality"
-              }
-            ],
+            "$ref": "#/components/schemas/ClassExpression",
             "title": "Range"
           },
           "type": {
@@ -4562,85 +3287,7 @@
         "description": "An existential restriction on an object property (`some`).\n\nAttributes:\n    property: The object property expression.\n    filler: The class expression.",
         "properties": {
           "filler": {
-            "discriminator": {
-              "mapping": {
-                "DataAllValuesFrom": "#/components/schemas/DataAllValuesFrom",
-                "DataExactCardinality": "#/components/schemas/DataExactCardinality",
-                "DataHasValue": "#/components/schemas/DataHasValue",
-                "DataMaxCardinality": "#/components/schemas/DataMaxCardinality",
-                "DataMinCardinality": "#/components/schemas/DataMinCardinality",
-                "DataSomeValuesFrom": "#/components/schemas/DataSomeValuesFrom",
-                "Entity": "#/components/schemas/Entity",
-                "ObjectAllValuesFrom": "#/components/schemas/ObjectAllValuesFrom",
-                "ObjectComplementOf": "#/components/schemas/ObjectComplementOf",
-                "ObjectExactCardinality": "#/components/schemas/ObjectExactCardinality",
-                "ObjectHasSelf": "#/components/schemas/ObjectHasSelf",
-                "ObjectHasValue": "#/components/schemas/ObjectHasValue",
-                "ObjectIntersectionOf": "#/components/schemas/ObjectIntersectionOf",
-                "ObjectMaxCardinality": "#/components/schemas/ObjectMaxCardinality",
-                "ObjectMinCardinality": "#/components/schemas/ObjectMinCardinality",
-                "ObjectOneOf": "#/components/schemas/ObjectOneOf",
-                "ObjectSomeValuesFrom": "#/components/schemas/ObjectSomeValuesFrom",
-                "ObjectUnionOf": "#/components/schemas/ObjectUnionOf"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Entity"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectIntersectionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectUnionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectComplementOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectOneOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasSelf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectExactCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/DataMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataExactCardinality"
-              }
-            ],
+            "$ref": "#/components/schemas/ClassExpression",
             "title": "Filler"
           },
           "property": {
@@ -4680,85 +3327,7 @@
         "properties": {
           "operands": {
             "items": {
-              "discriminator": {
-                "mapping": {
-                  "DataAllValuesFrom": "#/components/schemas/DataAllValuesFrom",
-                  "DataExactCardinality": "#/components/schemas/DataExactCardinality",
-                  "DataHasValue": "#/components/schemas/DataHasValue",
-                  "DataMaxCardinality": "#/components/schemas/DataMaxCardinality",
-                  "DataMinCardinality": "#/components/schemas/DataMinCardinality",
-                  "DataSomeValuesFrom": "#/components/schemas/DataSomeValuesFrom",
-                  "Entity": "#/components/schemas/Entity",
-                  "ObjectAllValuesFrom": "#/components/schemas/ObjectAllValuesFrom",
-                  "ObjectComplementOf": "#/components/schemas/ObjectComplementOf",
-                  "ObjectExactCardinality": "#/components/schemas/ObjectExactCardinality",
-                  "ObjectHasSelf": "#/components/schemas/ObjectHasSelf",
-                  "ObjectHasValue": "#/components/schemas/ObjectHasValue",
-                  "ObjectIntersectionOf": "#/components/schemas/ObjectIntersectionOf",
-                  "ObjectMaxCardinality": "#/components/schemas/ObjectMaxCardinality",
-                  "ObjectMinCardinality": "#/components/schemas/ObjectMinCardinality",
-                  "ObjectOneOf": "#/components/schemas/ObjectOneOf",
-                  "ObjectSomeValuesFrom": "#/components/schemas/ObjectSomeValuesFrom",
-                  "ObjectUnionOf": "#/components/schemas/ObjectUnionOf"
-                },
-                "propertyName": "type"
-              },
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/Entity"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectIntersectionOf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectUnionOf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectComplementOf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectOneOf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectSomeValuesFrom"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectAllValuesFrom"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectHasValue"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectHasSelf"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectMinCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectMaxCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectExactCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/DataSomeValuesFrom"
-                },
-                {
-                  "$ref": "#/components/schemas/DataAllValuesFrom"
-                },
-                {
-                  "$ref": "#/components/schemas/DataHasValue"
-                },
-                {
-                  "$ref": "#/components/schemas/DataMinCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/DataMaxCardinality"
-                },
-                {
-                  "$ref": "#/components/schemas/DataExactCardinality"
-                }
-              ]
+              "$ref": "#/components/schemas/ClassExpression"
             },
             "title": "Operands",
             "type": "array"
@@ -5334,167 +3903,11 @@
             "type": "string"
           },
           "sub": {
-            "discriminator": {
-              "mapping": {
-                "DataAllValuesFrom": "#/components/schemas/DataAllValuesFrom",
-                "DataExactCardinality": "#/components/schemas/DataExactCardinality",
-                "DataHasValue": "#/components/schemas/DataHasValue",
-                "DataMaxCardinality": "#/components/schemas/DataMaxCardinality",
-                "DataMinCardinality": "#/components/schemas/DataMinCardinality",
-                "DataSomeValuesFrom": "#/components/schemas/DataSomeValuesFrom",
-                "Entity": "#/components/schemas/Entity",
-                "ObjectAllValuesFrom": "#/components/schemas/ObjectAllValuesFrom",
-                "ObjectComplementOf": "#/components/schemas/ObjectComplementOf",
-                "ObjectExactCardinality": "#/components/schemas/ObjectExactCardinality",
-                "ObjectHasSelf": "#/components/schemas/ObjectHasSelf",
-                "ObjectHasValue": "#/components/schemas/ObjectHasValue",
-                "ObjectIntersectionOf": "#/components/schemas/ObjectIntersectionOf",
-                "ObjectMaxCardinality": "#/components/schemas/ObjectMaxCardinality",
-                "ObjectMinCardinality": "#/components/schemas/ObjectMinCardinality",
-                "ObjectOneOf": "#/components/schemas/ObjectOneOf",
-                "ObjectSomeValuesFrom": "#/components/schemas/ObjectSomeValuesFrom",
-                "ObjectUnionOf": "#/components/schemas/ObjectUnionOf"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Entity"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectIntersectionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectUnionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectComplementOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectOneOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasSelf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectExactCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/DataMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataExactCardinality"
-              }
-            ],
+            "$ref": "#/components/schemas/ClassExpression",
             "title": "Sub"
           },
           "super": {
-            "discriminator": {
-              "mapping": {
-                "DataAllValuesFrom": "#/components/schemas/DataAllValuesFrom",
-                "DataExactCardinality": "#/components/schemas/DataExactCardinality",
-                "DataHasValue": "#/components/schemas/DataHasValue",
-                "DataMaxCardinality": "#/components/schemas/DataMaxCardinality",
-                "DataMinCardinality": "#/components/schemas/DataMinCardinality",
-                "DataSomeValuesFrom": "#/components/schemas/DataSomeValuesFrom",
-                "Entity": "#/components/schemas/Entity",
-                "ObjectAllValuesFrom": "#/components/schemas/ObjectAllValuesFrom",
-                "ObjectComplementOf": "#/components/schemas/ObjectComplementOf",
-                "ObjectExactCardinality": "#/components/schemas/ObjectExactCardinality",
-                "ObjectHasSelf": "#/components/schemas/ObjectHasSelf",
-                "ObjectHasValue": "#/components/schemas/ObjectHasValue",
-                "ObjectIntersectionOf": "#/components/schemas/ObjectIntersectionOf",
-                "ObjectMaxCardinality": "#/components/schemas/ObjectMaxCardinality",
-                "ObjectMinCardinality": "#/components/schemas/ObjectMinCardinality",
-                "ObjectOneOf": "#/components/schemas/ObjectOneOf",
-                "ObjectSomeValuesFrom": "#/components/schemas/ObjectSomeValuesFrom",
-                "ObjectUnionOf": "#/components/schemas/ObjectUnionOf"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Entity"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectIntersectionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectUnionOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectComplementOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectOneOf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectHasSelf"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/ObjectExactCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataSomeValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataAllValuesFrom"
-              },
-              {
-                "$ref": "#/components/schemas/DataHasValue"
-              },
-              {
-                "$ref": "#/components/schemas/DataMinCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataMaxCardinality"
-              },
-              {
-                "$ref": "#/components/schemas/DataExactCardinality"
-              }
-            ],
+            "$ref": "#/components/schemas/ClassExpression",
             "title": "Super"
           },
           "type": {
@@ -5792,165 +4205,7 @@
         "properties": {
           "axioms": {
             "items": {
-              "discriminator": {
-                "mapping": {
-                  "AnnotationAssertion": "#/components/schemas/AnnotationAssertion",
-                  "AnnotationPropertyDomain": "#/components/schemas/AnnotationPropertyDomain",
-                  "AnnotationPropertyRange": "#/components/schemas/AnnotationPropertyRange",
-                  "AsymmetricObjectProperty": "#/components/schemas/AsymmetricObjectProperty",
-                  "ClassAssertion": "#/components/schemas/ClassAssertion",
-                  "DataPropertyAssertion": "#/components/schemas/DataPropertyAssertion",
-                  "DataPropertyDomain": "#/components/schemas/DataPropertyDomain",
-                  "DataPropertyRange": "#/components/schemas/DataPropertyRange",
-                  "DatatypeDefinition": "#/components/schemas/DatatypeDefinition",
-                  "DifferentIndividuals": "#/components/schemas/DifferentIndividuals",
-                  "DisjointClasses": "#/components/schemas/DisjointClasses",
-                  "DisjointDataProperties": "#/components/schemas/DisjointDataProperties",
-                  "DisjointObjectProperties": "#/components/schemas/DisjointObjectProperties",
-                  "DisjointUnion": "#/components/schemas/DisjointUnion",
-                  "EquivalentClasses": "#/components/schemas/EquivalentClasses",
-                  "EquivalentDataProperties": "#/components/schemas/EquivalentDataProperties",
-                  "EquivalentObjectProperties": "#/components/schemas/EquivalentObjectProperties",
-                  "FunctionalDataProperty": "#/components/schemas/FunctionalDataProperty",
-                  "FunctionalObjectProperty": "#/components/schemas/FunctionalObjectProperty",
-                  "HasKey": "#/components/schemas/HasKey",
-                  "InverseFunctionalObjectProperty": "#/components/schemas/InverseFunctionalObjectProperty",
-                  "InverseObjectProperties": "#/components/schemas/InverseObjectProperties",
-                  "IrreflexiveObjectProperty": "#/components/schemas/IrreflexiveObjectProperty",
-                  "NegativeDataPropertyAssertion": "#/components/schemas/NegativeDataPropertyAssertion",
-                  "NegativeObjectPropertyAssertion": "#/components/schemas/NegativeObjectPropertyAssertion",
-                  "ObjectPropertyAssertion": "#/components/schemas/ObjectPropertyAssertion",
-                  "ObjectPropertyDomain": "#/components/schemas/ObjectPropertyDomain",
-                  "ObjectPropertyRange": "#/components/schemas/ObjectPropertyRange",
-                  "OtherAxiom": "#/components/schemas/OtherAxiom",
-                  "ReflexiveObjectProperty": "#/components/schemas/ReflexiveObjectProperty",
-                  "SameIndividual": "#/components/schemas/SameIndividual",
-                  "SubAnnotationPropertyOf": "#/components/schemas/SubAnnotationPropertyOf",
-                  "SubClassOf": "#/components/schemas/SubClassOf",
-                  "SubDataPropertyOf": "#/components/schemas/SubDataPropertyOf",
-                  "SubObjectPropertyOf": "#/components/schemas/SubObjectPropertyOf",
-                  "SubPropertyChainOf": "#/components/schemas/SubPropertyChainOf",
-                  "SymmetricObjectProperty": "#/components/schemas/SymmetricObjectProperty",
-                  "TransitiveObjectProperty": "#/components/schemas/TransitiveObjectProperty"
-                },
-                "propertyName": "type"
-              },
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/SubClassOf"
-                },
-                {
-                  "$ref": "#/components/schemas/EquivalentClasses"
-                },
-                {
-                  "$ref": "#/components/schemas/DisjointClasses"
-                },
-                {
-                  "$ref": "#/components/schemas/DisjointUnion"
-                },
-                {
-                  "$ref": "#/components/schemas/HasKey"
-                },
-                {
-                  "$ref": "#/components/schemas/SubObjectPropertyOf"
-                },
-                {
-                  "$ref": "#/components/schemas/SubPropertyChainOf"
-                },
-                {
-                  "$ref": "#/components/schemas/EquivalentObjectProperties"
-                },
-                {
-                  "$ref": "#/components/schemas/DisjointObjectProperties"
-                },
-                {
-                  "$ref": "#/components/schemas/InverseObjectProperties"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectPropertyDomain"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectPropertyRange"
-                },
-                {
-                  "$ref": "#/components/schemas/FunctionalObjectProperty"
-                },
-                {
-                  "$ref": "#/components/schemas/InverseFunctionalObjectProperty"
-                },
-                {
-                  "$ref": "#/components/schemas/ReflexiveObjectProperty"
-                },
-                {
-                  "$ref": "#/components/schemas/IrreflexiveObjectProperty"
-                },
-                {
-                  "$ref": "#/components/schemas/SymmetricObjectProperty"
-                },
-                {
-                  "$ref": "#/components/schemas/AsymmetricObjectProperty"
-                },
-                {
-                  "$ref": "#/components/schemas/TransitiveObjectProperty"
-                },
-                {
-                  "$ref": "#/components/schemas/SubDataPropertyOf"
-                },
-                {
-                  "$ref": "#/components/schemas/EquivalentDataProperties"
-                },
-                {
-                  "$ref": "#/components/schemas/DisjointDataProperties"
-                },
-                {
-                  "$ref": "#/components/schemas/DataPropertyDomain"
-                },
-                {
-                  "$ref": "#/components/schemas/DataPropertyRange"
-                },
-                {
-                  "$ref": "#/components/schemas/FunctionalDataProperty"
-                },
-                {
-                  "$ref": "#/components/schemas/DatatypeDefinition"
-                },
-                {
-                  "$ref": "#/components/schemas/ClassAssertion"
-                },
-                {
-                  "$ref": "#/components/schemas/ObjectPropertyAssertion"
-                },
-                {
-                  "$ref": "#/components/schemas/NegativeObjectPropertyAssertion"
-                },
-                {
-                  "$ref": "#/components/schemas/DataPropertyAssertion"
-                },
-                {
-                  "$ref": "#/components/schemas/NegativeDataPropertyAssertion"
-                },
-                {
-                  "$ref": "#/components/schemas/SameIndividual"
-                },
-                {
-                  "$ref": "#/components/schemas/DifferentIndividuals"
-                },
-                {
-                  "$ref": "#/components/schemas/SubAnnotationPropertyOf"
-                },
-                {
-                  "$ref": "#/components/schemas/AnnotationPropertyDomain"
-                },
-                {
-                  "$ref": "#/components/schemas/AnnotationPropertyRange"
-                },
-                {
-                  "$ref": "#/components/schemas/AnnotationAssertion"
-                },
-                {
-                  "$ref": "#/components/schemas/OtherAxiom"
-                }
-              ]
+              "$ref": "#/components/schemas/AnyAxiom"
             },
             "title": "Axioms",
             "type": "array"

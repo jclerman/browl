@@ -2425,7 +2425,11 @@ Settled in P-33:
   two files with Subresource Integrity (`integrity="sha384-…"`, `crossorigin="anonymous"`), so a file changed on the
   CDN doesn't run, same-origin, on a page an admin may be signed in to. The hashes are kept by version
   (`SWAGGER_UI_INTEGRITY`), and a test fails if the pinned version has none. The pages stay exempt from the pages'
-  policy, for their inline init script. `admin/docs` keeps documenting every route.
+  policy, for their inline init script. `admin/docs` keeps documenting every route. Both schemas name the unions
+  `AnyAxiom`, `ClassExpression` and `DataRange` as schemas of their own (`browl.api_models.named_unions`): written out
+  in full at each use, as Pydantic writes them, class expressions refer to each other directly, and Swagger UI, which
+  inlines an operation's schemas when it's opened, froze on `entity/axioms` and `entity/usage` (a test bounds how many
+  schemas each operation inlines to).
 - **Built** _(P-33)_. The routes are `browl.api`, their models `browl.api_models`, but for the axioms', which are
   `browl.owl`'s (a snapshot test, `tests/data/api-openapi.json`, makes a change to the schema deliberate); they call the
   pages' own reads (`read_annotations_panel` and `read_axioms_panel` read the Overview's panels apart, `read_children`

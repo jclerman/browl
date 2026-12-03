@@ -1,5 +1,6 @@
 """Tests for the JSON API (P-33, U-42; DESIGN.md §2.13, JSON API) and its tokens (§2.11)."""
 
+import contextlib
 import dataclasses
 import html
 import json
@@ -30,7 +31,7 @@ from browl import derived, owl
 from browl.admins import AdminStore
 from browl.annotations import IRIValue, LiteralValue
 from browl.api import MAX_PAGE
-from browl.api_models import AxiomCountKind, LeftOut, Section, SectionKind
+from browl.api_models import NAMED_UNIONS, AxiomCountKind, LeftOut, Section, SectionKind, named_unions
 from browl.api_models import EntityType as ApiEntityType
 from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest, is_token, new_token
 from browl.auth import SESSION_COOKIE
@@ -295,6 +296,69 @@ def test_admin_docs_document_api(client: TestClient) -> None:
     """Check that the admin docs still document every route, the API's included."""
     schema = client.get("/_browl/admin/openapi.json").json()
     assert f"{API}/entity" in schema["paths"]
+
+
+MAX_INLINED = 10_000
+"""The most schemas an operation's responses may inline to, cutting each chain where a schema repeats in it.
+
+Swagger UI inlines an operation's schemas so when it's opened: with class expressions referring to each other
+directly, `entity/usage` inlined to more than ten million, and froze the browser. Named unions (`named_unions`) make it
+some 2,000.
+"""
+
+
+def _inlined(node: Any, schemas: dict[str, Any]) -> int:
+    """Return how many schemas a node inlines to, cutting chains where a schema repeats: `MAX_INLINED + 1` at most."""
+    count = 0
+
+    def walk(node: Any, chain: frozenset[str]) -> None:
+        nonlocal count
+        if isinstance(node, list):
+            for each in node:
+                walk(each, chain)
+        elif isinstance(node, dict):
+            for key, value in node.items():
+                if key == "$ref" and (name := value.rsplit("/", 1)[1]) not in chain:
+                    count += 1
+                    if count > MAX_INLINED:
+                        raise OverflowError
+                    walk(schemas[name], chain | {name})
+                elif key != "discriminator":  # its mapping repeats `oneOf`
+                    walk(value, chain)
+
+    with contextlib.suppress(OverflowError):
+        walk(node, frozenset())
+    return count
+
+
+@pytest.mark.parametrize("path", [f"{API}/openapi.json", "/_browl/admin/openapi.json"])
+def test_openapi_inlines_small(client: TestClient, path: str) -> None:
+    """Check that each operation's responses inline to few schemas, so Swagger UI can open it, on both docs pages."""
+    schema = client.get(path).json()
+    schemas = schema["components"]["schemas"]
+    sizes = {
+        route: _inlined(operation["responses"], schemas)
+        for route, operations in schema["paths"].items()
+        for operation in operations.values()
+    }
+    assert max(sizes.values()) <= MAX_INLINED, {route: size for route, size in sizes.items() if size > MAX_INLINED}
+    assert sizes[f"{API}/entity/usage"] > 100  # it does count the axioms
+
+
+def test_named_unions(client: TestClient) -> None:
+    """Check that the schema names each union of `NAMED_UNIONS`, with every member, and writes none out in full."""
+    schema = get(client, "openapi.json")
+    schemas = schema["components"]["schemas"]
+    for name, union in NAMED_UNIONS.items():
+        members = [model.__name__ for model in get_args(get_args(union)[0])]
+        assert [ref["$ref"].rsplit("/", 1)[1] for ref in schemas[name]["oneOf"]] == members
+        assert set(schemas[name]["discriminator"]["mapping"]) == set(members)
+        assert json.dumps(schema).count(f'"#/components/schemas/{name}"') > 1  # used, by reference
+    assert schemas["ObjectSomeValuesFrom"]["properties"]["filler"] == {
+        "$ref": "#/components/schemas/ClassExpression",
+        "title": "Filler",
+    }
+    assert named_unions(schema) == schema  # none left to name
 
 
 def test_docs(secured: TestClient) -> None:

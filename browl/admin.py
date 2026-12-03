@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.openapi.docs import get_swagger_ui_oauth2_redirect_html
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
+from browl.api_models import named_unions
 from browl.auth import require_admin
 from browl.job_view import Activity, progress_context, usage_table_activity
 from browl.jobs import JobRunningError, JobState
@@ -151,9 +152,13 @@ async def upload(request: Request) -> Response:
 async def openapi(request: Request) -> JSONResponse:
     """Return the OpenAPI schema of the app's API, with the root path as its server, as FastAPI's own route does.
 
-    Without it, Swagger UI's "Try it out" would call paths missing the root path when the app is served under one.
+    Without it, Swagger UI's "Try it out" would call paths missing the root path when the app is served under one. Its
+    unions of axioms and class expressions are named (`browl.api_models.named_unions`), else Swagger UI freezes.
     """
-    return JSONResponse(with_root_server(request.app.openapi(), request))
+    schema: dict[str, Any] | None = getattr(request.app.state, "admin_openapi", None)
+    if schema is None:
+        schema = request.app.state.admin_openapi = named_unions(request.app.openapi())
+    return JSONResponse(with_root_server(schema, request))
 
 
 def with_root_server(schema: dict[str, Any], request: Request) -> dict[str, Any]:

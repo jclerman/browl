@@ -54,6 +54,7 @@ from browl.api_models import (
     hierarchy_node,
     left_out,
     linked,
+    named_unions,
 )
 from browl.api_tokens import require_api_access
 from browl.derived import ALL_INDIVIDUALS, Entity, entities_with_iri, read_meta, ready_generation
@@ -175,12 +176,14 @@ async def api_openapi(request: Request) -> JSONResponse:
             for context in iter_route_contexts(request.app.routes)
             if context.path_format is not None and is_under(context.path_format, prefix)
         ]
-        schema = request.app.state.api_openapi = get_openapi(
-            title=API_TITLE,
-            version=browl.__version__,
-            description="Read-only JSON of what browl's pages show. Routes but the public ones need an API token,"
-            " which an admin creates on the admin pages' API tokens page, sent as `Authorization: Bearer …`.",
-            routes=routes,
+        schema = request.app.state.api_openapi = named_unions(
+            get_openapi(
+                title=API_TITLE,
+                version=browl.__version__,
+                description="Read-only JSON of what browl's pages show. Routes but the public ones need an API token,"
+                " which an admin creates on the admin pages' API tokens page, sent as `Authorization: Bearer …`.",
+                routes=routes,
+            )
         )
     return JSONResponse(with_root_server(schema, request))
 
