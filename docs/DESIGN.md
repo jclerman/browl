@@ -2526,7 +2526,6 @@ flowchart LR
     subgraph P4["Phase 4: Browsing"]
         P39["P-39 Deprecated struck through"]
         P40["P-40 Shorter tree URLs"]
-        P48["P-48 Individuals tab and list"]
     end
     subgraph P5["Phase 5: Search, caching, auth"]
         P43["P-43 Sticky search filters"]
@@ -2546,7 +2545,6 @@ flowchart LR
     S5b["S-5b OLS4 comparison"]
 
     P39 --> P25
-    P48 --> P25
 ```
 
 ### Phase 0: Spikes
@@ -2611,7 +2609,7 @@ go into this document.
 | P-27 | Usage tab on entity pages: the blank-node owner map, streaming up to 20 K usages per request, and the usage table built in the background after a load (2.5, 2.8) | U-26 | P-9, P-16, S-4, S-7 | Done | [#41](https://github.com/jclerman/browl/issues/41) (sub-issues [#108](https://github.com/jclerman/browl/issues/108), [#109](https://github.com/jclerman/browl/issues/109), [#110](https://github.com/jclerman/browl/issues/110)) |
 | P-45 | Shared results pager: one pager model and macro for the Usage tab and the search results page, htmx optional; on the results page at the top, with "Page n of N", a form to go to any page, and the number of results counted up to `MAX_OFFSET + PAGE_SIZE + 1` IRIs, not by the autocomplete; measure the count's cost on NCBITaxon (2.6, 2.9) | U-10, U-17, U-26 | P-20, P-27, P-41 | Done | [#139](https://github.com/jclerman/browl/issues/139) |
 | P-47 | Individuals' pages: named individuals as entities, searchable, with their Overview sections, Usage tab and hierarchy column; anonymous individuals' assertions listed (2.5, 2.8, 2.9) | U-10, U-18 | P-16, P-27, P-38, P-42 | Done | [#162](https://github.com/jclerman/browl/issues/162) |
-| P-48 | Individuals tab on class pages and the navigation bar's list of all individuals, by name with P-45's pager, from one `member` table filled at pre-caching (2.5, 2.8, 2.9, Proposed) | U-18, U-27, U-28 | P-47, P-45 | To do | [#164](https://github.com/jclerman/browl/issues/164) |
+| P-48 | Individuals tab on class pages and the navigation bar's list of all individuals, by name with P-45's pager, from one `member` table filled at pre-caching (2.5, 2.8, 2.9, Proposed) | U-18, U-27, U-28 | P-47, P-45 | Done | [#164](https://github.com/jclerman/browl/issues/164) |
 | P-49 | Axiom annotations inline, in muted bordered boxes, after the annotation value or axiom they annotate: on the Overview's panels and every Usage tab line (2.8) | U-35 | P-16, P-27 | Done | [#163](https://github.com/jclerman/browl/issues/163) |
 
 ### Phase 5: Search, caching, auth
@@ -2625,7 +2623,7 @@ go into this document.
 | P-43 | Sticky search filters: kept in the browser on request, used by the navigation bar's box, with a "Filtered" indicator that clears them (2.6, Proposed) | U-48 | P-20 | To do | [#133](https://github.com/jclerman/browl/issues/133) |
 | P-44 | Admin search settings: name properties and their order, language ranking, properties left out, which are prose and which are searched by default, stored per ontology IRI over the environment's defaults; a settings page from the ontology's properties and languages; applied by pre-caching into a new file beside the served one (2.6, Proposed) | A-11, O-13 | P-22, P-42 | To do | [#134](https://github.com/jclerman/browl/issues/134) |
 | P-46 | Prose search: an FTS5 index of the prose properties' values, ranked by BM25, searched when chosen; the results page shows its hits apart from name matches, with the matched words marked (2.6, Proposed) | U-50 | P-42 | To do | [#140](https://github.com/jclerman/browl/issues/140) |
-| P-33 | JSON API over the pages' data: routes under `api/v1/` returning the models the pages render, and API tokens (2.8, 2.11, 2.13) | U-42 | P-16, P-17, P-18, P-19, P-27, P-38, P-47, P-48, P-49 | Done | [#76](https://github.com/jclerman/browl/issues/76), [#195](https://github.com/jclerman/browl/pull/195) |
+| P-33 | JSON API over the pages' data: routes under `api/v1/` returning the models the pages render, and API tokens (2.8, 2.11, 2.13) | U-42 | P-16, P-17, P-18, P-19, P-27, P-38, P-47, P-48, P-49 | Done | [#76](https://github.com/jclerman/browl/issues/76) |
 | P-21 | Page cache keyed by generation | O-10, N-3 | P-16 | To do | [#40](https://github.com/jclerman/browl/issues/40) |
 | P-22 | Google sign-in, admin-route protection, dev no-auth mode (cancelling a job: P-36) | A-1, O-6, O-7 | P-6 | Done | [#17](https://github.com/jclerman/browl/issues/17) |
 | P-23 | Admin list management page and persistence | A-7 | P-22 | Done | [#19](https://github.com/jclerman/browl/issues/19) |
