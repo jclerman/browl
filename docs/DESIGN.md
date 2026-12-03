@@ -239,6 +239,7 @@ and without `SANDBOX_SOCKET`, ROBOT and the OFN lister run beside it, unsandboxe
 | Web framework | FastAPI, Uvicorn | |
 | Templates | Jinja2 | |
 | Front-end behavior | htmx, served from the app's static files (no CDN) | No SPA framework and no front-end build step. _(Q20)_ |
+| API docs | Swagger UI (`swagger-ui-dist`), from a CDN at an exact pinned version, checked by Subresource Integrity | The one exception to the no-CDN rule, for `admin/docs` and `api/v1/docs` only ([2.13](#213-url-space-for-the-services-own-pages)). browl's own template (`browl.swagger_ui`) loads the two files with `integrity` hashes kept by version, so a changed CDN file doesn't run on a page an admin may be signed in to. The pages stay exempt from the pages' Content-Security-Policy, for their inline init script: the hashes cover the CDN, `X-Frame-Options` covers framing, and the pages render only browl's own schema. Revisit if they ever render user or ontology data, or if Swagger UI is vendored into `static/`. _(P-5, P-33; #147)_ |
 | Data models | Pydantic | Entities, settings, job state. |
 | Configuration | pydantic-settings | Defaults in code; environment variables override. _(Q13)_ |
 | Ontology store | Apache Jena Fuseki with TDB2, in its own container | Queried with SPARQL over HTTP. Jena 6 needs Java 21. _(S-4)_ |
