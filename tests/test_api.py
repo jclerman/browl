@@ -1,13 +1,15 @@
 """Tests for the JSON API (P-33, U-42; DESIGN.md §2.13, JSON API) and its tokens (§2.11)."""
 
 import dataclasses
+import json
+import os
 import re
 import sqlite3
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from fastapi import FastAPI
@@ -22,7 +24,7 @@ import browl.overview
 from browl import derived, owl
 from browl.admin import SWAGGER_UI_URL
 from browl.annotations import LiteralValue
-from browl.api_models import API_ENUMS, AXIOM_MODELS, AxiomCountKind, kebab
+from browl.api_models import API_ENUMS, AxiomCountKind, kebab
 from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest, is_token, new_token
 from browl.auth import SESSION_COOKIE
 from browl.derived import EntityType
@@ -45,6 +47,10 @@ EX = "http://example.org/"
 SUB_CLASS = f"{RDFS}subClassOf"
 EQUIVALENT = "http://www.w3.org/2002/07/owl#equivalentClass"
 LABEL = f"{RDFS}label"
+OPENAPI_SNAPSHOT = Path(__file__).parent / "data" / "api-openapi.json"
+"""The API's OpenAPI schema as `api/v1/openapi.json` serves it, but its version; `test_openapi_snapshot` checks it."""
+UPDATE_SNAPSHOT = "UPDATE_API_SNAPSHOT"
+"""Set to 1 to have `test_openapi_snapshot` write the served schema to `OPENAPI_SNAPSHOT` rather than check it."""
 HASH = f"{EX}vocab#H"
 """A hash IRI, at /vocab#H."""
 SHARED = ("http://other.org/y", "https://other.org/y")
@@ -207,15 +213,33 @@ def test_openapi(client: TestClient) -> None:
         )
     )
     models = schema["components"]["schemas"]
-    assert set(AXIOM_MODELS) <= set(models)
-    assert models["SubClassOf"]["properties"]["kind"]["const"] == "SubClassOf"
+    kinds = [axiom.__name__ for axiom in get_args(get_args(owl.AnyAxiom)[0])]
+    assert len(kinds) == 38
+    assert set(kinds) <= set(models)
+    assert models["SubClassOf"]["properties"]["type"]["const"] == "SubClassOf"
+    assert "manchester" in models["SubClassOf"]["properties"]
     assert "axiom_type" in models["OtherAxiom"]["properties"]
-    assert models["AnnotationProperty"]["properties"]["kind"]["const"] == "annotation-property"
-    enums = [model["enum"] for model in models.values() if "enum" in model]
     assert {"class", "object-property"} <= set(models["EntityType"]["enum"])
-    assert all(re.fullmatch(r"[a-z]+(-[a-z]+)*", value) for values in enums for value in values), enums
+    api_enums = [models[api.__name__]["enum"] for api in API_ENUMS]
+    assert all(re.fullmatch(r"[a-z]+(-[a-z]+)*", value) for values in api_enums for value in values), api_enums
     assert schema["components"]["securitySchemes"]["HTTPBearer"]["scheme"] == "bearer"
-    assert len(AXIOM_MODELS) == 38
+
+
+def test_openapi_snapshot(client: TestClient) -> None:
+    """Check the API's schema against the one committed, so that a change to it, `browl.owl`'s included, is deliberate.
+
+    `UPDATE_API_SNAPSHOT=1 poetry run pytest tests/test_api.py -k openapi_snapshot` writes it afresh.
+    """
+    schema = get(client, "openapi.json")
+    schema["info"]["version"] = "VERSION"  # changes at each release
+    served = json.dumps(schema, indent=2, sort_keys=True) + "\n"  # as pre-commit formats it
+    if os.environ.get(UPDATE_SNAPSHOT) == "1":
+        OPENAPI_SNAPSHOT.write_text(served, encoding="utf-8")
+    committed = OPENAPI_SNAPSHOT.read_text(encoding="utf-8") if OPENAPI_SNAPSHOT.exists() else None
+    assert served == committed, (
+        f"The API's OpenAPI schema differs from {OPENAPI_SNAPSHOT.name}. If the change is deliberate, write it afresh"
+        f" with `{UPDATE_SNAPSHOT}=1 poetry run pytest tests/test_api.py -k openapi_snapshot`, and commit it."
+    )
 
 
 def test_openapi_root_path(app: FastAPI) -> None:
@@ -584,48 +608,74 @@ def test_annotations(client: TestClient, overview: None) -> None:
 
 
 def test_axioms(client: TestClient, overview: None) -> None:
-    """Check the axioms panel: by section, each axiom of its kind, its text as the frame shows it, with names."""
+    """Check the axioms panel: by section, each axiom `browl.owl`'s whole, and the IRIs they mention by name."""
     panel = get(client, "entity/axioms", iri=HASH)
     sub, other = panel["sections"]
     assert (sub["section"], sub["label"], sub["entity_kind"]) == ("sub-class-of", "SubClass Of", "class")
+    assert sub["implied_equivalents"] == []
     named, restriction = sub["axioms"]
-    assert named["kind"] == "SubClassOf"
-    assert named["text"] == f"<{ex('Top')}>"
-    assert named["entities"] == {
+    hash_, top = ({"type": "Entity", "kind": "Class", "iri": iri} for iri in (HASH, ex("Top")))
+    assert named == {
+        "type": "SubClassOf",
+        "sub": hash_,
+        "super": top,
+        "annotations": [
+            {
+                "type": "Annotation",
+                "property": {"type": "Entity", "kind": "AnnotationProperty", "iri": f"{RDFS}comment"},
+                "value": {"type": "Literal", "lexical": "why", "datatype": XSD_STRING, "language": None},
+                "annotations": [],
+            }
+        ],
+        "manchester": f"<{HASH}> SubClassOf <{ex('Top')}>",
+    }
+    assert restriction["super"]["type"] == "ObjectSomeValuesFrom"
+    assert restriction["manchester"] == f"<{HASH}> SubClassOf <{ex('p')}> some <{ex('Top')}>"
+    assert other["section"] == "other"
+    assert other["axioms"][0]["type"] == "OtherAxiom"
+    assert other["axioms"][0]["axiom_type"] == "SWRLRule"
+    assert other["axioms"][0]["functional"] == "DLSafeRule(Body() Head())"
+    assert panel["entities"] == {
+        HASH: {"name": "Hash", "href": "/vocab#H"},
         ex("Top"): {"name": "Heart", "href": "/Top"},
         f"{RDFS}comment": {"name": "rdfs:comment", "href": None},
         XSD_STRING: {"name": "xsd:string", "href": None},
-    }
-    assert named["annotations"] == [
-        {
-            "type": "Annotation",
-            "property": {"type": "Entity", "kind": "annotation-property", "iri": f"{RDFS}comment"},
-            "value": {"type": "Literal", "lexical": "why", "datatype": XSD_STRING, "language": None},
-            "annotations": [],
-        }
-    ]
-    assert restriction["text"] == f"<{ex('p')}> some <{ex('Top')}>"
-    assert restriction["entities"] == {
         ex("p"): {"name": "http://example.org/p", "href": "/p"},
-        ex("Top"): {"name": "Heart", "href": "/Top"},
     }
-    assert other["section"] == "other"
-    assert other["axioms"][0]["kind"] == "OtherAxiom"
-    assert other["axioms"][0]["axiom_type"] == "SWRLRule"
 
 
 def test_axioms_implied(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that an equivalent class only the group implies is an implied EquivalentClasses."""
+    """Check that an equivalent class only the group implies is in the section's implied equivalents, by IRI."""
 
     async def none(*args: object) -> ReadAxioms:
         return ReadAxioms([])
 
     monkeypatch.setattr(browl.overview, "_read_axioms", none)
-    [section] = get(client, "entity/axioms", iri=ex("Same"))["sections"]
-    assert [(axiom["kind"], axiom["implied"], axiom["text"]) for axiom in section["axioms"]] == [
-        ("EquivalentClasses", True, f"<{ex('Alias')}>"),
-        ("EquivalentClasses", True, f"<{ex('Alias2')}>"),
-    ]
+    panel = get(client, "entity/axioms", iri=ex("Same"))
+    [section] = panel["sections"]
+    assert (section["section"], section["axioms"]) == ("equivalent-to", [])
+    assert section["implied_equivalents"] == [ex("Alias"), ex("Alias2")]
+    assert set(panel["entities"]) == {ex("Alias"), ex("Alias2")}
+
+
+def test_axioms_nary_once(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an axiom the frame shows on several lines is in its section once, with its annotations."""
+    hash_, top, other = (owl.Entity(kind=owl.EntityKind.CLASS, iri=iri) for iri in (HASH, ex("Top"), ex("Other")))
+    note = owl.Annotation(
+        property=owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=f"{RDFS}comment"),
+        value=owl.Literal(lexical="why", datatype=XSD_STRING),
+    )
+    axiom = owl.EquivalentClasses(members=(hash_, top, other), annotations=(note,))
+
+    async def nary(*args: object) -> ReadAxioms:
+        return ReadAxioms([axiom])
+
+    monkeypatch.setattr(browl.overview, "_read_axioms", nary)
+    [section] = get(client, "entity/axioms", iri=HASH)["sections"]
+    [served] = section["axioms"]
+    assert section["section"] == "equivalent-to"
+    assert served["manchester"] == axiom.manchester
+    assert [annotation["value"]["lexical"] for annotation in served["annotations"]] == ["why"]
 
 
 def test_axioms_unreadable(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -636,7 +686,7 @@ def test_axioms_unreadable(client: TestClient, monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(browl.overview, "_read_axioms", too_many)
     panel = get(client, "entity/axioms", iri=HASH)
-    assert (panel["sections"], panel["too_many"]) == (None, True)
+    assert (panel["sections"], panel["too_many"], panel["entities"]) == (None, True, {})
 
 
 # Hierarchies.
@@ -749,8 +799,8 @@ def test_usage(client: TestClient, usage: list[Any]) -> None:
     assert group["subject"] == {"iri": ex("Top"), "name": "Heart", "href": "/Top"}
     assert group["usages"] == 60
     [axiom] = group["axioms"]
-    assert (axiom["kind"], axiom["text"]) == ("SubClassOf", f"<{ex('Top')}> SubClassOf <{HASH}>")
-    assert axiom["entities"] == {ex("Top"): {"name": "Heart", "href": "/Top"}, HASH: {"name": HASH, "href": None}}
+    assert (axiom["type"], axiom["manchester"]) == ("SubClassOf", f"<{ex('Top')}> SubClassOf <{HASH}>")
+    assert page["entities"] == {ex("Top"): {"name": "Heart", "href": "/Top"}, HASH: {"name": HASH, "href": None}}
     assert usage == [(HASH, 1, 100, PAGE_USAGES)]
     assert get(client, "entity/usage", iri=HASH)["page_size"] == 25
     assert error(client, "entity/usage", 400, iri=HASH, page_size=101)[0]["loc"] == ["query", "page_size"]

@@ -2397,12 +2397,12 @@ Settled in P-33:
   and `items`. `total_exact` is false where the count stops early: search counts at most `MAX_COUNT` results and pages
   no deeper than `MAX_OFFSET`. Responses aren't cached: each page is one indexed SQLite read, or a range of the usage
   table, but for Usage of a heavily used entity while that table is built, which is brief (measure later if it matters).
-- **Axioms.** One Pydantic model per axiom kind (`SubClassOf`, `DisjointClasses`, …), each a subclass of one base,
-  served as a union discriminated by `kind`, so the OpenAPI schema documents each. Each carries its kind, its
-  Manchester text as the entity's frame shows it (the part after the frame keyword, e.g. the superclass expression),
-  with full IRIs; a map from each IRI it mentions to its display name and page (`entities`, below); and its
-  annotations (P-49). Other
-  representations (e.g. OBOGraphs JSON) can be added later as further fields, without changing these.
+- **Axioms.** An axiom is `browl.owl`'s own node for its kind (`SubClassOf`, `DisjointClasses`, …), served as
+  `browl.owl.AnyAxiom`, a union discriminated by `type`, so the OpenAPI schema documents each kind and every
+  expression within it. Each carries its structure (its roles, such as `sub` and `super`, as nested expression trees),
+  its annotations (P-49) and its whole Manchester syntax, with full IRIs (`manchester`). A response that holds axioms
+  has one map from each IRI they mention to its display name and page (`entities`, below). Other representations
+  (e.g. OBOGraphs JSON) can be added later as further fields, without changing these.
 - **Search.** `match=exact|all`, default `exact`: a result's value is the whole query (after normalization, so
   case-insensitively), on any searched property, so "chest" matches an entity whose synonym is "Chest", not one
   labeled "chest wall"; `all` adds prefix matches, as the web search shows. The web search is unchanged. `type=` and
@@ -2421,10 +2421,12 @@ Settled in P-33:
 - **Docs.** `api/v1/docs` is public. Swagger UI loads its assets from a CDN at an exact pinned version, as
   `admin/docs` does; the CDN exception ([2.2](#22-libraries-and-components)) widens to this page. `admin/docs` keeps
   documenting every route.
-- **Built** _(P-33)_. The routes are `browl.api`, their models `browl.api_models`; they call the pages' own reads
-  (`read_annotations_panel` and `read_axioms_panel` read the Overview's panels apart, `read_children` and
-  `read_nodes` take `group_names=None` for every member of a group, `read_usage_tab` and `read_member_page` a page
-  size, `read_usage_tab` also `per_subject` to page by subject, `SearchQuery.exact` stops before the prefix matches).
+- **Built** _(P-33)_. The routes are `browl.api`, their models `browl.api_models`, but for the axioms', which are
+  `browl.owl`'s (a snapshot test, `tests/data/api-openapi.json`, makes a change to the schema deliberate); they call
+  the pages' own reads (`read_annotations_panel` and `read_axioms_panel` read the Overview's panels apart,
+  `read_children` and `read_nodes` take `group_names=None` for every member of a group, `read_usage_tab` and
+  `read_member_page` a page size, `read_usage_tab` also `per_subject` to page by subject, `SearchQuery.exact` stops
+  before the prefix matches).
   Details settled while building:
   - A page past the last is 404 (page 1 always exists, empty if there's nothing). `page` is at most 10⁹.
   - The Usage page is paged by subject: its `items` are the usages by subject, as the tab groups them, the usages
@@ -2441,19 +2443,24 @@ Settled in P-33:
     the usage table get 503 with `Retry-After` (the tab's poll interval); usages or an individual's types that can't
     be read get 500. The annotations and axioms panels report theirs as the page does: no groups, with `too_many` or a
     reason annotations were left out.
-  - Every enumerated value the API gives or takes is in lower case, its words joined by dashes: entity types
+  - Every enumerated value the API's own fields give or take is in lower case, its words joined by dashes: entity types
     (`class`, `object-property`, `named-individual`, …) in the header, search's `type=`, its results and common
     values, and the ontology's counts; a frame section (`sub-class-of`) and its `entity_kind`, in the same words as
     the types (and `datatype`); why axiom annotations are left out (`too-many`); the ontology's axiom-count kinds
     (`datatype-definition`). The API's own enums (`browl.api_models`) spell the pages' member for member, so
     `EntityType`'s stored values (`object_property`), and with them the derived database and the pages' URLs and
     parameters, don't change.
-  - An axiom's `kind` keeps its OWL 2 functional-syntax name, its node type (`SubClassOf`), as do the `type`s of the
-    nodes within it (`Annotation`, `Literal`); an `OtherAxiom` adds `axiom_type`, the OWLAPI's name. An equivalent
-    class only the equivalence group implies is an `EquivalentClasses` with `implied: true`. An axiom annotation is
-    `browl.owl.Annotation`'s JSON, but for its property's `kind`, `annotation-property`.
-  - Whatever mentions IRIs names them in one map, `entities`: an axiom, the annotations panel and the `ontology`
-    route's annotations, each from IRI to `{name, href}` (`EntityRef`): the name the pages show (a display name; for an
+  - Inside an axiom, or an axiom annotation (`browl.owl.Annotation`, in the annotations panel too), values keep
+    OWL's spelling: its `type` is its OWL 2 functional-syntax name (`SubClassOf`), as are the `type`s of the nodes
+    within it (`Annotation`, `Literal`), and an entity's `kind` is OWL's (`Class`, `AnnotationProperty`). An
+    `OtherAxiom` has `axiom_type`, the OWLAPI's name, and `functional`, its functional syntax. The frame's text for a
+    line (what follows the section's keyword) isn't served: a client has the whole `manchester` and the structure. A
+    section has each axiom once, though the frame shows an n-ary one on a line per other member, with the annotations
+    of each line's axioms. An equivalent class only the equivalence group implies, which no axiom states, is an IRI in
+    the Equivalent To section's `implied_equivalents`.
+  - Whatever mentions IRIs names them in one map per response, `entities`: the axioms panel (its axioms, their
+    annotations and implied equivalents), a Usage page's axioms, the annotations panel and the `ontology` route's
+    annotations, each from IRI to `{name, href}` (`EntityRef`): the name the pages show (a display name; for an
     IRI with no page, a standard vocabulary's prefixed name, `rdfs:label`, else the IRI) and the page's root-relative
     link, null if it has none here. Objects that are themselves an entity (the header, tree nodes, individuals, search
     results) keep their own `href`.

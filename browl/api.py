@@ -49,12 +49,12 @@ from browl.api_models import (
     annotation_groups,
     annotations_panel,
     api_value,
+    axiom_iris,
     axiom_sections,
     entity_refs,
     hierarchy_node,
     left_out,
     linked,
-    whole_axiom,
 )
 from browl.api_tokens import require_api_access
 from browl.derived import ALL_INDIVIDUALS, Entity, entities_with_iri, read_meta, ready_generation
@@ -297,7 +297,7 @@ async def entity_annotations(request: Request, iri: IRIParam) -> EntityAnnotatio
 
 @router.get("/entity/axioms")
 async def entity_axioms(request: Request, iri: IRIParam) -> EntityAxioms:
-    """Return an entity's logical-axioms panel, by section (SubClass Of, Equivalent To, …), with each axiom's kind.
+    """Return an entity's logical-axioms panel, by section (SubClass Of, Equivalent To, …), each axiom whole.
 
     An individual's property assertions are in its sections, by property.
     """
@@ -305,12 +305,14 @@ async def entity_axioms(request: Request, iri: IRIParam) -> EntityAxioms:
     entities = await _entities(request, state, iri)
     individual = any(entity.type == derived.EntityType.NAMED_INDIVIDUAL for entity in entities)
     panel, links = await read_axioms_panel(request, state, iri, individual=individual)
+    sections, refs = (None, {}) if panel.groups is None else axiom_sections(panel.groups, links)
     return EntityAxioms(
         iri=iri,
-        sections=None if panel.groups is None else axiom_sections(panel.groups, links),
+        sections=sections,
         too_many=panel.too_many,
         more_equivalents=panel.more_equivalents,
         annotations_left_out=left_out(panel.annotations_left_out),
+        entities=refs,
     )
 
 
@@ -442,7 +444,7 @@ async def entity_usage(
         UsageGroup(
             subject=None if group.subject is None else linked([group.subject], links)[0],
             usages=size,
-            axioms=[whole_axiom(axiom, links) for axiom in group.axioms],
+            axioms=list(group.axioms),
         )
         for group in usage.groups
         if (size := group.usages) is not None  # each has it, read by subject
@@ -454,6 +456,7 @@ async def entity_usage(
         items=groups,
         usages=usage.count,
         annotations_left_out=left_out(usage.annotations_left_out),
+        entities=entity_refs(axiom_iris(axiom for group in groups for axiom in group.axioms), links),
     )
 
 
