@@ -242,4 +242,5 @@ def create_app(
     app.add_exception_handler(auth.SignInRequiredError, auth.sign_in_required)
     app.add_exception_handler(auth.NotAdminError, auth.not_admin)
     app.add_exception_handler(RequestValidationError, api.validation_error)
+    app.add_exception_handler(Exception, api.server_error)
     return app

@@ -3,8 +3,9 @@
 Each returns, as JSON, the data an HTML page shows, from the functions that page uses. `info`, `ontology` and the
 docs are public; the rest need an API token or an admin's session (`browl.api_tokens.require_api_access`). An entity
 is named by its IRI in the query string. Errors are JSON, `{"detail": …}`: an unknown IRI is 404, a bad parameter 400
-(`validation_error`). While no ontology is ready, the site gate answers every route but `info` and the docs with 503
-(`browl.pages.unavailable_json`). Responses carry `Access-Control-Allow-Origin: *`, without credentials (`ApiCors`).
+(`validation_error`), an unexpected error 500 (`server_error`). While no ontology is ready, the site gate answers
+every route but `info` and the docs with 503 (`browl.pages.unavailable_json`). Responses carry
+`Access-Control-Allow-Origin: *`, without credentials (`ApiCors`).
 """
 
 import sqlite3
@@ -17,7 +18,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.routing import iter_route_contexts
 from pydantic import ValidationError
 from starlette.middleware.cors import CORSMiddleware
@@ -627,6 +628,21 @@ async def validation_error(request: Request, error: Exception) -> Response:
     if is_api(request.scope):
         return JSONResponse({"detail": jsonable_encoder(error.errors())}, status_code=status.HTTP_400_BAD_REQUEST)
     return await request_validation_exception_handler(request, error)
+
+
+async def server_error(request: Request, error: Exception) -> Response:
+    """Answer an unexpected error: the API's with 500 in JSON, without the error's details; others as Starlette does.
+
+    Starlette calls it from its outermost layer, outside `ApiCors`, so the API's answer gets its CORS header here, for
+    a client on another site to read it. Starlette then raises the error again, for the server to log.
+    """
+    if is_api(request.scope):
+        return JSONResponse(
+            {"detail": "Internal server error."},
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            headers={"Access-Control-Allow-Origin": "*"},
+        )
+    return PlainTextResponse("Internal Server Error", status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 class ApiCors:

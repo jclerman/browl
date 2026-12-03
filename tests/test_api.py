@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 import browl
 import browl.api
 import browl.api_tokens
+import browl.app
 import browl.hierarchy
 import browl.links
 import browl.overview
@@ -547,6 +548,42 @@ def test_database_error(secured: TestClient, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(TokenStore, "find", broken)
     assert with_token(secured, new_token()) == 500
     assert with_token(secured, "browl_x") == 401  # not a token's form, so not looked up
+
+
+def test_last_use_unrecorded(secured: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch,
+                             caplog: pytest.LogCaptureFixture) -> None:  # fmt: skip
+    """Check that a token's use that can't be recorded, e.g. with the database locked, doesn't fail the request."""
+    sign_in(secured, data_dir, SEED)
+    token = create(secured)
+
+    def locked(*args: object) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(TokenStore, "used", locked)
+    assert with_token(secured, token) == 200
+    assert "Couldn't record API token" in caplog.text
+
+
+def test_server_error(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an unexpected error is 500 in JSON on the API, without its details and with CORS; elsewhere text."""
+
+    def broken(*args: object) -> None:
+        raise sqlite3.OperationalError("secret detail")
+
+    monkeypatch.setattr(browl.api, "read_equivalents", broken)
+    monkeypatch.setattr(browl.app, "ping", broken)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        load(client, app)
+        response = client.get(f"{API}/entity", params={"iri": HASH}, headers={"Origin": "https://elsewhere.example"})
+        assert response.status_code == 500
+        assert response.json() == {"detail": "Internal server error."}
+        assert response.headers["Access-Control-Allow-Origin"] == "*"
+        page = client.get("/_browl/health")
+    assert (page.status_code, page.headers["Content-Type"], page.text) == (
+        500,
+        "text/plain; charset=utf-8",
+        "Internal Server Error",
+    )
 
 
 # Entities.

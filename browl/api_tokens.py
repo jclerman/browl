@@ -246,7 +246,7 @@ def has_api_access(settings: Settings, admins: AdminStore, email: str) -> bool:
     """Return whether an account may use the API's non-public routes: for now, whether it's an admin's (§2.11).
 
     The one place that decides it, for a token's owner and for a signed-in user alike; an "api-access" permission
-    will replace the admin check here.
+    will replace the admin check here, and in `TokenStore.remove_orphans`, which deletes the tokens it would refuse.
 
     Raises:
         sqlite3.Error: The database couldn't be read.
@@ -264,6 +264,7 @@ async def require_api_access(
     """Let through only a request with a valid API token, or from an account with API access signed in (§2.13).
 
     With `AUTH_DISABLED`, everyone has access, as everyone is an admin. A token given is used even with a session.
+    Failing to record a token's use is logged, but doesn't fail the request.
 
     Raises:
         HTTPException: 401, with neither, or with a token that isn't valid (unknown, revoked, or its owner's access
@@ -284,10 +285,13 @@ async def require_api_access(
         token = await asyncio.to_thread(tokens.find, given) if is_token(given) else None
         if token is None or not await asyncio.to_thread(has_api_access, settings, admins, token.owner):
             raise _refused("The API token isn't valid: it's unknown, revoked, or its owner has no API access.")
-        await asyncio.to_thread(tokens.used, token, datetime.now(UTC))
     except sqlite3.Error as error:
         logger.exception("Couldn't check an API request's access in %s", tokens.path)
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Couldn't check the request's access.") from error
+    try:
+        await asyncio.to_thread(tokens.used, token, datetime.now(UTC))
+    except sqlite3.Error as error:  # e.g. the database locked: access is granted, so the request goes on
+        logger.warning("Couldn't record API token %d's use in %s: %s", token.id, tokens.path, error)
 
 
 router = APIRouter(

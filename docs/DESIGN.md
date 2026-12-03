@@ -2418,8 +2418,10 @@ Settled in P-33:
 - **CORS.** `api/v1/` responses send `Access-Control-Allow-Origin: *` without credentials, so a page on another site
   can call the public routes, and the others with a token; a session cookie is never sent cross-origin.
 - **Errors and availability.** Errors are JSON (FastAPI's `{"detail": …}`): an unknown IRI is 404, a bad parameter
-  400. While no ontology is ready, the site gate (above) answers `api/v1/` routes, but `info` and the docs, with 503
-  and a JSON body, with `Retry-After` while a load runs, rather than the "loading" page.
+  400, and an unexpected error 500, without its details, with the CORS header too (`browl.api.server_error`, which
+  Starlette calls outside the middleware). Failing to record a token's last use is logged, not an error. While no
+  ontology is ready, the site gate (above) answers `api/v1/` routes, but `info` and the docs, with 503 and a JSON
+  body, with `Retry-After` while a load runs, rather than the "loading" page.
 - **Docs.** `api/v1/docs` is public. Swagger UI loads its assets from a CDN at an exact pinned version, as
   `admin/docs` does; the CDN exception ([2.2](#22-libraries-and-components)) widens to this page. `admin/docs` keeps
   documenting every route.
