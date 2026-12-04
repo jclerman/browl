@@ -2,7 +2,9 @@
 
 import asyncio
 import errno
+import gzip
 import os
+import random
 import shutil
 import threading
 import time
@@ -47,6 +49,13 @@ OFN = b"Prefix(:=<http://example.org/>)\nOntology(<http://example.org/onto>)\n"
 LONG = TURTLE * (SNIFF_BYTES // len(TURTLE) + 1)
 """A Turtle file longer than the part checked before the job is claimed, so the job is claimed while it streams."""
 FORM = "multipart/form-data; boundary=b"
+
+
+def gz(data: bytes) -> bytes:
+    """Return the data gzipped, the same each time (no timestamp), so test IDs are stable."""
+    return gzip.compress(data, mtime=0)
+
+
 STREAM_WRITE_BYTES = 1 << 16
 """The write size `test_streamed` sets, small so a test file spans many writes."""
 FILE_START = (
@@ -106,7 +115,7 @@ def test_upload_page(client: TestClient) -> None:
     assert text.index('name="reasoner"') < text.index('name="ontology"')
     assert '<input type="radio" name="reasoner" value="none" checked>' in text
     assert 'value="elk"' in text and 'value="hermit"' in text
-    assert 'accept=".ofn,.owl,.rdf,.ttl"' in text
+    assert 'accept=".ofn,.owl,.rdf,.ttl,.gz"' in text
     assert 'id="job-status"' in text
     assert "/_browl/static/htmx.min.js" in text
 
@@ -120,6 +129,11 @@ def test_upload_page(client: TestClient) -> None:
         ("onto.ofn", OFN, ".ofn"),
         ("big.ttl", LONG, ".ttl"),
         ("commented.ofn", b"# a comment line\n" * 120 + OFN * 200, ".ofn"),  # the first 2 KB are comments
+        ("onto.ttl.gz", gz(TURTLE), ".ttl.gz"),
+        ("uberon.OWL.GZ", gz(RDFXML), ".rdf.gz"),
+        ("onto.ofn.gz", gz(OFN), ".ofn.gz"),
+        ("big.ttl.gz", gz(random.Random(0).randbytes(SNIFF_BYTES)), ".ttl.gz"),  # claimed while it streams
+        ("members.ttl.gz", gz(LONG) + gz(TURTLE), ".ttl.gz"),  # as pigz may write
     ],
 )
 def test_upload(client: TestClient, app: FastAPI, data_dir: Path, filename: str, content: bytes, suffix: str) -> None:
@@ -132,7 +146,8 @@ def test_upload(client: TestClient, app: FastAPI, data_dir: Path, filename: str,
     assert (state.generation, state.stage, state.reasoner) == (1, Stage.READY, Reasoner.NONE)
     assert upload_path(data_dir, 1, suffix).read_bytes() == content
     assert (state.upload_name, state.upload_bytes) == (filename, len(content))
-    assert state.upload_syntax == {".ttl": "Turtle", ".rdf": "RDF/XML", ".ofn": "OWL Functional Syntax"}[suffix]
+    syntaxes = {".ttl": "Turtle", ".rdf": "RDF/XML", ".ofn": "OWL Functional Syntax"}
+    assert state.upload_syntax == syntaxes[suffix.removesuffix(".gz")]
 
 
 def test_upload_shown(client: TestClient, app: FastAPI) -> None:
@@ -265,7 +280,20 @@ def test_upload_clears_page_cache(client: TestClient, app: FastAPI, monkeypatch:
             "says OWL Functional Syntax, but its content isn't recognizable",
         ),
         ({"filename": "onto.owl", "content": b'<Ontology xmlns="http://www.w3.org/2002/07/owl#"/>'}, "OWL/XML"),
-        ({"content": b"\x1f\x8b\x08\x00"}, "looks compressed"),
+        ({"content": gz(TURTLE)}, "the file looks gzipped, but its name doesn't end in .gz (e.g. .ttl.gz)"),
+        ({"content": b"PK\x03\x04"}, "looks compressed, but not with gzip; upload it uncompressed or gzipped"),
+        ({"filename": "onto.zip"}, "unsupported compression '.zip'; compress the file with gzip"),
+        ({"filename": "onto.ttl.bz2"}, "unsupported compression '.bz2'"),
+        (
+            {"filename": "onto.gz"},
+            "unsupported file type '.gz'; accepted: .ofn, .owl, .rdf, .ttl, each optionally gzipped",
+        ),
+        ({"filename": "onto.txt.gz"}, "unsupported file type '.txt.gz'"),
+        ({"filename": "onto.owx.gz"}, "unsupported file type '.owx.gz'"),
+        ({"filename": "onto.ttl.gz"}, "the file's name ends in .gz, but it isn't gzipped"),
+        ({"filename": "onto.ttl.gz", "content": b"\x1f\x8b\x07\x00\x00\x00\x00\x00\x00\x03junk"}, "isn't valid gzip"),
+        ({"filename": "onto.ttl.gz", "content": gz(RDFXML)}, "says Turtle, but its content looks like RDF/XML"),
+        ({"filename": "onto.rdf.gz", "content": gz(gz(RDFXML))}, "the file is compressed twice"),
         ({"filename": "", "content": b""}, "no file was chosen"),  # as a browser sends a form with no file chosen
         ({"filename": "onto.ttl", "content": RDFXML * 200}, "says Turtle, but its content looks like RDF/XML"),
     ],
@@ -352,6 +380,78 @@ def test_failed_after_claim(
     assert state.upload_bytes == len(LONG)
     assert "received before the failure" in response.text
     assert cleared == [(1, False)]
+
+
+@pytest.mark.parametrize(
+    ("content", "status_code", "reason"),
+    [
+        (gz(TURTLE)[:-4], 400, "the gzipped upload is refused: its gzip stream is cut short"),
+        (gz(TURTLE) + b"trailing junk", 400, "the gzipped upload is refused: it isn't valid gzip"),
+        (
+            gz(TURTLE * 1000),
+            413,
+            "the gzipped upload is refused: it decompresses to more than 10,000 bytes (MAX_UPLOAD_BYTES)",
+        ),
+    ],
+    ids=["cut-short", "trailing-junk", "too-large"],
+)
+def test_gzip_failed_after_claim(data_dir: Path, content: bytes, status_code: int, reason: str) -> None:
+    """Check that a gzipped upload found invalid or too large once its job is claimed fails the job, leaving no file.
+
+    It's cut short, isn't gzip past its start, or decompresses to more than `MAX_UPLOAD_BYTES`.
+    """
+    app = make_app(MAX_UPLOAD_BYTES=10_000)
+    with TestClient(app) as client:
+        response = post(client, "onto.ttl.gz", content)
+    assert response.status_code == status_code
+    assert escape(reason) in response.text
+    state = app.state.jobs.state
+    assert (state.generation, state.failed_stage) == (1, Stage.UPLOADING)
+    assert not upload_path(data_dir, 1, ".ttl.gz").parent.exists()
+
+
+def test_gzip_refused_too_large(data_dir: Path) -> None:
+    """Check that a gzipped upload larger than `MAX_UPLOAD_BYTES` / 5, from `Content-Length`, starts no job.
+
+    An uncompressed upload of that size is accepted.
+    """
+    content = os.urandom(500)
+    app = make_app(MAX_UPLOAD_BYTES=2000)
+    with TestClient(app) as client:
+        response = post(client, "onto.ttl.gz", gz(content))
+        assert response.status_code == 413
+        reason = "the gzipped upload is larger than the limit of 400 bytes (MAX_UPLOAD_BYTES / 5"
+        assert escape(reason) in response.text
+        assert app.state.jobs.state.generation is None
+        assert post(client, "onto.ttl", TURTLE + content).status_code == 303
+
+
+async def test_gzip_streamed_over_limit(data_dir: Path) -> None:
+    """Check that a gzipped file sent without `Content-Length` fails once it's larger than `MAX_UPLOAD_BYTES` / 5.
+
+    Its job was claimed by then.
+    """
+    start = FILE_START.replace(b'"o.ttl"', b'"o.ttl.gz"')
+    content = gz(TURTLE + os.urandom(SNIFF_BYTES))
+    messages: list[Message] = [
+        {"type": "http.request", "body": start + content[:SNIFF_BYTES], "more_body": True},
+        {"type": "http.request", "body": content[SNIFF_BYTES:] + b"\r\n--b--\r\n", "more_body": False},
+    ]
+
+    async def receive() -> Message:
+        return messages.pop(0)
+
+    request = asgi_request(receive)
+    request.app.state.settings = make_settings(MAX_UPLOAD_BYTES=5 * (len(content) - 1))
+    runner = await JobRunner.open(request.app.state.settings)
+    try:
+        with pytest.raises(UploadError, match="the gzipped upload is larger than the limit") as raised:
+            await receive_upload(request, runner)
+    finally:
+        await runner.close()
+    assert raised.value.status_code == 413
+    assert runner.state.failed_stage == Stage.UPLOADING
+    assert not upload_path(data_dir, 1, ".ttl.gz").parent.exists()
 
 
 @pytest.mark.parametrize(("code", "status_code"), [(errno.ENOSPC, 507), (errno.EDQUOT, 507), (errno.EIO, 500)])

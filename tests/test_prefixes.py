@@ -1,5 +1,6 @@
 """Tests for reading the prefixes an ontology file declares."""
 
+import gzip
 import logging
 from pathlib import Path
 
@@ -189,14 +190,21 @@ def test_warnings_limited(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> N
             {"x": f"{EX}x/", "rdf": f"{EX}rdf#"},
             id="rdf-xml",
         ),
+        pytest.param({"ontology.ttl.gz": f"@prefix t: <{EX}t/> .\n"}, {"t": f"{EX}t/"}, id="turtle-gzipped"),
+        pytest.param(
+            {"ontology.rdf.gz": f'<rdf:RDF xmlns:x="{EX}x/" xmlns:rdf="{EX}rdf#"/>'},
+            {"x": f"{EX}x/", "rdf": f"{EX}rdf#"},
+            id="rdf-xml-gzipped",
+        ),
     ],
 )
 def test_read_upload_prefixes(data_dir: Path, files: dict[str, str], expected: dict[str, str]) -> None:
-    """The prefixes come from the upload, or for an OFN upload from the Turtle it was converted to (S4)."""
+    """The prefixes come from the upload, gzipped or not, or for an OFN upload from the Turtle it was converted to."""
     directory = data_dir / "uploads" / "3"
     directory.mkdir(parents=True)
     for name, content in files.items():
-        (directory / name).write_text(content)
+        data = content.encode()
+        (directory / name).write_bytes(gzip.compress(data) if name.endswith(".gz") else data)
     assert read_upload_prefixes(data_dir, 3) == expected
 
 
@@ -204,3 +212,15 @@ def test_read_upload_prefixes_gone(data_dir: Path, caplog: pytest.LogCaptureFixt
     """A job whose upload is gone has no prefixes, with a warning."""
     assert read_upload_prefixes(data_dir, 3) == {}
     assert "Load job 3's uploaded file is gone" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [(b"not gzip", "Not a gzipped file"), (gzip.compress(f"@prefix t: <{EX}t/> .\n".encode())[:-12], "end-of-stream")],
+    ids=["not-gzip", "cut-short"],
+)
+def test_gzip_unreadable(tmp_path: Path, caplog: pytest.LogCaptureFixture, content: bytes, message: str) -> None:
+    """A gzipped file that isn't gzip, or is cut short, has no prefixes, with a warning."""
+    assert read_prefixes(write(tmp_path, "o.ttl.gz", content)) == {}
+    assert "Couldn't read the ontology's prefixes" in caplog.text
+    assert message in caplog.text

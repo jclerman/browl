@@ -1,6 +1,7 @@
 """Tests for the imports stage: listing imports, fetching them only from public addresses, and the catalog (A-4)."""
 
 import asyncio
+import gzip
 import ipaddress
 import socket
 import xml.etree.ElementTree as ET
@@ -19,6 +20,7 @@ import browl.imports
 from browl.admin import status_context
 from browl.imports import (
     OWL_IMPORTS,
+    Fetched,
     FetchError,
     _ImportLines,
     catalog_names,
@@ -45,6 +47,11 @@ pytestmark = pytest.mark.anyio
 EX = "http://example.org/"
 
 
+def gz(data: bytes) -> bytes:
+    """Return the data gzipped, the same each time (no timestamp)."""
+    return gzip.compress(data, mtime=0)
+
+
 def allow_all(address: object) -> bool:
     """Allow every address, for fetching from the tests' local server."""
     return True
@@ -57,10 +64,10 @@ def settings(data_dir: Path, jena_home: Path) -> Settings:
 
 
 def store_upload(data_dir: Path, content: str, suffix: str = ".ttl") -> Path:
-    """Store an upload where the uploading stage would."""
+    """Store an upload where the uploading stage would; gzipped if the suffix ends in `.gz`."""
     path = data_dir / "uploads" / "1" / f"ontology{suffix}"
     path.parent.mkdir(parents=True)
-    path.write_text(content)
+    path.write_bytes(gz(content.encode()) if suffix.endswith(".gz") else content.encode())
     return path
 
 
@@ -222,16 +229,31 @@ async def test_fetch(site: StaticServer, tmp_path: Path, data_dir: Path) -> None
     settings = make_settings()
     async with fetch_client(allow_all) as client:
         url = site.page("/a", "<?xml version='1.0'?><rdf:RDF/>", "application/rdf+xml")
-        assert await fetch(client, url, tmp_path / "a", settings) == Syntax.RDF_XML
+        assert await fetch(client, url, tmp_path / "a", settings) == Fetched(Syntax.RDF_XML, False, 31)
         assert (tmp_path / "a").read_text().startswith("<?xml")
         url = site.page("/b", "ex:a ex:b ex:c .", "text/turtle; charset=utf-8")
-        assert await fetch(client, url, tmp_path / "b", settings) == Syntax.TURTLE
+        assert (await fetch(client, url, tmp_path / "b", settings)).syntax == Syntax.TURTLE
         site.pages["/r"] = (302, {"Location": "/a"}, b"")
-        assert await fetch(client, site.url + "/r", tmp_path / "r", settings) == Syntax.RDF_XML
+        assert (await fetch(client, site.url + "/r", tmp_path / "r", settings)).syntax == Syntax.RDF_XML
         large = b"<urn:a> <urn:b> <urn:c> .\n" * 120_000  # about 3 MB: written in several buffered writes
         url = site.page("/large", large, "text/turtle")
-        assert await fetch(client, url, tmp_path / "large", settings) == Syntax.TURTLE
+        assert (await fetch(client, url, tmp_path / "large", settings)).syntax == Syntax.TURTLE
         assert (tmp_path / "large").read_bytes() == large
+
+
+async def test_fetch_gzipped(site: StaticServer, tmp_path: Path, data_dir: Path) -> None:
+    """Check that a gzipped import is stored gzipped, its syntax and size those of its content.
+
+    Its content spans several gzip members, and several buffered writes.
+    """
+    plain = b"<urn:a> <urn:b> <urn:c> .\n" * 120_000
+    compressed = gz(plain[:1000]) + gz(plain[1000:])
+    async with fetch_client(allow_all) as client:
+        url = site.page("/a.ttl.gz", compressed, "application/gzip")
+        fetched = await fetch(client, url, tmp_path / "a", make_settings())
+    assert fetched == Fetched(Syntax.TURTLE, True, len(plain))
+    assert fetched.suffix == ".ttl.gz"
+    assert (tmp_path / "a").read_bytes() == compressed
 
 
 @pytest.mark.parametrize(
@@ -256,7 +278,12 @@ async def test_redirect_refused(site: StaticServer, tmp_path: Path, data_dir: Pa
         ("http://[::1/", None, "not a valid URL"),
         ("/missing", None, "HTTP 404 from"),
         ("/ofx", ("<Ontology ontologyIRI='x'/>", "application/owl+xml"), r"not in a syntax.*: OWL/XML"),
-        ("/zip", (b"\x1f\x8b\x08 compressed", "application/gzip"), r"not in a syntax.*: compressed"),
+        ("/zip", (b"PK\x03\x04 compressed", "application/zip"), r"not in a syntax.*: compressed"),
+        ("/gz", (b"\x1f\x8b\x08 not gzip", "application/gzip"), "^gzipped, but it isn't valid gzip"),
+        ("/cut.gz", (gz(b"ex:a ex:b ex:c .")[:-4], "application/gzip"), "^gzipped, but .* cut short$"),
+        ("/bomb.gz", (gz(b"#" * 1000), "application/gzip"), "^larger than 50 bytes .*, decompressed$"),
+        ("/ofx.gz", (gz(b"<Ontology ontologyIRI='x'/>"), "application/gzip"), r"not in a .*: OWL/XML"),
+        ("/twice.gz", (gz(gz(b"x")), "application/gzip"), ": compressed$"),
         ("/plain", ("format-version: 1.2", "text/plain"), r"not in a syntax.*: unknown"),
         ("/big", ("x" * 100, "text/turtle"), "larger than 50 bytes"),
     ],
@@ -406,7 +433,8 @@ async def test_next_address_tried(
 
     monkeypatch.setattr(httpcore2.AnyIOBackend, "connect_tcp", connect)
     async with fetch_client(lambda address: str(address) != "10.0.0.1") as client:
-        assert await fetch(client, f"http://ontology.test:{port}/a", tmp_path / "a", make_settings()) == Syntax.TURTLE
+        fetched = await fetch(client, f"http://ontology.test:{port}/a", tmp_path / "a", make_settings())
+        assert fetched.syntax == Syntax.TURTLE
     assert tried == ["192.0.2.1", "127.0.0.1"]
 
 
@@ -584,6 +612,34 @@ async def test_ofn_import_converted(java: None, site: StaticServer, settings: Se
     assert f"<{EX}A>" in converted.read_text()
 
 
+async def test_stage_gzipped(java: None, site: StaticServer, settings: Settings, data_dir: Path) -> None:
+    """Check that a gzipped upload's imports are listed, and gzipped imports fetched, stored and read gzipped.
+
+    A gzipped OFN import is converted to Turtle.
+    """
+    rdf = site.page("/r.rdf.gz", gz(turtle(site.url + "/r.rdf.gz").encode()), "application/gzip")
+    ofn_iri = site.url + "/o.ofn.gz"
+    ofn = site.page("/o.ofn.gz", gz(f"Ontology(<{ofn_iri}>\nDeclaration(Class(<{EX}A>)))\n".encode()))
+    upload = store_upload(data_dir, turtle(f"{EX}o", rdf, ofn), ".ttl.gz")
+    context = JobContext(1, settings, upload=upload)
+    await imports_stage(context, allow_all)
+    assert [result.reason for result in context.imports] == [None, None]
+    imports_dir = upload.parent / "imports"
+    assert context.import_files == {rdf: imports_dir / "1.ttl.gz", ofn: imports_dir / "2.ttl"}
+    assert context.triple_counts == {upload: 3, imports_dir / "1.ttl.gz": 1}
+    assert f"<{EX}A>" in (imports_dir / "2.ttl").read_text()
+
+
+@pytest.mark.parametrize("suffix", [".ofn", ".ofn.gz"])
+async def test_ofn_upload_converted(java: None, settings: Settings, data_dir: Path, suffix: str) -> None:
+    """Check that an OFN upload, gzipped or not, is converted to Turtle."""
+    upload = store_upload(data_dir, f"Ontology(<{EX}o>\nDeclaration(Class(<{EX}A>))\n)\n", suffix)
+    context = JobContext(1, settings, upload=upload)
+    await imports_stage(context)
+    assert context.converted == upload.with_name(browl.imports.CONVERTED)
+    assert f"<{EX}A>" in context.converted.read_text()
+
+
 @pytest.mark.parametrize("reasoner", [Reasoner.ELK, Reasoner.NONE])
 async def test_ofn_upload_resolves_no_import(
     java: None, site: StaticServer, settings: Settings, data_dir: Path, tmp_path: Path, reasoner: Reasoner
@@ -614,19 +670,24 @@ SUBCLASS = "http://www.w3.org/2000/01/rdf-schema#subClassOf"
 OWL = "http://www.w3.org/2002/07/owl#"
 
 
+@pytest.mark.parametrize("gzipped", [False, True], ids=["plain", "gzipped"])
 async def test_robot_reasons_with_fetched_import(
-    java: None, site: StaticServer, settings: Settings, data_dir: Path
+    java: None, site: StaticServer, settings: Settings, data_dir: Path, gzipped: bool
 ) -> None:
     """Check that ROBOT reasons with an import's content, from the fetched file, fetching nothing itself.
 
     The import defines `A ≡ p some D`, the upload says `C ⊑ p some D`: only with the import is `C ⊑ A` inferred.
+    Gzipped, the upload and the import are read as they're stored, gzipped.
     """
     some_d = f"[ a <{OWL}Restriction> ; <{OWL}onProperty> <{EX}p> ; <{OWL}someValuesFrom> <{EX}D> ]"
     declared = f"<{EX}p> a <{OWL}ObjectProperty> . <{EX}A> a <{OWL}Class> . <{EX}C> a <{OWL}Class> . "
-    imported = site.page(
-        "/a.ttl", turtle(site.url + "/a.ttl", extra=f"{declared}<{EX}A> <{OWL}equivalentClass> {some_d} .")
+    content = turtle(site.url + "/a.ttl", extra=f"{declared}<{EX}A> <{OWL}equivalentClass> {some_d} .")
+    imported = site.page("/a.ttl", gz(content.encode()) if gzipped else content)
+    upload = store_upload(
+        data_dir,
+        turtle(f"{EX}o", imported, extra=f"{declared}<{EX}C> <{SUBCLASS}> {some_d} ."),
+        ".ttl.gz" if gzipped else ".ttl",
     )
-    upload = store_upload(data_dir, turtle(f"{EX}o", imported, extra=f"{declared}<{EX}C> <{SUBCLASS}> {some_d} ."))
     context = JobContext(1, settings, Reasoner.ELK, upload)
     await imports_stage(context, allow_all)
     await reasoning_stage(context)

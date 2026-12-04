@@ -13,6 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from browl.api_models import named_unions
 from browl.auth import require_admin
+from browl.compressed import GZIP_SUFFIX
 from browl.job_view import Activity, progress_context, usage_table_activity
 from browl.jobs import JobRunningError, JobState
 from browl.jobtypes import Reasoner
@@ -106,7 +107,7 @@ async def _upload_page(
         {
             **status_context(await request.app.state.jobs.current(), getattr(request.app.state, "usage_tables", None)),
             "reasoners": list(REASONER_LABELS.items()),
-            "accept": ",".join(sorted(FORMATS)),
+            "accept": ",".join([*sorted(FORMATS), GZIP_SUFFIX]),  # browsers match only a file's last suffix
             "error": error,
         },
         status_code=status_code,

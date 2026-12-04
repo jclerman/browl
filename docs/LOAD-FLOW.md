@@ -11,7 +11,8 @@ files only the current job's ([DESIGN.md §2.4](DESIGN.md#24-load-pipeline), "Th
 ## Flow
 
 ```text
-UPLOAD   streamed to disk; syntax sniffed: RDF/XML, Turtle, or OFN; anything else is rejected
+UPLOAD   streamed to disk; syntax sniffed: RDF/XML, Turtle, or OFN, each optionally gzipped (kept gzipped,
+         read as it is); anything else is rejected
   │
   ▼
 IMPORTS STAGE: a breadth-first walk over the import closure, starting from the upload
@@ -26,7 +27,7 @@ IMPORTS STAGE: a breadth-first walk over the import closure, starting from the u
   │        POLICY   http/https only; public address; no port browsers block;
   │                 checked again on each redirect ────────────────────── no ──► DROPPED
   │        FETCH    size and time limits ───────────────────────────── fails ──► DROPPED
-  │        SNIFF    RDF or OFN? ───────────────────────────────────── neither ──► DROPPED
+  │        SNIFF    RDF or OFN, optionally gzipped? ───────────────── neither ──► DROPPED
   │        add to the queue
   │
   │   WRITE CATALOG    fetched IRI → its file;  dropped IRI → an empty ontology

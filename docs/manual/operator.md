@@ -142,7 +142,7 @@ at startup and refuses to start, naming the variable, if one is missing or inval
 | `REASONER_MAX_HEAP` | `8g` | Heap limit for a reasoner run. Set `16g` for ontologies of NCBITaxon's size |
 | `MATERIALIZE_PROPERTIES` | `[]` | Object properties for which reasoning also adds inferred `SubClassOf(C, P some D)` axioms, as IRIs or CURIEs such as `obo:BFO_0000050` |
 | `APP_JVM_MAX_HEAP` | `1g` | Heap for the app's own JVM, which renders one page's axioms at a time |
-| `MAX_UPLOAD_BYTES` | `20000000000` | The largest upload accepted (20 GB) |
+| `MAX_UPLOAD_BYTES` | `20000000000` | The largest upload accepted (20 GB), decompressed; a gzipped upload may be a fifth of it as sent |
 | `PAGE_CACHE_SIZE` | `100` | Reserved for the page cache, which isn't in 0.1.0; it has no effect yet |
 
 Compose itself reads a few more from `.env`, which aren't browl settings:

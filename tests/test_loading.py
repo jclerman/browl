@@ -1,6 +1,7 @@
 """Tests for the loading stage: a new TDB2 store per load, Fuseki switched to it, and its triples counted (A-4)."""
 
 import asyncio
+import gzip
 from collections.abc import AsyncIterator, Callable
 from contextlib import closing
 from pathlib import Path
@@ -414,6 +415,22 @@ def test_app_loads_and_restarts(
             2,
             id="rdf-xml",
         ),
+        pytest.param(
+            "o.ofn.gz",
+            f"Prefix(:=<{EX}>)\nPrefix(ex:=<{EX}>)\nOntology(<{EX}o>\n"
+            "Declaration(Class(:A))\nDeclaration(Class(:B))\nSubClassOf(:A :B)\n)\n",
+            4,
+            id="ofn-gzipped",
+        ),
+        pytest.param(
+            "o.owl.gz",
+            f'<rdf:RDF xmlns:ex="{EX}" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+            'xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:owl="http://www.w3.org/2002/07/owl#">'
+            f'<owl:Ontology rdf:about="{EX}o"/><rdf:Description rdf:about="{EX}A">'
+            f'<rdfs:subClassOf rdf:resource="{EX}B"/></rdf:Description></rdf:RDF>',
+            2,
+            id="rdf-xml-gzipped",
+        ),
     ],
 )
 def test_app_loads_each_syntax(
@@ -425,7 +442,7 @@ def test_app_loads_each_syntax(
     content: str,
     triples: int,
 ) -> None:
-    """Check that an OFN upload (converted to Turtle) and an RDF/XML one each load without a reasoner.
+    """Check that an OFN upload (converted to Turtle) and an RDF/XML one, each gzipped or not, load without a reasoner.
 
     Their prefixes are read, from the converted Turtle for OFN (S4), and give the entities' CURIEs. The OFN lister's JVM
     needs Java 21 (`JAVA_HOME`), as `java` finds it; both cases use it, since a fixture can't be added for one.
@@ -438,7 +455,8 @@ def test_app_loads_each_syntax(
     }
     app = make_app(real_stages=True, **overrides)
     with TestClient(app) as client:
-        files = {"ontology": (name, content.encode())}
+        data = content.encode()
+        files = {"ontology": (name, gzip.compress(data) if name.endswith(".gz") else data)}
         assert client.post("/_browl/admin/upload", data={"reasoner": "none"}, files=files).status_code == 200
         assert client.portal is not None
         client.portal.call(app.state.jobs.wait)

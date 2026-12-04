@@ -22,6 +22,7 @@ from pathlib import Path
 
 import httpx2
 
+from browl.compressed import GZIP_SUFFIX
 from browl.fuseki import FusekiAdmin, FusekiAdminError, FusekiClient, SparqlError
 from browl.imports import CONVERTED
 from browl.jobs import JobContext
@@ -284,13 +285,17 @@ async def loading_stage(context: JobContext, http: httpx2.AsyncClient) -> None:
 def read_upload_prefixes(data_dir: Path, generation: int) -> dict[str, str]:
     """Return the prefixes a generation's uploaded file declares (`browl.prefixes.read_prefixes`); none if it's gone.
 
-    They're read from the file the admin chose, not a reasoned one, whose writer may not keep them: the upload, or the
+    They're read from the file the admin chose, not a reasoned one, whose writer may not keep them: the upload, gzipped
+    or not, or the
     Turtle an OFN upload was converted to (`browl.imports.CONVERTED`), as the prefixes reader reads only RDF.
     """
     for path in (
         upload_path(data_dir, generation, STORED_SUFFIXES[Syntax.OFN]).with_name(CONVERTED),
-        upload_path(data_dir, generation, STORED_SUFFIXES[Syntax.TURTLE]),
-        upload_path(data_dir, generation, STORED_SUFFIXES[Syntax.RDF_XML]),
+        *(
+            upload_path(data_dir, generation, STORED_SUFFIXES[syntax] + compressed)
+            for syntax in (Syntax.TURTLE, Syntax.RDF_XML)
+            for compressed in ("", GZIP_SUFFIX)
+        ),
     ):
         if path.is_file():
             return read_prefixes(path)

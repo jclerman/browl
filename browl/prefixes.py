@@ -4,13 +4,14 @@ Only the start of the file is read: the prefix declarations before its first sta
 element, in RDF/XML, which is where the OWLAPI, ROBOT and other tools write them. A declaration further on is missed.
 """
 
+import io
 import logging
 import re
 import urllib.parse
 import xml.parsers.expat
 from pathlib import Path
-from typing import BinaryIO
 
+from browl.compressed import open_file, plain_path
 from browl.rdf import IRI, PREFIX_NAME, RDFSyntaxError
 
 logger = logging.getLogger(__name__)
@@ -42,16 +43,20 @@ Turtle, but a wrongly cased one is harmless to accept here. IRIs with escapes ar
 def read_prefixes(path: Path) -> dict[str, str]:
     """Return the prefixes a Turtle or RDF/XML file declares at its start, name → namespace IRI.
 
-    The syntax is the one its suffix names: `.ttl` is Turtle, any other RDF/XML (`browl.upload.STORED_SUFFIXES`). A
-    namespace that isn't an absolute IRI, once resolved against a Turtle base, is left out, as is a name that isn't a
-    prefix name (`PREFIX_NAME`) or is a URL scheme. A file that can't be read or parsed has none; a warning says why.
+    The syntax is the one its suffix names: `.ttl` is Turtle, any other RDF/XML (`browl.upload.STORED_SUFFIXES`); a
+    `.gz` after it means it's gzipped. A namespace that isn't an absolute IRI, once resolved against a Turtle base, is
+    left out, as is a name that isn't a prefix name (`PREFIX_NAME`) or is a URL scheme. A file that can't be read or
+    parsed has none; a warning says why.
     """
     try:
-        with path.open("rb") as file:
-            if path.suffix == ".ttl":
+        with open_file(path) as file:
+            if plain_path(path).suffix == ".ttl":
                 return _turtle_prefixes(file.read(HEAD_BYTES).decode("utf-8", "replace"))
             return _xml_prefixes(file)
-    except OSError as error:
+    except (
+        OSError,
+        EOFError,
+    ) as error:  # gzip's errors, e.g. `BadGzipFile`, are `OSError`s; a cut-short one, `EOFError`
         logger.warning("Couldn't read the ontology's prefixes from %s: %s", path, error)
         return {}
 
@@ -96,7 +101,7 @@ class _RootReachedError(Exception):
     """The parser reached the root element's start, which has its namespace declarations."""
 
 
-def _xml_prefixes(file: BinaryIO) -> dict[str, str]:
+def _xml_prefixes(file: io.BufferedIOBase) -> dict[str, str]:
     """Return the namespaces declared on the root element of an XML document; the default namespace's name is ""."""
     prefixes = _Prefixes()
     parser = xml.parsers.expat.ParserCreate(namespace_separator=" ")

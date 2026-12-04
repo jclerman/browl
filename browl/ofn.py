@@ -15,6 +15,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from browl.compressed import GZIP_SUFFIX
 from browl.jobtypes import StageError
 from browl.process import NO_NETWORK_JAVA_OPTIONS, run_process
 from browl.robot import KILLED_STATUS, OUT_OF_MEMORY_STATUS, killed_reason
@@ -102,9 +103,14 @@ def _main(robot_jar: str, max_heap: str, source: str, output: str, listed: str) 
     jpype.startJVM(f"-Xmx{max_heap}", "-XX:+ExitOnOutOfMemoryError", *NO_NETWORK_JAVA_OPTIONS, classpath=[robot_jar])
     java = _java()
     file_class = jpype.JClass("java.io.File")
-    source_ = jpype.JClass("org.semanticweb.owlapi.io.FileDocumentSource")(
-        file_class(source), jpype.JClass("org.semanticweb.owlapi.formats.FunctionalSyntaxDocumentFormat")()
-    )
+    file = file_class(source)
+    ofn = jpype.JClass("org.semanticweb.owlapi.formats.FunctionalSyntaxDocumentFormat")()
+    if source.endswith(GZIP_SUFFIX):  # the OWLAPI decompresses only from a gzip source, unlike ROBOT and Jena
+        source_ = jpype.JClass("org.semanticweb.owlapi.io.GZipFileDocumentSource")(
+            file, jpype.JClass("org.semanticweb.owlapi.model.IRI").create(file), ofn, None
+        )
+    else:
+        source_ = jpype.JClass("org.semanticweb.owlapi.io.FileDocumentSource")(file, ofn)
     manager = java.OWLManager.createOWLOntologyManager()
     factories = manager.getOntologyFactories()
     [factory] = factories
