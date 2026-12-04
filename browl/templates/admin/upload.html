@@ -5,6 +5,7 @@
    form as it streams in, and needs the choice when the file starts. With JS, `static/upload.js` sends the form from
    the page, showing how much of the file has been sent below it (P-31). #}
 {% block head %}{% if job.running %}<noscript><meta http-equiv="refresh" content="{{ poll_s }}; url={{ url_for('upload_page').path }}"></noscript>{% endif %}
+  <script src="{{ url_for('static', path='job-status.js').path }}" defer></script>
   <script src="{{ url_for('static', path='upload.js').path }}" defer></script>{% endblock %}
 {% block title %}Upload an ontology{% endblock %}
 {% block content %}

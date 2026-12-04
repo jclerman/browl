@@ -334,6 +334,35 @@ def test_status_polls_while_running(page: Page, status_server: LiveServer) -> No
     assert violations(page) == []  # htmx works under the Content-Security-Policy
 
 
+@pytest.mark.parametrize("path", [STATUS, UPLOAD])
+def test_slow_fresh_page_not_aborted(page: Page, status_server: LiveServer, path: str) -> None:
+    """Check that once a poll finds the job ended, no later poll redirects, aborting a slow fresh page (#203)."""
+    jobs = status_server.app.state.jobs
+    loaded = asyncio.Event()
+    jobs.register(Stage.LOADING, gate(loaded))
+    jobs.register(Stage.PRE_CACHING, derived_stage())
+    status_server.call(jobs.start())
+    page.goto(f"{status_server.url}{path}")
+    expect(page.locator("#job-status .step-current .step-label")).to_have_text("Storing Triples")
+    mark(page)
+    held: list[Route] = []
+
+    def hold(route: Route) -> None:
+        if route.request.is_navigation_request():
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route(f"{status_server.url}{path}", hold)
+    with page.expect_request(lambda request: request.is_navigation_request()):
+        status_server.call(release(loaded))
+    page.wait_for_timeout(POLL_S * 4 * 1000)
+    assert len(held) == 1
+    held[0].continue_()
+    expect(page.locator("#job-status .step-label").last).to_have_text("Published")
+    assert not marked(page)
+
+
 def test_background_polls_stop(page: Page, status_server: LiveServer) -> None:
     """Check that the status polls while a background build runs, without loading anew, and stops once it ends."""
     jobs = status_server.app.state.jobs
