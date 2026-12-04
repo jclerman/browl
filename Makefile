@@ -41,6 +41,12 @@ TEST_DIST ?= worksteal
 test: $(if $(ROBOT_JAR),,$(ROBOT_JAR_CACHE)) $(if $(JENA_HOME),,$(JENA_STAMP)) browser  ## Run tests with coverage, in parallel (TEST_WORKERS)
 	poetry run pytest --cov --numprocesses $(TEST_WORKERS) --dist $(TEST_DIST)
 
+# The coverage core that `make test` uses (pyproject.toml) can't record which test covered each line, so this target
+# uses the C tracer, which can, though it's slower. `poetry run coverage html` then shows them in htmlcov/.
+.PHONY: test-contexts
+test-contexts: $(if $(ROBOT_JAR),,$(ROBOT_JAR_CACHE)) $(if $(JENA_HOME),,$(JENA_STAMP)) browser  ## Run tests, also recording which test covered each line (slower)
+	COVERAGE_CORE=ctrace poetry run pytest --cov --cov-context=test --numprocesses $(TEST_WORKERS) --dist $(TEST_DIST)
+
 # Playwright's headless Chromium for the tests marked browser, at the version the locked Playwright pins, in
 # Playwright's own cache; a no-op once it's there. Unlike the downloads below, it has no checksum here: Playwright picks
 # the build, and it comes over TLS from Playwright's CDN, named by the hash-pinned wheel. A failed download only warns,
