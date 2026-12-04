@@ -52,8 +52,8 @@ types-authlib = "^1.9.10.20261123"
 xfail_strict = true
 # Tests, and the examples in the package's docstrings; not research/, whose scripts run when imported.
 testpaths = ["tests", "browl"]
-# When run with --cov, record which test covered each line; no effect otherwise. --doctest-modules runs the examples.
-addopts = ["--cov-context=test", "--strict-markers", "--durations=15", "--doctest-modules"]
+# --doctest-modules runs the examples.
+addopts = ["--strict-markers", "--durations=15", "--doctest-modules"]
 markers = [
     "java: needs Java and robot.jar; given by the java fixture (tests/conftest.py)",
     "fuseki: needs Fuseki; given by the fuseki_url fixture",
@@ -71,6 +71,9 @@ filterwarnings = [
 source = ["browl"]
 # Also measure Python subprocesses, such as `python -m browl.ofn`.
 patch = ["subprocess"]
+# sys.monitoring, Python 3.14's default, which runs the tests about 12% faster than the C tracer, 3.12's default. It
+# can't record which test covered each line; `make test-contexts` uses the C tracer to record that.
+core = "sysmon"
 
 [tool.coverage.report]
 # Show coverage percentages to two decimal places.
@@ -79,8 +82,7 @@ precision = 2
 fail_under = 90
 
 [tool.coverage.html]
-# In the HTML report, show which tests covered each line (record them with
-# pytest --cov-context=test).
+# In the HTML report, show which tests covered each line, when recorded (`make test-contexts`).
 show_contexts = true
 
 [tool.mypy]

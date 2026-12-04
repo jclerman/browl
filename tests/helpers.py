@@ -141,6 +141,43 @@ class StaticServer:
         self._server.server_close()
 
 
+SHUTDOWN_POLL_S = 0.005
+"""How often `_QuickServer`'s shutdown checks whether its connections and tasks have finished."""
+
+
+class _QuickServer(uvicorn.Server):
+    """A Uvicorn server that stops as soon as it's told to, not up to 0.2 s later.
+
+    Uvicorn's own checks `should_exit` every 0.1 s, then sleeps 0.1 s more on shutdown; at a server per browser test,
+    that's a large share of their time. This one waits on an event (`stop`) instead, and polls more often for its
+    connections and tasks to finish. It keeps no clock for the `Date` header, which stays at the start time.
+    """
+
+    def __init__(self, config: uvicorn.Config) -> None:
+        super().__init__(config)
+        self.stop = asyncio.Event()
+
+    async def main_loop(self) -> None:
+        """Wait until told to stop, after one tick to set the default headers."""
+        if not await self.on_tick(0):
+            await self.stop.wait()
+
+    async def shutdown(self, sockets: list[Any] | None = None) -> None:
+        """Shut down as Uvicorn does, but without its fixed 0.1 s sleep (uvicorn.Server.shutdown)."""
+        for server in self.servers:
+            server.close()
+        for connection in list(self.server_state.connections):
+            connection.shutdown()
+        try:
+            async with asyncio.timeout(self.config.timeout_graceful_shutdown):
+                while self.server_state.connections or self.server_state.tasks:
+                    await asyncio.sleep(SHUTDOWN_POLL_S)
+        except TimeoutError:
+            for task in self.server_state.tasks:
+                task.cancel(msg="Task cancelled, timeout graceful shutdown exceeded")
+        await self.lifespan.shutdown()
+
+
 class LiveServer:
     """An app served by Uvicorn on a free local port, in a thread with its own event loop, for browser tests.
 
@@ -156,7 +193,7 @@ class LiveServer:
         """Start serving the app, and return once it's ready."""
         self.app = app
         config = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning", timeout_graceful_shutdown=1)
-        self._server = uvicorn.Server(config)
+        self._server = _QuickServer(config)
         self._loop = asyncio.new_event_loop()
         # A daemon, so a server that won't stop can't keep pytest from exiting.
         self._thread = threading.Thread(target=self._loop.run_until_complete, args=(self._server.serve(),), daemon=True)
@@ -176,7 +213,8 @@ class LiveServer:
 
     def close(self) -> None:
         """Stop serving, running the app's shutdown."""
-        self._server.should_exit = True
+        self._server.should_exit = True  # in case it's still starting
+        self._loop.call_soon_threadsafe(self._server.stop.set)
         self._thread.join(WAIT_S)
         if self._thread.is_alive():
             raise RuntimeError("the live server didn't stop")

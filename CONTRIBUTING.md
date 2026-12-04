@@ -38,7 +38,8 @@ git hook runs the linters on each commit; `make lint` runs them on every file.
 
 `make test` runs the tests in 4 processes ([pytest-xdist](https://pytest-xdist.readthedocs.io/)); `TEST_WORKERS` sets
 how many (`make test TEST_WORKERS=0` runs them in one), and `TEST_DIST` how xdist hands them out (`--dist`). A plain
-`poetry run pytest`, as for a single test or a debugger, runs in one process.
+`poetry run pytest`, as for a single test or a debugger, runs in one process. `make test-contexts` runs them as `make
+test` does, but also records which test covered each line, for `poetry run coverage html` to show; it's slower.
 
 On Linux, Chromium also needs system libraries: `poetry run playwright install-deps chromium-headless-shell` (it asks
 for sudo). `make doctor` says whether the browser tests can run.
