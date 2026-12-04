@@ -9,7 +9,6 @@ import sys
 import threading
 import time
 import urllib.parse
-import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import closing
 from dataclasses import replace
@@ -75,6 +74,7 @@ from tests.helpers import (
     job,
     make_app,
     make_settings,
+    new_dataset,
 )
 
 pytestmark = pytest.mark.anyio
@@ -572,11 +572,10 @@ async def loaded(fuseki_url: str) -> AsyncIterator[tuple[httpx2.AsyncClient, int
 
     The dataset is in memory, so the test needs no Jena tools; it's removed afterwards.
     """
-    generation = 900_000 + uuid.uuid4().int % 100_000
-    name = dataset_name(generation)
     triples = "".join(f'<{EX}s{n}> <{EX}p{n % 7}> "v{n}" .\n' for n in range(20_000))  # several MB of results
     async with httpx2.AsyncClient(base_url=fuseki_url, timeout=60) as http:
-        (await http.post("/$/datasets", data={"dbName": name, "dbType": "mem"})).raise_for_status()
+        generation = await new_dataset(http)
+        name = dataset_name(generation)
         try:
             for graph, content, content_type in [
                 (None, (DATA / "family.ttl").read_bytes(), "text/turtle"),
@@ -688,7 +687,6 @@ async def test_ontology_header_on_real_fuseki(fuseki_url: str, settings: Setting
     ontology; an import's named graph declares one more, and gives the main ontology a title. Each would come first in
     order, so would be taken, if the query let it through.
     """
-    name = dataset_name(900_000 + uuid.uuid4().int % 100_000)
     own = f"""@prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix dcterms: <http://purl.org/dc/terms/> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
@@ -708,10 +706,12 @@ async def test_ontology_header_on_real_fuseki(fuseki_url: str, settings: Setting
 <http://radlex.org/RID/> a owl:Ontology ; dcterms:title "RadLex radiology ontology"@en ; owl:versionInfo "4.4-dev" .
 """
     async with httpx2.AsyncClient(base_url=fuseki_url, timeout=60) as http:
+        name = dataset_name(await new_dataset(http))
         datasets = [(name, [(None, own), (f"{EX}a-imported", imported)]), (f"{name}-radlex", [(None, radlex)])]
         try:
             for dataset, graphs in datasets:
-                (await http.post("/$/datasets", data={"dbName": dataset, "dbType": "mem"})).raise_for_status()
+                if dataset != name:  # new_dataset made that one
+                    (await http.post("/$/datasets", data={"dbName": dataset, "dbType": "mem"})).raise_for_status()
                 for graph, content in graphs:
                     params = {} if graph is None else {"graph": graph}
                     response = await http.post(
@@ -1130,15 +1130,14 @@ async def test_entities_on_real_fuseki(fuseki_url: str, settings: Settings) -> N
 
     Blank-node classes are left out. The ontology is under `BASE_URL`, so its URLs are native.
     """
-    generation = 900_000 + uuid.uuid4().int % 100_000
-    name = dataset_name(generation)
     family = "http://example.org/family"
     imported = (
         f"<{family}#age> a <{OWL}DatatypeProperty> .\n<{family}#alice> a <{OWL}NamedIndividual>, <{family}#Person> .\n"
         f"<https://example.org/family#Person> a <{OWL}Class> .\n"
     )
     async with httpx2.AsyncClient(base_url=fuseki_url, timeout=60) as http:
-        (await http.post("/$/datasets", data={"dbName": name, "dbType": "mem"})).raise_for_status()
+        generation = await new_dataset(http)
+        name = dataset_name(generation)
         try:
             for graph, content in [(None, (DATA / "family.ttl").read_bytes()), (f"{EX}imported", imported.encode())]:
                 response = await http.post(

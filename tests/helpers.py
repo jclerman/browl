@@ -537,6 +537,21 @@ def ontology_ntriples() -> bytes:
     return bytes(out.toByteArray())
 
 
+async def new_dataset(http: httpx2.AsyncClient, tries: int = 5) -> int:
+    """Create an empty in-memory Fuseki dataset for a random test generation, and return the generation.
+
+    A random generation can match a dataset that's still live, such as a module-scoped fixture's, so on Fuseki's 409
+    Conflict it tries another (#201).
+    """
+    for _ in range(tries):
+        generation = 900_000 + uuid.uuid4().int % 100_000
+        response = await http.post("/$/datasets", data={"dbName": dataset_name(generation), "dbType": "mem"})
+        if response.status_code != httpx2.codes.CONFLICT:
+            response.raise_for_status()
+            return generation
+    raise AssertionError(f"no free test generation in {tries} tries")
+
+
 @asynccontextmanager
 async def loaded(
     fuseki_url: str, settings: Settings, graphs: dict[str | None, bytes], dataset_clause: str
@@ -545,10 +560,9 @@ async def loaded(
 
     The named graphs are imports, which the pre-caching stage sees.
     """
-    generation = 900_000 + uuid.uuid4().int % 100_000
-    name = dataset_name(generation)
     async with httpx2.AsyncClient(base_url=fuseki_url, timeout=60) as http:
-        (await http.post("/$/datasets", data={"dbName": name, "dbType": "mem"})).raise_for_status()
+        generation = await new_dataset(http)
+        name = dataset_name(generation)
         try:
             for graph, triples in graphs.items():
                 params = {"default": ""} if graph is None else {"graph": graph}
