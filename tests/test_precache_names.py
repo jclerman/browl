@@ -1,6 +1,5 @@
 """Tests for the names pre-caching hook (P-11): prefixes, name values, CURIEs and display names."""
 
-import uuid
 from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
@@ -42,6 +41,7 @@ from tests.helpers import (
     fuseki,
     job,
     make_settings,
+    new_dataset,
 )
 
 pytestmark = pytest.mark.anyio
@@ -240,12 +240,11 @@ async def test_names_on_real_fuseki(fuseki_url: str, data_dir: Path) -> None:
     isn't a name.
     """
     settings = make_settings(NAME_PROPERTIES=["rdfs:label", "skos:prefLabel"])
-    generation = 900_000 + uuid.uuid4().int % 100_000
-    name = dataset_name(generation)
     ns = "http://example.org/names#"
     imported = f'<{EX}imported#C> a <{OWL}Class> ; <http://www.w3.org/2000/01/rdf-schema#label> "imported"@en .\n'
     async with httpx2.AsyncClient(base_url=fuseki_url, timeout=60) as http:
-        (await http.post("/$/datasets", data={"dbName": name, "dbType": "mem"})).raise_for_status()
+        generation = await new_dataset(http)
+        name = dataset_name(generation)
         try:
             for graph, content in [(None, (DATA / "names.ttl").read_bytes()), (f"{EX}imported", imported.encode())]:
                 response = await http.post(

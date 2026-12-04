@@ -1,6 +1,5 @@
 """Tests for the members pre-caching hook (P-48): the `member` table, from a real Fuseki."""
 
-import uuid
 from contextlib import closing
 from pathlib import Path
 
@@ -19,7 +18,7 @@ from browl.precache.stage import pre_cache
 from browl.robot import reasoning_stage
 from browl.settings import Settings
 from tests.conftest import find_robot_jar
-from tests.helpers import connect, make_settings
+from tests.helpers import connect, make_settings, new_dataset
 from tests.test_robot import job
 
 pytestmark = pytest.mark.anyio
@@ -55,10 +54,9 @@ async def load(fuseki_url: str, settings: Settings, graphs: dict[str | None, str
     Returns:
         The generation of the derived database built.
     """
-    generation = 900_000 + uuid.uuid4().int % 100_000
-    name = dataset_name(generation)
     async with httpx2.AsyncClient(base_url=fuseki_url, timeout=60) as http:
-        (await http.post("/$/datasets", data={"dbName": name, "dbType": "mem"})).raise_for_status()
+        generation = await new_dataset(http)
+        name = dataset_name(generation)
         try:
             for graph, content in graphs.items():
                 response = await http.post(

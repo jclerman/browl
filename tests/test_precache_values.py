@@ -1,6 +1,5 @@
 """Tests for the annotation values hook (P-42): stored values, the properties' kinds, and their sub-properties."""
 
-import uuid
 from collections import Counter
 from collections.abc import AsyncIterator, Sequence
 from contextlib import closing
@@ -31,7 +30,7 @@ from browl.rdf import RDFS
 from browl.search import SearchProperty, SearchQuery, search, search_properties
 from browl.settings import Settings
 from tests.conftest import DATA
-from tests.helpers import connect, make_settings
+from tests.helpers import connect, make_settings, new_dataset
 
 pytestmark = pytest.mark.anyio
 
@@ -135,10 +134,9 @@ def test_classify_ancestors() -> None:
 @pytest.fixture
 async def dataset(fuseki_url: str, data_dir: Path) -> AsyncIterator[tuple[httpx2.AsyncClient, str, int]]:
     """Load `values.ttl` into a dataset of a real Fuseki; yield the client, the dataset's name and its generation."""
-    generation = 900_000 + uuid.uuid4().int % 100_000
-    name = dataset_name(generation)
     async with httpx2.AsyncClient(base_url=fuseki_url, timeout=60) as http:
-        (await http.post("/$/datasets", data={"dbName": name, "dbType": "mem"})).raise_for_status()
+        generation = await new_dataset(http)
+        name = dataset_name(generation)
         try:
             content = (DATA / "values.ttl").read_bytes()
             response = await http.post(f"/{name}/data", content=content, headers={"Content-Type": "text/turtle"})

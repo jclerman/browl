@@ -1,7 +1,6 @@
 """Tests for the hierarchies pre-caching hook (P-12): equivalence groups, edges, and child and descendant counts."""
 
 import random
-import uuid
 from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
@@ -32,6 +31,7 @@ from tests.helpers import (
     fuseki,
     job,
     make_settings,
+    new_dataset,
 )
 
 pytestmark = pytest.mark.anyio
@@ -397,13 +397,12 @@ ex:hasPart a owl:ObjectProperty ; rdfs:subPropertyOf ex:has .
 async def test_hierarchies_on_real_fuseki(fuseki_url: str, data_dir: Path) -> None:
     """Check the hook on a real Fuseki: blank-node parents and equivalents are left out, and imports are seen."""
     settings = make_settings()
-    generation = 900_000 + uuid.uuid4().int % 100_000
-    name = dataset_name(generation)
     imported = f"<{EX}h#Puppy> a <{OWL}Class> ; <{RDFS}subClassOf> <{EX}h#Dog> .\n"
     upload = data_dir / "family.ttl"
     upload.write_text(FAMILY)
     async with httpx2.AsyncClient(base_url=fuseki_url, timeout=60) as http:
-        (await http.post("/$/datasets", data={"dbName": name, "dbType": "mem"})).raise_for_status()
+        generation = await new_dataset(http)
+        name = dataset_name(generation)
         try:
             for graph, content in [(None, FAMILY), (f"{EX}imported", imported)]:
                 response = await http.post(
