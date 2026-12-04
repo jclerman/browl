@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {# htmx polls the fragment while a job runs; without JS (U-17), the page refreshes itself instead. #}
-{% block head %}{% if job.running %}<noscript><meta http-equiv="refresh" content="{{ poll_s }}; url={{ url_for('job_status').path }}"></noscript>{% endif %}{% endblock %}
+{% block head %}{% if job.running %}<noscript><meta http-equiv="refresh" content="{{ poll_s }}; url={{ url_for('job_status').path }}"></noscript>{% endif %}
+  <script src="{{ url_for('static', path='job-status.js').path }}" defer></script>{% endblock %}
 {% block title %}Load status{% endblock %}
 {% block content %}
 {% set current = "job_status" %}{% include "admin/_nav.html" %}
