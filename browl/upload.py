@@ -3,7 +3,8 @@
 Starlette's own form parser spools a file to a temporary file before the handler sees it, which for a multi-gigabyte
 ontology would mean writing it twice; this parser writes each chunk to the jobs volume as it arrives. The job is
 claimed only once the file's name has been checked and its first bytes found to look like the syntax the name says
-(`check_syntax`), so a malformed request, or a mislabelled file, leaves the served ontology alone.
+(`check_syntax`), so a malformed request, or a mislabelled file, leaves the served ontology alone. A gzipped file is
+checked and limited as DESIGN.md §2.4 "Gzipped files" says.
 """
 
 import asyncio
@@ -20,6 +21,7 @@ from typing import IO, Any
 from python_multipart.multipart import MultipartParser, parse_options_header
 from starlette.requests import ClientDisconnect, Request
 
+from browl.compressed import GZIP_MAGIC, GZIP_SUFFIX, Gunzip, GunzipError, GunzipLimitError, is_gzipped, plain_path
 from browl.jobs import JobContext, JobRunner
 from browl.jobtypes import Reasoner, StageError
 from browl.pages import clear_page_cache
@@ -45,10 +47,19 @@ class Syntax(StrEnum):
 
 
 FORMATS = {".ttl": Syntax.TURTLE, ".rdf": Syntax.RDF_XML, ".owl": Syntax.RDF_XML, ".ofn": Syntax.OFN}
-"""The file name suffixes accepted, and the syntax each says; an `.owl` file is taken to be RDF/XML, as OBO's are."""
+"""The file name suffixes accepted, and the syntax each says; an `.owl` file is taken to be RDF/XML, as OBO's are. Each
+may be followed by `.gz` for a gzipped file."""
+
+OTHER_COMPRESSION = frozenset({".zip", ".bz2", ".xz", ".zst", ".7z", ".tgz", ".z", ".lz", ".lzma", ".br"})
+"""Suffixes of compressed files other than gzip, which are refused with a hint to use gzip."""
 
 STORED_SUFFIXES = {Syntax.TURTLE: ".ttl", Syntax.RDF_XML: ".rdf", Syntax.OFN: ".ofn"}
 """The suffix a file in each accepted syntax is stored with, which tells the later stages its syntax."""
+
+GZIP_LIMIT_DIVISOR = 5
+"""What `MAX_UPLOAD_BYTES` is divided by to limit a gzipped upload's size as sent (`compressed_limit`). It's lower than
+gzip's ratio on real ontologies (research/P-29a), so an upload within the decompressed limit is never refused for its
+compressed size."""
 
 SNIFF_BYTES = 8192
 """How much of the start of the file `check_syntax` looks at, before the job is claimed."""
@@ -99,8 +110,22 @@ class StorageError(StageError):
 
 
 def upload_path(data_dir: Path, generation: int, suffix: str) -> Path:
-    """Return where a job's uploaded file is stored."""
+    """Return where a job's uploaded file is stored; `suffix` ends in `.gz` for a gzipped one."""
     return data_dir / UPLOADS_DIR / str(generation) / f"ontology{suffix}"
+
+
+def stored_suffix(syntax: Syntax, gzipped: bool) -> str:
+    """Return the suffix a file in an accepted syntax is stored with (`STORED_SUFFIXES`), with `.gz` if it's gzipped.
+
+    >>> stored_suffix(Syntax.RDF_XML, gzipped=True)
+    '.rdf.gz'
+    """
+    return STORED_SUFFIXES[syntax] + (GZIP_SUFFIX if gzipped else "")
+
+
+def stored_syntax(path: Path) -> Syntax:
+    """Return the syntax a stored file's suffix names, before any `.gz` (`STORED_SUFFIXES`)."""
+    return FORMATS[plain_path(path).suffix]
 
 
 def check_job_file(data_dir: Path, path: Path) -> None:
@@ -117,29 +142,47 @@ def check_job_file(data_dir: Path, path: Path) -> None:
         raise StageError(f"{path.name} isn't a regular file on the jobs volume")
 
 
-def file_syntax(filename: str) -> Syntax:
-    """Return the syntax a file's name says it's in.
+def file_syntax(filename: str) -> tuple[Syntax, bool]:
+    """Return the syntax a file's name says it's in, and whether it says it's gzipped.
 
     Raises:
-        UploadError: The name's suffix isn't one of `FORMATS`.
+        UploadError: The name's suffix, before any `.gz`, isn't one of `FORMATS`.
     """
-    suffix = Path(filename).suffix.lower()
+    path = Path(filename.lower())
+    gzipped = is_gzipped(path)
+    suffix = plain_path(path).suffix
     if suffix not in FORMATS:
         accepted = ", ".join(sorted(FORMATS))
-        raise UploadError(f"unsupported file type {suffix or '(none)'!r}; accepted: {accepted}")
-    return FORMATS[suffix]
+        if path.suffix in OTHER_COMPRESSION:
+            raise UploadError(f"unsupported compression {path.suffix!r}; compress the file with gzip, as {accepted}.gz")
+        named = "".join(path.suffixes[-2:]) if gzipped else suffix
+        raise UploadError(
+            f"unsupported file type {named or '(none)'!r}; accepted: {accepted}, each optionally gzipped (e.g. .ttl.gz)"
+        )
+    return FORMATS[suffix], gzipped
 
 
-def _check_limit(size: int, max_bytes: int) -> None:
+def compressed_limit(max_bytes: int) -> int:
+    """Return the most a gzipped upload may be, as sent, for a decompressed limit of `max_bytes`."""
+    return max_bytes // GZIP_LIMIT_DIVISOR
+
+
+def _check_limit(size: int, max_bytes: int, gzipped: bool = False) -> None:
+    if gzipped and size > (limit := compressed_limit(max_bytes)):
+        raise UploadError(
+            f"the gzipped upload is larger than the limit of {limit:,} bytes"
+            f" (MAX_UPLOAD_BYTES / {GZIP_LIMIT_DIVISOR}; it may decompress to MAX_UPLOAD_BYTES)",
+            413,
+        )
     if size > max_bytes:
         raise UploadError(f"the upload is larger than the limit of {max_bytes:,} bytes (MAX_UPLOAD_BYTES)", 413)
 
 
 async def check_space(size: int, max_bytes: int, data_dir: Path) -> None:
-    """Check that an upload of `size` bytes is within the limit, and leaves `FREE_SPACE_MARGIN_BYTES` free.
+    """Check that an upload of `size` bytes is within `max_bytes`, and leaves `FREE_SPACE_MARGIN_BYTES` free.
 
     The space is that of the uploads directory, the jobs volume in the Compose deployment; of `data_dir` if the
-    directory doesn't exist yet.
+    directory doesn't exist yet. The size is as sent, which is as stored, even gzipped.
 
     Raises:
         UploadError: It isn't, with status 413 or 507.
@@ -194,7 +237,7 @@ def _end_of(text: str, marker: str, start: int = 0) -> int:
     return -1 if index < 0 else index + len(marker)
 
 
-def sniff_syntax(sample: bytes) -> Syntax | None:
+def sniff_syntax(sample: bytes | bytearray) -> Syntax | None:
     """Return the syntax the start of a file looks like, or None if it isn't distinctive.
 
     It's a heuristic, from the first token or XML element after any comments: a file that looks right can still fail
@@ -220,20 +263,25 @@ def sniff_syntax(sample: bytes) -> Syntax | None:
     return Syntax.RDF_XML
 
 
-def check_syntax(sample: bytes, expected: Syntax) -> None:
-    """Check that the start of a file looks like the syntax its name says.
+def check_syntax(sample: bytes | bytearray, expected: Syntax, gzipped: bool = False) -> None:
+    """Check that the start of a file looks like the syntax its name says, and isn't compressed unless it says gzipped.
 
     A file whose start isn't distinctive passes, except as RDF/XML or OWL Functional Syntax, which must start with an
-    XML tag or a prefix or ontology declaration.
+    XML tag or a prefix or ontology declaration. For a gzipped file, `sample` is its decompressed start.
 
     Raises:
-        UploadError: The file looks like another syntax, or is compressed.
+        UploadError: The file looks like another syntax, or is compressed though its name doesn't say gzipped, or
+            twice.
     """
     found = sniff_syntax(sample)
     if found == expected or (found is None and expected == Syntax.TURTLE):
         return
     if found == Syntax.COMPRESSED:
-        raise UploadError("the file looks compressed; upload it uncompressed")
+        if gzipped:
+            raise UploadError("the file is compressed twice; gzip the uncompressed file")
+        if sample.startswith(GZIP_MAGIC):
+            raise UploadError(f"the file looks gzipped, but its name doesn't end in {GZIP_SUFFIX} (e.g. .ttl.gz)")
+        raise UploadError("the file looks compressed, but not with gzip; upload it uncompressed or gzipped")
     if found == Syntax.OWL_XML:
         raise UploadError(
             "the file looks like OWL/XML, which isn't supported; convert it to RDF/XML, Turtle or OWL Functional"
@@ -292,12 +340,14 @@ class _Upload:
         self.settings: Settings = request.app.state.settings
         self.reasoner: Reasoner | None = None
         self.syntax: Syntax | None = None  # the syntax the file's name says, once its part has started
+        self.gunzip: Gunzip | None = None  # a gzipped file's decompression, which counts its size
         self.name: str | None = None  # the file's name, without any directory a browser sent
         self.context: JobContext | None = None
         self.file: IO[bytes] | None = None
         self.field: str | None = None  # the current part's field name
         self.value = b""  # the current non-file part's value
         self.buffer = bytearray()
+        self.sniffed = 0  # how much of the buffer's start `start` decompressed already
         self.ended = False
         self._work: asyncio.Future[Any] | None = None  # the latest file work, which can outlive its cancelled await
 
@@ -328,9 +378,14 @@ class _Upload:
         if not filename:
             raise UploadError("no file was chosen")
         name = PureWindowsPath(filename.decode("utf-8", "replace")).name  # also splits on "/"
-        syntax = file_syntax(name)
+        syntax, gzipped = file_syntax(name)
         if self.reasoner is None:
             raise UploadError(f"the form's {REASONER_FIELD!r} field must come before its file")
+        if gzipped:
+            length = self.request.headers.get("content-length", "")
+            if length.isdigit():  # checked against MAX_UPLOAD_BYTES already; now against the gzipped limit
+                _check_limit(int(length), self.settings.max_upload_bytes, gzipped=True)
+            self.gunzip = Gunzip(self.settings.max_upload_bytes, SNIFF_BYTES)
         self.syntax = syntax
         self.name = "".join(char for char in name if char.isprintable())[:MAX_NAME_CHARS]
 
@@ -339,11 +394,17 @@ class _Upload:
         assert self.reasoner is not None and self.syntax is not None
         if not self.buffer:
             raise UploadError("the file is empty")
-        _check_limit(len(self.buffer), self.settings.max_upload_bytes)
-        check_syntax(bytes(self.buffer[:SNIFF_BYTES]), self.syntax)
+        _check_limit(len(self.buffer), self.settings.max_upload_bytes, self.gzipped)
+        sample = self.buffer[:SNIFF_BYTES]
+        if self.gunzip is not None:
+            if not sample.startswith(GZIP_MAGIC):
+                raise UploadError(f"the file's name ends in {GZIP_SUFFIX}, but it isn't gzipped")
+            await self._in_thread(self.gunzip.feed, sample)
+            self.sniffed, sample = len(sample), self.gunzip.sample
+        check_syntax(sample, self.syntax, self.gzipped)
         self.context = await self.stack.enter_async_context(self.runner.upload(self.reasoner, self.name, self.syntax))
         clear_page_cache()
-        path = upload_path(self.settings.data_dir, self.context.generation, STORED_SUFFIXES[self.syntax])
+        path = upload_path(self.settings.data_dir, self.context.generation, stored_suffix(self.syntax, self.gzipped))
         self.context.upload = path  # before opening, so `discard` removes whatever the open leaves
         self.file = await self._in_thread(_open, path)
         self.stack.callback(self.file.close)
@@ -355,7 +416,7 @@ class _Upload:
             self.buffer += data
             if self.context is not None:
                 self.context.upload_bytes = (self.context.upload_bytes or 0) + len(data)
-                _check_limit(self.context.upload_bytes, self.settings.max_upload_bytes)
+                _check_limit(self.context.upload_bytes, self.settings.max_upload_bytes, self.gzipped)
             elif len(self.buffer) >= SNIFF_BYTES:
                 await self.start()
             if self.context is not None:
@@ -380,27 +441,45 @@ class _Upload:
                 raise UploadError(f"unknown reasoner {value!r}") from None
         self.field, self.value = None, b""
 
+    @property
+    def gzipped(self) -> bool:
+        """Whether the file's name says it's gzipped."""
+        return self.gunzip is not None
+
     async def flush(self) -> None:
         if self.buffer and self.file is not None:
             buffer, self.buffer = self.buffer, bytearray()
-            await self._in_thread(_write, self.file, buffer)
+            sniffed, self.sniffed = self.sniffed, 0
+            await self._in_thread(_write, self.file, buffer, self.gunzip, sniffed)
 
     async def finish(self) -> JobContext:
         if not self.ended:
             raise UploadError("the upload was cut short")
         if self.context is None or self.file is None:
             raise UploadError("no file was chosen")
+        if self.gunzip is not None:
+            try:
+                self.gunzip.finish()
+            except GunzipError as error:
+                raise _refusal(error) from None
         await self._in_thread(self.file.close)
         logger.info("Load job %d: stored %d bytes", self.context.generation, self.context.upload_bytes)
+        if self.gunzip is not None:
+            logger.info("Load job %d: the upload decompresses to %d bytes", self.context.generation, self.gunzip.size)
         return self.context
 
     async def _in_thread[**P, T](self, function: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
-        """Run file work in a thread, reporting an `OSError` as a `StorageError`; `discard` waits for it to end."""
+        """Run file work in a thread, reporting an `OSError` as a `StorageError`; `discard` waits for it to end.
+
+        A `GunzipError`, from decompressing a gzipped file to count it, is reported as an `UploadError` (`_refusal`).
+        """
         work = self._work = asyncio.ensure_future(asyncio.to_thread(function, *args, **kwargs))
         try:
             return await asyncio.shield(work)
         except OSError as error:
             raise StorageError(error) from error
+        except GunzipError as error:
+            raise _refusal(error) from None
 
     async def discard(self) -> None:
         """Remove the job's file and directory, if it got that far, so a failed upload doesn't keep its disk space.
@@ -418,10 +497,26 @@ class _Upload:
         await asyncio.to_thread(_remove, directory, self.file)
 
 
-def _write(file: IO[bytes], data: bytearray) -> None:
-    """Write to the file and flush it, so a write smaller than the file's buffer (128 KiB in Python 3.14) isn't held."""
+def _write(file: IO[bytes], data: bytearray, gunzip: Gunzip | None, sniffed: int = 0) -> None:
+    """Write to the file and flush it, so a write smaller than the file's buffer (128 KiB in Python 3.14) isn't held.
+
+    A gzipped file's data, past the `sniffed` bytes decompressed already, is decompressed first, only to count it, so
+    one that decompresses past its limit isn't written.
+
+    Raises:
+        GunzipError: The gzipped file isn't valid gzip, or decompresses to more than its limit.
+    """
+    if gunzip is not None:
+        gunzip.feed(memoryview(data)[sniffed:])
     file.write(data)
     file.flush()
+
+
+def _refusal(error: GunzipError) -> UploadError:
+    """Return the upload's error for a gzipped file's: 413 for one too large decompressed."""
+    if isinstance(error, GunzipLimitError):
+        return UploadError(f"the gzipped upload is refused: {error} (MAX_UPLOAD_BYTES)", 413)
+    return UploadError(f"the gzipped upload is refused: {error}")
 
 
 def _remove(path: Path, file: IO[bytes] | None) -> None:

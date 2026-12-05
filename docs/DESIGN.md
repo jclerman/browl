@@ -98,7 +98,7 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 | Requirement | Priority |
 | --- | --- |
 | **A-1** · Admins sign in with a Google account. Only admin pages need sign-in. _(Q16)_ | v1 |
-| **A-2** · An admin can upload an ontology in RDF/XML, Turtle or OWL Functional Syntax (`.ofn`). OWL/XML is not required. _(Q15)_ | v1 |
+| **A-2** · An admin can upload an ontology in RDF/XML, Turtle or OWL Functional Syntax (`.ofn`), each optionally gzipped (`.ttl.gz`; P-29a). OWL/XML is not required. _(Q15)_ | v1 |
 | **A-3** · When uploading, an admin chooses no reasoner, ELK, or HermiT. _(Q7c)_ | v1 |
 | **A-4** · Uploading replaces the current ontology. One ontology is served at a time. _(Q14)_ | v1 |
 | **A-5** · The upload page shows the current stage: uploading, reasoning, loading, pre-caching, ready. _(Q7b)_ | v1 |
@@ -340,7 +340,7 @@ The database is the job state's source of truth, so nothing here ties browl to o
 
 | Stage | What happens |
 | --- | --- |
-| **uploading** | The file is streamed to the jobs volume, at `DATA_DIR/uploads/{generation}/ontology.{ttl,rdf,ofn}`, the suffix naming its format (an `.owl` file is taken to be RDF/XML); earlier uploads are deleted. A failed upload (e.g. the disk is full, or the client disconnects) deletes its partial file. An upload larger than `MAX_UPLOAD_BYTES`, or than the free space less a margin (from `Content-Length`), is refused before the job starts; one that receives nothing for a minute fails. The form's reasoner choice is stored with the job, as are the file's name, syntax and size, recorded as it grows so the status shows progress. The site switches to the "loading" page (U-16) and the page cache is cleared (P-6). |
+| **uploading** | The file is streamed to the jobs volume, at `DATA_DIR/uploads/{generation}/ontology.{ttl,rdf,ofn}`, the suffix naming its format (an `.owl` file is taken to be RDF/XML), with `.gz` after it for a gzipped file (see Gzipped files, below); earlier uploads are deleted. A failed upload (e.g. the disk is full, or the client disconnects) deletes its partial file. An upload larger than `MAX_UPLOAD_BYTES` (a gzipped one, than a fifth of it), or than the free space less a margin (from `Content-Length`), is refused before the job starts; one that receives nothing for a minute fails. The form's reasoner choice is stored with the job, as are the file's name, syntax and size, recorded as it grows so the status shows progress. The site switches to the "loading" page (U-16) and the page cache is cleared (P-6). |
 | **imports** | Imported ontologies are fetched, and a catalog written for ROBOT (see Imports, below). An `.ofn` upload, which the TDB2 loader can't read (it reads only RDF formats), is converted to Turtle here, as `converted.ttl`, by the same OWLAPI parse that lists its imports; the Turtle stands in for it from then on. |
 | **reasoning** (optional) | One ROBOT run (see Reasoning, below) classifies the upload with ELK or HermiT. Its output, `reasoned.ttl` beside the upload, replaces the uploaded file as the ontology that gets served; the upload is kept (P-7). (Later requirements U-39 and U-40 need the asserted axioms kept too; see [Later](#later).) It reasons over the upload, or over `converted.ttl` for an `.ofn` upload. Without reasoning, the upload, or `converted.ttl`, is loaded as it is. Of the RDF syntaxes ROBOT writes, Turtle and RDF/XML load equally fast, and Turtle is the smaller file, a quarter smaller on NCBITaxon (P-8, [findings](../research/P-8/README.md)). _(Q7a)_ |
 | **loading** | Jena's `tdb2.tdbloader` builds a new store from the built ontology, in the default graph, and loads each fetched import into a named graph, in a new directory on the Fuseki volume. The store's triples are counted with `tdb2.tdbquery`; Fuseki is then switched to it, the triples counted again through Fuseki, which must match, and the previous store deleted. The counts are kept with the job, for the status and the home page. Uberon loads in about 5 s, NCBITaxon in about 65 s ([P-8 findings](../research/P-8/README.md)). _(Q15)_ |
@@ -349,6 +349,43 @@ The database is the job state's source of truth, so nothing here ties browl to o
 
 Uberon goes from upload file to ready in 7 s without reasoning, measured end to end; NCBITaxon is estimated at about
 5 minutes ([S-4 findings](../research/S-4/README.md)).
+
+**Gzipped files** (P-29a). An upload or import may be gzipped, named for its syntax and then `.gz` (`ontology.ttl.gz`;
+`.owl.gz` is RDF/XML). Uploading a compressed file saves a slow connection most of the transfer: gzip shrinks an
+ontology 6–30×. It's stored as it arrives, and every stage reads it as it is: Jena's `riot` and `tdb2.tdbloader`, and
+ROBOT (the catalog's imports), decompress a `.gz` file by its suffix, and `browl.ofn` reads an `.ofn.gz` file through
+the OWLAPI's gzip source (`GZipFileDocumentSource`), as the OWLAPI decompresses nothing by its name. The exception is a
+gzipped RDF upload reasoned over: ROBOT reads a `.gz` input with no document IRI, so a relative IRI resolves to
+`urn:absolute:…`, and a relative import, missing from the catalog, fails the run. The reasoning stage decompresses it
+beside the upload (`ontology.ttl`), checking the free space, so relative IRIs resolve as in an uncompressed upload,
+and deletes that copy once ROBOT ends. Only gzip is read, since ROBOT reads no other compression; a zip, bzip2 or xz
+file is refused, saying to use gzip, and so is a gzipped file whose name doesn't end in `.gz`, a `.gz` file whose name
+doesn't give its syntax, and a file compressed twice.
+
+- **Checked as it streams in:** the upload's syntax is checked from the decompressed start of its first 8 KiB, before
+  the job is claimed; then each write is decompressed, in the writing thread, only to count it, never holding more
+  than 1 MiB of output (`browl.compressed.Gunzip`). Several gzip members in a row (as `bgzip` and `cat a.gz b.gz`
+  write) are one stream, and zeros after the last member are padding, as Python's `gzip` reads them. A file that
+  isn't valid gzip past its start, is cut short, or runs more than 1 MiB ahead of its decompressed content (huge
+  header fields, empty members or padding, which would cost storage and time the decompressed size doesn't count)
+  fails the job in the uploading stage.
+- **Size limits:** decompressed, an upload may be at most `MAX_UPLOAD_BYTES`, the limit for an uncompressed one, so a
+  decompression bomb fails the job as soon as it decompresses past that, before it's stored whole. As sent, a gzipped
+  upload may be at most `MAX_UPLOAD_BYTES` / 5 (`GZIP_LIMIT_DIVISOR`), refused from `Content-Length` before the job
+  starts. 5 is below what gzip achieves on real ontologies: measured on Uberon, HPO, RadLex and NCBITaxon in each
+  syntax, the lowest ratio was 6.2× (HPO's OFN at level 1), 7.6× at gzip's default level, and the highest 28×
+  (NCBITaxon's RDF/XML) ([P-29a findings](../research/P-29a/README.md)). So an upload within the decompressed limit is
+  never refused for its compressed size. The free-space check before the job starts uses the size as sent, which is
+  what's stored; what the stages write decompressed (`converted.ttl`, ROBOT's output, the store) is watched by the
+  free-space checks that stop ROBOT and the loader.
+- **Imports:** a fetched import that starts with gzip's magic bytes (served as `.owl.gz`, not just sent with
+  `Content-Encoding: gzip`, which the client undoes) is stored gzipped (`imports/1.ttl.gz`) and checked as above,
+  its syntax sniffed from its decompressed start. If that isn't distinctive, it's Turtle if served as `text/turtle`
+  or `application/n-triples`, or, served as a type that doesn't give its syntax (e.g. `application/gzip`), if its
+  URL's path ends in `.ttl.gz` or `.nt.gz`. The larger of its sizes as stored and decompressed counts against
+  `MAX_UPLOAD_BYTES`. An OFN import is converted to plain Turtle.
+- **Not yet:** storing the other load files (an uncompressed upload, imports fetched uncompressed, `converted.ttl`,
+  ROBOT's output) compressed is P-29b ([#208](https://github.com/jclerman/browl/issues/208)).
 
 **Progress** (P-31). The job state records when the current stage started, how long each stage that ended took, and what
 the running stage is doing: a short `detail`, and how far it has got (`fraction`, 0 to 1) when it can tell. Ready has no
@@ -389,7 +426,8 @@ in the server worker that runs it, once the job has ended: its step of three (co
 writing the table), and while scanning, the triples scanned of the total ("Step 2 of 3: Scanned 3,100,000 of 5,200,000
 triples (60%)").
 
-**Reasoning** (P-7) chains three ROBOT commands in one run, so the ontology is parsed once:
+**Reasoning** (P-7) chains three ROBOT commands in one run, so the ontology is parsed once (a gzipped RDF upload is
+decompressed for it first; see Gzipped files, above):
 
 1. `reason --axiom-generators "SubClass EquivalentClass ClassAssertion"`, with ROBOT's default
    `--equivalent-classes-allowed all`, since browl shows equivalence groups (U-9). ClassAssertion gives individuals
@@ -511,12 +549,13 @@ without a reasoner, as revised in P-8's review (the OWLAPI lists OFN imports; RO
 2. Fetch each import, recursively, into `imports/` beside the upload. Only `http` and `https` IRIs are fetched, never
    from loopback, private, link-local or other non-global addresses, nor from a port browsers block (the Fetch
    Standard's bad ports, such as mail's): the address is checked on each connection, so on each redirect too, and the
-   connection made to the very address checked. Each fetch is limited to an hour; all of
-   them together to `MAX_UPLOAD_BYTES` and two hours, and to 100 attempts, failed ones included. An import must be
-   RDF/XML, Turtle or OWL Functional Syntax (an OFN import is converted to Turtle as it's listed). An import that can't
-   be fetched or read, or isn't allowed, or is past a limit, is dropped, and its file deleted: its `owl:imports`
-   declaration stays in the ontology as written, but nothing is loaded for it. A load whose documents list more than
-   1000 distinct imports fails, since each needs a catalog entry and no real ontology has that many.
+   connection made to the very address checked. Each fetch is limited to an hour; all of them together to
+   `MAX_UPLOAD_BYTES` and two hours, and to 100 attempts, failed ones included. An import must be RDF/XML, Turtle or
+   OWL Functional Syntax, optionally gzipped (see Gzipped files, above; an OFN import is converted to Turtle as it's
+   listed). An import that can't be fetched or read, or isn't allowed, or is past a limit, is dropped, and its file
+   deleted: its `owl:imports` declaration stays in the ontology as written, but nothing is loaded for it. A load whose
+   documents list more than 1000 distinct imports fails, since each needs a catalog entry and no real ontology has
+   that many.
    An import of the ontology's own IRI (or version IRI, for OFN), by a cycle back to it, isn't fetched: its published
    version may differ from the upload, which ROBOT already holds. For RDF, the ontology's IRIs are taken to be those
    of the subjects of its `owl:imports` triples, as only an ontology that imports something can be in a cycle.
@@ -2306,7 +2345,7 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `JENA_HOME` | `/opt/jena`, where the app image installs it | Jena's command-line tools: the TDB2 loader, and `riot` to list imports |
 | `FUSEKI_BASE` | `/fuseki`, where `docker-compose.yml` mounts Fuseki's volume in the app | the loader builds each store under its `databases/`, where Fuseki opens it (2.4) |
 | `DATA_DIR` | `/data` | mounted volume; O-9, [Data and persistence](#data-and-persistence) |
-| `MAX_UPLOAD_BYTES` | `20000000000` (20 GB) | the largest upload accepted; A-2 |
+| `MAX_UPLOAD_BYTES` | `20000000000` (20 GB) | the largest upload accepted, decompressed; a gzipped one may be a fifth of it as sent (P-29a); A-2 |
 | `SANDBOX_SOCKET` | none; the Compose deployment sets it | the tool sandbox's Unix socket (`browl.sandbox`), where ROBOT and the OFN lister run (P-30); unset, they run in the app container, and startup logs a warning |
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `SEED_ADMINS` | none | required unless `AUTH_DISABLED`; O-6 |
 | `AUTH_DISABLED` | `false` | O-7 |
@@ -2337,7 +2376,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | `static/…` | CSS, htmx, hash-IRI script, page-tabs, tree and search-box scripts |
 | `admin/…` | Upload, status, admin list, sign-in and sign-out |
 | `admin/sign-in?next=…`, `admin/oidc-callback`, `admin/sign-out` | Sign-in with Google, Google's redirect back, and sign-out (a POST): the admin routes anyone may use ([2.11](#211-authentication-and-admins), P-22) |
-| `admin/upload` | The upload form (A-2, A-3) and the load job's status. The form is parsed as it streams in, the file written straight to the jobs volume, never held whole in memory or spooled to a temporary file; its reasoner field must come before its file. The job is claimed only once the file's name has been checked and its first 8 KiB found to look like the syntax the name says, so a malformed request or a mislabelled, OWL/XML or compressed file leaves the served ontology alone. A post a browser sent from another site's page (by `Sec-Fetch-Site`) is refused, against CSRF (P-6). While a job runs, the form is disabled, and a post (e.g. from a page loaded earlier) is refused with 409. With JS, `static/upload.js` sends the form from the page (an `XMLHttpRequest`, for its upload progress; htmx's swaps don't fit a response that's a redirect or a whole refusal page): under the form, a progress bar and the bytes sent of the file's size, and the Upload button disabled from the click until the response, so a large upload can't be sent twice (a second post would be refused, and the browser would abandon the first). The response's redirect is then followed, as by the plain form; a refused upload's page takes the place of the page's content, polling while a job runs. The status doesn't poll while the form is sent, so a poll can't find a refused upload's job ended and load the page afresh, losing the refusal. Without JS (U-17), the plain form posts (P-31) |
+| `admin/upload` | The upload form (A-2, A-3) and the load job's status. The form is parsed as it streams in, the file written straight to the jobs volume, never held whole in memory or spooled to a temporary file; its reasoner field must come before its file. The job is claimed only once the file's name has been checked and its first 8 KiB found to look like the syntax the name says, so a malformed request or a mislabelled, OWL/XML or non-gzip compressed file leaves the served ontology alone; a gzipped file's start is decompressed for the check (P-29a). A post a browser sent from another site's page (by `Sec-Fetch-Site`) is refused, against CSRF (P-6). While a job runs, the form is disabled, and a post (e.g. from a page loaded earlier) is refused with 409. With JS, `static/upload.js` sends the form from the page (an `XMLHttpRequest`, for its upload progress; htmx's swaps don't fit a response that's a redirect or a whole refusal page): under the form, a progress bar and the bytes sent of the file's size, and the Upload button disabled from the click until the response, so a large upload can't be sent twice (a second post would be refused, and the browser would abandon the first). The response's redirect is then followed, as by the plain form; a refused upload's page takes the place of the page's content, polling while a job runs. The status doesn't poll while the form is sent, so a poll can't find a refused upload's job ended and load the page afresh, losing the refusal. Without JS (U-17), the plain form posts (P-31) |
 | `admin/status` | The load job's outcome (running, ready or failed), start time and elapsed time. A stepper: a box per stage, each the same width, colored by its state (done, running, not started, failed, or skipped, as reasoning is without a reasoner), with an icon, the state's label, a tooltip saying what the stage does (`browl.job_view.STAGE_LABELS`), the reasoner's name under reasoning's, and how long the stage took, or the current one's time so far (P-31). Below it, a details panel for the running stage: its label and time so far, what it's doing (`detail`, and the IRI it's on, `detail_iri`), and a progress bar when it can tell how far it has got (P-31). Then the failure's reason, the uploaded file (name, syntax, size), the triple count and the imports, collapsed unless one was dropped (A-5, A-6); and once the job has ended, "After publishing": a panel for each background build still running, such as the usage table's (P-27c), with its time so far and progress, or a line saying it failed (P-31). An HTML fragment for htmx requests (`HX-Request`), which polls itself while a job runs (a poll that finds the job ended gets `HX-Redirect` to a fresh GET of the page it's on, the upload page if `HX-Current-URL` has its path, else the status page; `static/job-status.js` then stops the polls, as a later poll's redirect would abort the fresh page's navigation, #203), and while a background build runs, with `?background`, which gets no redirect; else a page, which polls the same way, or refreshes itself while a job runs if JS is off (P-5) |
 | `admin/tokens` | _(P-33)_ The admin's own API tokens ([2.11](#211-authentication-and-admins)): a form to create one, which the response shows once, and a list of them, with when each was created and last used, each with Revoke (a POST to `admin/tokens/revoke`, which asks first, as Remove on the admins page does). With `AUTH_DISABLED`, no one owns a token, so none is made |
 | `admin/docs`, `admin/openapi.json` | FastAPI's API docs (Swagger UI only, no ReDoc), as admin routes, so admin sign-in covers them; moved from FastAPI's default root paths, where they would shadow ontology entities. Swagger UI loads its assets from a CDN at an exact pinned version: an accepted exception to the no-CDN rule ([2.2](#22-libraries-and-components)), for admin pages and the public API docs, `api/v1/docs`, only, checked by Subresource Integrity (P-5, P-33) |
@@ -2551,7 +2590,7 @@ flowchart LR
     subgraph P6["Phase 6: Hardening"]
         P24["P-24 Performance check"]
         P25["P-25 Accessibility pass"]
-        P29["P-29 Compressed load files"]
+        P29["P-29 Compressed uploads and load files"]
         P32["P-32 Reasoner progress"]
         P36["P-36 Cancel a load"]
         P37["P-37 Axiom line breaks"]
@@ -2649,7 +2688,7 @@ go into this document.
 | --- | --- | --- | --- | --- | --- |
 | P-24 | Performance check against N-1–N-3 targets at scale; whether streaming extraction alongside the TDB2 load is worth it | N-1–N-3 | all above | To do | [#42](https://github.com/jclerman/browl/issues/42) |
 | P-25 | Accessibility pass (trees, combobox, no-JS pages) | U-17 | P-18, P-20, P-38, P-39, P-48, P-49 | To do | [#35](https://github.com/jclerman/browl/issues/35) |
-| P-29 | Store the upload, fetched imports and ROBOT's output compressed at rest (gzip shrank Uberon 13–16×, P-8), and accept compressed uploads; measure the cost first | A-2 | P-8 | To do | [#71](https://github.com/jclerman/browl/issues/71) |
+| P-29 | Accept gzip-compressed uploads and imports, decompressed up to `MAX_UPLOAD_BYTES` and compressed up to a fifth of it (P-29a); then store the upload, fetched imports and ROBOT's output compressed at rest (gzip shrank Uberon 13–16×, P-8), measuring the cost first (P-29b) | A-2 | P-8 | To do | [#71](https://github.com/jclerman/browl/issues/71) (sub-issues [#207](https://github.com/jclerman/browl/issues/207), [#208](https://github.com/jclerman/browl/issues/208)) |
 | P-31 | Show load progress: each stage's elapsed time, ROBOT's current step, triples loaded of the total, the import being handled; for pre-caching, each hook's name, elapsed time and phase, with the rows received while a query streams and the database changes made; and background builds after a load (P-27c's usage table), with their progress | A-5 | P-8 | Done | [#73](https://github.com/jclerman/browl/issues/73) |
 | P-32 | Show the reasoner's own progress (per task, as Protégé does), running ROBOT's reasoning through its Java API with a progress monitor | A-5 | P-31, P-30 | To do | [#74](https://github.com/jclerman/browl/issues/74) |
 | P-36 | Cancel from the admin status page: a running load or rebuild (the job stops, its new store and derived files are removed, and the served ontology is unchanged) or a background build after a load; and a time limit on pre-caching | A-10 | P-22, P-31 | To do | [#111](https://github.com/jclerman/browl/issues/111) |

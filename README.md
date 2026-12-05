@@ -17,9 +17,9 @@ implied by its IRI.
   descendants.
 - Autocomplete search over entity names, filterable by entity type and by name property, optionally including values
   entailed through sub-properties.
-- An admin page for uploading the ontology (RDF/XML, Turtle or OWL Functional Syntax), optionally classified first with
-  the [ELK](https://github.com/liveontologies/elk-reasoner) or [HermiT](https://github.com/owlcs/hermit-reasoner)
-  reasoner. Admins sign in with Google.
+- An admin page for uploading the ontology (RDF/XML, Turtle or OWL Functional Syntax, optionally gzipped), optionally
+  classified first with the [ELK](https://github.com/liveontologies/elk-reasoner) or
+  [HermiT](https://github.com/owlcs/hermit-reasoner) reasoner. Admins sign in with Google.
 
 ## Architecture
 

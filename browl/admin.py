@@ -13,6 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from browl.api_models import named_unions
 from browl.auth import require_admin
+from browl.compressed import GZIP_SUFFIX
 from browl.job_view import Activity, progress_context, usage_table_activity
 from browl.jobs import JobRunningError, JobState
 from browl.jobtypes import Reasoner
@@ -106,7 +107,7 @@ async def _upload_page(
         {
             **status_context(await request.app.state.jobs.current(), getattr(request.app.state, "usage_tables", None)),
             "reasoners": list(REASONER_LABELS.items()),
-            "accept": ",".join(sorted(FORMATS)),
+            "accept": ",".join([*sorted(FORMATS), GZIP_SUFFIX]),  # browsers match only a file's last suffix
             "error": error,
         },
         status_code=status_code,
@@ -125,12 +126,13 @@ async def upload(request: Request) -> Response:
     """Start a load job that replaces the ontology with the uploaded file, streamed to the jobs volume (A-2, A-4).
 
     The body is a multipart form: a `reasoner` field (`none`, `elk` or `hermit`), then an `ontology` file (`.ttl`,
-    `.rdf`, `.owl` as RDF/XML, or `.ofn`). It's read as it streams in, so FastAPI can't describe it.
+    `.rdf`, `.owl` as RDF/XML, or `.ofn`, each optionally gzipped, e.g. `.ttl.gz`). It's read as it streams in, so
+    FastAPI can't describe it.
 
     On success, redirects to the upload page, which shows the job's progress; a refused upload gets the page with the
     reason: 400 if the request was invalid, 403 if it came from another site's page, 409 if a job was already running,
-    413 if it's larger than `MAX_UPLOAD_BYTES`, 507 if the jobs volume is full or would be, 500 if the file couldn't
-    be stored for another reason.
+    413 if it's larger than `MAX_UPLOAD_BYTES` (a gzipped file, than a fifth of it as sent, or than all of it
+    decompressed), 507 if the jobs volume is full or would be, 500 if the file couldn't be stored for another reason.
     """
     # A refusal before the body has been read (e.g. a bad suffix, or 409) responds while the browser may still be
     # sending a large file. Some browsers might then show a connection reset instead of the page (review C3); curl and

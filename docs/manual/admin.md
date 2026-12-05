@@ -48,10 +48,13 @@ On the **Upload** page:
    | RDF/XML | `.rdf` or `.owl` |
    | OWL Functional Syntax | `.ofn` |
 
-   OWL/XML, OBO, N-Triples and compressed files aren't accepted yet; convert them first, e.g. with
-   [ROBOT](https://robot.obolibrary.org/convert) (`robot convert -i in.obo -o out.owl`). browl checks that the file's
-   start looks like the syntax its name says before it starts the load, so a mislabelled file is refused at once,
-   with the current ontology left alone. The largest upload accepted is set by the operator (20 GB by default).
+   Any of these may be gzipped, with `.gz` after the suffix (`uberon.owl.gz`), which makes the upload much faster on
+   a slow connection: gzip shrinks an ontology 6–30×. Other compression (zip, bzip2, xz) isn't accepted; decompress the
+   file, then gzip it (`gzip uberon.owl`). OWL/XML, OBO and N-Triples aren't accepted yet; convert them first, e.g.
+   with [ROBOT](https://robot.obolibrary.org/convert) (`robot convert -i in.obo -o out.owl`). browl checks that the
+   file's start looks like the syntax its name says before it starts the load, so a mislabelled file is refused at
+   once, with the current ontology left alone. The largest upload accepted is set by the operator (20 GB by default);
+   a gzipped file may decompress to that size, and be at most a fifth of it as uploaded.
 3. **Upload.** A progress bar shows the upload. Once the file has arrived, the load starts, and the page shows its
    progress.
 

@@ -13,6 +13,8 @@ the Turtle stands in for it.
 
 A relative import resolves against the local file, even in a fetched import, so it isn't fetched: ROBOT reads a fetched
 import from the file the catalog names, and would resolve it the same way, not against the URL it came from.
+
+Gzipped uploads and imports: DESIGN.md §2.4 "Gzipped files".
 """
 
 import asyncio
@@ -26,18 +28,29 @@ from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 import httpcore2
 import httpx2
 
 import browl
+from browl.compressed import GZIP_MAGIC, Gunzip, GunzipError, GunzipLimitError, plain_path
 from browl.jobs import JobContext
 from browl.jobtypes import ImportResult, StageError
 from browl.ofn import Listing, convert_ofn
 from browl.pages import is_web_iri
 from browl.process import free_bytes, run_process
 from browl.settings import Settings
-from browl.upload import FORMATS, FREE_SPACE_MARGIN_BYTES, IDLE_S, SNIFF_BYTES, STORED_SUFFIXES, Syntax, sniff_syntax
+from browl.upload import (
+    FREE_SPACE_MARGIN_BYTES,
+    IDLE_S,
+    SNIFF_BYTES,
+    STORED_SUFFIXES,
+    Syntax,
+    sniff_syntax,
+    stored_suffix,
+    stored_syntax,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +96,15 @@ ACCEPT = "text/turtle, application/rdf+xml;q=0.9, text/owl-functional;q=0.8, */*
 
 SYNTAX_NAMES = {Syntax.TURTLE: "Turtle", Syntax.RDF_XML: "RDF/XML"}
 """Jena's names for the RDF syntaxes `riot` reads."""
+
+TURTLE_TYPES = frozenset({"text/turtle", "application/n-triples"})
+"""Content types an import whose start isn't distinctive is read as Turtle by, as N-Triples is Turtle."""
+
+UNTYPED_GZIP_TYPES = frozenset({"application/gzip", "application/x-gzip", "application/octet-stream", ""})
+"""Content types that don't give a gzipped import's syntax, so its URL's suffix may (`TURTLE_GZIP_SUFFIXES`)."""
+
+TURTLE_GZIP_SUFFIXES = (".ttl.gz", ".nt.gz")
+"""The suffixes of a URL's path by which a gzipped import is Turtle, if its start isn't distinctive."""
 
 _IRI = r"[^\s<>\"{}|^`\\]*"
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
@@ -298,6 +320,21 @@ class FetchError(Exception):
     """An import couldn't be fetched; the message says why, for the upload page."""
 
 
+@dataclass(frozen=True)
+class Fetched:
+    """A fetched import's file.
+
+    Attributes:
+        syntax: Its syntax.
+        gzipped: Whether it's gzipped, as it arrived.
+        size: How much it counts against the limits: the larger of its size as stored and decompressed.
+    """
+
+    syntax: Syntax
+    gzipped: bool
+    size: int
+
+
 async def fetch(
     client: httpx2.AsyncClient,
     iri: str,
@@ -305,20 +342,25 @@ async def fetch(
     settings: Settings,
     max_bytes: int | None = None,
     timeout_s: float = FETCH_TIMEOUT_S,
-) -> Syntax:
-    """Fetch an import into a file, returning its syntax; the file is removed if the fetch fails.
+) -> Fetched:
+    """Fetch an import into a file, returning its syntax and size; the file is removed if the fetch fails.
+
+    A gzipped import (not just sent with `Content-Encoding: gzip`, which is undone as it arrives) is stored gzipped,
+    its syntax that of its decompressed content, and both its sizes, as stored and decompressed, within `max_bytes`.
 
     Args:
         client: The client to fetch with (`fetch_client`).
         iri: The import's IRI.
         path: Where to write it.
         settings: The settings.
-        max_bytes: The most it may be: what's left of `MAX_UPLOAD_BYTES` for all imports; all of it if not given.
+        max_bytes: The most it may be, as stored or decompressed: what's left of `MAX_UPLOAD_BYTES` for all imports;
+            all of it if not given.
         timeout_s: The longest it may take.
 
     Raises:
         FetchError: It isn't an `http` or `https` IRI, its host isn't public, the request failed, it's too large, the
-            jobs volume is low on space, or it isn't in a syntax browl reads.
+            jobs volume is low on space, it isn't in a syntax browl reads, or it's gzipped but not valid gzip or far
+            larger than its content.
     """
     if not is_web_iri(iri):
         raise FetchError("only http and https imports are fetched")
@@ -333,9 +375,12 @@ async def fetch(
         raise
 
 
-async def _fetch(client: httpx2.AsyncClient, iri: str, path: Path, settings: Settings, max_bytes: int | None) -> Syntax:
+async def _fetch(
+    client: httpx2.AsyncClient, iri: str, path: Path, settings: Settings, max_bytes: int | None
+) -> Fetched:
     limit = settings.max_upload_bytes if max_bytes is None else max_bytes
     sample = b""
+    gunzip: Gunzip | None = None
     size = 0
     checked_at = 0
     try:
@@ -343,30 +388,35 @@ async def _fetch(client: httpx2.AsyncClient, iri: str, path: Path, settings: Set
             if not response.is_success:
                 raise FetchError(f"HTTP {response.status_code} from {response.url}")
             content_type = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
+            url_path = response.url.path
             file = await asyncio.to_thread(path.open, "wb")
             try:
                 buffer = bytearray()
                 async for chunk in response.aiter_bytes():
                     size += len(chunk)
                     if size > limit:
-                        raise FetchError(
-                            f"larger than {limit:,} bytes (MAX_UPLOAD_BYTES)"
-                            if limit == settings.max_upload_bytes
-                            else f"larger than the {limit:,} bytes left of MAX_UPLOAD_BYTES for all imports together"
-                        )
+                        raise FetchError(_too_large(limit, settings))
                     if size - checked_at > SPACE_CHECK_BYTES or not checked_at:
                         checked_at = size
                         if await asyncio.to_thread(free_bytes, path.parent) < FREE_SPACE_MARGIN_BYTES:
                             raise FetchError("the jobs volume is low on space")
                     if len(sample) < SNIFF_BYTES:
                         sample += chunk[: SNIFF_BYTES - len(sample)]
+                        if gunzip is None and sample.startswith(GZIP_MAGIC):
+                            gunzip = Gunzip(limit, SNIFF_BYTES)
                     buffer += chunk
                     if len(buffer) >= WRITE_BYTES:
-                        await asyncio.to_thread(file.write, buffer)
+                        await asyncio.to_thread(_write, file, buffer, gunzip)
                         buffer.clear()
-                await asyncio.to_thread(file.write, buffer)
+                await asyncio.to_thread(_write, file, buffer, gunzip)
+                if gunzip is not None:
+                    gunzip.finish()
             finally:
                 await asyncio.to_thread(file.close)
+    except GunzipLimitError as error:
+        raise FetchError(_too_large(limit, settings, "decompressed")) from error
+    except GunzipError as error:
+        raise FetchError(f"gzipped, but {error}") from error
     except httpx2.TooManyRedirects as error:
         raise FetchError(f"more than {MAX_REDIRECTS} redirects") from error
     except httpx2.UnsupportedProtocol as error:
@@ -377,12 +427,44 @@ async def _fetch(client: httpx2.AsyncClient, iri: str, path: Path, settings: Set
         raise FetchError(str(error) or type(error).__name__) from error
     except httpx2.InvalidURL as error:  # not an HTTPError: e.g. a host name that isn't valid IDNA
         raise FetchError(f"not a valid URL: {error}") from error
-    syntax = sniff_syntax(sample)
-    if syntax is None and content_type in {"text/turtle", "application/n-triples"}:
+    syntax = sniff_syntax(sample if gunzip is None else gunzip.sample)
+    if syntax is None and _turtle_by_name(content_type, url_path, gunzip is not None):
         syntax = Syntax.TURTLE
     if syntax not in STORED_SUFFIXES:
-        raise FetchError(f"not in a syntax browl reads (RDF/XML, Turtle, OWL Functional Syntax): {syntax or 'unknown'}")
-    return syntax
+        found = syntax or "unknown"
+        raise FetchError(
+            f"not in a syntax browl reads (RDF/XML, Turtle, OWL Functional Syntax, each optionally gzipped): {found}"
+        )
+    return Fetched(syntax, gunzip is not None, size if gunzip is None else max(size, gunzip.size))
+
+
+def _too_large(limit: int, settings: Settings, how: str = "") -> str:
+    """Return the reason an import larger than `limit` is dropped; `how` says how it's measured, e.g. decompressed."""
+    larger = f"larger {how} than" if how else "larger than"
+    if limit == settings.max_upload_bytes:
+        return f"{larger} {limit:,} bytes (MAX_UPLOAD_BYTES)"
+    return f"{larger} the {limit:,} bytes left of MAX_UPLOAD_BYTES for all imports together"
+
+
+def _turtle_by_name(content_type: str, url_path: str, gzipped: bool) -> bool:
+    """Return whether an import whose start isn't distinctive is Turtle, by its content type or its URL's suffix.
+
+    The suffix counts only for a gzipped import whose content type doesn't give its syntax (`UNTYPED_GZIP_TYPES`).
+    """
+    if content_type in TURTLE_TYPES:
+        return True
+    return gzipped and content_type in UNTYPED_GZIP_TYPES and url_path.lower().endswith(TURTLE_GZIP_SUFFIXES)
+
+
+def _write(file: BinaryIO, data: bytearray, gunzip: Gunzip | None) -> None:
+    """Write a piece of an import; a gzipped one's is decompressed first, only to count it.
+
+    Raises:
+        GunzipError: The gzipped import isn't valid gzip, or decompresses to more than its limit.
+    """
+    if gunzip is not None:
+        gunzip.feed(data)
+    file.write(data)
 
 
 def catalog_names(iri: str) -> list[str]:
@@ -439,7 +521,9 @@ async def list_imports(
     """
     if document.syntax is not Syntax.OFN:
         return await list_rdf_imports(document.path, document.syntax, settings, on_count)
-    converted = document.path.with_name(CONVERTED) if document.iri is None else document.path.with_suffix(".ttl")
+    converted = (
+        document.path.with_name(CONVERTED) if document.iri is None else plain_path(document.path).with_suffix(".ttl")
+    )
     found = await convert_ofn(document.path, converted, settings)
     document.path, document.syntax = converted, Syntax.TURTLE
     return found
@@ -525,15 +609,16 @@ class _Closure:
             self.report(f"Fetching import {self.attempts}", None, iri)
             timeout_s = min(FETCH_TIMEOUT_S, remaining_s)
             try:
-                syntax = await fetch(self.client, iri, path, self.settings, self.budget, timeout_s)
+                fetched = await fetch(self.client, iri, path, self.settings, self.budget, timeout_s)
             except FetchError as error:
                 logger.warning("Import %s dropped: %s", iri, error)
                 self._drop(iri, imported_by, str(error))
                 return
-            stored = await asyncio.to_thread(path.rename, path.with_suffix(STORED_SUFFIXES[syntax]))
-            self.budget -= (await asyncio.to_thread(stored.stat)).st_size
+            suffix = stored_suffix(fetched.syntax, fetched.gzipped)
+            stored = await asyncio.to_thread(path.rename, path.with_name(path.name + suffix))
+            self.budget -= fetched.size
             self.results[iri] = ImportResult(iri, imported_by)
-            self.files[iri] = _Document(stored, syntax, iri)
+            self.files[iri] = _Document(stored, fetched.syntax, iri)
             self.queue.append(self.files[iri])
 
     def _drop(self, iri: str, imported_by: str | None, reason: str) -> None:
@@ -559,7 +644,7 @@ async def imports_stage(context: JobContext, allowed: AddressCheck | None = None
     directory = context.upload.parent / IMPORTS_DIR
     await asyncio.to_thread(shutil.rmtree, directory, ignore_errors=True)
     await asyncio.to_thread(directory.mkdir)
-    upload = _Document(context.upload, FORMATS[context.upload.suffix], None)
+    upload = _Document(context.upload, stored_syntax(context.upload), None)
     async with fetch_client(allowed) as client:
         closure = _Closure(directory, context.settings, client, context.report)
         await closure.walk(upload)

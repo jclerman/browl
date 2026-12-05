@@ -7,17 +7,22 @@ output signatures S-2 found (A-6, `failure_reason`).
 """
 
 import asyncio
+import gzip
+import io
 import logging
 import re
 import signal
+import zlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from browl.compressed import plain_path
 from browl.jobs import JobContext
 from browl.jobtypes import Reasoner, StageError
-from browl.process import NO_NETWORK_JAVA_OPTIONS, Completed, java, run_process
+from browl.process import NO_NETWORK_JAVA_OPTIONS, Completed, free_bytes, java, run_process
 from browl.settings import Settings
+from browl.upload import FREE_SPACE_MARGIN_BYTES
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +40,9 @@ REASONED = "reasoned.ttl"
 
 PARTIAL = "reasoned.partial.ttl"
 """ROBOT's output while it's written, renamed to `REASONED` once complete; ROBOT picks the syntax by its suffix."""
+
+DECOMPRESS_BYTES = 64 * 2**20
+"""How much of a gzipped upload is decompressed between checks of the free space, in one thread call."""
 
 UNSATISFIABLE_SHOWN = 10
 """How many unsatisfiable classes a failure's reason names."""
@@ -265,7 +273,8 @@ async def robot_to_file(
 async def reasoning_stage(context: JobContext) -> None:
     """Classify the ontology with the chosen reasoner, if any, setting the context's `reasoned` file.
 
-    It reasons over the upload, or the Turtle an OFN upload was converted to (`JobContext.converted`). ROBOT resolves
+    It reasons over the upload, or the Turtle an OFN upload was converted to (`JobContext.converted`); a gzipped RDF
+    upload is decompressed beside it first, and the plain file deleted after (`decompress`). ROBOT resolves
     imports only through the catalog the imports stage wrote (`browl.imports`); one missing from it fails the run, and
     with `NO_NETWORK_JAVA_OPTIONS` ROBOT can't fetch it from the web.
 
@@ -278,6 +287,43 @@ async def reasoning_stage(context: JobContext) -> None:
     if context.catalog is None:
         raise StageError("internal error: the imports stage wrote no catalog")
     partial, reasoned = source.with_name(PARTIAL), source.with_name(REASONED)
-    args = reason_args(context.reasoner, source, partial, context.settings, context.catalog)
-    await robot_to_file(args, partial, reasoned, context.settings, context.report)
+    plain = plain_path(source)
+    try:
+        if plain != source:
+            await decompress(source, plain)
+        args = reason_args(context.reasoner, plain, partial, context.settings, context.catalog)
+        await robot_to_file(args, partial, reasoned, context.settings, context.report)
+    finally:
+        if plain != source:
+            await asyncio.to_thread(plain.unlink, missing_ok=True)
     context.reasoned = reasoned
+
+
+async def decompress(source: Path, target: Path) -> None:
+    """Decompress a gzipped upload to a plain file, for ROBOT, checking the free space as it's written.
+
+    ROBOT reads a `.gz` file from a stream with no document IRI, so a relative IRI in it, such as a relative import,
+    resolves to `urn:absolute:…`; an import then has no catalog entry, and the run fails. The plain file, beside the
+    upload and named for it without `.gz`, resolves relative IRIs as the uncompressed upload would.
+
+    Raises:
+        StageError: The volume ran low on space, or the file couldn't be decompressed or written.
+    """
+    try:
+        compressed = await asyncio.to_thread(gzip.open, source, "rb")
+        with compressed, await asyncio.to_thread(target.open, "wb") as plain:
+            while await asyncio.to_thread(_copy, compressed, plain, DECOMPRESS_BYTES):
+                if await asyncio.to_thread(free_bytes, target.parent) < FREE_SPACE_MARGIN_BYTES:
+                    margin = f"{FREE_SPACE_MARGIN_BYTES:,}"
+                    raise StageError(f"disk space: the jobs volume fell below {margin} bytes free decompressing")
+    except (OSError, EOFError, zlib.error) as error:  # gzip's errors: `BadGzipFile` (an `OSError`), cut short, corrupt
+        raise StageError(f"couldn't decompress the upload for ROBOT: {error}") from error
+
+
+def _copy(source: io.BufferedIOBase, target: io.BufferedIOBase, size: int) -> bool:
+    """Copy up to `size` bytes; return whether there may be more."""
+    copied = 0
+    while copied < size and (chunk := source.read(min(1 << 20, size - copied))):
+        target.write(chunk)
+        copied += len(chunk)
+    return copied == size

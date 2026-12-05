@@ -31,7 +31,7 @@ from browl.process import Completed, run_process
 from browl.progress_text import count_of
 from browl.rdf import Literal, RDFSyntaxError, Term, parse_tsv_header, parse_tsv_row
 from browl.settings import Settings
-from browl.upload import STORED_SUFFIXES, Syntax, check_job_file, upload_path
+from browl.upload import STORED_SUFFIXES, Syntax, check_job_file, stored_suffix, upload_path
 
 logger = logging.getLogger(__name__)
 
@@ -284,13 +284,17 @@ async def loading_stage(context: JobContext, http: httpx2.AsyncClient) -> None:
 def read_upload_prefixes(data_dir: Path, generation: int) -> dict[str, str]:
     """Return the prefixes a generation's uploaded file declares (`browl.prefixes.read_prefixes`); none if it's gone.
 
-    They're read from the file the admin chose, not a reasoned one, whose writer may not keep them: the upload, or the
-    Turtle an OFN upload was converted to (`browl.imports.CONVERTED`), as the prefixes reader reads only RDF.
+    They're read from the file the admin chose, not a reasoned one, whose writer may not keep them: the upload, gzipped
+    or not, or the Turtle an OFN upload was converted to (`browl.imports.CONVERTED`), as the prefixes reader reads only
+    RDF.
     """
     for path in (
         upload_path(data_dir, generation, STORED_SUFFIXES[Syntax.OFN]).with_name(CONVERTED),
-        upload_path(data_dir, generation, STORED_SUFFIXES[Syntax.TURTLE]),
-        upload_path(data_dir, generation, STORED_SUFFIXES[Syntax.RDF_XML]),
+        *(
+            upload_path(data_dir, generation, stored_suffix(syntax, gzipped))
+            for syntax in (Syntax.TURTLE, Syntax.RDF_XML)
+            for gzipped in (False, True)
+        ),
     ):
         if path.is_file():
             return read_prefixes(path)
