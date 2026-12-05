@@ -95,7 +95,7 @@ DISABLED_PLUGINS = {
 }
 """Plugins the inner runs go without."""
 
-HARMLESS_PLUGINS = {"anyio", "platformdirs", "pytest_cov", "xdist", "xdist.looponfail"}
+HARMLESS_PLUGINS = {"anyio", "platformdirs", "pytest_cov", "repeat", "xdist", "xdist.looponfail"}
 """Installed pytest plugins inner runs keep, as they don't change the output the tests check."""
 
 # The inner runs' options: the marks registered, for `--strict-markers`, and the plugins disabled.

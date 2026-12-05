@@ -10,6 +10,8 @@
   `BROWL_TEST_FUSEKI_BASE`.
 - `browser`, which pytest-playwright's `page` uses: Playwright's headless Chromium (`make browser`).
 
+`tests/stress.py`'s switches, off by default, shuffle the tests' order and slow `page`'s browser down here.
+
 Tests whose needs are missing are skipped locally, and fail in CI (`CI` set). These fixtures give the tests that use
 them a mark (`FIXTURE_MARKS`; see docs/CODING-STANDARDS.md).
 """
@@ -32,11 +34,12 @@ import httpx2
 import jpype
 import pytest
 from fastapi import FastAPI
-from playwright.sync_api import Browser, BrowserType, Playwright, sync_playwright
+from playwright.sync_api import Browser, BrowserType, Page, Playwright, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
 from browl import owlapi
 from browl.settings import Settings
+from tests import stress
 from tests.helpers import LiveServer, StaticServer
 
 ROOT = Path(__file__).parent.parent
@@ -63,6 +66,8 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """Mark each test that uses a fixture of `FIXTURE_MARKS`; record why one with the mark but not the fixture fails.
 
     Such a test fails when it runs (`pytest_runtest_setup`), not at collection, so the run names it under xdist too.
+    If `BROWL_TEST_SHUFFLE` gives a seed, also shuffle the tests' order, each module's together (`stress.shuffle`);
+    every xdist worker shuffles alike, from the same seed.
     """
     for item in items:
         fixtures = getattr(item, "fixturenames", ())
@@ -74,6 +79,14 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
                 stray.append(f"`{mark}` without the `{fixture}` fixture")
         if stray:
             item.stash[STRAY_MARKS] = f"marked {', '.join(stray)}; use the fixture, which gives the mark"
+    if stress.SHUFFLE_SEED is not None:
+        items[:] = stress.shuffle(items, lambda item: item.nodeid.split("::")[0], stress.SHUFFLE_SEED)
+
+
+def pytest_report_header() -> list[str]:
+    """Report the stress switches set (`tests/stress.py`), such as the shuffle's seed, to run the same way again."""
+    names = (stress.LATENCY_ENV, stress.CPU_THROTTLE_ENV, stress.TIME_SCALE_ENV, stress.SHUFFLE_ENV)
+    return [f"{name}={os.environ[name]}" for name in names if os.environ.get(name)]
 
 
 @pytest.hookimpl(tryfirst=True)  # before its fixtures are set up
@@ -209,6 +222,14 @@ def browser(launch_browser: Callable[[], Browser]) -> Iterator[Browser]:
         yield launched
     finally:
         launched.close()
+
+
+@pytest.fixture
+def page(page: Page) -> Page:
+    """Return pytest-playwright's page, its CPU slowed down `BROWL_TEST_CPU_THROTTLE` times if that's set."""
+    if stress.CPU_THROTTLE != 1:
+        page.context.new_cdp_session(page).send("Emulation.setCPUThrottlingRate", {"rate": stress.CPU_THROTTLE})
+    return page
 
 
 def find_robot_jar() -> Path:
