@@ -37,8 +37,11 @@ SHUFFLE_ENV = "BROWL_TEST_SHUFFLE"
 
 logger = logging.getLogger(__name__)
 
-RESULTS = Path(__file__).parent.parent / "test-results"
-"""Where `main` keeps each run's JUnit XML and Playwright traces, in a directory of its own (ignored by git)."""
+RESULTS = Path(__file__).parent.parent / "stress-results"
+"""Where `main` keeps each run's JUnit XML and Playwright traces, in a directory of its own (ignored by git).
+
+Not `test-results/`, which pytest-playwright empties at the start of every run.
+"""
 
 
 def parse_latency(spec: str) -> tuple[float, float] | None:

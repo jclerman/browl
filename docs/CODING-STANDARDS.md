@@ -85,7 +85,7 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   `--dist`, and `TESTS` selects tests, as pytest's arguments, e.g.
   `make stress TESTS="tests/test_browser.py -k status" COUNT=30 LATENCY=0-500ms`. It ends with each test that failed at
   least once, how often, and its first failure's message, and keeps failed tests' Playwright traces in
-  `test-results/`. To starve the machine, run more workers than it has cores (`TEST_WORKERS=16`), or load it alongside,
+  `stress-results/`. To starve the machine, run more workers than it has cores (`TEST_WORKERS=16`), or load it alongside,
   e.g. with `stress-ng --cpu 0` (Homebrew's or the distribution's `stress-ng`). Run it before merging a change to
   browser tests, polling or the job status pages, and set one switch at a time first, so a failure points at its
   cause. Give new poll intervals in tests through `scaled`, and waits for something not to happen in multiples of them.
