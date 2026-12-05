@@ -42,7 +42,7 @@ Ratio: the file's size over its gzipped size. In brackets: the gzipped size and 
 | NCBITaxon | Turtle | 1.56 GB | 16.3× (95.5 MB, 2.6 s) | 21.3× (72.9 MB, 5.7 s) | 23.0× (67.7 MB, 17.5 s) |
 | NCBITaxon | OFN | 1.75 GB | 11.7× (149.7 MB, 3.3 s) | 13.8× (126.8 MB, 8.0 s) | 14.4× (121.2 MB, 23.0 s) |
 
-- **The lowest ratio is 6.2×** (HPO's OFN at level 1); at gzip's default level, 7.6×. So 5× (`COMPRESSION_RATIO`)
+- **The lowest ratio is 6.2×** (HPO's OFN at level 1); at gzip's default level, 7.6×. So 5× (`GZIP_LIMIT_DIVISOR`)
   stays below every file measured, with room for an ontology that compresses less: a gzipped upload within the
   decompressed limit (`MAX_UPLOAD_BYTES`) is never refused for its compressed size.
 - **The gzipped size depends little on the syntax:** at the default level, within each ontology, the three syntaxes

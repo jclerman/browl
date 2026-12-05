@@ -44,16 +44,25 @@ async def http(fuseki_url: str) -> AsyncIterator[httpx2.AsyncClient]:
         yield client
 
 
-def job(settings: Settings, generation: int, ontology: str, imports: dict[str, str] | None = None) -> JobContext:
-    """Return a job's context with an uploaded ontology and fetched imports, as the earlier stages leave it."""
+def job(
+    settings: Settings, generation: int, ontology: str, imports: dict[str, str] | None = None, *, gzipped: bool = False
+) -> JobContext:
+    """Return a job's context with an uploaded ontology and fetched imports, as the earlier stages leave it.
+
+    If `gzipped`, the upload and the imports are stored gzipped (`ontology.ttl.gz`, `imports/0.ttl.gz`).
+    """
     directory = settings.data_dir / "uploads" / str(generation)
     (directory / "imports").mkdir(parents=True)
-    upload = directory / "ontology.ttl"
-    upload.write_text(ontology)
+    suffix = ".ttl.gz" if gzipped else ".ttl"
+
+    def write(path: Path, content: str) -> Path:
+        path.write_bytes(gzip.compress(content.encode()) if gzipped else content.encode())
+        return path
+
+    upload = write(directory / f"ontology{suffix}", ontology)
     context = JobContext(generation, settings, upload=upload)
     for number, (iri, content) in enumerate((imports or {}).items()):
-        path = directory / "imports" / f"{number}.ttl"
-        path.write_text(content)
+        path = write(directory / "imports" / f"{number}{suffix}", content)
         context.imports.append(ImportResult(iri))
         context.import_files[iri] = path
     context.imports.append(ImportResult("file:///x", reason="only http and https imports are fetched"))
@@ -71,14 +80,15 @@ async def browl_datasets(http: httpx2.AsyncClient) -> list[str]:
     return sorted(name for name in await FusekiAdmin(http).datasets() if name.startswith("gen-"))
 
 
-async def test_load_and_replace(settings: Settings, http: httpx2.AsyncClient) -> None:
-    """Check a first load and its replacement, and the graphs: the ontology's, and each import's.
+@pytest.mark.parametrize("gzipped", [False, True], ids=["plain", "gzipped"])
+async def test_load_and_replace(settings: Settings, http: httpx2.AsyncClient, gzipped: bool) -> None:
+    """Check a first load and its replacement, and the graphs: the ontology's, and each import's, gzipped or not.
 
     The `FROM` clause merges them as a set; the replacement removes the previous dataset and its store.
     """
     ontology = f"@prefix ex: <{EX}> .\n<{EX}a> <{EX}p> <{EX}b> .\n<{EX}b> <{EX}p> <{EX}c> .\n"
     imported = f"<{EX}a> <{EX}p> <{EX}b> .\n<{EX}x> <{EX}p> <{EX}y> .\n"  # one triple the ontology also states
-    first = job(settings, 101, ontology, {f"{EX}imported": imported})
+    first = job(settings, 101, ontology, {f"{EX}imported": imported}, gzipped=gzipped)
     reports: list[tuple[str, float | None]] = []
     first.on_progress = lambda detail, fraction, iri: reports.append((detail, fraction))
     assert first.ontology is not None
@@ -416,6 +426,13 @@ def test_app_loads_and_restarts(
             id="rdf-xml",
         ),
         pytest.param(
+            "o.ttl.gz",
+            f"@prefix ex: <{EX}> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n"
+            "ex:o a <http://www.w3.org/2002/07/owl#Ontology> .\nex:A rdfs:subClassOf ex:B .\n",
+            2,
+            id="ttl-gzipped",
+        ),
+        pytest.param(
             "o.ofn.gz",
             f"Prefix(:=<{EX}>)\nPrefix(ex:=<{EX}>)\nOntology(<{EX}o>\n"
             "Declaration(Class(:A))\nDeclaration(Class(:B))\nSubClassOf(:A :B)\n)\n",
@@ -442,7 +459,7 @@ def test_app_loads_each_syntax(
     content: str,
     triples: int,
 ) -> None:
-    """Check that an OFN upload (converted to Turtle) and an RDF/XML one, each gzipped or not, load without a reasoner.
+    """Check that OFN (converted to Turtle) and RDF/XML uploads, gzipped or not, and gzipped Turtle, load unreasoned.
 
     Their prefixes are read, from the converted Turtle for OFN (S4), and give the entities' CURIEs. The OFN lister's JVM
     needs Java 21 (`JAVA_HOME`), as `java` finds it; both cases use it, since a fixture can't be added for one.
@@ -466,6 +483,39 @@ def test_app_loads_each_syntax(
     assert state.ready_generation is not None
     with closing(derived.connect(settings.data_dir, state.ready_generation, build_keys(settings, HOOKS))) as connection:
         assert connection.execute("SELECT curie FROM entity WHERE iri = ?", (f"{EX}o",)).fetchone() == ("ex:o",)
+
+
+def test_app_reasons_gzipped_upload(java: None, settings: Settings, fuseki_url: str, fuseki_base: Path) -> None:
+    """Check that a gzipped Turtle upload with a relative import loads reasoned with ELK, as a plain one would.
+
+    The relative import is dropped, and ROBOT reasons over the upload decompressed beside it, which it then deletes.
+    """
+    overrides = {
+        "FUSEKI_URL": fuseki_url,
+        "FUSEKI_BASE": str(fuseki_base),
+        "JENA_HOME": str(settings.jena_home),
+        "ROBOT_JAR": str(find_robot_jar()),
+    }
+    content = (
+        f"@prefix ex: <{EX}> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n"
+        "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n"
+        "ex:o a owl:Ontology ; owl:imports <dep.ttl> .\n"
+        "ex:A a owl:Class ; rdfs:subClassOf ex:B .\nex:B a owl:Class ; rdfs:subClassOf ex:C .\nex:C a owl:Class .\n"
+    )
+    app = make_app(real_stages=True, **overrides)
+    with TestClient(app) as client:
+        files = {"ontology": ("o.ttl.gz", gzip.compress(content.encode()))}
+        assert client.post("/_browl/admin/upload", data={"reasoner": "elk"}, files=files).status_code == 200
+        assert client.portal is not None
+        client.portal.call(app.state.jobs.wait)
+    state = app.state.jobs.state
+    assert (state.stage, state.reason) == (Stage.READY, None)
+    assert [result.dropped for result in state.imports] == [True]
+    assert state.ready_generation is not None
+    directory = settings.data_dir / "uploads" / str(state.ready_generation)
+    assert {path.name for path in directory.iterdir()} == {"catalog.xml", "imports", "ontology.ttl.gz", "reasoned.ttl"}
+    with closing(derived.connect(settings.data_dir, state.ready_generation, build_keys(settings, HOOKS))) as connection:
+        assert connection.execute("SELECT curie FROM entity WHERE iri = ?", (f"{EX}A",)).fetchone() == ("ex:A",)
 
 
 def test_app_failed_load(

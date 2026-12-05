@@ -6,18 +6,21 @@ from pathlib import Path
 
 import pytest
 
-from browl.compressed import (
-    Gunzip,
-    GunzipError,
-    GunzipLimitError,
-    decompressed_start,
-    is_gzipped,
-    open_file,
-    plain_path,
-)
+from browl.compressed import INPUT_SLACK_BYTES, Gunzip, GunzipError, GunzipLimitError, is_gzipped, open_file, plain_path
 
 DATA = random.Random(0).randbytes(100_000) + b"x" * 3_000_000
 """Data some of which compresses, and some doesn't."""
+
+
+def gz(data: bytes) -> bytes:
+    """Return the data gzipped, the same each time (no timestamp)."""
+    return gzip.compress(data, mtime=0)
+
+
+def with_name(member: bytes, name_bytes: int) -> bytes:
+    """Return a gzip member with a file name (FNAME) of `name_bytes` in its header, which decompresses to nothing."""
+    flags = member[3] | 0x08
+    return member[:3] + bytes([flags]) + member[4:10] + b"n" * name_bytes + b"\0" + member[10:]
 
 
 def pieces(data: bytes, size: int) -> list[bytes]:
@@ -68,10 +71,11 @@ def test_gunzip_limit() -> None:
     ("data", "message"),
     [
         (b"not gzip", "^it isn't valid gzip"),
+        (bytes(20), "^it isn't valid gzip"),  # padding with no member before it
         (gzip.compress(b"data") + b"junk", "^it isn't valid gzip"),
         (b"\x1f\x8b\x07" + bytes(7), "^it isn't valid gzip"),
     ],
-    ids=["not-gzip", "trailing-junk", "bad-method"],
+    ids=["not-gzip", "zeros", "trailing-junk", "bad-method"],
 )
 def test_gunzip_invalid(data: bytes, message: str) -> None:
     """Data that isn't gzip, even after a valid member, is refused."""
@@ -90,10 +94,54 @@ def test_gunzip_cut_short(data: bytes) -> None:
         gunzip.finish()
 
 
-def test_decompressed_start() -> None:
-    """The start of a stream's start is decompressed, up to the size asked for."""
-    compressed = gzip.compress(DATA)
-    assert decompressed_start(compressed[:8192], 1000) == DATA[:1000]
-    assert decompressed_start(compressed[:5], 1000) == b""
-    with pytest.raises(GunzipError):
-        decompressed_start(b"not gzip", 1000)
+@pytest.mark.parametrize(
+    "data",
+    [with_name(gz(b"x"), INPUT_SLACK_BYTES), gz(b"") * (INPUT_SLACK_BYTES // len(gz(b"")) + 1) + gz(b"x")],
+    ids=["file-name", "empty-members"],
+)
+def test_gunzip_far_larger(data: bytes) -> None:
+    """A stream whose header fields or empty members put its input more than the slack ahead of its output is refused.
+
+    The check counts every piece fed, so it holds however the stream is split.
+    """
+    gunzip = Gunzip(len(DATA))
+    with pytest.raises(
+        GunzipError, match=r"^its gzip headers, empty members or padding are far larger than its content$"
+    ):
+        for piece in pieces(data, 1 << 16):
+            gunzip.feed(piece)
+
+
+def test_gunzip_slack() -> None:
+    """Data that doesn't compress, larger than the slack, a header with a long name, and empty members, all pass."""
+    data = random.Random(1).randbytes(3 * INPUT_SLACK_BYTES)
+    compressed = with_name(gz(b""), 1000) + gz(b"") * 1000 + gz(data)
+    assert len(compressed) > len(data)
+    gunzip = Gunzip(len(data))
+    for piece in pieces(compressed, 1 << 20):
+        gunzip.feed(bytearray(piece))
+    gunzip.finish()
+    assert gunzip.size == len(data)
+
+
+@pytest.mark.parametrize("split", [False, True], ids=["whole", "split"])
+def test_gunzip_padding(split: bool) -> None:
+    """Zeros after the last member are padding, also when fed apart from it."""
+    data = gz(b"data") + bytes(1000)
+    gunzip = Gunzip(1000)
+    for piece in [data[:30], data[30:31], data[31:]] if split else [data]:
+        gunzip.feed(piece)
+    gunzip.finish()
+    assert gunzip.size == 4
+
+
+@pytest.mark.parametrize(
+    "data",
+    [gz(b"data") + bytes(10) + gz(b"data"), gz(b"data") + bytes(10) + b"junk"],
+    ids=["member", "junk"],
+)
+def test_gunzip_after_padding(data: bytes) -> None:
+    """Data after the padding, even another member, is refused: Java's readers stop at the padding."""
+    gunzip = Gunzip(1000)
+    with pytest.raises(GunzipError, match=r"^it isn't valid gzip: it has data after its zero padding$"):
+        gunzip.feed(data)

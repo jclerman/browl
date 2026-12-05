@@ -353,19 +353,25 @@ Uberon goes from upload file to ready in 7 s without reasoning, measured end to 
 **Gzipped files** (P-29a). An upload or import may be gzipped, named for its syntax and then `.gz` (`ontology.ttl.gz`;
 `.owl.gz` is RDF/XML). Uploading a compressed file saves a slow connection most of the transfer: gzip shrinks an
 ontology 6–30×. It's stored as it arrives, and every stage reads it as it is: Jena's `riot` and `tdb2.tdbloader`, and
-ROBOT (an upload and the catalog's imports alike), decompress a `.gz` file by its suffix, and `browl.ofn` reads an
-`.ofn.gz` file through the OWLAPI's gzip source (`GZipFileDocumentSource`), as the OWLAPI decompresses nothing by its
-name. Only gzip is read, since ROBOT reads no other compression; a zip, bzip2 or xz file is refused, saying to use
-gzip, and so is a gzipped file whose name doesn't end in `.gz`, a `.gz` file whose name doesn't give its syntax, and a
-file compressed twice.
+ROBOT (the catalog's imports), decompress a `.gz` file by its suffix, and `browl.ofn` reads an `.ofn.gz` file through
+the OWLAPI's gzip source (`GZipFileDocumentSource`), as the OWLAPI decompresses nothing by its name. The exception is a
+gzipped RDF upload reasoned over: ROBOT reads a `.gz` input with no document IRI, so a relative IRI resolves to
+`urn:absolute:…`, and a relative import, missing from the catalog, fails the run. The reasoning stage decompresses it
+beside the upload (`ontology.ttl`), checking the free space, so relative IRIs resolve as in an uncompressed upload,
+and deletes that copy once ROBOT ends. Only gzip is read, since ROBOT reads no other compression; a zip, bzip2 or xz
+file is refused, saying to use gzip, and so is a gzipped file whose name doesn't end in `.gz`, a `.gz` file whose name
+doesn't give its syntax, and a file compressed twice.
 
 - **Checked as it streams in:** the upload's syntax is checked from the decompressed start of its first 8 KiB, before
   the job is claimed; then each write is decompressed, in the writing thread, only to count it, never holding more
-  than 1 MiB of output (`browl.compressed.Gunzip`). Several gzip members in a row (as `pigz` writes) are one stream.
-  A file that isn't valid gzip past its start, or is cut short, fails the job in the uploading stage.
+  than 1 MiB of output (`browl.compressed.Gunzip`). Several gzip members in a row (as `bgzip` and `cat a.gz b.gz`
+  write) are one stream, and zeros after the last member are padding, as Python's `gzip` reads them. A file that
+  isn't valid gzip past its start, is cut short, or runs more than 1 MiB ahead of its decompressed content (huge
+  header fields, empty members or padding, which would cost storage and time the decompressed size doesn't count)
+  fails the job in the uploading stage.
 - **Size limits:** decompressed, an upload may be at most `MAX_UPLOAD_BYTES`, the limit for an uncompressed one, so a
   decompression bomb fails the job as soon as it decompresses past that, before it's stored whole. As sent, a gzipped
-  upload may be at most `MAX_UPLOAD_BYTES` / 5 (`COMPRESSION_RATIO`), refused from `Content-Length` before the job
+  upload may be at most `MAX_UPLOAD_BYTES` / 5 (`GZIP_LIMIT_DIVISOR`), refused from `Content-Length` before the job
   starts. 5 is below what gzip achieves on real ontologies: measured on Uberon, HPO, RadLex and NCBITaxon in each
   syntax, the lowest ratio was 6.2× (HPO's OFN at level 1), 7.6× at gzip's default level, and the highest 28×
   (NCBITaxon's RDF/XML) ([P-29a findings](../research/P-29a/README.md)). So an upload within the decompressed limit is
@@ -373,8 +379,11 @@ file compressed twice.
   what's stored; what the stages write decompressed (`converted.ttl`, ROBOT's output, the store) is watched by the
   free-space checks that stop ROBOT and the loader.
 - **Imports:** a fetched import that starts with gzip's magic bytes (served as `.owl.gz`, not just sent with
-  `Content-Encoding: gzip`, which the client undoes) is stored gzipped (`imports/1.ttl.gz`), its syntax sniffed and
-  its size counted decompressed against `MAX_UPLOAD_BYTES`, as above. An OFN import is converted to plain Turtle.
+  `Content-Encoding: gzip`, which the client undoes) is stored gzipped (`imports/1.ttl.gz`) and checked as above,
+  its syntax sniffed from its decompressed start. If that isn't distinctive, it's Turtle if served as `text/turtle`
+  or `application/n-triples`, or, served as a type that doesn't give its syntax (e.g. `application/gzip`), if its
+  URL's path ends in `.ttl.gz` or `.nt.gz`. The larger of its sizes as stored and decompressed counts against
+  `MAX_UPLOAD_BYTES`. An OFN import is converted to plain Turtle.
 - **Not yet:** storing the other load files (an uncompressed upload, imports fetched uncompressed, `converted.ttl`,
   ROBOT's output) compressed is P-29b ([#208](https://github.com/jclerman/browl/issues/208)).
 
@@ -417,7 +426,8 @@ in the server worker that runs it, once the job has ended: its step of three (co
 writing the table), and while scanning, the triples scanned of the total ("Step 2 of 3: Scanned 3,100,000 of 5,200,000
 triples (60%)").
 
-**Reasoning** (P-7) chains three ROBOT commands in one run, so the ontology is parsed once:
+**Reasoning** (P-7) chains three ROBOT commands in one run, so the ontology is parsed once (a gzipped RDF upload is
+decompressed for it first; see Gzipped files, above):
 
 1. `reason --axiom-generators "SubClass EquivalentClass ClassAssertion"`, with ROBOT's default
    `--equivalent-classes-allowed all`, since browl shows equivalence groups (U-9). ClassAssertion gives individuals
@@ -539,13 +549,13 @@ without a reasoner, as revised in P-8's review (the OWLAPI lists OFN imports; RO
 2. Fetch each import, recursively, into `imports/` beside the upload. Only `http` and `https` IRIs are fetched, never
    from loopback, private, link-local or other non-global addresses, nor from a port browsers block (the Fetch
    Standard's bad ports, such as mail's): the address is checked on each connection, so on each redirect too, and the
-   connection made to the very address checked. Each fetch is limited to an hour; all of
-   them together to `MAX_UPLOAD_BYTES` and two hours, and to 100 attempts, failed ones included. An import must be
-   RDF/XML, Turtle or OWL Functional Syntax, optionally gzipped (see Gzipped files, above; an OFN import is converted to
-   Turtle as it's listed). An import that can't
-   be fetched or read, or isn't allowed, or is past a limit, is dropped, and its file deleted: its `owl:imports`
-   declaration stays in the ontology as written, but nothing is loaded for it. A load whose documents list more than
-   1000 distinct imports fails, since each needs a catalog entry and no real ontology has that many.
+   connection made to the very address checked. Each fetch is limited to an hour; all of them together to
+   `MAX_UPLOAD_BYTES` and two hours, and to 100 attempts, failed ones included. An import must be RDF/XML, Turtle or
+   OWL Functional Syntax, optionally gzipped (see Gzipped files, above; an OFN import is converted to Turtle as it's
+   listed). An import that can't be fetched or read, or isn't allowed, or is past a limit, is dropped, and its file
+   deleted: its `owl:imports` declaration stays in the ontology as written, but nothing is loaded for it. A load whose
+   documents list more than 1000 distinct imports fails, since each needs a catalog entry and no real ontology has
+   that many.
    An import of the ontology's own IRI (or version IRI, for OFN), by a cycle back to it, isn't fetched: its published
    version may differ from the upload, which ROBOT already holds. For RDF, the ontology's IRIs are taken to be those
    of the subjects of its `owl:imports` triples, as only an ontology that imports something can be in a cycle.

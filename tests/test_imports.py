@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import httpcore2
+import httpx2
 import pytest
 import rdflib
 from fastapi.testclient import TestClient
@@ -252,8 +253,59 @@ async def test_fetch_gzipped(site: StaticServer, tmp_path: Path, data_dir: Path)
         url = site.page("/a.ttl.gz", compressed, "application/gzip")
         fetched = await fetch(client, url, tmp_path / "a", make_settings())
     assert fetched == Fetched(Syntax.TURTLE, True, len(plain))
-    assert fetched.suffix == ".ttl.gz"
     assert (tmp_path / "a").read_bytes() == compressed
+
+
+async def test_fetch_gzipped_in_bytes(
+    site: StaticServer, tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Check that a gzipped import is found gzipped when its magic bytes arrive in separate chunks."""
+    aiter_bytes = httpx2.Response.aiter_bytes
+    monkeypatch.setattr(httpx2.Response, "aiter_bytes", lambda self, chunk_size=None: aiter_bytes(self, 1))
+    async with fetch_client(allow_all) as client:
+        url = site.page("/a.ttl.gz", gz(b"<urn:a> <urn:b> <urn:c> .\n"), "application/gzip")
+        fetched = await fetch(client, url, tmp_path / "a", make_settings())
+    assert (fetched.syntax, fetched.gzipped) == (Syntax.TURTLE, True)
+
+
+@pytest.mark.parametrize(
+    ("path", "content_type", "turtle"),
+    [
+        ("/a.ttl.gz", "application/gzip", True),
+        ("/a.NT.GZ", "application/x-gzip", True),
+        ("/a.ttl.gz", "application/octet-stream", True),
+        ("/a", "text/turtle", True),
+        ("/a.gz", "application/gzip", False),
+        ("/a.ttl.gz", "text/plain", False),
+    ],
+)
+async def test_fetch_gzipped_indistinct(
+    site: StaticServer, tmp_path: Path, data_dir: Path, path: str, content_type: str, turtle: bool
+) -> None:
+    """Check that a gzipped import whose start isn't distinctive is Turtle by its content type, or its URL's suffix.
+
+    The suffix counts only if the content type doesn't give its syntax, as a gzip type doesn't.
+    """
+    async with fetch_client(allow_all) as client:
+        url = site.page(path, gz(b"_:a <urn:b> <urn:c> .\n"), content_type)
+        if turtle:
+            fetched = await fetch(client, url, tmp_path / "a", make_settings())
+            assert (fetched.syntax, fetched.gzipped) == (Syntax.TURTLE, True)
+        else:
+            with pytest.raises(FetchError, match=r"^not in a syntax browl reads .*: unknown$"):
+                await fetch(client, url, tmp_path / "a", make_settings())
+
+
+async def test_fetch_far_larger(site: StaticServer, tmp_path: Path, data_dir: Path) -> None:
+    """Check that a gzipped import far larger than its content, by a huge header field, is refused, leaving no file."""
+    member = gz(b"<urn:a> <urn:b> <urn:c> .\n")
+    named = member[:3] + bytes([member[3] | 0x08]) + member[4:10] + b"n" * (2 << 20) + b"\0" + member[10:]
+    async with fetch_client(allow_all) as client:
+        url = site.page("/a.ttl.gz", named, "application/gzip")
+        message = "^gzipped, but its gzip headers, empty members or padding are far larger than its content$"
+        with pytest.raises(FetchError, match=message):
+            await fetch(client, url, tmp_path / "a", make_settings())
+    assert not (tmp_path / "a").exists()
 
 
 @pytest.mark.parametrize(
@@ -281,7 +333,11 @@ async def test_redirect_refused(site: StaticServer, tmp_path: Path, data_dir: Pa
         ("/zip", (b"PK\x03\x04 compressed", "application/zip"), r"not in a syntax.*: compressed"),
         ("/gz", (b"\x1f\x8b\x08 not gzip", "application/gzip"), "^gzipped, but it isn't valid gzip"),
         ("/cut.gz", (gz(b"ex:a ex:b ex:c .")[:-4], "application/gzip"), "^gzipped, but .* cut short$"),
-        ("/bomb.gz", (gz(b"#" * 1000), "application/gzip"), "^larger than 50 bytes .*, decompressed$"),
+        (
+            "/bomb.gz",
+            (gz(b"#" * 1000), "application/gzip"),
+            r"^larger decompressed than 50 bytes \(MAX_UPLOAD_BYTES\)$",
+        ),
         ("/ofx.gz", (gz(b"<Ontology ontologyIRI='x'/>"), "application/gzip"), r"not in a .*: OWL/XML"),
         ("/twice.gz", (gz(gz(b"x")), "application/gzip"), ": compressed$"),
         ("/plain", ("format-version: 1.2", "text/plain"), r"not in a syntax.*: unknown"),
@@ -567,11 +623,18 @@ async def test_stage_listed_limit(
     assert site.requested == []
 
 
-async def test_stage_byte_budget(site: StaticServer, data_dir: Path, jena_home: Path) -> None:
-    """Check that the imports together may be no larger than `MAX_UPLOAD_BYTES`."""
-    first = site.page("/1.ttl", turtle("urn:1"))
+@pytest.mark.parametrize("stored", ["plain", "gzipped", "padded"])
+async def test_stage_byte_budget(site: StaticServer, data_dir: Path, jena_home: Path, stored: str) -> None:
+    """Check that the imports together may be no larger than `MAX_UPLOAD_BYTES`.
+
+    A gzipped import counts the larger of its sizes as stored and decompressed: decompressed, unless padding makes the
+    stored file the larger.
+    """
+    content = turtle("urn:1", extra="# a comment that compresses well\n" * 20).encode()
+    body = {"plain": content, "gzipped": gz(content), "padded": gz(content) + bytes(2 * len(content))}[stored]
+    first = site.page("/1.ttl", body, "text/turtle")
     second = site.page("/2.ttl", turtle("urn:2"))
-    size = len(turtle("urn:1").encode())
+    size = max(len(content), len(body))
     settings = make_settings(JENA_HOME=str(jena_home), MAX_UPLOAD_BYTES=str(size + 20))
     context = JobContext(1, settings, upload=store_upload(data_dir, turtle(f"{EX}o", first, second)))
     await imports_stage(context, allow_all)

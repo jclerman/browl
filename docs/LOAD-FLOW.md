@@ -33,7 +33,8 @@ IMPORTS STAGE: a breadth-first walk over the import closure, starting from the u
   │   WRITE CATALOG    fetched IRI → its file;  dropped IRI → an empty ontology
   ▼
 Reasoner chosen? ── yes ──►  REASON   ROBOT reason over the upload or converted.ttl,  ──► reasoned.ttl
-  │ no                                with the catalog  [sandbox]
+  │ no                                with the catalog  [sandbox]; a gzipped RDF upload is
+  │                                   decompressed beside it first, and that copy deleted after
   ▼
 the upload as it is, or converted.ttl for an OFN upload
   │

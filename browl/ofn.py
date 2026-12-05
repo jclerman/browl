@@ -15,7 +15,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from browl.compressed import GZIP_SUFFIX
+from browl.compressed import is_gzipped
 from browl.jobtypes import StageError
 from browl.process import NO_NETWORK_JAVA_OPTIONS, run_process
 from browl.robot import KILLED_STATUS, OUT_OF_MEMORY_STATUS, killed_reason
@@ -105,7 +105,7 @@ def _main(robot_jar: str, max_heap: str, source: str, output: str, listed: str) 
     file_class = jpype.JClass("java.io.File")
     file = file_class(source)
     ofn = jpype.JClass("org.semanticweb.owlapi.formats.FunctionalSyntaxDocumentFormat")()
-    if source.endswith(GZIP_SUFFIX):  # the OWLAPI decompresses only from a gzip source, unlike ROBOT and Jena
+    if is_gzipped(source):  # the OWLAPI decompresses only from a gzip source, unlike ROBOT and Jena
         source_ = jpype.JClass("org.semanticweb.owlapi.io.GZipFileDocumentSource")(
             file, jpype.JClass("org.semanticweb.owlapi.model.IRI").create(file), ofn, None
         )

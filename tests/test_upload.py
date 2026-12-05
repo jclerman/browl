@@ -10,7 +10,7 @@ import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
-from typing import IO
+from typing import IO, Any
 
 import httpx2
 import pytest
@@ -54,6 +54,10 @@ FORM = "multipart/form-data; boundary=b"
 def gz(data: bytes) -> bytes:
     """Return the data gzipped, the same each time (no timestamp), so test IDs are stable."""
     return gzip.compress(data, mtime=0)
+
+
+NOISE = random.Random(0).randbytes(SNIFF_BYTES)
+"""Data that doesn't compress: gzipped after a short start, it puts the rest past the part checked before the claim."""
 
 
 STREAM_WRITE_BYTES = 1 << 16
@@ -133,7 +137,9 @@ def test_upload_page(client: TestClient) -> None:
         ("uberon.OWL.GZ", gz(RDFXML), ".rdf.gz"),
         ("onto.ofn.gz", gz(OFN), ".ofn.gz"),
         ("big.ttl.gz", gz(random.Random(0).randbytes(SNIFF_BYTES)), ".ttl.gz"),  # claimed while it streams
-        ("members.ttl.gz", gz(LONG) + gz(TURTLE), ".ttl.gz"),  # as pigz may write
+        ("members.ttl.gz", gz(LONG) + gz(TURTLE), ".ttl.gz"),  # as bgzip or cat may write
+        ("empty-first.rdf.gz", gz(b"") + gz(RDFXML), ".rdf.gz"),  # its start is in the second member
+        ("padded.ttl.gz", gz(TURTLE) + bytes(512), ".ttl.gz"),
     ],
 )
 def test_upload(client: TestClient, app: FastAPI, data_dir: Path, filename: str, content: bytes, suffix: str) -> None:
@@ -150,15 +156,19 @@ def test_upload(client: TestClient, app: FastAPI, data_dir: Path, filename: str,
     assert state.upload_syntax == syntaxes[suffix.removesuffix(".gz")]
 
 
-def test_upload_shown(client: TestClient, app: FastAPI) -> None:
-    """Check that the status shows the file's name, without the directory a browser may send, syntax and size."""
-    post(client, "C:\\fakepath\\uberon.owl", RDFXML * 20)
+@pytest.mark.parametrize("gzipped", [False, True], ids=["plain", "gzipped"])
+def test_upload_shown(client: TestClient, app: FastAPI, gzipped: bool) -> None:
+    """Check that the status shows the file's name, without the directory a browser may send, syntax and size.
+
+    A gzipped file's size is as sent, which its name shows.
+    """
+    name = "uberon.owl.gz" if gzipped else "uberon.owl"
+    content = gz(RDFXML * 20) if gzipped else RDFXML * 20
+    post(client, f"C:\\fakepath\\{name}", content)
     finish(client, app)
     text = " ".join(client.get(UPLOAD).text.split())
-    size = len(RDFXML) * 20
-    assert (
-        f'File <code>uberon.owl</code>, RDF/XML, <span title="{size:,} bytes">{do_filesizeformat(size)}</span>.' in text
-    )
+    size = len(content)
+    assert f'File <code>{name}</code>, RDF/XML, <span title="{size:,} bytes">{do_filesizeformat(size)}</span>.' in text
 
 
 def test_upload_name_cleaned(client: TestClient, app: FastAPI) -> None:
@@ -382,32 +392,114 @@ def test_failed_after_claim(
     assert cleared == [(1, False)]
 
 
+def with_name(member: bytes, name_bytes: int) -> bytes:
+    """Return a gzip member with a file name (FNAME) of `name_bytes` in its header."""
+    return member[:3] + bytes([member[3] | 0x08]) + member[4:10] + b"n" * name_bytes + b"\0" + member[10:]
+
+
 @pytest.mark.parametrize(
-    ("content", "status_code", "reason"),
+    ("content", "max_bytes", "status_code", "reason"),
     [
-        (gz(TURTLE)[:-4], 400, "the gzipped upload is refused: its gzip stream is cut short"),
-        (gz(TURTLE) + b"trailing junk", 400, "the gzipped upload is refused: it isn't valid gzip"),
+        (gz(TURTLE)[:-4], 100_000, 400, "the gzipped upload is refused: its gzip stream is cut short"),
         (
-            gz(TURTLE * 1000),
+            gz(TURTLE + NOISE) + b"trailing junk",
+            100_000,
+            400,
+            (
+                "the gzipped upload is refused: it isn't valid gzip"
+                " (Error -3 while decompressing data: incorrect header check)"
+            ),
+        ),
+        (
+            gz(TURTLE + NOISE + bytes(100_000)),
+            100_000,
             413,
-            "the gzipped upload is refused: it decompresses to more than 10,000 bytes (MAX_UPLOAD_BYTES)",
+            "the gzipped upload is refused: it decompresses to more than 100,000 bytes (MAX_UPLOAD_BYTES)",
+        ),
+        (
+            with_name(gz(TURTLE), 1 << 20),
+            10_000_000,
+            400,
+            "the gzipped upload is refused: its gzip headers, empty members or padding are far larger than its content",
         ),
     ],
-    ids=["cut-short", "trailing-junk", "too-large"],
+    ids=["cut-short", "trailing-junk", "too-large", "far-larger"],
 )
-def test_gzip_failed_after_claim(data_dir: Path, content: bytes, status_code: int, reason: str) -> None:
+def test_gzip_failed_after_claim(data_dir: Path, content: bytes, max_bytes: int, status_code: int, reason: str) -> None:
     """Check that a gzipped upload found invalid or too large once its job is claimed fails the job, leaving no file.
 
-    It's cut short, isn't gzip past its start, or decompresses to more than `MAX_UPLOAD_BYTES`.
+    It's cut short, isn't gzip past its start, decompresses to more than `MAX_UPLOAD_BYTES`, or is far larger than its
+    content (`browl.compressed.INPUT_SLACK_BYTES`). Each passes the check of its start, before the claim.
     """
-    app = make_app(MAX_UPLOAD_BYTES=10_000)
+    app = make_app(MAX_UPLOAD_BYTES=max_bytes)
     with TestClient(app) as client:
         response = post(client, "onto.ttl.gz", content)
     assert response.status_code == status_code
     assert escape(reason) in response.text
     state = app.state.jobs.state
-    assert (state.generation, state.failed_stage) == (1, Stage.UPLOADING)
+    assert (state.generation, state.failed_stage, state.reason) == (1, Stage.UPLOADING, reason)
     assert not upload_path(data_dir, 1, ".ttl.gz").parent.exists()
+
+
+async def test_gzip_bomb_stopped(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a gzipped file that decompresses past `MAX_UPLOAD_BYTES` fails its job once it does, leaving no file.
+
+    Its first writes, within the limit, were stored.
+    """
+    monkeypatch.setattr(browl.upload, "WRITE_BYTES", 1 << 12)
+    writes: list[int] = []
+    write = browl.upload._write
+
+    def counted(*args: Any) -> None:
+        writes.append(len(args[1]))
+        write(*args)
+
+    monkeypatch.setattr(browl.upload, "_write", counted)
+    content = gz(TURTLE + random.Random(1).randbytes(1 << 16) + bytes(10_000_000))
+    body = FILE_START.replace(b'"o.ttl"', b'"o.ttl.gz"') + content + b"\r\n--b--\r\n"
+    chunks = [body[i : i + 1000] for i in range(0, len(body), 1000)]
+
+    async def receive() -> Message:
+        chunk = chunks.pop(0)
+        return {"type": "http.request", "body": chunk, "more_body": bool(chunks)}
+
+    request = asgi_request(receive)
+    request.app.state.settings = make_settings(MAX_UPLOAD_BYTES=1_000_000)
+    runner = await JobRunner.open(request.app.state.settings)
+    try:
+        with pytest.raises(UploadError, match="it decompresses to more than 1,000,000 bytes") as raised:
+            await receive_upload(request, runner)
+    finally:
+        await runner.close()
+    assert raised.value.status_code == 413
+    assert runner.state.failed_stage == Stage.UPLOADING
+    assert len(writes) > 3
+    assert not upload_path(data_dir, 1, ".ttl.gz").parent.exists()
+
+
+async def test_gzip_unsized_refused_too_large(data_dir: Path) -> None:
+    """Check that a gzipped file larger than `MAX_UPLOAD_BYTES` / 5, sent whole without `Content-Length`, starts no job.
+
+    The whole file arrives in one chunk, so its size is checked as its start is, before the claim.
+    """
+    content = gz(TURTLE + NOISE)
+    body = FILE_START.replace(b'"o.ttl"', b'"o.ttl.gz"') + content + b"\r\n--b--\r\n"
+    messages: list[Message] = [{"type": "http.request", "body": body, "more_body": False}]
+
+    async def receive() -> Message:
+        return messages.pop(0)
+
+    request = asgi_request(receive)
+    request.app.state.settings = make_settings(MAX_UPLOAD_BYTES=5 * (len(content) - 1))
+    runner = await JobRunner.open(request.app.state.settings)
+    try:
+        with pytest.raises(UploadError, match="the gzipped upload is larger than the limit") as raised:
+            await receive_upload(request, runner)
+    finally:
+        await runner.close()
+    assert raised.value.status_code == 413
+    assert runner.state.generation is None
+    assert not (data_dir / UPLOADS_DIR).exists()
 
 
 def test_gzip_refused_too_large(data_dir: Path) -> None:
@@ -450,7 +542,7 @@ async def test_gzip_streamed_over_limit(data_dir: Path) -> None:
     finally:
         await runner.close()
     assert raised.value.status_code == 413
-    assert runner.state.failed_stage == Stage.UPLOADING
+    assert (runner.state.failed_stage, runner.state.reason) == (Stage.UPLOADING, str(raised.value))
     assert not upload_path(data_dir, 1, ".ttl.gz").parent.exists()
 
 

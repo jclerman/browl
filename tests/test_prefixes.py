@@ -216,11 +216,15 @@ def test_read_upload_prefixes_gone(data_dir: Path, caplog: pytest.LogCaptureFixt
 
 @pytest.mark.parametrize(
     ("content", "message"),
-    [(b"not gzip", "Not a gzipped file"), (gzip.compress(f"@prefix t: <{EX}t/> .\n".encode())[:-12], "end-of-stream")],
-    ids=["not-gzip", "cut-short"],
+    [
+        (b"not gzip", "Not a gzipped file"),
+        (gzip.compress(f"@prefix t: <{EX}t/> .\n".encode())[:-12], "end-of-stream"),
+        (gzip.compress(b"", mtime=0)[:10] + b"\xff" * 20, "invalid block type"),
+    ],
+    ids=["not-gzip", "cut-short", "corrupt"],
 )
 def test_gzip_unreadable(tmp_path: Path, caplog: pytest.LogCaptureFixture, content: bytes, message: str) -> None:
-    """A gzipped file that isn't gzip, or is cut short, has no prefixes, with a warning."""
+    """A gzipped file that isn't gzip, is cut short, or holds corrupt data, has no prefixes, with a warning."""
     assert read_prefixes(write(tmp_path, "o.ttl.gz", content)) == {}
     assert "Couldn't read the ontology's prefixes" in caplog.text
     assert message in caplog.text

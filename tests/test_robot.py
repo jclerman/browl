@@ -1,12 +1,14 @@
 """Tests for the reasoning stage: ROBOT under the reasoner limits, and how each failure is reported (A-3, A-6, O-8)."""
 
 import asyncio
+import gzip
 import shutil
 import stat
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
+import rdflib
 from fastapi.testclient import TestClient
 
 import browl.imports
@@ -14,7 +16,7 @@ import browl.loading
 import browl.precache
 import browl.process
 import browl.robot
-from browl.imports import imports_stage, write_catalog
+from browl.imports import CATALOG, imports_stage, write_catalog
 from browl.jobs import JobContext, Stage
 from browl.jobtypes import Reasoner, StageError
 from browl.ofn import Listing
@@ -499,6 +501,89 @@ async def test_reasons_over_converted(java: None, settings: Settings, data_dir: 
     await reasoning_stage(context)
     assert context.reasoned == context.ontology
     assert "SubClassOf(Dog Pet)" in await axioms(context.reasoned, "http://example.org/s2/", settings, tmp_path)
+
+
+RELATIVE_TURTLE = f"""@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+<{NS}o> a owl:Ontology ; owl:imports <dep.ttl> .
+<#A> a owl:Class ; rdfs:subClassOf <#B> .
+<#B> a owl:Class ; rdfs:subClassOf <{NS}C> .
+"""
+"""Turtle with a relative import, and relative entity IRIs, resolved against the file."""
+
+RELATIVE_RDF_XML = f"""<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:owl="http://www.w3.org/2002/07/owl#">
+  <owl:Ontology rdf:about="{NS}o"><owl:imports rdf:resource="dep.owl"/></owl:Ontology>
+  <owl:Class rdf:about="#A"><rdfs:subClassOf rdf:resource="#B"/></owl:Class>
+  <owl:Class rdf:ID="B"><rdfs:subClassOf rdf:resource="{NS}C"/></owl:Class>
+</rdf:RDF>
+"""
+"""RDF/XML with no `xml:base`, a relative import, and relative entity IRIs."""
+
+
+@pytest.mark.parametrize(
+    ("suffix", "content", "dependency"),
+    [(".ttl", RELATIVE_TURTLE, "dep.ttl"), (".rdf", RELATIVE_RDF_XML, "dep.owl")],
+    ids=["turtle", "rdf-xml"],
+)
+async def test_gzipped_upload_resolves_as_plain(
+    java: None, jena_home: Path, data_dir: Path, suffix: str, content: str, dependency: str
+) -> None:
+    """Check that a gzipped RDF upload with relative IRIs reasons as the plain one does (S1 of PR #209's review).
+
+    ROBOT reads a `.gz` input with no document IRI, so it's decompressed beside the upload first: the relative import,
+    dropped, maps to an empty ontology through the catalog, and the entities' IRIs resolve against the same name. The
+    plain file is deleted after the run, whether it succeeds or fails.
+    """
+    settings = make_settings(ROBOT_JAR=str(find_robot_jar()), JENA_HOME=str(jena_home))
+    reasoned = []
+    for generation, gzipped in ((1, False), (2, True)):
+        path = data_dir / "uploads" / str(generation) / f"ontology{suffix}{'.gz' if gzipped else ''}"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(gzip.compress(content.encode()) if gzipped else content.encode())
+        context = JobContext(generation, settings, Reasoner.ELK, path)
+        await imports_stage(context)
+        [result] = context.imports
+        assert result.dropped
+        await reasoning_stage(context)
+        assert context.reasoned == path.with_name(REASONED)
+        assert sorted(p.name for p in path.parent.iterdir()) == sorted([CATALOG, "imports", path.name, REASONED])
+        reasoned.append(set(rdflib.Graph().parse(data=context.reasoned.read_text().replace(str(path.parent), "/up"))))
+    assert reasoned[0] == reasoned[1]
+    a, b = (rdflib.URIRef(f"file:/up/ontology{suffix}#{name}") for name in "AB")  # as ROBOT writes `file:` IRIs
+    assert (a, rdflib.RDFS.subClassOf, b) in reasoned[1]
+    assert (rdflib.URIRef(f"{NS}o"), rdflib.OWL.imports, rdflib.URIRef(f"file:/up/{dependency}")) in reasoned[1]
+
+
+async def test_gzipped_upload_failure_cleans_up(java: None, settings: Settings, data_dir: Path) -> None:
+    """Check that the file decompressed for ROBOT is deleted when reasoning fails, and a bad file fails cleanly."""
+    path = data_dir / "uploads" / "1" / "ontology.ttl.gz"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(gzip.compress(b"not Turtle\n"))
+    context = job(settings, Reasoner.ELK, path)
+    with pytest.raises(StageError, match=r"^parse error: "):
+        await reasoning_stage(context)
+    assert stored_files(context) == [path.name]
+    compressed = gzip.compress(b"<a> <b> <c> .\n")
+    corrupt = compressed[:10] + bytes(byte ^ 0xFF for byte in compressed[10:-8]) + compressed[-8:]
+    for bad in (compressed[:-6], corrupt):  # cut short; corrupt deflate data (`zlib.error`)
+        path.write_bytes(bad)
+        with pytest.raises(StageError, match=r"^couldn't decompress the upload for ROBOT: "):
+            await reasoning_stage(context)
+        assert stored_files(context) == [path.name]
+
+
+async def test_gzipped_upload_low_space(settings: Settings, data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that decompressing an upload for ROBOT stops, and deletes the plain file, when the volume runs low."""
+    monkeypatch.setattr(browl.robot, "DECOMPRESS_BYTES", 4)
+    monkeypatch.setattr(browl.robot, "free_bytes", lambda path: 0)
+    path = data_dir / "uploads" / "1" / "ontology.ttl.gz"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(gzip.compress(b"<a> <b> <c> .\n"))
+    context = job(settings, Reasoner.ELK, path)
+    with pytest.raises(StageError, match=r"^disk space: the jobs volume fell below [\d,]+ bytes free decompressing$"):
+        await reasoning_stage(context)
+    assert stored_files(context) == [path.name]
 
 
 async def test_time_limit(java: None, data_dir: Path) -> None:

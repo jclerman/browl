@@ -9,6 +9,7 @@ import logging
 import re
 import urllib.parse
 import xml.parsers.expat
+import zlib
 from pathlib import Path
 
 from browl.compressed import open_file, plain_path
@@ -53,10 +54,8 @@ def read_prefixes(path: Path) -> dict[str, str]:
             if plain_path(path).suffix == ".ttl":
                 return _turtle_prefixes(file.read(HEAD_BYTES).decode("utf-8", "replace"))
             return _xml_prefixes(file)
-    except (
-        OSError,
-        EOFError,
-    ) as error:  # gzip's errors, e.g. `BadGzipFile`, are `OSError`s; a cut-short one, `EOFError`
+    # gzip's errors: `OSError`s (e.g. `BadGzipFile`), `EOFError` if it's cut short, `zlib.error` if its data is corrupt
+    except (OSError, EOFError, zlib.error) as error:
         logger.warning("Couldn't read the ontology's prefixes from %s: %s", path, error)
         return {}
 

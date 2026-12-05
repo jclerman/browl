@@ -1,16 +1,9 @@
-"""Gzip-compressed load files (P-29a): their names, and checking them as they stream in.
-
-An upload or a fetched import may be gzipped. It's stored as it arrived, with `.gz` after its syntax's suffix
-(`ontology.ttl.gz`), and read as it is: Jena's `riot` and `tdb2.tdbloader`, and ROBOT, decompress a `.gz` file by its
-suffix; the OWLAPI, from a gzip document source (`browl.ofn`). Only gzip is read: ROBOT reads no other compression.
-
-As a gzipped file streams in, `Gunzip` decompresses it, keeping only its start and its size, so a file that would
-decompress to more than the limit (a decompression bomb) is stopped before it's stored whole.
-"""
+"""Gzipped load files (P-29a, DESIGN.md §2.4 "Gzipped files"): their names, and checking them as they stream in."""
 
 import gzip
 import io
 import zlib
+from collections.abc import Buffer
 from pathlib import Path
 
 GZIP_SUFFIX = ".gz"
@@ -18,11 +11,10 @@ GZIP_SUFFIX = ".gz"
 GZIP_MAGIC = b"\x1f\x8b"
 """How a gzip stream starts."""
 
-COMPRESSION_RATIO = 5
-"""What a gzipped upload's size is limited to, as a fraction of `MAX_UPLOAD_BYTES`, which limits its decompressed size.
-
-It's lower than gzip achieves on real ontologies (research/P-29a), so a compressed upload that's within the
-decompressed limit is never refused for its compressed size."""
+INPUT_SLACK_BYTES = 1 << 20
+"""How far a stream's input may run ahead of its output. gzip adds about 20 bytes a member, and at most 0.03% to data
+that doesn't compress, so a real ontology never gets this far ahead; huge header fields, empty members or padding would,
+costing storage and time that the decompressed size doesn't count."""
 
 _OUTPUT_BYTES = 1 << 20
 """The most decompressed output held at once, however much one piece of input expands to."""
@@ -57,7 +49,8 @@ class GunzipLimitError(GunzipError):
 class Gunzip:
     """Decompress a gzip stream fed in pieces, keeping only its start and counting its size.
 
-    Several gzip members one after another (as `pigz` and `cat` can write) are one stream, as `gzip -d` reads them.
+    Several gzip members one after another (as `bgzip` and `cat a.gz b.gz` write) are one stream, as `gzip -d` reads
+    them; zeros after the last member are padding, as Python's `gzip` reads them.
 
     Args:
         limit: The most the stream may decompress to.
@@ -75,35 +68,46 @@ class Gunzip:
         self._member = zlib.decompressobj(_GZIP_WBITS)
         self._in_member = False  # whether the current member has had any input
         self._members = 0  # members ended
+        self._padded = False  # whether zero padding has started, after the last member
+        self._fed = 0
         self.size = 0
         self.sample = bytearray()
 
-    def feed(self, data: bytes) -> None:
+    def feed(self, data: Buffer) -> None:
         """Decompress the stream's next piece.
 
         Raises:
-            GunzipError: It isn't gzip.
+            GunzipError: It isn't gzip, or its input runs more than `INPUT_SLACK_BYTES` ahead of its output.
             GunzipLimitError: The stream decompresses to more than the limit.
         """
-        while data or self._in_member:
+        view = memoryview(data)
+        self._fed += view.nbytes
+        while view or self._in_member:
+            if not self._in_member and (self._padded or (self._members and view[0] == 0)):
+                if view.tobytes().lstrip(b"\0"):
+                    raise GunzipError("it isn't valid gzip: it has data after its zero padding")
+                self._padded = True
+                break
             self._in_member = True
             try:
-                output = self._member.decompress(data, _OUTPUT_BYTES)
+                output = self._member.decompress(view, _OUTPUT_BYTES)
             except zlib.error as error:
                 raise GunzipError(f"it isn't valid gzip ({error})") from error
             self._count(output)
             if self._member.eof:
-                data = self._member.unused_data
+                view = memoryview(self._member.unused_data)
                 self._member = zlib.decompressobj(_GZIP_WBITS)
                 self._in_member = False
                 self._members += 1
             elif self._member.unconsumed_tail or len(output) == _OUTPUT_BYTES:
-                data = self._member.unconsumed_tail  # more output waits for it, or in zlib
+                view = memoryview(self._member.unconsumed_tail)  # more output waits for it, or in zlib
             else:
-                return
+                break
+        if self._fed > self.size + INPUT_SLACK_BYTES:
+            raise GunzipError("its gzip headers, empty members or padding are far larger than its content")
 
     def finish(self) -> None:
-        """Check that the stream ended where its last member did.
+        """Check that the stream ended where its last member, or the padding after it, did.
 
         Raises:
             GunzipError: It's cut short, or empty.
@@ -117,15 +121,3 @@ class Gunzip:
             raise GunzipLimitError(f"it decompresses to more than {self._limit:,} bytes")
         if len(self.sample) < self._sample_bytes:
             self.sample += output[: self._sample_bytes - len(self.sample)]
-
-
-def decompressed_start(data: bytes, sample_bytes: int) -> bytes:
-    """Return the decompressed start of a gzip stream's start, up to `sample_bytes`; less if `data` holds less.
-
-    Raises:
-        GunzipError: It isn't gzip.
-    """
-    try:
-        return zlib.decompressobj(_GZIP_WBITS).decompress(data, sample_bytes)
-    except zlib.error as error:
-        raise GunzipError(f"it isn't valid gzip ({error})") from error
