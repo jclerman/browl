@@ -6,8 +6,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import Page, Route
 
 from tests import stress
+from tests.helpers import StaticServer
 from tests.stress import Flaky
 
 
@@ -28,9 +31,11 @@ def test_parse_latency(spec: str, latency: tuple[float, float] | None) -> None:
 
 @pytest.mark.parametrize("spec", ["500", "fast", "1-2-3ms", "-5ms", "500-100ms", "1ms-2s"])
 def test_parse_latency_refused(spec: str) -> None:
-    """Check that a spec that isn't a time or a range of times, or whose range is backwards, is refused."""
+    """Check that a spec that isn't a time or a range of times, or whose range is backwards, is refused, by name."""
     with pytest.raises(ValueError, match=stress.LATENCY_ENV):
         stress.parse_latency(spec)
+    with pytest.raises(ValueError, match=stress.NAV_DELAY_ENV):
+        stress.parse_latency(spec, stress.NAV_DELAY_ENV)
 
 
 def test_shuffle() -> None:
@@ -138,3 +143,98 @@ def test_delayed() -> None:
     sent.clear()
     start = asyncio.run(run("lifespan"))
     assert sent[-1][1] - start < 0.05
+
+
+HELD_S = 0.6
+"""How long `test_hold_navigations` holds navigations."""
+
+
+def test_hold_navigations(page: Page, site: StaticServer) -> None:
+    """Check that navigations are held, other requests aren't, even meanwhile, and a test's own routes run first."""
+    page = page.context.new_page()  # not held or throttled already, by the stress switches
+    first = site.page("/first", "<p>first</p>", content_type="text/html")
+    second = site.page("/second", "<p>second</p>", content_type="text/html")
+    data = site.page("/data", "data", content_type="text/plain")
+    page.goto(first)
+    stress.hold_navigations(page, (HELD_S, HELD_S))
+    finished: dict[str, float] = {}
+    page.on("requestfinished", lambda request: finished.setdefault(request.url, time.monotonic()))
+    start = time.monotonic()
+    page.evaluate("([next, data]) => { location.href = next; setTimeout(() => fetch(data), 50); }", [second, data])
+    page.wait_for_url(second)
+    assert finished[data] - start < HELD_S  # fetched while the navigation was held
+    assert finished[second] - start >= HELD_S
+    own: list[str] = []
+
+    def answer(route: Route) -> None:
+        own.append(route.request.url)
+        route.fulfill(body="<p>own</p>", content_type="text/html")
+
+    page.route(f"{site.url}/own", answer)
+    start = time.monotonic()
+    page.goto(f"{site.url}/own")
+    assert time.monotonic() - start < HELD_S
+    assert own == [f"{site.url}/own"]
+
+
+def test_hold_navigations_aborted(page: Page, site: StaticServer) -> None:
+    """Check that a navigation aborted by another, started while it's held, is recorded; a test's own abort isn't."""
+    page = page.context.new_page()  # whose aborts the `page` fixture doesn't fail the test for
+    first = site.page("/first", "<p>first</p>", content_type="text/html")
+    second = site.page("/second", "<p>second</p>", content_type="text/html")
+    third = site.page("/third", "<p>third</p>", content_type="text/html")
+    page.goto(first)
+    aborted = stress.hold_navigations(page, (HELD_S, HELD_S))
+    script = "([next, other]) => { location.href = next; setTimeout(() => { location.href = other; }, 50); }"
+    page.evaluate(script, [second, third])
+    page.wait_for_url(third)
+    assert aborted == [second]
+    page.route(f"{site.url}/refused", lambda route: route.abort())
+    with pytest.raises(PlaywrightError):
+        page.goto(f"{site.url}/refused")
+    assert aborted == [second]
+
+
+def test_ignored_switches() -> None:
+    """Check that a switch set in the environment, unlike the run's own, gets a warning naming what to use instead."""
+    used = {stress.LATENCY_ENV: "", stress.CPU_THROTTLE_ENV: "4.0", stress.TIME_SCALE_ENV: "1", stress.SHUFFLE_ENV: "7"}
+    environ = {
+        stress.LATENCY_ENV: "0-500ms",
+        stress.CPU_THROTTLE_ENV: "4",  # the same as the run's
+        stress.TIME_SCALE_ENV: "",  # unset
+        stress.SHUFFLE_ENV: "8",
+        "OTHER": "x",
+    }
+    assert stress.ignored_switches(environ, used) == [
+        "BROWL_TEST_LATENCY=0-500ms is ignored by make stress; use LATENCY=0-500ms (--latency)",
+        "BROWL_TEST_SHUFFLE=8 is ignored by make stress; use SHUFFLE=8 (--shuffle)",
+    ]
+    assert stress.ignored_switches({}, used) == []
+
+
+def test_main_warns_of_ignored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Check that `main` warns of an ignored switch at the start and again after the summary."""
+    for name in stress.SWITCHES:  # as a stress run of these tests sets
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(stress.LATENCY_ENV, "0-500ms")
+    monkeypatch.setattr(stress, "RESULTS", tmp_path)
+    runs: list[dict[str, str]] = []
+
+    def run(command: list[str], env: dict[str, str], check: bool) -> Any:
+        runs.append(env)
+        junit = Path(command[command.index("--junitxml") + 1])
+        junit.parent.mkdir(parents=True)
+        junit.write_text(JUNIT)
+        return type("Done", (), {"returncode": 1})()
+
+    monkeypatch.setattr(stress.subprocess, "run", run)
+    caplog.set_level("INFO", logger=stress.__name__)
+    assert stress.main(["--count", "3"]) == 1
+    assert runs[0][stress.LATENCY_ENV] == ""
+    warning = "BROWL_TEST_LATENCY=0-500ms is ignored by make stress; use LATENCY=0-500ms (--latency)"
+    messages = [record.getMessage() for record in caplog.records]
+    assert messages[0] == warning
+    assert messages[-1] == warning
+    assert any("tests.test_y::test_d" in message for message in messages)

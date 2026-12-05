@@ -76,19 +76,10 @@ instructions specific to coding agents. Requirements and architecture are in [`D
 - **Parallel runs:** `make test` runs the tests in several processes (pytest-xdist), each in any order, so a test
   mustn't depend on another having run, or share state outside its process: use free ports (`port=0`), temporary
   directories and unique dataset names. Session fixtures run once per process.
-- **Stress runs:** timing races, and tests that depend on order or on another's leftovers, can pass thousands of normal
-  runs. `make stress` runs tests `COUNT` times (pytest-repeat) under harsher conditions, each off unless set:
-  `LATENCY` delays each live server response by a random time in a range (e.g. `0-500ms`), `CPU_THROTTLE` slows the
-  `page` fixture's Chromium down that many times, `TIME_SCALE` multiplies the tests' poll intervals (`scaled` in
-  `tests/stress.py`; e.g. `0.5`), and `SHUFFLE` shuffles the order, each module's tests together, with a seed (or
-  `random`; the seed is printed, to rerun the same order). `TEST_WORKERS` and `TEST_DIST` vary xdist's processes and
-  `--dist`, and `TESTS` selects tests, as pytest's arguments, e.g.
-  `make stress TESTS="tests/test_browser.py -k status" COUNT=30 LATENCY=0-500ms`. It ends with each test that failed at
-  least once, how often, and its first failure's message, and keeps failed tests' Playwright traces in
-  `stress-results/`. To starve the machine, run more workers than it has cores (`TEST_WORKERS=16`), or load it alongside,
-  e.g. with `stress-ng --cpu 0` (Homebrew's or the distribution's `stress-ng`). Run it before merging a change to
-  browser tests, polling or the job status pages, and set one switch at a time first, so a failure points at its
-  cause. Give new poll intervals in tests through `scaled`, and waits for something not to happen in multiples of them.
+- **Stress runs:** before merging a change to browser tests, polling or the job status pages, run the tests it
+  touches under `make stress`, one switch at a time ([`STRESS-TESTING.md`](STRESS-TESTING.md)). Give a test's poll
+  intervals through `scaled` (`tests/stress.py`), and its waits for something not to happen in multiples of them, so
+  `TIME_SCALE` scales them.
 - **Doctests:** examples in the package's docstrings run as tests (`--doctest-modules`; `testpaths` is `tests` and
   `browl`, so `research/`, whose scripts run when imported, isn't collected). Keep them short and working.
 - **Coverage:** CI fails below 90% line coverage of the `browl` package.

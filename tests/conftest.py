@@ -85,8 +85,7 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 
 def pytest_report_header() -> list[str]:
     """Report the stress switches set (`tests/stress.py`), such as the shuffle's seed, to run the same way again."""
-    names = (stress.LATENCY_ENV, stress.CPU_THROTTLE_ENV, stress.TIME_SCALE_ENV, stress.SHUFFLE_ENV)
-    return [f"{name}={os.environ[name]}" for name in names if os.environ.get(name)]
+    return [f"{name}={os.environ[name]}" for name in stress.SWITCHES if os.environ.get(name)]
 
 
 @pytest.hookimpl(tryfirst=True)  # before its fixtures are set up
@@ -225,17 +224,26 @@ def browser(launch_browser: Callable[[], Browser]) -> Iterator[Browser]:
 
 
 @pytest.fixture
-def page(page: Page) -> Page:
-    """Return pytest-playwright's page, its CPU slowed down `BROWL_TEST_CPU_THROTTLE` times if that's set.
+def page(page: Page) -> Iterator[Page]:
+    """Yield pytest-playwright's page, slowed down as `tests/stress.py`'s switches say, if they're set.
 
-    The throttling lasts only while its CDP session is attached, and that session's emulation, which has no media
-    emulated, would undo `page.emulate_media`'s at the next navigation; so the page's `emulate_media` emulates the same
-    media and color scheme in the session too.
+    `BROWL_TEST_NAV_DELAY` holds its navigation requests (`stress.hold_navigations`), and fails the test if one is
+    aborted by another. `BROWL_TEST_CPU_THROTTLE` slows its CPU down. The throttling lasts only while its CDP session
+    is attached, and that session's emulation, which has no media emulated, would undo `page.emulate_media`'s at the
+    next navigation; so the page's `emulate_media` emulates the same media and color scheme in the session too.
     """
-    if stress.CPU_THROTTLE == 1:
-        return page
+    aborted = stress.hold_navigations(page, stress.NAV_DELAY) if stress.NAV_DELAY else []
+    if stress.CPU_THROTTLE != 1:
+        throttle(page, stress.CPU_THROTTLE)
+    yield page
+    if aborted:
+        pytest.fail(f"navigations aborted by another started while they were under way (#203): {aborted}")
+
+
+def throttle(page: Page, rate: float) -> None:
+    """Slow a page's CPU down `rate` times, keeping `page.emulate_media` working (see `page`)."""
     session = page.context.new_cdp_session(page)
-    session.send("Emulation.setCPUThrottlingRate", {"rate": stress.CPU_THROTTLE})
+    session.send("Emulation.setCPUThrottlingRate", {"rate": rate})
     emulate_media = page.emulate_media
     emulated: dict[str, Any] = {}
 
@@ -246,7 +254,6 @@ def page(page: Page) -> Page:
         session.send("Emulation.setEmulatedMedia", {"media": emulated.get("media") or "", "features": features})
 
     page.emulate_media = emulate  # type: ignore[method-assign]
-    return page
 
 
 def find_robot_jar() -> Path:

@@ -1,8 +1,12 @@
-"""Switches that run the tests under harsher conditions, to find flaky ones on purpose (#206), and `make stress`.
+"""Switches that run the tests under harsher conditions, to find flaky ones on purpose, and `make stress`.
+
+`docs/STRESS-TESTING.md` says what each exposes, and how to use them.
 
 Each switch is an environment variable, unset by default, which leaves the tests as they are:
 
 - `BROWL_TEST_LATENCY`: delay each live server response by a random time in a range (`parse_latency`), e.g. `0-500ms`.
+- `BROWL_TEST_NAV_DELAY`: hold each of the `page` fixture's navigation requests in the browser for a random time in
+  a range, e.g. `0-1000ms` (`hold_navigations`).
 - `BROWL_TEST_CPU_THROTTLE`: slow the `page` fixture's browser down by this factor, e.g. `4`, through Chromium's
   `Emulation.setCPUThrottlingRate`.
 - `BROWL_TEST_TIME_SCALE`: multiply the tests' poll intervals by this factor (`scaled`), e.g. `0.5`.
@@ -15,6 +19,7 @@ failed (`main`).
 
 import argparse
 import asyncio
+import contextlib
 import logging
 import os
 import random
@@ -23,17 +28,30 @@ import shlex
 import subprocess
 import sys
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
 
+from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import Page, Request, Route
+
 LATENCY_ENV = "BROWL_TEST_LATENCY"
+NAV_DELAY_ENV = "BROWL_TEST_NAV_DELAY"
 CPU_THROTTLE_ENV = "BROWL_TEST_CPU_THROTTLE"
 TIME_SCALE_ENV = "BROWL_TEST_TIME_SCALE"
 SHUFFLE_ENV = "BROWL_TEST_SHUFFLE"
+SWITCHES = (LATENCY_ENV, NAV_DELAY_ENV, CPU_THROTTLE_ENV, TIME_SCALE_ENV, SHUFFLE_ENV)
+OPTIONS = {
+    LATENCY_ENV: ("LATENCY", "--latency"),
+    NAV_DELAY_ENV: ("NAV_DELAY", "--nav-delay"),
+    CPU_THROTTLE_ENV: ("CPU_THROTTLE", "--cpu-throttle"),
+    TIME_SCALE_ENV: ("TIME_SCALE", "--time-scale"),
+    SHUFFLE_ENV: ("SHUFFLE", "--shuffle"),
+}
+"""Each switch's `make stress` variable and `main`'s option, which set it."""
 
 logger = logging.getLogger(__name__)
 
@@ -44,8 +62,8 @@ Not `test-results/`, which pytest-playwright empties at the start of every run.
 """
 
 
-def parse_latency(spec: str) -> tuple[float, float] | None:
-    """Return a latency spec's range in seconds, or None for an empty spec.
+def parse_latency(spec: str, name: str = LATENCY_ENV) -> tuple[float, float] | None:
+    """Return a latency spec's range in seconds, or None for an empty spec; `name` is the setting's, for errors.
 
     A spec is a time or a range of times, in `ms` or `s`, e.g. `0-500ms`, `0.1-1s` or `200ms`.
 
@@ -61,16 +79,17 @@ def parse_latency(spec: str) -> tuple[float, float] | None:
         return None
     match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)(?:\s*-\s*(\d+(?:\.\d+)?))?\s*(ms|s)\s*", spec)
     if not match:
-        raise ValueError(f"{LATENCY_ENV}: not a time or range of times in ms or s, such as 0-500ms: {spec!r}")
+        raise ValueError(f"{name}: not a time or range of times in ms or s, such as 0-500ms: {spec!r}")
     unit = 0.001 if match[3] == "ms" else 1.0
     low = float(match[1]) * unit
     high = float(match[2]) * unit if match[2] else low
     if high < low:
-        raise ValueError(f"{LATENCY_ENV}: the range ends before it starts: {spec!r}")
+        raise ValueError(f"{name}: the range ends before it starts: {spec!r}")
     return low, high
 
 
 LATENCY = parse_latency(os.environ.get(LATENCY_ENV, ""))
+NAV_DELAY = parse_latency(os.environ.get(NAV_DELAY_ENV, ""), NAV_DELAY_ENV)
 CPU_THROTTLE = float(os.environ.get(CPU_THROTTLE_ENV) or 1)
 TIME_SCALE = float(os.environ.get(TIME_SCALE_ENV) or 1)
 SHUFFLE_SEED = int(seed) if (seed := os.environ.get(SHUFFLE_ENV)) else None
@@ -104,6 +123,45 @@ def delayed(app: ASGIApp, latency: tuple[float, float]) -> ASGIApp:
         await app(scope, receive, send_later)
 
     return serve
+
+
+def hold_navigations(page: Page, delay: tuple[float, float]) -> list[str]:
+    """Hold each of a page's navigation requests for a random time in the delay's range, then let it go on.
+
+    The browser is then slow to get a page it navigates to, as a busy one is, while the old page's scripts run on: a
+    script that navigates again meanwhile aborts the first navigation (#203). Other requests, such as htmx's, aren't
+    held. Routes a test adds later run first, as Playwright runs the latest; this one runs when they fall back.
+
+    Return a list that fills with the URLs of navigations the browser aborts (`net::ERR_ABORTED`), as another starts:
+    a test that follows the navigations, as with `page.expect_navigation`, can pass regardless, unless one lands
+    between a response and the page's showing, as on a busy CI runner. A test's own `route.abort()` gives another
+    error, `net::ERR_FAILED` by default.
+
+    A sync route handler that waited would hold up every other request's handler, and the test, till it returned, so
+    the navigation is let go later on Playwright's own event loop, through its internal objects (`_loop`,
+    `_impl_obj`). That loop runs while the test waits in a Playwright call, as tests mostly do.
+    """
+
+    async def release(route: Route) -> None:
+        with contextlib.suppress(PlaywrightError):  # the page closed meanwhile
+            await route._impl_obj.fallback(None, None, None, None)
+
+    def hold(route: Route) -> None:
+        if not route.request.is_navigation_request():
+            route.fallback()
+            return
+        loop = page._loop
+        loop.call_later(random.uniform(*delay), lambda: loop.create_task(release(route)))
+
+    aborted: list[str] = []
+    page.on("requestfailed", lambda request: _note_aborted(request, aborted))
+    page.route("**/*", hold)
+    return aborted
+
+
+def _note_aborted(request: Request, aborted: list[str]) -> None:
+    if request.is_navigation_request() and request.failure == "net::ERR_ABORTED":
+        aborted.append(request.url)
 
 
 def shuffle[T](items: Sequence[T], group: Callable[[T], str], seed: int) -> list[T]:
@@ -181,6 +239,27 @@ def report(flaky: Sequence[Flaky]) -> str:
     return "\n".join(lines)
 
 
+def _same(first: str, second: str) -> bool:
+    """Return whether two settings' values are the same, numbers compared as numbers (`4` and `4.0`)."""
+    try:
+        return float(first) == float(second)
+    except ValueError:
+        return first.strip() == second.strip()
+
+
+def ignored_switches(environ: Mapping[str, str], used: Mapping[str, str]) -> list[str]:
+    """Return a warning for each switch set in `main`'s environment that differs from the value the run uses.
+
+    `main` sets the switches from its options, so a `BROWL_TEST_*` variable set for it is ignored.
+    """
+    warnings = []
+    for name, (variable, option) in OPTIONS.items():
+        value = environ.get(name, "")
+        if value and not _same(value, used.get(name, "")):
+            warnings.append(f"{name}={value} is ignored by make stress; use {variable}={value} ({option})")
+    return warnings
+
+
 def parse_args(argv: Sequence[str]) -> tuple[argparse.Namespace, list[str]]:
     """Return `main`'s options, and the rest of its arguments, for pytest: the tests to run."""
     parser = argparse.ArgumentParser(
@@ -188,6 +267,7 @@ def parse_args(argv: Sequence[str]) -> tuple[argparse.Namespace, list[str]]:
     )
     parser.add_argument("--count", type=int, default=10, help="run each test this many times (default: %(default)s)")
     parser.add_argument("--latency", default="", help="delay the live server's responses, e.g. 0-500ms")
+    parser.add_argument("--nav-delay", default="", help="hold the browser's navigation requests, e.g. 0-1000ms")
     parser.add_argument("--cpu-throttle", type=float, default=1, help="slow the browser down this many times, e.g. 4")
     parser.add_argument("--time-scale", type=float, default=1, help="multiply the tests' poll intervals, e.g. 0.5")
     parser.add_argument("--shuffle", help="shuffle the tests' order with this seed, or `random` for a new one")
@@ -195,6 +275,7 @@ def parse_args(argv: Sequence[str]) -> tuple[argparse.Namespace, list[str]]:
     parser.add_argument("--dist", default="worksteal", help="pytest-xdist's --dist (default: %(default)s)")
     options, tests = parser.parse_known_args(argv)
     parse_latency(options.latency)  # fails early on a bad spec
+    parse_latency(options.nav_delay, NAV_DELAY_ENV)
     if options.shuffle == "random":
         options.shuffle = str(random.randrange(2**32))
     if options.shuffle is not None and not options.shuffle.isdigit():
@@ -207,8 +288,9 @@ def main(argv: Sequence[str]) -> int:
     options, tests = parse_args(argv)
     output = RESULTS / f"stress-{datetime.now():%Y%m%d-%H%M%S}"
     junit = output / "junit.xml"
-    env = os.environ | {
+    env = dict(os.environ) | {
         LATENCY_ENV: options.latency,
+        NAV_DELAY_ENV: options.nav_delay,
         CPU_THROTTLE_ENV: str(options.cpu_throttle),
         TIME_SCALE_ENV: str(options.time_scale),
         SHUFFLE_ENV: options.shuffle or "",
@@ -219,8 +301,11 @@ def main(argv: Sequence[str]) -> int:
         *("--tracing", "retain-on-failure", "--output", str(output), "--junitxml", str(junit)),
         *tests,
     ]
-    conditions = {name: env[name] for name in (LATENCY_ENV, CPU_THROTTLE_ENV, TIME_SCALE_ENV, SHUFFLE_ENV)}
+    conditions = {name: env[name] for name in SWITCHES}
     shown = " ".join(f"{name}={value}" for name, value in conditions.items())
+    ignored = ignored_switches(os.environ, env)
+    for warning in ignored:
+        logger.warning("%s", warning)
     logger.info("%s %s", shown, shlex.join(command))
     status = subprocess.run(command, env=env, check=False).returncode
     if not junit.is_file():
@@ -232,6 +317,8 @@ def main(argv: Sequence[str]) -> int:
         shown,
         output,
     )
+    for warning in ignored:
+        logger.warning("%s", warning)
     return status
 
 
