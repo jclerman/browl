@@ -76,6 +76,10 @@ instructions specific to coding agents. Requirements and architecture are in [`D
 - **Parallel runs:** `make test` runs the tests in several processes (pytest-xdist), each in any order, so a test
   mustn't depend on another having run, or share state outside its process: use free ports (`port=0`), temporary
   directories and unique dataset names. Session fixtures run once per process.
+- **Stress runs:** before merging a change to browser tests, polling or the job status pages, run the tests it
+  touches under `make stress`, one switch at a time ([`STRESS-TESTING.md`](STRESS-TESTING.md)). Give a test's poll
+  intervals through `scaled` (`tests/stress.py`), and its waits for something not to happen in multiples of them, so
+  `TIME_SCALE` scales them.
 - **Doctests:** examples in the package's docstrings run as tests (`--doctest-modules`; `testpaths` is `tests` and
   `browl`, so `research/`, whose scripts run when imported, isn't collected). Keep them short and working.
 - **Coverage:** CI fails below 90% line coverage of the `browl` package.

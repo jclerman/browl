@@ -54,6 +54,7 @@ from tests.helpers import (
     no_value_annotations,
     session_cookie,
 )
+from tests.stress import scaled
 from tests.test_pages import FakeTables
 from tests.test_search_page import MANY as MANY_ITEMS
 from tests.test_search_page import SYNONYM, search_stage
@@ -291,7 +292,7 @@ def test_iri_redirect_special_fragment(page: Page, server: LiveServer) -> None:
 
 STATUS = "/_browl/admin/status"
 UPLOAD = "/_browl/admin/upload"
-POLL_S = 0.25
+POLL_S = scaled(0.25)
 """How often the status polls in these tests, more often than the app's."""
 REFRESH_S = 1
 """How often the no-JS pages refresh in these tests: a meta refresh reads only whole seconds."""
@@ -2591,6 +2592,10 @@ def test_usage_label_fills_in_on_usage_tab(page: Page, server: LiveServer) -> No
     expect(page).to_have_url(f"{server.url}/example.org/plain?tab=usage")
 
 
+USAGE_POLL_S = scaled(0.2)
+"""How often "Preparing…" polls in these tests, more often than the app's."""
+
+
 def test_usage_preparing_polls(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that "Preparing…" polls its page's panel, and is replaced by it once the usage table is ready.
 
@@ -2610,7 +2615,7 @@ def test_usage_preparing_polls(page: Page, server: LiveServer, monkeypatch: pyte
         return UsageTab(count=30_000, page=number, pages=600, groups=groups)
 
     monkeypatch.setattr(browl.lookup, "read_usage_tab", read_usage_tab)
-    monkeypatch.setattr(browl.lookup, "POLL_S", 0.2)
+    monkeypatch.setattr(browl.lookup, "POLL_S", USAGE_POLL_S)
     polls: list[str] = []
     page.on("request", lambda request: polls.append(request.url) if "panel=1" in request.url else None)
     page.goto(f"{server.url}/example.org/plain?tab=usage&page=2")
@@ -2619,7 +2624,7 @@ def test_usage_preparing_polls(page: Page, server: LiveServer, monkeypatch: pyte
     expect(page.locator("#usage-preparing")).to_have_count(0)
     assert query_of(polls[0]) == {"tab": ["usage"], "page": ["2"], "panel": ["1"]}
     assert len(polls) == 2  # it stops once the table is ready
-    page.wait_for_timeout(500)
+    page.wait_for_timeout(USAGE_POLL_S * 2.5 * 1000)
     assert len(polls) == 2
     expect(tab(page, "Usage (30,000)")).to_have_attribute("aria-selected", "true")
     expect(page).to_have_url(f"{server.url}/example.org/plain?tab=usage&page=2")
@@ -2645,13 +2650,13 @@ def test_usage_poll_past_listed(page: Page, server: LiveServer, monkeypatch: pyt
         return UsageTab(count=30_000, page=number, pages=1, groups=[UsageGroup(subject=subject, axioms=[axiom])])
 
     monkeypatch.setattr(browl.lookup, "read_usage_tab", read_usage_tab)
-    monkeypatch.setattr(browl.lookup, "POLL_S", 0.2)
+    monkeypatch.setattr(browl.lookup, "POLL_S", USAGE_POLL_S)
     polls: list[str] = []
     page.on("request", lambda request: polls.append(request.url) if "panel=1" in request.url else None)
     page.goto(f"{server.url}/example.org/plain?tab=usage&page=600")
     expect(page.locator(".usage-frame dt")).to_have_count(1)
     expect(page.locator("#usage-preparing")).to_have_count(0)
-    page.wait_for_timeout(500)
+    page.wait_for_timeout(USAGE_POLL_S * 2.5 * 1000)
     assert len(polls) == 1
     assert calls == [600, 600, 1]
 

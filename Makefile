@@ -47,6 +47,18 @@ test: $(if $(ROBOT_JAR),,$(ROBOT_JAR_CACHE)) $(if $(JENA_HOME),,$(JENA_STAMP)) b
 test-contexts: $(if $(ROBOT_JAR),,$(ROBOT_JAR_CACHE)) $(if $(JENA_HOME),,$(JENA_STAMP)) browser  ## Run tests, also recording which test covered each line (slower)
 	COVERAGE_CORE=ctrace poetry run pytest --cov --cov-context=test --numprocesses $(TEST_WORKERS) --dist $(TEST_DIST)
 
+# Runs tests repeatedly under harsher conditions, to find flaky ones (docs/STRESS-TESTING.md): TESTS selects them, as
+# pytest's arguments (all by default), each run COUNT times. The switches are off unless set: LATENCY, NAV_DELAY,
+# CPU_THROTTLE, TIME_SCALE and SHUFFLE.
+COUNT ?= 10
+
+.PHONY: stress
+stress: $(if $(ROBOT_JAR),,$(ROBOT_JAR_CACHE)) $(if $(JENA_HOME),,$(JENA_STAMP)) browser  ## Run tests COUNT times under harsher conditions, and summarize the failures
+	poetry run python -m tests.stress --count $(COUNT) --workers $(TEST_WORKERS) --dist $(TEST_DIST) \
+		$(if $(LATENCY),--latency $(LATENCY)) $(if $(NAV_DELAY),--nav-delay $(NAV_DELAY)) \
+		$(if $(CPU_THROTTLE),--cpu-throttle $(CPU_THROTTLE)) \
+		$(if $(TIME_SCALE),--time-scale $(TIME_SCALE)) $(if $(SHUFFLE),--shuffle $(SHUFFLE)) $(TESTS)
+
 # Playwright's headless Chromium for the tests marked browser, at the version the locked Playwright pins, in
 # Playwright's own cache; a no-op once it's there. Unlike the downloads below, it has no checksum here: Playwright picks
 # the build, and it comes over TLS from Playwright's CDN, named by the hash-pinned wheel. A failed download only warns,

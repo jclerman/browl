@@ -10,6 +10,8 @@
   `BROWL_TEST_FUSEKI_BASE`.
 - `browser`, which pytest-playwright's `page` uses: Playwright's headless Chromium (`make browser`).
 
+`tests/stress.py`'s switches, off by default, shuffle the tests' order and slow `page`'s browser down here.
+
 Tests whose needs are missing are skipped locally, and fail in CI (`CI` set). These fixtures give the tests that use
 them a mark (`FIXTURE_MARKS`; see docs/CODING-STANDARDS.md).
 """
@@ -32,11 +34,12 @@ import httpx2
 import jpype
 import pytest
 from fastapi import FastAPI
-from playwright.sync_api import Browser, BrowserType, Playwright, sync_playwright
+from playwright.sync_api import Browser, BrowserType, Page, Playwright, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
 from browl import owlapi
 from browl.settings import Settings
+from tests import stress
 from tests.helpers import LiveServer, StaticServer
 
 ROOT = Path(__file__).parent.parent
@@ -63,6 +66,8 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """Mark each test that uses a fixture of `FIXTURE_MARKS`; record why one with the mark but not the fixture fails.
 
     Such a test fails when it runs (`pytest_runtest_setup`), not at collection, so the run names it under xdist too.
+    If `BROWL_TEST_SHUFFLE` gives a seed, also shuffle the tests' order, each module's together (`stress.shuffle`);
+    every xdist worker shuffles alike, from the same seed.
     """
     for item in items:
         fixtures = getattr(item, "fixturenames", ())
@@ -74,6 +79,13 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
                 stray.append(f"`{mark}` without the `{fixture}` fixture")
         if stray:
             item.stash[STRAY_MARKS] = f"marked {', '.join(stray)}; use the fixture, which gives the mark"
+    if stress.SHUFFLE_SEED is not None:
+        items[:] = stress.shuffle(items, lambda item: item.nodeid.split("::")[0], stress.SHUFFLE_SEED)
+
+
+def pytest_report_header() -> list[str]:
+    """Report the stress switches set (`tests/stress.py`), such as the shuffle's seed, to run the same way again."""
+    return [f"{name}={os.environ[name]}" for name in stress.SWITCHES if os.environ.get(name)]
 
 
 @pytest.hookimpl(tryfirst=True)  # before its fixtures are set up
@@ -209,6 +221,39 @@ def browser(launch_browser: Callable[[], Browser]) -> Iterator[Browser]:
         yield launched
     finally:
         launched.close()
+
+
+@pytest.fixture
+def page(page: Page) -> Iterator[Page]:
+    """Yield pytest-playwright's page, slowed down as `tests/stress.py`'s switches say, if they're set.
+
+    `BROWL_TEST_NAV_DELAY` holds its navigation requests (`stress.hold_navigations`), and fails the test if one is
+    aborted by another. `BROWL_TEST_CPU_THROTTLE` slows its CPU down. The throttling lasts only while its CDP session
+    is attached, and that session's emulation, which has no media emulated, would undo `page.emulate_media`'s at the
+    next navigation; so the page's `emulate_media` emulates the same media and color scheme in the session too.
+    """
+    aborted = stress.hold_navigations(page, stress.NAV_DELAY) if stress.NAV_DELAY else []
+    if stress.CPU_THROTTLE != 1:
+        throttle(page, stress.CPU_THROTTLE)
+    yield page
+    if aborted:
+        pytest.fail(f"navigations aborted by another started while they were under way (#203): {aborted}")
+
+
+def throttle(page: Page, rate: float) -> None:
+    """Slow a page's CPU down `rate` times, keeping `page.emulate_media` working (see `page`)."""
+    session = page.context.new_cdp_session(page)
+    session.send("Emulation.setCPUThrottlingRate", {"rate": rate})
+    emulate_media = page.emulate_media
+    emulated: dict[str, Any] = {}
+
+    def emulate(**options: Any) -> None:
+        emulate_media(**options)
+        emulated.update(options)
+        features = [{"name": "prefers-color-scheme", "value": emulated.get("color_scheme") or ""}]
+        session.send("Emulation.setEmulatedMedia", {"media": emulated.get("media") or "", "features": features})
+
+    page.emulate_media = emulate  # type: ignore[method-assign]
 
 
 def find_robot_jar() -> Path:
