@@ -226,9 +226,26 @@ def browser(launch_browser: Callable[[], Browser]) -> Iterator[Browser]:
 
 @pytest.fixture
 def page(page: Page) -> Page:
-    """Return pytest-playwright's page, its CPU slowed down `BROWL_TEST_CPU_THROTTLE` times if that's set."""
-    if stress.CPU_THROTTLE != 1:
-        page.context.new_cdp_session(page).send("Emulation.setCPUThrottlingRate", {"rate": stress.CPU_THROTTLE})
+    """Return pytest-playwright's page, its CPU slowed down `BROWL_TEST_CPU_THROTTLE` times if that's set.
+
+    The throttling lasts only while its CDP session is attached, and that session's emulation, which has no media
+    emulated, would undo `page.emulate_media`'s at the next navigation; so the page's `emulate_media` emulates the same
+    media and color scheme in the session too.
+    """
+    if stress.CPU_THROTTLE == 1:
+        return page
+    session = page.context.new_cdp_session(page)
+    session.send("Emulation.setCPUThrottlingRate", {"rate": stress.CPU_THROTTLE})
+    emulate_media = page.emulate_media
+    emulated: dict[str, Any] = {}
+
+    def emulate(**options: Any) -> None:
+        emulate_media(**options)
+        emulated.update(options)
+        features = [{"name": "prefers-color-scheme", "value": emulated.get("color_scheme") or ""}]
+        session.send("Emulation.setEmulatedMedia", {"media": emulated.get("media") or "", "features": features})
+
+    page.emulate_media = emulate  # type: ignore[method-assign]
     return page
 
 
