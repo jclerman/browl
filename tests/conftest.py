@@ -16,6 +16,7 @@ Tests whose needs are missing are skipped locally, and fail in CI (`CI` set). Th
 them a mark (`FIXTURE_MARKS`; see docs/CODING-STANDARDS.md).
 """
 
+import contextlib
 import json
 import os
 import shlex
@@ -26,7 +27,7 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +60,8 @@ pytest_plugins = ["pytester"]  # for `test_marks.py`, which runs pytest on tests
 
 STRAY_MARKS = pytest.StashKey[str]()
 """Why a test fails: it has a mark of `FIXTURE_MARKS` without the fixture that gives it."""
+CALL_REPORT = pytest.StashKey[pytest.TestReport]()
+"""The report of a test's call (`pytest_runtest_makereport`)."""
 
 
 @pytest.hookimpl(tryfirst=True)  # before `-m` deselects by the marks
@@ -86,6 +89,15 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 def pytest_report_header() -> list[str]:
     """Report the stress switches on (`tests/stress.py`), such as the shuffle's seed, to run the same way again."""
     return stress.active(os.environ)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    """Keep the report of a test's call, for its fixtures' teardown (`page`)."""
+    report = yield
+    if report.when == "call":
+        item.stash[CALL_REPORT] = report
+    return report
 
 
 @pytest.hookimpl(tryfirst=True)  # before its fixtures are set up
@@ -224,17 +236,15 @@ def browser(launch_browser: Callable[[], Browser]) -> Iterator[Browser]:
 
 
 @pytest.fixture
-def page(page: Page) -> Iterator[Page]:
+def page(page: Page, request: pytest.FixtureRequest) -> Iterator[Page]:
     """Yield pytest-playwright's page, under `tests/stress.py`'s switches, if they're set.
 
-    Under `BROWL_TEST_LATENCY` or `BROWL_TEST_NAV_DELAY`, which the live server applies, the test fails if one of its
-    navigations is aborted by another (`stress.watch_aborts`). Under `BROWL_TEST_NAV_DELAY` the page's HTTP cache is
-    off too: with it on, the #203 race didn't show under that switch (`docs/STRESS-TESTING.md`).
-    `BROWL_TEST_CPU_THROTTLE` slows its CPU down. Both last only while the page's CDP session is
-    attached, and that session's emulation, which has no media emulated, would undo `page.emulate_media`'s at the next
-    navigation; so the page's `emulate_media` emulates the same media and color scheme in the session too.
+    Under `BROWL_TEST_LATENCY` or `BROWL_TEST_NAV_DELAY`, fail a test that passed if one of the page's navigations was
+    aborted (`stress.watch_aborts`). Under `BROWL_TEST_NAV_DELAY`, turn the page's HTTP cache off, and under
+    `BROWL_TEST_CPU_THROTTLE`, slow its CPU down, through a CDP session; `keep_media` keeps `page.emulate_media`
+    working with the session attached.
     """
-    aborted = stress.watch_aborts(page) if stress.LATENCY or stress.NAV_DELAY else []
+    aborted = stress.watch_aborts(page) if stress.LATENCY or stress.NAV_DELAY else None
     if stress.NAV_DELAY or stress.CPU_THROTTLE != 1:
         session = page.context.new_cdp_session(page)
         if stress.NAV_DELAY:
@@ -244,12 +254,22 @@ def page(page: Page) -> Iterator[Page]:
             session.send("Emulation.setCPUThrottlingRate", {"rate": stress.CPU_THROTTLE})
         keep_media(page, session)
     yield page
-    if aborted:
-        pytest.fail(f"navigations aborted by another started while they were under way (#203): {aborted}")
+    if aborted is None:
+        return
+    if not page.is_closed():
+        with contextlib.suppress(PlaywrightError):  # e.g. a navigation under way
+            page.evaluate("0")  # the sync API takes in events, such as a late abort's, only during a call
+    call = request.node.stash.get(CALL_REPORT, None)
+    if aborted and not (call and call.failed):
+        pytest.fail(f"navigations aborted, likely by another started while they were under way (#203): {aborted}")
 
 
 def keep_media(page: Page, session: CDPSession) -> None:
-    """Keep `page.emulate_media` working while a CDP session is attached to the page (see `page`)."""
+    """Have `page.emulate_media` emulate the same media and color scheme in a CDP session too.
+
+    With the `page` fixture's CDP sessions attached, the page's own emulation was lost at the next navigation (the
+    print tests failed under `BROWL_TEST_CPU_THROTTLE`); emulating the same in the session keeps it.
+    """
     emulate_media = page.emulate_media
     emulated: dict[str, Any] = {}
 

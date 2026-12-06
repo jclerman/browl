@@ -19,6 +19,7 @@ from playwright.sync_api import Browser
 from playwright.sync_api import Error as PlaywrightError
 
 from tests import stress
+from tests.conftest import keep_media
 from tests.helpers import LiveServer, StaticServer
 from tests.stress import Flaky
 
@@ -460,6 +461,56 @@ def test_main_warns_of_ignored(
     assert any("tests.test_y::test_d" in message for message in messages)
 
 
+def test_keep_media(browser: Browser, site: StaticServer) -> None:
+    """Check that `keep_media` keeps `page.emulate_media`'s media and color scheme across navigations.
+
+    With a CDP session attached, as the `page` fixture attaches one.
+    """
+    context = browser.new_context()
+    try:
+        page = context.new_page()
+        session = context.new_cdp_session(page)
+        session.send("Emulation.setCPUThrottlingRate", {"rate": 1})
+        keep_media(page, session)
+        page.emulate_media(media="print", color_scheme="dark")
+        page.goto(site.page("/first", "<p>first</p>", content_type="text/html"))
+        page.goto(site.page("/second", "<p>second</p>", content_type="text/html"))
+        media = "['print', '(prefers-color-scheme: dark)'].map(query => matchMedia(query).matches)"
+        assert page.evaluate(media) == [True, True]
+    finally:
+        context.close()
+
+
+ABORTS_CONFTEST = """
+from tests.conftest import (
+    browser, browser_context_args, browser_type, launch_browser, page, playwright, pytest_runtest_makereport, site
+)
+"""
+
+ABORTS = """
+import time
+
+SCRIPT = "([held, next]) => { location.href = held; setTimeout(() => { location.href = next; }, 100); }"
+
+
+def abort(page, site):
+    held = f"{site.url}/held"
+    page.route(held, lambda route: None)  # never answered, so the navigation stays under way
+    page.goto(site.page("/first", "<p>first</p>", content_type="text/html"))
+    page.evaluate(SCRIPT, [held, site.page("/second", "<p>second</p>", content_type="text/html")])
+    time.sleep(1)  # and no Playwright call after it, which would take in the abort
+
+
+def test_passes(page, site):
+    abort(page, site)
+
+
+def test_fails(page, site):
+    abort(page, site)
+    assert False, "failed anyway"
+"""
+
+
 @pytest.fixture
 def inner(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, no_switches: None) -> pytest.Pytester:
     """Return a `pytester` for inner runs in a child process that can import `tests`, with no switches set."""
@@ -467,6 +518,28 @@ def inner(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, no_switche
     monkeypatch.setenv("HOME", str(HOME))
     pytester.makeini("[pytest]\naddopts = -p no:sugar -p no:cacheprovider\n")
     return pytester
+
+
+@pytest.mark.parametrize("switch", [None, stress.LATENCY_ENV, stress.NAV_DELAY_ENV])
+def test_aborted_navigation_fails(
+    browser: Browser, inner: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, switch: str | None
+) -> None:
+    """Check that, under a delay's switch, the `page` fixture fails a passing test whose navigation was aborted.
+
+    It does so even with no Playwright call after the abort, and leaves a test that failed as it is. With no switch,
+    both tests are left as they are. The browser is the inner run's; this one is requested only for the browser
+    tests' mark, and skip.
+    """
+    if switch:
+        monkeypatch.setenv(switch, "0ms")
+    inner.makeconftest(ABORTS_CONFTEST)
+    inner.makepyfile(test_aborts=ABORTS)
+    result = inner.runpytest_subprocess(timeout=120)
+    if switch:
+        result.assert_outcomes(passed=1, failed=1, errors=1)
+        result.stdout.fnmatch_lines(["*ERROR at teardown of test_passes*", "*#203*/held*"])
+    else:
+        result.assert_outcomes(passed=1, failed=1)
 
 
 SHUFFLE_CONFTEST = "from tests.conftest import pytest_collection_modifyitems, pytest_report_header\n"
