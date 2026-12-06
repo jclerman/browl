@@ -20,7 +20,6 @@ import browl.axioms
 import browl.fuseki
 import browl.lookup
 import browl.owlapi
-import browl.precache
 import browl.precache.stage
 import browl.usage_tab
 import browl.usage_tables
@@ -175,16 +174,15 @@ def client(fuseki_url: str, ntriples: bytes, tmp_path_factory: pytest.TempPathFa
 
 @contextmanager
 def usage_table(client: TestClient) -> Iterator[None]:
-    """Build the usage table of the client's app's generation, so its pages read it, keeping no counts; then delete it.
+    """Build the usage table of the client's app's generation, so its pages read it; then delete it.
 
-    Meanwhile the app has a `UsageTables` of its own, closed at the end, as a closed one builds no more, and an empty
-    `UsageCounts`, so its counts come from the table. Both of the app's own, which the module-scoped client keeps, are
-    put back then (`MonkeyPatch.setattr` can't put back a `State` attribute), so the table can be built again.
+    Meanwhile the app has a new `UsageTables`, closed at the end, and empty `UsageCounts`, so counts come from the
+    table. The app's own tables and counts are restored by hand: the module-scoped client keeps them, a closed
+    `UsageTables` builds no more, and `MonkeyPatch.setattr` deletes a `State` attribute on undo.
     """
     app: Any = client.app
     state, settings, generation = app.state, app.state.settings, app.state.jobs.state.ready_generation
-    keys = browl.precache.build_keys(settings, browl.precache.HOOKS)
-    tables = browl.usage_tables.UsageTables(settings.data_dir, state.sparql, keys)
+    tables = browl.usage_tables.UsageTables(settings.data_dir, state.sparql, state.derived.keys)
     kept = state.usage_tables, state.usage_counts
     state.usage_tables, state.usage_counts = tables, browl.usages.UsageCounts()
     assert client.portal is not None
@@ -194,9 +192,9 @@ def usage_table(client: TestClient) -> Iterator[None]:
         assert not tables.failed(generation)
         yield
     finally:
+        state.usage_tables, state.usage_counts = kept
         client.portal.call(tables.close)
         browl.usage_tables.table_path(settings.data_dir, generation).unlink(missing_ok=True)
-        state.usage_tables, state.usage_counts = kept
 
 
 def panel(client: TestClient, name: str, **params: str) -> httpx2.Response:
@@ -524,12 +522,16 @@ def test_table_pages(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(browl.usage_tab, "read_usages", never)
     monkeypatch.setattr(browl.usages, "_corrections", never)
     monkeypatch.setattr(browl.usage_tab, "MAX_STREAMED_USAGES", 0)
+    state: Any = client.app.state
+    kept = state.usage_tables, state.usage_counts
     with usage_table(client):
         for name, (pages, count) in expected.items():
             for number, page in enumerate(pages, 1):
                 assert panel(client, name, **({"page": str(number)} if number > 1 else {})).text == page, (name, number)
             assert panel(client, name, page=str(len(pages) + 1)).status_code == 404
             assert client.get("/_browl/usage-count", params={"iri": f"{NS}{name}"}).text == count
+    assert state.usage_tables is kept[0]
+    assert state.usage_counts is kept[1]
 
 
 def tab_iris(client: TestClient) -> list[str]:

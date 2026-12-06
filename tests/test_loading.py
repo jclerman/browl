@@ -51,8 +51,8 @@ def job(
 
     If `gzipped`, the upload and the imports are stored gzipped (`ontology.ttl.gz`, `imports/0.ttl.gz`).
 
-    Each test loads generations no other test of the module does: a load leaves its dataset in the session's Fuseki,
-    so another test that expects its failed load of the same generation to leave no dataset would find one (#205).
+    A load leaves its dataset in the session's Fuseki, so a test that expects its failed load to leave no dataset needs
+    a generation no other test of the module loads (#205).
     """
     directory = settings.data_dir / "uploads" / str(generation)
     (directory / "imports").mkdir(parents=True)

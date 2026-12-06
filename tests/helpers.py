@@ -228,9 +228,9 @@ class LiveServer:
 def run_apart[T](coroutine: Coroutine[Any, Any, T]) -> T:
     """Run a coroutine on a new event loop in a thread of its own, and return its result.
 
-    Use it in place of `asyncio.run` in a module with browser tests, where `asyncio.run` fails on the main thread, as do
-    async tests: Playwright's sync API marks its event loop as running there for as long as the `playwright` fixture
-    lasts, which is module-scoped (`tests/conftest.py`).
+    Use it in place of `asyncio.run` in a module with browser tests. While the module-scoped `playwright` fixture lasts
+    (`tests/conftest.py`), Playwright's sync API marks the main thread's event loop as running, so `asyncio.run` fails
+    there, as do async tests.
     """
     with concurrent.futures.ThreadPoolExecutor(1) as pool:
         return pool.submit(asyncio.run, coroutine).result()

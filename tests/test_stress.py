@@ -1,5 +1,6 @@
 """Tests for the stress switches and `make stress`'s summary (`tests/stress.py`, #206)."""
 
+import asyncio
 import importlib.util
 import os
 import shlex
@@ -251,6 +252,19 @@ def test_switch_refused_by_name(monkeypatch: pytest.MonkeyPatch, name: str, valu
     """Check that a bad switch value fails the import with an error that names its variable."""
     with pytest.raises(ValueError, match=f"^{name}: "):
         load_stress(monkeypatch, **{name: value})
+
+
+def test_run_apart(browser: Browser) -> None:
+    """Check that `run_apart` runs a coroutine while Playwright's sync API keeps `asyncio.run` from running one."""
+
+    async def answer() -> int:
+        return 42
+
+    refused = answer()
+    with pytest.raises(RuntimeError, match="running event loop"):
+        asyncio.run(refused)
+    refused.close()
+    assert run_apart(answer()) == 42
 
 
 def test_delayed() -> None:
