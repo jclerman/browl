@@ -81,8 +81,9 @@ Each run's JUnit report and the Playwright traces of its failed tests (`--tracin
 3. Combine the switches. A test that fails only when they're combined may just exceed a timeout, the browser and
    server both being slow, rather than have a race; or have an order dependency, if `SHUFFLE` was among them.
 4. Reproduce a shuffled order with its seed: `SHUFFLE=<seed>`, with the same `TESTS` and `COUNT`, since the copies
-   are shuffled too. The seed fixes the order, but not which worker runs which test. To see what ran before a
-   failure in its process, read the failing worker's sequence from `-v` output (`[gwN]`), or rerun with
+   are shuffled too. To see a seed's order, collect with it: `BROWL_TEST_SHUFFLE=<seed> poetry run pytest --co -q`
+   with `TESTS` and `--count <COUNT>`. The seed fixes the order, but not which worker runs which test. To see what
+   ran before a failure in its process, read the failing worker's sequence from `-v` output (`[gwN]`), or rerun with
    `TEST_WORKERS=0`, which runs the whole order in one process. Then narrow it to the two tests involved.
 5. Starve the machine: run more workers than it has cores (e.g. `TEST_WORKERS=32` on 12), or load it alongside with
    `stress-ng --cpu 0` (Homebrew's or the distribution's `stress-ng`). Setup timeouts, such as the live server's

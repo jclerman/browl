@@ -555,27 +555,40 @@ def test_aborted_navigation_fails(
         result.assert_outcomes(passed=1, failed=1)
 
 
-SHUFFLE_CONFTEST = "from tests.conftest import pytest_collection_modifyitems, pytest_report_header\n"
+SHUFFLE_CONFTEST = """\
+import pytest
+
+from tests.conftest import pytest_collection_modifyitems, pytest_report_header
+
+
+@pytest.fixture(scope="session", params=["one"])
+def wide(request):
+    return request.param
+"""
+"""The shuffle's hooks, and a fixture like pytest-playwright's `browser_name`, which pytest groups tests by."""
 
 
 def test_shuffle_hook(inner: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that `BROWL_TEST_SHUFFLE` shuffles the tests by module, alike in every xdist worker.
 
-    The header shows it, but not a switch that changes nothing.
+    The order collected is the shuffle's, even with tests that pytest groups by a parametrized session fixture. The
+    header shows the switch, but not one that changes nothing.
     """
-    monkeypatch.setenv(stress.SHUFFLE_ENV, "7")
-    monkeypatch.setenv(stress.CPU_THROTTLE_ENV, "1")
     inner.makeconftest(SHUFFLE_CONFTEST)
     tests = "".join(f"def test_{number}():\n    pass\n\n\n" for number in range(4))
-    inner.makepyfile(test_a=tests, test_b=tests, test_c=tests)
-    nodeids = [f"test_{module}.py::test_{number}" for module in "abc" for number in range(4)]
-    shuffled = stress.shuffle(nodeids, lambda nodeid: nodeid.split("::")[0], 7)
-    assert shuffled != nodeids
-    collected = inner.runpytest_subprocess("--co", "-q", timeout=120)
-    assert collected.stdout.lines[: len(nodeids)] == shuffled
+    wide = "".join(f"def test_{number}(wide):\n    pass\n\n\n" for number in range(4))
+    inner.makepyfile(test_a=tests, test_b=wide, test_c=tests, test_d=wide)
+    count = 16
+    grouped = inner.runpytest_subprocess("--co", "-q", timeout=120).stdout.lines[:count]
+    assert [nodeid[5] for nodeid in grouped[::4]] == list("abdc")  # pytest groups the tests that use `wide`
+    shuffled = stress.shuffle(grouped, lambda nodeid: nodeid.split("::")[0], 4)
+    assert [nodeid[5] for nodeid in shuffled[::4]] == list("dacb")  # which a later regrouping would undo
+    monkeypatch.setenv(stress.SHUFFLE_ENV, "4")
+    monkeypatch.setenv(stress.CPU_THROTTLE_ENV, "1")
+    assert inner.runpytest_subprocess("--co", "-q", timeout=120).stdout.lines[:count] == shuffled
     run = inner.runpytest_subprocess("-n", "2", timeout=120)
-    run.assert_outcomes(passed=len(nodeids))  # xdist fails a run whose workers collected differently
-    assert "BROWL_TEST_SHUFFLE=7" in run.stdout.lines
+    run.assert_outcomes(passed=count)  # xdist fails a run whose workers collected differently
+    assert "BROWL_TEST_SHUFFLE=4" in run.stdout.lines
     assert not any(stress.CPU_THROTTLE_ENV in line for line in run.stdout.lines)
 
 

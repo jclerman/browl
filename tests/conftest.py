@@ -64,13 +64,15 @@ CALL_REPORT = pytest.StashKey[pytest.TestReport]()
 """The report of a test's call (`pytest_runtest_makereport`)."""
 
 
-@pytest.hookimpl(tryfirst=True)  # before `-m` deselects by the marks
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+@pytest.hookimpl(wrapper=True)
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> Generator[None]:
     """Mark each test that uses a fixture of `FIXTURE_MARKS`; record why one with the mark but not the fixture fails.
 
     Such a test fails when it runs (`pytest_runtest_setup`), not at collection, so the run names it under xdist too.
-    If `BROWL_TEST_SHUFFLE` gives a seed, also shuffle the tests' order, each module's together (`stress.shuffle`);
-    every xdist worker shuffles alike, from the same seed.
+    This happens before the other hooks, so `-m` deselects by the marks. If `BROWL_TEST_SHUFFLE` gives a seed, then
+    shuffle the tests' order, each module's together (`stress.shuffle`), after the other hooks, so pytest's grouping of
+    tests by wider-scoped parametrized fixtures, such as pytest-playwright's `browser_name`, doesn't reorder them again.
+    Every xdist worker shuffles alike, from the same seed.
     """
     for item in items:
         fixtures = getattr(item, "fixturenames", ())
@@ -82,6 +84,7 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
                 stray.append(f"`{mark}` without the `{fixture}` fixture")
         if stray:
             item.stash[STRAY_MARKS] = f"marked {', '.join(stray)}; use the fixture, which gives the mark"
+    yield
     if stress.SHUFFLE_SEED is not None:
         items[:] = stress.shuffle(items, lambda item: item.nodeid.split("::")[0], stress.SHUFFLE_SEED)
 
