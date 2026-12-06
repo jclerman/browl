@@ -2594,6 +2594,8 @@ def test_usage_label_fills_in_on_usage_tab(page: Page, server: LiveServer) -> No
 
 USAGE_POLL_S = scaled(0.2)
 """How often "Preparing…" polls in these tests, more often than the app's."""
+USAGE_NO_POLL_MS = USAGE_POLL_S * 2.5 * 1000
+"""How long these tests wait to see that "Preparing…" polls no more: two and a half polls' intervals."""
 
 
 def test_usage_preparing_polls(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2624,7 +2626,7 @@ def test_usage_preparing_polls(page: Page, server: LiveServer, monkeypatch: pyte
     expect(page.locator("#usage-preparing")).to_have_count(0)
     assert query_of(polls[0]) == {"tab": ["usage"], "page": ["2"], "panel": ["1"]}
     assert len(polls) == 2  # it stops once the table is ready
-    page.wait_for_timeout(USAGE_POLL_S * 2.5 * 1000)
+    page.wait_for_timeout(USAGE_NO_POLL_MS)
     assert len(polls) == 2
     expect(tab(page, "Usage (30,000)")).to_have_attribute("aria-selected", "true")
     expect(page).to_have_url(f"{server.url}/example.org/plain?tab=usage&page=2")
@@ -2656,7 +2658,7 @@ def test_usage_poll_past_listed(page: Page, server: LiveServer, monkeypatch: pyt
     page.goto(f"{server.url}/example.org/plain?tab=usage&page=600")
     expect(page.locator(".usage-frame dt")).to_have_count(1)
     expect(page.locator("#usage-preparing")).to_have_count(0)
-    page.wait_for_timeout(USAGE_POLL_S * 2.5 * 1000)
+    page.wait_for_timeout(USAGE_NO_POLL_MS)
     assert len(polls) == 1
     assert calls == [600, 600, 1]
 
