@@ -1,6 +1,5 @@
 """Tests for the stress switches and `make stress`'s summary (`tests/stress.py`, #206)."""
 
-import asyncio
 import importlib.util
 import os
 import shlex
@@ -20,7 +19,7 @@ from playwright.sync_api import Error as PlaywrightError
 
 from tests import stress
 from tests.conftest import keep_media
-from tests.helpers import LiveServer, StaticServer
+from tests.helpers import LiveServer, StaticServer, run_apart
 from tests.stress import Flaky
 
 ROOT = Path(__file__).parent.parent
@@ -270,12 +269,12 @@ def test_delayed() -> None:
         await stress.delayed(app, (DELAY_S, DELAY_S))({"type": scope_type, "headers": []}, None, send)
         return start
 
-    start = asyncio.run(run("http"))
+    start = run_apart(run("http"))
     assert [kind for kind, _ in sent] == ["http.response.start", "http.response.body"]
     assert sent[0][1] - start >= DELAY_S
     assert sent[1][1] - sent[0][1] < DELAY_S
     sent.clear()
-    start = asyncio.run(run("lifespan"))
+    start = run_apart(run("lifespan"))
     assert sent[-1][1] - start < DELAY_S
     assert stress.delayed(app, None, None) is app
 
@@ -313,7 +312,7 @@ def test_delayed_navigations(headers: list[tuple[bytes, bytes]], latency: bool, 
         await stress.delayed(app, delay if latency else None, delay)({"type": "http", "headers": headers}, None, send)
         return time.monotonic() - start
 
-    assert delays * DELAY_S <= asyncio.run(run()) < (delays + 1) * DELAY_S
+    assert delays * DELAY_S <= run_apart(run()) < (delays + 1) * DELAY_S
 
 
 def test_live_server_delayed(live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
