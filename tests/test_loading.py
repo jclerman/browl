@@ -50,6 +50,9 @@ def job(
     """Return a job's context with an uploaded ontology and fetched imports, as the earlier stages leave it.
 
     If `gzipped`, the upload and the imports are stored gzipped (`ontology.ttl.gz`, `imports/0.ttl.gz`).
+
+    A load leaves its dataset in the session's Fuseki, so a test that expects its failed load to leave no dataset needs
+    a generation no other test of the module loads (#205).
     """
     directory = settings.data_dir / "uploads" / str(generation)
     (directory / "imports").mkdir(parents=True)
@@ -133,14 +136,14 @@ async def test_loader_failure(settings: Settings, http: httpx2.AsyncClient) -> N
 
 async def test_symlink_refused(settings: Settings, http: httpx2.AsyncClient, tmp_path: Path) -> None:
     """Check that a file that leads off the jobs volume, as a compromised sandbox could plant, isn't loaded."""
-    context = job(settings, 115, f"<{EX}a> <{EX}p> <{EX}b> .\n", {f"{EX}i": ""})
+    context = job(settings, 116, f"<{EX}a> <{EX}p> <{EX}b> .\n", {f"{EX}i": ""})
     [path] = context.import_files.values()
     path.unlink()
     (tmp_path / "secret.ttl").write_text(f"<{EX}s> <{EX}p> <{EX}b> .\n")
     path.symlink_to(tmp_path / "secret.ttl")
     with pytest.raises(StageError, match=r"^0.ttl isn't a regular file on the jobs volume$"):
         await loading_stage(context, http)
-    assert dataset_name(115) not in await browl_datasets(http)
+    assert dataset_name(116) not in await browl_datasets(http)
 
 
 async def test_count_mismatch(settings: Settings, http: httpx2.AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
