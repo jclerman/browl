@@ -194,7 +194,7 @@ class LiveServer:
     def __init__(self, app: FastAPI) -> None:
         """Start serving the app, and return once it's ready."""
         self.app = app
-        served = stress.delayed(app, stress.LATENCY, stress.NAV_DELAY) if stress.LATENCY or stress.NAV_DELAY else app
+        served = stress.delayed(app, stress.LATENCY, stress.NAV_DELAY)
         config = uvicorn.Config(served, host="127.0.0.1", port=0, log_level="warning", timeout_graceful_shutdown=1)
         self._server = _QuickServer(config)
         self._loop = asyncio.new_event_loop()

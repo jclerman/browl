@@ -84,8 +84,8 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 
 
 def pytest_report_header() -> list[str]:
-    """Report the stress switches set (`tests/stress.py`), such as the shuffle's seed, to run the same way again."""
-    return [f"{name}={os.environ[name]}" for name in stress.SWITCHES if os.environ.get(name)]
+    """Report the stress switches on (`tests/stress.py`), such as the shuffle's seed, to run the same way again."""
+    return stress.active(os.environ)
 
 
 @pytest.hookimpl(tryfirst=True)  # before its fixtures are set up
