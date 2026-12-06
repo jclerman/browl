@@ -22,6 +22,8 @@ __pycache__/
 htmlcov/
 # Playwright traces of failed browser tests (--tracing)
 /test-results/
+# make stress's reports and Playwright traces
+/stress-results/
 # The logs of the tests' Fuseki containers
 /test-logs/
 

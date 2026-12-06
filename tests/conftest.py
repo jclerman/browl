@@ -10,10 +10,13 @@
   `BROWL_TEST_FUSEKI_BASE`.
 - `browser`, which pytest-playwright's `page` uses: Playwright's headless Chromium (`make browser`).
 
+`tests/stress.py`'s switches, off by default, shuffle the tests' order and slow `page`'s browser down here.
+
 Tests whose needs are missing are skipped locally, and fail in CI (`CI` set). These fixtures give the tests that use
 them a mark (`FIXTURE_MARKS`; see docs/CODING-STANDARDS.md).
 """
 
+import contextlib
 import json
 import os
 import shlex
@@ -24,7 +27,7 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -32,11 +35,12 @@ import httpx2
 import jpype
 import pytest
 from fastapi import FastAPI
-from playwright.sync_api import Browser, BrowserType, Playwright, sync_playwright
+from playwright.sync_api import Browser, BrowserType, CDPSession, Page, Playwright, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
 from browl import owlapi
 from browl.settings import Settings
+from tests import stress
 from tests.helpers import LiveServer, StaticServer
 
 ROOT = Path(__file__).parent.parent
@@ -56,6 +60,8 @@ pytest_plugins = ["pytester"]  # for `test_marks.py`, which runs pytest on tests
 
 STRAY_MARKS = pytest.StashKey[str]()
 """Why a test fails: it has a mark of `FIXTURE_MARKS` without the fixture that gives it."""
+CALL_REPORT = pytest.StashKey[pytest.TestReport]()
+"""The report of a test's call (`pytest_runtest_makereport`)."""
 
 
 @pytest.hookimpl(tryfirst=True)  # before `-m` deselects by the marks
@@ -63,6 +69,8 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """Mark each test that uses a fixture of `FIXTURE_MARKS`; record why one with the mark but not the fixture fails.
 
     Such a test fails when it runs (`pytest_runtest_setup`), not at collection, so the run names it under xdist too.
+    If `BROWL_TEST_SHUFFLE` gives a seed, also shuffle the tests' order, each module's together (`stress.shuffle`);
+    every xdist worker shuffles alike, from the same seed.
     """
     for item in items:
         fixtures = getattr(item, "fixturenames", ())
@@ -74,6 +82,22 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
                 stray.append(f"`{mark}` without the `{fixture}` fixture")
         if stray:
             item.stash[STRAY_MARKS] = f"marked {', '.join(stray)}; use the fixture, which gives the mark"
+    if stress.SHUFFLE_SEED is not None:
+        items[:] = stress.shuffle(items, lambda item: item.nodeid.split("::")[0], stress.SHUFFLE_SEED)
+
+
+def pytest_report_header() -> list[str]:
+    """Report the stress switches on (`tests/stress.py`), such as the shuffle's seed, to run the same way again."""
+    return stress.active(os.environ)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    """Keep the report of a test's call, for its fixtures' teardown (`page`)."""
+    report = yield
+    if report.when == "call":
+        item.stash[CALL_REPORT] = report
+    return report
 
 
 @pytest.hookimpl(tryfirst=True)  # before its fixtures are set up
@@ -209,6 +233,53 @@ def browser(launch_browser: Callable[[], Browser]) -> Iterator[Browser]:
         yield launched
     finally:
         launched.close()
+
+
+@pytest.fixture
+def page(page: Page, request: pytest.FixtureRequest) -> Iterator[Page]:
+    """Yield pytest-playwright's page, under `tests/stress.py`'s switches, if they're set.
+
+    Under `BROWL_TEST_LATENCY` or `BROWL_TEST_NAV_DELAY`, fail a test that passed if one of the page's navigations was
+    aborted (`stress.watch_aborts`). Under `BROWL_TEST_NAV_DELAY`, turn the page's HTTP cache off, and under
+    `BROWL_TEST_CPU_THROTTLE`, slow its CPU down, through a CDP session; `keep_media` keeps `page.emulate_media`
+    working with the session attached.
+    """
+    aborted = stress.watch_aborts(page) if stress.LATENCY or stress.NAV_DELAY else None
+    if stress.NAV_DELAY or stress.CPU_THROTTLE != 1:
+        session = page.context.new_cdp_session(page)
+        if stress.NAV_DELAY:
+            session.send("Network.enable")
+            session.send("Network.setCacheDisabled", {"cacheDisabled": True})
+        if stress.CPU_THROTTLE != 1:
+            session.send("Emulation.setCPUThrottlingRate", {"rate": stress.CPU_THROTTLE})
+        keep_media(page, session)
+    yield page
+    if aborted is None:
+        return
+    if not page.is_closed():
+        with contextlib.suppress(PlaywrightError):  # e.g. a navigation under way
+            page.evaluate("0")  # the sync API takes in events, such as a late abort's, only during a call
+    call = request.node.stash.get(CALL_REPORT, None)
+    if aborted and not (call and call.failed):
+        pytest.fail(f"navigations aborted, likely by another started while they were under way (#203): {aborted}")
+
+
+def keep_media(page: Page, session: CDPSession) -> None:
+    """Have `page.emulate_media` emulate the same media and color scheme in a CDP session too.
+
+    With the `page` fixture's CDP sessions attached, the page's own emulation was lost at the next navigation (the
+    print tests failed under `BROWL_TEST_CPU_THROTTLE`); emulating the same in the session keeps it.
+    """
+    emulate_media = page.emulate_media
+    emulated: dict[str, Any] = {}
+
+    def emulate(**options: Any) -> None:
+        emulate_media(**options)
+        emulated.update(options)
+        features = [{"name": "prefers-color-scheme", "value": emulated.get("color_scheme") or ""}]
+        session.send("Emulation.setEmulatedMedia", {"media": emulated.get("media") or "", "features": features})
+
+    page.emulate_media = emulate  # type: ignore[method-assign]
 
 
 def find_robot_jar() -> Path:

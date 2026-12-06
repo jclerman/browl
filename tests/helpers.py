@@ -45,6 +45,7 @@ from browl.sandbox import Runner
 from browl.settings import Settings
 from browl.urls import URLMapper
 from browl.usages import UsageStore
+from tests import stress
 
 AUTH_ON = {
     "AUTH_DISABLED": False,
@@ -182,7 +183,8 @@ class LiveServer:
     """An app served by Uvicorn on a free local port, in a thread with its own event loop, for browser tests.
 
     A browser can't reach the in-process `TestClient`. The server runs in this process, so tests can still reach into
-    the app, running its coroutines with `call`.
+    the app, running its coroutines with `call`. `BROWL_TEST_LATENCY` delays its responses, and `BROWL_TEST_NAV_DELAY`
+    those to navigations (`tests/stress.py`).
 
     Attributes:
         app: The app.
@@ -192,7 +194,8 @@ class LiveServer:
     def __init__(self, app: FastAPI) -> None:
         """Start serving the app, and return once it's ready."""
         self.app = app
-        config = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning", timeout_graceful_shutdown=1)
+        served = stress.delayed(app, stress.LATENCY, stress.NAV_DELAY)
+        config = uvicorn.Config(served, host="127.0.0.1", port=0, log_level="warning", timeout_graceful_shutdown=1)
         self._server = _QuickServer(config)
         self._loop = asyncio.new_event_loop()
         # A daemon, so a server that won't stop can't keep pytest from exiting.
