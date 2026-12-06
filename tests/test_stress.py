@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from playwright.sync_api import Browser
 from playwright.sync_api import Error as PlaywrightError
-from playwright.sync_api import Page, Route
 
 from tests import stress
 from tests.helpers import StaticServer
@@ -133,7 +133,7 @@ def test_delayed() -> None:
 
     async def run(scope_type: str) -> float:
         start = time.monotonic()
-        await stress.delayed(app, (0.05, 0.05))({"type": scope_type}, None, send)
+        await stress.delayed(app, (0.05, 0.05))({"type": scope_type, "headers": []}, None, send)
         return start
 
     start = asyncio.run(run("http"))
@@ -145,54 +145,69 @@ def test_delayed() -> None:
     assert sent[-1][1] - start < 0.05
 
 
-HELD_S = 0.6
-"""How long `test_hold_navigations` holds navigations."""
+NAVIGATE = [(b"sec-fetch-mode", b"navigate"), (b"accept", b"text/html")]
+"""A navigation's request headers, as the ASGI scope has them."""
 
 
-def test_hold_navigations(page: Page, site: StaticServer) -> None:
-    """Check that navigations are held, other requests aren't, even meanwhile, and a test's own routes run first."""
-    page = page.context.new_page()  # not held or throttled already, by the stress switches
-    first = site.page("/first", "<p>first</p>", content_type="text/html")
-    second = site.page("/second", "<p>second</p>", content_type="text/html")
-    data = site.page("/data", "data", content_type="text/plain")
-    page.goto(first)
-    stress.hold_navigations(page, (HELD_S, HELD_S))
-    finished: dict[str, float] = {}
-    page.on("requestfinished", lambda request: finished.setdefault(request.url, time.monotonic()))
-    start = time.monotonic()
-    page.evaluate("([next, data]) => { location.href = next; setTimeout(() => fetch(data), 50); }", [second, data])
-    page.wait_for_url(second)
-    assert finished[data] - start < HELD_S  # fetched while the navigation was held
-    assert finished[second] - start >= HELD_S
-    own: list[str] = []
+@pytest.mark.parametrize(
+    ("headers", "latency", "nav_delay", "least", "most"),
+    [
+        (NAVIGATE, None, (0.1, 0.1), 0.1, 0.2),
+        ([(b"sec-fetch-mode", b"cors"), (b"hx-request", b"true")], None, (0.1, 0.1), 0, 0.05),  # htmx's
+        ([(b"sec-fetch-mode", b"no-cors")], None, (0.1, 0.1), 0, 0.05),  # a script or image
+        ([], None, (0.1, 0.1), 0, 0.05),  # no header, as from a script that isn't a browser
+        (NAVIGATE, (0.1, 0.1), (0.1, 0.1), 0.2, 0.3),  # both delays
+        ([(b"sec-fetch-mode", b"cors")], (0.1, 0.1), (0.1, 0.1), 0.1, 0.2),  # only the latency
+    ],
+)
+def test_delayed_navigations(
+    headers: list[tuple[bytes, bytes]],
+    latency: tuple[float, float] | None,
+    nav_delay: tuple[float, float],
+    least: float,
+    most: float,
+) -> None:
+    """Check that `delayed`'s navigation delay holds only responses to navigations, on top of the latency."""
 
-    def answer(route: Route) -> None:
-        own.append(route.request.url)
-        route.fulfill(body="<p>own</p>", content_type="text/html")
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        await send({"type": "http.response.start"})
 
-    page.route(f"{site.url}/own", answer)
-    start = time.monotonic()
-    page.goto(f"{site.url}/own")
-    assert time.monotonic() - start < HELD_S
-    assert own == [f"{site.url}/own"]
+    async def send(message: Any) -> None:
+        pass
+
+    async def run() -> float:
+        start = time.monotonic()
+        await stress.delayed(app, latency, nav_delay)({"type": "http", "headers": headers}, None, send)
+        return time.monotonic() - start
+
+    assert least <= asyncio.run(run()) < most
 
 
-def test_hold_navigations_aborted(page: Page, site: StaticServer) -> None:
-    """Check that a navigation aborted by another, started while it's held, is recorded; a test's own abort isn't."""
-    page = page.context.new_page()  # whose aborts the `page` fixture doesn't fail the test for
-    first = site.page("/first", "<p>first</p>", content_type="text/html")
-    second = site.page("/second", "<p>second</p>", content_type="text/html")
-    third = site.page("/third", "<p>third</p>", content_type="text/html")
-    page.goto(first)
-    aborted = stress.hold_navigations(page, (HELD_S, HELD_S))
-    script = "([next, other]) => { location.href = next; setTimeout(() => { location.href = other; }, 50); }"
-    page.evaluate(script, [second, third])
-    page.wait_for_url(third)
-    assert aborted == [second]
-    page.route(f"{site.url}/refused", lambda route: route.abort())
-    with pytest.raises(PlaywrightError):
-        page.goto(f"{site.url}/refused")
-    assert aborted == [second]
+def test_watch_aborts(browser: Browser, site: StaticServer) -> None:
+    """Check that a navigation aborted by another, started while it's under way, is recorded; a test's own abort isn't.
+
+    A page of a context of its own, so that the `page` fixture's check doesn't fail this test.
+    """
+    context = browser.new_context()
+    try:
+        page = context.new_page()
+        first = site.page("/first", "<p>first</p>", content_type="text/html")
+        second = site.page("/second", "<p>second</p>", content_type="text/html")
+        held = f"{site.url}/held"
+        page.route(held, lambda route: None)  # never answered, so the navigation stays under way
+        page.goto(first)
+        aborted = stress.watch_aborts(page)
+        script = "([held, next]) => { location.href = held; setTimeout(() => { location.href = next; }, 100); }"
+        page.evaluate(script, [held, second])
+        page.wait_for_url(second)
+        page.wait_for_load_state()
+        assert aborted == [held]
+        page.route(f"{site.url}/refused", lambda route: route.abort())
+        with pytest.raises(PlaywrightError):
+            page.goto(f"{site.url}/refused")
+        assert aborted == [held]
+    finally:
+        context.close()
 
 
 def test_ignored_switches() -> None:

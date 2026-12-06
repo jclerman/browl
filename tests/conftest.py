@@ -34,7 +34,7 @@ import httpx2
 import jpype
 import pytest
 from fastapi import FastAPI
-from playwright.sync_api import Browser, BrowserType, Page, Playwright, sync_playwright
+from playwright.sync_api import Browser, BrowserType, CDPSession, Page, Playwright, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
 from browl import owlapi
@@ -225,25 +225,32 @@ def browser(launch_browser: Callable[[], Browser]) -> Iterator[Browser]:
 
 @pytest.fixture
 def page(page: Page) -> Iterator[Page]:
-    """Yield pytest-playwright's page, slowed down as `tests/stress.py`'s switches say, if they're set.
+    """Yield pytest-playwright's page, under `tests/stress.py`'s switches, if they're set.
 
-    `BROWL_TEST_NAV_DELAY` holds its navigation requests (`stress.hold_navigations`), and fails the test if one is
-    aborted by another. `BROWL_TEST_CPU_THROTTLE` slows its CPU down. The throttling lasts only while its CDP session
-    is attached, and that session's emulation, which has no media emulated, would undo `page.emulate_media`'s at the
-    next navigation; so the page's `emulate_media` emulates the same media and color scheme in the session too.
+    Under `BROWL_TEST_NAV_DELAY`, which the live server applies, the page's HTTP cache is off, and the test fails if one
+    of its navigations is aborted by another (`stress.watch_aborts`). With the cache on, Chromium holds a request for a
+    URL being navigated to until the navigation's response headers arrive, so a poll of the same URL can't abort it, as
+    it did in #203. `BROWL_TEST_CPU_THROTTLE` slows its CPU down. Both last only while the page's CDP session is
+    attached, and that session's emulation, which has no media emulated, would undo `page.emulate_media`'s at the next
+    navigation; so the page's `emulate_media` emulates the same media and color scheme in the session too.
     """
-    aborted = stress.hold_navigations(page, stress.NAV_DELAY) if stress.NAV_DELAY else []
-    if stress.CPU_THROTTLE != 1:
-        throttle(page, stress.CPU_THROTTLE)
+    aborted: list[str] = []
+    if stress.NAV_DELAY or stress.CPU_THROTTLE != 1:
+        session = page.context.new_cdp_session(page)
+        if stress.NAV_DELAY:
+            aborted = stress.watch_aborts(page)
+            session.send("Network.enable")
+            session.send("Network.setCacheDisabled", {"cacheDisabled": True})
+        if stress.CPU_THROTTLE != 1:
+            session.send("Emulation.setCPUThrottlingRate", {"rate": stress.CPU_THROTTLE})
+        keep_media(page, session)
     yield page
     if aborted:
         pytest.fail(f"navigations aborted by another started while they were under way (#203): {aborted}")
 
 
-def throttle(page: Page, rate: float) -> None:
-    """Slow a page's CPU down `rate` times, keeping `page.emulate_media` working (see `page`)."""
-    session = page.context.new_cdp_session(page)
-    session.send("Emulation.setCPUThrottlingRate", {"rate": rate})
+def keep_media(page: Page, session: CDPSession) -> None:
+    """Keep `page.emulate_media` working while a CDP session is attached to the page (see `page`)."""
     emulate_media = page.emulate_media
     emulated: dict[str, Any] = {}
 

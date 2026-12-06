@@ -5,8 +5,9 @@
 Each switch is an environment variable, unset by default, which leaves the tests as they are:
 
 - `BROWL_TEST_LATENCY`: delay each live server response by a random time in a range (`parse_latency`), e.g. `0-500ms`.
-- `BROWL_TEST_NAV_DELAY`: hold each of the `page` fixture's navigation requests in the browser for a random time in
-  a range, e.g. `0-1000ms` (`hold_navigations`).
+- `BROWL_TEST_NAV_DELAY`: delay each live server response to a browser's navigation by a random time in a range, e.g.
+  `0-1000ms` (`delayed`), turn off the `page` fixture's HTTP cache, and fail a test whose `page` has a navigation
+  aborted by another (`watch_aborts`).
 - `BROWL_TEST_CPU_THROTTLE`: slow the `page` fixture's browser down by this factor, e.g. `4`, through Chromium's
   `Emulation.setCPUThrottlingRate`.
 - `BROWL_TEST_TIME_SCALE`: multiply the tests' poll intervals by this factor (`scaled`), e.g. `0.5`.
@@ -19,7 +20,6 @@ failed (`main`).
 
 import argparse
 import asyncio
-import contextlib
 import logging
 import os
 import random
@@ -35,8 +35,7 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
 
-from playwright.sync_api import Error as PlaywrightError
-from playwright.sync_api import Page, Request, Route
+from playwright.sync_api import Page, Request
 
 LATENCY_ENV = "BROWL_TEST_LATENCY"
 NAV_DELAY_ENV = "BROWL_TEST_NAV_DELAY"
@@ -103,21 +102,32 @@ def scaled(seconds: float) -> float:
 type ASGIApp = Callable[[Any, Any, Any], Any]
 
 
-def delayed(app: ASGIApp, latency: tuple[float, float]) -> ASGIApp:
-    """Return an ASGI app that holds each of an app's HTTP responses, pages and fragments alike, for a random time.
+def delayed(app: ASGIApp, latency: tuple[float, float] | None, nav_delay: tuple[float, float] | None = None) -> ASGIApp:
+    """Return an ASGI app that holds an app's HTTP responses for a random time, drawn for each from a range.
 
-    The time is drawn from the latency's range for each response, and spent once the app has answered, before the
-    response's headers are sent: the response then tells of a state that may have changed by the time it arrives.
+    `latency` holds every response, pages and htmx fragments alike. `nav_delay` holds only responses to a browser's
+    navigations, the requests with `Sec-Fetch-Mode: navigate`: the browser is then slow to get a page it navigates to,
+    as from a busy server, while the old page's scripts and polls run on, and a script that navigates again meanwhile
+    aborts the first navigation (#203). A navigation with both gets both delays, added together.
+
+    The time is spent once the app has answered, before the response's headers are sent: the response then tells of a
+    state that may have changed by the time it arrives.
     """
 
     async def serve(scope: Any, receive: Any, send: Any) -> None:
-        if scope["type"] != "http":
+        delay = 0.0
+        if scope["type"] == "http":
+            if latency:
+                delay += random.uniform(*latency)
+            if nav_delay and (b"sec-fetch-mode", b"navigate") in scope["headers"]:
+                delay += random.uniform(*nav_delay)
+        if not delay:
             await app(scope, receive, send)
             return
 
         async def send_later(message: Any) -> None:
             if message["type"] == "http.response.start":
-                await asyncio.sleep(random.uniform(*latency))
+                await asyncio.sleep(delay)
             await send(message)
 
         await app(scope, receive, send_later)
@@ -125,37 +135,16 @@ def delayed(app: ASGIApp, latency: tuple[float, float]) -> ASGIApp:
     return serve
 
 
-def hold_navigations(page: Page, delay: tuple[float, float]) -> list[str]:
-    """Hold each of a page's navigation requests for a random time in the delay's range, then let it go on.
+def watch_aborts(page: Page) -> list[str]:
+    """Return a list that fills with the URLs of a page's navigations the browser aborts as another starts.
 
-    The browser is then slow to get a page it navigates to, as a busy one is, while the old page's scripts run on: a
-    script that navigates again meanwhile aborts the first navigation (#203). Other requests, such as htmx's, aren't
-    held. Routes a test adds later run first, as Playwright runs the latest; this one runs when they fall back.
-
-    Return a list that fills with the URLs of navigations the browser aborts (`net::ERR_ABORTED`), as another starts:
-    a test that follows the navigations, as with `page.expect_navigation`, can pass regardless, unless one lands
-    between a response and the page's showing, as on a busy CI runner. A test's own `route.abort()` gives another
-    error, `net::ERR_FAILED` by default.
-
-    A sync route handler that waited would hold up every other request's handler, and the test, till it returned, so
-    the navigation is let go later on Playwright's own event loop, through its internal objects (`_loop`,
-    `_impl_obj`). That loop runs while the test waits in a Playwright call, as tests mostly do.
+    Such a navigation fails with `net::ERR_ABORTED`. A test that follows the navigations, as with
+    `page.expect_navigation`, can pass regardless, unless one lands between a response and the page's showing, as on a
+    busy CI runner; under `BROWL_TEST_NAV_DELAY` the `page` fixture fails the test instead. A test's own
+    `route.abort()` gives another error, `net::ERR_FAILED` by default.
     """
-
-    async def release(route: Route) -> None:
-        with contextlib.suppress(PlaywrightError):  # the page closed meanwhile
-            await route._impl_obj.fallback(None, None, None, None)
-
-    def hold(route: Route) -> None:
-        if not route.request.is_navigation_request():
-            route.fallback()
-            return
-        loop = page._loop
-        loop.call_later(random.uniform(*delay), lambda: loop.create_task(release(route)))
-
     aborted: list[str] = []
     page.on("requestfailed", lambda request: _note_aborted(request, aborted))
-    page.route("**/*", hold)
     return aborted
 
 
@@ -267,7 +256,7 @@ def parse_args(argv: Sequence[str]) -> tuple[argparse.Namespace, list[str]]:
     )
     parser.add_argument("--count", type=int, default=10, help="run each test this many times (default: %(default)s)")
     parser.add_argument("--latency", default="", help="delay the live server's responses, e.g. 0-500ms")
-    parser.add_argument("--nav-delay", default="", help="hold the browser's navigation requests, e.g. 0-1000ms")
+    parser.add_argument("--nav-delay", default="", help="delay the server's responses to navigations, e.g. 0-1000ms")
     parser.add_argument("--cpu-throttle", type=float, default=1, help="slow the browser down this many times, e.g. 4")
     parser.add_argument("--time-scale", type=float, default=1, help="multiply the tests' poll intervals, e.g. 0.5")
     parser.add_argument("--shuffle", help="shuffle the tests' order with this seed, or `random` for a new one")
