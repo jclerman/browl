@@ -227,18 +227,17 @@ def browser(launch_browser: Callable[[], Browser]) -> Iterator[Browser]:
 def page(page: Page) -> Iterator[Page]:
     """Yield pytest-playwright's page, under `tests/stress.py`'s switches, if they're set.
 
-    Under `BROWL_TEST_NAV_DELAY`, which the live server applies, the page's HTTP cache is off, and the test fails if one
-    of its navigations is aborted by another (`stress.watch_aborts`). With the cache on, Chromium holds a request for a
-    URL being navigated to until the navigation's response headers arrive, so a poll of the same URL can't abort it, as
-    it did in #203. `BROWL_TEST_CPU_THROTTLE` slows its CPU down. Both last only while the page's CDP session is
+    Under `BROWL_TEST_LATENCY` or `BROWL_TEST_NAV_DELAY`, which the live server applies, the test fails if one of its
+    navigations is aborted by another (`stress.watch_aborts`). Under `BROWL_TEST_NAV_DELAY` the page's HTTP cache is
+    off too: with it on, the #203 race didn't show under that switch (`docs/STRESS-TESTING.md`).
+    `BROWL_TEST_CPU_THROTTLE` slows its CPU down. Both last only while the page's CDP session is
     attached, and that session's emulation, which has no media emulated, would undo `page.emulate_media`'s at the next
     navigation; so the page's `emulate_media` emulates the same media and color scheme in the session too.
     """
-    aborted: list[str] = []
+    aborted = stress.watch_aborts(page) if stress.LATENCY or stress.NAV_DELAY else []
     if stress.NAV_DELAY or stress.CPU_THROTTLE != 1:
         session = page.context.new_cdp_session(page)
         if stress.NAV_DELAY:
-            aborted = stress.watch_aborts(page)
             session.send("Network.enable")
             session.send("Network.setCacheDisabled", {"cacheDisabled": True})
         if stress.CPU_THROTTLE != 1:

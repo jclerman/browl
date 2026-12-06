@@ -10,7 +10,7 @@ purpose. Each condition is a switch, off unless set, so `make test` is unchanged
 | Switch | What it does | What it exposes |
 | --- | --- | --- |
 | Repetition (`COUNT`) | Runs each test `COUNT` times (pytest-repeat), the copies in a row in one worker. | Rare timing flakes, given enough runs; tests that fail on their second run in a process, from state a module- or session-scoped fixture keeps. |
-| `LATENCY` | The live server holds each response, pages and htmx fragments alike, for a random time in the range, after the app has answered. | Tests and scripts that expect a response within a time, or one that still tells of the state when it arrives. It opens browser-side race windows like #203's too, but a test that follows the navigations passes regardless; use `NAV_DELAY` for those. |
+| `LATENCY` | The live server holds each response, pages and htmx fragments alike, for a random time in the range, after the app has answered. A test fails if a navigation of its `page` is aborted by another started while it was under way (`net::ERR_ABORTED`). | Tests and scripts that expect a response within a time, or one that still tells of the state when it arrives. Browser-side races like #203's too, with the HTTP cache on, as in a real browser; hence the check. |
 | `NAV_DELAY` | The live server holds each response to a browser's navigation (a request with `Sec-Fetch-Mode: navigate`) for a random time in the range, after the app has answered, while the old page's scripts run on. Other requests, such as htmx's, aren't held, so polls go on meanwhile. With `LATENCY` too, a navigation gets both delays. The `page` fixture's HTTP cache is off (see below). A test fails if a navigation of its `page` is aborted by another started while it was under way (`net::ERR_ABORTED`). | Browser-side races between a page and the next one, like #203: a script that navigates again while a navigation is under way. A test that follows the navigations can pass regardless, hence the check. |
 | `CPU_THROTTLE` | Slows the `page` fixture's Chromium down that many times (`Emulation.setCPUThrottlingRate`). | Tests that assume scripts run quickly: a wait or a short `expect` timeout that a busy runner's browser exceeds. |
 | `TIME_SCALE` | Multiplies the tests' poll intervals, those given through `scaled` (`tests/stress.py`), e.g. by `0.5`. | Tests that pass only because an interval is generous, such as a fixed wait of one interval for something to happen. |
@@ -73,28 +73,32 @@ and the Playwright traces of its failed tests (`--tracing retain-on-failure`) ar
 
 ## Why `NAV_DELAY` turns off the HTTP cache
 
-With the cache on, Chromium makes a request for a URL wait while another request for it is under way, until that one's
-response headers arrive (its HTTP cache lock). #203's polls are of the very URL being navigated to, so each waited for
-the delayed navigation's response and never aborted it: with #203's fix reverted, `NAV_DELAY` with the cache on failed
-`test_status_polls_while_running` in 0 of 30 runs, and with it off in 24 of 30. So under `NAV_DELAY` the `page`
-fixture turns the cache off, through a CDP session (`Network.setCacheDisabled`). This widens the race CI hit, a poll's
-redirect while the fresh page is under way, rather than reproducing CI's exact timing.
+With #203's fix reverted, `NAV_DELAY` with the cache on failed `test_status_polls_while_running` in 0 of 30 runs, and
+with it off in 24 of 30. So under `NAV_DELAY` the `page` fixture turns the cache off, through a CDP session
+(`Network.setCacheDisabled`). This widens the race CI hit, a poll's redirect while the fresh page is under way, rather
+than reproducing CI's exact timing.
+
+Why the cache hides the race under `NAV_DELAY` isn't settled. Chromium's HTTP cache lock makes a request for a URL wait
+while another request for it is under way, until that one's response headers arrive, and #203's polls are of the very
+URL being navigated to; logs under `NAV_DELAY` showed such a poll held until the navigation's response. But it's no
+guarantee: under `LATENCY`, with the cache on and the fix reverted, a poll sent after the navigation started got its
+redirect first and aborted the navigation in 17 of 20 runs (#205).
 
 ## Limits
 
 - `LATENCY` and `NAV_DELAY` delay only the live server's responses (`LiveServer`), to every page of the browser, those
   a test opens with `context.new_page()` included. Navigations a test answers itself, with `page.route`, aren't
   delayed, nor are pages from other servers, such as the `site` fixture's.
-- `NAV_DELAY`'s check and turning off the cache, and `CPU_THROTTLE`, apply to the `page` fixture's page only: pages a
-  test opens itself, with `context.new_page()`, get the server's delay, but keep their cache, and aren't checked or
-  throttled.
+- The abort check, `NAV_DELAY`'s turning off the cache, and `CPU_THROTTLE` apply to the `page` fixture's page only:
+  pages a test opens itself, with `context.new_page()`, get the server's delay, but keep their cache, and aren't checked
+  or throttled.
 - Under `NAV_DELAY`, the `page` fixture's page has no HTTP cache, so it fetches every script and stylesheet anew.
-- Only `NAV_DELAY` fails a test whose navigation another aborts; under `LATENCY` such a race goes unnoticed if the
-  test passes anyway, as `test_status_polls_while_running` does without #203's fix.
+- Only `LATENCY` and `NAV_DELAY` fail a test whose navigation another aborts; without them such a race goes unnoticed
+  if the test passes anyway, as `test_status_polls_while_running` does without #203's fix.
 - In the runs for #206, a script's second navigation to the URL already being loaded aborted the first only once the
   page had had user activation, which Playwright's `page.evaluate` and clicks give it; without, Chromium ignored it.
   A test that only waits on a polling page may not show the race.
-- `NAV_DELAY`'s check fails a test whose navigation is aborted by another for any reason, such as a test that
+- The abort check fails a test whose navigation is aborted by another for any reason, such as a test that
   navigates again before a page has arrived on purpose; a test's own `route.abort()` isn't counted.
 - `TIME_SCALE` scales only the intervals given through `scaled`.
 

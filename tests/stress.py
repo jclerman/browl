@@ -4,7 +4,8 @@
 
 Each switch is an environment variable, unset by default, which leaves the tests as they are:
 
-- `BROWL_TEST_LATENCY`: delay each live server response by a random time in a range (`parse_latency`), e.g. `0-500ms`.
+- `BROWL_TEST_LATENCY`: delay each live server response by a random time in a range (`parse_latency`), e.g. `0-500ms`,
+  and fail a test whose `page` has a navigation aborted by another (`watch_aborts`).
 - `BROWL_TEST_NAV_DELAY`: delay each live server response to a browser's navigation by a random time in a range, e.g.
   `0-1000ms` (`delayed`), turn off the `page` fixture's HTTP cache, and fail a test whose `page` has a navigation
   aborted by another (`watch_aborts`).
@@ -140,8 +141,8 @@ def watch_aborts(page: Page) -> list[str]:
 
     Such a navigation fails with `net::ERR_ABORTED`. A test that follows the navigations, as with
     `page.expect_navigation`, can pass regardless, unless one lands between a response and the page's showing, as on a
-    busy CI runner; under `BROWL_TEST_NAV_DELAY` the `page` fixture fails the test instead. A test's own
-    `route.abort()` gives another error, `net::ERR_FAILED` by default.
+    busy CI runner; under `BROWL_TEST_LATENCY` or `BROWL_TEST_NAV_DELAY` the `page` fixture fails the test instead. A
+    test's own `route.abort()` gives another error, `net::ERR_FAILED` by default.
     """
     aborted: list[str] = []
     page.on("requestfailed", lambda request: _note_aborted(request, aborted))
