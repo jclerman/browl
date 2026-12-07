@@ -238,47 +238,14 @@ code {
   white-space: nowrap;
 }
 
-/* While the box searches with saved filters (`static/search.js`): a chip whose "Filtered" shows them, on the search
-   page, and whose "×" clears them. */
-.search-filtered {
-  display: inline-flex;
+/* While the box searches with saved filters (`static/search.js`): a link to them, which stands out from the bar's
+   other links by weight and color. */
+.site-nav .search-filtered {
   flex: none;
-  align-items: stretch;
+  color: var(--accent);
   font-size: var(--text-sm);
+  font-weight: 600;
   white-space: nowrap;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
-.search-filtered[hidden] {
-  display: none;
-}
-
-.filtered-show {
-  padding: 0 var(--sp-2);
-  color: var(--fg);
-  text-decoration-line: none;
-}
-
-.filtered-show:hover,
-.filtered-show:focus-visible {
-  text-decoration-line: underline;
-}
-
-.filtered-clear {
-  padding: 0 var(--sp-2);
-  color: var(--muted);
-  font: inherit;
-  background: none;
-  border: 0;
-  border-inline-start: 1px solid var(--border);
-  cursor: pointer;
-}
-
-.filtered-clear:hover,
-.filtered-clear:focus-visible {
-  color: var(--fg);
 }
 
 /* The box, with a magnifier at its start and the `/` shortcut's hint at its end (`static/search.js`). The text's room
@@ -2123,22 +2090,27 @@ code {
   margin: var(--sp-4) 0 0;
 }
 
-/* The saved filters' state and buttons on one line, as they fit, under the shortcut's checkbox. */
-.search-settings .saved-filters {
+/* Under the filters' cards, outside them: what's saved, and the buttons that would change it, on one line as they
+   fit. */
+.saved-filters {
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-1) var(--sp-2);
   align-items: baseline;
-  margin: var(--sp-1) 0 0;
+  margin: var(--sp-3) 0 0;
   font-size: var(--text-sm);
 }
 
-.search-settings .saved-filters button {
-  font-size: inherit;
+.saved-filters[hidden] {
+  display: none;
 }
 
-.search-settings .note:empty {
-  display: none;
+.saved-filters-label {
+  font-weight: 600;
+}
+
+.saved-filters button {
+  font-size: inherit;
 }
 
 /* A wide, tall enough window: the form in a column on the left and the results in a panel on the right, each

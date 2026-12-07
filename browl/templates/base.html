@@ -46,18 +46,17 @@
                  value="{{ search_text | default('') }}" hx-include="[form='site-search']" aria-keyshortcuts="/"
                  autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false"
                  aria-controls="site-search-list" hx-get="{{ frame.suggest }}"
-                 hx-trigger="input changed delay:150ms, suggest-again" hx-target="#site-search-list"
+                 hx-trigger="input changed delay:150ms" hx-target="#site-search-list"
                  hx-swap="innerHTML" hx-sync="this:replace">
           <kbd class="search-key" aria-hidden="true">/</kbd>
         </span>
         <ul id="site-search-list" class="search-list" role="listbox" aria-label="Suggestions" hidden></ul>
         <span id="site-search-status" class="visually-hidden" role="status"></span>
         {# While the box searches with filters saved on the search page (P-43; `static/search.js`), which adds them to
-           the form as hidden fields. Not on the search page, whose own filters the box uses. "Filtered" opens the
-           search page with them checked; only the "×" clears them. Names start with the visible text (WCAG 2.5.3). #}
-        <span id="site-search-filtered" class="search-filtered" hidden><a class="filtered-show"
-          href="{{ frame.search }}" aria-label="Filtered: show the saved filters">Filtered</a><button type="button"
-          id="site-search-unfilter" class="filtered-clear" aria-label="Stop filtering searches">×</button></span>
+           the form as hidden fields; it opens the search page with them checked, where they can be cleared. Not on the
+           search page, whose own filters the box uses. Its name starts with its visible text (WCAG 2.5.3). #}
+        <a id="site-search-filtered" class="search-filtered" href="{{ frame.search }}" hidden
+           aria-label="Filtered: show the saved filters">Filtered</a>
         {# The full results page, with its filters, without having to search first; with JS, with the saved filters
            checked. #}
         <a class="search-page-link" href="{{ frame.search }}">Advanced search</a>

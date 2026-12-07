@@ -6,7 +6,8 @@
   const BOX = "site-search-box";
   const LIST = "site-search-list";
   const STATUS = "site-search-status";
-  const SETTINGS = ".search-settings"; // the search page's settings, hidden in the markup as they need this script
+  // The search page's settings and saved filters' row, hidden in the markup as they need this script.
+  const SETTINGS = ".search-settings, .saved-filters";
   const FORM = "site-search";
   const SHORTCUT = { key: "browl.slashShortcut", control: "slash-shortcut" };
   // Filters saved on the search page, which searches from other pages use (DESIGN.md §2.9, Search), stored as
@@ -16,22 +17,22 @@
     key: "browl.searchFilters",
     names: ["type", "property", "values"],
     indicator: "site-search-filtered", // "Filtered", in the bar
-    unfilter: "site-search-unfilter", // its "×"
-    links: ".search-page-link, .filtered-show", // to the search page, with them checked
+    links: ".search-page-link, .search-filtered", // to the search page, with them checked
+    row: ".saved-filters",
     save: "save-filters",
     clear: "clear-filters",
     show: "show-saved-filters",
     note: "saved-filters-note",
-    again: "suggest-again", // one of the box's `hx-trigger`s
   };
   // The search page's note on the saved filters, and its save button's labels.
   const SAID = {
-    same: "✓ Applied to all searches",
-    differ: "Saved filters differ.",
+    none: "none",
+    same: "✓ these, applied to all searches",
+    differ: "differ from these",
     refused: "Not saved: this browser doesn't let the site keep them.",
     unknownLoad: "Not saved: reload the page and try again.",
   };
-  const SAVE_AS = { first: "Apply selected filters to all searches", update: "Update saved filters" };
+  const SAVE_AS = { first: "Apply selected filters to all searches", update: "Update" };
   // What just happened, which the note says until the filters or the page's choices change.
   let said;
 
@@ -265,7 +266,8 @@
     show.hidden = !saved.length || same;
     const query = new URLSearchParams(window.location.search).get("q");
     show.href = `${path}?${new URLSearchParams([...(query ? [["q", query]] : []), ...saved])}`;
-    document.getElementById(FILTERS.note).textContent = said ?? (same ? SAID.same : saved.length ? SAID.differ : "");
+    document.getElementById(FILTERS.note).textContent =
+      said ?? (same ? SAID.same : saved.length ? SAID.differ : SAID.none);
   }
 
   // Saving none isn't offered: the button is disabled. Without the page's load, filters couldn't be tied to it, so they
@@ -281,35 +283,20 @@
     focusSettings();
   }
 
-  // On the search page, the button pressed may be hidden by what it did, so the focus moves to the group's first
-  // button shown and enabled, else the shortcut's checkbox.
+  // The button pressed may be hidden or disabled by what it did, so the focus moves to the row's first button shown
+  // and enabled, else the first filter.
   function focusSettings() {
-    const group = document.querySelector(SETTINGS);
-    if (group && !group.contains(document.activeElement)) {
-      const next = [...group.querySelectorAll("button")].find((button) => !button.hidden && !button.disabled);
-      (next ?? document.getElementById(SHORTCUT.control)).focus();
+    const row = document.querySelector(FILTERS.row);
+    if (row && !row.contains(document.activeElement)) {
+      const next = [...row.querySelectorAll("button")].find((button) => !button.hidden && !button.disabled);
+      (next ?? document.querySelector(`input[form="${FORM}"][name]`))?.focus();
     }
   }
 
-  // Clear the saved filters. From the bar, its "×" is hidden, so the focus moves to the box; the box's suggestions
-  // were the filters', so they're asked for again without them, which replaces (`hx-sync`) any request still under
-  // way; or, for a blank box, it's aborted.
-  function clearFilters(fromBar = false) {
+  function clearFilters() {
     removeSetting(FILTERS.key);
     applyFilters();
-    if (!fromBar) {
-      focusSettings();
-      return;
-    }
-    const { box, list, status } = parts();
-    list.replaceChildren();
-    status.textContent = "";
-    box.focus();
-    if (box.value) {
-      box.dispatchEvent(new Event(FILTERS.again));
-    } else {
-      htmx.trigger(box, "htmx:abort");
-    }
+    focusSettings();
   }
 
   document.addEventListener("click", (event) => {
@@ -317,8 +304,8 @@
     said = undefined;
     if (id === FILTERS.save) {
       saveFilters();
-    } else if (id === FILTERS.clear || id === FILTERS.unfilter) {
-      clearFilters(id === FILTERS.unfilter);
+    } else if (id === FILTERS.clear) {
+      clearFilters();
     }
   });
 
