@@ -122,6 +122,10 @@ The **Advanced search** page lists every result, with filters:
 
 ![The Advanced search page for "dog": filters by entity type, property and values on the left, results on the right](screenshots/search-results.png)
 
+To keep filters for the search box on every page, set them and press **Use these filters in the search box**, in the
+page's "In this browser" section. The box then shows **Filtered ×**; press it to go back to searching without filters.
+They're kept in this browser only, and the Advanced search page always uses its own filters.
+
 Search finds named individuals too.
 
 ## URLs

@@ -237,8 +237,9 @@ def test_no_ontology_iri(app: FastAPI) -> None:
         page = frame(client)
         assert page.nav == [ADVANCED, *TREE_LINKS, ADMIN_LINK, CREDIT]
         labels = [*" ".join(tree.label for tree in TREES).split(), "Individuals"]
-        # The "/" is the search box's shortcut hint.
-        words = ["Search", "the", "ontology", "/", "Advanced", "search", "Browse", *labels, "Admin", "hosted", "with"]
+        # The "/" is the search box's shortcut hint, then its saved filters' control, hidden until JS shows it.
+        search = ["Search", "the", "ontology", "/", "Filtered", "\N{MULTIPLICATION SIGN}", "Advanced", "search"]
+        words = [*search, "Browse", *labels, "Admin", "hosted", "with"]
         assert page.nav_text.split() == words
 
 

@@ -1114,8 +1114,8 @@ offset, for paging, and says whether more results follow.
 **Normalization:** Unicode NFKD, accents removed, case folded, leading whitespace removed. The same function is used
 at index and query time.
 
-**Proposed: wider search** (U-48–U-50, A-11, O-13; P-43, P-44, P-46). Not yet built; the rest of this section
-describes search as built (P-19, P-20, P-41, P-42).
+**Proposed: wider search** (U-49, U-50, A-11, O-13; P-44, P-46). Not yet built; the rest of this section
+describes search as built (P-19, P-20, P-41, P-42, P-43).
 
 - **Prose** (U-50, P-46). An FTS5 table over the prose values, with external content, so it holds only its index:
   the `unicode61` tokenizer, accents removed, and prefix indexes of 1–3 characters. A query requires each of its
@@ -1133,13 +1133,6 @@ describes search as built (P-19, P-20, P-41, P-42).
     match a whole word rather than a prefix.
   - **Why not the lanes:** besides their size, prose wants words in any order, ranked by relevance, as full-text
     engines do; FTS5 was too slow for names only because §2.6's ranking made each query sort every match (P-41).
-- **Sticky filters** (U-48, P-43). The results page has a button, "Use these filters in the search box", which makes its
-  filters the box's; using filters on the results page doesn't by itself, so a one-off search never narrows the box
-  unnoticed. They then apply to the box's suggestions, and to the results page opened from the box; a results page's own
-  URL always keeps its own filters. `static/search.js` keeps them in the browser's storage and adds them to the box's
-  requests and its form; the bar shows "Filtered", with a control that clears them. URLs stay the same for every
-  visitor, so the page cache (2.10) is unaffected, and without JS the box searches with the defaults. On the results
-  page itself, the page's filters already belong to the bar's form (P-42, 2.9), JS or not.
 - **Admin search settings** (A-11, O-13, P-44).
   - **Stored** in the persistent database, by ontology IRI: the name properties in order, the language ranking, and
     the properties search leaves out. Keeping them for later uploads of the same IRI is wanted but optional. Where
@@ -2151,6 +2144,22 @@ too (P-38), and the JSON API's (P-33).
   each scroll within the window, as an entity page fills it (U-30), so the filters stay in view while the results
   scroll; otherwise they stack and the page scrolls as one. The bar links to the page, "Advanced search", beside the
   box, so its filters can be set before searching; the autocomplete's "All results…" opens it too.
+- **Saved filters** (U-48, P-43). The results page's "In this browser" group has a button, "Use these filters in the
+  search box", which saves the filters as checked for the box on other pages; using filters on the results page
+  doesn't save them, so a one-off search never narrows the box unnoticed. `static/search.js` keeps them in
+  `localStorage` (`browl.searchFilters`, as JSON: `[name, value]` pairs as the form submits them, `values=all` left
+  out, so saving none clears them; anything else stored is ignored), and on every page but the results page adds them
+  to the bar's form as hidden fields, with `form="site-search"`, so its suggestions include them (`hx-include`) and
+  submitting sends them; the results page's "All results…" link carries them too. There the bar shows "Filtered ×", a
+  button named "Filtered: clear the search box's saved filters", which clears them and moves the focus to the box,
+  emptying its list, whose suggestions were the filters'. The results page's URL keeps its own filters, which belong to
+  the bar's form there, with or without JS, so the saved ones aren't added and "Filtered" isn't shown; its group says
+  whether filters are saved, with a "Clear saved filters" button, and a status line confirms saving or clearing, or
+  says that the browser's storage refused them. Blocked storage leaves the box searching with the defaults, as does
+  no JS, which hides the button with the group. Another tab's change, and a page from the back-forward cache, are
+  followed, as the `/` shortcut's setting is. URLs stay the same for every visitor, so the page cache (2.10) is
+  unaffected. Saved filters aren't tied to the served ontology: if a later one lacks a saved property, the box's
+  searches get "not found" until the visitor clears them with "Filtered".
 - **Input**: invalid parameters, and repeats of those 2.13 doesn't list as repeated, get the "not found" page, as tree
   pages do. A blank query finds nothing: an empty fragment, which closes the list, or the form alone.
 - **No server-side deadline** (from P-19's review): each query's cost is already bounded (§2.6, Bounds), and the
@@ -2582,7 +2591,6 @@ flowchart LR
         P40["P-40 Shorter tree URLs"]
     end
     subgraph P5["Phase 5: Search, caching, auth"]
-        P43["P-43 Sticky search filters"]
         P44["P-44 Admin search settings"]
         P46["P-46 Prose search"]
         P21["P-21 Page cache"]
@@ -2674,7 +2682,7 @@ go into this document.
 | P-20 | Autocomplete UI (accessible combobox) with type and property filters | U-10, U-17 | P-19, P-14 | Done | [#32](https://github.com/jclerman/browl/issues/32) |
 | P-41 | Any-word matching: a row per later word start in `search_value`, in lanes walked after the whole-value ones, with the word's offset for marking; measure size and build time on NCBITaxon first (2.6) | U-19 | P-19, P-20 | Done | [#131](https://github.com/jclerman/browl/issues/131) |
 | P-42 | Every annotation property searchable: a bulk query of their literal values; each property name-like or prose, by built-in lists, the property hierarchy and value lengths; name-like values in lanes keyed by property, walked in an order chosen per query, the name properties and synonyms by default; entailment through the sub-property closure at query time; the results page lists the ontology's properties with counts, and its hits as a table (2.6; measured first, [P-42 findings](../research/P-42/README.md)) | U-47 | P-19, P-20 | Done | [#132](https://github.com/jclerman/browl/issues/132) |
-| P-43 | Sticky search filters: kept in the browser on request, used by the navigation bar's box, with a "Filtered" indicator that clears them (2.6, Proposed) | U-48 | P-20 | To do | [#133](https://github.com/jclerman/browl/issues/133) |
+| P-43 | Sticky search filters: kept in the browser on request, used by the navigation bar's box, with a "Filtered" control that clears them (2.9) | U-48 | P-20 | Done | [#133](https://github.com/jclerman/browl/issues/133) |
 | P-44 | Admin search settings: name properties and their order, language ranking, properties left out, which are prose and which are searched by default, stored per ontology IRI over the environment's defaults; a settings page from the ontology's properties and languages; applied by pre-caching into a new file beside the served one (2.6, Proposed) | A-11, O-13 | P-22, P-42 | To do | [#134](https://github.com/jclerman/browl/issues/134) |
 | P-46 | Prose search: an FTS5 index of the prose properties' values, ranked by BM25, searched when chosen; the results page shows its hits apart from name matches, with the matched words marked (2.6, Proposed) | U-50 | P-42 | To do | [#140](https://github.com/jclerman/browl/issues/140) |
 | P-33 | JSON API over the pages' data: routes under `api/v1/` returning the models the pages render, and API tokens (2.8, 2.11, 2.13) | U-42 | P-16, P-17, P-18, P-19, P-27, P-38, P-47, P-48, P-49 | Done | [#76](https://github.com/jclerman/browl/issues/76) |

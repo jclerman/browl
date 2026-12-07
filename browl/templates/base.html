@@ -49,6 +49,11 @@
         </span>
         <ul id="site-search-list" class="search-list" role="listbox" aria-label="Suggestions" hidden></ul>
         <span id="site-search-status" class="visually-hidden" role="status"></span>
+        {# While the box searches with filters saved on the search page (P-43; `static/search.js`), which adds them to
+           the form as hidden fields; a click clears them. Not on the search page, whose own filters the box uses. Its
+           name starts with its visible text (WCAG 2.5.3). #}
+        <button type="button" id="site-search-filtered" class="search-filtered" hidden
+                aria-label="Filtered: clear the search box's saved filters">Filtered ×</button>
         {# The full results page, with its filters, without having to search first. #}
         <a class="search-page-link" href="{{ frame.search }}">Advanced search</a>
       </form>

@@ -1,5 +1,5 @@
 // The navigation bar's search box: a WAI-ARIA combobox over htmx's suggestions (U-10, U-17; DESIGN.md §2.9, Search),
-// its `/` shortcut, and the search page's settings, kept in this browser. Not deferred, so a setting is applied before
+// its `/` shortcut, the filters saved for it (P-43), and the search page's settings, kept in this browser. Not deferred, so a setting is applied before
 // the page is first drawn.
 (() => {
   "use strict";
@@ -7,7 +7,18 @@
   const LIST = "site-search-list";
   const STATUS = "site-search-status";
   const SETTINGS = ".search-settings"; // the search page's settings, hidden in the markup as they need this script
+  const FORM = "site-search";
   const SHORTCUT = { key: "browl.slashShortcut", control: "slash-shortcut" };
+  // Filters saved on the search page, which the box uses on other pages: [name, value] pairs as the form submits them,
+  // defaults left out (DESIGN.md §2.9, Search).
+  const FILTERS = {
+    key: "browl.searchFilters",
+    names: ["type", "property", "values"],
+    indicator: "site-search-filtered",
+    save: "save-filters",
+    clear: "clear-filters",
+    note: "saved-filters-note",
+  };
 
   // Settings, each stored as JSON under its `browl.…` key. A setting's value is its fallback if none is stored, if
   // what is isn't JSON, or if storage fails, e.g. blocked; storing it then fails silently.
@@ -20,11 +31,21 @@
     }
   }
 
+  // Whether it was stored.
   function setSetting(key, value) {
     try {
       localStorage.setItem(key, JSON.stringify(value));
+      return true;
     } catch {
-      // not remembered
+      return false; // not remembered
+    }
+  }
+
+  function removeSetting(key) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // nothing could have been stored
     }
   }
   // Whether Escape closed the list since the box's text last changed: an answer to a request already pending, or
@@ -153,9 +174,91 @@
     }
   }
 
+  const isPair = (pair) =>
+    Array.isArray(pair) && pair.length === 2 && FILTERS.names.includes(pair[0]) && typeof pair[1] === "string";
+
+  // The saved filters; none if what's stored isn't a list of pairs.
+  function savedFilters() {
+    const saved = setting(FILTERS.key, []);
+    return Array.isArray(saved) && saved.every(isPair) ? saved : [];
+  }
+
+  // The search page's filters, as checked: those the form would submit, but `values=all`, the default.
+  const pageFilters = () =>
+    [...document.querySelectorAll(`input[form="${FORM}"][name]:checked`)]
+      .map((input) => [input.name, input.value])
+      .filter((pair) => isPair(pair) && !(pair[0] === "values" && pair[1] === "all"));
+
+  // The saved filters, as the form's hidden fields, which the box's suggestions include (`hx-include`) and the form
+  // submits, and "Filtered" shows; but not on the search page, whose own filters the box uses there. There, the
+  // settings group says whether filters are saved, unless `said` says what just happened.
+  function applyFilters(said) {
+    const form = document.getElementById(FORM);
+    if (!form) {
+      return;
+    }
+    for (const field of form.querySelectorAll(".saved-filter")) {
+      field.remove();
+    }
+    const saved = savedFilters();
+    const own = document.querySelector(`input[form="${FORM}"][name]`) !== null;
+    const applied = own ? [] : saved;
+    for (const [name, value] of applied) {
+      const field = document.createElement("input");
+      Object.assign(field, { type: "hidden", name, value, className: "saved-filter" });
+      field.setAttribute("form", FORM); // for `hx-include`
+      form.append(field);
+    }
+    document.getElementById(FILTERS.indicator).hidden = !applied.length;
+    const clear = document.getElementById(FILTERS.clear);
+    if (clear) {
+      clear.hidden = !saved.length;
+    }
+    const note = document.getElementById(FILTERS.note);
+    if (note) {
+      note.textContent = said ?? (saved.length ? "The search box on other pages uses saved filters." : "");
+    }
+  }
+
+  function saveFilters() {
+    const filters = pageFilters();
+    let said;
+    if (!filters.length) {
+      removeSetting(FILTERS.key);
+      said = "Saved: the search box on other pages searches without filters.";
+    } else if (setSetting(FILTERS.key, filters)) {
+      said = "Saved: the search box on other pages uses these filters.";
+    } else {
+      said = "Not saved: this browser doesn't let the site keep them.";
+    }
+    applyFilters(said);
+  }
+
+  // Cleared from the bar, the focus goes to the box, as the control is gone; the box's suggestions were the filters'.
+  function clearFilters(fromBar) {
+    removeSetting(FILTERS.key);
+    applyFilters(fromBar ? undefined : "Cleared: the search box on other pages searches without filters.");
+    if (fromBar) {
+      const { box, list, status } = parts();
+      list.replaceChildren();
+      status.textContent = "";
+      box.focus();
+    }
+  }
+
+  document.addEventListener("click", (event) => {
+    const id = event.target.closest?.("button")?.id;
+    if (id === FILTERS.save) {
+      saveFilters();
+    } else if (id === FILTERS.clear || id === FILTERS.indicator) {
+      clearFilters(id === FILTERS.indicator);
+    }
+  });
+
   // The stored settings; only `false` turns the shortcut off.
   function applySettings() {
     applyShortcut(setting(SHORTCUT.key, true) !== false);
+    applyFilters();
     for (const group of document.querySelectorAll(`${SETTINGS}[hidden]`)) {
       group.hidden = false;
     }
@@ -175,7 +278,7 @@
     }
   });
   window.addEventListener("storage", (event) => {
-    if (event.key === SHORTCUT.key || event.key === null) {
+    if ([SHORTCUT.key, FILTERS.key, null].includes(event.key)) {
       applySettings();
     }
   });

@@ -46,6 +46,10 @@
     <fieldset class="search-settings" hidden>
       <legend>In this browser</legend>
       <label><input type="checkbox" id="slash-shortcut" autocomplete="off" checked> Press <kbd>/</kbd> to search</label>
+      {# Saves the filters as checked, for the box on other pages (P-43); using them here saves nothing. #}
+      <p class="saved-filters"><button type="button" id="save-filters">Use these filters in the search box</button>
+        <button type="button" id="clear-filters" hidden>Clear saved filters</button></p>
+      <p id="saved-filters-note" class="note" role="status"></p>
     </fieldset>
   </div>
   {# On a wide window, its heading shares the page heading's row, and its body is a panel under it, beside the
