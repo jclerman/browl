@@ -1,13 +1,15 @@
 """Tests for helpers in `tests/helpers.py`."""
 
+import asyncio
 import itertools
+import threading
 
 import httpx2
 import pytest
 
 from browl.loading import dataset_name
 from tests import helpers
-from tests.helpers import fresh_generation, new_dataset, new_test_dataset, serial
+from tests.helpers import fresh_generation, new_dataset, new_test_dataset, serial, until, until_sync
 
 pytestmark = pytest.mark.anyio
 
@@ -94,3 +96,77 @@ def test_new_test_dataset_gives_up(fuseki_url: str, monkeypatch: pytest.MonkeyPa
                 new_test_dataset(client, tries=2)
         finally:
             client.delete(f"/$/datasets/{taken}")
+
+
+async def test_until() -> None:
+    """Check that `until` lets other tasks run, returning once one makes its condition hold."""
+    done: list[int] = []
+
+    async def later() -> None:
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        done.append(1)
+
+    task = asyncio.create_task(later())
+    await until(lambda: done, "the task")
+    assert task.done()
+
+
+async def test_until_holds_already() -> None:
+    """Check that `until` returns at once, without yielding to other tasks, if its condition already holds."""
+    ran: list[int] = []
+
+    async def run() -> None:
+        ran.append(1)
+
+    task = asyncio.create_task(run())
+    await until(lambda: True, "nothing")
+    assert ran == []
+    await task
+
+
+async def test_until_truthy() -> None:
+    """Check that `until` takes a condition's truthiness: waits while a list is empty, returns once it isn't."""
+    items: list[int] = []
+    asyncio.get_running_loop().call_later(0.01, items.append, 1)
+    await until(lambda: items, "an item")
+    assert items == [1]
+
+
+async def test_until_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that `until` fails after `WAIT_S`, naming what it waited for."""
+    monkeypatch.setattr(helpers, "WAIT_S", 0.02)
+    with pytest.raises(AssertionError, match="timed out waiting for nothing"):
+        await until(lambda: False, "nothing")
+
+
+def test_until_sync() -> None:
+    """Check that `until_sync` returns once another thread makes its condition hold."""
+    done = threading.Event()
+    threading.Timer(0.01, done.set).start()
+    until_sync(done.is_set, "the thread")
+
+
+def test_until_sync_holds_already(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that `until_sync` returns at once, without sleeping, if its condition already holds."""
+
+    def no_sleep(seconds: float) -> None:
+        raise AssertionError("slept")
+
+    monkeypatch.setattr(helpers.time, "sleep", no_sleep)
+    until_sync(lambda: True, "nothing")
+
+
+def test_until_sync_truthy() -> None:
+    """Check that `until_sync` takes a condition's truthiness: waits while a list is empty, returns once it isn't."""
+    items: list[int] = []
+    threading.Timer(0.01, items.append, [1]).start()
+    until_sync(lambda: items, "an item")
+    assert items == [1]
+
+
+def test_until_sync_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that `until_sync` fails after `WAIT_S`, naming what it waited for."""
+    monkeypatch.setattr(helpers, "WAIT_S", 0.02)
+    with pytest.raises(AssertionError, match="timed out waiting for nothing"):
+        until_sync(lambda: False, "nothing")

@@ -10,6 +10,7 @@ import json
 import re
 import sqlite3
 import threading
+import time
 import urllib.parse
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -125,13 +126,13 @@ def server(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     return server
 
 
-def wait_until(page: Page, condition: Callable[[], bool], what: str) -> None:
+def page_until(page: Page, condition: Callable[[], bool], what: str) -> None:
     """Handle the page's events until a condition holds, failing after `WAIT_S`."""
-    for _ in range(int(WAIT_S / 0.01)):
-        if condition():
-            return
+    deadline = time.monotonic() + WAIT_S
+    while not condition():
+        if time.monotonic() > deadline:
+            raise AssertionError(f"timed out waiting for {what}")
         page.wait_for_timeout(10)
-    raise AssertionError(f"timed out waiting for {what}")
 
 
 def mark(page: Page) -> None:
@@ -228,11 +229,11 @@ def test_stale_response_ignored(page: Page, server: LiveServer, new: str) -> Non
     held: dict[str, Route] = {}
     page.route(HASH_ROUTE, lambda route: held.__setitem__(query_of(route.request.url)["fragment"][0], route))
     page.goto(f"{server.url}/example.org/onto#Alpha")
-    wait_until(page, lambda: "Alpha" in held, "the request for #Alpha")
+    page_until(page, lambda: "Alpha" in held, "the request for #Alpha")
     page.evaluate(f"location.hash = '{new}'")
     shown = f"{EX}/onto#Beta" if new else TITLE
     if new:
-        wait_until(page, lambda: new in held, f"the request for #{new}")
+        page_until(page, lambda: new in held, f"the request for #{new}")
         page.wait_for_timeout(100)  # time for the aborted request's handler to run
         expect(page.locator("main h1")).to_have_text(TITLE)  # the served page, not an error
         held[new].continue_()
@@ -377,8 +378,11 @@ def test_background_polls_stop(page: Page, status_server: LiveServer) -> None:
     page.goto(f"{status_server.url}{STATUS}")
     expect(page.locator(".background-title")).to_have_text("After publishing")
     mark(page)
-    page.wait_for_timeout(POLL_S * 3 * 1000)
-    assert f"{status_server.url}{STATUS}?background" in polls
+    # A running poll's response swapped in replaces the section, which then lacks this property.
+    page.evaluate("document.getElementById('job-status').stale = true")
+    swapped = "(section => section !== null && section.stale !== true)(document.getElementById('job-status'))"
+    page_until(page, lambda: page.evaluate(swapped), "a running poll's response to be swapped in")
+    expect(page.locator(".background-title")).to_have_text("After publishing")
     status_server.app.state.usage_tables = FakeTables()  # the build has ended
     expect(page.locator(".background-title")).to_have_count(0)
     polls.clear()
@@ -677,8 +681,7 @@ def test_upload_pauses_status_polls(page: Page, status_server: LiveServer, monke
     polls: list[str] = []
     page.on("request", lambda request: polls.append(request.url) if "?background" in request.url else None)
     page.goto(f"{status_server.url}{UPLOAD}")
-    page.wait_for_timeout(POLL_S * 2000)
-    assert polls  # it polls before the upload
+    page_until(page, lambda: bool(polls), "a poll before the upload")
     page.set_input_files("#ontology", DATA / "routing.ttl")
     page.get_by_role("button", name="Upload").click()
     assert received.wait(WAIT_S)
@@ -687,8 +690,7 @@ def test_upload_pauses_status_polls(page: Page, status_server: LiveServer, monke
     assert len(polls) == sent
     refuse.set()
     expect(page.get_by_role("alert")).to_have_text("The upload was refused: held, then refused")
-    page.wait_for_timeout(POLL_S * 4000)
-    assert len(polls) > sent
+    page_until(page, lambda: len(polls) > sent, "a poll after the refusal")
 
 
 @NO_JS
@@ -807,7 +809,7 @@ def test_hash_script_under_policy(page: Page, server: LiveServer) -> None:
     page.route(HASH_ROUTE, lambda route: route.fulfill(status=200, content_type="text/html", body=body))
     page.evaluate("location.hash = 'Delta'")
     expect(page.locator("main h1")).to_have_text("Delta")
-    wait_until(page, lambda: "script-src-attr" in violations(page), "the policy to block the handler")
+    page_until(page, lambda: "script-src-attr" in violations(page), "the policy to block the handler")
     assert page.evaluate("window.ran") is None
 
 
@@ -1022,7 +1024,7 @@ def watch_aborts(page: Page) -> None:
 
 def wait_aborted(page: Page, part: str) -> None:
     """Wait until htmx has aborted a request whose path contains `part`, so its response can't be handled."""
-    wait_until(page, lambda: any(part in path for path in page.evaluate("window.aborted")), f"htmx to abort {part}")
+    page_until(page, lambda: any(part in path for path in page.evaluate("window.aborted")), f"htmx to abort {part}")
 
 
 def let_through(route: Route) -> None:
@@ -1072,7 +1074,7 @@ def test_tab_click_while_loading(page: Page, server: LiveServer) -> None:
     mark(page)
     watch_aborts(page)
     tab(page, "Usage").click()
-    wait_until(page, lambda: bool(held), "the request for Usage's panel")
+    page_until(page, lambda: bool(held), "the request for Usage's panel")
     tab(page, "Overview").click()
     wait_aborted(page, "tab=usage")
     let_through(held[0])
@@ -1114,7 +1116,7 @@ def test_usage_label_fails(page: Page, server: LiveServer) -> None:
 
     page.route(re.compile(r"/_browl/usage-count\?"), fail)
     page.goto(f"{server.url}/example.org/plain")
-    wait_until(page, lambda: bool(failed), "the request for the Usage tab's label")
+    page_until(page, lambda: bool(failed), "the request for the Usage tab's label")
     page.wait_for_timeout(100)  # time for htmx and the tabs' script to handle the response
     expect(page).to_have_url(f"{server.url}/example.org/plain")
     expect(tab(page, "Usage")).to_have_text("Usage")
@@ -1750,14 +1752,14 @@ def test_panel_scrolls(page: Page, varied: LiveServer) -> None:
     heading = panel.get_by_role("heading", name="Annotations")
     panel.hover()
     page.mouse.wheel(0, 300)
-    wait_until(page, lambda: panel.evaluate("(each) => each.scrollTop") > 0, "the panel to scroll")
+    page_until(page, lambda: panel.evaluate("(each) => each.scrollTop") > 0, "the panel to scroll")
     panel.evaluate("(each) => { each.scrollTop = 0; }")
     page.get_by_role("tabpanel").focus()
     page.keyboard.press("Tab")
     expect(panel).to_be_focused()
     assert panel.evaluate("(each) => getComputedStyle(each).outlineStyle") == "solid"
     page.keyboard.press("End")
-    wait_until(page, lambda: panel.evaluate("(each) => each.scrollTop") > 0, "the panel to scroll")
+    page_until(page, lambda: panel.evaluate("(each) => each.scrollTop") > 0, "the panel to scroll")
     assert abs(box(heading)["y"] - box(panel)["y"]) < 2  # the heading stays at the top
     expect(panel.get_by_text(f"comment {MANY_VALUES - 1}", exact=True)).to_be_in_viewport()
     assert page.evaluate("window.scrollY") == 0
@@ -1769,7 +1771,7 @@ def test_panel_scrolls(page: Page, varied: LiveServer) -> None:
     page.keyboard.press("Tab")
     expect(axioms).to_be_focused()
     page.keyboard.press("End")
-    wait_until(page, lambda: axioms.evaluate("(each) => each.scrollTop") > 0, "the axioms panel to scroll")
+    page_until(page, lambda: axioms.evaluate("(each) => each.scrollTop") > 0, "the axioms panel to scroll")
     expect(axioms.get_by_text(f"<{EX}/super{MANY_VALUES - 1}>", exact=True)).to_be_in_viewport()
 
 
@@ -2105,7 +2107,7 @@ def test_toggle_restored_while_parsing(page: Page, varied: LiveServer) -> None:
     page.route("**/entity-page.js", lambda route: held.append(route))
     page.set_viewport_size(WIDE)
     page.goto(f"{varied.url}/example.org/{MANY}", wait_until="commit")
-    wait_until(page, lambda: bool(held), "the script's request")
+    page_until(page, lambda: bool(held), "the script's request")
     assert page.evaluate("document.readyState") == "loading"  # the parser waits for the script
     held[0].continue_()
     expect(one_page_toggle(page)).to_be_checked()
@@ -2325,7 +2327,7 @@ def test_copy_button(page: Page, headed: LiveServer, label: str, value: str) -> 
     page.clock.run_for(1000)
     page.evaluate("navigator.clipboard.writeText('')")
     button.click()
-    wait_until(page, lambda: clipboard(page) == value, "the second copy")
+    page_until(page, lambda: clipboard(page) == value, "the second copy")
     page.clock.run_for(1000)  # past the first click's moment
     expect_said(page, button, "Copied", label)
     page.clock.run_for(600)
@@ -2875,7 +2877,7 @@ def test_tab_click_while_page_loads(page: Page, paged: LiveServer) -> None:
     page.goto(f"{paged.url}{THING}?tab=usage")
     watch_aborts(page)
     pager_link(page, "Next").click()
-    wait_until(page, lambda: bool(held), "the request for the next page's panel")
+    page_until(page, lambda: bool(held), "the request for the next page's panel")
     with page.expect_request(PANEL):
         tab(page, "Overview").click()
     wait_aborted(page, "page=2")
@@ -2902,7 +2904,7 @@ def test_selected_tab_click_while_page_loads(page: Page, paged: LiveServer, step
         page.route(re.compile(r"\?tab=usage&panel=1"), lambda route: held.append(route))
         page.go_back()
         number, query = 1, "?tab=usage"
-    wait_until(page, lambda: bool(held), "the request for the page's panel")
+    page_until(page, lambda: bool(held), "the request for the page's panel")
     tab(page, USAGE_LABEL).click()
     let_through(held[0])
     expect(page).to_have_url(f"{paged.url}{THING}{query}")
@@ -2917,7 +2919,7 @@ def test_usage_next_twice_while_loading(page: Page, paged: LiveServer) -> None:
     page.route(re.compile(r"page=2&panel=1"), lambda route: held.append(route), times=1)
     watch_aborts(page)
     pager_link(page, "Next").click()
-    wait_until(page, lambda: bool(held), "the request for the next page's panel")
+    page_until(page, lambda: bool(held), "the request for the next page's panel")
     pager_link(page, "Next").click()
     wait_aborted(page, "page=2")
     let_through(held[0])
@@ -2935,7 +2937,7 @@ def test_usage_next_while_back_loads(page: Page, paged: LiveServer) -> None:
     held: list[Route] = []
     page.route(re.compile(r"page=2&panel=1"), lambda route: held.append(route), times=1)
     page.go_back()
-    wait_until(page, lambda: bool(held), "the request for page 2's panel")
+    page_until(page, lambda: bool(held), "the request for page 2's panel")
     pager_link(page, "Next").click()  # page 3's, still shown
     expect(page).to_have_url(f"{paged.url}{THING}?tab=usage&page=4")
     expect_usage_page(page, 4)
@@ -3966,7 +3968,7 @@ def deep(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
 def expect_current_in_view(page: Page) -> None:
     """Check that the column has scrolled within itself to show the page's entity, on one line."""
     column = hierarchy_column(page)
-    wait_until(page, lambda: column.evaluate("(each) => each.scrollTop") > 0, "the column to scroll")
+    page_until(page, lambda: column.evaluate("(each) => each.scrollTop") > 0, "the column to scroll")
     shown, item = box(column), box(column.locator('[aria-current="page"]'))
     assert item["height"] < 30  # on one line
     assert shown["y"] <= item["y"] and item["y"] + item["height"] <= shown["y"] + shown["height"]
@@ -4405,7 +4407,7 @@ def test_shortcut_setting_before_drawn(page: Page, searchable: LiveServer) -> No
     held: list[Route] = []
     page.route("**/search.js", lambda route: held.append(route))
     page.goto(f"{searchable.url}/_browl/search", wait_until="commit")
-    wait_until(page, lambda: bool(held), "the script's request")
+    page_until(page, lambda: bool(held), "the script's request")
     # The parser waits for the script: it hasn't gone past it, to entity-page.js's.
     assert page.evaluate("document.querySelector('script[src$=\"/entity-page.js\"]')") is None
     held[0].continue_()
@@ -5047,10 +5049,10 @@ def test_search_only_latest_shown(page: Page, searchable: LiveServer) -> None:
     page.on("requestfailed", lambda request: failed.append(request.url))
     page.route(SUGGEST, lambda route: held.append(route) if "q=m&" in route.request.url + "&" else route.continue_())
     box = typed(page, searchable, "m")
-    wait_until(page, lambda: bool(held), "the first request")
+    page_until(page, lambda: bool(held), "the first request")
     box.fill("myo")
     expect(page.get_by_role("option")).to_have_count(3)
-    wait_until(page, lambda: held[0].request.url in failed, "htmx to abort the first request")
+    page_until(page, lambda: held[0].request.url in failed, "htmx to abort the first request")
     with contextlib.suppress(PlaywrightError):
         held[0].continue_()
     expect(page.get_by_role("option")).to_have_count(3)
@@ -5109,7 +5111,7 @@ def test_search_escape_outlasts_pending_answer(page: Page, searchable: LiveServe
     listbox = page.get_by_role("listbox", name="Suggestions")
     expect(listbox.get_by_role("option")).to_have_count(2)
     box.fill("myo")
-    wait_until(page, lambda: bool(held), "the request for myo")
+    page_until(page, lambda: bool(held), "the request for myo")
     box.press("Escape")
     expect(listbox).to_be_hidden()
     held[0].continue_()
@@ -5125,11 +5127,11 @@ def test_search_cleared_box_ignores_pending_answer(page: Page, searchable: LiveS
     page.on("requestfailed", lambda request: failed.append(request.url))
     page.route(SUGGEST, lambda route: held.append(route) if "q=myo&" in route.request.url + "&" else route.continue_())
     box = typed(page, searchable, "myo")
-    wait_until(page, lambda: bool(held), "the request for myo")
+    page_until(page, lambda: bool(held), "the request for myo")
     with page.expect_response(lambda response: "q=&" in response.url + "&"):
         box.press("Escape")  # the list isn't open, so this clears the box
     expect(box).to_have_value("")
-    wait_until(page, lambda: held[0].request.url in failed, "htmx to abort the request for myo")
+    page_until(page, lambda: held[0].request.url in failed, "htmx to abort the request for myo")
     with contextlib.suppress(PlaywrightError):
         held[0].continue_()
     expect(page.locator("#site-search-list [role=option]")).to_have_count(0)

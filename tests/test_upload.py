@@ -37,7 +37,7 @@ from browl.upload import (
     sniff_syntax,
     upload_path,
 )
-from tests.helpers import make_app, make_settings
+from tests.helpers import make_app, make_settings, until
 
 UPLOAD = "/_browl/admin/upload"
 UPLOAD_WAIT = "A load is running; you can upload once it ends."
@@ -924,9 +924,8 @@ async def test_upload_progress_streamed(data_dir: Path, monkeypatch: pytest.Monk
     async def receive() -> Message:
         nonlocal sent
         if sent:  # the claim is made in the first chunk
-            async with asyncio.timeout(2):
-                while runner.state.upload_bytes != sum(map(len, file_chunks[:sent])):
-                    await asyncio.sleep(0.005)
+            size = sum(map(len, file_chunks[:sent]))
+            await until(lambda: runner.state.upload_bytes == size, f"the size recorded to reach {size}")
         sent += 1
         return {"type": "http.request", "body": messages.pop(0), "more_body": bool(messages)}
 
