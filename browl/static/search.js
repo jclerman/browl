@@ -20,6 +20,15 @@
     save: "save-filters",
     clear: "clear-filters",
     note: "saved-filters-note",
+    again: "suggest-again", // one of the box's `hx-trigger`s
+  };
+  // The search page's note on the saved filters.
+  const SAID = {
+    saved: "Searches from other pages use your saved filters.",
+    applied: "Searches from any page now use these filters.",
+    cleared: "Searches from other pages are no longer filtered.",
+    refused: "Not saved: this browser doesn't let the site keep them.",
+    unknownLoad: "Not saved: reload the page and try again.",
   };
 
   // Settings, each stored as JSON under its `browl.…` key. A setting's value is its fallback if none is stored, if
@@ -179,12 +188,13 @@
   const isPair = (pair) =>
     Array.isArray(pair) && pair.length === 2 && FILTERS.names.includes(pair[0]) && typeof pair[1] === "string";
 
-  // The served ontology's load, as the page shows it; NaN if none is served.
+  // The served ontology's load, as the page shows it; NaN if the page doesn't say.
   const pageLoad = () => Number(document.getElementById(FORM)?.dataset.load ?? NaN);
 
-  // The saved filters, if saved under the page's load; none if what's stored isn't valid. Saved under an earlier load,
-  // they're for another ontology, or another version, whose properties may differ, so they're removed; under a later
-  // one, this page is older than the filters, which are kept for the pages that aren't.
+  // The saved filters, if valid and saved under the page's load. Filters saved under another load may name properties
+  // this ontology lacks, which would make every search "not found", so they're ignored. They aren't removed: a page
+  // still open on an older load mustn't delete filters just saved under a newer one, and a load's time isn't
+  // guaranteed to grow (the clock may be set back). Saving again replaces them.
   function savedFilters() {
     const saved = setting(FILTERS.key, null);
     const valid =
@@ -193,27 +203,20 @@
       Number.isSafeInteger(saved.load) &&
       Array.isArray(saved.filters) &&
       saved.filters.every(isPair);
-    const load = pageLoad();
-    if (!valid || Number.isNaN(load) || saved.load > load) {
-      return [];
-    }
-    if (saved.load < load) {
-      removeSetting(FILTERS.key);
-      return [];
-    }
-    return saved.filters;
+    return valid && saved.load === pageLoad() ? saved.filters : [];
   }
 
-  // The search page's filters, as checked: those the form would submit, but `values=all`, the default.
+  // The search page's filters, as checked: those the form would submit, but `values=all`, the default. Not the saved
+  // filters' hidden fields, which carry `form=` too.
   const pageFilters = () =>
-    [...document.querySelectorAll(`input[form="${FORM}"][name]:checked`)]
+    [...document.querySelectorAll(`input[form="${FORM}"][name]:checked:not(.saved-filter)`)]
       .map((input) => [input.name, input.value])
       .filter((pair) => isPair(pair) && !(pair[0] === "values" && pair[1] === "all"));
 
-  // The saved filters, as the form's hidden fields, which the box's suggestions include (`hx-include`) and the form
-  // submits, and "Filtered" shows; but not on the search page, whose own filters the box uses there. There, the
-  // settings group says whether filters are saved, unless `said` says what just happened. The bar's link to the
-  // search page checks them there, on every page.
+  // Show the saved filters. Except on the search page, which uses its own, they become the bar's form's hidden fields,
+  // which the suggestions include (`hx-include`) and the form submits, and "Filtered" shows. On every page, the bar's
+  // link to the search page carries them. On the search page, the settings group's note says whether filters are
+  // saved, or `said`, what just happened.
   function applyFilters(said) {
     const form = document.getElementById(FORM);
     if (!form) {
@@ -223,7 +226,7 @@
       field.remove();
     }
     const saved = savedFilters();
-    const own = document.querySelector(`input[form="${FORM}"][name]`) !== null;
+    const own = document.querySelector(`input[form="${FORM}"][name]:not(.saved-filter)`) !== null;
     const applied = own ? [] : saved;
     for (const [name, value] of applied) {
       const field = document.createElement("input");
@@ -234,8 +237,8 @@
     document.getElementById(FILTERS.indicator).hidden = !applied.length;
     const link = form.querySelector(FILTERS.link);
     if (link) {
-      link.dataset.path ??= link.getAttribute("href");
-      link.href = saved.length ? `${link.dataset.path}?${new URLSearchParams(saved)}` : link.dataset.path;
+      const path = form.getAttribute("action");
+      link.href = saved.length ? `${path}?${new URLSearchParams(saved)}` : path;
     }
     const clear = document.getElementById(FILTERS.clear);
     if (clear) {
@@ -243,33 +246,43 @@
     }
     const note = document.getElementById(FILTERS.note);
     if (note) {
-      note.textContent = said ?? (saved.length ? "Searches from other pages use your saved filters." : "");
+      note.textContent = said ?? (saved.length ? SAID.saved : "");
     }
   }
 
+  // Saving none clears them. Without the page's load, filters couldn't be tied to it, so they aren't saved.
   function saveFilters() {
     const filters = pageFilters();
-    let said;
     if (!filters.length) {
-      removeSetting(FILTERS.key);
-      said = "Searches from other pages are no longer filtered.";
-    } else if (setSetting(FILTERS.key, { load: pageLoad(), filters })) {
-      said = "Searches from any page now use these filters.";
-    } else {
-      said = "Not saved: this browser doesn't let the site keep them.";
+      clearFilters();
+      return;
     }
-    applyFilters(said);
+    const load = pageLoad();
+    if (Number.isNaN(load)) {
+      applyFilters(SAID.unknownLoad);
+    } else {
+      applyFilters(setSetting(FILTERS.key, { load, filters }) ? SAID.applied : SAID.refused);
+    }
   }
 
-  // Cleared from the bar, the focus goes to the box, as the control is gone; the box's suggestions were the filters'.
-  function clearFilters(fromBar) {
+  // Clear the saved filters. The control pressed may be hidden by it, so the focus moves on: on the search page to the
+  // save button, from the bar to the box. The box's suggestions were the filters', so they're asked for again without
+  // them, which replaces (`hx-sync`) any request still under way; or, for a blank box, it's aborted.
+  function clearFilters(fromBar = false) {
     removeSetting(FILTERS.key);
-    applyFilters(fromBar ? undefined : "Searches from other pages are no longer filtered.");
-    if (fromBar) {
-      const { box, list, status } = parts();
-      list.replaceChildren();
-      status.textContent = "";
-      box.focus();
+    applyFilters(fromBar ? undefined : SAID.cleared);
+    if (!fromBar) {
+      document.getElementById(FILTERS.save)?.focus();
+      return;
+    }
+    const { box, list, status } = parts();
+    list.replaceChildren();
+    status.textContent = "";
+    box.focus();
+    if (box.value) {
+      box.dispatchEvent(new Event(FILTERS.again));
+    } else {
+      htmx.trigger(box, "htmx:abort");
     }
   }
 

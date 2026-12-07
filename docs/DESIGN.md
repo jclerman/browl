@@ -1115,7 +1115,7 @@ offset, for paging, and says whether more results follow.
 at index and query time.
 
 **Proposed: wider search** (U-49, U-50, A-11, O-13; P-44, P-46). Not yet built; the rest of this section
-describes search as built (P-19, P-20, P-41, P-42, P-43).
+describes search as built (P-19, P-20, P-41, P-42).
 
 - **Prose** (U-50, P-46). An FTS5 table over the prose values, with external content, so it holds only its index:
   the `unicode61` tokenizer, accents removed, and prefix indexes of 1–3 characters. A query requires each of its
@@ -2144,32 +2144,25 @@ too (P-38), and the JSON API's (P-33).
   each scroll within the window, as an entity page fills it (U-30), so the filters stay in view while the results
   scroll; otherwise they stack and the page scrolls as one. The bar links to the page, "Advanced search", beside the
   box, so its filters can be set before searching; the autocomplete's "All results…" opens it too.
-- **Saved filters** (U-48, P-43). There's one search box, but two kinds of search: from the results page, which
-  uses the page's filters, and from any other page, which by default uses none. The results page's "In this browser"
-  group has a button, "Search with these filters from every page", which saves the filters as checked for searches
-  from other pages; using filters on the results page doesn't save them, so a one-off search never narrows the others
-  unnoticed.
-  - **Stored** by `static/search.js` in `localStorage` (`browl.searchFilters`), as JSON: `{load, filters}`, the
-    filters `[name, value]` pairs as the form submits them, `values=all` left out, so saving none clears them;
-    anything else stored is ignored.
-  - **Tied to the ontology's load:** `load` is when the served ontology's load started (`Meta.loaded_at`, in
-    microseconds since the epoch), which the bar's form gives as `data-load`; a rebuild keeps it, and each upload
-    changes it, even of the same ontology, whose properties may have changed. A saved property the ontology lacks
-    would make every search "not found", so filters saved under an earlier load are removed when a page of a later one
-    reads them; a page older than the filters, still open in another tab, ignores them but leaves them.
-  - **Applied** on every page but the results page: added to the bar's form as hidden fields, with
-    `form="site-search"`, so the suggestions include them (`hx-include`) and submitting sends them; the results page's
-    "All results…" link carries them too. There the bar shows "Filtered ×", a button named "Filtered: stop filtering
-    searches", which clears them and moves the focus to the box, emptying its list, whose suggestions were the
-    filters'. On every page, the bar's "Advanced search" link carries them, so the results page opens with them
-    checked.
-  - **On the results page** the URL keeps its own filters, which belong to the bar's form there, with or without JS,
-    so the saved ones aren't added and "Filtered" isn't shown. Its group says whether filters are saved, with a "Stop
-    filtering searches from other pages" button, and a status line confirms saving or clearing, or says that the
-    browser's storage refused them.
-  - **Fallbacks:** blocked storage leaves searches unfiltered, as does no JS, which hides the group. Another tab's
-    change, and a page from the back-forward cache, are followed, as the `/` shortcut's setting is. URLs stay the same
-    for every visitor, so the page cache (2.10) is unaffected.
+- **Saved filters** (U-48, P-43). There's one box, but a search from the results page uses the page's filters, and
+  one from any other page uses none. A button in the results page's "In this browser" group saves the filters as
+  checked for searches from other pages; using filters there saves nothing, so a one-off search never narrows the
+  others unnoticed. Saving none clears them.
+  - **Stored** by `static/search.js` in `localStorage` (`browl.searchFilters`) as `{load, filters}`: the `[name,
+    value]` pairs the form submits, `values=all` left out. Anything else stored is ignored.
+  - **Tied to the load:** `load` is when the served ontology's load started (`Meta.loaded_at`, in microseconds), the
+    bar's form's `data-load`. A rebuild keeps it; each upload changes it, even of the same ontology, whose properties
+    may differ, and a saved property it lacks would make every search "not found". So filters saved under another load
+    are ignored. They aren't removed, since a page still open on an older load mustn't delete filters saved under a
+    newer one, and a load's time needn't grow (the clock may be set back); saving again replaces them. Without
+    `data-load` nothing is saved.
+  - **Applied** on every page but the results page, as the bar's form's hidden fields, so the suggestions
+    (`hx-include`), the suggestions' "All results…" and submitting use them; the bar shows a "Filtered" button that
+    clears them. On every page the bar's "Advanced search" link carries them, so the results page opens with them
+    checked. The results page's URL keeps its own filters, which belong to the bar's form there, JS or not.
+  - **Fallbacks:** blocked storage and no JS leave searches unfiltered. Another tab's change, and a page from the
+    back-forward cache, are followed, as the `/` shortcut's setting is. URLs stay the same for every visitor, so the
+    page cache (2.10) is unaffected.
 - **Input**: invalid parameters, and repeats of those 2.13 doesn't list as repeated, get the "not found" page, as tree
   pages do. A blank query finds nothing: an empty fragment, which closes the list, or the form alone.
 - **No server-side deadline** (from P-19's review): each query's cost is already bounded (§2.6, Bounds), and the
