@@ -122,9 +122,10 @@ The **Advanced search** page lists every result, with filters:
 
 ![The Advanced search page for "dog": filters by entity type, property and values on the left, results on the right](screenshots/search-results.png)
 
-To keep filters for the search box on every page, set them and press **Use these filters in the search box**, in the
-page's "In this browser" section. The box then shows **Filtered ×**; press it to go back to searching without filters.
-They're kept in this browser only, and the Advanced search page always uses its own filters.
+A search from the Advanced search page uses its filters; a search from any other page uses none. To filter those
+too, set the filters and press **Search with these filters from every page**, in the page's "In this browser" section.
+The search box then shows **Filtered ×**; press it to stop filtering. The filters are kept in this browser only, until
+the site loads a new ontology or a new version of it, and **Advanced search** opens with them checked.
 
 Search finds named individuals too.
 

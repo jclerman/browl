@@ -1,6 +1,6 @@
 // The navigation bar's search box: a WAI-ARIA combobox over htmx's suggestions (U-10, U-17; DESIGN.md §2.9, Search),
-// its `/` shortcut, the filters saved for it (P-43), and the search page's settings, kept in this browser. Not deferred, so a setting is applied before
-// the page is first drawn.
+// its `/` shortcut, and the filters saved for it (P-43) and the search page's other settings, kept in this browser.
+// Not deferred, so a setting is applied before the page is first drawn.
 (() => {
   "use strict";
   const BOX = "site-search-box";
@@ -9,12 +9,14 @@
   const SETTINGS = ".search-settings"; // the search page's settings, hidden in the markup as they need this script
   const FORM = "site-search";
   const SHORTCUT = { key: "browl.slashShortcut", control: "slash-shortcut" };
-  // Filters saved on the search page, which the box uses on other pages: [name, value] pairs as the form submits them,
-  // defaults left out (DESIGN.md §2.9, Search).
+  // Filters saved on the search page, which searches from other pages use (DESIGN.md §2.9, Search), stored as
+  // `{ load, filters }`: the served ontology's load they were saved under (the form's `data-load`), and [name, value]
+  // pairs as the form submits them, defaults left out.
   const FILTERS = {
     key: "browl.searchFilters",
     names: ["type", "property", "values"],
     indicator: "site-search-filtered",
+    link: ".search-page-link",
     save: "save-filters",
     clear: "clear-filters",
     note: "saved-filters-note",
@@ -177,10 +179,29 @@
   const isPair = (pair) =>
     Array.isArray(pair) && pair.length === 2 && FILTERS.names.includes(pair[0]) && typeof pair[1] === "string";
 
-  // The saved filters; none if what's stored isn't a list of pairs.
+  // The served ontology's load, as the page shows it; NaN if none is served.
+  const pageLoad = () => Number(document.getElementById(FORM)?.dataset.load ?? NaN);
+
+  // The saved filters, if saved under the page's load; none if what's stored isn't valid. Saved under an earlier load,
+  // they're for another ontology, or another version, whose properties may differ, so they're removed; under a later
+  // one, this page is older than the filters, which are kept for the pages that aren't.
   function savedFilters() {
-    const saved = setting(FILTERS.key, []);
-    return Array.isArray(saved) && saved.every(isPair) ? saved : [];
+    const saved = setting(FILTERS.key, null);
+    const valid =
+      saved !== null &&
+      typeof saved === "object" &&
+      Number.isSafeInteger(saved.load) &&
+      Array.isArray(saved.filters) &&
+      saved.filters.every(isPair);
+    const load = pageLoad();
+    if (!valid || Number.isNaN(load) || saved.load > load) {
+      return [];
+    }
+    if (saved.load < load) {
+      removeSetting(FILTERS.key);
+      return [];
+    }
+    return saved.filters;
   }
 
   // The search page's filters, as checked: those the form would submit, but `values=all`, the default.
@@ -191,7 +212,8 @@
 
   // The saved filters, as the form's hidden fields, which the box's suggestions include (`hx-include`) and the form
   // submits, and "Filtered" shows; but not on the search page, whose own filters the box uses there. There, the
-  // settings group says whether filters are saved, unless `said` says what just happened.
+  // settings group says whether filters are saved, unless `said` says what just happened. The bar's link to the
+  // search page checks them there, on every page.
   function applyFilters(said) {
     const form = document.getElementById(FORM);
     if (!form) {
@@ -210,13 +232,18 @@
       form.append(field);
     }
     document.getElementById(FILTERS.indicator).hidden = !applied.length;
+    const link = form.querySelector(FILTERS.link);
+    if (link) {
+      link.dataset.path ??= link.getAttribute("href");
+      link.href = saved.length ? `${link.dataset.path}?${new URLSearchParams(saved)}` : link.dataset.path;
+    }
     const clear = document.getElementById(FILTERS.clear);
     if (clear) {
       clear.hidden = !saved.length;
     }
     const note = document.getElementById(FILTERS.note);
     if (note) {
-      note.textContent = said ?? (saved.length ? "The search box on other pages uses saved filters." : "");
+      note.textContent = said ?? (saved.length ? "Searches from other pages use your saved filters." : "");
     }
   }
 
@@ -225,9 +252,9 @@
     let said;
     if (!filters.length) {
       removeSetting(FILTERS.key);
-      said = "Saved: the search box on other pages searches without filters.";
-    } else if (setSetting(FILTERS.key, filters)) {
-      said = "Saved: the search box on other pages uses these filters.";
+      said = "Searches from other pages are no longer filtered.";
+    } else if (setSetting(FILTERS.key, { load: pageLoad(), filters })) {
+      said = "Searches from any page now use these filters.";
     } else {
       said = "Not saved: this browser doesn't let the site keep them.";
     }
@@ -237,7 +264,7 @@
   // Cleared from the bar, the focus goes to the box, as the control is gone; the box's suggestions were the filters'.
   function clearFilters(fromBar) {
     removeSetting(FILTERS.key);
-    applyFilters(fromBar ? undefined : "Cleared: the search box on other pages searches without filters.");
+    applyFilters(fromBar ? undefined : "Searches from other pages are no longer filtered.");
     if (fromBar) {
       const { box, list, status } = parts();
       list.replaceChildren();

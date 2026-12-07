@@ -31,8 +31,10 @@
       </span>
       {% endif %}
       {# The search box (U-10, U-17; DESIGN.md §2.9, Search; `static/search.js`). #}
-      {# On the search page, the page's filters belong to this form, and the box holds the page's query. #}
-      <form id="site-search" class="site-search" action="{{ frame.search }}" method="get" role="search">
+      {# On the search page, the page's filters belong to this form, and the box holds the page's query. `data-load`
+         is the served ontology's load, which filters saved for the box are tied to (`static/search.js`). #}
+      <form id="site-search" class="site-search" action="{{ frame.search }}" method="get" role="search"
+            {%- if frame.load is not none %} data-load="{{ frame.load }}"{% endif %}>
         <label for="site-search-box" class="visually-hidden">Search the ontology</label>
         {# The magnifier and the `/` shortcut's hint are decorative: the label names the box, and `aria-keyshortcuts`
            gives the shortcut. The hint follows the box, so the stylesheet hides it on focus or with text. #}
@@ -53,8 +55,9 @@
            the form as hidden fields; a click clears them. Not on the search page, whose own filters the box uses. Its
            name starts with its visible text (WCAG 2.5.3). #}
         <button type="button" id="site-search-filtered" class="search-filtered" hidden
-                aria-label="Filtered: clear the search box's saved filters">Filtered ×</button>
-        {# The full results page, with its filters, without having to search first. #}
+                aria-label="Filtered: stop filtering searches">Filtered ×</button>
+        {# The full results page, with its filters, without having to search first; with JS, with the saved filters
+           checked. #}
         <a class="search-page-link" href="{{ frame.search }}">Advanced search</a>
       </form>
       {# A menu on narrow screens; on wide ones the stylesheet shows its links in the bar, and hides its button. #}

@@ -23,7 +23,7 @@ from browl.pages import (
     STATIC_DIR,
     TREES,
 )
-from tests.helpers import AUTH_ON, derived_stage, make_app
+from tests.helpers import AUTH_ON, LOADED_AT, derived_stage, make_app
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -193,6 +193,25 @@ def test_search_box_shortcut(client: TestClient) -> None:
     assert "title" not in field  # no tooltip: the hint shows the shortcut until the box is in use
     assert key == {"class": "search-key", "aria-hidden": "true"}
     assert page.search_box_text.strip() == "/"
+
+
+def search_form_load(page: str) -> str | None:
+    """Return the search form's `data-load`, the served ontology's load; None if it has none."""
+    form = re.search(r'<form id="site-search"[^>]*>', page)
+    assert form is not None
+    load = re.search(r'data-load="(\d+)"', form[0])
+    return None if load is None else load[1]
+
+
+def test_search_form_load(app: FastAPI) -> None:
+    """Check that the search form gives the served ontology's load, which saved filters are tied to; none without one.
+
+    In microseconds since the epoch, from when the load started, which a rebuild keeps (DESIGN.md §2.9, Search).
+    """
+    with TestClient(app) as client:
+        assert search_form_load(client.get("/_browl/admin/upload").text) is None
+        run(client, app)
+        assert search_form_load(client.get("/onto").text) == str(round(LOADED_AT.timestamp() * 1_000_000))
 
 
 @pytest.mark.parametrize("loaded", [False, True])

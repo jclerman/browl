@@ -2144,22 +2144,32 @@ too (P-38), and the JSON API's (P-33).
   each scroll within the window, as an entity page fills it (U-30), so the filters stay in view while the results
   scroll; otherwise they stack and the page scrolls as one. The bar links to the page, "Advanced search", beside the
   box, so its filters can be set before searching; the autocomplete's "All results…" opens it too.
-- **Saved filters** (U-48, P-43). The results page's "In this browser" group has a button, "Use these filters in the
-  search box", which saves the filters as checked for the box on other pages; using filters on the results page
-  doesn't save them, so a one-off search never narrows the box unnoticed. `static/search.js` keeps them in
-  `localStorage` (`browl.searchFilters`, as JSON: `[name, value]` pairs as the form submits them, `values=all` left
-  out, so saving none clears them; anything else stored is ignored), and on every page but the results page adds them
-  to the bar's form as hidden fields, with `form="site-search"`, so its suggestions include them (`hx-include`) and
-  submitting sends them; the results page's "All results…" link carries them too. There the bar shows "Filtered ×", a
-  button named "Filtered: clear the search box's saved filters", which clears them and moves the focus to the box,
-  emptying its list, whose suggestions were the filters'. The results page's URL keeps its own filters, which belong to
-  the bar's form there, with or without JS, so the saved ones aren't added and "Filtered" isn't shown; its group says
-  whether filters are saved, with a "Clear saved filters" button, and a status line confirms saving or clearing, or
-  says that the browser's storage refused them. Blocked storage leaves the box searching with the defaults, as does
-  no JS, which hides the button with the group. Another tab's change, and a page from the back-forward cache, are
-  followed, as the `/` shortcut's setting is. URLs stay the same for every visitor, so the page cache (2.10) is
-  unaffected. Saved filters aren't tied to the served ontology: if a later one lacks a saved property, the box's
-  searches get "not found" until the visitor clears them with "Filtered".
+- **Saved filters** (U-48, P-43). There's one search box, but two kinds of search: from the results page, which
+  uses the page's filters, and from any other page, which by default uses none. The results page's "In this browser"
+  group has a button, "Search with these filters from every page", which saves the filters as checked for searches
+  from other pages; using filters on the results page doesn't save them, so a one-off search never narrows the others
+  unnoticed.
+  - **Stored** by `static/search.js` in `localStorage` (`browl.searchFilters`), as JSON: `{load, filters}`, the
+    filters `[name, value]` pairs as the form submits them, `values=all` left out, so saving none clears them;
+    anything else stored is ignored.
+  - **Tied to the ontology's load:** `load` is when the served ontology's load started (`Meta.loaded_at`, in
+    microseconds since the epoch), which the bar's form gives as `data-load`; a rebuild keeps it, and each upload
+    changes it, even of the same ontology, whose properties may have changed. A saved property the ontology lacks
+    would make every search "not found", so filters saved under an earlier load are removed when a page of a later one
+    reads them; a page older than the filters, still open in another tab, ignores them but leaves them.
+  - **Applied** on every page but the results page: added to the bar's form as hidden fields, with
+    `form="site-search"`, so the suggestions include them (`hx-include`) and submitting sends them; the results page's
+    "All results…" link carries them too. There the bar shows "Filtered ×", a button named "Filtered: stop filtering
+    searches", which clears them and moves the focus to the box, emptying its list, whose suggestions were the
+    filters'. On every page, the bar's "Advanced search" link carries them, so the results page opens with them
+    checked.
+  - **On the results page** the URL keeps its own filters, which belong to the bar's form there, with or without JS,
+    so the saved ones aren't added and "Filtered" isn't shown. Its group says whether filters are saved, with a "Stop
+    filtering searches from other pages" button, and a status line confirms saving or clearing, or says that the
+    browser's storage refused them.
+  - **Fallbacks:** blocked storage leaves searches unfiltered, as does no JS, which hides the group. Another tab's
+    change, and a page from the back-forward cache, are followed, as the `/` shortcut's setting is. URLs stay the same
+    for every visitor, so the page cache (2.10) is unaffected.
 - **Input**: invalid parameters, and repeats of those 2.13 doesn't list as repeated, get the "not found" page, as tree
   pages do. A blank query finds nothing: an empty fragment, which closes the list, or the form alone.
 - **No server-side deadline** (from P-19's review): each query's cost is already bounded (§2.6, Bounds), and the
