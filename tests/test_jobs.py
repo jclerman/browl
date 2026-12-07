@@ -953,6 +953,37 @@ async def test_on_ready_cancelled(data_dir: Path) -> None:
     assert runner.state.stage == Stage.READY
 
 
+async def test_on_ready_cancelled_twice(data_dir: Path) -> None:
+    """Check that a repeated cancel, as an anyio scope's, still waits for the after-ready work, under the lock."""
+    started, release = asyncio.Event(), asyncio.Event()
+    finished: list[int] = []
+
+    async def on_ready(context: JobContext) -> None:
+        started.set()
+        await release.wait()
+        finished.append(context.generation)
+
+    runner = await JobRunner.open(make_settings(), on_ready=on_ready)
+    await runner.start()
+    job = runner._task
+    assert job is not None
+    await started.wait()  # so the job, which started this work, is waiting for it
+    for _ in range(2):
+        job.cancel()
+        await asyncio.sleep(0)
+    done, _ = await asyncio.wait({job}, timeout=0.1)
+    assert not done  # still waiting for the after-ready work
+    other = JobLock(data_dir / JOB_LOCK)
+    assert not other.acquire()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await job
+    assert finished == [1]
+    assert other.acquire()
+    other.release()
+    await runner.close()
+
+
 READY = JobState(
     generation=3,
     stage=Stage.READY,
