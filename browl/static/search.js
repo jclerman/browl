@@ -1,13 +1,42 @@
 // The navigation bar's search box: a WAI-ARIA combobox over htmx's suggestions (U-10, U-17; DESIGN.md §2.9, Search),
-// its `/` shortcut, and the search page's settings, kept in this browser. Not deferred, so a setting is applied before
-// the page is first drawn.
+// its `/` shortcut, and the filters saved for it (P-43) and the search page's other settings, kept in this browser.
+// Not deferred, so a setting is applied before the page is first drawn.
 (() => {
   "use strict";
   const BOX = "site-search-box";
   const LIST = "site-search-list";
   const STATUS = "site-search-status";
-  const SETTINGS = ".search-settings"; // the search page's settings, hidden in the markup as they need this script
+  // What the markup hides as it needs this script: the search page's settings and saved filters' row.
+  const NEEDS_JS = ".search-settings, .saved-filters";
+  const FORM = "site-search";
   const SHORTCUT = { key: "browl.slashShortcut", control: "slash-shortcut" };
+  // Filters saved on the search page, which searches from other pages use (DESIGN.md §2.9, Search), stored as
+  // `{ load, filters }`: the served ontology's load they were saved under (the form's `data-load`), and [name, value]
+  // pairs as the form submits them, defaults left out.
+  const FILTERS = {
+    key: "browl.searchFilters",
+    names: ["type", "property", "values"],
+    indicator: "site-search-filtered", // "Filtered", in the bar
+    links: ".search-page-link, .search-filtered", // to the search page, with them checked
+    row: ".saved-filters",
+    save: "save-filters",
+    clear: "clear-filters",
+    show: "show-saved-filters",
+    note: "saved-filters-note",
+  };
+  // The search page's note on the saved filters, and its save button's labels.
+  const SAID = {
+    none: "None",
+    same: "These, applied to all searches",
+    differ: "Differ from these",
+    refused: "Not saved: this browser doesn't let the site keep them.",
+    unknownLoad: "Not saved: reload the page and try again.",
+  };
+  // Its first label is the template's.
+  const SAVE_AS = { first: document.getElementById(FILTERS.save)?.textContent, update: "Update" };
+  // What the row's last save or clear did, if the note must say so: said until the row's buttons are used again, a
+  // filter changes, or the settings are applied again (another tab's change, the back-forward cache).
+  let said;
 
   // Settings, each stored as JSON under its `browl.…` key. A setting's value is its fallback if none is stored, if
   // what is isn't JSON, or if storage fails, e.g. blocked; storing it then fails silently.
@@ -20,11 +49,21 @@
     }
   }
 
+  // Whether it was stored.
   function setSetting(key, value) {
     try {
       localStorage.setItem(key, JSON.stringify(value));
+      return true;
     } catch {
-      // not remembered
+      return false; // not remembered
+    }
+  }
+
+  function removeSetting(key) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // nothing could have been stored
     }
   }
   // Whether Escape closed the list since the box's text last changed: an answer to a request already pending, or
@@ -153,10 +192,150 @@
     }
   }
 
+  const isPair = (pair) =>
+    Array.isArray(pair) && pair.length === 2 && FILTERS.names.includes(pair[0]) && typeof pair[1] === "string";
+
+  // The served ontology's load, as the page shows it; NaN if the page doesn't say.
+  const pageLoad = () => Number(document.getElementById(FORM)?.dataset.load ?? NaN);
+
+  // The saved filters, if valid and saved under the page's load. Filters saved under another load may name properties
+  // this ontology lacks, which would make every search "not found", so they're ignored. They aren't removed: a page
+  // still open on an older load mustn't delete filters just saved under a newer one, and a load's time isn't
+  // guaranteed to grow (the clock may be set back). Saving again replaces them.
+  function savedFilters() {
+    const saved = setting(FILTERS.key, null);
+    const valid =
+      saved !== null &&
+      typeof saved === "object" &&
+      Number.isSafeInteger(saved.load) &&
+      Array.isArray(saved.filters) &&
+      saved.filters.every(isPair);
+    return valid && saved.load === pageLoad() ? saved.filters : [];
+  }
+
+  // The search page's filters, as checked: those the form would submit, but `values=all`, the default. Not the saved
+  // filters' hidden fields, which carry `form=` too.
+  const pageFilters = () =>
+    [...document.querySelectorAll(`input[form="${FORM}"][name]:checked:not(.saved-filter)`)]
+      .map((input) => [input.name, input.value])
+      .filter((pair) => isPair(pair) && !(pair[0] === "values" && pair[1] === "all"));
+
+  // Filters as a key, so two sets compare equal whatever their order.
+  const asKey = (filters) => JSON.stringify(filters.map((pair) => pair.join("\n")).sort());
+
+  // Show the saved filters. Except on the search page, which uses its own, they become the bar's form's hidden fields,
+  // which the suggestions include (`hx-include`) and the form submits, and "Filtered" shows. On every page, the links
+  // to the search page carry them. On the search page, the settings group says what saving would do.
+  function applyFilters() {
+    const form = document.getElementById(FORM);
+    if (!form) {
+      return;
+    }
+    for (const field of form.querySelectorAll(".saved-filter")) {
+      field.remove();
+    }
+    const saved = savedFilters();
+    const own = document.querySelector(`input[form="${FORM}"][name]:not(.saved-filter)`) !== null;
+    const applied = own ? [] : saved;
+    for (const [name, value] of applied) {
+      const field = document.createElement("input");
+      Object.assign(field, { type: "hidden", name, value, className: "saved-filter" });
+      field.setAttribute("form", FORM); // for `hx-include`
+      form.append(field);
+    }
+    document.getElementById(FILTERS.indicator).hidden = !applied.length;
+    const path = form.getAttribute("action");
+    for (const link of document.querySelectorAll(FILTERS.links)) {
+      link.href = saved.length ? `${path}?${new URLSearchParams(saved)}` : path;
+    }
+    showSaving(saved, path);
+  }
+
+  // On the search page: whether the filters checked are those saved, and the buttons that would change that. "Show"
+  // reloads the page, with its query, and the saved filters checked.
+  function showSaving(saved, path) {
+    const save = document.getElementById(FILTERS.save);
+    if (!save) {
+      return;
+    }
+    const checked = pageFilters();
+    const same = saved.length > 0 && asKey(saved) === asKey(checked);
+    save.hidden = same;
+    save.disabled = !checked.length;
+    if (checked.length) {
+      save.removeAttribute("title");
+    } else {
+      save.title = "Check a filter first";
+    }
+    save.textContent = saved.length ? SAVE_AS.update : SAVE_AS.first;
+    document.getElementById(FILTERS.clear).hidden = !saved.length;
+    const show = document.getElementById(FILTERS.show);
+    show.hidden = !saved.length || same;
+    const query = new URLSearchParams(window.location.search).get("q");
+    show.href = `${path}?${new URLSearchParams([...(query ? [["q", query]] : []), ...saved])}`;
+    // Written only if changed, as it's a live region.
+    const note = document.getElementById(FILTERS.note);
+    const text = said ?? (same ? SAID.same : saved.length ? SAID.differ : SAID.none);
+    if (note.textContent !== text) {
+      note.textContent = text;
+    }
+  }
+
+  // Saving none isn't offered: the button is disabled. Without the page's load, filters couldn't be tied to it, so they
+  // aren't saved.
+  function saveFilters() {
+    said = undefined;
+    const load = pageLoad();
+    if (Number.isNaN(load)) {
+      said = SAID.unknownLoad;
+    } else if (!setSetting(FILTERS.key, { load, filters: pageFilters() })) {
+      said = SAID.refused;
+    }
+    applyFilters();
+    focusRow();
+  }
+
+  // The button pressed may be hidden or disabled by what it did, so the focus moves to the row's first button shown
+  // and enabled, else the first filter. A browser may not have moved the focus off a hidden button yet.
+  function focusRow() {
+    const row = document.querySelector(FILTERS.row);
+    const focused = document.activeElement;
+    if (row && (!row.contains(focused) || focused.hidden || focused.disabled)) {
+      const next = [...row.querySelectorAll("button")].find((button) => !button.hidden && !button.disabled);
+      (next ?? document.querySelector(`input[form="${FORM}"][name]`))?.focus();
+    }
+  }
+
+  function clearFilters() {
+    said = undefined;
+    removeSetting(FILTERS.key);
+    applyFilters();
+    focusRow();
+  }
+
+  document.addEventListener("click", (event) => {
+    const id = event.target.closest?.("button")?.id;
+    if (id === FILTERS.save) {
+      saveFilters();
+    } else if (id === FILTERS.clear) {
+      clearFilters();
+    }
+  });
+
+  // On the search page, checking a filter may change what saving would do.
+  document.addEventListener("change", (event) => {
+    if (event.target.matches?.(`input[form="${FORM}"]`)) {
+      said = undefined;
+      applyFilters();
+    }
+  });
+
   // The stored settings; only `false` turns the shortcut off.
   function applySettings() {
+    said = undefined;
     applyShortcut(setting(SHORTCUT.key, true) !== false);
-    for (const group of document.querySelectorAll(`${SETTINGS}[hidden]`)) {
+    applyFilters();
+    for (const group of document.querySelectorAll(`${NEEDS_JS}[hidden]`)) {
       group.hidden = false;
     }
   }
@@ -175,7 +354,7 @@
     }
   });
   window.addEventListener("storage", (event) => {
-    if (event.key === SHORTCUT.key || event.key === null) {
+    if ([SHORTCUT.key, FILTERS.key, null].includes(event.key)) {
       applySettings();
     }
   });

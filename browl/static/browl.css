@@ -238,6 +238,30 @@ code {
   white-space: nowrap;
 }
 
+/* While the box searches with saved filters (`static/search.js`): a link to them, as an "on" chip. The sliders' knobs
+   are filled with the chip's color, so they break their lines. */
+.site-nav .search-filtered {
+  display: inline-flex;
+  flex: none;
+  gap: var(--sp-1);
+  align-items: center;
+  padding: var(--hairline) var(--sp-2);
+  color: var(--done-fg);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--done-bg);
+  border-radius: 999px;
+}
+
+.site-nav .search-filtered[hidden] {
+  display: none;
+}
+
+.search-filtered circle {
+  fill: var(--done-bg);
+}
+
 /* The box, with a magnifier at its start and the `/` shortcut's hint at its end (`static/search.js`). The text's room
    at each end: the icon's or the hint's width, at --sp-2 from the box's edge and from the text. */
 .search-box {
@@ -1264,12 +1288,18 @@ code {
 
 /* A legend inside its card, not on its edge. */
 .search-filters > fieldset > legend,
-.search-settings > legend,
 .upload-controls > fieldset > legend {
   float: left;
   width: 100%;
   margin-bottom: var(--sp-2);
   padding: 0;
+  font-weight: 600;
+}
+
+/* A title's hint, such as "(none checked: all)", stays secondary. */
+.search-filters > fieldset > legend small,
+.upload-controls > fieldset > legend small {
+  font-weight: normal;
 }
 
 .panel + .panel {
@@ -2071,6 +2101,37 @@ code {
 /* Under the filters, as their last card; the search page's settings kept in the browser (`static/search.js`). */
 .search-settings {
   margin: var(--sp-4) 0 0;
+}
+
+/* Under the filters' cards, outside them: what's saved, and the buttons that would change it, on one line as they
+   fit. */
+.saved-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+  align-items: baseline;
+  margin: var(--sp-3) 0 0;
+  font-size: var(--text-sm);
+}
+
+.saved-filters[hidden] {
+  display: none;
+}
+
+/* The label and the note, one live region, spaced as the row's items. */
+.saved-filters-state {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+  align-items: baseline;
+}
+
+.saved-filters-label {
+  font-weight: 600;
+}
+
+.saved-filters button {
+  font-size: inherit;
 }
 
 /* A wide, tall enough window: the form in a column on the left and the results in a panel on the right, each

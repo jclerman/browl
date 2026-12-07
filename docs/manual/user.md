@@ -28,7 +28,7 @@ On every page:
 
 - The ontology's name, linking to its home page.
 - The **search box**, with suggestions as you type ([Search](#search)). Press `/` anywhere to jump to it; the
-  Advanced search page's "In this browser" section turns that shortcut off.
+  Advanced search page's "Press / to search" checkbox turns that shortcut off.
   **Advanced search** opens the full search page, with filters.
 - Links to the tree pages, one for each kind of entity that has a hierarchy: **Classes**, **Object properties**,
   **Data properties** and **Annotation properties**; then **Individuals**, the list of every named individual
@@ -121,6 +121,13 @@ The **Advanced search** page lists every result, with filters:
   `rdfs:label` counts as a label).
 
 ![The Advanced search page for "dog": filters by entity type, property and values on the left, results on the right](screenshots/search-results.png)
+
+A search from the Advanced search page uses its filters; a search from any other page uses none. To filter those
+too, set the filters and press **Apply selected filters to all searches**, in the **Saved filters** row under them. The
+search box then shows **Filtered**; it opens the Advanced search page with the saved filters checked, as **Advanced
+search** does. There the row says whether the filters checked are the saved ones, and lets you **Show** the saved
+ones, **Update** them to those checked, or **Clear** them. The filters are kept in this browser only, until the site
+loads a new ontology or a new version of it.
 
 Search finds named individuals too.
 

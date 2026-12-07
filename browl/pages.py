@@ -121,19 +121,22 @@ _BIDI_CONTROLS = re.compile("[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 
 @dataclass(frozen=True)
 class OntologyLink:
-    """The served ontology's name and home page, for the navigation bar.
+    """The served ontology's name and home page, and its load, for the navigation bar.
 
     Attributes:
         name: Its display name, else its IRI, cut short (`cut_name`); None if it has neither.
         path: The home page's path, from the app's root; None if the ontology has no page.
         fragment: The home page's fragment, if its IRI is a hash IRI.
         title: Its display name, cut short; None if it has none. Page titles end with it.
+        load: When its load started (`browl.derived.Meta.loaded_at`), in microseconds since the epoch, which the
+            search box's saved filters are tied to (DESIGN.md §2.9, Search); None if no ontology is served.
     """
 
     name: str | None = None
     path: str | None = None
     fragment: str | None = None
     title: str | None = None
+    load: int | None = None
 
 
 NO_LINK = OntologyLink()
@@ -156,9 +159,10 @@ def read_ontology_link(connection: sqlite3.Connection) -> OntologyLink:
     name = title or (cut_name(meta.ontology_iri) if meta.ontology_iri else None)
     entities = entities_with_iri(connection, meta.ontology_iri) if meta.ontology_iri is not None else []
     page = next((entity for entity in entities if entity.type == EntityType.ONTOLOGY), None)
+    load = round(meta.loaded_at.timestamp() * 1_000_000)
     if page is None:
-        return OntologyLink(name, title=title)
-    return OntologyLink(name, page.path, page.fragment, title)
+        return OntologyLink(name, title=title, load=load)
+    return OntologyLink(name, page.path, page.fragment, title, load)
 
 
 def is_web_iri(iri: str) -> bool:
@@ -297,6 +301,7 @@ def frame_context(request: Request) -> dict[str, object]:
             "sign_in": route_href(request, "sign_in"),
             "sign_out": route_href(request, "sign_out"),
             "title_end": isolate(link.title) if link.title is not None else SITE_NAME,
+            "load": link.load,
             "site_name": SITE_NAME,
             "project": PROJECT_URL,
         }
