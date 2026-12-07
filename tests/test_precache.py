@@ -75,7 +75,7 @@ from tests.helpers import (
     make_app,
     make_settings,
     new_dataset,
-    wait_until,
+    until_sync,
 )
 
 pytestmark = pytest.mark.anyio
@@ -919,7 +919,7 @@ def test_restart_rebuild_shutdown(settings: Settings) -> None:
     JobStore(settings.data_dir / STATE_DB).write(READY)
     fuseki = StubFuseki(released=False)
     with TestClient(restart(fuseki)):
-        wait_until(lambda: len(fuseki.requests) == 2, "the ping, then the query")
+        until_sync(lambda: len(fuseki.requests) == 2, "the ping, then the query")
     state = JobStore(settings.data_dir / STATE_DB).read()
     assert (state.failed_stage, state.reason) == (
         Stage.PRE_CACHING,

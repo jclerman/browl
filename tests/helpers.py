@@ -257,7 +257,7 @@ async def serve_runs(directory: Path) -> AsyncIterator[Path]:
 
 
 WAIT_S = 10.0
-"""How long `wait_for` waits."""
+"""How long `until`, `until_sync` and `wait_for` wait."""
 
 GONE_S = 5.0
 """How long `left_in_group` waits for a process group to empty."""
@@ -266,14 +266,25 @@ AXIOMS_ONTOLOGY = Path(__file__).parent / "data" / "axioms.ofn"
 """A small ontology with every kind of OWL 2 axiom, in functional syntax."""
 
 
-UNTIL_POLL_S = 0.005
-"""How often `until` and `wait_until` check their condition."""
+_POLL_S = 0.005
+"""How often `until` and `until_sync` check their condition."""
 
 
 async def until(condition: Callable[[], object], what: str) -> None:
     """Wait for a condition to hold, checking it while the event loop runs other tasks, failing after `WAIT_S`.
 
-    Use it, or an event, rather than a fixed sleep, to wait for something to happen.
+    Raises:
+        AssertionError: It took longer than `WAIT_S`, naming `what` was waited for.
+    """
+    deadline = time.monotonic() + WAIT_S
+    while not condition():
+        if time.monotonic() > deadline:
+            raise AssertionError(f"timed out waiting for {what}")
+        await asyncio.sleep(_POLL_S)
+
+
+def until_sync(condition: Callable[[], object], what: str) -> None:
+    """Wait for a condition, e.g. one another thread sets, failing after `WAIT_S`.
 
     Raises:
         AssertionError: It took longer than `WAIT_S`, naming `what` was waited for.
@@ -282,34 +293,24 @@ async def until(condition: Callable[[], object], what: str) -> None:
     while not condition():
         if time.monotonic() > deadline:
             raise AssertionError(f"timed out waiting for {what}")
-        await asyncio.sleep(UNTIL_POLL_S)
-
-
-def wait_until(condition: Callable[[], object], what: str) -> None:
-    """Wait for a condition to hold, such as one another thread makes true, failing after `WAIT_S`, as `until` does.
-
-    Raises:
-        AssertionError: It took longer than `WAIT_S`, naming `what` was waited for.
-    """
-    deadline = time.monotonic() + WAIT_S
-    while not condition():
-        if time.monotonic() > deadline:
-            raise AssertionError(f"timed out waiting for {what}")
-        time.sleep(UNTIL_POLL_S)
+        time.sleep(_POLL_S)
 
 
 async def wait_for(path: Path, run: asyncio.Future[object] | None = None) -> int:
     """Wait for a file to hold a number, such as a pid a run writes, and return it.
 
     Raises:
-        TimeoutError: It took longer than `WAIT_S`.
-        AssertionError: The run ended first (or its exception, if it failed).
+        AssertionError: It took longer than `WAIT_S`, or the run ended first (or its exception, if it failed).
     """
-    async with asyncio.timeout(WAIT_S):
-        while not path.exists() or not path.read_text().strip():
-            if run is not None and run.done():
-                raise AssertionError(f"the run ended first: {run.result()!r}")  # or raises how it failed
-            await asyncio.sleep(0.02)
+
+    def written() -> bool:
+        if path.exists() and path.read_text().strip():
+            return True
+        if run is not None and run.done():
+            raise AssertionError(f"the run ended first: {run.result()!r}")  # or raises how it failed
+        return False
+
+    await until(written, f"a number in {path}")
     return int(path.read_text())
 
 

@@ -501,7 +501,7 @@ from tests.conftest import (
 """
 
 ABORTS = """
-from tests.helpers import wait_until
+from tests.helpers import until_sync
 
 SCRIPT = "([held, next]) => { location.href = held; setTimeout(() => { location.href = next; }, 100); }"
 
@@ -510,10 +510,12 @@ def abort(page, site):
     held = f"{site.url}/held"
     page.route(held, lambda route: None)  # never answered, so the navigation stays under way
     page.goto(site.page("/first", "<p>first</p>", content_type="text/html"))
-    page.evaluate(SCRIPT, [held, site.page("/second", "<p>second</p>", content_type="text/html")])
-    # The second navigation, which aborts the held one, has started. No Playwright call follows, which would take in
-    # the abort: the `page` fixture's teardown must.
-    wait_until(lambda: "/second" in site.requested, "the second navigation")
+    page.evaluate(SCRIPT, [held, site.page("/second", '<img src="/after">', content_type="text/html")])
+    # The second page's image is requested once that page has replaced the held navigation, which the browser has
+    # reported aborted by then. With a route, every request waits on Playwright, which passes events on in order, so
+    # the abort's event comes first. No Playwright call follows, which would take it in: the `page` fixture's teardown
+    # must.
+    until_sync(lambda: "/after" in site.requested, "the second page's image")
 
 
 def test_passes(page, site):

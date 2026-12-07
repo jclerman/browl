@@ -4,6 +4,7 @@ import asyncio
 import itertools
 import sqlite3
 import threading
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import closing
 from dataclasses import replace
@@ -40,7 +41,7 @@ from browl.jobs import (
 )
 from browl.jobtypes import ImportResult, Reasoner, StageError
 from browl.progress_text import format_duration
-from tests.helpers import WAIT_S, make_settings, until
+from tests.helpers import make_settings, until
 
 pytestmark = pytest.mark.anyio
 
@@ -735,9 +736,7 @@ async def test_claim_cancelled(data_dir: Path, monkeypatch: pytest.MonkeyPatch, 
     with pytest.raises(asyncio.CancelledError):
         await task
     release.set()
-    async with asyncio.timeout(5):
-        while runner._busy:
-            await asyncio.sleep(0.001)
+    await until(lambda: not runner._busy, "the runner to be idle")
     state = runner.state
     if claimed:
         assert (state.generation, state.failed_stage, state.reason) == (1, Stage.UPLOADING, CANCELLED)
@@ -1211,9 +1210,7 @@ async def test_rebuild_claim_cancelled(data_dir: Path, monkeypatch: pytest.Monke
     with pytest.raises(asyncio.CancelledError):
         await task
     release.set()
-    async with asyncio.timeout(5):
-        while runner._busy:
-            await asyncio.sleep(0.001)
+    await until(lambda: not runner._busy, "the runner to be idle")
     state = JobStore(data_dir / STATE_DB).read()
     assert (state.failed_stage, state.reason) == (Stage.PRE_CACHING, f"{REBUILDING}: {CANCELLED}")
     assert (await run_job(await open_runner(data_dir))).ready_generation == 4
@@ -1402,19 +1399,24 @@ async def test_progress_rate_limited(data_dir: Path, monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(browl.jobs, "PROGRESS_S", 0.2)
     shown: list[tuple[str | None, float | None]] = []
     runner: JobRunner
+    started, waited = 0.0, 0.0
 
     async def loading(context: JobContext) -> None:
         for number in range(1, 1001):
             context.report(f"step {number}", number / 1000)
         # The latest is recorded once 0.2 s have passed since the job started.
         await until(lambda: runner.state.detail is not None, "the progress to be recorded")
+        nonlocal waited
+        waited = time.monotonic() - started
         shown.append((runner.state.detail, runner.state.fraction))
         context.report("last")
         await until(lambda: runner.state.detail == "last", "the last progress to be recorded")
 
     runner = await open_runner(data_dir, {Stage.LOADING: loading})
     writes = recording_writes(runner, monkeypatch)
+    started = time.monotonic()  # before the job starts, so before the time progress is first recorded from
     state = await run_job(runner)
+    assert waited >= 0.2  # not recorded at once
     assert shown == [("step 1000", 1.0)]
     assert [(write.detail, write.fraction) for write in writes if write.detail is not None] == [
         ("step 1000", 1.0),
@@ -1440,7 +1442,7 @@ async def test_stage_change_waits_for_progress_write(data_dir: Path, monkeypatch
 
     async def imports(context: JobContext) -> None:
         context.report("reading")
-        assert await asyncio.to_thread(writing.wait, WAIT_S)  # the progress write has started
+        await until(writing.is_set, "the progress write to start")
 
     runner = await open_runner(data_dir, {Stage.IMPORTS: imports})
     stored: list[tuple[Stage | None, str | None]] = []
@@ -1449,7 +1451,7 @@ async def test_stage_change_waits_for_progress_write(data_dir: Path, monkeypatch
     def slow(state: JobState) -> None:
         if state.detail is not None:
             writing.set()
-            threading.Event().wait(0.3)
+            threading.Event().wait(0.3)  # a slow write, not a wait
         write(state)
         stored.append((state.stage, state.detail))
 
@@ -1477,7 +1479,7 @@ async def test_progress_writes_dont_queue(data_dir: Path, monkeypatch: pytest.Mo
 
     def slow(state: JobState) -> None:
         if state.detail is not None:
-            threading.Event().wait(0.1)
+            threading.Event().wait(0.1)  # a slow write, not a wait
             written.append(state.detail)
         write(state)
 

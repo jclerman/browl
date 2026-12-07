@@ -27,7 +27,7 @@ from browl.jobs import (
 from browl.jobtypes import StageError
 from browl.pages import RETRY_AFTER_S, SiteGate, app_path, link_root, templates
 from browl.precache.usage_table import Progress
-from tests.helpers import derived_stage, make_app, until, wait_until
+from tests.helpers import derived_stage, make_app, until, until_sync
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -166,7 +166,7 @@ def test_loading_shows_progress(client: TestClient, app: FastAPI) -> None:
     app.state.jobs.register(Stage.LOADING, reporting)
     client.portal.call(app.state.jobs.start)
     assert loading.wait(timeout=5)
-    wait_until(lambda: app.state.jobs.state.detail is not None, "the report to be recorded")
+    until_sync(lambda: app.state.jobs.state.detail is not None, "the report to be recorded")
     html = " ".join(client.get("/example.org/onto").text.split())
     assert [label for _, _, label in steps(html)] == [
         "Uploaded",
