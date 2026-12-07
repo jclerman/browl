@@ -1,8 +1,8 @@
-"""Running reads concurrently."""
+"""Asyncio helpers: running reads concurrently, and thread work that a cancel waits for."""
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager, suppress
 
 
 @asynccontextmanager
@@ -27,3 +27,22 @@ async def caught[T, E: Exception](awaitable: Awaitable[T], *errors: type[E]) -> 
         return await awaitable
     except errors as error:
         return error
+
+
+async def to_thread_to_end[*Ts, T](function: Callable[[*Ts], T], *args: *Ts) -> T:
+    """Run a function in a thread; if cancelled meanwhile, wait for the thread to end before the cancellation goes on.
+
+    `asyncio.to_thread`'s thread runs on after a cancel, so the caller's cleanup, such as releasing a lock, can overlap
+    the thread's work; here it can't. A usage table build cancelled during `remove_others` used to release its lock
+    while that ran on, deleting the newer build's files (#216).
+    """
+    work = asyncio.ensure_future(asyncio.to_thread(function, *args))
+    try:
+        return await asyncio.shield(work)
+    except asyncio.CancelledError:
+        while not work.done():  # however often it's cancelled
+            with suppress(asyncio.CancelledError):
+                await asyncio.wait({work})
+        if not work.cancelled():
+            work.exception()  # retrieved, so it isn't logged as never retrieved: the cancellation is what's raised
+        raise

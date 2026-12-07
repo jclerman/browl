@@ -27,6 +27,7 @@ from browl.loading import dataset_name
 from browl.precache.keys import usage_table_key
 from browl.precache.stage import on_thread
 from browl.precache.usage_table import DERIVED, SCHEMA, Progress, fill_usage_table
+from browl.tasks import to_thread_to_end
 
 logger = logging.getLogger(__name__)
 
@@ -195,24 +196,6 @@ def remove_others(data_dir: Path, keep: int) -> None:
                 path.unlink(missing_ok=True)
             except OSError as error:
                 logger.warning("Couldn't delete %s: %s", path, error)
-
-
-async def _to_thread_to_end[*Ts, T](function: Callable[[*Ts], T], *args: *Ts) -> T:
-    """Run a function in a thread; if cancelled meanwhile, wait for the thread to end before the cancellation goes on.
-
-    So a cancelled build releases the build lock only once none of its work is left running: a newer build that takes
-    the lock could otherwise lose its files to an older one's `remove_others` (#216).
-    """
-    work = asyncio.ensure_future(asyncio.to_thread(function, *args))
-    try:
-        return await asyncio.shield(work)
-    except asyncio.CancelledError:
-        while not work.done():  # however often it's cancelled
-            with suppress(asyncio.CancelledError):
-                await asyncio.wait({work})
-        if not work.cancelled():
-            work.exception()  # retrieved, so it isn't logged as never retrieved: the cancellation is what's raised
-        raise
 
 
 @dataclass(frozen=True)
@@ -396,8 +379,8 @@ class UsageTables:
                 # On the event loop, as it doesn't wait, so a cancel can't land while it takes the lock.
                 while not lock.acquire():
                     await asyncio.sleep(LOCK_RETRY_S)
-                await _to_thread_to_end(remove_others, self.data_dir, generation)
-                if await _to_thread_to_end(is_current, self.data_dir, generation, self.key):
+                await to_thread_to_end(remove_others, self.data_dir, generation)
+                if await to_thread_to_end(is_current, self.data_dir, generation, self.key):
                     return  # another worker built it meanwhile
                 start = time.perf_counter()
                 logger.info("Building the usage table of generation %d", generation)
