@@ -56,7 +56,10 @@
            the form as hidden fields; it opens the search page with them checked, where they can be cleared. Not on the
            search page, whose own filters the box uses. Its name starts with its visible text (WCAG 2.5.3). #}
         <a id="site-search-filtered" class="search-filtered" href="{{ frame.search }}" hidden
-           aria-label="Filtered: show the saved filters">Filtered</a>
+           aria-label="Filtered: show the saved filters"><svg viewBox="0 0 16 16" width="14" height="14" fill="none"
+          stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path
+          d="M2 4h12M2 8h12M2 12h12"/><circle cx="5" cy="4" r="1.8"/><circle cx="11" cy="8" r="1.8"/><circle
+          cx="7" cy="12" r="1.8"/></svg>Filtered</a>
         {# The full results page, with its filters, without having to search first; with JS, with the saved filters
            checked. #}
         <a class="search-page-link" href="{{ frame.search }}">Advanced search</a>

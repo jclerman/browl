@@ -238,14 +238,29 @@ code {
   white-space: nowrap;
 }
 
-/* While the box searches with saved filters (`static/search.js`): a link to them, which stands out from the bar's
-   other links by weight and color. */
+/* While the box searches with saved filters (`static/search.js`): a link to them, as an "on" chip, the sliders icon
+   and its word in --done-fg on --done-bg (6.2:1, dark 7.4:1). The sliders' knobs are filled with the chip's color, so
+   they break their lines. */
 .site-nav .search-filtered {
+  display: inline-flex;
   flex: none;
-  color: var(--accent);
+  gap: var(--sp-1);
+  align-items: center;
+  padding: 0.125rem var(--sp-2);
+  color: var(--done-fg);
   font-size: var(--text-sm);
   font-weight: 600;
   white-space: nowrap;
+  background: var(--done-bg);
+  border-radius: 999px;
+}
+
+.site-nav .search-filtered[hidden] {
+  display: none;
+}
+
+.search-filtered circle {
+  fill: var(--done-bg);
 }
 
 /* The box, with a magnifier at its start and the `/` shortcut's hint at its end (`static/search.js`). The text's room

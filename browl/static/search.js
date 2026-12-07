@@ -27,7 +27,7 @@
   // The search page's note on the saved filters, and its save button's labels.
   const SAID = {
     none: "none",
-    same: "✓ these, applied to all searches",
+    same: "these, applied to all searches",
     differ: "differ from these",
     refused: "Not saved: this browser doesn't let the site keep them.",
     unknownLoad: "Not saved: reload the page and try again.",
