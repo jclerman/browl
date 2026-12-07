@@ -12,7 +12,7 @@ import sqlite3
 import time
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractAsyncContextManager, AbstractContextManager, asynccontextmanager, suppress
+from contextlib import AbstractAsyncContextManager, AbstractContextManager, asynccontextmanager
 from pathlib import Path
 
 import httpx2
@@ -36,6 +36,7 @@ from browl.precache.search import search
 from browl.precache.values import annotation_values
 from browl.progress_text import format_duration
 from browl.rdf import Term
+from browl.tasks import wait_to_end
 
 logger = logging.getLogger(__name__)
 
@@ -322,11 +323,8 @@ async def on_thread(
         if interrupt and isinstance(error, asyncio.CancelledError):
             building.interrupt()
         try:
-            await asyncio.shield(end)
+            await wait_to_end(end)
         except asyncio.CancelledError:
-            while not end.done():  # however often it's cancelled, e.g. by an anyio cancel scope
-                with suppress(asyncio.CancelledError):
-                    await asyncio.wait({end})
             if not end.cancelled() and (end_error := end.exception()) is not None:
                 logger.warning("The cancelled %s's end failed", name.replace("-", " "), exc_info=end_error)
             raise

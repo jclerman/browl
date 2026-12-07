@@ -1,4 +1,4 @@
-"""Asyncio helpers: running reads concurrently, and thread work that a cancel waits for."""
+"""Asyncio helpers: running reads concurrently, and work, such as a thread's, that a cancel waits for."""
 
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -29,20 +29,29 @@ async def caught[T, E: Exception](awaitable: Awaitable[T], *errors: type[E]) -> 
         return error
 
 
-async def to_thread_to_end[*Ts, T](function: Callable[[*Ts], T], *args: *Ts) -> T:
-    """Run a function in a thread; if cancelled meanwhile, wait for the thread to end before the cancellation goes on.
+async def wait_to_end[T](work: asyncio.Future[T]) -> T:
+    """Await work, such as a thread's; if cancelled meanwhile, wait for it to end before the cancellation goes on.
 
-    `asyncio.to_thread`'s thread runs on after a cancel, so the caller's cleanup, such as releasing a lock, can overlap
-    the thread's work; here it can't. A usage table build cancelled during `remove_others` used to release its lock
-    while that ran on, deleting the newer build's files (#216).
+    However often it's cancelled, e.g. by an anyio cancel scope, it waits, so the caller's cleanup, such as releasing a
+    lock, can't overlap the work. The cancellation is then raised, not the work's error, which the caller can read from
+    the future.
     """
-    work = asyncio.ensure_future(asyncio.to_thread(function, *args))
     try:
         return await asyncio.shield(work)
     except asyncio.CancelledError:
-        while not work.done():  # however often it's cancelled
+        while not work.done():
             with suppress(asyncio.CancelledError):
                 await asyncio.wait({work})
         if not work.cancelled():
-            work.exception()  # retrieved, so it isn't logged as never retrieved: the cancellation is what's raised
+            work.exception()  # retrieved, so it isn't logged as never retrieved
         raise
+
+
+async def to_thread_to_end[*Ts, T](function: Callable[[*Ts], T], *args: *Ts) -> T:
+    """Run a function in a thread, as `asyncio.to_thread` does; if cancelled meanwhile, wait for the thread to end.
+
+    `asyncio.to_thread`'s thread runs on after a cancel, so the caller's cleanup can overlap the thread's work; here
+    (`wait_to_end`) it can't. A usage table build cancelled during `remove_others` used to release its lock while that
+    ran on, deleting the newer build's files (#216).
+    """
+    return await wait_to_end(asyncio.ensure_future(asyncio.to_thread(function, *args)))
