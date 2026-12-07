@@ -44,12 +44,16 @@
     </div>
     {# Kept in this browser by `static/search.js`, so hidden until it runs. Not the form's: no `name` or `form=`. #}
     <fieldset class="search-settings" hidden>
-      <legend>In this browser</legend>
+      <legend class="visually-hidden">Search settings</legend>
       <label><input type="checkbox" id="slash-shortcut" autocomplete="off" checked> Press <kbd>/</kbd> to search</label>
-      {# Saves the filters as checked, for searches from other pages (P-43); using them here saves nothing. #}
-      <p class="saved-filters"><button type="button" id="save-filters">Search with these filters from every page</button>
-        <button type="button" id="clear-filters" hidden>Stop filtering searches from other pages</button></p>
-      <p id="saved-filters-note" class="note" role="status"></p>
+      {# Saves the filters as checked, for searches from other pages (P-43); using them here saves nothing. The script
+         shows what saving would do, comparing them with those saved. #}
+      <p class="saved-filters">
+        <span id="saved-filters-note" class="note" role="status"></span>
+        <a id="show-saved-filters" href="{{ action }}" hidden>Show saved</a>
+        <button type="button" id="save-filters">Apply selected filters to all searches</button>
+        <button type="button" id="clear-filters" hidden>Clear saved filters</button>
+      </p>
     </fieldset>
   </div>
   {# On a wide window, its heading shares the page heading's row, and its body is a panel under it, beside the

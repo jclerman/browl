@@ -15,21 +15,25 @@
   const FILTERS = {
     key: "browl.searchFilters",
     names: ["type", "property", "values"],
-    indicator: "site-search-filtered",
-    link: ".search-page-link",
+    indicator: "site-search-filtered", // "Filtered", in the bar
+    unfilter: "site-search-unfilter", // its "×"
+    links: ".search-page-link, .filtered-show", // to the search page, with them checked
     save: "save-filters",
     clear: "clear-filters",
+    show: "show-saved-filters",
     note: "saved-filters-note",
     again: "suggest-again", // one of the box's `hx-trigger`s
   };
-  // The search page's note on the saved filters.
+  // The search page's note on the saved filters, and its save button's labels.
   const SAID = {
-    saved: "Searches from other pages use your saved filters.",
-    applied: "Searches from any page now use these filters.",
-    cleared: "Searches from other pages are no longer filtered.",
+    same: "✓ Applied to all searches",
+    differ: "Saved filters differ.",
     refused: "Not saved: this browser doesn't let the site keep them.",
     unknownLoad: "Not saved: reload the page and try again.",
   };
+  const SAVE_AS = { first: "Apply selected filters to all searches", update: "Update saved filters" };
+  // What just happened, which the note says until the filters or the page's choices change.
+  let said;
 
   // Settings, each stored as JSON under its `browl.…` key. A setting's value is its fallback if none is stored, if
   // what is isn't JSON, or if storage fails, e.g. blocked; storing it then fails silently.
@@ -213,11 +217,13 @@
       .map((input) => [input.name, input.value])
       .filter((pair) => isPair(pair) && !(pair[0] === "values" && pair[1] === "all"));
 
+  // Filters as a key, so two sets compare equal whatever their order.
+  const asKey = (filters) => JSON.stringify(filters.map((pair) => pair.join("\n")).sort());
+
   // Show the saved filters. Except on the search page, which uses its own, they become the bar's form's hidden fields,
-  // which the suggestions include (`hx-include`) and the form submits, and "Filtered" shows. On every page, the bar's
-  // link to the search page carries them. On the search page, the settings group's note says whether filters are
-  // saved, or `said`, what just happened.
-  function applyFilters(said) {
+  // which the suggestions include (`hx-include`) and the form submits, and "Filtered" shows. On every page, the links
+  // to the search page carry them. On the search page, the settings group says what saving would do.
+  function applyFilters() {
     const form = document.getElementById(FORM);
     if (!form) {
       return;
@@ -235,44 +241,64 @@
       form.append(field);
     }
     document.getElementById(FILTERS.indicator).hidden = !applied.length;
-    const link = form.querySelector(FILTERS.link);
-    if (link) {
-      const path = form.getAttribute("action");
+    const path = form.getAttribute("action");
+    for (const link of document.querySelectorAll(FILTERS.links)) {
       link.href = saved.length ? `${path}?${new URLSearchParams(saved)}` : path;
     }
-    const clear = document.getElementById(FILTERS.clear);
-    if (clear) {
-      clear.hidden = !saved.length;
-    }
-    const note = document.getElementById(FILTERS.note);
-    if (note) {
-      note.textContent = said ?? (saved.length ? SAID.saved : "");
-    }
+    showSaving(saved, path);
   }
 
-  // Saving none clears them. Without the page's load, filters couldn't be tied to it, so they aren't saved.
-  function saveFilters() {
-    const filters = pageFilters();
-    if (!filters.length) {
-      clearFilters();
+  // On the search page: whether the filters checked are those saved, and the buttons that would change that. "Show
+  // saved" reloads the page, with its query, and the saved filters checked.
+  function showSaving(saved, path) {
+    const save = document.getElementById(FILTERS.save);
+    if (!save) {
       return;
     }
+    const checked = pageFilters();
+    const same = saved.length > 0 && asKey(saved) === asKey(checked);
+    save.hidden = same;
+    save.disabled = !checked.length;
+    save.textContent = saved.length ? SAVE_AS.update : SAVE_AS.first;
+    document.getElementById(FILTERS.clear).hidden = !saved.length;
+    const show = document.getElementById(FILTERS.show);
+    show.hidden = !saved.length || same;
+    const query = new URLSearchParams(window.location.search).get("q");
+    show.href = `${path}?${new URLSearchParams([...(query ? [["q", query]] : []), ...saved])}`;
+    document.getElementById(FILTERS.note).textContent = said ?? (same ? SAID.same : saved.length ? SAID.differ : "");
+  }
+
+  // Saving none isn't offered: the button is disabled. Without the page's load, filters couldn't be tied to it, so they
+  // aren't saved.
+  function saveFilters() {
     const load = pageLoad();
     if (Number.isNaN(load)) {
-      applyFilters(SAID.unknownLoad);
-    } else {
-      applyFilters(setSetting(FILTERS.key, { load, filters }) ? SAID.applied : SAID.refused);
+      said = SAID.unknownLoad;
+    } else if (!setSetting(FILTERS.key, { load, filters: pageFilters() })) {
+      said = SAID.refused;
+    }
+    applyFilters();
+    focusSettings();
+  }
+
+  // On the search page, the button pressed may be hidden by what it did, so the focus moves to the group's first
+  // button shown and enabled, else the shortcut's checkbox.
+  function focusSettings() {
+    const group = document.querySelector(SETTINGS);
+    if (group && !group.contains(document.activeElement)) {
+      const next = [...group.querySelectorAll("button")].find((button) => !button.hidden && !button.disabled);
+      (next ?? document.getElementById(SHORTCUT.control)).focus();
     }
   }
 
-  // Clear the saved filters. The control pressed may be hidden by it, so the focus moves on: on the search page to the
-  // save button, from the bar to the box. The box's suggestions were the filters', so they're asked for again without
-  // them, which replaces (`hx-sync`) any request still under way; or, for a blank box, it's aborted.
+  // Clear the saved filters. From the bar, its "×" is hidden, so the focus moves to the box; the box's suggestions
+  // were the filters', so they're asked for again without them, which replaces (`hx-sync`) any request still under
+  // way; or, for a blank box, it's aborted.
   function clearFilters(fromBar = false) {
     removeSetting(FILTERS.key);
-    applyFilters(fromBar ? undefined : SAID.cleared);
+    applyFilters();
     if (!fromBar) {
-      document.getElementById(FILTERS.save)?.focus();
+      focusSettings();
       return;
     }
     const { box, list, status } = parts();
@@ -288,10 +314,19 @@
 
   document.addEventListener("click", (event) => {
     const id = event.target.closest?.("button")?.id;
+    said = undefined;
     if (id === FILTERS.save) {
       saveFilters();
-    } else if (id === FILTERS.clear || id === FILTERS.indicator) {
-      clearFilters(id === FILTERS.indicator);
+    } else if (id === FILTERS.clear || id === FILTERS.unfilter) {
+      clearFilters(id === FILTERS.unfilter);
+    }
+  });
+
+  // On the search page, checking a filter may change what saving would do.
+  document.addEventListener("change", (event) => {
+    if (event.target.matches?.(`input[form="${FORM}"]`)) {
+      said = undefined;
+      applyFilters();
     }
   });
 

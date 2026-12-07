@@ -238,18 +238,47 @@ code {
   white-space: nowrap;
 }
 
-/* While the box searches with saved filters (`static/search.js`): a chip that clears them. */
+/* While the box searches with saved filters (`static/search.js`): a chip whose "Filtered" shows them, on the search
+   page, and whose "×" clears them. */
 .search-filtered {
+  display: inline-flex;
   flex: none;
-  padding: 0 var(--sp-2);
-  color: var(--fg);
-  font: inherit;
+  align-items: stretch;
   font-size: var(--text-sm);
   white-space: nowrap;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+}
+
+.search-filtered[hidden] {
+  display: none;
+}
+
+.filtered-show {
+  padding: 0 var(--sp-2);
+  color: var(--fg);
+  text-decoration-line: none;
+}
+
+.filtered-show:hover,
+.filtered-show:focus-visible {
+  text-decoration-line: underline;
+}
+
+.filtered-clear {
+  padding: 0 var(--sp-2);
+  color: var(--muted);
+  font: inherit;
+  background: none;
+  border: 0;
+  border-inline-start: 1px solid var(--border);
   cursor: pointer;
+}
+
+.filtered-clear:hover,
+.filtered-clear:focus-visible {
+  color: var(--fg);
 }
 
 /* The box, with a magnifier at its start and the `/` shortcut's hint at its end (`static/search.js`). The text's room
@@ -1284,6 +1313,13 @@ code {
   width: 100%;
   margin-bottom: var(--sp-2);
   padding: 0;
+  font-weight: 600;
+}
+
+/* A title's hint, such as "(none checked: all)", stays secondary. */
+.search-filters > fieldset > legend small,
+.upload-controls > fieldset > legend small {
+  font-weight: normal;
 }
 
 .panel + .panel {
@@ -2087,15 +2123,18 @@ code {
   margin: var(--sp-4) 0 0;
 }
 
+/* The saved filters' state and buttons on one line, as they fit, under the shortcut's checkbox. */
 .search-settings .saved-filters {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--sp-2);
-  margin: var(--sp-2) 0 0;
+  gap: var(--sp-1) var(--sp-2);
+  align-items: baseline;
+  margin: var(--sp-1) 0 0;
+  font-size: var(--text-sm);
 }
 
-.search-settings .note {
-  margin: var(--sp-1) 0 0;
+.search-settings .saved-filters button {
+  font-size: inherit;
 }
 
 .search-settings .note:empty {
