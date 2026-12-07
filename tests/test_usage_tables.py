@@ -47,8 +47,8 @@ from browl.usages import (
     read_table_subjects,
     read_usages,
 )
+from tests.helpers import WAIT_S, loaded, make_settings, ontology_ntriples
 from tests.helpers import connect as connect_derived
-from tests.helpers import loaded, make_settings, ontology_ntriples
 
 pytestmark = pytest.mark.anyio
 
@@ -842,6 +842,57 @@ async def test_cancel_cancellable(tables: UsageTables, tmp_path: Path, monkeypat
     await asyncio.wait({caller})
     assert caller.cancelled()
     await asyncio.sleep(0.5)
+
+
+@pytest.mark.parametrize("blocking", ["remove_others", "is_current"])
+async def test_cancel_waits_for_thread(
+    blocking: str, tables: UsageTables, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Check that a build cancelled during a call in a thread, under its lock, releases the lock once that ends (#216).
+
+    Otherwise the call runs on after the lock is released: `remove_others`, which deletes every other generation's
+    files, then deletes those of the newer build that cancelled it.
+    """
+    for generation in (1, 2):
+        derived_file(tmp_path, generation)
+        GATES[generation] = asyncio.Event()
+    entered, release, ended = threading.Event(), threading.Event(), threading.Event()
+    function = getattr(browl.usage_tables, blocking)
+    calls: list[int] = []
+    build_call = 1 if blocking == "remove_others" else 2  # not `start`'s check of `is_current`, outside the lock
+
+    def slow(data_dir: Path, generation: int, *args: str) -> object:
+        calls.append(generation)
+        if generation != 1 or calls.count(1) != build_call:
+            return function(data_dir, generation, *args)
+        entered.set()
+        release.wait(WAIT_S)
+        result = function(data_dir, generation, *args)
+        ended.set()
+        return result
+
+    released_early: list[bool] = []
+    unlock = browl.usage_tables.JobLock.release
+
+    def checked_release(self: browl.usage_tables.JobLock) -> None:
+        released_early.append(entered.is_set() and not ended.is_set())
+        unlock(self)
+
+    monkeypatch.setattr(browl.usage_tables, blocking, slow)
+    monkeypatch.setattr(browl.usage_tables.JobLock, "release", checked_release)
+    await tables.start(1, "")
+    assert await asyncio.to_thread(entered.wait, WAIT_S)  # the build's own thread, so the build is awaiting it
+    newer = asyncio.create_task(tables.start(2, ""))  # cancels generation 1's build
+    done, _ = await asyncio.wait({newer}, timeout=0.2)
+    assert not done  # it waits for the thread, so no newer build runs alongside it
+    release.set()
+    await newer
+    GATES[2].set()
+    await tables.wait()
+    assert not tables.failed(2)
+    assert is_current(tmp_path, 2, tables.key)
+    assert released_early
+    assert not any(released_early)  # the lock is released only once the thread has ended
 
 
 async def test_cancel_interrupts_build(tables: UsageTables, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

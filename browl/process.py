@@ -21,6 +21,7 @@ from typing import Protocol, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from browl.jobtypes import StageError
+from browl.tasks import wait_to_end
 from browl.upload import FREE_SPACE_MARGIN_BYTES
 
 logger = logging.getLogger(__name__)
@@ -353,19 +354,16 @@ async def _end(finishing: asyncio.Future[None], run: _Run) -> None:
 
 
 async def _despite_cancellation(task: asyncio.Future[None]) -> None:
-    """Wait for a task to end, even if cancelled meanwhile, any number of times; then raise the cancellation, if any.
+    """Wait for a task to end, even if cancelled meanwhile, however often; then raise its error, or the cancellation.
 
     So a cancelled job still stops its process before its stage cleans up, e.g. deletes the store the process writes.
+    Unlike `wait_to_end` alone, the task's error wins over the cancellation, so a failed stop is reported.
     """
-    cancelled: asyncio.CancelledError | None = None
-    while not task.done():
-        try:
-            await asyncio.shield(task)
-        except asyncio.CancelledError as error:
-            cancelled = error
-    task.result()
-    if cancelled is not None:
-        raise cancelled
+    try:
+        await wait_to_end(task)
+    except asyncio.CancelledError:
+        task.result()
+        raise
 
 
 async def _watch_space(run: asyncio.Future[None], directories: Sequence[Path]) -> bool:

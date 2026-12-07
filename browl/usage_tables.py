@@ -27,6 +27,7 @@ from browl.loading import dataset_name
 from browl.precache.keys import usage_table_key
 from browl.precache.stage import on_thread
 from browl.precache.usage_table import DERIVED, SCHEMA, Progress, fill_usage_table
+from browl.tasks import to_thread_shielded
 
 logger = logging.getLogger(__name__)
 
@@ -378,8 +379,8 @@ class UsageTables:
                 # On the event loop, as it doesn't wait, so a cancel can't land while it takes the lock.
                 while not lock.acquire():
                     await asyncio.sleep(LOCK_RETRY_S)
-                await asyncio.to_thread(remove_others, self.data_dir, generation)
-                if await asyncio.to_thread(is_current, self.data_dir, generation, self.key):
+                await to_thread_shielded(remove_others, self.data_dir, generation)
+                if await to_thread_shielded(is_current, self.data_dir, generation, self.key):
                     return  # another worker built it meanwhile
                 start = time.perf_counter()
                 logger.info("Building the usage table of generation %d", generation)

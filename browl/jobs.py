@@ -22,6 +22,7 @@ import httpx2
 
 from browl.jobtypes import ImportResult, Reasoner, StageError
 from browl.settings import Settings
+from browl.tasks import wait_to_end
 
 logger = logging.getLogger(__name__)
 
@@ -1074,12 +1075,8 @@ class JobRunner:
             return
         task = asyncio.ensure_future(self._on_ready(context))
         task.add_done_callback(functools.partial(_log_ready_failure, context.generation))
-        try:
-            with suppress(Exception):  # the callback logs it
-                await asyncio.shield(task)
-        except asyncio.CancelledError:
-            await asyncio.wait({task})
-            raise
+        with suppress(Exception):  # the callback logs it
+            await wait_to_end(task)
 
 
 def _log_ready_failure(generation: int, task: asyncio.Future[None]) -> None:
