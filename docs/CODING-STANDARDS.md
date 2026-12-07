@@ -76,6 +76,9 @@ instructions specific to coding agents. Requirements and architecture are in [`D
 - **Parallel runs:** `make test` runs the tests in several processes (pytest-xdist), each in any order, so a test
   mustn't depend on another having run, or share state outside its process: use free ports (`port=0`), temporary
   directories and unique dataset names. Session fixtures run once per process.
+- **Unique names:** names of resources tests share, such as Fuseki datasets, generations, files outside `tmp_path` and
+  ports, must be unique by construction: from a counter (`serial` and `fresh_generation` in `tests/helpers.py`) or
+  port 0, never a random draw or a hand-picked number kept distinct by convention.
 - **Stress runs:** before merging a change to browser tests, polling or the job status pages, run the tests it
   touches under `make stress`, one switch at a time ([`STRESS-TESTING.md`](STRESS-TESTING.md)). Give a test's poll
   intervals through `scaled` (`tests/stress.py`), and its waits for something not to happen in multiples of them, so
