@@ -1,8 +1,13 @@
-"""Asyncio helpers: running reads concurrently, and work, such as a thread's, that a cancel waits for."""
+"""Asyncio helpers: concurrent reads, and waits that outlast a cancel."""
 
 import asyncio
+import contextvars
+import functools
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -35,6 +40,9 @@ async def wait_to_end[T](work: asyncio.Future[T]) -> T:
     However often it's cancelled, e.g. by an anyio cancel scope, it waits, so the caller's cleanup, such as releasing a
     lock, can't overlap the work. The cancellation is then raised, not the work's error, which the caller can read from
     the future.
+
+    It waits out a future that only its awaiter can cancel, such as an executor's. A task passed to it can still be
+    cancelled directly, e.g. by `asyncio.run`'s teardown, which ends the wait at once.
     """
     try:
         return await asyncio.shield(work)
@@ -47,11 +55,17 @@ async def wait_to_end[T](work: asyncio.Future[T]) -> T:
         raise
 
 
-async def to_thread_to_end[*Ts, T](function: Callable[[*Ts], T], *args: *Ts) -> T:
+async def to_thread_shielded[*Ts, T](function: Callable[[*Ts], T], *args: *Ts) -> T:
     """Run a function in a thread, as `asyncio.to_thread` does; if cancelled meanwhile, wait for the thread to end.
 
-    `asyncio.to_thread`'s thread runs on after a cancel, so the caller's cleanup can overlap the thread's work; here
-    (`wait_to_end`) it can't. A usage table build cancelled during `remove_others` used to release its lock while that
-    ran on, deleting the newer build's files (#216).
+    So the caller's cleanup can't overlap the thread's work. A thread that fails after the cancel is logged.
     """
-    return await wait_to_end(asyncio.ensure_future(asyncio.to_thread(function, *args)))
+    loop = asyncio.get_running_loop()
+    # As `asyncio.to_thread` does, but a plain future, not a task, which e.g. `asyncio.run`'s teardown would cancel.
+    thread = loop.run_in_executor(None, functools.partial(contextvars.copy_context().run, function, *args))
+    try:
+        return await wait_to_end(thread)
+    except asyncio.CancelledError:
+        if not thread.cancelled() and (error := thread.exception()) is not None:
+            logger.warning("A thread failed after its caller was cancelled", exc_info=error)
+        raise
