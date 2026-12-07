@@ -64,13 +64,23 @@ CALL_REPORT = pytest.StashKey[pytest.TestReport]()
 """The report of a test's call (`pytest_runtest_makereport`)."""
 
 
-@pytest.hookimpl(tryfirst=True)  # before `-m` deselects by the marks
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """Mark each test that uses a fixture of `FIXTURE_MARKS`; record why one with the mark but not the fixture fails.
+@pytest.hookimpl(wrapper=True)
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> Generator[None]:
+    """Mark tests by the fixtures they use, and, if asked, shuffle their order.
 
-    Such a test fails when it runs (`pytest_runtest_setup`), not at collection, so the run names it under xdist too.
-    If `BROWL_TEST_SHUFFLE` gives a seed, also shuffle the tests' order, each module's together (`stress.shuffle`);
-    every xdist worker shuffles alike, from the same seed.
+    Marks: a test that uses a fixture of `FIXTURE_MARKS`, directly or through another fixture, gets that fixture's
+    mark, so `pytest -m "not fuseki"` and the like can select or skip it. A test given one of these marks by hand,
+    without the fixture, is an error. It's recorded here, and the test fails when it runs (`pytest_runtest_setup`),
+    reported under its own name. Failing here, during collection, would crash an xdist worker with an internal
+    error that names some other test.
+
+    Order: this hook wraps the other `pytest_collection_modifyitems` hooks. The marking runs before them, because
+    one of them applies `-m`, which selects tests by their marks and deselects the rest, so the marks must be there
+    first. The shuffle runs after them, when `BROWL_TEST_SHUFFLE` gives a seed (`tests/stress.py`). Running last
+    matters because pytest also reorders tests here, grouping those that share a parametrized fixture of wider scope.
+    Every browser test shares pytest-playwright's session-scoped `browser_name`, so a shuffle done before that
+    grouping would be partly undone. Each module's tests are kept together (`stress.shuffle`). Every xdist worker
+    shuffles from the same seed, and so gets the same order, which xdist requires.
     """
     for item in items:
         fixtures = getattr(item, "fixturenames", ())
@@ -82,6 +92,7 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
                 stray.append(f"`{mark}` without the `{fixture}` fixture")
         if stray:
             item.stash[STRAY_MARKS] = f"marked {', '.join(stray)}; use the fixture, which gives the mark"
+    yield
     if stress.SHUFFLE_SEED is not None:
         items[:] = stress.shuffle(items, lambda item: item.nodeid.split("::")[0], stress.SHUFFLE_SEED)
 
