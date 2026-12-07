@@ -47,8 +47,8 @@ from browl.usages import (
     read_table_subjects,
     read_usages,
 )
+from tests.helpers import WAIT_S, loaded, make_settings, ontology_ntriples
 from tests.helpers import connect as connect_derived
-from tests.helpers import loaded, make_settings, ontology_ntriples
 
 pytestmark = pytest.mark.anyio
 
@@ -842,6 +842,38 @@ async def test_cancel_cancellable(tables: UsageTables, tmp_path: Path, monkeypat
     await asyncio.wait({caller})
     assert caller.cancelled()
     await asyncio.sleep(0.5)
+
+
+async def test_cancel_waits_for_thread(tables: UsageTables, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a build cancelled while its cleanup runs in a thread ends only once that's done (#216).
+
+    Otherwise the cleanup, which deletes every other generation's files, runs on after the lock is released, and
+    deletes those of the newer build that cancelled it.
+    """
+    for generation in (1, 2):
+        derived_file(tmp_path, generation)
+        GATES[generation] = asyncio.Event()
+    removing, release = threading.Event(), threading.Event()
+    remove = browl.usage_tables.remove_others
+
+    def slow_remove(data_dir: Path, keep: int) -> None:
+        if keep == 1:
+            removing.set()
+            release.wait(WAIT_S)
+        remove(data_dir, keep)
+
+    monkeypatch.setattr(browl.usage_tables, "remove_others", slow_remove)
+    await tables.start(1, "")
+    assert await asyncio.to_thread(removing.wait, WAIT_S)
+    newer = asyncio.create_task(tables.start(2, ""))  # cancels generation 1's build
+    done, _ = await asyncio.wait({newer}, timeout=0.2)
+    assert not done  # it waits for the cleanup, so no newer build runs alongside it
+    release.set()
+    await newer
+    GATES[2].set()
+    await tables.wait()
+    assert not tables.failed(2)
+    assert is_current(tmp_path, 2, tables.key)
 
 
 async def test_cancel_interrupts_build(tables: UsageTables, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
