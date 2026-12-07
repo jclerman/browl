@@ -5,6 +5,7 @@ import base64
 import concurrent.futures
 import contextlib
 import http.server
+import itertools
 import json
 import os
 import sqlite3
@@ -12,7 +13,6 @@ import subprocess
 import threading
 import time
 import urllib.parse
-import uuid
 from collections import Counter, defaultdict
 from collections.abc import AsyncIterator, Coroutine, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager
@@ -517,12 +517,48 @@ def derived_stage(
     return stage
 
 
+SERIAL_BLOCK = 10_000
+_serials = itertools.count()
+
+
+def serial() -> int:
+    """Return a number that no other call returns in this test run, in this xdist worker or another.
+
+    xdist worker `gw<i>` (without xdist, worker 0) counts up from i times `SERIAL_BLOCK`, in a block of its own, and
+    raises when the block runs out, so the numbers are unique across workers even where they share one Fuseki
+    (`BROWL_TEST_FUSEKI_URL`); sharing one isn't otherwise safe (#205).
+    """
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "gw0")
+    count = next(_serials)
+    if count >= SERIAL_BLOCK:
+        raise RuntimeError(f"xdist worker {worker} has used all {SERIAL_BLOCK:,} of its serial numbers")
+    return int(worker.removeprefix("gw")) * SERIAL_BLOCK + count
+
+
+def fresh_generation() -> int:
+    """Return a generation that no other test uses in this run: 900,000 and up, clear of the app's own (#205)."""
+    return 900_000 + serial()
+
+
+def new_test_dataset(client: httpx2.Client, tries: int = 5) -> str:
+    """Create an empty in-memory Fuseki dataset named `test-<serial>`, and return the name.
+
+    On Fuseki's 409 Conflict, as from a dataset a crashed run left in a reused Fuseki, it takes the next name.
+    """
+    for _ in range(tries):
+        name = f"test-{serial()}"
+        response = client.post("/$/datasets", data={"dbName": name, "dbType": "mem"})
+        if response.status_code != httpx2.codes.CONFLICT:
+            response.raise_for_status()
+            return name
+    raise AssertionError(f"no free test dataset name in {tries} tries")
+
+
 @contextlib.contextmanager
 def fuseki_dataset(fuseki_url: str, graphs: dict[str | None, bytes]) -> Iterator[str]:
     """Yield the name of an in-memory Fuseki dataset holding N-Triples by graph (None: the default), then remove it."""
-    name = f"test-{uuid.uuid4().hex[:8]}"
     with httpx2.Client(base_url=fuseki_url, timeout=30) as client:
-        client.post("/$/datasets", data={"dbName": name, "dbType": "mem"}).raise_for_status()
+        name = new_test_dataset(client)
         try:
             headers = {"Content-Type": "application/n-triples"}
             for graph, triples in graphs.items():
@@ -553,13 +589,12 @@ def ontology_ntriples() -> bytes:
 
 
 async def new_dataset(http: httpx2.AsyncClient, tries: int = 5) -> int:
-    """Create an empty in-memory Fuseki dataset for a random test generation, and return the generation.
+    """Create an empty in-memory Fuseki dataset for a fresh test generation, and return the generation.
 
-    A random generation can match a dataset that's still live, such as a module-scoped fixture's, so on Fuseki's 409
-    Conflict it tries another (#201).
+    On Fuseki's 409 Conflict, as from a dataset a crashed run left in a reused Fuseki, it takes the next generation.
     """
     for _ in range(tries):
-        generation = 900_000 + uuid.uuid4().int % 100_000
+        generation = fresh_generation()
         response = await http.post("/$/datasets", data={"dbName": dataset_name(generation), "dbType": "mem"})
         if response.status_code != httpx2.codes.CONFLICT:
             response.raise_for_status()

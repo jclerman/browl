@@ -13,7 +13,6 @@ import os
 import subprocess
 import sys
 import textwrap
-import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -38,7 +37,7 @@ from browl.precache.stage import HOOKS, build, on_thread
 from browl.precache.usage_table import Progress, fill_usage_table
 from browl.settings import Settings
 from browl.usage_tables import build_file
-from tests.helpers import LOADED_AT, fuseki, make_settings
+from tests.helpers import LOADED_AT, fuseki, make_settings, serial
 
 pytestmark = pytest.mark.anyio
 
@@ -58,7 +57,7 @@ def settings(data_dir: Path) -> Settings:
 @pytest.fixture
 def package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[str, Path]]:
     """Yield the name and directory of a new, empty package on `sys.path`; it's forgotten afterwards."""
-    name = f"keytest_{uuid.uuid4().hex}"
+    name = f"keytest_{serial()}"
     directory = tmp_path / "packages" / name
     directory.mkdir(parents=True)
     (directory / "__init__.py").write_text("")

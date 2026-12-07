@@ -26,7 +26,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import uuid
 from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
 from typing import Any
@@ -41,7 +40,7 @@ from playwright.sync_api import Error as PlaywrightError
 from browl import owlapi
 from browl.settings import Settings
 from tests import stress
-from tests.helpers import LiveServer, StaticServer
+from tests.helpers import LiveServer, StaticServer, new_test_dataset
 
 ROOT = Path(__file__).parent.parent
 DATA = Path(__file__).parent / "data"
@@ -537,9 +536,8 @@ def fuseki_base(fuseki_server: tuple[str, Path | None], jena_home: Path) -> Path
 @pytest.fixture(scope="session")
 def family_dataset(fuseki_url: str) -> Iterator[str]:
     """Yield the name of an in-memory Fuseki dataset holding `tests/data/family.ttl`, removed afterwards."""
-    name = f"test-{uuid.uuid4().hex[:8]}"
     with httpx2.Client(base_url=fuseki_url, timeout=30) as client:
-        client.post("/$/datasets", data={"dbName": name, "dbType": "mem"}).raise_for_status()
+        name = new_test_dataset(client)
         try:
             client.post(
                 f"/{name}/data",

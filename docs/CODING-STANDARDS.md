@@ -75,7 +75,11 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   with the mark but not the fixture fails.
 - **Parallel runs:** `make test` runs the tests in several processes (pytest-xdist), each in any order, so a test
   mustn't depend on another having run, or share state outside its process: use free ports (`port=0`), temporary
-  directories and unique dataset names. Session fixtures run once per process.
+  directories and unique names (below). Session fixtures run once per process.
+- **Unique names:** give resources tests share, such as Fuseki datasets, generations and files outside `tmp_path`,
+  names unique by construction: from `serial` or `fresh_generation` (`tests/helpers.py`), never a random draw or a
+  number kept distinct by convention. Bind servers to port 0, and give a port that must stay unused one outside the
+  ephemeral range.
 - **Stress runs:** before merging a change to browser tests, polling or the job status pages, run the tests it
   touches under `make stress`, one switch at a time ([`STRESS-TESTING.md`](STRESS-TESTING.md)). Give a test's poll
   intervals through `scaled` (`tests/stress.py`), and its waits for something not to happen in multiples of them, so
