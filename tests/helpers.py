@@ -517,18 +517,22 @@ def derived_stage(
     return stage
 
 
+SERIAL_BLOCK = 10_000
 _serials = itertools.count()
 
 
 def serial() -> int:
     """Return a number that no other call returns in this test run, in this xdist worker or another.
 
-    Worker i of n gets i, i + n, i + 2n and so on, so the numbers are unique by construction even where the workers
-    share one Fuseki (`BROWL_TEST_FUSEKI_URL`). Without xdist, the process is worker 0 of 1.
+    xdist worker `gw<i>` (without xdist, worker 0) counts up from i times `SERIAL_BLOCK`, in a block of its own, and
+    raises when the block runs out, so the numbers are unique across workers even where they share one Fuseki
+    (`BROWL_TEST_FUSEKI_URL`); sharing one isn't otherwise safe (#205).
     """
-    worker = os.environ.get("PYTEST_XDIST_WORKER")
-    index = int(worker.removeprefix("gw")) if worker else 0
-    return index + int(os.environ.get("PYTEST_XDIST_WORKER_COUNT", "1")) * next(_serials)
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "gw0")
+    count = next(_serials)
+    if count >= SERIAL_BLOCK:
+        raise RuntimeError(f"xdist worker {worker} has used all {SERIAL_BLOCK:,} of its serial numbers")
+    return int(worker.removeprefix("gw")) * SERIAL_BLOCK + count
 
 
 def fresh_generation() -> int:
@@ -537,9 +541,9 @@ def fresh_generation() -> int:
 
 
 def new_test_dataset(client: httpx2.Client, tries: int = 5) -> str:
-    """Create an empty in-memory Fuseki dataset with a name unique in this run, `test-<serial>`, and return the name.
+    """Create an empty in-memory Fuseki dataset named `test-<serial>`, and return the name.
 
-    A reused Fuseki can still hold one a crashed earlier run left, so on Fuseki's 409 Conflict it takes the next name.
+    On Fuseki's 409 Conflict, as from a dataset a crashed run left in a reused Fuseki, it takes the next name.
     """
     for _ in range(tries):
         name = f"test-{serial()}"
@@ -587,8 +591,7 @@ def ontology_ntriples() -> bytes:
 async def new_dataset(http: httpx2.AsyncClient, tries: int = 5) -> int:
     """Create an empty in-memory Fuseki dataset for a fresh test generation, and return the generation.
 
-    A reused Fuseki can still hold one a crashed earlier run left, so on Fuseki's 409 Conflict it takes the next
-    generation.
+    On Fuseki's 409 Conflict, as from a dataset a crashed run left in a reused Fuseki, it takes the next generation.
     """
     for _ in range(tries):
         generation = fresh_generation()

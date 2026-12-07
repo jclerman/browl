@@ -31,7 +31,7 @@ from browl.usages import (
     read_usages,
     read_values,
 )
-from tests.helpers import connect, loaded, make_settings, ontology_ntriples
+from tests.helpers import connect, fresh_generation, loaded, make_settings, ontology_ntriples
 
 pytestmark = pytest.mark.anyio
 
@@ -494,7 +494,7 @@ async def test_query_fails(store: UsageStore) -> None:
         raise AssertionError
 
     async with httpx2.AsyncClient(base_url="http://fuseki", transport=httpx2.MockTransport(never)) as http:
-        missing = UsageStore(FusekiClient(http), store.derived, store.generation + 1, "")  # no generation's database
+        missing = UsageStore(FusekiClient(http), store.derived, fresh_generation(), "")  # no database yet
         with pytest.raises(NotCurrentError):
             await read_usages(missing, f"{NS}Animal")
         with pytest.raises(NotCurrentError):

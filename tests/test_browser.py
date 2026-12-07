@@ -10,14 +10,15 @@ import re
 import sqlite3
 import threading
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 import rdflib
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
+from fastapi import Request as HTTPRequest
 from playwright.sync_api import Dialog, FloatRect, Locator, Page, Request, Route, expect
 from playwright.sync_api import Error as PlaywrightError
 from rdflib.namespace import OWL, RDF
@@ -529,17 +530,30 @@ def test_upload_refused_early(
     expect(page.get_by_role("alert")).to_have_text(re.compile(f"The upload was refused: {re.escape(reason)}"))
 
 
-@pytest.mark.parametrize("origin", ["http://attacker.test", "http://127.0.0.1:1023"])
+@pytest.mark.parametrize(
+    ("origin", "site"),
+    [("http://attacker.test", "cross-site"), ("http://127.0.0.1:1023", "same-site")],
+    ids=["other-site", "other-port"],
+)
 def test_upload_from_another_site_refused(
-    page: Page, live_server: Callable[[FastAPI], LiveServer], origin: str
+    page: Page, live_server: Callable[[FastAPI], LiveServer], origin: str, site: str
 ) -> None:
     """Check that the upload refuses a form submitted from another site's page, or another port's (CSRF).
 
     The check reads `Sec-Fetch-Site`, which only a browser sets; the page is the test's, served by `page.route`. The
-    other port is 1023: the live server binds port 0, so the system gives it one from the ephemeral range, which 1023
-    is below, and Chromium doesn't block 1023 as it does some lower ports (#205).
+    other port, 1023, is below the ephemeral range the live server's port 0 draws from, and isn't on Chromium's blocked
+    list (#205). Playwright doesn't show the browser's `Sec-Fetch-` headers, so the app records the one it gets.
     """
-    server = live_server(make_app())
+    app = make_app()
+    sites: list[str | None] = []
+
+    @app.middleware("http")
+    async def record_site(request: HTTPRequest, call_next: Callable[[HTTPRequest], Awaitable[Response]]) -> Response:
+        if request.method == "POST":
+            sites.append(request.headers.get("Sec-Fetch-Site"))
+        return await call_next(request)
+
+    server = live_server(app)
     form = (
         f'<form method="post" action="{server.url}{UPLOAD}" enctype="multipart/form-data">'
         '<input name="reasoner" value="none"><button>Upload</button></form>'
@@ -549,6 +563,7 @@ def test_upload_from_another_site_refused(
     with page.expect_response(lambda response: response.request.method == "POST") as response:
         page.click("button")
     assert response.value.status == 403
+    assert sites == [site]
     assert server.call(server.app.state.jobs.current()).stage is None
 
 

@@ -51,8 +51,8 @@ def job(
 
     If `gzipped`, the upload and the imports are stored gzipped (`ontology.ttl.gz`, `imports/0.ttl.gz`).
 
-    A load leaves its dataset in the session's Fuseki, so tests take their generations from `fresh_generation`, which no
-    other test loads (#205).
+    A load leaves its dataset in the session's Fuseki, so each test takes its generations from `fresh_generation`
+    (#205).
     """
     directory = settings.data_dir / "uploads" / str(generation)
     (directory / "imports").mkdir(parents=True)
@@ -220,7 +220,7 @@ async def test_old_dataset_kept_on_failure(
     """Check that failing to remove one old dataset fails nothing, and doesn't keep the others."""
     remove = FusekiAdmin.remove
 
-    kept, first, second = fresh_generation(), fresh_generation(), fresh_generation()
+    kept, replaced, latest = fresh_generation(), fresh_generation(), fresh_generation()
 
     async def remove_but_kept(self: FusekiAdmin, name: str) -> None:
         if name == dataset_name(kept):
@@ -229,12 +229,12 @@ async def test_old_dataset_kept_on_failure(
 
     await loading_stage(job(settings, kept, f"<{EX}a> <{EX}p> <{EX}b> .\n"), http)
     monkeypatch.setattr(FusekiAdmin, "remove", remove_but_kept)
-    await loading_stage(job(settings, first, f"<{EX}a> <{EX}p> <{EX}b> .\n"), http)
-    assert await browl_datasets(http) == sorted([dataset_name(kept), dataset_name(first)])
-    context = job(settings, second, f"<{EX}a> <{EX}p> <{EX}b> .\n")
+    await loading_stage(job(settings, replaced, f"<{EX}a> <{EX}p> <{EX}b> .\n"), http)
+    assert await browl_datasets(http) == [dataset_name(kept), dataset_name(replaced)]
+    context = job(settings, latest, f"<{EX}a> <{EX}p> <{EX}b> .\n")
     await loading_stage(context, http)
     assert context.triples == 1
-    assert await browl_datasets(http) == sorted([dataset_name(kept), dataset_name(second)])
+    assert await browl_datasets(http) == [dataset_name(kept), dataset_name(latest)]
     monkeypatch.undo()
     await FusekiAdmin(http).remove(dataset_name(kept))
 

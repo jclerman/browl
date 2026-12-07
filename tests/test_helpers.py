@@ -13,26 +13,33 @@ pytestmark = pytest.mark.anyio
 
 
 @pytest.mark.parametrize(
-    ("worker", "workers", "expected"),
-    [(None, None, [0, 1, 2]), ("gw0", "3", [0, 3, 6]), ("gw2", "3", [2, 5, 8])],
-    ids=["no-xdist", "gw0-of-3", "gw2-of-3"],
+    ("worker", "expected"),
+    [(None, [0, 1, 2]), ("gw0", [0, 1, 2]), ("gw2", [20_000, 20_001, 20_002]), ("gw4", [40_000, 40_001, 40_002])],
+    ids=["no-xdist", "gw0", "gw2", "replacement-gw4"],
 )
-def test_serial(monkeypatch: pytest.MonkeyPatch, worker: str | None, workers: str | None, expected: list[int]) -> None:
-    """Check that each xdist worker counts in its own residue class, so no two workers' numbers meet (#205)."""
-    for name, value in (("PYTEST_XDIST_WORKER", worker), ("PYTEST_XDIST_WORKER_COUNT", workers)):
-        if value is None:
-            monkeypatch.delenv(name, raising=False)
-        else:
-            monkeypatch.setenv(name, value)
+def test_serial(monkeypatch: pytest.MonkeyPatch, worker: str | None, expected: list[int]) -> None:
+    """Check that worker `gw<i>` counts up from i times 10,000, so no two workers' numbers meet (#205)."""
+    if worker is None:
+        monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+    else:
+        monkeypatch.setenv("PYTEST_XDIST_WORKER", worker)
     monkeypatch.setattr(helpers, "_serials", itertools.count())
     assert [serial() for _ in expected] == expected
 
 
-def test_fresh_generation() -> None:
-    """Check that each generation is new, and clear of the app's own."""
-    generations = [fresh_generation() for _ in range(3)]
-    assert len(set(generations)) == 3
-    assert min(generations) >= 900_000
+def test_serial_block_runs_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a worker whose block is used up fails, rather than count into the next worker's (#205)."""
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw2")
+    monkeypatch.setattr(helpers, "_serials", itertools.count(helpers.SERIAL_BLOCK - 1))
+    assert serial() == 29_999
+    with pytest.raises(RuntimeError, match="xdist worker gw2 has used all 10,000 of its serial numbers"):
+        serial()
+
+
+def test_fresh_generation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a generation is `serial`'s number past 900,000, clear of the app's own."""
+    monkeypatch.setattr(helpers, "serial", lambda: 7)
+    assert fresh_generation() == 900_007
 
 
 async def test_new_dataset_skips_a_live_name(fuseki_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
