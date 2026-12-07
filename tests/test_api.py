@@ -574,7 +574,7 @@ def test_token_lifecycle(secured: TestClient, data_dir: Path) -> None:
     assert token not in page
     assert "laptop" in page
     assert "Never" in page
-    with sqlite3.connect(data_dir / STATE_DB) as connection:
+    with contextlib.closing(sqlite3.connect(data_dir / STATE_DB)) as connection, connection:
         rows = connection.execute("SELECT digest, owner, label FROM api_token").fetchall()
     assert rows == [(digest(token), SEED, "laptop")]
     assert token not in (data_dir / STATE_DB).read_bytes().decode("latin-1")

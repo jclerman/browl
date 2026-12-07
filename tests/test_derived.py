@@ -419,9 +419,8 @@ def test_rejects_unreadable_file(tmp_path: Path, script: str, match: str) -> Non
     """A file without a meta row, or not a derived database at all, isn't current."""
     path = derived_path(tmp_path, 1)
     path.parent.mkdir(parents=True)
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         connection.executescript(script)
-    connection.close()
     with pytest.raises(NotCurrentError, match=match):
         connect(tmp_path, 1, KEYS)
 

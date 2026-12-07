@@ -825,7 +825,7 @@ def test_restart_reuses_current_database(settings: Settings) -> None:
 
 def stale_schema(settings: Settings) -> None:
     """Leave generation 2 a derived database built with another schema."""
-    with sqlite3.connect(make_previous(settings, 2)) as connection:
+    with closing(sqlite3.connect(make_previous(settings, 2))) as connection, connection:
         connection.execute("UPDATE build_key SET key = 'stale' WHERE component = 'schema'")
 
 

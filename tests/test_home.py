@@ -296,7 +296,7 @@ def test_newer_job(annotations: list[str], client: TestClient, monkeypatch: pyte
 def test_type_count(app: FastAPI, client: TestClient) -> None:
     """Check that `type_count` counts each type's entities, a punned IRI once per type, the ontology too."""
     generation = client.portal.call(app.state.jobs.current).ready_generation
-    with connect(app.state.settings, generation) as connection:
+    with contextlib.closing(connect(app.state.settings, generation)) as connection, connection:
         assert read_type_counts(connection) == {
             EntityType.ONTOLOGY: 1,
             EntityType.CLASS: 3,

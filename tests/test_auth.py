@@ -7,6 +7,7 @@ import pkgutil
 import sqlite3
 import time
 from collections.abc import Iterator
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -246,7 +247,7 @@ def test_sign_in_table_admin(client: TestClient, google: FakeGoogle, data_dir: P
     add_admin(data_dir, "listed@example.org")
     assert sign_in(client, google, "listed@example.org").headers["Location"] == UPLOAD
     assert client.get(UPLOAD).status_code == 200
-    with sqlite3.connect(data_dir / STATE_DB) as connection:
+    with closing(sqlite3.connect(data_dir / STATE_DB)) as connection, connection:
         connection.execute("DELETE FROM admin")
     assert client.get(UPLOAD).status_code == 403
 
@@ -424,7 +425,7 @@ def test_admins_unreadable(
 ) -> None:
     """Check that if the admins can't be read, pages are still served, and the user counts as not an admin (S2)."""
     sign_in(client, google)
-    with sqlite3.connect(data_dir / STATE_DB) as connection:
+    with closing(sqlite3.connect(data_dir / STATE_DB)) as connection, connection:
         connection.execute("DROP TABLE admin")
     with caplog.at_level(logging.ERROR, logger="browl.auth"):
         page = client.get("/onto")
@@ -448,7 +449,7 @@ def test_admin_store_missing_file(tmp_path: Path) -> None:
 def test_sign_out_unrecorded(client: TestClient, google: FakeGoogle, data_dir: Path) -> None:
     """Check that if the sign-out can't be stored, this browser is still signed out."""
     sign_in(client, google)
-    with sqlite3.connect(data_dir / STATE_DB) as connection:
+    with closing(sqlite3.connect(data_dir / STATE_DB)) as connection, connection:
         connection.execute("DROP TABLE sign_out")
     assert client.post(SIGN_OUT).status_code == 303
     assert client.get(UPLOAD).status_code == 303

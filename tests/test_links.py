@@ -2,6 +2,7 @@
 
 import sqlite3
 from collections.abc import Iterator
+from contextlib import closing
 
 import pytest
 from pydantic import HttpUrl
@@ -31,7 +32,7 @@ NAMES = {"http://example.org/a": "Alpha", "http://other.org/c": "Gamma"}
 @pytest.fixture
 def connection() -> Iterator[sqlite3.Connection]:
     """Yield a derived database holding `ENTITIES`, mapped under http://example.org/, with `NAMES`."""
-    with sqlite3.connect(":memory:") as connection:
+    with closing(sqlite3.connect(":memory:")) as connection, connection:
         connection.executescript(SCHEMA)
         insert_entities(ENTITIES, URLMapper(HttpUrl("http://example.org/"), "_browl"), Reserved(), connection)
         create_indexes(connection, "entity")
