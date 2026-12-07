@@ -23,7 +23,7 @@ from browl.precache import HOOKS, build_keys
 from browl.process import Completed
 from browl.settings import Settings
 from tests.conftest import DATA, find_robot_jar
-from tests.helpers import StaticServer, make_app, make_settings, turtle
+from tests.helpers import StaticServer, fresh_generation, make_app, make_settings, turtle
 
 pytestmark = pytest.mark.anyio
 
@@ -51,8 +51,8 @@ def job(
 
     If `gzipped`, the upload and the imports are stored gzipped (`ontology.ttl.gz`, `imports/0.ttl.gz`).
 
-    A load leaves its dataset in the session's Fuseki, so a test that expects its failed load to leave no dataset needs
-    a generation no other test of the module loads (#205).
+    A load leaves its dataset in the session's Fuseki, so tests take their generations from `fresh_generation`, which no
+    other test loads (#205).
     """
     directory = settings.data_dir / "uploads" / str(generation)
     (directory / "imports").mkdir(parents=True)
@@ -91,7 +91,8 @@ async def test_load_and_replace(settings: Settings, http: httpx2.AsyncClient, gz
     """
     ontology = f"@prefix ex: <{EX}> .\n<{EX}a> <{EX}p> <{EX}b> .\n<{EX}b> <{EX}p> <{EX}c> .\n"
     imported = f"<{EX}a> <{EX}p> <{EX}b> .\n<{EX}x> <{EX}p> <{EX}y> .\n"  # one triple the ontology also states
-    first = job(settings, 101, ontology, {f"{EX}imported": imported}, gzipped=gzipped)
+    old, new = fresh_generation(), fresh_generation()
+    first = job(settings, old, ontology, {f"{EX}imported": imported}, gzipped=gzipped)
     reports: list[tuple[str, float | None]] = []
     first.on_progress = lambda detail, fraction, iri: reports.append((detail, fraction))
     assert first.ontology is not None
@@ -111,39 +112,41 @@ async def test_load_and_replace(settings: Settings, http: httpx2.AsyncClient, gz
         ImportResult(f"{EX}imported", triples=2),
         ImportResult("file:///x", reason="only http and https imports are fetched"),
     ]
-    assert await browl_datasets(http) == ["gen-101"]
-    assert await count(http, "gen-101") == 2
-    assert await count(http, "gen-101", dataset_clause(True)) == 3
+    assert await browl_datasets(http) == [dataset_name(old)]
+    assert await count(http, dataset_name(old)) == 2
+    assert await count(http, dataset_name(old), dataset_clause(True)) == 3
     assert dataset_clause(False) == ""
     assert UNION_FROM in dataset_clause(True)
 
-    second = job(settings, 102, f"<{EX}z> <{EX}p> <{EX}z> .\n")
+    second = job(settings, new, f"<{EX}z> <{EX}p> <{EX}z> .\n")
     await loading_stage(second, http)
     assert second.triples == 1
-    assert await browl_datasets(http) == ["gen-102"]
-    assert not store_path(settings, 101).exists()
-    assert await count(http, "gen-102") == 1
+    assert await browl_datasets(http) == [dataset_name(new)]
+    assert not store_path(settings, old).exists()
+    assert await count(http, dataset_name(new)) == 1
 
 
 async def test_loader_failure(settings: Settings, http: httpx2.AsyncClient) -> None:
     """Check that a failed load registers nothing and leaves no store behind."""
-    context = job(settings, 103, "not Turtle\n")
+    generation = fresh_generation()
+    context = job(settings, generation, "not Turtle\n")
     with pytest.raises(StageError, match=r"^tdb2.tdbloader failed \(exit status \d+\):\n"):
         await loading_stage(context, http)
-    assert dataset_name(103) not in await browl_datasets(http)
-    assert not store_path(settings, 103).exists()
+    assert dataset_name(generation) not in await browl_datasets(http)
+    assert not store_path(settings, generation).exists()
 
 
 async def test_symlink_refused(settings: Settings, http: httpx2.AsyncClient, tmp_path: Path) -> None:
     """Check that a file that leads off the jobs volume, as a compromised sandbox could plant, isn't loaded."""
-    context = job(settings, 116, f"<{EX}a> <{EX}p> <{EX}b> .\n", {f"{EX}i": ""})
+    generation = fresh_generation()
+    context = job(settings, generation, f"<{EX}a> <{EX}p> <{EX}b> .\n", {f"{EX}i": ""})
     [path] = context.import_files.values()
     path.unlink()
     (tmp_path / "secret.ttl").write_text(f"<{EX}s> <{EX}p> <{EX}b> .\n")
     path.symlink_to(tmp_path / "secret.ttl")
     with pytest.raises(StageError, match=r"^0.ttl isn't a regular file on the jobs volume$"):
         await loading_stage(context, http)
-    assert dataset_name(116) not in await browl_datasets(http)
+    assert dataset_name(generation) not in await browl_datasets(http)
 
 
 async def test_count_mismatch(settings: Settings, http: httpx2.AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -153,13 +156,14 @@ async def test_count_mismatch(settings: Settings, http: httpx2.AsyncClient, monk
         return {None: 99}
 
     monkeypatch.setattr(browl.loading, "count_store", wrong)
-    context = job(settings, 104, f"<{EX}a> <{EX}p> <{EX}b> .\n")
+    generation = fresh_generation()
+    context = job(settings, generation, f"<{EX}a> <{EX}p> <{EX}b> .\n")
     with pytest.raises(
         StageError, match=r"^Fuseki serves 1 triples in 1 graphs .* which holds 99 triples in 1 graphs$"
     ):
         await loading_stage(context, http)
-    assert dataset_name(104) not in await browl_datasets(http)
-    assert not store_path(settings, 104).exists()
+    assert dataset_name(generation) not in await browl_datasets(http)
+    assert not store_path(settings, generation).exists()
 
 
 @pytest.mark.parametrize(
@@ -183,11 +187,12 @@ async def test_count_through_fuseki_fails(
         raise error
 
     monkeypatch.setattr(browl.loading, "count_fuseki", fail)
-    context = job(settings, 111, f"<{EX}a> <{EX}p> <{EX}b> .\n")
+    generation = fresh_generation()
+    context = job(settings, generation, f"<{EX}a> <{EX}p> <{EX}b> .\n")
     with pytest.raises(raised, match=match):
         await loading_stage(context, http)
-    assert dataset_name(111) not in await browl_datasets(http)
-    assert not store_path(settings, 111).exists()
+    assert dataset_name(generation) not in await browl_datasets(http)
+    assert not store_path(settings, generation).exists()
 
 
 async def test_registration_fails(
@@ -201,11 +206,12 @@ async def test_registration_fails(
         raise FusekiAdminError("Fuseki HTTP request POST /$/datasets timed out after 120 s")
 
     monkeypatch.setattr(FusekiAdmin, "add", add_then_fail)
-    context = job(settings, 112, f"<{EX}a> <{EX}p> <{EX}b> .\n")
+    generation = fresh_generation()
+    context = job(settings, generation, f"<{EX}a> <{EX}p> <{EX}b> .\n")
     with pytest.raises(StageError, match=r"^Fuseki HTTP request POST /\$/datasets timed out after 120 s$"):
         await loading_stage(context, http)
-    assert dataset_name(112) not in await browl_datasets(http)
-    assert not store_path(settings, 112).exists()
+    assert dataset_name(generation) not in await browl_datasets(http)
+    assert not store_path(settings, generation).exists()
 
 
 async def test_old_dataset_kept_on_failure(
@@ -214,46 +220,50 @@ async def test_old_dataset_kept_on_failure(
     """Check that failing to remove one old dataset fails nothing, and doesn't keep the others."""
     remove = FusekiAdmin.remove
 
-    async def remove_but_113(self: FusekiAdmin, name: str) -> None:
-        if name == dataset_name(113):
+    kept, first, second = fresh_generation(), fresh_generation(), fresh_generation()
+
+    async def remove_but_kept(self: FusekiAdmin, name: str) -> None:
+        if name == dataset_name(kept):
             raise FusekiAdminError("boom")
         await remove(self, name)
 
-    await loading_stage(job(settings, 113, f"<{EX}a> <{EX}p> <{EX}b> .\n"), http)
-    monkeypatch.setattr(FusekiAdmin, "remove", remove_but_113)
-    await loading_stage(job(settings, 114, f"<{EX}a> <{EX}p> <{EX}b> .\n"), http)
-    assert await browl_datasets(http) == ["gen-113", "gen-114"]
-    context = job(settings, 115, f"<{EX}a> <{EX}p> <{EX}b> .\n")
+    await loading_stage(job(settings, kept, f"<{EX}a> <{EX}p> <{EX}b> .\n"), http)
+    monkeypatch.setattr(FusekiAdmin, "remove", remove_but_kept)
+    await loading_stage(job(settings, first, f"<{EX}a> <{EX}p> <{EX}b> .\n"), http)
+    assert await browl_datasets(http) == sorted([dataset_name(kept), dataset_name(first)])
+    context = job(settings, second, f"<{EX}a> <{EX}p> <{EX}b> .\n")
     await loading_stage(context, http)
     assert context.triples == 1
-    assert await browl_datasets(http) == ["gen-113", "gen-115"]
+    assert await browl_datasets(http) == sorted([dataset_name(kept), dataset_name(second)])
     monkeypatch.undo()
-    await FusekiAdmin(http).remove(dataset_name(113))
+    await FusekiAdmin(http).remove(dataset_name(kept))
 
 
 async def test_stale_store_removed(settings: Settings, http: httpx2.AsyncClient) -> None:
     """Check that a store left by a load that stopped, which no dataset uses, is deleted by the next load."""
-    stale = store_path(settings, 100)
+    stale = store_path(settings, fresh_generation())
     stale.mkdir(parents=True)
     (stale / "junk").write_text("x")
-    await loading_stage(job(settings, 105, f"<{EX}a> <{EX}p> <{EX}b> .\n"), http)
+    generation = fresh_generation()
+    await loading_stage(job(settings, generation, f"<{EX}a> <{EX}p> <{EX}b> .\n"), http)
     assert not stale.exists()
-    assert store_path(settings, 105).is_dir()
+    assert store_path(settings, generation).is_dir()
 
 
 async def test_same_name_replaced(settings: Settings, http: httpx2.AsyncClient, tmp_path: Path) -> None:
     """Check that a dataset already registered by the new one's name, as after the job state was reset, is replaced."""
-    await loading_stage(job(settings, 107, f"<{EX}a> <{EX}p> <{EX}b> .\n"), http)
+    generation = fresh_generation()
+    await loading_stage(job(settings, generation, f"<{EX}a> <{EX}p> <{EX}b> .\n"), http)
     again = settings.model_copy(update={"data_dir": tmp_path / "reset"})
-    context = job(again, 107, f"<{EX}a> <{EX}p> <{EX}b> .\n<{EX}c> <{EX}p> <{EX}d> .\n")
+    context = job(again, generation, f"<{EX}a> <{EX}p> <{EX}b> .\n<{EX}c> <{EX}p> <{EX}d> .\n")
     await loading_stage(context, http)
-    assert await browl_datasets(http) == ["gen-107"]
-    assert await count(http, "gen-107") == 2
+    assert await browl_datasets(http) == [dataset_name(generation)]
+    assert await count(http, dataset_name(generation)) == 2
 
 
 async def test_nothing_to_load(settings: Settings, http: httpx2.AsyncClient) -> None:
     """Check that a job with nothing uploaded loads nothing."""
-    context = JobContext(106, settings)
+    context = JobContext(fresh_generation(), settings)
     await loading_stage(context, http)
     assert context.triples is None
 
