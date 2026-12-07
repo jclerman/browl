@@ -4348,7 +4348,7 @@ SHORTCUT_KEY = "browl.slashShortcut"
 
 def shortcut_setting(page: Page) -> Locator:
     """Return the search page's "Press / to search" checkbox."""
-    return page.get_by_role("group", name="In this browser").get_by_role("checkbox", name="Press / to search")
+    return page.get_by_role("group", name="Keyboard").get_by_role("checkbox", name="Press / to search")
 
 
 def expect_shortcut(page: Page, on: bool) -> None:
@@ -4480,27 +4480,37 @@ SYNONYM_FILTER = [["property", SYNONYM]]
 TREE = "/_browl/tree/classes"
 """A page other than the search page."""
 
-SAVE = "Search with these filters from every page"
-"""The search page's button that saves its filters."""
+APPLY = "Apply selected filters to all searches"
+"""The search page's button that saves its filters, while none are saved."""
 
-STOP = "Stop filtering searches from other pages"
+UPDATE = "Update"
+"""The search page's button that saves its filters over others saved."""
+
+CLEAR = "Clear"
 """The search page's button that clears the saved filters."""
 
-SAVED = "Searches from other pages use your saved filters."
-"""The search page's note while filters are saved."""
-
-NOT_FILTERED = "Searches from other pages are no longer filtered."
-"""The search page's note once the saved filters are cleared."""
+NONE, SAME, DIFFER = "None", "These, applied to all searches", "Differ from these"
+"""The search page's state of the saved filters: none saved, the filters checked, or others."""
 
 
 def filtered(page: Page) -> Locator:
-    """Return the bar's "Filtered" control, which clears the saved filters."""
-    return page.get_by_role("button", name="Filtered: stop filtering searches")
+    """Return the bar's "Filtered" link, to the search page with the saved filters checked."""
+    return page.get_by_role("link", name="Filtered: show the saved filters")
+
+
+def saved_row(page: Page) -> Locator:
+    """Return the search page's row of the saved filters' state and buttons."""
+    return page.locator(".saved-filters")
 
 
 def saved_note(page: Page) -> Locator:
-    """Return the search page's note on the saved filters."""
+    """Return the search page's state of the saved filters."""
     return page.locator("#saved-filters-note")
+
+
+def row_button(page: Page, name: str) -> Locator:
+    """Return one of the saved filters' row's buttons."""
+    return saved_row(page).get_by_role("button", name=name, exact=True)
 
 
 def filter_choice(page: Page, name: str, value: str) -> Locator:
@@ -4549,11 +4559,11 @@ def stored_filters(page: Page) -> Any:
 
 
 def save_filters(page: Page, server: LiveServer, choices: list[tuple[str, str]]) -> None:
-    """Check filters on the search page, and save them."""
+    """Check filters on the search page, with none saved, and save them."""
     page.goto(f"{server.url}/_browl/search")
     for name, value in choices:
         filter_choice(page, name, value).check()
-    page.get_by_role("button", name=SAVE).click()
+    row_button(page, APPLY).click()
 
 
 def suggest_myo(page: Page) -> str:
@@ -4569,11 +4579,19 @@ def search_href(filters: list[list[str]]) -> str:
 
 
 def expect_applied(page: Page, filters: list[list[str]]) -> None:
-    """Check that the page applies filters, or none: "Filtered", the hidden fields, and the "Advanced search" link."""
+    """Check that the page applies filters, or none: "Filtered", the hidden fields, and the links to the search page."""
     expect(filtered(page)).to_be_visible(visible=bool(filters))
-    fields = page.locator("#site-search .saved-filter")
-    expect(fields).to_have_count(len(filters))
+    expect(page.locator("#site-search .saved-filter")).to_have_count(len(filters))
     expect(advanced_link(page)).to_have_attribute("href", search_href(filters))
+    expect(page.locator("#site-search-filtered")).to_have_attribute("href", search_href(filters))
+
+
+def expect_row(page: Page, note: str, buttons: list[str], show: bool = False) -> None:
+    """Check the saved filters' row: its state, the buttons shown, and whether "Show" is."""
+    expect(saved_note(page)).to_have_text(note)
+    shown = saved_row(page).locator("button:visible")
+    expect(shown).to_have_text(buttons)
+    expect(saved_row(page).get_by_role("link", name="Show")).to_be_visible(visible=show)
 
 
 def test_saved_filters_used_from_other_pages(page: Page, searchable: LiveServer) -> None:
@@ -4584,9 +4602,9 @@ def test_saved_filters_used_from_other_pages(page: Page, searchable: LiveServer)
     """
     watch_policy(page)
     page.goto(f"{searchable.url}/_browl/search")
-    expect(saved_note(page)).to_be_hidden()
+    expect_row(page, NONE, [APPLY])
     save_filters(page, searchable, [("property", SYNONYM)])
-    expect(saved_note(page)).to_have_text("Searches from any page now use these filters.")
+    expect_row(page, SAME, [CLEAR])
     assert stored_filters(page) == {"load": page_load(page), "filters": SYNONYM_FILTER}
     expect(filtered(page)).to_be_hidden()  # the page's own filters apply here
     page.goto(searchable.url + TREE)
@@ -4606,7 +4624,7 @@ def test_saved_filters_used_from_other_pages(page: Page, searchable: LiveServer)
     expect(page.locator(".hits .hit")).to_have_count(1)
     expect(synonym_choice(page)).to_be_checked()
     expect(filtered(page)).to_be_hidden()
-    expect(saved_note(page)).to_have_text(SAVED)
+    expect_row(page, SAME, [CLEAR])
     assert violations(page) == []
 
 
@@ -4637,6 +4655,47 @@ def test_saved_filters_each_kind(page: Page, searchable: LiveServer, choices: li
         expect(filter_choice(page, name, value)).to_be_checked()
 
 
+def test_saved_filters_row_follows_choices(page: Page, searchable: LiveServer) -> None:
+    """Check that the row says what saving would do as filters are checked, and "Update" replaces those saved.
+
+    With others checked, "Show" reloads the page, with its query, and the saved filters checked. With none checked,
+    saving isn't offered.
+    """
+    save_filters(page, searchable, [("property", SYNONYM)])
+    page.goto(f"{searchable.url}/_browl/search?q=myo&type=class")
+    expect_row(page, DIFFER, [UPDATE, CLEAR], show=True)
+    filter_choice(page, "type", "class").uncheck()
+    expect_row(page, DIFFER, [UPDATE, CLEAR], show=True)
+    expect(row_button(page, UPDATE)).to_be_disabled()
+    synonym_choice(page).check()
+    expect_row(page, SAME, [CLEAR])
+    filter_choice(page, "values", "direct").check()
+    expect_row(page, DIFFER, [UPDATE, CLEAR], show=True)
+    filter_choice(page, "values", "all").check()
+    expect_row(page, SAME, [CLEAR])  # `values=all` is the default, not a filter
+    filter_choice(page, "type", "class").check()
+    saved_row(page).get_by_role("link", name="Show").click()
+    page.wait_for_url(re.compile(r"/_browl/search\?"))
+    assert query_of(page.url) == {"q": ["myo"], "property": [SYNONYM]}
+    expect_row(page, SAME, [CLEAR])
+    filter_choice(page, "type", "class").check()
+    row_button(page, UPDATE).click()
+    expect_row(page, SAME, [CLEAR])
+    assert stored_filters(page)["filters"] == [["type", "class"], *SYNONYM_FILTER]
+    expect(row_button(page, CLEAR)).to_be_focused()  # "Update" is hidden by what it did
+
+
+def test_filtered_link_shows_saved_filters(page: Page, searchable: LiveServer) -> None:
+    """Check that the bar's "Filtered" opens the search page with the saved filters checked, where they're cleared."""
+    store_filters(page, searchable, SYNONYM_FILTER)
+    page.goto(searchable.url + TREE)
+    filtered(page).click()
+    page.wait_for_url(re.compile(r"/_browl/search\?"))
+    assert query_of(page.url) == {"property": [SYNONYM]}
+    expect(synonym_choice(page)).to_be_checked()
+    expect_row(page, SAME, [CLEAR])
+
+
 def test_advanced_search_link_carries_saved_filters(page: Page, searchable: LiveServer) -> None:
     """Check that the bar's "Advanced search" opens the search page with the saved filters checked, until cleared.
 
@@ -4652,7 +4711,7 @@ def test_advanced_search_link_carries_saved_filters(page: Page, searchable: Live
     expect(filter_choice(page, "values", "direct")).to_be_checked()
     filter_choice(page, "type", "class").check()  # the page's, not saved
     expect(advanced_link(page)).to_have_attribute("href", search_href(filters))
-    page.get_by_role("button", name=STOP).click()
+    row_button(page, CLEAR).click()
     expect(advanced_link(page)).to_have_attribute("href", "/_browl/search")
 
 
@@ -4681,74 +4740,25 @@ def test_saved_filters_not_on_search_page(page: Page, searchable: LiveServer) ->
     expect(page.locator("#site-search .saved-filter")).to_have_count(0)
 
 
-def test_saved_filters_cleared_from_bar(page: Page, searchable: LiveServer) -> None:
-    """Check that "Filtered", reached by the keyboard, clears the saved filters, and the focus goes to the box.
+@pytest.mark.parametrize("checked", [True, False], ids=["checked", "none-checked"])
+def test_saved_filters_cleared(page: Page, searchable: LiveServer, checked: bool) -> None:
+    """Check that the search page's "Clear" clears the saved filters, by the keyboard, and where the focus goes.
 
-    The box's suggestions are asked for again, without the filters.
+    "Clear" hides, so the focus moves to the saving button if it's enabled, else to the first filter.
     """
     store_filters(page, searchable, SYNONYM_FILTER)
-    page.goto(searchable.url + TREE)
-    suggest_myo(page)
-    expect(page.get_by_role("option")).to_have_count(2)
-    search_box(page).press("Tab")
-    expect(filtered(page)).to_be_focused()
-    with page.expect_request(SUGGEST) as suggested:
-        page.keyboard.press("Enter")
-    assert "property" not in query_of(suggested.value.url)
-    expect_applied(page, [])
-    expect(search_box(page)).to_be_focused()
-    expect(page.get_by_role("option")).to_have_count(3)  # Myoblast, the heart, all results
-    page.reload()
-    expect(filtered(page)).to_be_hidden()
+    page.goto(f"{searchable.url}/_browl/search" + ("?type=class" if checked else ""))
+    row_button(page, CLEAR).focus()
+    page.keyboard.press("Enter")
+    expect_row(page, NONE, [APPLY])
+    if checked:
+        expect(row_button(page, APPLY)).to_be_focused()
+    else:
+        expect(row_button(page, APPLY)).to_be_disabled()
+        expect(page.locator("input[form='site-search'][name]").first).to_be_focused()
     assert stored_filters(page) is None
-
-
-def test_saved_filters_cleared_while_suggesting(page: Page, searchable: LiveServer) -> None:
-    """Check that a filtered request still under way when "Filtered" clears the filters never shows its answer."""
-    held: list[Route] = []
-    failed: list[str] = []
-    page.on("requestfailed", lambda request: failed.append(request.url))
-    page.route(SUGGEST, lambda route: held.append(route) if "property=" in route.request.url else route.continue_())
-    store_filters(page, searchable, SYNONYM_FILTER)
     page.goto(searchable.url + TREE)
-    search_box(page).fill("myo")
-    wait_until(page, lambda: bool(held), "the filtered request")
-    filtered(page).click()
-    expect(page.get_by_role("option")).to_have_count(3)  # unfiltered
-    wait_until(page, lambda: held[0].request.url in failed, "htmx to abort the filtered request")
-    with contextlib.suppress(PlaywrightError):
-        held[0].continue_()
-    expect(page.get_by_role("option")).to_have_count(3)
-
-
-def test_saved_filters_cleared_from_blank_box(page: Page, searchable: LiveServer) -> None:
-    """Check that clearing the filters with a blank box asks for no suggestions."""
-    store_filters(page, searchable, SYNONYM_FILTER)
-    page.goto(searchable.url + TREE)
-    requests: list[str] = []
-    page.on("request", lambda request: requests.append(request.url) if "suggest=1" in request.url else None)
-    filtered(page).click()
-    expect(search_box(page)).to_be_focused()
-    page.wait_for_timeout(scaled(300))  # past the box's pause
-    assert requests == []
-
-
-def test_saved_filters_cleared_on_search_page(page: Page, searchable: LiveServer) -> None:
-    """Check that the search page can clear the saved filters, and that saving no filters clears them too.
-
-    The focus moves to the save button, as the clear button hides.
-    """
-    for clear in (STOP, SAVE):
-        store_filters(page, searchable, SYNONYM_FILTER)
-        page.reload()
-        expect(saved_note(page)).to_have_text(SAVED)
-        page.get_by_role("button", name=clear).focus()
-        page.keyboard.press("Enter")
-        expect(saved_note(page)).to_have_text(NOT_FILTERED)
-        expect(page.get_by_role("button", name=STOP)).to_be_hidden()
-        expect(page.get_by_role("button", name=SAVE)).to_be_focused()
-        page.goto(searchable.url + TREE)
-        expect_applied(page, [])
+    expect_applied(page, [])
 
 
 def test_saved_filters_follow_changes(page: Page, searchable: LiveServer) -> None:
@@ -4758,9 +4768,9 @@ def test_saved_filters_follow_changes(page: Page, searchable: LiveServer) -> Non
     save_filters(other, searchable, [("property", SYNONYM)])
     expect_applied(page, SYNONYM_FILTER)
     assert query_of(suggest_myo(page))["property"] == [SYNONYM]
-    other.get_by_role("button", name=STOP).click()
+    row_button(other, CLEAR).click()
     expect_applied(page, [])
-    other.get_by_role("button", name=SAVE).click()
+    row_button(other, APPLY).click()
     expect_applied(page, SYNONYM_FILTER)
     other.evaluate("localStorage.clear()")  # a `storage` event with no key
     expect_applied(page, [])
@@ -4788,8 +4798,7 @@ def test_saved_filters_from_other_load_ignored(page: Page, searchable: LiveServe
     """
     store_filters(page, searchable, SYNONYM_FILTER, load_offset=load_offset)
     page.reload()
-    expect(saved_note(page)).to_be_hidden()
-    expect(page.get_by_role("button", name=STOP)).to_be_hidden()
+    expect_row(page, NONE, [APPLY])
     expect(advanced_link(page)).to_have_attribute("href", "/_browl/search")
     page.goto(searchable.url + TREE)
     expect_applied(page, [])
@@ -4814,7 +4823,7 @@ def test_saved_filters_not_saved_without_load(page: Page, searchable: LiveServer
     page.goto(f"{searchable.url}/_browl/search")
     page.evaluate("document.getElementById('site-search').removeAttribute('data-load')")
     synonym_choice(page).check()
-    page.get_by_role("button", name=SAVE).click()
+    row_button(page, APPLY).click()
     expect(saved_note(page)).to_have_text("Not saved: reload the page and try again.")
     assert stored_filters(page) is None
 
@@ -4846,6 +4855,8 @@ def test_saved_filters_storage_blocked(page: Page, searchable: LiveServer) -> No
     page.add_init_script(STORAGE_BLOCKED)
     save_filters(page, searchable, [("property", SYNONYM)])
     expect(saved_note(page)).to_have_text("Not saved: this browser doesn't let the site keep them.")
+    synonym_choice(page).uncheck()  # the message lasts until the choices change
+    expect_row(page, NONE, [APPLY])
     page.goto(searchable.url + TREE)
     expect_applied(page, [])
     assert "property" not in query_of(suggest_myo(page))
@@ -4855,14 +4866,14 @@ def test_saved_filters_storage_blocked(page: Page, searchable: LiveServer) -> No
 
 @NO_JS
 def test_saved_filters_no_js(page: Page, searchable: LiveServer) -> None:
-    """Check that without JS, which saved filters need, neither "Filtered" nor the saving button is shown.
+    """Check that without JS, which saved filters need, neither "Filtered" nor the saved filters' row is shown.
 
     Submitting from a filtered results page keeps its filters, as they belong to the bar's form.
     """
     page.goto(searchable.url + TREE)
     expect(page.locator("#site-search-filtered")).to_be_hidden()
     page.goto(f"{searchable.url}/_browl/search?q=heart&property={urllib.parse.quote(SYNONYM, safe='')}")
-    expect(page.locator("#save-filters")).to_be_hidden()
+    expect(saved_row(page)).to_be_hidden()
     box = page.locator("#site-search-box")
     box.fill("myo")
     box.press("Enter")

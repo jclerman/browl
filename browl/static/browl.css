@@ -246,7 +246,7 @@ code {
   flex: none;
   gap: var(--sp-1);
   align-items: center;
-  padding: 0.125rem var(--sp-2);
+  padding: var(--hairline) var(--sp-2);
   color: var(--done-fg);
   font-size: var(--text-sm);
   font-weight: 600;

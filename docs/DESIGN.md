@@ -2107,8 +2107,8 @@ too (P-38), and the JSON API's (P-33).
   by the box's `aria-keyshortcuts="/"`, and shown by the box's hint. Handled in `static/search.js`, so the
   Content-Security-Policy's `script-src 'self'` still holds. It can be turned off, as WCAG 2.1.4 (Character Key
   Shortcuts, Level A) asks of a one-key shortcut, so a speech-input user's words, or a stray key, don't move the
-  focus: the search page's "Press / to search" checkbox, on by default, in an "In this browser" group under the filters
-  that's meant for such per-viewer search settings. `static/search.js` keeps it in `localStorage`
+  focus: the search page's "Press / to search" checkbox, on by default, in a card of its own under the filters,
+  named "Keyboard" for screen readers. `static/search.js` keeps it in `localStorage`
   (`browl.slashShortcut`, as JSON), each access in try/catch, so blocked storage leaves it on (and turning it off lasts
   for that page); the checkbox has no `name` or `form=`, so it isn't searched with. Off, `<html>`'s
   `data-slash-shortcut="off"` hides the hint and the box drops `aria-keyshortcuts`. The script isn't deferred, so this
@@ -2145,9 +2145,15 @@ too (P-38), and the JSON API's (P-33).
   scroll; otherwise they stack and the page scrolls as one. The bar links to the page, "Advanced search", beside the
   box, so its filters can be set before searching; the autocomplete's "All results…" opens it too.
 - **Saved filters** (U-48, P-43). There's one box, but a search from the results page uses the page's filters, and
-  one from any other page uses none. A button in the results page's "In this browser" group saves the filters as
-  checked for searches from other pages; using filters there saves nothing, so a one-off search never narrows the
-  others unnoticed. Saving none clears them.
+  one from any other page uses none. The results page saves the filters as checked for searches from other pages, on
+  request; using filters there saves nothing, so a one-off search never narrows the others unnoticed.
+  - **The results page's row** "Saved filters:", under the filters' cards and apart from the `/` shortcut's card, says
+    what's saved compared with what's checked, and offers what would change it, following the checkboxes as they
+    change: with none saved, "None" and a button to apply the checked filters to all searches (disabled with none
+    checked); with those checked saved, "These…" and "Clear"; with others saved, "Differ…", "Show" (the page with its
+    query and the saved filters checked), "Update" and "Clear". A save or clear that hides the button pressed moves the
+    focus to the row's next button, else the first filter. A status says if saving failed. A button that both saved
+    and toggled, or a checkbox, couldn't say which set it applies, nor round-trip.
   - **Stored** by `static/search.js` in `localStorage` (`browl.searchFilters`) as `{load, filters}`: the `[name,
     value]` pairs the form submits, `values=all` left out. Anything else stored is ignored.
   - **Tied to the load:** `load` is when the served ontology's load started (`Meta.loaded_at`, in microseconds), the
@@ -2157,9 +2163,11 @@ too (P-38), and the JSON API's (P-33).
     newer one, and a load's time needn't grow (the clock may be set back); saving again replaces them. Without
     `data-load` nothing is saved.
   - **Applied** on every page but the results page, as the bar's form's hidden fields, so the suggestions
-    (`hx-include`), the suggestions' "All results…" and submitting use them; the bar shows a "Filtered" button that
-    clears them. On every page the bar's "Advanced search" link carries them, so the results page opens with them
-    checked. The results page's URL keeps its own filters, which belong to the bar's form there, JS or not.
+    (`hx-include`), the suggestions' "All results…" and submitting use them. The bar shows "Filtered", a chip with a
+    sliders icon in the "done" colors (an "on" state), linking to the results page with them checked, where they're
+    shown and cleared; it doesn't clear them itself, so a click can't lose them. On every page the bar's "Advanced
+    search" link carries them too. The results page's URL keeps its own filters, which belong to the bar's form there,
+    JS or not.
   - **Fallbacks:** blocked storage and no JS leave searches unfiltered. Another tab's change, and a page from the
     back-forward cache, are followed, as the `/` shortcut's setting is. URLs stay the same for every visitor, so the
     page cache (2.10) is unaffected.
