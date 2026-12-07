@@ -529,13 +529,14 @@ def test_upload_refused_early(
     expect(page.get_by_role("alert")).to_have_text(re.compile(f"The upload was refused: {re.escape(reason)}"))
 
 
-@pytest.mark.parametrize("origin", ["http://attacker.test", "http://127.0.0.1:59999"])
+@pytest.mark.parametrize("origin", ["http://attacker.test", "http://127.0.0.1:1"])
 def test_upload_from_another_site_refused(
     page: Page, live_server: Callable[[FastAPI], LiveServer], origin: str
 ) -> None:
     """Check that the upload refuses a form submitted from another site's page, or another port's (CSRF).
 
-    The check reads `Sec-Fetch-Site`, which only a browser sets; the page is the test's, served by `page.route`.
+    The check reads `Sec-Fetch-Site`, which only a browser sets; the page is the test's, served by `page.route`. The
+    other port is 1, which the live server can't be given, as it's below the ephemeral range (#205).
     """
     server = live_server(make_app())
     form = (
