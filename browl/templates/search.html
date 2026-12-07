@@ -44,9 +44,11 @@
       {# Saves the filters as checked, for searches from other pages (P-43); using them here saves nothing. The script
          shows what saving would do, comparing them with those saved; hidden in the markup, as it needs the script. #}
       <p class="saved-filters" hidden>
-        <span class="saved-filters-label">Saved filters:</span>
-        <span id="saved-filters-note" role="status"></span>
+        {# The live region holds the label too, so the note is announced with it. #}
+        <span class="saved-filters-state" role="status" aria-atomic="true"><span class="saved-filters-label">Saved
+          filters:</span> <span id="saved-filters-note"></span></span>
         <a id="show-saved-filters" href="{{ action }}" hidden>Show</a>
+        {# Its label while none are saved, which the script reads. #}
         <button type="button" id="save-filters">Apply selected filters to all searches</button>
         <button type="button" id="clear-filters" hidden>Clear</button>
       </p>

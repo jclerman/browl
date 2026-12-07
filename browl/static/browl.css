@@ -238,9 +238,8 @@ code {
   white-space: nowrap;
 }
 
-/* While the box searches with saved filters (`static/search.js`): a link to them, as an "on" chip, the sliders icon
-   and its word in --done-fg on --done-bg (6.2:1, dark 7.4:1). The sliders' knobs are filled with the chip's color, so
-   they break their lines. */
+/* While the box searches with saved filters (`static/search.js`): a link to them, as an "on" chip. The sliders' knobs
+   are filled with the chip's color, so they break their lines. */
 .site-nav .search-filtered {
   display: inline-flex;
   flex: none;
@@ -1289,7 +1288,6 @@ code {
 
 /* A legend inside its card, not on its edge. */
 .search-filters > fieldset > legend,
-.search-settings > legend,
 .upload-controls > fieldset > legend {
   float: left;
   width: 100%;
@@ -2118,6 +2116,14 @@ code {
 
 .saved-filters[hidden] {
   display: none;
+}
+
+/* The label and the note, one live region, spaced as the row's items. */
+.saved-filters-state {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+  align-items: baseline;
 }
 
 .saved-filters-label {

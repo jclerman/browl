@@ -1848,6 +1848,7 @@ def test_search_cards_look(page: Page, searchable: LiveServer, scheme: str, size
     expect(groups).to_have_count(3)
     for group in groups.all():
         assert_card(page, group, scheme)
+        expect(group.locator(":scope > legend")).to_have_css("font-weight", "600")
     assert_card(page, page.locator(".results-body"), scheme)
 
 
@@ -4474,6 +4475,9 @@ def test_shortcut_setting_not_searched(page: Page, searchable: LiveServer, on: b
 FILTERS_KEY = "browl.searchFilters"
 """Where `static/search.js` keeps the saved search filters."""
 
+PERSISTED = "window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))"
+"""Script that shows the page as the back-forward cache would restore it."""
+
 SYNONYM_FILTER = [["property", SYNONYM]]
 """The synonym property's filter, as `static/search.js` stores it."""
 
@@ -4605,6 +4609,8 @@ def test_saved_filters_used_from_other_pages(page: Page, searchable: LiveServer)
     expect_row(page, NONE, [APPLY])
     save_filters(page, searchable, [("property", SYNONYM)])
     expect_row(page, SAME, [CLEAR])
+    expect(row_button(page, CLEAR)).to_be_focused()  # the saving button is hidden by what it did
+    expect(page.get_by_role("status").filter(has=saved_note(page))).to_have_text(f"Saved filters: {SAME}")
     assert stored_filters(page) == {"load": page_load(page), "filters": SYNONYM_FILTER}
     expect(filtered(page)).to_be_hidden()  # the page's own filters apply here
     page.goto(searchable.url + TREE)
@@ -4664,9 +4670,15 @@ def test_saved_filters_row_follows_choices(page: Page, searchable: LiveServer) -
     save_filters(page, searchable, [("property", SYNONYM)])
     page.goto(f"{searchable.url}/_browl/search?q=myo&type=class")
     expect_row(page, DIFFER, [UPDATE, CLEAR], show=True)
+    page.evaluate(
+        """window.writes = 0; new MutationObserver(() => window.writes++).observe(
+        document.getElementById('saved-filters-note'), { childList: true, characterData: true, subtree: true })"""
+    )
     filter_choice(page, "type", "class").uncheck()
     expect_row(page, DIFFER, [UPDATE, CLEAR], show=True)
+    assert page.evaluate("window.writes") == 0  # a live region, so not rewritten unchanged
     expect(row_button(page, UPDATE)).to_be_disabled()
+    expect(row_button(page, UPDATE)).to_have_attribute("title", "Check a filter first")
     synonym_choice(page).check()
     expect_row(page, SAME, [CLEAR])
     filter_choice(page, "values", "direct").check()
@@ -4683,6 +4695,45 @@ def test_saved_filters_row_follows_choices(page: Page, searchable: LiveServer) -
     expect_row(page, SAME, [CLEAR])
     assert stored_filters(page)["filters"] == [["type", "class"], *SYNONYM_FILTER]
     expect(row_button(page, CLEAR)).to_be_focused()  # "Update" is hidden by what it did
+
+
+def test_saved_filters_row_same_in_any_order(page: Page, searchable: LiveServer) -> None:
+    """Check that the row finds the filters checked the same as those saved, whatever their order."""
+    store_filters(page, searchable, [*SYNONYM_FILTER, ["type", "class"]])
+    page.goto(f"{searchable.url}/_browl/search?type=class&property={urllib.parse.quote(SYNONYM, safe='')}")
+    expect_row(page, SAME, [CLEAR])
+
+
+def test_saved_filters_row_follows_changes(page: Page, searchable: LiveServer) -> None:
+    """Check that the search page's row follows another tab's saving and clearing, and the back-forward cache.
+
+    Without a query, "Show" carries the saved filters alone.
+    """
+    page.goto(f"{searchable.url}/_browl/search")
+    other = page.context.new_page()
+    save_filters(other, searchable, [("property", SYNONYM)])
+    expect_row(page, DIFFER, [UPDATE, CLEAR], show=True)
+    expect(saved_row(page).get_by_role("link", name="Show")).to_have_attribute("href", search_href(SYNONYM_FILTER))
+    row_button(other, CLEAR).click()
+    expect_row(page, NONE, [APPLY])
+    set_stored(page, json.dumps({"load": page_load(page), "filters": SYNONYM_FILTER}))
+    page.evaluate(PERSISTED)
+    expect_row(page, DIFFER, [UPDATE, CLEAR], show=True)
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_filtered_look(page: Page, searchable: LiveServer, scheme: str) -> None:
+    """Check that "Filtered" is an "on" chip, the sliders icon and its word in the "done" colors, without violations."""
+    watch_policy(page)
+    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    store_filters(page, searchable, SYNONYM_FILTER)
+    page.goto(searchable.url + TREE)
+    chip = filtered(page)
+    expect(chip).to_be_visible()
+    colors = "(each) => [getComputedStyle(each).backgroundColor, getComputedStyle(each).color]"
+    assert chip.evaluate(colors) == [token_color(page, "done-bg"), token_color(page, "done-fg")]
+    expect(chip.locator("svg")).to_have_count(1)
+    assert violations(page) == []
 
 
 def test_filtered_link_shows_saved_filters(page: Page, searchable: LiveServer) -> None:
@@ -4781,12 +4832,11 @@ def test_saved_filters_follow_back_forward_cache(page: Page, searchable: LiveSer
     store_filters(page, searchable, SYNONYM_FILTER)
     page.goto(searchable.url + TREE)
     expect_applied(page, SYNONYM_FILTER)
-    persisted = "window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))"
     set_stored(page, None)  # a page gets no storage event of its own
-    page.evaluate(persisted)
+    page.evaluate(PERSISTED)
     expect_applied(page, [])
     set_stored(page, json.dumps({"load": page_load(page), "filters": SYNONYM_FILTER}))
-    page.evaluate(persisted)
+    page.evaluate(PERSISTED)
     expect_applied(page, SYNONYM_FILTER)
 
 
@@ -4854,7 +4904,12 @@ def test_saved_filters_storage_blocked(page: Page, searchable: LiveServer) -> No
     page.on("pageerror", lambda error: errors.append(error))
     page.add_init_script(STORAGE_BLOCKED)
     save_filters(page, searchable, [("property", SYNONYM)])
-    expect(saved_note(page)).to_have_text("Not saved: this browser doesn't let the site keep them.")
+    refused = "Not saved: this browser doesn't let the site keep them."
+    expect(saved_note(page)).to_have_text(refused)
+    page.evaluate(PERSISTED)  # the row is redrawn, without the stale message
+    expect_row(page, NONE, [APPLY])
+    row_button(page, APPLY).click()
+    expect(saved_note(page)).to_have_text(refused)
     synonym_choice(page).uncheck()  # the message lasts until the choices change
     expect_row(page, NONE, [APPLY])
     page.goto(searchable.url + TREE)

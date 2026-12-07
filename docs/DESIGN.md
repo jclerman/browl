@@ -2149,11 +2149,14 @@ too (P-38), and the JSON API's (P-33).
   request; using filters there saves nothing, so a one-off search never narrows the others unnoticed.
   - **The results page's row** "Saved filters:", under the filters' cards and apart from the `/` shortcut's card, says
     what's saved compared with what's checked, and offers what would change it, following the checkboxes as they
-    change: with none saved, "None" and a button to apply the checked filters to all searches (disabled with none
-    checked); with those checked saved, "These…" and "Clear"; with others saved, "Differ…", "Show" (the page with its
-    query and the saved filters checked), "Update" and "Clear". A save or clear that hides the button pressed moves the
-    focus to the row's next button, else the first filter. A status says if saving failed. A button that both saved
-    and toggled, or a checkbox, couldn't say which set it applies, nor round-trip.
+    change: with none saved, "None" and a button to apply the checked filters to all searches; with those checked
+    saved, "These…" and "Clear"; with others saved, "Differ…", "Show" (the page with its query and the saved filters
+    checked), "Update" and "Clear". With none checked, the saving button ("Update" too) is disabled, its title saying
+    to check a filter first. A save or clear that hides or disables the button pressed moves the focus to the row's
+    first button shown and enabled, else the first filter. The label and the note are one live region, written only
+    when the note changes; it says too if saving failed, until the row's buttons are used again, a filter changes, or
+    another tab's change or the back-forward cache redraws the row. Separate buttons, not a toggle or checkbox, so each
+    says which filters it acts on.
   - **Stored** by `static/search.js` in `localStorage` (`browl.searchFilters`) as `{load, filters}`: the `[name,
     value]` pairs the form submits, `values=all` left out. Anything else stored is ignored.
   - **Tied to the load:** `load` is when the served ontology's load started (`Meta.loaded_at`, in microseconds), the
@@ -2693,7 +2696,7 @@ go into this document.
 | P-20 | Autocomplete UI (accessible combobox) with type and property filters | U-10, U-17 | P-19, P-14 | Done | [#32](https://github.com/jclerman/browl/issues/32) |
 | P-41 | Any-word matching: a row per later word start in `search_value`, in lanes walked after the whole-value ones, with the word's offset for marking; measure size and build time on NCBITaxon first (2.6) | U-19 | P-19, P-20 | Done | [#131](https://github.com/jclerman/browl/issues/131) |
 | P-42 | Every annotation property searchable: a bulk query of their literal values; each property name-like or prose, by built-in lists, the property hierarchy and value lengths; name-like values in lanes keyed by property, walked in an order chosen per query, the name properties and synonyms by default; entailment through the sub-property closure at query time; the results page lists the ontology's properties with counts, and its hits as a table (2.6; measured first, [P-42 findings](../research/P-42/README.md)) | U-47 | P-19, P-20 | Done | [#132](https://github.com/jclerman/browl/issues/132) |
-| P-43 | Sticky search filters: kept in the browser on request, used by the navigation bar's box, with a "Filtered" control that clears them (2.9) | U-48 | P-20 | Done | [#133](https://github.com/jclerman/browl/issues/133) |
+| P-43 | Sticky search filters: kept in the browser on request, used by the navigation bar's box, with a "Filtered" link to the search page, where they're shown and cleared (2.9) | U-48 | P-20 | Done | [#133](https://github.com/jclerman/browl/issues/133) |
 | P-44 | Admin search settings: name properties and their order, language ranking, properties left out, which are prose and which are searched by default, stored per ontology IRI over the environment's defaults; a settings page from the ontology's properties and languages; applied by pre-caching into a new file beside the served one (2.6, Proposed) | A-11, O-13 | P-22, P-42 | To do | [#134](https://github.com/jclerman/browl/issues/134) |
 | P-46 | Prose search: an FTS5 index of the prose properties' values, ranked by BM25, searched when chosen; the results page shows its hits apart from name matches, with the matched words marked (2.6, Proposed) | U-50 | P-42 | To do | [#140](https://github.com/jclerman/browl/issues/140) |
 | P-33 | JSON API over the pages' data: routes under `api/v1/` returning the models the pages render, and API tokens (2.8, 2.11, 2.13) | U-42 | P-16, P-17, P-18, P-19, P-27, P-38, P-47, P-48, P-49 | Done | [#76](https://github.com/jclerman/browl/issues/76) |

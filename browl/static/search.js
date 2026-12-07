@@ -6,8 +6,8 @@
   const BOX = "site-search-box";
   const LIST = "site-search-list";
   const STATUS = "site-search-status";
-  // The search page's settings and saved filters' row, hidden in the markup as they need this script.
-  const SETTINGS = ".search-settings, .saved-filters";
+  // What the markup hides as it needs this script: the search page's settings and saved filters' row.
+  const NEEDS_JS = ".search-settings, .saved-filters";
   const FORM = "site-search";
   const SHORTCUT = { key: "browl.slashShortcut", control: "slash-shortcut" };
   // Filters saved on the search page, which searches from other pages use (DESIGN.md §2.9, Search), stored as
@@ -32,8 +32,10 @@
     refused: "Not saved: this browser doesn't let the site keep them.",
     unknownLoad: "Not saved: reload the page and try again.",
   };
-  const SAVE_AS = { first: "Apply selected filters to all searches", update: "Update" };
-  // What just happened, which the note says until the filters or the page's choices change.
+  // Its first label is the template's.
+  const SAVE_AS = { first: document.getElementById(FILTERS.save)?.textContent, update: "Update" };
+  // What the row's last save or clear did, if the note must say so: said until the row's buttons are used again, a
+  // filter changes, or the settings are applied again (another tab's change, the back-forward cache).
   let said;
 
   // Settings, each stored as JSON under its `browl.…` key. A setting's value is its fallback if none is stored, if
@@ -249,8 +251,8 @@
     showSaving(saved, path);
   }
 
-  // On the search page: whether the filters checked are those saved, and the buttons that would change that. "Show
-  // saved" reloads the page, with its query, and the saved filters checked.
+  // On the search page: whether the filters checked are those saved, and the buttons that would change that. "Show"
+  // reloads the page, with its query, and the saved filters checked.
   function showSaving(saved, path) {
     const save = document.getElementById(FILTERS.save);
     if (!save) {
@@ -260,19 +262,29 @@
     const same = saved.length > 0 && asKey(saved) === asKey(checked);
     save.hidden = same;
     save.disabled = !checked.length;
+    if (checked.length) {
+      save.removeAttribute("title");
+    } else {
+      save.title = "Check a filter first";
+    }
     save.textContent = saved.length ? SAVE_AS.update : SAVE_AS.first;
     document.getElementById(FILTERS.clear).hidden = !saved.length;
     const show = document.getElementById(FILTERS.show);
     show.hidden = !saved.length || same;
     const query = new URLSearchParams(window.location.search).get("q");
     show.href = `${path}?${new URLSearchParams([...(query ? [["q", query]] : []), ...saved])}`;
-    document.getElementById(FILTERS.note).textContent =
-      said ?? (same ? SAID.same : saved.length ? SAID.differ : SAID.none);
+    // Written only if changed, as it's a live region.
+    const note = document.getElementById(FILTERS.note);
+    const text = said ?? (same ? SAID.same : saved.length ? SAID.differ : SAID.none);
+    if (note.textContent !== text) {
+      note.textContent = text;
+    }
   }
 
   // Saving none isn't offered: the button is disabled. Without the page's load, filters couldn't be tied to it, so they
   // aren't saved.
   function saveFilters() {
+    said = undefined;
     const load = pageLoad();
     if (Number.isNaN(load)) {
       said = SAID.unknownLoad;
@@ -280,28 +292,29 @@
       said = SAID.refused;
     }
     applyFilters();
-    focusSettings();
+    focusRow();
   }
 
   // The button pressed may be hidden or disabled by what it did, so the focus moves to the row's first button shown
-  // and enabled, else the first filter.
-  function focusSettings() {
+  // and enabled, else the first filter. A browser may not have moved the focus off a hidden button yet.
+  function focusRow() {
     const row = document.querySelector(FILTERS.row);
-    if (row && !row.contains(document.activeElement)) {
+    const focused = document.activeElement;
+    if (row && (!row.contains(focused) || focused.hidden || focused.disabled)) {
       const next = [...row.querySelectorAll("button")].find((button) => !button.hidden && !button.disabled);
       (next ?? document.querySelector(`input[form="${FORM}"][name]`))?.focus();
     }
   }
 
   function clearFilters() {
+    said = undefined;
     removeSetting(FILTERS.key);
     applyFilters();
-    focusSettings();
+    focusRow();
   }
 
   document.addEventListener("click", (event) => {
     const id = event.target.closest?.("button")?.id;
-    said = undefined;
     if (id === FILTERS.save) {
       saveFilters();
     } else if (id === FILTERS.clear) {
@@ -319,9 +332,10 @@
 
   // The stored settings; only `false` turns the shortcut off.
   function applySettings() {
+    said = undefined;
     applyShortcut(setting(SHORTCUT.key, true) !== false);
     applyFilters();
-    for (const group of document.querySelectorAll(`${SETTINGS}[hidden]`)) {
+    for (const group of document.querySelectorAll(`${NEEDS_JS}[hidden]`)) {
       group.hidden = false;
     }
   }
