@@ -5,6 +5,7 @@ import itertools
 import sqlite3
 import threading
 import time
+from collections import defaultdict
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
@@ -47,7 +48,7 @@ from browl.usages import (
     read_table_subjects,
     read_usages,
 )
-from tests.helpers import WAIT_S, loaded, make_settings, ontology_ntriples
+from tests.helpers import WAIT_S, loaded, make_settings, ontology_ntriples, until
 from tests.helpers import connect as connect_derived
 
 pytestmark = pytest.mark.anyio
@@ -376,11 +377,15 @@ def tables(settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     """Yield usage tables in a data directory of their own, whose builds fill nothing but wait on `GATES`."""
     monkeypatch.setattr(browl.usage_tables, "fill_usage_table", gated_fill)
     GATES.clear()
+    REACHED.clear()
     yield UsageTables(tmp_path, FusekiClient(httpx2.AsyncClient()), {"schema": "x"})
 
 
 GATES: dict[int, asyncio.Event] = {}
 """Per generation, what its stubbed build waits for; a generation without one fails."""
+
+REACHED: defaultdict[int, asyncio.Event] = defaultdict(asyncio.Event)
+"""Per generation, set once its stubbed build has reached its gate (`reached`)."""
 
 
 async def gated_fill(sparql: object, dataset: str, clause: str, db: object, progress: Progress) -> None:
@@ -389,7 +394,43 @@ async def gated_fill(sparql: object, dataset: str, clause: str, db: object, prog
     if generation not in GATES:
         raise RuntimeError("no gate")
     progress.triples, progress.scanned = 100, 50
+    REACHED[generation].set()
     await GATES[generation].wait()
+
+
+async def reached(generation: int) -> None:
+    """Wait for a generation's stubbed build to reach its gate, holding the lock, its files open and progress set."""
+    async with asyncio.timeout(WAIT_S):
+        await REACHED[generation].wait()
+
+
+def record_tries(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """Record each try a build makes to take the build lock, as whether it got it, in the list returned."""
+    tries: list[bool] = []
+
+    class Recorded(JobLock):
+        def acquire(self) -> bool:
+            tries.append(super().acquire())
+            return tries[-1]
+
+    monkeypatch.setattr(browl.usage_tables, "JobLock", Recorded)
+    return tries
+
+
+def run_signalling(connection: sqlite3.Connection, statement: str, running: threading.Event) -> None:
+    """Run a statement, setting an event once it's running."""
+
+    def progress() -> int:
+        running.set()
+        return 0  # go on
+
+    connection.set_progress_handler(progress, 1000)
+    connection.execute(statement).fetchone()
+
+
+async def wait_thread_event(event: threading.Event, what: str) -> None:
+    """Wait for an event another thread sets, failing after `WAIT_S`."""
+    assert await asyncio.to_thread(event.wait, WAIT_S), f"timed out waiting for {what}"
 
 
 def derived_file(data_dir: Path, generation: int) -> None:
@@ -404,7 +445,7 @@ async def test_build_and_read(tables: UsageTables, tmp_path: Path) -> None:
     derived_file(tmp_path, 1)
     GATES[1] = asyncio.Event()
     await tables.start(1, "")
-    await asyncio.sleep(0.05)
+    await reached(1)
     assert tables.building(1)
     with pytest.raises(TableNotReadyError):
         await tables.read(1, lambda connection: None)
@@ -427,11 +468,11 @@ async def test_newer_cancels_older(tables: UsageTables, tmp_path: Path) -> None:
         derived_file(tmp_path, generation)
         GATES[generation] = asyncio.Event()
     await tables.start(1, "")
-    await asyncio.sleep(0.05)
+    await reached(1)
     assert (tmp_path / "usages" / "1.sqlite3.tmp").exists()
     await tables.start(2, "")
     assert not tables.building(1)
-    await asyncio.sleep(0.05)
+    await reached(2)
     assert tables.building(2)
     assert not (tmp_path / "usages" / "1.sqlite3.tmp").exists()
     build = tables._build
@@ -478,7 +519,7 @@ async def test_close_cancels(tables: UsageTables, tmp_path: Path) -> None:
     derived_file(tmp_path, 5)
     GATES[5] = asyncio.Event()
     await tables.start(5, "")
-    await asyncio.sleep(0.05)
+    await reached(5)
     await tables.close()
     assert not tables.building(5)
     assert sorted(path.name for path in (tmp_path / "usages").iterdir()) == ["build.lock"]
@@ -489,12 +530,14 @@ async def test_lock_waits(tables: UsageTables, tmp_path: Path, monkeypatch: pyte
     monkeypatch.setattr(browl.usage_tables, "LOCK_RETRY_S", 0.01)
     derived_file(tmp_path, 6)
     (tmp_path / "usages").mkdir()
-    other = browl.usage_tables.JobLock(tmp_path / "usages" / "build.lock")
+    other = JobLock(tmp_path / "usages" / "build.lock")
     assert other.acquire()
+    tries = record_tries(monkeypatch)
     GATES[6] = asyncio.Event()
     GATES[6].set()
     await tables.start(6, "")
-    await asyncio.sleep(0.1)
+    await until(lambda: len(tries) >= 2, "the build to try the lock twice")
+    assert not any(tries) and not REACHED[6].is_set()
     assert tables.building(6)
     other.release()
     await tables.wait()
@@ -507,7 +550,7 @@ async def test_remaining(tables: UsageTables, tmp_path: Path) -> None:
     GATES[7] = asyncio.Event()
     assert tables.remaining_s(7) is None
     await tables.start(7, "")
-    await asyncio.sleep(0.05)
+    await reached(7)
     build = tables._build
     assert build is not None
     build.progress.started = 0.0
@@ -569,13 +612,14 @@ async def test_cancel_interrupts(tmp_path: Path) -> None:
     """Check that cancelling a build interrupts the statement it's running, so it ends at once, leaving no files."""
     derived_file(tmp_path, 1)
     endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n"
+    running = threading.Event()
 
     async def build() -> None:
         async with on_thread(build_file(tmp_path, 1, "k"), "test", interrupt=True) as db:
-            await db.run(lambda connection: connection.execute(endless).fetchone())
+            await db.run(lambda connection: run_signalling(connection, endless, running))
 
     task = asyncio.create_task(build())
-    await asyncio.sleep(0.2)
+    await wait_thread_event(running, "the statement to run")
     task.cancel()
     async with asyncio.timeout(5):
         with pytest.raises(asyncio.CancelledError):
@@ -586,8 +630,10 @@ async def test_cancel_interrupts(tmp_path: Path) -> None:
 async def test_cancel_stops_later_statements(tmp_path: Path) -> None:
     """Check that a statement that starts after a build is cancelled, as its queued work goes on, stops at once."""
     derived_file(tmp_path, 1)
+    working = threading.Event()
 
     def later(connection: sqlite3.Connection) -> None:
+        working.set()
         time.sleep(0.3)  # Python work, e.g. a sort, which the interrupt doesn't stop
         connection.execute(LONG).fetchone()
 
@@ -596,7 +642,7 @@ async def test_cancel_stops_later_statements(tmp_path: Path) -> None:
             await db.run(later)
 
     task = asyncio.create_task(build())
-    await asyncio.sleep(0.1)
+    await wait_thread_event(working, "the Python work to start")
     task.cancel()
     cancelled = time.monotonic()
     with pytest.raises(asyncio.CancelledError):
@@ -706,10 +752,12 @@ async def test_reads_queued_before_newer(tables: UsageTables, tmp_path: Path) ->
         gate.wait(5)
         return connection.execute("SELECT generation FROM meta").fetchone()[0]
 
+    # Each task queues its read before it first waits, so one pass of the event loop (`sleep(0)`) queues them all.
     queued = [asyncio.create_task(tables.read(1, held)) for _ in range(20)]
-    await asyncio.sleep(0.05)
+    await asyncio.sleep(0)
     newer = asyncio.create_task(tables.read(2, held))
-    await asyncio.sleep(0.05)
+    await asyncio.sleep(0)
+    assert tables._reader is not None and tables._reader.generation == 2
     gate.set()
     assert await asyncio.gather(*queued, newer) == [1] * 20 + [2]
     await tables.close()
@@ -720,10 +768,12 @@ async def test_built_elsewhere_meanwhile(tables: UsageTables, tmp_path: Path, mo
     monkeypatch.setattr(browl.usage_tables, "LOCK_RETRY_S", 0.01)
     derived_file(tmp_path, 8)
     (tmp_path / "usages").mkdir()
-    other = browl.usage_tables.JobLock(tmp_path / "usages" / "build.lock")
+    other = JobLock(tmp_path / "usages" / "build.lock")
     assert other.acquire()
+    tries = record_tries(monkeypatch)
     await tables.start(8, "")  # no gate: it would fail if it built
-    await asyncio.sleep(0.05)
+    await until(lambda: tries, "the build to try the lock")
+    assert tries == [False]
     with build_file(tmp_path, 8, tables.key):
         pass
     other.release()
@@ -767,7 +817,7 @@ async def test_lock_held_throughout(tables: UsageTables, tmp_path: Path) -> None
     derived_file(tmp_path, 1)
     GATES[1] = asyncio.Event()
     await tables.start(1, "")
-    await asyncio.sleep(0.05)
+    await reached(1)
     other = browl.usage_tables.JobLock(tmp_path / "usages" / "build.lock")
     assert not other.acquire()
     GATES[1].set()
@@ -792,7 +842,7 @@ async def test_overlapping_starts(tables: UsageTables, tmp_path: Path) -> None:
         derived_file(tmp_path, generation)
         GATES[generation] = asyncio.Event()
     await asyncio.gather(tables.start(1, ""), tables.start(2, ""))
-    await asyncio.sleep(0.05)
+    await reached(2)
     running = [task.get_name() for task in asyncio.all_tasks() if task.get_name().startswith("usage table")]
     assert running == ["usage table 2"]
     assert tables.building(2)
@@ -805,18 +855,21 @@ async def test_cancel_while_taking_lock(tables: UsageTables, tmp_path: Path, mon
     GATES[1] = asyncio.Event()
 
     locks: list[JobLock] = []  # kept, so only a release, not garbage collection, frees the lock
+    tried = threading.Event()
 
     class SlowLock(JobLock):
         def acquire(self) -> bool:
             locks.append(self)
-            time.sleep(0.2)
-            return super().acquire()
+            time.sleep(0.2)  # a slow file system, not a wait
+            got = super().acquire()
+            tried.set()
+            return got
 
     monkeypatch.setattr(browl.usage_tables, "JobLock", SlowLock)
     await tables.start(1, "")
-    await asyncio.sleep(0.05)
+    await until(lambda: locks, "the build to take the lock")
     await tables.cancel()
-    await asyncio.sleep(0.3)
+    await wait_thread_event(tried, "the lock's take to end")
     other = JobLock(tmp_path / "usages" / "build.lock")
     assert other.acquire()
     other.release()
@@ -825,23 +878,31 @@ async def test_cancel_while_taking_lock(tables: UsageTables, tmp_path: Path, mon
 async def test_cancel_cancellable(tables: UsageTables, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a `cancel` that is itself cancelled, while the build ends, is cancelled, not swallowed."""
     derived_file(tmp_path, 1)
+    filling, ending, end = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
     async def slow_end(*args: object) -> None:
+        filling.set()
         try:
             await asyncio.Event().wait()
         except asyncio.CancelledError:
-            await asyncio.sleep(0.3)
+            ending.set()
+            await end.wait()  # the build ends only once the test lets it
             raise
 
     monkeypatch.setattr(browl.usage_tables, "fill_usage_table", slow_end)
     await tables.start(1, "")
-    await asyncio.sleep(0.05)
-    caller = asyncio.create_task(tables.cancel())
-    await asyncio.sleep(0.05)
+    assert tables._build is not None
+    build = tables._build.task
+    async with asyncio.timeout(WAIT_S):
+        await filling.wait()
+        caller = asyncio.create_task(tables.cancel())
+        await ending.wait()  # the caller has cancelled the build, and waits for it to end
     caller.cancel()
     await asyncio.wait({caller})
     assert caller.cancelled()
-    await asyncio.sleep(0.5)
+    assert not build.done()
+    end.set()
+    await asyncio.wait({build})
 
 
 @pytest.mark.parametrize("blocking", ["remove_others", "is_current"])
@@ -899,12 +960,14 @@ async def test_cancel_interrupts_build(tables: UsageTables, tmp_path: Path, monk
     """Check that cancelling a build interrupts its SQL statement, so the cancel returns at once."""
     derived_file(tmp_path, 1)
 
+    running = threading.Event()
+
     async def long_sql(sparql: object, dataset: str, clause: str, db: DerivedWriter, progress: Progress) -> None:
-        await db.run(lambda connection: connection.execute(LONG).fetchone())
+        await db.run(lambda connection: run_signalling(connection, LONG, running))
 
     monkeypatch.setattr(browl.usage_tables, "fill_usage_table", long_sql)
     await tables.start(1, "")
-    await asyncio.sleep(0.2)
+    await wait_thread_event(running, "the statement to run")
     async with asyncio.timeout(2):
         await tables.cancel()
     assert list((tmp_path / "usages").iterdir()) == [tmp_path / "usages" / "build.lock"]

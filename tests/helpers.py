@@ -14,7 +14,7 @@ import threading
 import time
 import urllib.parse
 from collections import Counter, defaultdict
-from collections.abc import AsyncIterator, Coroutine, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -264,6 +264,38 @@ GONE_S = 5.0
 
 AXIOMS_ONTOLOGY = Path(__file__).parent / "data" / "axioms.ofn"
 """A small ontology with every kind of OWL 2 axiom, in functional syntax."""
+
+
+UNTIL_POLL_S = 0.005
+"""How often `until` and `wait_until` check their condition."""
+
+
+async def until(condition: Callable[[], object], what: str) -> None:
+    """Wait for a condition to hold, checking it while the event loop runs other tasks, failing after `WAIT_S`.
+
+    Use it, or an event, rather than a fixed sleep, to wait for something to happen.
+
+    Raises:
+        AssertionError: It took longer than `WAIT_S`, naming `what` was waited for.
+    """
+    deadline = time.monotonic() + WAIT_S
+    while not condition():
+        if time.monotonic() > deadline:
+            raise AssertionError(f"timed out waiting for {what}")
+        await asyncio.sleep(UNTIL_POLL_S)
+
+
+def wait_until(condition: Callable[[], object], what: str) -> None:
+    """Wait for a condition to hold, such as one another thread makes true, failing after `WAIT_S`, as `until` does.
+
+    Raises:
+        AssertionError: It took longer than `WAIT_S`, naming `what` was waited for.
+    """
+    deadline = time.monotonic() + WAIT_S
+    while not condition():
+        if time.monotonic() > deadline:
+            raise AssertionError(f"timed out waiting for {what}")
+        time.sleep(UNTIL_POLL_S)
 
 
 async def wait_for(path: Path, run: asyncio.Future[object] | None = None) -> int:

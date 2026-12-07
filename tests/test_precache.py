@@ -75,6 +75,7 @@ from tests.helpers import (
     make_app,
     make_settings,
     new_dataset,
+    wait_until,
 )
 
 pytestmark = pytest.mark.anyio
@@ -918,7 +919,7 @@ def test_restart_rebuild_shutdown(settings: Settings) -> None:
     JobStore(settings.data_dir / STATE_DB).write(READY)
     fuseki = StubFuseki(released=False)
     with TestClient(restart(fuseki)):
-        wait_until(lambda: len(fuseki.requests) == 2)  # the ping, then the query
+        wait_until(lambda: len(fuseki.requests) == 2, "the ping, then the query")
     state = JobStore(settings.data_dir / STATE_DB).read()
     assert (state.failed_stage, state.reason) == (
         Stage.PRE_CACHING,
@@ -987,14 +988,6 @@ def test_restart_while_another_worker_rebuilds(settings: Settings) -> None:
         lock.release()
     assert fuseki.requests == []
     assert JobStore(settings.data_dir / STATE_DB).read() == READY
-
-
-def wait_until(condition: Callable[[], bool]) -> None:
-    """Wait up to 5 s for the condition, polling it."""
-    deadline = time.monotonic() + 5
-    while not condition():
-        assert time.monotonic() < deadline
-        time.sleep(0.01)
 
 
 async def test_read_derived_without_ready_generation() -> None:

@@ -501,7 +501,7 @@ from tests.conftest import (
 """
 
 ABORTS = """
-import time
+from tests.helpers import wait_until
 
 SCRIPT = "([held, next]) => { location.href = held; setTimeout(() => { location.href = next; }, 100); }"
 
@@ -511,7 +511,9 @@ def abort(page, site):
     page.route(held, lambda route: None)  # never answered, so the navigation stays under way
     page.goto(site.page("/first", "<p>first</p>", content_type="text/html"))
     page.evaluate(SCRIPT, [held, site.page("/second", "<p>second</p>", content_type="text/html")])
-    time.sleep(1)  # and no Playwright call after it, which would take in the abort
+    # The second navigation, which aborts the held one, has started. No Playwright call follows, which would take in
+    # the abort: the `page` fixture's teardown must.
+    wait_until(lambda: "/second" in site.requested, "the second navigation")
 
 
 def test_passes(page, site):

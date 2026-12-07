@@ -1,13 +1,15 @@
 """Tests for helpers in `tests/helpers.py`."""
 
+import asyncio
 import itertools
+import threading
 
 import httpx2
 import pytest
 
 from browl.loading import dataset_name
 from tests import helpers
-from tests.helpers import fresh_generation, new_dataset, new_test_dataset, serial
+from tests.helpers import fresh_generation, new_dataset, new_test_dataset, serial, until, wait_until
 
 pytestmark = pytest.mark.anyio
 
@@ -94,3 +96,38 @@ def test_new_test_dataset_gives_up(fuseki_url: str, monkeypatch: pytest.MonkeyPa
                 new_test_dataset(client, tries=2)
         finally:
             client.delete(f"/$/datasets/{taken}")
+
+
+async def test_until() -> None:
+    """Check that `until` lets other tasks run, returning once one makes its condition hold."""
+    done: list[int] = []
+
+    async def later() -> None:
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        done.append(1)
+
+    task = asyncio.create_task(later())
+    await until(lambda: done, "the task")
+    assert task.done()
+
+
+async def test_until_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that `until` fails after `WAIT_S`, naming what it waited for."""
+    monkeypatch.setattr(helpers, "WAIT_S", 0.02)
+    with pytest.raises(AssertionError, match="timed out waiting for nothing"):
+        await until(lambda: False, "nothing")
+
+
+def test_wait_until() -> None:
+    """Check that `wait_until` returns once another thread makes its condition hold."""
+    done = threading.Event()
+    threading.Timer(0.01, done.set).start()
+    wait_until(done.is_set, "the thread")
+
+
+def test_wait_until_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that `wait_until` fails after `WAIT_S`, naming what it waited for."""
+    monkeypatch.setattr(helpers, "WAIT_S", 0.02)
+    with pytest.raises(AssertionError, match="timed out waiting for nothing"):
+        wait_until(lambda: False, "nothing")

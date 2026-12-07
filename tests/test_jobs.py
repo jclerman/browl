@@ -40,7 +40,7 @@ from browl.jobs import (
 )
 from browl.jobtypes import ImportResult, Reasoner, StageError
 from browl.progress_text import format_duration
-from tests.helpers import make_settings
+from tests.helpers import WAIT_S, make_settings, until
 
 pytestmark = pytest.mark.anyio
 
@@ -1406,10 +1406,11 @@ async def test_progress_rate_limited(data_dir: Path, monkeypatch: pytest.MonkeyP
     async def loading(context: JobContext) -> None:
         for number in range(1, 1001):
             context.report(f"step {number}", number / 1000)
-        await asyncio.sleep(0.3)  # the latest is recorded once 0.2 s have passed since the job started
+        # The latest is recorded once 0.2 s have passed since the job started.
+        await until(lambda: runner.state.detail is not None, "the progress to be recorded")
         shown.append((runner.state.detail, runner.state.fraction))
         context.report("last")
-        await asyncio.sleep(0.3)
+        await until(lambda: runner.state.detail == "last", "the last progress to be recorded")
 
     runner = await open_runner(data_dir, {Stage.LOADING: loading})
     writes = recording_writes(runner, monkeypatch)
@@ -1435,10 +1436,11 @@ async def test_progress_dropped_at_stage_end(data_dir: Path, monkeypatch: pytest
 async def test_stage_change_waits_for_progress_write(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a change of stage waits for a progress write still running, so the stored stage never goes back."""
     monkeypatch.setattr(browl.jobs, "PROGRESS_S", 0)
+    writing = threading.Event()
 
     async def imports(context: JobContext) -> None:
         context.report("reading")
-        await asyncio.sleep(0.05)  # the progress write has started
+        assert await asyncio.to_thread(writing.wait, WAIT_S)  # the progress write has started
 
     runner = await open_runner(data_dir, {Stage.IMPORTS: imports})
     stored: list[tuple[Stage | None, str | None]] = []
@@ -1446,6 +1448,7 @@ async def test_stage_change_waits_for_progress_write(data_dir: Path, monkeypatch
 
     def slow(state: JobState) -> None:
         if state.detail is not None:
+            writing.set()
             threading.Event().wait(0.3)
         write(state)
         stored.append((state.stage, state.detail))
@@ -1491,9 +1494,11 @@ async def test_progress_write_fails(
     """Check that a failed progress write is logged and skipped, and the job carries on to ready."""
     monkeypatch.setattr(browl.jobs, "PROGRESS_S", 0)
 
+    runner: JobRunner
+
     async def loading(context: JobContext) -> None:
         context.report("adding triples", 0.5)
-        await asyncio.sleep(0.05)
+        await until(lambda: runner.state.detail is not None, "the progress to be recorded")
 
     runner = await open_runner(data_dir, {Stage.LOADING: loading})
     writes = recording_writes(runner, monkeypatch, fail=True)
@@ -1512,7 +1517,7 @@ async def test_progress_detail_cut_short(data_dir: Path, monkeypatch: pytest.Mon
 
     async def imports(context: JobContext) -> None:
         context.report("x" * 1000)
-        await asyncio.sleep(0.05)
+        await until(lambda: runner.state.detail is not None, "the progress to be recorded")
         details.append(runner.state.detail)
 
     runner = await open_runner(data_dir, {Stage.IMPORTS: imports})

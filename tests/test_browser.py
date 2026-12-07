@@ -377,8 +377,7 @@ def test_background_polls_stop(page: Page, status_server: LiveServer) -> None:
     page.goto(f"{status_server.url}{STATUS}")
     expect(page.locator(".background-title")).to_have_text("After publishing")
     mark(page)
-    page.wait_for_timeout(POLL_S * 3 * 1000)
-    assert f"{status_server.url}{STATUS}?background" in polls
+    wait_until(page, lambda: f"{status_server.url}{STATUS}?background" in polls, "a poll of the background build")
     status_server.app.state.usage_tables = FakeTables()  # the build has ended
     expect(page.locator(".background-title")).to_have_count(0)
     polls.clear()
@@ -677,8 +676,7 @@ def test_upload_pauses_status_polls(page: Page, status_server: LiveServer, monke
     polls: list[str] = []
     page.on("request", lambda request: polls.append(request.url) if "?background" in request.url else None)
     page.goto(f"{status_server.url}{UPLOAD}")
-    page.wait_for_timeout(POLL_S * 2000)
-    assert polls  # it polls before the upload
+    wait_until(page, lambda: bool(polls), "a poll before the upload")
     page.set_input_files("#ontology", DATA / "routing.ttl")
     page.get_by_role("button", name="Upload").click()
     assert received.wait(WAIT_S)
@@ -687,8 +685,7 @@ def test_upload_pauses_status_polls(page: Page, status_server: LiveServer, monke
     assert len(polls) == sent
     refuse.set()
     expect(page.get_by_role("alert")).to_have_text("The upload was refused: held, then refused")
-    page.wait_for_timeout(POLL_S * 4000)
-    assert len(polls) > sent
+    wait_until(page, lambda: len(polls) > sent, "a poll after the refusal")
 
 
 @NO_JS

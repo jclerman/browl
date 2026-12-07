@@ -80,6 +80,11 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   names unique by construction: from `serial` or `fresh_generation` (`tests/helpers.py`), never a random draw or a
   number kept distinct by convention. Bind servers to port 0, and give a port that must stay unused one outside the
   ephemeral range.
+- **Waits:** never sleep a fixed time to wait for something to happen, such as a build to start, a poll to be sent or
+  a thread to reach a point, since a loaded machine can take longer. Wait for the thing itself: an event that the code
+  or a stub sets, `until` or `wait_until` (`tests/helpers.py`), or in browser tests `expect(...)`, `page.wait_for_*`
+  or `test_browser.py`'s `wait_until`. A fixed wait is fine for checking that something *doesn't* happen (below), or
+  as slow work in a stub; `asyncio.sleep(0)` only lets tasks already scheduled run.
 - **Stress runs:** before merging a change to browser tests, polling or the job status pages, run the tests it
   touches under `make stress`, one switch at a time ([`STRESS-TESTING.md`](STRESS-TESTING.md)). Give a test's poll
   intervals through `scaled` (`tests/stress.py`), and its waits for something not to happen in multiples of them, so

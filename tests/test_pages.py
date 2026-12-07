@@ -4,7 +4,6 @@ import asyncio
 import re
 import sqlite3
 import threading
-import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,7 +27,7 @@ from browl.jobs import (
 from browl.jobtypes import StageError
 from browl.pages import RETRY_AFTER_S, SiteGate, app_path, link_root, templates
 from browl.precache.usage_table import Progress
-from tests.helpers import derived_stage, make_app
+from tests.helpers import derived_stage, make_app, until, wait_until
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -167,10 +166,7 @@ def test_loading_shows_progress(client: TestClient, app: FastAPI) -> None:
     app.state.jobs.register(Stage.LOADING, reporting)
     client.portal.call(app.state.jobs.start)
     assert loading.wait(timeout=5)
-    for _ in range(50):
-        if app.state.jobs.state.detail is not None:
-            break
-        time.sleep(0.1)
+    wait_until(lambda: app.state.jobs.state.detail is not None, "the report to be recorded")
     html = " ".join(client.get("/example.org/onto").text.split())
     assert [label for _, _, label in steps(html)] == [
         "Uploaded",
@@ -197,7 +193,7 @@ def test_loading_leaves_out_iri(client: TestClient, app: FastAPI, monkeypatch: p
 
     async def imports(context: JobContext) -> None:
         context.report("Fetching <import> 1", None, iri)
-        await asyncio.sleep(0.05)  # the report is recorded
+        await until(lambda: app.state.jobs.state.detail is not None, "the report to be recorded")
         reported.set()
         await asyncio.Event().wait()
 
@@ -431,7 +427,7 @@ def test_status_running_progress(client: TestClient, app: FastAPI, monkeypatch: 
 
     async def loading(context: JobContext) -> None:
         context.report("Added 640,000 of 1,167,135 triples (55%)", 640_000 / 1_167_135)
-        await asyncio.sleep(0.05)  # the report is recorded
+        await until(lambda: app.state.jobs.state.detail is not None, "the report to be recorded")
         reported.set()
         await asyncio.Event().wait()
 
