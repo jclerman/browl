@@ -11,15 +11,18 @@ import sys
 import time
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
+from typing import Any, NamedTuple
 
 import pytest
 
 import browl.ofn
 import browl.process
 import browl.robot
+import browl.sandbox
 from browl.jobtypes import Reasoner, StageError
 from browl.process import run_process
 from browl.robot import reasoning_stage
+from browl.sandbox import Runner
 from browl.settings import Settings
 from tests.conftest import find_robot_jar
 from tests.helpers import StaticServer, left_in_group, make_settings, serve_runs, wait_for
@@ -212,18 +215,35 @@ async def test_connection_reset(short_dir: Path, monkeypatch: pytest.MonkeyPatch
         server.close()
 
 
+class RunnerProcess(NamedTuple):
+    """A runner the `runner_process` fixture started.
+
+    Attributes:
+        process: Its process.
+        socket: The socket it serves runs on.
+        log: The file it logs to, its stderr.
+    """
+
+    process: subprocess.Popen[bytes]
+    socket: Path
+    log: Path
+
+
 @pytest.fixture
-def runner_process(short_dir: Path) -> Iterator[tuple[subprocess.Popen[bytes], Path]]:
+def runner_process(short_dir: Path) -> Iterator[RunnerProcess]:
     """Start the runner as the sandbox does, `python -m browl.sandbox`, with an environment of its own.
 
     It starts over a socket left by a runner that was killed, and is ready once it accepts a connection, as the
-    sandbox's health check finds.
+    sandbox's health check finds. Its log, its stderr, goes to a file, since pytest's capture misses later output from a
+    process a fixture starts. Teardown copies it to stderr for a failure's report.
     """
     socket = short_dir / "socket"
+    log = short_dir / "runner.log"
     with socket_.socket(socket_.AF_UNIX) as stale:
         stale.bind(str(socket))
     env = {**os.environ, "LANG": "runner-lang", "BROWL_SECRET": "runner-secret"}
-    process = subprocess.Popen([sys.executable, "-m", "browl.sandbox", str(socket)], env=env)
+    with log.open("wb") as stderr:
+        process = subprocess.Popen([sys.executable, "-m", "browl.sandbox", str(socket)], env=env, stderr=stderr)
     try:
         deadline = time.monotonic() + STARTUP_S
         while True:
@@ -235,38 +255,91 @@ def runner_process(short_dir: Path) -> Iterator[tuple[subprocess.Popen[bytes], P
                 assert process.poll() is None, "the runner exited"
                 assert time.monotonic() < deadline, "the runner didn't start"
                 time.sleep(0.02)
-        yield process, socket
+        yield RunnerProcess(process, socket, log)
     finally:
         process.terminate()
         process.wait()
+        sys.stderr.write(log.read_text())
 
 
-async def test_runner_environment(
-    runner_process: tuple[subprocess.Popen[bytes], Path], monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_runner_environment(runner_process: RunnerProcess, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a tool gets the runner's `ENVIRONMENT` variables and those requested, but none of the app's."""
-    _, socket = runner_process
-    assert socket.stat().st_mode & 0o777 == 0o600
+    assert runner_process.socket.stat().st_mode & 0o777 == 0o600
     monkeypatch.setenv("LANG", "app-lang")
     monkeypatch.setenv("BROWL_SECRET", "s3cret")
     lines: list[str] = []
     command = ["sh", "-c", 'echo "lang=$LANG secret=$BROWL_SECRET added=$ADDED"']
-    completed = await run_process(command, lines.append, timeout_s=10, env={"ADDED": "yes"}, sandbox=socket)
+    completed = await run_process(
+        command, lines.append, timeout_s=10, env={"ADDED": "yes"}, sandbox=runner_process.socket
+    )
     assert completed.ok
     assert lines == ["lang=runner-lang secret= added=yes"]
 
 
-async def test_runner_shutdown(runner_process: tuple[subprocess.Popen[bytes], Path], short_dir: Path) -> None:
-    """Check that the runner, on SIGTERM, kills the process groups it runs and exits, and that their runs fail."""
-    process, socket = runner_process
+async def test_runner_shutdown(runner_process: RunnerProcess, short_dir: Path) -> None:
+    """Check that the runner, on SIGTERM, kills the process groups it runs and exits, and that their runs fail.
+
+    It mustn't wait for a group that ignores SIGTERM, as `stop_group` would, which logs a warning after `TERM_GRACE_S`.
+    So the test checks for that warning, not how long the runner takes to exit, which a loaded machine can stretch
+    (#227).
+    """
+    process = runner_process.process
     pid = short_dir / "pid"
-    task = asyncio.create_task(sandboxed(socket, f"trap '' TERM; sleep 60 & echo $$ > {pid}; wait"))
+    task = asyncio.create_task(sandboxed(runner_process.socket, f"trap '' TERM; sleep 60 & echo $$ > {pid}; wait"))
     pgid = await wait_for(pid, task)
     process.send_signal(signal.SIGTERM)
-    assert await asyncio.to_thread(process.wait, browl.process.TERM_GRACE_S / 2) == 0  # it didn't wait for SIGTERM
+    assert await asyncio.to_thread(process.wait, 2 * browl.process.TERM_GRACE_S) == 0
+    logged = runner_process.log.read_text()
+    assert "Stopped" in logged  # so a log written elsewhere can't pass the next check
+    assert "didn't exit on SIGTERM" not in logged
     with pytest.raises(StageError, match=r"^the tool sandbox closed the connection while process ran$"):
         await task
     assert await left_in_group(pgid) == []
+
+
+async def test_run_refused_while_stopping(short_dir: Path) -> None:
+    """Check that a run requested after the runner's `kill_all`, as it gets SIGTERM, is refused, not started (#227)."""
+    runner = Runner()
+    async with serve_runs(short_dir, runner) as socket:
+        runner.kill_all()
+        with pytest.raises(StageError, match=r"^the tool sandbox couldn't run process: the tool sandbox is stopping$"):
+            await sandboxed(socket, "true")
+
+
+async def test_run_starting_while_stopping(
+    short_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Check that the runner, stopping, waits for a run still starting, then kills its whole group at once.
+
+    Were the runner to exit first, the start would be cancelled, and asyncio then kills only the process, not its group
+    (#227). A stub holds the start after the process has started, as a loaded machine can.
+    """
+    released = asyncio.Event()
+    start_process = browl.sandbox.start_process
+
+    async def held(*args: Any, **kwargs: Any) -> asyncio.subprocess.Process:
+        process = await start_process(*args, **kwargs)
+        await released.wait()
+        return process
+
+    monkeypatch.setattr(browl.sandbox, "start_process", held)
+    pid = short_dir / "pid"
+    runner = Runner()
+    async with serve_runs(short_dir, runner) as socket:
+        run = asyncio.create_task(sandboxed(socket, f"trap '' TERM; sleep 60 & echo $$ > {pid}; wait"))
+        pgid = await wait_for(pid, run)
+        runner.kill_all()
+        starts = asyncio.create_task(runner.wait_for_starts())
+        await asyncio.sleep(0)
+        assert not starts.done()
+        released.set()
+        await starts
+        completed, _ = await run
+    assert completed.status == -signal.SIGKILL
+    assert not completed.timed_out
+    assert await left_in_group(pgid) == []
+    assert "still starting" not in caplog.text
+    assert "didn't exit on SIGTERM" not in caplog.text
 
 
 async def test_robot_in_sandbox(

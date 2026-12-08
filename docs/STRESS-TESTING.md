@@ -77,7 +77,9 @@ Each run's JUnit report and the Playwright traces of its failed tests (`--tracin
 
 1. Run a baseline: the tests repeated, no switches. A test that fails here fails on repetition alone.
 2. Set one switch at a time, so a failure points at its cause. Browser and Fuseki tests (`-m 'browser or fuseki'`)
-   are where timing flakes are; repeat only them to fit more runs in.
+   are where most timing flakes are; repeat only them to fit more runs in. Tests of subprocesses, such as
+   `test_sandbox.py` and `test_robot.py`, have timing flakes too, but no switch slows a subprocess: for them, go
+   straight to step 5.
 3. Combine the switches. A test that fails only when they're combined may just exceed a timeout, the browser and
    server both being slow, rather than have a race; or have an order dependency, if `SHUFFLE` was among them.
 4. Reproduce a shuffled order with its seed: `SHUFFLE=<seed>`, with the same `TESTS` and `COUNT`, since the copies
