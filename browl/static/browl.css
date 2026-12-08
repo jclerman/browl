@@ -119,8 +119,8 @@ samp {
 }
 
 /* Links: a thin, faint underline in running text and axioms, so they're told apart from text without color alone
-   (the accent is about 2.5:1 against --fg), at full strength on hover and focus. Where everything is a link, and on a
-   pager, none until hover and focus; tree items are underlined on hover only, since their focus is outlined. */
+   (the accent is about 2.5:1 against --fg), at full strength on hover and focus. Where everything is a link, none
+   until hover and focus; tree items are underlined on hover only, since their focus is outlined. */
 a {
   color: var(--accent);
   text-decoration-line: underline;
@@ -138,8 +138,7 @@ a:focus-visible {
 .tree [role="treeitem"],
 .tree-paging a,
 .frame dt a,
-.annotation-property a,
-.pager a {
+.annotation-property a {
   text-decoration-line: none;
 }
 
@@ -152,9 +151,7 @@ a:focus-visible {
 .frame dt a:hover,
 .frame dt a:focus-visible,
 .annotation-property a:hover,
-.annotation-property a:focus-visible,
-.pager a:hover,
-.pager a:focus-visible {
+.annotation-property a:focus-visible {
   text-decoration-line: underline;
 }
 
@@ -1615,7 +1612,7 @@ code {
   font-weight: normal;
 }
 
-/* The pager (#182 prototype): ‹ Page [n] of N ›, bare arrow icons either side of a compact page box. Go shows only
+/* The pager (DESIGN.md §2.9, Pager): ‹ Page [n] of N ›, bare arrow icons either side of a compact page box. Go shows only
    while the form has the focus, so it's there for keyboard and screen-reader users, and pressing Enter submits too. */
 .pager {
   --pager-size: 1.75rem;
@@ -1646,6 +1643,7 @@ code {
   height: var(--pager-size); /* a touch target, though only the icon shows */
   border-radius: var(--radius-sm);
   color: var(--accent);
+  text-decoration-line: none; /* an icon: its hover tint shows it's a control */
 }
 
 a.pager-arrow:hover {
@@ -1703,6 +1701,8 @@ a.pager-arrow:focus-visible {
   position: absolute;
   width: 1px;
   height: 1px;
+  padding: 0;
+  border: 0;
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;

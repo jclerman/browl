@@ -480,15 +480,15 @@ def test_paging(client: TestClient) -> None:
     first = results(client, [("q", "item"), ("type", "class"), ("values", "direct")])
     assert len(first.hits) == PAGE_SIZE
     links = dict(first.links)
-    assert "Previous" not in links
-    params = urllib.parse.parse_qsl(urllib.parse.urlsplit(links["Next"]).query)
+    assert "Previous page" not in links
+    params = urllib.parse.parse_qsl(urllib.parse.urlsplit(links["Next page"]).query)
     assert params == [("q", "item"), ("type", "class"), ("values", "direct"), ("page", "2")]
     response = client.get(SEARCH, params=params)
     assert re.search(rf"Showing {PAGE_SIZE + 1}–{MANY} of\s+{MANY}<", response.text)
     second = Hits(response.text)
     assert [hit.name for hit in second.hits] == [f"item {n:03}" for n in range(PAGE_SIZE, MANY)]
-    assert "Next" not in dict(second.links)
-    previous = urllib.parse.parse_qsl(urllib.parse.urlsplit(dict(second.links)["Previous"]).query)
+    assert "Next page" not in dict(second.links)
+    previous = urllib.parse.parse_qsl(urllib.parse.urlsplit(dict(second.links)["Previous page"]).query)
     assert previous == [("q", "item"), ("type", "class"), ("values", "direct")]
 
 
@@ -508,7 +508,7 @@ def test_filters_in_fixed_order(client: TestClient) -> None:
     """Check that the paging links give the filters in a fixed order, whatever the URL's, so a query has one URL."""
     params = [("q", "item"), ("property", SYNONYM), ("property", LABEL), ("type", "object_property"), ("type", "class")]
     links = dict(results(client, params).links)
-    assert urllib.parse.parse_qsl(urllib.parse.urlsplit(links["Next"]).query) == [
+    assert urllib.parse.parse_qsl(urllib.parse.urlsplit(links["Next page"]).query) == [
         ("q", "item"),
         ("type", "class"),
         ("type", "object_property"),
@@ -546,8 +546,9 @@ def test_pager(client: TestClient) -> None:
     assert f'action="{SEARCH}"' in nav
     hidden = re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)">', nav)
     assert hidden == [("q", "item"), ("type", "class")]
-    assert re.search(r'max="2" value="1"\s+id="result-page" required> of 2</label>', nav)
-    assert '<span class="pager-off" aria-disabled="true">Previous</span>' in nav
+    assert re.search(r'max="2"\s+value="1" id="result-page" required\s+style="--digits: 2"> of 2</label>', nav)
+    assert re.search(r'<span class="pager-arrow pager-off" aria-disabled="true"><svg[^>]*aria-hidden="true">', nav)
+    assert '<span class="visually-hidden">Previous page</span></span>' in nav
     assert 'rel="next nofollow"' in nav
     assert '<nav class="pager"' not in client.get(SEARCH, params=[("q", "myo")]).text  # one page: no pager
 
@@ -564,7 +565,7 @@ def test_paging_stops_at_last_page(client: TestClient, monkeypatch: pytest.Monke
     assert re.search(r"of 2\+</label>", first)
     last = client.get(SEARCH, params=[("q", "item"), ("page", "2")]).text
     assert len(Hits(last).hits) == MANY - PAGE_SIZE
-    assert "Next" not in dict(Hits(last).links)
+    assert "Next page" not in dict(Hits(last).links)
     assert client.get(SEARCH, params=[("q", "item"), ("page", "3")]).status_code == 404
 
 

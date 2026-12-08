@@ -2582,7 +2582,8 @@ def paged(server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> LiveServer:
 def test_usage_tab_fills_frame(page: Page, paged: LiveServer) -> None:
     """Check the Usage tab in the window-filling frame: the page doesn't scroll; the tab panel does, under the paging.
 
-    The paging reads "Previous Page N of M Go Next", and the count is in the tab's label only.
+    The paging reads "Previous page Page N of M Go Next page", the arrows' names and Go hidden but read, and the count
+    is in the tab's label only.
     """
     page.set_viewport_size(WIDE)
     page.goto(f"{paged.url}{THING}?tab=usage&page=2")
@@ -2590,7 +2591,7 @@ def test_usage_tab_fills_frame(page: Page, paged: LiveServer) -> None:
     assert overflows(panel)
     assert not page_scrolls(page)  # the subjects visually hidden in each line take no room
     pager = page.get_by_role("navigation", name="Usage pages")
-    expect(pager).to_have_text(re.compile(rf"^\s*Previous\s+Page\s+of\s+{USAGE_PAGES}\s+Go\s+Next\s*$"))
+    expect(pager).to_have_text(re.compile(rf"^\s*Previous page\s+Page\s+of\s+{USAGE_PAGES}\s*Go\s*Next page\s*$"))
     expect(pager.get_by_role("spinbutton")).to_have_value("2")
     count = USAGE_PAGES * USAGE_SUBJECTS * USAGE_LINES
     expect(tab(page, f"Usage ({count})")).to_be_visible()
@@ -2616,11 +2617,11 @@ def test_usage_tab_columns(page: Page, paged: LiveServer) -> None:
 
 
 def test_usage_tab_look(page: Page, paged: LiveServer) -> None:
-    """Check that Previous on the first page is grayed out, not a link, and the entity is highlighted, in bold."""
+    """Check that the first page's previous page arrow is faded, not a link, and the entity is highlighted, in bold."""
     page.set_viewport_size(WIDE)
     page.goto(f"{paged.url}{THING}?tab=usage")
     pager = page.get_by_role("navigation", name="Usage pages")
-    expect(pager.get_by_role("link")).to_have_text(["Next"])
+    expect(pager.get_by_role("link")).to_have_text(["Next page"])
     color = "(each) => getComputedStyle(each).color"
     assert pager.locator(".pager-off").evaluate(color) != pager.get_by_role("link").evaluate(color)
     mark = page.locator(".usage-frame mark").first
@@ -2630,6 +2631,31 @@ def test_usage_tab_look(page: Page, paged: LiveServer) -> None:
     assert background != page.evaluate("getComputedStyle(document.body).backgroundColor")
     assert background != "rgba(0, 0, 0, 0)"
     assert int(weight) >= 600
+
+
+def test_pager_look(page: Page, paged: LiveServer) -> None:
+    """Check the pager's look (#221): bare arrow icons, tinted on hover, and Go shown only while the form has the focus.
+
+    Enter in the page box goes to the page, as Go does.
+    """
+    page.set_viewport_size(WIDE)
+    page.goto(f"{paged.url}{THING}?tab=usage&page=2")
+    nav = pager(page)
+    arrow = pager_link(page, "Next page")
+    style = "(each) => [getComputedStyle(each).borderStyle, getComputedStyle(each).backgroundColor]"
+    assert arrow.evaluate(style) == ["none", "rgba(0, 0, 0, 0)"]  # no button's border or background
+    assert arrow.locator("svg").is_visible()
+    page.locator("h1").hover()
+    arrow.hover()
+    expect(arrow).not_to_have_css("background-color", "rgba(0, 0, 0, 0)")
+    go = nav.get_by_role("button", name="Go")
+    assert box(go)["width"] <= 1  # hidden, though screen readers find it
+    nav.get_by_role("spinbutton").focus()
+    assert box(go)["width"] > 1
+    nav.get_by_role("spinbutton").fill("3")
+    nav.get_by_role("spinbutton").press("Enter")
+    expect(page).to_have_url(f"{paged.url}{THING}?tab=usage&page=3")
+    expect_usage_page(page, 3)
 
 
 def test_usage_tab_narrow(page: Page, paged: LiveServer) -> None:
@@ -2741,7 +2767,7 @@ def pager(page: Page) -> Locator:
 
 
 def pager_link(page: Page, name: str) -> Locator:
-    """Return the paging's Previous or Next link."""
+    """Return the paging's previous or next page arrow, by its name, "Previous page" or "Next page"."""
     return pager(page).get_by_role("link", name=name)
 
 
@@ -2768,7 +2794,7 @@ def test_usage_next_swaps_panel(page: Page, paged: LiveServer) -> None:
     panel.evaluate("(each) => { each.scrollTop = 500; }")
     assert panel.evaluate("(each) => each.scrollTop") > 0
     with page.expect_request(PANEL) as request:
-        pager_link(page, "Next").click()
+        pager_link(page, "Next page").click()
     assert query_of(request.value.url) == {"tab": ["usage"], "page": ["4"], "panel": ["1"]}
     expect(page).to_have_url(f"{paged.url}{THING}?tab=usage&page=4")
     expect_usage_page(page, 4)
@@ -2776,8 +2802,8 @@ def test_usage_next_swaps_panel(page: Page, paged: LiveServer) -> None:
     assert page.evaluate("history.length") == length + 1
     expect(page.locator("main h1")).to_have_count(1)  # the panel alone, not a page inside the page
     assert panel.evaluate("(each) => each.scrollTop") == 0
-    expect(pager_link(page, "Next")).to_be_focused()
-    pager_link(page, "Next").click()
+    expect(pager_link(page, "Next page")).to_be_focused()
+    pager_link(page, "Next page").click()
     expect_usage_page(page, 5)
     expect(panel).to_be_focused()
 
@@ -2792,7 +2818,7 @@ def test_usage_previous_swaps_panel(page: Page, paged: LiveServer) -> None:
     length = page.evaluate("history.length")
     for number, query in [(2, "?tab=usage&page=2"), (1, "?tab=usage")]:
         with page.expect_request(PANEL) as request:
-            pager_link(page, "Previous").click()
+            pager_link(page, "Previous page").click()
         assert query_of(request.value.url) == query_of(f"{query}&panel=1")
         expect(page).to_have_url(f"{paged.url}{THING}{query}")
         expect_usage_page(page, number)
@@ -2860,7 +2886,7 @@ def test_usage_back_and_forward(page: Page, paged: LiveServer) -> None:
     page.goto(f"{paged.url}{THING}?tab=usage")
     mark(page)
     for number in (2, 3):
-        pager_link(page, "Next").click()
+        pager_link(page, "Next page").click()
         expect_usage_page(page, number)
     requests = record_panels(page)
     for step, query, number in [
@@ -2879,7 +2905,7 @@ def test_usage_back_after_tab_change(page: Page, paged: LiveServer) -> None:
     """Check that Back to a Usage page once another tab is chosen loads that page, and the tab's entry is its own."""
     page.goto(f"{paged.url}{THING}?tab=usage")
     mark(page)
-    pager_link(page, "Next").click()
+    pager_link(page, "Next page").click()
     expect_usage_page(page, 2)
     tab(page, "Overview").click()
     expect(page).to_have_url(f"{paged.url}{THING}")
@@ -2898,7 +2924,7 @@ def test_usage_tab_change_records_panel(page: Page, paged: LiveServer) -> None:
     """Check that the Usage tab, chosen again on a later page's entry, records the panel it now shows for Back."""
     page.goto(f"{paged.url}{THING}?tab=usage&page=2")
     mark(page)
-    pager_link(page, "Next").click()
+    pager_link(page, "Next page").click()
     expect_usage_page(page, 3)
     page.go_back()
     expect_usage_page(page, 2)
@@ -2922,7 +2948,7 @@ def test_tab_click_while_page_loads(page: Page, paged: LiveServer) -> None:
     page.route(re.compile(r"page=2&panel=1"), lambda route: held.append(route))
     page.goto(f"{paged.url}{THING}?tab=usage")
     watch_aborts(page)
-    pager_link(page, "Next").click()
+    pager_link(page, "Next page").click()
     page_until(page, lambda: bool(held), "the request for the next page's panel")
     with page.expect_request(PANEL):
         tab(page, "Overview").click()
@@ -2942,10 +2968,10 @@ def test_selected_tab_click_while_page_loads(page: Page, paged: LiveServer, step
     held: list[Route] = []
     if step == "Next":
         page.route(re.compile(r"page=2&panel=1"), lambda route: held.append(route))
-        pager_link(page, "Next").click()
+        pager_link(page, "Next page").click()
         number, query = 2, "?tab=usage&page=2"
     else:
-        pager_link(page, "Next").click()
+        pager_link(page, "Next page").click()
         expect_usage_page(page, 2)
         page.route(re.compile(r"\?tab=usage&panel=1"), lambda route: held.append(route))
         page.go_back()
@@ -2964,9 +2990,9 @@ def test_usage_next_twice_while_loading(page: Page, paged: LiveServer) -> None:
     held: list[Route] = []
     page.route(re.compile(r"page=2&panel=1"), lambda route: held.append(route), times=1)
     watch_aborts(page)
-    pager_link(page, "Next").click()
+    pager_link(page, "Next page").click()
     page_until(page, lambda: bool(held), "the request for the next page's panel")
-    pager_link(page, "Next").click()
+    pager_link(page, "Next page").click()
     wait_aborted(page, "page=2")
     let_through(held[0])
     expect(page).to_have_url(f"{paged.url}{THING}?tab=usage&page=2")
@@ -2978,13 +3004,13 @@ def test_usage_next_while_back_loads(page: Page, paged: LiveServer) -> None:
     """Check that Next on the page shown while Back's panel loads keeps the panel Back's entry records (#118, C1)."""
     page.goto(f"{paged.url}{THING}?tab=usage")
     for number in (2, 3):
-        pager_link(page, "Next").click()
+        pager_link(page, "Next page").click()
         expect_usage_page(page, number)
     held: list[Route] = []
     page.route(re.compile(r"page=2&panel=1"), lambda route: held.append(route), times=1)
     page.go_back()
     page_until(page, lambda: bool(held), "the request for page 2's panel")
-    pager_link(page, "Next").click()  # page 3's, still shown
+    pager_link(page, "Next page").click()  # page 3's, still shown
     expect(page).to_have_url(f"{paged.url}{THING}?tab=usage&page=4")
     expect_usage_page(page, 4)
     let_through(held[0])
@@ -2993,17 +3019,17 @@ def test_usage_next_while_back_loads(page: Page, paged: LiveServer) -> None:
     expect_usage_page(page, 2)
 
 
-@pytest.mark.parametrize("name", ["Previous", "Next"])
+@pytest.mark.parametrize("name", ["Previous page", "Next page"])
 @pytest.mark.parametrize("modifier", ["ControlOrMeta", "Shift", "Alt"])
 def test_usage_pager_modifier_click_left_to_browser(page: Page, paged: LiveServer, modifier: str, name: str) -> None:
-    """Check that Previous or Next clicked with a modifier key is left to the browser, and leaves this tab alone.
+    """Check that an arrow clicked with a modifier key is left to the browser, and leaves this tab alone.
 
     The browser opens the page in a new browser tab or window, or, with Alt, downloads it.
     """
     page.goto(f"{paged.url}{THING}?tab=usage&page=2")
     length = page.evaluate("history.length")
     requests = record_panels(page)
-    target = f"{paged.url}{THING}?tab=usage{'&page=3' if name == 'Next' else ''}"
+    target = f"{paged.url}{THING}?tab=usage{'&page=3' if name == 'Next page' else ''}"
     if modifier == "Alt":
         with page.expect_download() as download:
             pager_link(page, name).click(modifiers=[modifier])
@@ -3027,7 +3053,7 @@ def test_usage_pager_failure_loads_page(page: Page, paged: LiveServer, failure: 
     page.goto(f"{paged.url}{THING}?tab=usage")
     mark(page)
     if control == "Next":
-        pager_link(page, "Next").click()
+        pager_link(page, "Next page").click()
     else:
         go_to(page, "2")
     expect(page).to_have_url(f"{paged.url}{THING}?tab=usage&page=2")
@@ -3040,7 +3066,7 @@ def test_usage_back_failure_reloads(page: Page, paged: LiveServer, failure: str)
     """Check that a Usage page whose panel can't be fetched on Back is loaded instead."""
     page.goto(f"{paged.url}{THING}?tab=usage")
     mark(page)
-    pager_link(page, "Next").click()
+    pager_link(page, "Next page").click()
     expect_usage_page(page, 2)
     fail_panels(page, failure)
     with page.expect_event("load"):
@@ -3058,7 +3084,7 @@ def test_usage_back_to_foreign_panel_reloads(page: Page, paged: LiveServer) -> N
     page.goto(f"{paged.url}{THING}?tab=usage")
     page.evaluate("history.replaceState({ browlPanel: 'http://attacker.test/?panel=1' }, '')")
     mark(page)
-    pager_link(page, "Next").click()
+    pager_link(page, "Next page").click()
     expect_usage_page(page, 2)
     requests: list[str] = []
     page.on("request", lambda request: requests.append(request.url))
@@ -3080,7 +3106,7 @@ def test_hash_entity_usage_pages(page: Page, paged: LiveServer) -> None:
     mark(page)
     hash_panel = {"path": [VOCAB], "fragment": ["Gamma"], "tab": ["usage"], "panel": ["1"]}
     for step, query, number in [
-        (lambda: pager_link(page, "Next").click(), "?tab=usage&page=2", 2),
+        (lambda: pager_link(page, "Next page").click(), "?tab=usage&page=2", 2),
         (lambda: go_to(page, "4"), "?tab=usage&page=4", 4),
         (page.go_back, "?tab=usage&page=2", 2),
         (page.go_back, "?tab=usage", 1),
@@ -3103,7 +3129,7 @@ def test_usage_back_over_fragment_change(page: Page, paged: LiveServer) -> None:
     """
     page.goto(f"{paged.url}/example.org/onto?tab=usage#Alpha")
     expect(page.locator("main h1")).to_have_text(f"{EX}/onto#Alpha")
-    pager_link(page, "Next").click()
+    pager_link(page, "Next page").click()
     expect_usage_page(page, 2)
     page.evaluate("location.hash = 'Beta'")
     expect(page.locator("main h1")).to_have_text(f"{EX}/onto#Beta")
@@ -3126,7 +3152,7 @@ def test_link_to_url_shown_keeps_page(page: Page, paged: LiveServer) -> None:
     """
     page.goto(f"{paged.url}/example.org/onto?tab=usage#Alpha")
     expect(page.locator("main h1")).to_have_text(f"{EX}/onto#Alpha")
-    pager_link(page, "Next").click()
+    pager_link(page, "Next page").click()
     expect_usage_page(page, 2)
     mark(page)
     navigations = page.evaluate("""() => {
@@ -3152,12 +3178,12 @@ def test_link_to_url_shown_keeps_page(page: Page, paged: LiveServer) -> None:
 def test_usage_pager_without_javascript(page: Page, paged: LiveServer) -> None:
     """Check that, without JavaScript, Previous, Next and the form load their pages, the form's without `panel`."""
     page.goto(f"{paged.url}{THING}?tab=usage")
-    pager_link(page, "Next").click()
+    pager_link(page, "Next page").click()
     expect(page).to_have_url(f"{paged.url}{THING}?tab=usage&page=2")
     go_to(page, "4")
     expect(page).to_have_url(f"{paged.url}{THING}?tab=usage&page=4")
     expect_usage_page(page, 4)
-    pager_link(page, "Previous").click()
+    pager_link(page, "Previous page").click()
     expect(page).to_have_url(f"{paged.url}{THING}?tab=usage&page=3")
     expect_usage_page(page, 3)
 
@@ -5124,9 +5150,9 @@ def test_search_pager(page: Page, searchable: LiveServer, javascript: bool) -> N
     search = f"{searchable.url}/_browl/search"
     page.goto(f"{search}?q=item&type=class")
     results_pager = page.get_by_role("navigation", name="Result pages")
-    expect(results_pager).to_have_text(re.compile(r"^\s*Previous\s+Page\s+of\s+2\s+Go\s+Next\s*$"))
+    expect(results_pager).to_have_text(re.compile(r"^\s*Previous page\s+Page\s+of\s+2\s*Go\s*Next page\s*$"))
     expect(page.locator(".results-head")).to_contain_text(f"Showing 1–{PAGE_SIZE} of {MANY_ITEMS}")
-    results_pager.get_by_role("link", name="Next").click()
+    results_pager.get_by_role("link", name="Next page").click()
     expect(page).to_have_url(f"{search}?q=item&type=class&page=2")
     expect(results_pager.get_by_role("spinbutton")).to_have_value("2")
     expect(page.locator(".hits .hit")).to_have_count(MANY_ITEMS - PAGE_SIZE)
@@ -5343,7 +5369,7 @@ def test_link_underlines(page: Page, paged: LiveServer, scheme: str) -> None:
     page.goto(f"{paged.url}{THING}?tab=usage")
     nav = page.get_by_role("navigation", name="Site")
     assert underlines(page, page.locator(".usage-frame dt a").first) == ON_HOVER_AND_FOCUS
-    assert underlines(page, pager_link(page, "Next")) == ON_HOVER_AND_FOCUS
+    assert underlines(page, pager_link(page, "Next page")) == ("none", "none", "none")  # an icon, tinted on hover
     assert underlines(page, nav.get_by_role("link", name="Classes")) == ON_HOVER_AND_FOCUS
     assert underlines(page, nav.get_by_role("link", name=TITLE)) == ON_HOVER_AND_FOCUS
     assert underlines(page, nav.get_by_role("button", name="Sign out")) == ON_HOVER_AND_FOCUS

@@ -436,21 +436,27 @@ def test_pages(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     assert subjects_shown(first) == [f"{NS}Cat"]
     assert subjects_shown(second) == [f"{NS}Cat (continued)"]
     assert '<small class="continued">(continued)</small>' in second
-    assert re.search(r'value="2"\s+id="usage-page" required> of 5</label>', second)
+    assert re.search(r'value="2" id="usage-page" required\s+style="--digits: 2"> of 5</label>', second)
     assert second.index('<nav class="pager"') < second.index('<dl class="frame usage-frame">')
     # Previous, the form and Next fetch panels from the hash route; its URLs are `test_pager_hash_route`'s.
     nav = second[second.index('<nav class="pager"') : second.index("</nav>")]
     assert 'data-panel="/_browl/hash?' in nav
     assert nav.count('hx-get="/_browl/hash?path=%2Faxioms&amp;fragment=Dog&amp;') == 3
     assert 'rel="prev"' not in first and 'rel="next"' not in last
-    assert '<span class="pager-off" aria-disabled="true">Previous</span>' in first
-    assert '<span class="pager-off" aria-disabled="true">Next</span>' in last
+    assert '<span class="visually-hidden">Previous page</span></span>' in first  # in the faded arrow, not a link
+    assert '<span class="visually-hidden">Next page</span></span>' in last
     assert "pager-off" not in second
-    assert re.search(r'id="usage-previous" rel="prev">Previous</a>', nav)
-    assert re.search(r'id="usage-next" rel="next">Next</a>', nav)
+    assert re.search(
+        r'id="usage-previous" rel="prev"><svg.*?</svg><span class="visually-hidden">Previous page</span></a>',
+        nav,
+        re.DOTALL,
+    )
+    assert re.search(
+        r'id="usage-next" rel="next"><svg.*?</svg><span class="visually-hidden">Next page</span></a>', nav, re.DOTALL
+    )
     assert '<form method="get" action="/axioms#Dog" hx-get=' in first
     assert '<input type="hidden" name="tab" value="usage">' in first
-    assert 'name="page" min="1" max="5" value="1"' in first
+    assert re.search(r'name="page" min="1" max="5"\s+value="1"', first)
     assert subjects_shown(last) == ["No single subject"]
     general = [panel(client, "hasPart", **({"page": page} if page else {})).text for page in ("", "2")]
     assert [subjects_shown(each) for each in general] == [["No single subject"], ["No single subject (continued)"]]
@@ -759,7 +765,7 @@ def test_unlisted(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
         return (await listed(*args))[:-1]  # type: ignore[arg-type]
 
     monkeypatch.setattr(browl.usage_tab, "read_usages", fewer)
-    assert 'max="4" value="4"' in panel(client, "Dog", page="4").text  # its count is 5
+    assert re.search(r'max="4"\s+value="4"', panel(client, "Dog", page="4").text)  # its count is 5
     assert panel(client, "Dog", page="5").status_code == 404
 
     async def none(*args: object) -> list[Usage]:
