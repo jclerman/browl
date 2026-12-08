@@ -85,9 +85,13 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   or a stub sets, `until` or `until_sync` (`tests/helpers.py`), or in browser tests `expect(...)`, `page.wait_for_*`
   or `test_browser.py`'s `page_until`. A fixed wait is fine for checking that something *doesn't* happen (see
   **Stress runs**), or as slow work in a stub. `asyncio.sleep(0)`, which only yields to tasks already scheduled, isn't
-  a timed wait.
-- **Stress runs:** before merging a change to browser tests, polling or the job status pages, run the tests it
-  touches under `make stress`, one switch at a time ([`STRESS-TESTING.md`](STRESS-TESTING.md)). Give a test's poll
+  a timed wait. A short timeout on something that does happen, used to show that something else didn't (e.g.
+  `process.wait(timeout=...)` to show a process didn't wait out a grace period), is a fixed wait too: check the thing
+  itself, such as a log line or a state, and give the wait a timeout only to fail rather than hang (#227).
+- **Stress runs:** before merging a change to browser tests, polling, the job status pages, or code that starts,
+  signals or stops processes (`browl/process.py`, the sandbox, ROBOT), run the tests it touches under `make stress`,
+  one switch at a time, then with the machine starved ([`STRESS-TESTING.md`](STRESS-TESTING.md), Workflow). The
+  switches don't slow subprocesses; only starving the machine does. Give a test's poll
   intervals through `scaled` (`tests/stress.py`), and its waits for something not to happen in multiples of them, so
   `TIME_SCALE` scales them.
 - **Doctests:** examples in the package's docstrings run as tests (`--doctest-modules`; `testpaths` is `tests` and
