@@ -63,7 +63,7 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 | **U-29** · The layout makes good use of space and is as readable as possible without looking harsh. | v1 |
 | **U-30** · An entity's Overview tab shows annotations in one panel and logical axioms in another. For a given window size, each panel has the same position and size on every entity page, whatever the entity's content, and scrolls within itself, independently of the other. | v1 |
 | **U-31** · Property pages show the property's domains and ranges, if any, in the logical-axioms panel. | v1 |
-| **U-32** · The panels are compact: each annotation value or axiom takes one line, wrapping only when it doesn't fit. A property with several values (e.g. 10 synonyms) is named once, with one line per value. | v1 |
+| **U-32** · The panels are compact: each annotation value or axiom takes one line, wrapping only when it doesn't fit; an axiom with more than one set of parentheses is instead broken across lines by its structure (P-37). A property with several values (e.g. 10 synonyms) is named once, with one line per value. | v1 |
 | **U-44** · A one-page view of an entity page, labeled "Scroll as one page": all of its content in one page scroll, with no panel scrolling on its own. Used for printing and on small screens (phones, short windows), and on demand with a toggle. | v1 |
 | **U-45** · An entity page shows where the entity sits in its hierarchy, in a column beside its tabs, which folds away and can be widened: its ancestors as one merged tree, each drawn once, with its direct children below it, and its siblings on request. A punned IRI gets a tree for each hierarchy it's in. | v1 |
 | **U-46** · In the hierarchy trees and the hierarchy column, deprecated entities (`owl:deprecated true`) are struck through, with a text equivalent for screen readers. | v1 |
@@ -1325,8 +1325,10 @@ Tabs (U-28; see [2.9](#29-page-layout)):
       keyword spans both columns: a property chain, which the property it implies owns
       (`p o q SubPropertyOf: r`); a characteristic (`Functional: p`); an n-ary axiom written as a list
       (`DisjointClasses: A, B, C`); a negative assertion (`not (…)`); an `OtherAxiom`; and every line with no
-      subject. An axiom's annotations follow it on its line, in the rest's column (P-49). In a narrow tab (under
-      30rem, as the frames below) the subject goes above its lines, which keep the two columns, a step in.
+      subject. An axiom's annotations follow it on its line, in the rest's column (P-49). The rest, or a whole
+      axiom, with more than one set of parentheses is broken across lines within its column (P-37; Axiom layout,
+      below). In a narrow tab (under 30rem, as the frames below) the subject goes above its lines, which keep the
+      two columns, a step in.
     - **Symmetric axioms subject first:** `EquivalentTo`, `DisjointWith`, `SameAs`, `DifferentFrom`, equivalent and
       disjoint properties and `InverseOf`, in their two-member form, are written with their members sorted, so the
       subject could be on the right. A line has its subject first (`browl.owl.Axiom.with_first`): on Y's tab,
@@ -1555,9 +1557,9 @@ is (below). Uberon's 67 individuals' pages take 14 ms at p50 and 58 ms at p95, t
     under Other axioms, is written with the entity first (`browl.owl.Axiom.with_first`), as on the Usage tab. _(P-27b)_
   - **The entity highlighted** where a line shows it, such as in a general class axiom, as on the Usage tab
     (`<mark>`); not in the annotations panel. The frame keeps its two columns. _(P-27b)_
-  - **Line breaks and keyword styles** (P-37): long axioms, with more than one set of parentheses, will be broken
-    across lines by their structure, with leading operators, and keywords and constructors styled apart, on this
-    panel and the Usage tab.
+  - **Line breaks and keyword styles** _(P-37)_: a line with more than one set of parentheses is broken across lines
+    by its structure, and axiom keywords and constructors are styled apart, here and on the Usage tab
+    (Axiom layout, below).
   - **Data:** each section (`AxiomGroup`) holds its label and lines; a line (`FrameLine`) its axiom, None for an
     implied equivalent, and the operands it shows, so the JSON API (U-42) returns the frame as the page shows it.
 - **Axiom annotations** _(P-49; U-35)_: an annotation value or a logical axiom shows its axiom's annotations after it,
@@ -1622,6 +1624,7 @@ is (below). Uberon's 67 individuals' pages take 14 ms at p50 and 58 ms at p95, t
   indented `--frame-step` (0.75rem) under the one above: a value under its label, an individual's property under its
   section label and its values under the property, a punned IRI's sections under their type's heading, a usage under
   its subject. A wrapped line keeps its hanging indent. _(P-47)_
+  An axiom with more than one set of parentheses takes several lines, by its structure (P-37; Axiom layout, below).
 
 **Panel data apart from its HTML** (for U-42): each panel and tab is built in two steps. First a function returns its
 content as typed data (Pydantic models), with no HTML in it: annotations grouped by property, axioms grouped by kind,
@@ -1709,9 +1712,9 @@ axioms of each.
   visitor through `jpype.JProxy` was rejected: a proxy's overloads of `visit` all reach one Python method, which would
   still dispatch on the class, and each call back from Java costs more.
 
-**Rendering:** a node renders as a stream of typed tokens (`browl.owl.Token`): keyword, IRI, literal, blank node,
-punctuation, other text (a cardinality, a facet such as `>=`), or an `OtherAxiom`'s functional syntax (isolated
-like a literal in HTML, as it holds the ontology's text), each knowing whether a space comes before it.
+**Rendering:** a node renders as a stream of typed tokens (`browl.owl.Token`): keyword, constructor, IRI, literal,
+blank node, punctuation, other text (a cardinality, a facet such as `>=`), or an `OtherAxiom`'s functional syntax
+(isolated like a literal in HTML, as it holds the ontology's text), each knowing whether a space comes before it.
 
 1. An axiom's Manchester text (`Axiom.manchester`) is its tokens (`Node.manchester_tokens`) joined: one line, every
    entity as its full IRI, `<…>`. It matches the OWLAPI's Manchester renderer, the one Protégé uses, for every logical
@@ -1735,12 +1738,87 @@ like a literal in HTML, as it holds the ontology's text), each knowing whether a
    ([2.7](#27-display-names)); any other is text, in `<code dir="ltr">`: one in a standard vocabulary (`xsd:`,
    `rdf:`, `rdfs:`, `owl:`), such as a built-in datatype, by its prefixed name (`xsd:integer`), the rest in full. A
    literal is one token, isolated in `<bdi>`; a typed one's datatype is a separate IRI token, so a custom datatype
-   links to its page. Keywords are wrapped in `<span class="keyword">` for light styling
-   ([2.9](#29-page-layout)); a test checks each against the OWLAPI's own list (`ManchesterOWLSyntax`). Autoescaping
-   does all the escaping: nothing is marked safe. Literals can be huge, as labels can (2.9), so a literal, or other
-   text, is cut to 1,000 characters (`MAX_LITERAL_CHARS`), and an IRI shown as text to 200 (`MAX_IRI_CHARS`), with
-   the rest elided.
+   links to its page. Axiom keywords are wrapped in `<span class="keyword">`, and constructors in
+   `<span class="constructor">`, each styled apart (Keyword styles, below); a test checks each against the OWLAPI's
+   own list (`ManchesterOWLSyntax`). An axiom with more than one set of parentheses is broken across lines (Axiom
+   layout, below). Autoescaping does all the escaping: nothing is marked safe. Literals can be huge, as labels can
+   (2.9), so a literal, or other text, is cut to 1,000 characters (`MAX_LITERAL_CHARS`), and an IRI shown as text to
+   200 (`MAX_IRI_CHARS`), with the rest elided.
 3. The models hold no HTML.
+
+**Axiom layout** _(P-37; U-32)_: an axiom is one line if it holds at most one set of parentheses; else it's broken
+across lines by its structure (`browl.owl.manchester_lines`), so its nesting shows in its indentation. "An axiom"
+here is what a line shows: on the Overview, the operands after a section's label (`super` under SubClass Of); on the
+Usage tab, the rest of the axiom in its column, or the whole axiom where a line spans both.
+
+- **Counting:** only round parentheses count, and not those around a single token, which the OWLAPI writes in
+  `not (A)` and `inverse (p)`. Braces (`{a, b}`) and brackets (`xsd:integer[>= 0]`) don't count, and never break.
+  `A and (p some B)` is one line; `A and (p some (B or C))` and `(p some B) or (q some C)` hold two sets, so break.
+- **Where it breaks:** the rules apply at each level of parentheses, the first that applies winning:
+  1. **Axiom keywords** (`SubClassOf`, `EquivalentTo`, `DisjointClasses:`, …): an operand that needs breaking goes
+     on lines one step in, after its keyword. The keyword ends the line before, if the operand before it is on one
+     line; else the keyword is a line of its own. An operand on one line stays on its keyword's line.
+  2. **Commas:** a list breaks after each comma, each item starting a line.
+  3. **`and`, `or`, a chain's `o`:** break before each, the operator leading its line. The operands are at the same
+     depth.
+  4. **Anything else**, such as a restriction (`p some (…)`) or a complement: stays on one line, but for
+     parentheses that need breaking.
+- **Parentheses that need breaking**, because they hold more than one set: the `(` ends the line it opens on, after
+  its operator, keyword or `p some`. The contents go on lines one step in, and the `)` ends the last line, after any
+  other closing parentheses. A group that's first in a run of operands has its `(` on a line of its own.
+- **Indentation:** a step (`--sp-3`, 0.75rem) per depth, small to keep the panels dense, and at most half the
+  axiom's width, so deep nesting can't push a line out of its column. Steps only: no alignment to a character, as
+  names are in a proportional font. A line too long for its column wraps, keeping the frame's hanging indent.
+- **Markup:** a broken axiom is a `<span class="axiom-lines">`, a block, with each line a block of its own,
+  `<span class="axiom-line" style="--depth: n">`. An axiom's annotations, and the "(implied)" marker, follow its
+  last line, on it. Copied text has line breaks where the lines break; Manchester syntax treats them as spaces.
+- **Data:** a `Line` holds its depth and tokens. The lines come from the tokens, so the JSON API, which serves an
+  axiom's tree and its `manchester` text, doesn't return them.
+- **Precedent:** the OWLAPI's Manchester writer, which Protégé uses, also puts `and` first and a restriction's filler
+  on the next line, one step in. browl differs: it breaks by counting parentheses, where the OWLAPI breaks every
+  intersection and never a union; it breaks at `or` too; and it ends the line with the `(`, where the OWLAPI starts
+  the next with it and aligns what follows to the character, in a monospace font.
+
+Examples, each as it's shown, names for IRIs:
+
+```text
+consumption behavior
+and (
+  (has participant some food)
+  or (has participant some quality of a liquid))
+
+has part some (
+  quality
+  and (characteristic of part of some biliary system)
+  and (has modifier some abnormal))
+
+Drinking EquivalentTo
+  consumption behavior
+  and (
+    (has participant some food)
+    or (has participant some quality of a liquid))
+
+A
+and (
+  p some (
+    B and (q some C)))
+SubClassOf D
+
+DisjointClasses:
+  A,
+  B and (p some C),
+  C or (p some A)
+```
+
+The first two are an Overview line under Equivalent To or SubClass Of; the last three are whole axioms, as a general
+class axiom, or a line spanning both of the Usage tab's columns, is.
+
+**Keyword styles** _(P-37; 2.9)_: an axiom's keywords (`SubClassOf`, `EquivalentTo`, `Type`, `Functional`, …;
+`TokenKind.KEYWORD`) and an expression's constructors (`some`, `only`, `value`, `min`, `max`, `exactly`, `Self`,
+`and`, `or`, `not`, `inverse`, a chain's `o`; `TokenKind.CONSTRUCTOR`) are each semibold, in a color of its own:
+`--axiom-keyword` (brown) and `--constructor` (purple). So they stand apart from entity names, which are links in
+`--accent` (blue), and from each other. Each color is AA on the page and the cards, in both themes (6.3:1 or more). The
+Overview's section labels ("SubClass Of") stay muted plain text, as every panel's labels are (P-16a).
 
 **Why not the OWLAPI's renderer** (P-15, reversed by P-15b): P-15 rendered each axiom with the OWLAPI's Manchester
 renderer and parsed the text back for IRIs, literals and keywords. PR #95's review traced problems to that
@@ -1900,8 +1978,10 @@ Every page has the same frame (U-27, U-28, U-29):
 (`browl.pages.CONTENT_SECURITY_POLICY`) that allows scripts, and everything else but inline styles, only from browl
 itself, and no framing. The hash-IRI script moves a fetched page's `<main>` into the live page, where inline event
 handlers would run, so the policy backs up autoescaping there; the script also moves only `text/html` responses.
-Inline styles are allowed because htmx adds a `<style>` element. Swagger UI (`admin/docs`), which has an inline
-script, is exempt; every response, it included, gets `X-Frame-Options: DENY` and `X-Content-Type-Options: nosniff`.
+Inline styles are allowed because htmx adds a `<style>` element; a broken axiom's lines rely on it too, for their
+`--depth` (Axiom layout), so tightening `style-src` would need another way to indent them. Swagger UI
+(`admin/docs`), which has an inline script, is exempt; every response, it included, gets `X-Frame-Options: DENY`
+and `X-Content-Type-Options: nosniff`.
 
 **Page tabs** (U-28): inside the content area, below the page header.
 
@@ -2195,8 +2275,9 @@ too (P-38), and the JSON API's (P-33).
   and Manchester axioms may use the full width.
 - Soft contrast: dark gray text on an off-white background rather than pure black on pure white, while meeting WCAG AA
   contrast. Muted accent colors.
-- A system font stack for text and a monospace font for IRIs and CURIEs. Manchester keywords (`some`, `and`,
-  `SubClassOf`) are styled lightly to set them apart from entity names.
+- A system font stack for text and a monospace font for IRIs and CURIEs. Manchester axiom keywords (`SubClassOf`)
+  and constructors (`some`, `and`) are semibold, each in a color of its own, to set them apart from entity names and
+  from each other ([2.8](#28-entity-pages), Keyword styles).
 - A dark theme that follows the browser setting (`prefers-color-scheme`).
 - **Type**: dense, as data-dense UIs are, on a scale of tokens, `--text-xs` to `--text-xl`, in rem, so the browser's
   font size scales them all. Every font size uses one, except icons and sizes relative to the text around them. The
@@ -2626,7 +2707,6 @@ flowchart LR
         P29["P-29 Compressed uploads and load files"]
         P32["P-32 Reasoner progress"]
         P36["P-36 Cancel a load"]
-        P37["P-37 Axiom line breaks"]
         P50["P-50 Load step history"]
     end
     S5b["S-5b OLS4 comparison"]
@@ -2726,7 +2806,7 @@ go into this document.
 | P-32 | Show the reasoner's own progress (per task, as Protégé does), running ROBOT's reasoning through its Java API with a progress monitor | A-5 | P-31, P-30 | To do | [#74](https://github.com/jclerman/browl/issues/74) |
 | P-36 | Cancel from the admin status page: a running load or rebuild (the job stops, its new store and derived files are removed, and the served ontology is unchanged) or a background build after a load; and a time limit on pre-caching | A-10 | P-22, P-31 | To do | [#111](https://github.com/jclerman/browl/issues/111) |
 | P-50 | Load step history on the admin status page: each stage's sub-steps kept with their times, in expandable stage boxes, and a box for the background builds after a load, with how long they took (2.13) | A-5 | P-31 | To do | [#155](https://github.com/jclerman/browl/issues/155) |
-| P-37 | Axioms broken across lines by their structure, with leading operators indented by depth, where they have more than one set of parentheses; axiom keywords bold and class-expression constructors in an accent color; on the Overview's Logical axioms panel and the Usage tab (2.8, 2.9); amends U-32 | U-32 | P-15, P-16, P-27 | To do | [#114](https://github.com/jclerman/browl/issues/114) |
+| P-37 | Axioms broken across lines by their structure, where they have more than one set of parentheses: `and` and `or` leading their lines, opening parentheses ending theirs, indented by depth; axiom keywords and constructors each semibold in a color of its own; on the Overview's Logical axioms panel and the Usage tab (2.8, 2.9); amends U-32 | U-32 | P-15, P-16, P-27 | Done | [#114](https://github.com/jclerman/browl/issues/114) |
 | P-26 | Update README: remove Owlready2 and Fuseki (now the OWLAPI via JPype); replace "cached once built" with the bounded cache | | | Done | [#7](https://github.com/jclerman/browl/pull/7) |
 
 ### Later

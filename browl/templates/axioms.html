@@ -2,19 +2,36 @@
 {% from "links.html" import named_iri %}
 {# An axiom's Manchester tokens (`browl.owl.Node.manchester_tokens`), from `links` (IRI → `browl.links.EntityLink`),
    as HTML (DESIGN.md §2.8): an IRI with a page as a link to it; any other as text, a standard vocabulary's by its
-   prefixed name (`xsd:integer`), the rest in full; keywords styled lightly (§2.9). Literals and an `OtherAxiom`'s
-   functional syntax, which come from the ontology, are isolated from the text around them, as names are in links;
-   they, IRIs shown as text, and other text are cut short if long. The IRI `mark`, the page's entity, is highlighted
-   wherever it appears (`<mark>`), by its IRI, not its name. #}
-{% macro manchester(tokens, links, mark=none) -%}
+   prefixed name (`xsd:integer`), the rest in full; axiom keywords and constructors each in a style of their own
+   (Keyword styles). Literals and an `OtherAxiom`'s functional syntax, which come from the ontology, are isolated from the text
+   around them, as names are in links; they, IRIs shown as text, and other text are cut short if long. The IRI `mark`,
+   the page's entity, is highlighted wherever it appears (`<mark>`), by its IRI, not its name. #}
+{% macro token_html(tokens, links, mark=none) -%}
 {%- for token in tokens -%}
 {%- if token.space %} {% endif -%}
 {%- if token.kind == "iri" and mark is not none and token.iri == mark %}<mark>{{ named_iri(token.iri, links, token.text) }}</mark>
 {%- elif token.kind == "iri" %}{{ named_iri(token.iri, links, token.text) }}
 {%- elif token.kind == "keyword" %}<span class="keyword">{{ token.text }}</span>
+{%- elif token.kind == "constructor" %}<span class="constructor">{{ token.text }}</span>
 {%- elif token.kind in ("literal", "functional") %}<bdi>{{ token.text | cut_text(MAX_LITERAL_CHARS) }}</bdi>
 {%- else %}{{ token.text | cut_text(MAX_LITERAL_CHARS) }}{% endif -%}
 {%- endfor -%}
+{%- endmacro %}
+
+{# An axiom's tokens (`token_html`), on one line or broken across lines (`browl.owl.manchester_lines`; DESIGN.md
+   §2.8, Axiom layout). A `call` block's content, such as the axiom's annotations, follows the last line, on it. #}
+{% macro manchester(tokens, links, mark=none) -%}
+{%- set lines = manchester_lines(tokens) -%}
+{%- if lines | length == 1 -%}
+{{ token_html(tokens, links, mark) }}{{ caller() if caller is defined }}
+{%- else -%}
+<span class="axiom-lines">
+{%- for line in lines -%}
+{{ "\n" if not loop.first }}<span class="axiom-line" style="--depth: {{ line.depth }}">
+{{- token_html(line.tokens, links, mark) }}{% if loop.last %}{{ caller() if caller is defined }}{% endif %}</span>
+{%- endfor -%}
+</span>
+{%- endif -%}
 {%- endmacro %}
 
 {# An entity's logical axioms (`browl.overview.AxiomsPanel`), from `links`, as a frame in a two-column grid (U-32):
@@ -56,9 +73,10 @@
     {% endif %}
     {% for line in group.lines %}
     <dd{% if group.property is not none %} class="frame-value"{% endif %} dir="ltr">
-      {{- manchester(line.manchester_tokens(), links, iri) }}
-      {%- if line.axiom is none %} <small class="implied">(implied)</small>{% endif -%}
-      {{ axiom_annotations(line.annotations, links, iri) }}</dd>
+      {%- call manchester(line.manchester_tokens(), links, iri) -%}
+      {% if line.axiom is none %} <small class="implied">(implied)</small>{% endif %}
+      {{- axiom_annotations(line.annotations, links, iri) }}
+      {%- endcall %}</dd>
     {% else %}
     <dd class="note">None asserted.</dd>
     {% endfor %}

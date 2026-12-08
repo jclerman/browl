@@ -49,7 +49,10 @@ Below, in tabs:
   - **Annotations**: labels, synonyms, definitions, comments, cross-references and the like, grouped by property.
   - **Logical axioms**, in [Manchester syntax](https://www.w3.org/TR/owl2-manchester-syntax/): the entity's parents
     (SubClass Of), equivalent classes, and for a property its domains, ranges and characteristics; for an individual,
-    its types and property assertions.
+    its types and property assertions. Axiom keywords (`SubClassOf`) and constructors (`some`, `and`) each have a
+    color of their own, apart from the names. An axiom with more than one set of parentheses, here or on the Usage
+    tab, is broken across lines by its structure, each level of nesting a step in; copied, it's still Manchester
+    syntax.
 
   Annotations on an annotation or axiom (such as the source of a definition) are shown with it, in a muted box. Each
   panel scrolls on its own.

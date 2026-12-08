@@ -60,9 +60,14 @@ def prefixed_name(iri: str) -> str | None:
 
 
 class TokenKind(StrEnum):
-    """What a token is: `TEXT` is a number or a facet; `FUNCTIONAL` an axiom in functional syntax (`OtherAxiom`)."""
+    """What a token is.
+
+    `KEYWORD` is an axiom's keyword (`SubClassOf`), `CONSTRUCTOR` an expression's (`some`, `and`, `o`); `TEXT` a
+    number or a facet; `FUNCTIONAL` an axiom in functional syntax (`OtherAxiom`).
+    """
 
     KEYWORD = "keyword"
+    CONSTRUCTOR = "constructor"
     IRI = "iri"
     LITERAL = "literal"
     BLANK_NODE = "blank_node"
@@ -91,6 +96,10 @@ class Token:
 
 def _keyword(text: str) -> Token:
     return Token(TokenKind.KEYWORD, text)
+
+
+def _constructor(text: str) -> Token:
+    return Token(TokenKind.CONSTRUCTOR, text)
 
 
 def _punctuation(text: str) -> Token:
@@ -128,7 +137,7 @@ def manchester_list(nodes: Iterable[Node], chain: bool = False, spaced: bool = F
         chain: Whether they're a property chain, separated by `o`; else they're separated by commas.
         spaced: Whether they're separated by spaces only, as a property and its value are (`p v`).
     """
-    separator = _keyword("o") if chain else _COMMA
+    separator = _constructor("o") if chain else _COMMA
     tokens: list[Token] = []
     for index, node in enumerate(nodes):
         if index and not spaced:
@@ -140,6 +149,181 @@ def manchester_list(nodes: Iterable[Node], chain: bool = False, spaced: bool = F
 def manchester_text(tokens: Iterable[Token]) -> str:
     """Return spaced tokens (`Node.manchester_tokens`) as Manchester text."""
     return "".join(f" {token.text}" if token.space else token.text for token in tokens)
+
+
+@dataclass(frozen=True, slots=True)
+class Line:
+    """A line of an axiom broken across lines by its structure (`manchester_lines`, DESIGN.md §2.8).
+
+    Attributes:
+        depth: How many steps it's indented.
+        tokens: Its tokens, with their spacing; none before the first.
+    """
+
+    depth: int
+    tokens: tuple[Token, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Bracketed:
+    """Tokens in brackets: `(…)`, `{…}` or `[…]`; `close` is None if the tokens end before it."""
+
+    open: Token
+    items: tuple[Token | _Bracketed, ...]
+    close: Token | None
+
+    def tokens(self) -> Iterator[Token]:
+        yield self.open
+        yield from _flat(self.items)
+        if self.close is not None:
+            yield self.close
+
+
+type _Item = Token | _Bracketed
+
+_BRACKETS = {"(": ")", "{": "}", "[": "]"}
+"""Each opening bracket, and the one that closes it."""
+_LEADING_OPERATORS = frozenset({"and", "or", "o"})
+"""The constructors a broken run of operands puts first on their lines."""
+
+
+def _bracketed(tokens: Sequence[Token]) -> tuple[_Item, ...]:
+    """Return tokens with each bracketed run of them grouped, as a tree."""
+    root: list[_Item] = []
+    stack: list[tuple[Token, list[_Item]]] = []
+    for token in tokens:
+        items = stack[-1][1] if stack else root
+        if token.kind == TokenKind.PUNCTUATION and token.text in _BRACKETS:
+            stack.append((token, []))
+        elif stack and token.kind == TokenKind.PUNCTUATION and token.text == _BRACKETS[stack[-1][0].text]:
+            opened, inside = stack.pop()
+            (stack[-1][1] if stack else root).append(_Bracketed(opened, tuple(inside), token))
+        else:
+            items.append(token)
+    while stack:
+        opened, inside = stack.pop()
+        (stack[-1][1] if stack else root).append(_Bracketed(opened, tuple(inside), None))
+    return tuple(root)
+
+
+def _flat(items: Iterable[_Item]) -> Iterator[Token]:
+    for item in items:
+        if isinstance(item, Token):
+            yield item
+        else:
+            yield from item.tokens()
+
+
+def _parentheses(items: Iterable[_Item]) -> int:
+    """Return how many sets of parentheses the items hold, but those around one token (`inverse (p)`, `not (A)`)."""
+    count = 0
+    for item in items:
+        if isinstance(item, _Bracketed):
+            count += (item.open.text == "(" and len(item.items) > 1) + _parentheses(item.items)
+    return count
+
+
+@dataclass(slots=True)
+class _OpenLine:
+    depth: int
+    tokens: list[Token]
+
+
+def _split(items: Sequence[_Item], test: typing.Callable[[Token], bool], *, before: bool) -> list[list[_Item]]:
+    """Return the items split before (or after) each token that passes the test."""
+    pieces: list[list[_Item]] = [[]]
+    for item in items:
+        hit = isinstance(item, Token) and test(item)
+        if hit and before and pieces[-1]:
+            pieces.append([])
+        pieces[-1].append(item)
+        if hit and not before:
+            pieces.append([])
+    return [piece for piece in pieces if piece]
+
+
+def _is_keyword(item: _Item) -> TypeGuard[Token]:
+    return isinstance(item, Token) and item.kind == TokenKind.KEYWORD
+
+
+_SPLITS: tuple[tuple[typing.Callable[[Token], bool], bool], ...] = (
+    (lambda token: token.kind == TokenKind.PUNCTUATION and token.text == ",", False),
+    (lambda token: token.kind == TokenKind.CONSTRUCTOR and token.text in _LEADING_OPERATORS, True),
+)
+"""Where a run of operands that needs breaking breaks, the first that splits it winning: each test, and whether the
+break comes before the token that passes it."""
+
+
+def _broken(items: Sequence[_Item], depth: int) -> list[_OpenLine]:
+    """Return the items, all at one level of parentheses, as lines, broken if they hold more than one set."""
+    if _parentheses(items) <= 1:
+        return [_OpenLine(depth, list(_flat(items)))]
+    pieces = _split(items, _is_keyword, before=True)
+    if len(pieces) > 1 or _is_keyword(items[0]):
+        return _broken_axiom(pieces, depth)
+    for test, before in _SPLITS:
+        pieces = _split(items, test, before=before)
+        if len(pieces) > 1:
+            return [line for piece in pieces for line in _broken(piece, depth)]
+    # A restriction, complement or the like: only parentheses that need breaking break.
+    lines = [_OpenLine(depth, [])]
+    for item in items:
+        if isinstance(item, Token) or item.open.text != "(" or _parentheses((item,)) <= 1:
+            lines[-1].tokens.extend(_flat((item,)))
+            continue
+        lines[-1].tokens.append(item.open)
+        lines.extend(_broken(item.items, depth + 1))
+        if item.close is not None:
+            lines[-1].tokens.append(item.close)
+    return lines
+
+
+def _broken_axiom(pieces: Sequence[Sequence[_Item]], depth: int) -> list[_OpenLine]:
+    """Return an axiom, split before its keywords, as lines."""
+    lines: list[_OpenLine] = []
+    one_line = False
+    for piece in pieces:
+        if not _is_keyword(piece[0]):
+            piece_lines = _broken(piece, depth)
+            lines.extend(piece_lines)
+            one_line = len(piece_lines) == 1
+            continue
+        keyword, rest = piece[0], piece[1:]
+        if _parentheses(rest) <= 1:
+            lines.append(_OpenLine(depth, list(_flat(piece))))
+            one_line = True
+            continue
+        if one_line:
+            lines[-1].tokens.append(keyword)
+        else:
+            lines.append(_OpenLine(depth, [keyword]))
+        lines.extend(_broken(rest, depth + 1))
+        one_line = False
+    return lines
+
+
+def manchester_lines(tokens: Sequence[Token]) -> tuple[Line, ...]:
+    """Return spaced tokens as lines: one if they hold at most one set of parentheses, else broken by their structure.
+
+    The rules are in DESIGN.md §2.8, Axiom layout.
+
+    Example:
+        >>> a, b, c = (Entity(kind=EntityKind.CLASS, iri=f"urn:{name}") for name in "ABC")
+        >>> p = Entity(kind=EntityKind.OBJECT_PROPERTY, iri="urn:p")
+        >>> expression = ObjectSomeValuesFrom(
+        ...     property=p, filler=ObjectIntersectionOf(operands=(a, ObjectSomeValuesFrom(property=p, filler=b), c))
+        ... )
+        >>> [(line.depth, manchester_text(line.tokens)) for line in manchester_lines(
+        ...     ObjectUnionOf(operands=(expression, c)).manchester_tokens()
+        ... )]
+        [(0, '('), (1, '<urn:p> some ('), (2, '<urn:A> and (<urn:p> some <urn:B>) and <urn:C>))'), (0, 'or <urn:C>')]
+    """
+    items = _bracketed(tokens)
+    if _parentheses(items) <= 1:
+        return (Line(0, tuple(tokens)),)
+    return tuple(
+        Line(line.depth, (replace(line.tokens[0], space=False), *line.tokens[1:])) for line in _broken(items, 0)
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -514,7 +698,7 @@ class ObjectInverseOf(Node):
         property: The object property.
     """
 
-    manchester_layout = (_keyword("inverse"), _OPEN, Slot("property"), _CLOSE)
+    manchester_layout = (_constructor("inverse"), _OPEN, Slot("property"), _CLOSE)
 
     type: typing.Literal[NodeType.OBJECT_INVERSE_OF] = NodeType.OBJECT_INVERSE_OF
     property: Entity
@@ -530,7 +714,7 @@ class _Boolean(Node):
 
     @classmethod
     def _class_manchester_layout(cls) -> tuple[LayoutItem, ...]:
-        return (Slot("operands", _keyword(cls.keyword), nested=True),)
+        return (Slot("operands", _constructor(cls.keyword), nested=True),)
 
 
 class _ObjectBoolean(_Boolean):
@@ -554,7 +738,7 @@ class _DataBoolean(_Boolean):
 
     @classmethod
     def _class_manchester_layout(cls) -> tuple[LayoutItem, ...]:
-        return _OPEN, Slot("operands", _keyword(cls.keyword)), _CLOSE
+        return _OPEN, Slot("operands", _constructor(cls.keyword)), _CLOSE
 
 
 class ObjectIntersectionOf(_ObjectBoolean):
@@ -617,7 +801,7 @@ class ObjectComplementOf(Node):
         operand: The class expression.
     """
 
-    manchester_layout = (_keyword("not"), _OPEN, Slot("operand"), _CLOSE)
+    manchester_layout = (_constructor("not"), _OPEN, Slot("operand"), _CLOSE)
 
     type: typing.Literal[NodeType.OBJECT_COMPLEMENT_OF] = NodeType.OBJECT_COMPLEMENT_OF
     operand: ClassExpression
@@ -630,7 +814,7 @@ class DataComplementOf(Node):
         operand: The data range.
     """
 
-    manchester_layout = (_keyword("not"), Slot("operand", nested=True))
+    manchester_layout = (_constructor("not"), Slot("operand", nested=True))
 
     type: typing.Literal[NodeType.DATA_COMPLEMENT_OF] = NodeType.DATA_COMPLEMENT_OF
     operand: DataRange
@@ -678,7 +862,7 @@ class _Restriction(Node):
 
     @classmethod
     def _class_manchester_layout(cls) -> tuple[LayoutItem, ...]:
-        return Slot("property"), _keyword(cls.keyword), Slot("filler", nested=cls.nested)
+        return Slot("property"), _constructor(cls.keyword), Slot("filler", nested=cls.nested)
 
 
 class _ObjectRestriction(_Restriction):
@@ -798,7 +982,7 @@ class ObjectHasSelf(Node):
         property: The object property expression.
     """
 
-    manchester_layout = (Slot("property"), _keyword("Self"))
+    manchester_layout = (Slot("property"), _constructor("Self"))
 
     type: typing.Literal[NodeType.OBJECT_HAS_SELF] = NodeType.OBJECT_HAS_SELF
     property: ObjectPropertyExpression
@@ -814,7 +998,7 @@ class _Cardinality(_Restriction):
 
     @classmethod
     def _class_manchester_layout(cls) -> tuple[LayoutItem, ...]:
-        return Slot("property"), _keyword(cls.keyword), Slot("cardinality"), Slot("filler", nested=cls.nested)
+        return Slot("property"), _constructor(cls.keyword), Slot("cardinality"), Slot("filler", nested=cls.nested)
 
 
 class _ObjectCardinality(_Cardinality):
@@ -1257,7 +1441,7 @@ class SubPropertyChainOf(Axiom):
         super: The object property expression.
     """
 
-    manchester_layout = (Slot("chain", _keyword("o")), _keyword("SubPropertyOf:"), Slot("super"))
+    manchester_layout = (Slot("chain", _constructor("o")), _keyword("SubPropertyOf:"), Slot("super"))
 
     type: typing.Literal[NodeType.SUB_PROPERTY_CHAIN_OF] = NodeType.SUB_PROPERTY_CHAIN_OF
     chain: tuple[ObjectPropertyExpression, ...]
@@ -1586,7 +1770,7 @@ class _PropertyAssertion(Axiom):
     @classmethod
     def _class_manchester_layout(cls) -> tuple[LayoutItem, ...]:
         triple = (Slot("subject"), Slot("property"), Slot("object"))
-        return (_keyword("not"), _OPEN, *triple, _CLOSE) if cls.negative else triple
+        return (_constructor("not"), _OPEN, *triple, _CLOSE) if cls.negative else triple
 
 
 class _ObjectPropertyAssertion(_PropertyAssertion):

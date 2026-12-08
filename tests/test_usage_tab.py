@@ -1239,6 +1239,43 @@ def test_highlight_and_columns_rendered() -> None:
     assert boxed(f'<code dir="ltr">{NS}note</code>: {mark}') in page
 
 
+def test_broken_lines_rendered() -> None:
+    """Check that a long axiom breaks across lines in its column, or across both, its annotations on its last line."""
+    a, z = (owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{NS}{name}") for name in "AZ")
+    p = owl.Entity(kind=owl.EntityKind.OBJECT_PROPERTY, iri=f"{NS}p")
+    note = owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}note")
+    long = owl.ObjectSomeValuesFrom(
+        property=p, filler=owl.ObjectIntersectionOf(operands=(z, owl.ObjectSomeValuesFrom(property=p, filler=a)))
+    )
+    annotation = owl.Annotation(property=note, value=owl.IRIReference(iri=z.iri))
+    tab = UsageTab(
+        count=2,
+        page=1,
+        pages=1,
+        groups=[
+            UsageGroup(subject=IRI(z.iri), axioms=[owl.SubClassOf(sub=z, super=long, annotations=(annotation,))]),
+            UsageGroup(subject=None, axioms=[owl.SubClassOf(sub=long, super=z)]),
+        ],
+        links={},
+    )
+    page = render_usage(tab, a.iri)
+    line = '<span class="axiom-line" style="--depth: {}">{}</span>'.format
+    code = '<code dir="ltr">&lt;{}&gt;</code>'.format
+    p_code, z_code, a_mark = code(f"{NS}p"), code(f"{NS}Z"), f"<mark>{code(f'{NS}A')}</mark>"
+    some, and_ = '<span class="constructor">some</span>', '<span class="constructor">and</span>'
+    inner = f"{z_code} {and_} ({p_code} {some} {a_mark}))"
+    # In columns: the right side alone is broken, the annotations on its last line.
+    columns = page.split('<span class="usage-axiom">')[1].split("</dd>")[0]
+    assert columns.startswith(f'<span class="axiom-lines">{line(0, f"{p_code} {some} (")}\n')
+    last = columns.split('<span class="axiom-line" style="--depth: ')[-1]
+    assert last.startswith(f'1">{inner} <span class="axiom-annotations">')
+    # Across both columns: the keyword starts its own line, after the broken subclass.
+    assert (
+        f'<span class="usage-axiom"><span class="axiom-lines">{line(0, f"{p_code} {some} (")}\n{line(1, inner)}'
+        f"\n{line(0, f'<span class="keyword">SubClassOf</span> {z_code}')}</span></span>"
+    ) in page
+
+
 def test_highlight(client: TestClient) -> None:
     """Check that the entity is highlighted in its Usage tab's axioms, but not as a subject.
 
