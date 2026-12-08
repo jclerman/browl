@@ -1304,16 +1304,15 @@ Tabs (U-28; see [2.9](#29-page-layout)):
       a 404, and `page=1` redirects to the URL without it. A page with the hash-IRI script shows its own entity's
       first page rather than 404 a page it lacks, as its fragment's entity may have it; the script's lookup 404s a
       page that entity lacks. The paging, at the top of the tab, is the results pager the search results page
-      shares (P-45, `templates/pager.html`): ‹ and ›, arrow icons named "Previous page" and "Next page", always
-      shown, faded and not links at the ends, so nothing moves from page to page, and a small GET form, "Page N of
-      M", whose Go shows while it has the focus ([2.9](#29-page-layout), Pager). Without JS
-      they load the page; with htmx they swap in its tab panel alone (`panel=1`, from the hash route on a hash
-      entity's page), scrolled to its top, the focus kept on the control used, else on the panel, and push the
-      page's URL, so Back and Forward step through pages ([2.9](#29-page-layout)); Go reads `02` as 2, and replaces
-      the entry if it's the page shown. A modifier-click on ‹ or › is left to the browser, and a panel that
-      can't be fetched loads the page instead. In the window-filling frame it stays in view as the tab panel scrolls,
-      within the panel rather than in the tab bar, which holds only tabs and the one-page toggle; in the one-page view
-      it scrolls with the page. The count is in the tab's label only.
+      shares (P-45, `templates/pager.html`; its look in [2.9](#29-page-layout), Pager): ‹ and ›, and a small GET
+      form, "Page N of M", in which Enter goes to the page. Without JS they load the page; with htmx they swap in its
+      tab panel alone (`panel=1`, from the hash route on a hash entity's page), scrolled to its top, the focus kept on
+      the control used, else on the panel, and push the page's URL, so Back and Forward step through pages
+      ([2.9](#29-page-layout)); the form reads `02` as 2, and replaces the entry if it's the page shown. A
+      modifier-click on ‹ or › is left to the browser, and a panel that can't be fetched loads the page instead. In the
+      window-filling frame it stays in view as the tab panel scrolls, within the panel rather than in the tab bar,
+      which holds only tabs and the one-page toggle; in the one-page view it scrolls with the page. The count is in the
+      tab's label only.
   - **Layout** _(P-27b)_: a frame-like `<dl>`, as on the Overview: each subject once, in the label column, linked to
     its page (`named_iri`), "No single subject" for the group with none; its axioms beneath, one per line, in
     Manchester syntax with the Overview's tokens (`manchester`), sorted by kind and text.
@@ -1980,9 +1979,9 @@ Every page has the same frame (U-27, U-28, U-29):
 itself, and no framing. The hash-IRI script moves a fetched page's `<main>` into the live page, where inline event
 handlers would run, so the policy backs up autoescaping there; the script also moves only `text/html` responses.
 Inline styles are allowed because htmx adds a `<style>` element; a broken axiom's lines rely on it too, for their
-`--depth` (Axiom layout), so tightening `style-src` would need another way to indent them. Swagger UI
-(`admin/docs`), which has an inline script, is exempt; every response, it included, gets `X-Frame-Options: DENY`
-and `X-Content-Type-Options: nosniff`.
+`--depth` (Axiom layout), as does the pager's page box, for its `--digits` (Pager), so tightening `style-src` would
+need another way to set them. Swagger UI (`admin/docs`), which has an inline script, is exempt; every response, it
+included, gets `X-Frame-Options: DENY` and `X-Content-Type-Options: nosniff`.
 
 **Page tabs** (U-28): inside the content area, below the page header.
 
@@ -2221,8 +2220,8 @@ too (P-38), and the JSON API's (P-33).
   CURIE, else by IRI; a `property=` naming one the page doesn't offer gets "not found". Above the hits, the first page
   lists the common values that match (§2.6), each with its property and its count and share of each type, "too many to
   list"; the autocomplete doesn't. It shows 50 hits a page (`page=`, as the Usage tab is paged), as deep as search's
-  `MAX_OFFSET` allows: 21 pages. Its pager is the Usage tab's (P-45, `templates/pager.html`): ‹ and ›, and "Page n
-  of N", in the Results heading's row, so it stays in view as the hits scroll. It loads whole pages
+  `MAX_OFFSET` allows: 21 pages. Its pager is the Usage tab's (P-45, `templates/pager.html`; [2.9](#29-page-layout),
+  Pager), in the Results heading's row, so it stays in view as the hits scroll. It loads whole pages
   (no htmx), and its links are `rel="nofollow"`. The heading's note gives the number of results, "Showing
   51–100 of 734", counted up to the deepest page and one more (`COUNT_TO`, 1,051 IRIs), as an exact total would read
   every match: past that, "of more than 1,050" and "Page n of 21+". The autocomplete counts none. A page past the
@@ -2284,7 +2283,7 @@ too (P-38), and the JSON API's (P-33).
   font size scales them all. Every font size uses one, except icons and sizes relative to the text around them. The
   body is `--text-base` at a leading of 1.45; secondary text, such as counts, notes and language tags, `--text-xs`;
   small UI chrome `--text-sm`. Headings are semibold. Later: prose values, such as definitions, at about 15px, which
-  needs a template marker to tell them apart; `tabular-nums` for counts, as the pager's numbers have.
+  needs a template marker to tell them apart; `tabular-nums` for counts (the pager already uses it).
 - **Spacing**: small gaps within a list, larger ones between sections, on a scale of tokens, `--sp-1` to `--sp-6`, and
   radii `--radius-sm`, `--radius` and `--radius-lg`. Gaps, paddings and radii use them, or a named step off the scale
   (a hairline, a frame's group gap, a tree's indent, which is its toggle's width); em gaps beside text, and pill and
@@ -2297,10 +2296,12 @@ too (P-38), and the JSON API's (P-33).
   even on hover: the selected one is highlighted already, and its type isn't a link of its own.
 - **Pager** (#221): ‹ Page [n] of N ›, at `--text-sm`. The arrows are bare icons, without a button's border or
   background, in the accent color; on hover their square, a touch target of 1.75rem, is tinted with the accent, so they
-  read as controls. Their names, "Previous page" and "Next page", are hidden text. The page box is sized to the page
-  count's digits, without spin buttons, since the arrows page. Go shows only while the form has the focus, so keyboard
-  and screen-reader users reach it, and Enter submits too. Chosen over one segmented control, ‹ | n / N | ›, which
-  was smaller but read less clearly. Go and the page box may take the site-wide button and input styles (#222).
+  read as controls. Their names, "Previous page" and "Next page", are hidden text. At the ends the arrow is faint, a
+  disabled link without an `href`, so nothing moves from page to page. The page box is sized to the page count's
+  digits (`--digits`), without spin buttons, since the arrows page. Enter in the box goes to the page, as in PDF
+  viewers' page boxes; there's no Go button: one hidden until focused failed to take a mouse click in Safari, and
+  shifted › as it appeared. Chosen over a segmented control, ‹ | n / N | ›, which read less clearly. The page box may
+  take the site-wide input style (#222).
 - **Cards**: structure comes from surfaces, type and spacing rather than nested borders. What's read sits on a card, a
   surface a little lighter than the page, with a faint edge drawn inside it (`--card-ring`, an inset outline that
   scrolling parents can't clip and that takes no room) and shadow (`--card-shadow`) but no border, radius `--radius-lg`;

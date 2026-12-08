@@ -1612,8 +1612,8 @@ code {
   font-weight: normal;
 }
 
-/* The pager (DESIGN.md §2.9, Pager): ‹ Page [n] of N ›, bare arrow icons either side of a compact page box. Go shows only
-   while the form has the focus, so it's there for keyboard and screen-reader users, and pressing Enter submits too. */
+/* The pager (DESIGN.md §2.9, Pager): ‹ Page [n] of N ›, bare arrow icons either side of a compact page box, in which
+   Enter goes to the page. */
 .pager {
   --pager-size: 1.75rem;
   display: flex;
@@ -1627,6 +1627,7 @@ code {
 
 .pager form {
   display: flex;
+  align-self: baseline; /* so the pager's baseline is its text's, in rows aligned by baseline */
   gap: var(--sp-2);
   align-items: center;
 }
@@ -1656,14 +1657,13 @@ a.pager-arrow:focus-visible {
 }
 
 .pager-off {
-  /* ‹ on the first page, › on the last: there, so nothing moves from page to page */
-  color: var(--muted);
-  opacity: 0.45;
+  /* ‹ on the first page, › on the last: there, so nothing moves from page to page; fainter than the muted label */
+  color: color-mix(in srgb, var(--muted) 45%, transparent);
 }
 
 .pager input[type="number"] {
   box-sizing: border-box;
-  width: calc(var(--digits, 3) * 1ch + 1.25em);
+  width: calc(max(var(--digits), 2) * 1ch + 1.25em); /* --digits: the page count's */
   height: var(--pager-size);
   padding: 0 0.4em;
   border: 1px solid var(--border);
@@ -1684,28 +1684,6 @@ a.pager-arrow:focus-visible {
 .pager input[type="number"]:focus-visible {
   border-color: var(--accent);
   outline: 1px solid var(--accent);
-}
-
-.pager button {
-  height: var(--pager-size);
-  padding: 0 var(--sp-2);
-  border: 1px solid var(--accent);
-  border-radius: var(--radius-sm);
-  background: var(--accent);
-  color: var(--surface);
-  font: inherit;
-  cursor: pointer;
-}
-
-.pager form:not(:focus-within) button {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  border: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 
 /* Hierarchy trees (U-7, U-17): nested lists, each level indented; a toggle before each node with children, ▸ closed

@@ -546,8 +546,8 @@ def test_pager(client: TestClient) -> None:
     assert f'action="{SEARCH}"' in nav
     hidden = re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)">', nav)
     assert hidden == [("q", "item"), ("type", "class")]
-    assert re.search(r'max="2"\s+value="1" id="result-page" required\s+style="--digits: 2"> of 2</label>', nav)
-    assert re.search(r'<span class="pager-arrow pager-off" aria-disabled="true"><svg[^>]*aria-hidden="true">', nav)
+    assert re.search(r'max="2"\s+value="1" id="result-page" required\s+style="--digits: 1"> of 2</label>', nav)
+    assert re.search(r'<span class="pager-arrow pager-off" role="link" aria-disabled="true"><svg[^>]*aria-hidden', nav)
     assert '<span class="visually-hidden">Previous page</span></span>' in nav
     assert 'rel="next nofollow"' in nav
     assert '<nav class="pager"' not in client.get(SEARCH, params=[("q", "myo")]).text  # one page: no pager
