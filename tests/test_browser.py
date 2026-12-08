@@ -1654,6 +1654,52 @@ def test_frame_stacks_by_panel_width(page: Page, framed: LiveServer) -> None:
     assert_axioms_indented(page)
 
 
+def test_broken_axiom_layout(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check a broken axiom's lines: each depth a step in, its indent clamped, a wrapped line's hanging indent kept.
+
+    Copied, the text is the axiom, with a line break at each break (DESIGN.md §2.8, Axiom layout).
+    """
+    thing, a = (owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{EX}/{name}") for name in ("thing", "A"))
+    p = owl.Entity(kind=owl.EntityKind.OBJECT_PROPERTY, iri=f"{EX}/p")
+    long = owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{EX}/{'long' * 40}")
+    inner = owl.ObjectSomeValuesFrom(property=p, filler=long)
+    super_ = owl.ObjectSomeValuesFrom(property=p, filler=owl.ObjectIntersectionOf(operands=(a, inner)))
+
+    async def read_axioms(*args: object) -> ReadAxioms:
+        return ReadAxioms([owl.SubClassOf(sub=thing, super=super_)])
+
+    async def fetched(*args: object) -> list[tuple[IRI, AnnotationValue]]:
+        return []
+
+    monkeypatch.setattr(browl.overview, "fetch_annotations", fetched)
+    monkeypatch.setattr(browl.overview, "fetch_value_annotations", no_value_annotations)
+    monkeypatch.setattr(browl.overview, "_read_axioms", read_axioms)
+    page.set_viewport_size(WIDE)
+    page.goto(f"{server.url}/example.org/thing")
+    value = page.locator("section.axioms .frame dd").first
+    lines = value.locator(".axiom-line")
+    expect(lines).to_have_count(2)
+    step = page.evaluate(
+        """() => { const probe = document.createElement("div"); probe.style.width = "var(--sp-3)";
+        document.body.append(probe); const width = probe.getBoundingClientRect().width; probe.remove();
+        return width; }"""
+    )
+    assert step == pytest.approx(0.75 * rem(page))
+    assert box(lines.nth(1))["x"] - box(lines.nth(0))["x"] == pytest.approx(step, abs=1)
+    starts = lines.nth(1).evaluate(
+        "(each) => { const range = document.createRange(); range.selectNodeContents(each);"
+        " return [...range.getClientRects()].map((rect) => rect.x); }"
+    )
+    assert max(starts) > min(starts) + 4  # it wraps, and the rest hang
+    expected = [owl.manchester_text(line.tokens) for line in owl.manchester_lines(super_.manchester_tokens())]
+    assert value.inner_text().split("\n") == expected
+    assert value.text_content() == "\n".join(expected)
+    assert "".join(value.inner_text().split()) == "".join(owl.manchester_text(super_.manchester_tokens()).split())
+    lines.nth(1).evaluate("(each) => { each.style.setProperty('--depth', '99'); }")
+    offset = box(lines.nth(1))["x"] - box(lines.nth(0))["x"]
+    assert offset == pytest.approx(box(lines.nth(0))["width"] / 2, abs=1)  # clamped to half the axiom's width
+
+
 # The window-filling frame (P-16d, DESIGN.md §2.9, U-30, U-44)
 
 MEDIUM = {"width": 800, "height": 800}

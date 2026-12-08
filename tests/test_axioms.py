@@ -377,6 +377,15 @@ def test_every_node_type(references: list[Reference]) -> None:
     adapter = TypeAdapter(list[owl.AnyAxiom])
     every = [reference.node for reference in references]
     assert adapter.validate_json(adapter.dump_json(every)) == every
+    broken = 0
+    for reference in references:  # broken across lines, each axiom keeps its tokens, in order
+        lines = owl.manchester_lines(reference.node.manchester_tokens())
+        assert [(token.kind, token.text) for line in lines for token in line.tokens] == [
+            (token.kind, token.text) for token in reference.node.manchester_tokens()
+        ], reference.node.manchester
+        assert all(line.tokens and not line.tokens[0].space for line in lines), reference.node.manchester
+        broken += len(lines) > 1
+    assert broken  # some do break
 
 
 OWN_NODE_TYPES = {

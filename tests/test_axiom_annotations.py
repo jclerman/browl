@@ -607,6 +607,27 @@ def test_merged_line_rendered() -> None:
     ]
 
 
+def test_broken_line_rendered() -> None:
+    """Check that a frame line broken across lines escapes its literals, its annotations' box on its last line."""
+    a, b = (owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{NS}{name}") for name in "AB")
+    p = owl.Entity(kind=owl.EntityKind.OBJECT_PROPERTY, iri=f"{NS}p")
+    d = owl.Entity(kind=owl.EntityKind.DATA_PROPERTY, iri=f"{NS}d")
+    hostile = "</bdi><img src=x onerror=alert(1)>"
+    filler = owl.ObjectUnionOf(operands=(b, owl.DataHasValue(property=d, filler=owl_literal(hostile))))
+    super_ = owl.ObjectIntersectionOf(operands=(b, owl.ObjectSomeValuesFrom(property=p, filler=filler)))
+    axiom = owl.SubClassOf(sub=a, super=super_, annotations=(note(hostile),))
+    axioms_panel = browl.overview.AxiomsPanel(groups=frames.frame_groups([axiom], a.iri, [], str))
+    shown = render('{% from "axioms.html" import axiom_frame %}{{ axiom_frame(p, {}, "x") }}', p=axioms_panel)
+    [line] = re.findall(r"<dd\b.*?</dd>", shown, re.DOTALL)
+    escaped = "&lt;/bdi&gt;&lt;img src=x onerror=alert(1)&gt;"
+    assert "<img" not in shown
+    assert f"<bdi>&#34;{escaped}&#34;</bdi>" in line
+    lines = line.split('<span class="axiom-line"')
+    assert len(lines) > 2  # what's before the lines, then a line each
+    assert lines[-1].endswith(f"{boxed(f'<code dir="ltr">{NOTE}</code>: {value(escaped)}')}</span></span></dd>")
+    assert line.count('<span class="axiom-annotations">') == 1
+
+
 def test_metacharacters() -> None:
     """Check that an annotation's value with HTML's metacharacters is escaped, not markup."""
     template = '{% from "annotations.html" import axiom_annotations %}{{ axiom_annotations(a, {}) }}'

@@ -525,6 +525,49 @@ def test_lines_spacing() -> None:
     assert [token.space for token in rest[0].tokens] == [False, True]  # and (
 
 
+def words(text: str) -> tuple[Token, ...]:
+    """Return space-separated words as tokens, spaced as Manchester syntax is.
+
+    Brackets and commas are punctuation; `and`, `or`, `o` and `some` constructors; `SubPropertyOf` a keyword; the
+    rest text.
+    """
+    tokens: list[Token] = []
+    for word in text.split():
+        if word in "(){}[],":
+            kind = TokenKind.PUNCTUATION
+        elif word in ("and", "or", "o", "some"):
+            kind = TokenKind.CONSTRUCTOR
+        else:
+            kind = TokenKind.KEYWORD if word == "SubPropertyOf" else TokenKind.TEXT
+        space = bool(tokens) and tokens[-1].text not in "({[" and word not in ")}],"
+        tokens.append(Token(kind, word, space=space))
+    return tuple(tokens)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A chain breaks before each `o`, as it would at `and` (chains of properties alone never need it).
+        ("( a o b ) o ( c o d ) SubPropertyOf r", ["(a o b)", "o (c o d)", "SubPropertyOf r"]),
+        # Unclosed or stray brackets: every token kept, in order.
+        ("a and ( b or ( c and d )", ["a", "and (", "  b or (c and d)"]),
+        ("a ) and ( b or c ) and ( d or e )", ["a)", "and (b or c)", "and (d or e)"]),
+        ("( b or c ] ) or ( d or e )", ["(b or c])", "or (d or e)"]),
+    ],
+)
+def test_lines_tokens(text: str, expected: list[str]) -> None:
+    """Check how tokens no node makes break across lines, keeping every token in order."""
+    tokens = words(text)
+    broken = owl.manchester_lines(tokens)
+    assert ["  " * line.depth + owl.manchester_text(line.tokens) for line in broken] == expected
+    assert [token.text for line in broken for token in line.tokens] == [token.text for token in tokens]
+
+
+def test_lines_empty() -> None:
+    """Check that no tokens make one empty line."""
+    assert owl.manchester_lines(()) == (owl.Line(0, ()),)
+
+
 def test_html_lines() -> None:
     """Check that a broken axiom is a block per line, indented by its depth, with what follows it on the last line."""
     source = '{% from "axioms.html" import manchester %}{% call manchester(tokens, links) %}{{ after }}{% endcall %}'
