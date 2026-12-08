@@ -17,6 +17,7 @@ from browl.individuals import MAX_MEMBER_TYPES, PAGE_MEMBERS, read_member_page
 from browl.jobs import Stage
 from browl.usage_tab import UsageTab
 from tests.helpers import LiveServer, connect, derived_stage, make_app
+from tests.test_browser import PHONE_WIDTHS, assert_fits_phone, expect_beside, settled
 from tests.test_lookup import HASH_SCRIPT
 
 pytestmark = pytest.mark.usefixtures("data_dir")
@@ -413,13 +414,14 @@ def test_htmx_paging(page: Page, server: LiveServer, first: str) -> None:
     page.goto(f"{server.url}{first}")
     page.evaluate("window.marker = 1")
     with page.expect_request(PANEL):
-        pager(page).get_by_role("link", name="Next").click()
+        pager(page).get_by_role("link", name="Next page").click()
     expect(page).to_have_url(f"{server.url}{nth(first, 2)}")
     expect(first_line(page)).to_have_text(re.compile(rf"^big{PAGE_MEMBERS:03}"))
     expect(page.locator("main h1")).to_have_count(1)  # the panel alone, not a page inside the page
+    settled(page)
     with page.expect_request(PANEL):
         pager(page).get_by_role("spinbutton").fill("3")
-        pager(page).get_by_role("button", name="Go").click()
+        pager(page).get_by_role("spinbutton").press("Enter")
     expect(page).to_have_url(f"{server.url}{nth(first, 3)}")
     page.go_back()
     expect(first_line(page)).to_have_text(re.compile(rf"^big{PAGE_MEMBERS:03}"))
@@ -431,13 +433,22 @@ def test_htmx_paging(page: Page, server: LiveServer, first: str) -> None:
 def test_paging_without_javascript(page: Page, server: LiveServer, first: str) -> None:
     """Check that without JS, Next and the form load whole pages, the first one's URL without `page`."""
     page.goto(f"{server.url}{first}")
-    pager(page).get_by_role("link", name="Next").click()
+    pager(page).get_by_role("link", name="Next page").click()
     expect(page).to_have_url(f"{server.url}{nth(first, 2)}")
     expect(first_line(page)).to_have_text(re.compile(rf"^big{PAGE_MEMBERS:03}"))
     pager(page).get_by_role("spinbutton").fill("1")
-    pager(page).get_by_role("button", name="Go").click()
+    pager(page).get_by_role("spinbutton").press("Enter")
     expect(page).to_have_url(f"{server.url}{first}")
     expect(first_line(page)).to_have_text(re.compile(r"^big000"))
+
+
+@PAGED
+@pytest.mark.parametrize("font", [16, 24], ids=["default-font", "large-font"])
+@pytest.mark.parametrize("width", PHONE_WIDTHS)
+def test_list_fits_phone_width(page: Page, server: LiveServer, first: str, width: int, font: int) -> None:
+    """Check that the tab and the list, with their pagers, fit a phone's width (#221)."""
+    assert_fits_phone(page, f"{server.url}{first}", width, font)
+    expect(pager(page)).to_be_visible()
 
 
 def test_list_one_page(app: FastAPI) -> None:
@@ -463,7 +474,14 @@ def test_pager_stays_in_view(page: Page, server: LiveServer, height: int) -> Non
     box = pager(page).bounding_box()
     assert bar is not None and box is not None
     assert bar["y"] + bar["height"] <= box["y"] + 1 and box["y"] + box["height"] <= height
-    expect(pager(page).get_by_role("link", name="Next")).to_be_in_viewport()
+    expect(pager(page).get_by_role("link", name="Next page")).to_be_in_viewport()
+
+
+def test_pager_beside_heading(page: Page, server: LiveServer) -> None:
+    """Check that the list's pager is in its heading's row, on its baseline."""
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.goto(f"{server.url}/_browl/individuals")
+    expect_beside(page.locator(".list-head h1"), pager(page))
 
 
 def test_list_is_region(server: LiveServer, page: Page) -> None:
@@ -477,7 +495,7 @@ def test_paging_in_short_window_shows_top(page: Page, server: LiveServer) -> Non
     page.set_viewport_size({"width": 1280, "height": 400})
     page.goto(f"{server.url}/_browl/individuals")
     page.locator(".member-list li").last.scroll_into_view_if_needed()
-    pager(page).get_by_role("link", name="Next").click()
+    pager(page).get_by_role("link", name="Next page").click()
     expect(first_line(page)).to_have_text(re.compile(rf"^big{PAGE_MEMBERS:03}"))
     expect(first_line(page)).to_be_in_viewport()
     head = page.locator(".list-head").bounding_box()
@@ -510,7 +528,7 @@ def test_back_to_other_paged_tab(page: Page, server: LiveServer, monkeypatch: py
     monkeypatch.setattr(browl.lookup, "read_usage_tab", read_usage_tab)
     other = "individuals" if first == "usage" else "usage"
     page.goto(f"{server.url}/Big?tab={first}")
-    page.get_by_role("navigation", name=re.compile(r"pages$")).get_by_role("link", name="Next").click()
+    page.get_by_role("navigation", name=re.compile(r"pages$")).get_by_role("link", name="Next page").click()
     expect(page).to_have_url(f"{server.url}/Big?tab={first}&page=2")
     page.get_by_role("tab", name=re.compile(rf"^{other}", re.IGNORECASE)).click()
     expect(page).to_have_url(f"{server.url}/Big?tab={other}")

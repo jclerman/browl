@@ -213,6 +213,17 @@
     }
   });
 
+  // htmx refocuses the page box after a swap, but can't restore its caret (a number box has no selection to read),
+  // so the caret lands before the number. Setting the value again puts it after, so Backspace edits the number.
+  document.addEventListener("htmx:afterSettle", (event) => {
+    const box = document.activeElement;
+    if (controlOfRequest(event) && box?.matches?.(`${PAGER} input[type="number"]`)) {
+      const value = box.value;
+      box.value = "";
+      box.value = value;
+    }
+  });
+
   window.addEventListener("hashchange", () => {
     shown = location.href;
   });

@@ -1,4 +1,4 @@
-"""The results pager (DESIGN.md §2.8, §2.9): Previous, Next, and a form to go to any page, shared by paged lists.
+"""The results pager (DESIGN.md §2.8, §2.9): links to the previous and next pages, and a form to go to any page.
 
 A list paged by `page=…`, from 1 and absent for the first, has a `Pager` (`make_pager`), which `templates/pager.html`
 renders. A pager with htmx swaps pages into a tab panel (`static/tabs.js`), as the Usage tab does; without, its links
