@@ -341,6 +341,7 @@ def test_live_server_delayed(live_server: Callable[[FastAPI], LiveServer], monke
     assert time.monotonic() - start >= DELAY_S
 
 
+@pytest.mark.chromium_only(reason="it watches for Chromium's `net::ERR_ABORTED`")
 def test_watch_aborts(browser: Browser, site: StaticServer) -> None:
     """Check that a navigation aborted by another, started while it's under way, is recorded; a test's own abort isn't.
 
@@ -474,6 +475,7 @@ def test_main_warns_of_ignored(
     assert any("tests.test_y::test_d" in message for message in messages)
 
 
+@pytest.mark.chromium_only(reason="it attaches a CDP session")
 def test_keep_media(browser: Browser, site: StaticServer) -> None:
     """Check that `keep_media` keeps `page.emulate_media`'s media and color scheme across navigations.
 

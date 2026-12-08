@@ -285,8 +285,11 @@ def test_fetch_error(page: Page, server: LiveServer) -> None:
     expect(page).to_have_title("Error")
 
 
-def test_iri_redirect_special_fragment(page: Page, server: LiveServer) -> None:
+def test_iri_redirect_special_fragment(page: Page, server: LiveServer, request: pytest.FixtureRequest) -> None:
     """Check that the fallback route's redirect for a hash IRI with `{` `}` in its fragment lands on the entity."""
+    if in_webkit(page):
+        reason = "WebKit escapes `{` `}` in a redirect's fragment, which the lookup doesn't match (#229)"
+        request.applymarker(pytest.mark.xfail(reason=reason, strict=True))
     page.goto(f"{server.url}/_browl/iri?iri={urllib.parse.quote(SPECIAL, safe='')}")
     expect(page.locator("main h1")).to_have_text(SPECIAL)
 
@@ -845,6 +848,25 @@ def test_narrow_bar_one_row(page: Page, server: LiveServer) -> None:
     assert abs(panel["x"] + panel["width"] - box(button)["x"] - box(button)["width"]) < 2
 
 
+def in_webkit(page: Page) -> bool:
+    """Return whether a page is WebKit's (`make test-webkit`), rather than Chromium's."""
+    return page.context.browser is not None and page.context.browser.browser_type.name == "webkit"
+
+
+def clicks_focus(page: Page) -> bool:
+    """Return whether a click focuses the link or button clicked: not in WebKit on macOS, as in Safari."""
+    return not in_webkit(page)
+
+
+def tab_key(page: Page) -> str:
+    """Return the key that moves the focus to the next control of any kind: Alt+Tab in WebKit.
+
+    WebKit's Tab, like Safari's by default, moves only between text boxes and the like, skipping links, buttons and
+    checkboxes.
+    """
+    return "Alt+Tab" if in_webkit(page) else "Tab"
+
+
 def link_states(page: Page, link: Locator, script: str) -> list[Any]:
     """Return a script's result for a link as shown, hovered, and focused from the keyboard."""
     page.mouse.move(0, 0)
@@ -852,7 +874,9 @@ def link_states(page: Page, link: Locator, script: str) -> list[Any]:
     link.hover()
     hovered = link.evaluate(script)
     page.mouse.move(0, 0)
-    page.keyboard.press("Shift")  # a key, so the focus that follows shows as from the keyboard
+    # A key, so the focus that follows shows as from the keyboard. Not a modifier: WebKit counts one only if no element
+    # has the focus, but it may, e.g. the narrow menu's button, clicked to open it. Nothing here handles Escape.
+    page.keyboard.press("Escape")
     link.focus()
     assert link.evaluate("(each) => each.matches(':focus-visible')")
     focused = link.evaluate(script)
@@ -1061,6 +1085,7 @@ def test_selected_tab_not_fetched(page: Page, server: LiveServer) -> None:
     assert [query_of(url).get("tab") for url in requests] == [["usage"], None]
 
 
+@pytest.mark.chromium_only(reason="WebKit on macOS doesn't focus a clicked link, as Safari doesn't")
 def test_first_click_focuses_tab(page: Page, server: LiveServer) -> None:
     """Check that a tab opened by a first click keeps the focus, in the Tab sequence (#92, S3)."""
     page.goto(f"{server.url}/example.org/plain")
@@ -1140,7 +1165,7 @@ def test_tab_keyboard(page: Page, server: LiveServer) -> None:
     """
     page.goto(f"{server.url}/example.org/plain?tab=usage")
     page.locator(".entity-iri summary").focus()  # the last stop before the tabs
-    page.keyboard.press("Tab")
+    page.keyboard.press(tab_key(page))
     expect(tab(page, "Usage")).to_be_focused()
     requests = record_panels(page)
     for key, name in [("ArrowRight", "Overview"), ("ArrowLeft", "Usage"), ("Home", "Overview"), ("End", "Usage")]:
@@ -1160,9 +1185,9 @@ def test_tab_keyboard(page: Page, server: LiveServer) -> None:
     assert page.evaluate("window.spaceKept") is False  # Space doesn't also scroll the page
     expect(tab(page, "Usage")).to_have_attribute("tabindex", "0")
     expect(tab(page, "Overview")).to_have_attribute("tabindex", "-1")
-    page.keyboard.press("Tab")
+    page.keyboard.press(tab_key(page))
     expect(one_page_toggle(page)).to_be_focused()  # at the tab bar's end
-    page.keyboard.press("Tab")
+    page.keyboard.press(tab_key(page))
     expect(page.get_by_role("tabpanel")).to_be_focused()
 
 
@@ -2347,6 +2372,11 @@ def copy_button(page: Page, label: str) -> Locator:
     return page.locator(f".copy-button[data-label='{label}']")
 
 
+def allow_clipboard(page: Page) -> None:
+    """Let the page read and write the clipboard; WebKit lets it write without a permission, which it doesn't know."""
+    page.context.grant_permissions(["clipboard-read"] if in_webkit(page) else ["clipboard-read", "clipboard-write"])
+
+
 def clipboard(page: Page) -> str:
     """Return the clipboard's text."""
     result: str = page.evaluate("navigator.clipboard.readText()")
@@ -2369,7 +2399,7 @@ def test_copy_button(page: Page, headed: LiveServer, label: str, value: str) -> 
 
     A second click within the moment starts it afresh; after it, the button has its label back.
     """
-    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    allow_clipboard(page)
     page.clock.install()
     page.goto(f"{headed.url}/example.org/{PUN}")
     pause_clock(page)
@@ -2411,7 +2441,7 @@ def test_copy_button_fails(page: Page, headed: LiveServer) -> None:
 def test_copy_button_look(page: Page, headed: LiveServer, scheme: str) -> None:
     """Check that a copy button is muted, and the success color once it has copied."""
     page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
-    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    allow_clipboard(page)
     page.goto(f"{headed.url}/example.org/{PUN}")
     button = copy_button(page, "Copy the CURIE")
     color = "(each) => getComputedStyle(each).color"
@@ -2857,6 +2887,8 @@ def test_usage_next_swaps_panel(page: Page, paged: LiveServer) -> None:
     assert page.evaluate("history.length") == length + 1
     expect(page.locator("main h1")).to_have_count(1)  # the panel alone, not a page inside the page
     assert panel.evaluate("(each) => each.scrollTop") == 0
+    if not clicks_focus(page):
+        return  # the rest is about the focus, which a click doesn't give the link here
     expect(pager_link(page, "Next page")).to_be_focused()
     pager_link(page, "Next page").click()
     expect_usage_page(page, 5)
@@ -3088,8 +3120,18 @@ def test_usage_next_while_back_loads(page: Page, paged: LiveServer) -> None:
     expect_usage_page(page, 2)
 
 
+ALT_CLICK = pytest.param(
+    "Alt",
+    marks=pytest.mark.chromium_only(
+        reason="Playwright's WebKit follows an Alt-click as a plain click; Safari downloads"
+    ),
+    id="Alt",
+)
+"""An Alt-click, which downloads the link."""
+
+
 @pytest.mark.parametrize("name", ["Previous page", "Next page"])
-@pytest.mark.parametrize("modifier", ["ControlOrMeta", "Shift", "Alt"])
+@pytest.mark.parametrize("modifier", ["ControlOrMeta", "Shift", ALT_CLICK])
 def test_usage_pager_modifier_click_left_to_browser(page: Page, paged: LiveServer, modifier: str, name: str) -> None:
     """Check that an arrow clicked with a modifier key is left to the browser, and leaves this tab alone.
 
@@ -3911,6 +3953,7 @@ def test_column_resize_keys_bounded(page: Page, trees: LiveServer) -> None:
     assert page.evaluate(f"localStorage.getItem('{WIDTH_KEY}')") == "160"
 
 
+@pytest.mark.chromium_only(reason="touch events are sent through a CDP session")
 @pytest.mark.browser_context_args(has_touch=True)
 def test_column_drag_cancelled(page: Page, trees: LiveServer) -> None:
     """Check that a drag the browser cancels, here a touch's, ends (C3).
@@ -5582,10 +5625,17 @@ def test_fits_phone_width(page: Page, server: LiveServer, path: str, width: int,
 
 
 def assert_fits_phone(page: Page, url: str, width: int, font: int) -> None:
-    """Open a page at a phone's width and a font size, and check that it fits, also with the menu open."""
-    page.context.new_cdp_session(page).send("Page.setFontSizes", {"fontSizes": {"standard": font}})
+    """Open a page at a phone's width and a font size, and check that it fits, also with the menu open.
+
+    The font size is the browser's default, set through a CDP session; WebKit has none, so there it's the root's, which
+    every size in rem follows just the same.
+    """
+    if not in_webkit(page):
+        page.context.new_cdp_session(page).send("Page.setFontSizes", {"fontSizes": {"standard": font}})
     page.set_viewport_size({"width": width, "height": 700})
     page.goto(url)
+    if in_webkit(page):
+        page.add_style_tag(content=f":root {{ font-size: {font}px; }}")
     assert rem(page) == font
     assert_fits(page)
     page.locator(".site-menu summary").click()

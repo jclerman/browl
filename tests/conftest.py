@@ -8,7 +8,8 @@
   saved in `test-logs/`. `fuseki_base` also needs Jena's tools (`JENA_HOME`, else
   `make jena`'s) and the Fuseki's base directory: a temporary one for a Fuseki the tests start, else
   `BROWL_TEST_FUSEKI_BASE`.
-- `browser`, which pytest-playwright's `page` uses: Playwright's headless Chromium (`make browser`).
+- `browser`, which pytest-playwright's `page` uses: Playwright's headless Chromium (`make browser`), or WebKit under
+  `--browser webkit` (`make test-webkit`). A test marked `chromium_only` is skipped in WebKit.
 
 `tests/stress.py`'s switches, off by default, shuffle the tests' order and slow `page`'s browser down here.
 
@@ -113,9 +114,22 @@ def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestR
 
 @pytest.hookimpl(tryfirst=True)  # before its fixtures are set up
 def pytest_runtest_setup(item: pytest.Item) -> None:
-    """Fail a test marked without the fixture that gives the mark."""
+    """Fail a test marked without the fixture that gives the mark; skip one marked `chromium_only` in another browser.
+
+    `chromium_only(reason)` is for what only Chromium can do (e.g. CDP sessions), or where WebKit differs on purpose,
+    as Safari does; the reason says which (`make test-webkit`, docs/CODING-STANDARDS.md).
+    """
     if reason := item.stash.get(STRAY_MARKS, None):
         pytest.fail(reason, pytrace=False)
+    if (mark := item.get_closest_marker("chromium_only")) and browser_of(item) not in (None, "chromium"):
+        pytest.skip(f"Chromium only: {mark.kwargs['reason']}")
+
+
+def browser_of(item: pytest.Item) -> str | None:
+    """Return the browser a test runs in (pytest-playwright's `browser_name`), or None if it uses none."""
+    callspec = getattr(item, "callspec", None)
+    name: str | None = callspec.params.get("browser_name") if callspec else None
+    return name
 
 
 @pytest.fixture
@@ -232,14 +246,15 @@ def browser_context_args(
 
 
 @pytest.fixture(scope="module")
-def browser(launch_browser: Callable[[], Browser]) -> Iterator[Browser]:
+def browser(launch_browser: Callable[[], Browser], browser_name: str) -> Iterator[Browser]:
     """Launch the browser, or skip the test if it, or its system libraries, aren't installed."""
     try:
         launched = launch_browser()
     except PlaywrightError as error:
         if not any(text in error.message for text in BROWSER_MISSING):
             raise
-        skip_or_fail(f"no browser for Playwright (run `make browser`; see CONTRIBUTING.md): {error.message[:200]}")
+        run = "make webkit" if browser_name == "webkit" else "make browser"
+        skip_or_fail(f"no {browser_name} for Playwright (run `{run}`; see CONTRIBUTING.md): {error.message[:200]}")
     try:
         yield launched
     finally:
