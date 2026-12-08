@@ -527,7 +527,7 @@ def test_lines_spacing() -> None:
 
 def test_html_lines() -> None:
     """Check that a broken axiom is a block per line, indented by its depth, with what follows it on the last line."""
-    source = '{% from "axioms.html" import manchester %}{{ manchester(tokens, links, after=after) }}'
+    source = '{% from "axioms.html" import manchester %}{% call manchester(tokens, links) %}{{ after }}{% endcall %}'
     after = Markup("<small>after</small>")
     html = templates.env.from_string(source).render(
         tokens=both(A, either(B, some(C))).manchester_tokens(), links={}, after=after
@@ -536,8 +536,8 @@ def test_html_lines() -> None:
     constructor = '<span class="constructor">{}</span>'.format
     assert html == (
         '<span class="axiom-lines">'
-        f'<span class="axiom-line" style="--depth: 0">{a}</span>'
-        f'<span class="axiom-line" style="--depth: 0">{constructor("and")} (</span>'
+        f'<span class="axiom-line" style="--depth: 0">{a}</span>\n'
+        f'<span class="axiom-line" style="--depth: 0">{constructor("and")} (</span>\n'
         f'<span class="axiom-line" style="--depth: 1">{b} {constructor("or")} ({p} {constructor("some")} {c}))'
         "<small>after</small></span>"
         "</span>"

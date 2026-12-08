@@ -1266,13 +1266,13 @@ def test_broken_lines_rendered() -> None:
     inner = f"{z_code} {and_} ({p_code} {some} {a_mark}))"
     # In columns: the right side alone is broken, the annotations on its last line.
     columns = page.split('<span class="usage-axiom">')[1].split("</dd>")[0]
-    assert columns.startswith(f'<span class="axiom-lines">{line(0, f"{p_code} {some} (")}')
+    assert columns.startswith(f'<span class="axiom-lines">{line(0, f"{p_code} {some} (")}\n')
     last = columns.split('<span class="axiom-line" style="--depth: ')[-1]
     assert last.startswith(f'1">{inner} <span class="axiom-annotations">')
     # Across both columns: the keyword starts its own line, after the broken subclass.
     assert (
-        f'<span class="usage-axiom"><span class="axiom-lines">{line(0, f"{p_code} {some} (")}{line(1, inner)}'
-        f"{line(0, f'<span class="keyword">SubClassOf</span> {z_code}')}</span></span>"
+        f'<span class="usage-axiom"><span class="axiom-lines">{line(0, f"{p_code} {some} (")}\n{line(1, inner)}'
+        f"\n{line(0, f'<span class="keyword">SubClassOf</span> {z_code}')}</span></span>"
     ) in page
 
 

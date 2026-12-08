@@ -1412,8 +1412,8 @@ code {
   font-size: var(--text-xs);
 }
 
-/* An entity's axioms (U-3): axiom keywords (SubClassOf) and constructors (some, and) each semibold in a color of its
-   own, apart from the entity names; the page's entity highlighted, and bold, so it isn't marked by color alone. */
+/* An entity's axioms (U-3): keywords and constructors apart from the names (DESIGN.md §2.8, Keyword styles); the
+   page's entity highlighted, and bold, so it isn't marked by color alone. */
 
 .keyword {
   color: var(--axiom-keyword);
@@ -1425,15 +1425,14 @@ code {
   font-weight: 600;
 }
 
-/* An axiom broken across lines by its structure (P-37): a block per line, indented a small step per depth. A line
-   that wraps keeps the frame's hanging indent. */
+/* An axiom broken across lines (DESIGN.md §2.8, Axiom layout). */
 .axiom-lines {
   display: block;
 }
 
 .axiom-line {
   display: block;
-  margin-left: calc(var(--depth, 0) * var(--sp-3));
+  margin-left: min(calc(var(--depth, 0) * var(--sp-3)), 50%);
 }
 
 .frame mark {

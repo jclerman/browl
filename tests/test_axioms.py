@@ -858,7 +858,7 @@ def test_page(data_dir: Path, fuseki_url: str, dataset: str, monkeypatch: pytest
     ) in page  # a general class axiom, shown whole, the entity highlighted
     assert (  # a superclass with two sets of parentheses, broken across lines
         '<dd dir="ltr"><span class="axiom-lines"><span class="axiom-line" style="--depth: 0">'
-        f'<a href="/axioms#partOf"><bdi>part of</bdi></a> {constructor("some")} (</span>'
+        f'<a href="/axioms#partOf"><bdi>part of</bdi></a> {constructor("some")} (</span>\n'
         f'<span class="axiom-line" style="--depth: 1"><a href="/axioms#Animal"><bdi>{NS}Animal</bdi></a> '
         f'{constructor("and")} ({constructor("not")} (<a href="/axioms#Plant"><bdi>{NS}Plant</bdi></a>)))</span>'
         "</span></dd>"

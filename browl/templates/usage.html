@@ -10,11 +10,14 @@
 {%- set split = none if subject is none else axiom.subject_split(subject) -%}
 {%- if split is none -%}
 <dd dir="ltr" class="usage-line usage-whole"><span class="usage-axiom">
-  {{- manchester(axiom.manchester_tokens(), links, mark, axiom_annotations(axiom.annotations, links, mark)) }}</span></dd>
+  {%- call manchester(axiom.manchester_tokens(), links, mark) %}{{ axiom_annotations(axiom.annotations, links, mark) }}
+  {%- endcall %}</span></dd>
 {%- else -%}
 <dd dir="ltr" class="usage-line"><span class="visually-hidden">{{ named_text(subject, links, split.subject.text) }} </span>
   <span class="usage-keyword">{{ manchester(split.keyword, links, mark) }}</span>
-  <span class="usage-axiom">{{ manchester(split.rest, links, mark, axiom_annotations(axiom.annotations, links, mark)) }}</span></dd>
+  <span class="usage-axiom">
+  {%- call manchester(split.rest, links, mark) %}{{ axiom_annotations(axiom.annotations, links, mark) }}{% endcall -%}
+  </span></dd>
 {%- endif %}
 {%- endmacro %}
 
