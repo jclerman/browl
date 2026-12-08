@@ -52,7 +52,7 @@ class Runner:
                 await writer.wait_closed()
 
     def kill_all(self) -> None:
-        """Kill every process group still running, and from now on each as it starts; refuse new runs."""
+        """Kill every process group still running, and any that starts later; refuse new runs."""
         self.stopping = True
         for process in self.processes:
             _kill_group(process)

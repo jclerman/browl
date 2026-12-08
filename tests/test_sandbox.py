@@ -234,8 +234,8 @@ def runner_process(short_dir: Path) -> Iterator[RunnerProcess]:
     """Start the runner as the sandbox does, `python -m browl.sandbox`, with an environment of its own.
 
     It starts over a socket left by a runner that was killed, and is ready once it accepts a connection, as the
-    sandbox's health check finds. Its log goes to a file, which pytest's capture of stderr doesn't reliably get from a
-    process a fixture starts, and is copied to the test's stderr at teardown, for a failure's report.
+    sandbox's health check finds. Its log, its stderr, goes to a file, since pytest's capture misses later output from a
+    process a fixture starts. Teardown copies it to stderr for a failure's report.
     """
     socket = short_dir / "socket"
     log = short_dir / "runner.log"
@@ -264,13 +264,14 @@ def runner_process(short_dir: Path) -> Iterator[RunnerProcess]:
 
 async def test_runner_environment(runner_process: RunnerProcess, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a tool gets the runner's `ENVIRONMENT` variables and those requested, but none of the app's."""
-    socket = runner_process.socket
-    assert socket.stat().st_mode & 0o777 == 0o600
+    assert runner_process.socket.stat().st_mode & 0o777 == 0o600
     monkeypatch.setenv("LANG", "app-lang")
     monkeypatch.setenv("BROWL_SECRET", "s3cret")
     lines: list[str] = []
     command = ["sh", "-c", 'echo "lang=$LANG secret=$BROWL_SECRET added=$ADDED"']
-    completed = await run_process(command, lines.append, timeout_s=10, env={"ADDED": "yes"}, sandbox=socket)
+    completed = await run_process(
+        command, lines.append, timeout_s=10, env={"ADDED": "yes"}, sandbox=runner_process.socket
+    )
     assert completed.ok
     assert lines == ["lang=runner-lang secret= added=yes"]
 
@@ -282,13 +283,13 @@ async def test_runner_shutdown(runner_process: RunnerProcess, short_dir: Path) -
     So the test checks for that warning, not how long the runner takes to exit, which a loaded machine can stretch
     (#227).
     """
-    process, socket, log = runner_process
+    process = runner_process.process
     pid = short_dir / "pid"
-    task = asyncio.create_task(sandboxed(socket, f"trap '' TERM; sleep 60 & echo $$ > {pid}; wait"))
+    task = asyncio.create_task(sandboxed(runner_process.socket, f"trap '' TERM; sleep 60 & echo $$ > {pid}; wait"))
     pgid = await wait_for(pid, task)
     process.send_signal(signal.SIGTERM)
     assert await asyncio.to_thread(process.wait, 2 * browl.process.TERM_GRACE_S) == 0
-    logged = log.read_text()
+    logged = runner_process.log.read_text()
     assert "Stopped" in logged  # so a log written elsewhere can't pass the next check
     assert "didn't exit on SIGTERM" not in logged
     with pytest.raises(StageError, match=r"^the tool sandbox closed the connection while process ran$"):
