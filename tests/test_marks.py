@@ -1,4 +1,7 @@
-"""Tests for the marks `tests/conftest.py` gives the tests that use the `java`, `fuseki_url` or `browser` fixture."""
+"""Tests for the marks `tests/conftest.py` gives the tests that use the `java`, `fuseki_url` or `browser` fixture.
+
+Also for `chromium_only`, which skips a browser test in other browsers.
+"""
 
 import faulthandler
 import re
@@ -103,7 +106,7 @@ INI = (
     "[pytest]\naddopts = --strict-markers"
     + "".join(f" -p no:{plugin}" for plugin in sorted(DISABLED_PLUGINS))
     + "\nmarkers =\n"
-    + "".join(f"    {mark}\n" for mark in FIXTURE_MARKS.values())
+    + "".join(f"    {mark}\n" for mark in [*FIXTURE_MARKS.values(), "chromium_only"])
 )
 
 
@@ -166,6 +169,10 @@ def test_select_by_derived_marks(inner: pytest.Pytester, expression: str, select
     assert len(run.getcalls("pytest_deselected")[0].items) == TEST_COUNT - len(selected)
 
 
+XDIST = pytest.mark.parametrize("options", [[], ["--numprocesses", "2"]], ids=["serial", "xdist"])
+"""Inner runs in one process, and under xdist."""
+
+
 STRAY_TESTS = """
 import pytest
 
@@ -193,7 +200,7 @@ def test_kept(fuseki_url):
 """
 
 
-@pytest.mark.parametrize("options", [[], ["--numprocesses", "2"]], ids=["serial", "xdist"])
+@XDIST
 def test_stray_marks_fail(inner: pytest.Pytester, options: list[str]) -> None:
     """Check that each test with a mark written by hand, without its fixture, fails with why, in xdist runs too.
 
@@ -211,6 +218,95 @@ def test_stray_marks_fail(inner: pytest.Pytester, options: list[str]) -> None:
         result.stdout.re_match_lines(
             [f".* ERROR at setup of {re.escape(test)} ", f"marked {re.escape(reason)}; use the fixture"]
         )
+
+
+CHROMIUM_ONLY_CONFTEST = """
+import pytest
+
+from tests.conftest import pytest_collection_modifyitems, pytest_runtest_setup
+
+
+@pytest.fixture(params=["chromium", "webkit"])
+def browser_name(request):
+    return request.param
+
+
+@pytest.fixture
+def browser(browser_name):
+    pass
+"""
+"""The inner runs' conftest for `chromium_only`: a `browser` in each browser, as pytest-playwright's `--browser`."""
+
+CHROMIUM_ONLY_TESTS = """
+import pytest
+
+
+@pytest.mark.chromium_only(reason="by keyword")
+def test_keyword(browser):
+    pass
+
+
+@pytest.mark.chromium_only("by position")
+def test_positional(browser):
+    pass
+
+
+@pytest.mark.parametrize("number", [pytest.param(1, marks=pytest.mark.chromium_only(reason="a parameter's")), 2])
+def test_parametrized(number, browser):
+    pass
+"""
+
+CHROMIUM_ONLY_MISUSED = """
+import pytest
+
+
+@pytest.mark.chromium_only
+def test_no_reason(browser):
+    pass
+
+
+@pytest.mark.chromium_only(reason="no browser")
+def test_stray():
+    pass
+
+
+def test_kept(browser):
+    pass
+"""
+
+
+@XDIST
+def test_chromium_only_skips(pytester: pytest.Pytester, options: list[str]) -> None:
+    """Check that a test marked `chromium_only`, by keyword, position or on a parameter, runs in Chromium only.
+
+    Elsewhere it's skipped, with the reason.
+    """
+    pytester.makeconftest(CHROMIUM_ONLY_CONFTEST)
+    pytester.makeini(INI)
+    pytester.makepyfile(test_inner=CHROMIUM_ONLY_TESTS)
+    result = pytester.runpytest("-rA", *options)
+    result.assert_outcomes(passed=5, skipped=3)
+    passed = ["keyword[chromium]", "positional[chromium]", "parametrized[chromium-1]", "parametrized[chromium-2]"]
+    for test in [*passed, "parametrized[webkit-2]"]:
+        result.stdout.fnmatch_lines([f"PASSED test_inner.py::test_{test}"])
+    for reason in ["by keyword", "by position", "a parameter's"]:
+        result.stdout.fnmatch_lines([f"*: Chromium only: {reason}"])
+
+
+@XDIST
+def test_chromium_only_misused_fails(pytester: pytest.Pytester, options: list[str]) -> None:
+    """Check that a test marked `chromium_only` without a reason or the `browser` fixture fails, in Chromium too."""
+    pytester.makeconftest(CHROMIUM_ONLY_CONFTEST)
+    pytester.makeini(INI)
+    pytester.makepyfile(test_inner=CHROMIUM_ONLY_MISUSED)
+    result = pytester.runpytest(*options)
+    result.assert_outcomes(passed=2, errors=3)
+    for test, reason in {
+        "test_no_reason[chromium]": "marked `chromium_only` without a reason",
+        "test_no_reason[webkit]": "marked `chromium_only` without a reason",
+        "test_stray": "marked `chromium_only` without the `browser` fixture",
+    }.items():
+        result.stdout.re_match_lines([f".* ERROR at setup of {re.escape(test)} ", re.escape(reason)])
 
 
 def test_jvm_gives_java_mark(real: pytest.Pytester) -> None:

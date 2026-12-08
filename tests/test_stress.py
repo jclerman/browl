@@ -19,7 +19,7 @@ from playwright.sync_api import Browser
 from playwright.sync_api import Error as PlaywrightError
 
 from tests import stress
-from tests.conftest import keep_media
+from tests.conftest import chromium_switches, keep_media
 from tests.helpers import LiveServer, StaticServer, run_apart
 from tests.stress import Flaky
 
@@ -341,6 +341,7 @@ def test_live_server_delayed(live_server: Callable[[FastAPI], LiveServer], monke
     assert time.monotonic() - start >= DELAY_S
 
 
+@pytest.mark.chromium_only(reason="it watches for Chromium's `net::ERR_ABORTED`")
 def test_watch_aborts(browser: Browser, site: StaticServer) -> None:
     """Check that a navigation aborted by another, started while it's under way, is recorded; a test's own abort isn't.
 
@@ -474,6 +475,29 @@ def test_main_warns_of_ignored(
     assert any("tests.test_y::test_d" in message for message in messages)
 
 
+@pytest.mark.parametrize(
+    ("latency", "nav_delay", "throttle", "switches"),
+    [
+        (None, None, 1.0, []),
+        ((0.0, 0.0), None, 1.0, [stress.LATENCY_ENV]),
+        (None, (0.0, 1.0), 4.0, [stress.NAV_DELAY_ENV, stress.CPU_THROTTLE_ENV]),
+    ],
+)
+def test_chromium_switches(
+    monkeypatch: pytest.MonkeyPatch,
+    latency: tuple[float, float] | None,
+    nav_delay: tuple[float, float] | None,
+    throttle: float,
+    switches: list[str],
+) -> None:
+    """Check that `chromium_switches` names the switches set that need Chromium, which `page` fails a test under."""
+    monkeypatch.setattr(stress, "LATENCY", latency)
+    monkeypatch.setattr(stress, "NAV_DELAY", nav_delay)
+    monkeypatch.setattr(stress, "CPU_THROTTLE", throttle)
+    assert chromium_switches() == switches
+
+
+@pytest.mark.chromium_only(reason="it attaches a CDP session")
 def test_keep_media(browser: Browser, site: StaticServer) -> None:
     """Check that `keep_media` keeps `page.emulate_media`'s media and color scheme across navigations.
 

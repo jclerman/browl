@@ -58,7 +58,8 @@ addopts = ["--strict-markers", "--durations=15", "--doctest-modules"]
 markers = [
     "java: needs Java and robot.jar; given by the java fixture (tests/conftest.py)",
     "fuseki: needs Fuseki; given by the fuseki_url fixture",
-    "browser: needs Playwright's headless Chromium; given by the browser fixture",
+    "browser: needs Playwright's headless Chromium, or WebKit (make test-webkit); given by the browser fixture",
+    "chromium_only(reason): a browser test skipped in other browsers, such as WebKit, for the reason given",
 ]
 # Show full assertion diffs (as with -vv) without making other output verbose.
 verbosity_assertions = 2

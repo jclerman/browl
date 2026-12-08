@@ -22,6 +22,9 @@ way, which a test that follows the navigations, as with `expect_navigation`, can
 `test_status_polls_while_running` does without #203's fix. Downloads, 204 responses and a test's own
 `route.abort("aborted")` end so too; a plain `route.abort()` doesn't (`net::ERR_FAILED`).
 
+**Chromium only:** `LATENCY`, `NAV_DELAY` and `CPU_THROTTLE` need Chromium (CDP sessions, `net::ERR_ABORTED`); under
+`--browser webkit`, the `page` fixture fails every test that uses it.
+
 **The cache under `NAV_DELAY`:** with #203's fix reverted, `NAV_DELAY` exposed the race in 0 of 30 runs with the cache
 on, and 24 of 30 with it off (`Network.setCacheDisabled`). Why the cache hides it there, but not under `LATENCY`, isn't
 known (#205).

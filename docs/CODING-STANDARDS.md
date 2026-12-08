@@ -67,6 +67,13 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   free local port, since a browser can't reach the `TestClient`. Hold or stub responses with `page.route`, so tests of
   ordering or failures don't depend on timing. `make test` installs the headless Chromium (`make browser`); these tests
   are skipped or fail without it, like those above.
+- **WebKit:** on macOS, before merging a change to the UI (templates, CSS, scripts) or to browser tests, run `make
+  test-webkit`, the browser tests in WebKit, Safari's engine (#226); Linux's WebKit is another port, without some of
+  macOS's behaviours. Safari differs from Chromium in ways that matter here: a click doesn't focus a link or button, Tab
+  skips links and buttons (`tab_key` in `tests/test_browser.py`), and some characters in URLs are escaped differently.
+  Make a test that fails there pass in both, unless WebKit can't do what it needs (CDP sessions) or differs on purpose,
+  as Safari does; then mark it `chromium_only(reason=...)`, or, for a bug in browl, `xfail` it there with the bug's
+  issue.
 - Request a fixture as a parameter (`java: None`), even one used only for its side effect, so it's a reference that
   rename and navigation follow. Use `pytest.mark.usefixtures("…")` only for a whole module (`pytestmark`).
 - **Marks:** a test that uses a fixture of `FIXTURE_MARKS` (`tests/conftest.py`), directly or through another, gets

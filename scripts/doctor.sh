@@ -116,12 +116,23 @@ else
     ok "$(docker --version | sed 's/,.*//'), with Compose"
 fi
 
-if poetry run python -c 'from playwright.sync_api import sync_playwright
+# Whether Playwright can launch a browser type, e.g. chromium.
+launches() {
+    poetry run python -c "from playwright.sync_api import sync_playwright
 with sync_playwright() as playwright:
-    playwright.chromium.launch().close()' >/dev/null 2>&1; then
+    playwright.$1.launch().close()" >/dev/null 2>&1
+}
+
+if launches chromium; then
     ok "Playwright's headless Chromium"
 else
     warn "Playwright's headless Chromium (run \`make browser\`; on Linux, also its system libraries, CONTRIBUTING.md): the browser tests will be skipped"
+fi
+
+if launches webkit; then
+    ok "Playwright's WebKit"
+else
+    warn "Playwright's WebKit (run \`make webkit\`; on Linux, also its system libraries, CONTRIBUTING.md): \`make test-webkit\` can't run"
 fi
 
 if command -v shellcheck >/dev/null 2>&1; then

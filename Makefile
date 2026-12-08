@@ -47,6 +47,11 @@ test: $(if $(ROBOT_JAR),,$(ROBOT_JAR_CACHE)) $(if $(JENA_HOME),,$(JENA_STAMP)) b
 test-contexts: $(if $(ROBOT_JAR),,$(ROBOT_JAR_CACHE)) $(if $(JENA_HOME),,$(JENA_STAMP)) browser  ## Run tests, also recording which test covered each line (slower)
 	COVERAGE_CORE=ctrace poetry run pytest --cov --cov-context=test --numprocesses $(TEST_WORKERS) --dist $(TEST_DIST)
 
+# Without --cov: the browser tests cover only part of the package. Chromium too: some tests run it in an inner pytest.
+.PHONY: test-webkit
+test-webkit: $(if $(ROBOT_JAR),,$(ROBOT_JAR_CACHE)) $(if $(JENA_HOME),,$(JENA_STAMP)) browser webkit  ## Run the browser tests in WebKit, Safari's engine, in parallel (TEST_WORKERS)
+	poetry run pytest -m browser --browser webkit --numprocesses $(TEST_WORKERS) --dist $(TEST_DIST)
+
 # Runs tests repeatedly under harsher conditions, to find flaky ones (docs/STRESS-TESTING.md): TESTS selects them, as
 # pytest's arguments (all by default), each run COUNT times (tests/stress.py's default unless set). The switches are
 # off unless set: LATENCY, NAV_DELAY, CPU_THROTTLE, TIME_SCALE and SHUFFLE.
@@ -66,6 +71,11 @@ stress: $(if $(ROBOT_JAR),,$(ROBOT_JAR_CACHE)) $(if $(JENA_HOME),,$(JENA_STAMP))
 browser:  ## Install the headless Chromium the browser tests use, unless already present
 	poetry run playwright install --only-shell chromium || { \
 		test -z "$$CI" && echo "warning: Chromium not installed; the browser tests will be skipped" >&2; }
+
+# Playwright's WebKit, as for Chromium above, for `make test-webkit` only, so `make test` doesn't download it.
+.PHONY: webkit
+webkit:  ## Install the WebKit that make test-webkit uses, unless already present
+	poetry run playwright install webkit
 
 .PHONY: robot-jar
 robot-jar: $(ROBOT_JAR_CACHE)  ## Download the pinned robot.jar for the tests, unless already present

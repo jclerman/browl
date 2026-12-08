@@ -17,7 +17,7 @@ from browl.individuals import MAX_MEMBER_TYPES, PAGE_MEMBERS, read_member_page
 from browl.jobs import Stage
 from browl.usage_tab import UsageTab
 from tests.helpers import LiveServer, connect, derived_stage, make_app
-from tests.test_browser import PHONE_WIDTHS, assert_fits_phone, expect_beside, settled
+from tests.test_browser import PHONE_FONTS, PHONE_WIDTHS, assert_fits_phone, expect_beside, settled
 from tests.test_lookup import HASH_SCRIPT
 
 pytestmark = pytest.mark.usefixtures("data_dir")
@@ -443,7 +443,7 @@ def test_paging_without_javascript(page: Page, server: LiveServer, first: str) -
 
 
 @PAGED
-@pytest.mark.parametrize("font", [16, 24], ids=["default-font", "large-font"])
+@pytest.mark.parametrize("font", PHONE_FONTS)
 @pytest.mark.parametrize("width", PHONE_WIDTHS)
 def test_list_fits_phone_width(page: Page, server: LiveServer, first: str, width: int, font: int) -> None:
     """Check that the tab and the list, with their pagers, fit a phone's width (#221)."""
