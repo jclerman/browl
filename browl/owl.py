@@ -153,7 +153,7 @@ def manchester_text(tokens: Iterable[Token]) -> str:
 
 @dataclass(frozen=True, slots=True)
 class Line:
-    """A line of an axiom broken across lines by its structure (`manchester_lines`, DESIGN.md §2.9).
+    """A line of an axiom broken across lines by its structure (`manchester_lines`, DESIGN.md §2.8).
 
     Attributes:
         depth: How many steps it's indented.
@@ -182,7 +182,9 @@ class _Bracketed:
 type _Item = Token | _Bracketed
 
 _BRACKETS = {"(": ")", "{": "}", "[": "]"}
-_BOOLEANS = frozenset({"and", "or", "o"})
+"""Each opening bracket, and the one that closes it."""
+_LEADING_OPERATORS = frozenset({"and", "or", "o"})
+"""The constructors a broken run of operands puts first on their lines."""
 
 
 def _bracketed(tokens: Sequence[Token]) -> tuple[_Item, ...]:
@@ -227,7 +229,7 @@ class _OpenLine:
     tokens: list[Token]
 
 
-def _split(items: Sequence[_Item], before: bool, test: typing.Callable[[Token], bool]) -> list[list[_Item]]:
+def _split(items: Sequence[_Item], test: typing.Callable[[Token], bool], *, before: bool) -> list[list[_Item]]:
     """Return the items split before (or after) each token that passes the test."""
     pieces: list[list[_Item]] = [[]]
     for item in items:
@@ -240,31 +242,30 @@ def _split(items: Sequence[_Item], before: bool, test: typing.Callable[[Token], 
     return [piece for piece in pieces if piece]
 
 
-def _is_keyword(item: _Item) -> bool:
+def _is_keyword(item: _Item) -> TypeGuard[Token]:
     return isinstance(item, Token) and item.kind == TokenKind.KEYWORD
 
 
-_SPLITS: tuple[tuple[bool, typing.Callable[[Token], bool]], ...] = (
-    (False, lambda token: token.kind == TokenKind.PUNCTUATION and token.text == ","),
-    (True, lambda token: token.kind == TokenKind.CONSTRUCTOR and token.text in _BOOLEANS),
+_SPLITS: tuple[tuple[typing.Callable[[Token], bool], bool], ...] = (
+    (lambda token: token.kind == TokenKind.PUNCTUATION and token.text == ",", False),
+    (lambda token: token.kind == TokenKind.CONSTRUCTOR and token.text in _LEADING_OPERATORS, True),
 )
-"""Where a run of tokens with more than one set of parentheses breaks, after an axiom's keywords: after each comma,
-else before each `and`, `or` or a chain's `o`."""
+"""Where a run of operands that needs breaking breaks, the first that splits it winning: each test, and whether the
+break comes before the token that passes it."""
 
 
 def _broken(items: Sequence[_Item], depth: int) -> list[_OpenLine]:
     """Return the items, all at one level of parentheses, as lines, broken if they hold more than one set."""
     if _parentheses(items) <= 1:
         return [_OpenLine(depth, list(_flat(items)))]
-    pieces = _split(items, True, _is_keyword)
+    pieces = _split(items, _is_keyword, before=True)
     if len(pieces) > 1 or _is_keyword(items[0]):
         return _broken_axiom(pieces, depth)
-    for before, test in _SPLITS:
-        pieces = _split(items, before, test)
+    for test, before in _SPLITS:
+        pieces = _split(items, test, before=before)
         if len(pieces) > 1:
             return [line for piece in pieces for line in _broken(piece, depth)]
-    # A restriction, complement or the like: parentheses that need breaking open at the end of the line, their
-    # contents on lines one step in, and close at the end of the last.
+    # A restriction, complement or the like: only parentheses that need breaking break.
     lines = [_OpenLine(depth, [])]
     for item in items:
         if isinstance(item, Token) or item.open.text != "(" or _parentheses((item,)) <= 1:
@@ -278,11 +279,7 @@ def _broken(items: Sequence[_Item], depth: int) -> list[_OpenLine]:
 
 
 def _broken_axiom(pieces: Sequence[Sequence[_Item]], depth: int) -> list[_OpenLine]:
-    """Return an axiom, split before its keywords, as lines.
-
-    An operand that needs breaking goes on lines one step in, after its keyword. The keyword ends the line before, if
-    that's the operand before it on one line; else it's a line of its own.
-    """
+    """Return an axiom, split before its keywords, as lines."""
     lines: list[_OpenLine] = []
     one_line = False
     for piece in pieces:
@@ -296,7 +293,6 @@ def _broken_axiom(pieces: Sequence[Sequence[_Item]], depth: int) -> list[_OpenLi
             lines.append(_OpenLine(depth, list(_flat(piece))))
             one_line = True
             continue
-        assert isinstance(keyword, Token)
         if one_line:
             lines[-1].tokens.append(keyword)
         else:
@@ -309,10 +305,7 @@ def _broken_axiom(pieces: Sequence[Sequence[_Item]], depth: int) -> list[_OpenLi
 def manchester_lines(tokens: Sequence[Token]) -> tuple[Line, ...]:
     """Return spaced tokens as lines: one if they hold at most one set of parentheses, else broken by their structure.
 
-    Broken, an axiom's operand that needs breaking goes on lines one step in, after its keyword. A run of tokens at one
-    level of parentheses breaks after each comma, else before each `and`, `or` or `o`, each piece on lines of its own
-    at the same depth. Parentheses that need breaking open at the end of a line, their contents on lines one step in,
-    and close at the end of the last. Parentheses around a single token (`not (A)`) don't count.
+    The rules are in DESIGN.md §2.8, Axiom layout.
 
     Example:
         >>> a, b, c = (Entity(kind=EntityKind.CLASS, iri=f"urn:{name}") for name in "ABC")
@@ -325,12 +318,11 @@ def manchester_lines(tokens: Sequence[Token]) -> tuple[Line, ...]:
         ... )]
         [(0, '('), (1, '<urn:p> some ('), (2, '<urn:A> and (<urn:p> some <urn:B>) and <urn:C>))'), (0, 'or <urn:C>')]
     """
-    if _parentheses(_bracketed(tokens)) <= 1:
+    items = _bracketed(tokens)
+    if _parentheses(items) <= 1:
         return (Line(0, tuple(tokens)),)
     return tuple(
-        Line(line.depth, (replace(line.tokens[0], space=False), *line.tokens[1:]))
-        for line in _broken(_bracketed(tokens), 0)
-        if line.tokens
+        Line(line.depth, (replace(line.tokens[0], space=False), *line.tokens[1:])) for line in _broken(items, 0)
     )
 
 
