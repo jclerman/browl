@@ -1,6 +1,6 @@
 # A small demo ontology for the manual's screenshots (scripts/manual_screenshots.py): a title, labels, synonyms,
-# definitions with a source, a deprecated class, a property hierarchy, a defined class for the reasoner, and
-# individuals.
+# definitions with a source, a deprecated class, a property hierarchy, defined classes for the reasoner, axioms
+# nested deeply enough to break across lines, and individuals.
 @prefix : <https://example.org/pets/> .
 @prefix pets: <https://example.org/pets/> .
 @prefix dcterms: <http://purl.org/dc/terms/> .
@@ -45,6 +45,9 @@ oboInOwl:hasDbXref a owl:AnnotationProperty ;
     rdfs:subPropertyOf :relatedTo ;
     rdfs:label "eats"@en ;
     rdfs:domain :Animal .
+
+:madeFor a owl:ObjectProperty ;
+    rdfs:label "made for"@en .
 
 :hasPart a owl:ObjectProperty , owl:TransitiveProperty ;
     rdfs:label "has part"@en .
@@ -170,6 +173,34 @@ oboInOwl:hasDbXref a owl:AnnotationProperty ;
     rdfs:label "pet"@en ;
     oboInOwl:hasExactSynonym "companion animal"@en ;
     obo:IAO_0000115 "An animal that has an owner."@en .
+
+# Nested deeply enough to break across lines on the Overview and the Usage tab.
+:Dog rdfs:subClassOf [
+    a owl:Restriction ;
+    owl:onProperty :eats ;
+    owl:someValuesFrom [
+        a owl:Class ;
+        owl:intersectionOf ( :PetFood [ a owl:Restriction ; owl:onProperty :madeFor ; owl:someValuesFrom :Dog ] )
+    ]
+] .
+
+:DogOwner a owl:Class ;
+    owl:equivalentClass [
+        a owl:Class ;
+        owl:intersectionOf (
+            :Person
+            [
+                a owl:Restriction ;
+                owl:onProperty :owns ;
+                owl:someValuesFrom [
+                    a owl:Class ;
+                    owl:intersectionOf ( :Dog [ a owl:Restriction ; owl:onProperty :eats ; owl:someValuesFrom :Kibble ] )
+                ]
+            ]
+        )
+    ] ;
+    rdfs:label "dog owner"@en ;
+    obo:IAO_0000115 "A person who owns a dog that eats kibble."@en .
 
 :HouseDog a owl:Class ;
     rdfs:subClassOf :Dog , [ a owl:Restriction ; owl:onProperty :hasOwner ; owl:someValuesFrom :Person ] ;
