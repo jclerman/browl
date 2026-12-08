@@ -1,24 +1,32 @@
-{# A paged list's pager (`browl.pager.Pager`): Previous and Next, always there, grayed out at the ends, so nothing
-   moves from page to page, and between them "Page [n] of N" with Go. With a panel URL, htmx swaps the panel of
-   another page into the tab panel, and `tabs.js` adds it to the history; the `id`s keep the focus. Without one, the
-   links and form load whole pages. #}
+{# A paged list's pager (`browl.pager.Pager`): ‹ and ›, the previous and next pages, always there, faded at the ends,
+   so nothing moves from page to page, and between them "Page [n] of N" with Go, which shows once the number has the
+   focus. The arrows' names are their hidden text, "Previous page" and "Next page". With a panel URL, htmx swaps the
+   panel of another page into the tab panel, and `tabs.js` adds it to the history; the `id`s keep the focus. Without
+   one, the links and form load whole pages. #}
+{% macro pager_arrow(link, id, rel, label, points) -%}
+{%- set icon -%}
+<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"
+  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ points }}"/></svg>
+{%- endset -%}
+{%- if link is not none %}<a class="pager-arrow" href="{{ link.href }}"
+  {%- if link.panel is not none %} hx-get="{{ link.panel }}"{% endif %}
+  id="{{ id }}" rel="{{ rel }}">{{ icon }}<span class="visually-hidden">{{ label }}</span></a>
+{%- else %}<span class="pager-arrow pager-off" aria-disabled="true">{{ icon }}<span class="visually-hidden">{{ label }}</span></span>
+{%- endif %}
+{%- endmacro %}
+
 {% macro pager_nav(pager) -%}
 {%- set rel = " nofollow" if pager.nofollow else "" -%}
 <nav class="pager" aria-label="{{ pager.name }} pages"
   {%- if pager.panel is not none %} data-panel="{{ pager.panel }}" hx-target="#tab-panel" hx-sync="#tab-panel:replace"{% endif %}>
-  {% if pager.previous is not none %}<a href="{{ pager.previous.href }}"
-    {%- if pager.previous.panel is not none %} hx-get="{{ pager.previous.panel }}"{% endif %}
-    id="{{ pager.id }}-previous" rel="prev{{ rel }}">Previous</a>
-  {%- else %}<span class="pager-off" aria-disabled="true">Previous</span>{% endif %}
+  {{ pager_arrow(pager.previous, pager.id ~ "-previous", "prev" ~ rel, "Previous page", "M10 3.5 5.5 8l4.5 4.5") }}
   <form method="get" action="{{ pager.action }}"{% if pager.action_panel is not none %} hx-get="{{ pager.action_panel }}"{% endif %}>
     {% for name, value in pager.fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
-    <label>Page <input type="number" name="page" min="1" max="{{ pager.pages }}" value="{{ pager.page }}"
-      id="{{ pager.id }}-page" required> of {{ "{:,}".format(pager.pages) }}{% if pager.more %}+{% endif %}</label>
+    <label>Page <input type="number" name="page" min="1" max="{{ pager.pages }}"
+      value="{{ pager.page }}" id="{{ pager.id }}-page" required
+      style="--digits: {{ [pager.pages|string|length, 2]|max }}"> of {{ "{:,}".format(pager.pages) }}{% if pager.more %}+{% endif %}</label>
     <button type="submit" id="{{ pager.id }}-go">Go</button>
   </form>
-  {% if pager.next is not none %}<a href="{{ pager.next.href }}"
-    {%- if pager.next.panel is not none %} hx-get="{{ pager.next.panel }}"{% endif %}
-    id="{{ pager.id }}-next" rel="next{{ rel }}">Next</a>
-  {%- else %}<span class="pager-off" aria-disabled="true">Next</span>{% endif %}
+  {{ pager_arrow(pager.next, pager.id ~ "-next", "next" ~ rel, "Next page", "M6 3.5 10.5 8 6 12.5") }}
 </nav>
 {%- endmacro %}

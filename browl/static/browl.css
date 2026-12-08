@@ -1615,26 +1615,97 @@ code {
   font-weight: normal;
 }
 
+/* The pager (#182 prototype): ‹ Page [n] of N ›, bare arrow icons either side of a compact page box. Go shows only
+   while the form has the focus, so it's there for keyboard and screen-reader users, and pressing Enter submits too. */
 .pager {
+  --pager-size: 1.75rem;
   display: flex;
   flex-wrap: wrap;
-  gap: var(--sp-4);
-  align-items: baseline;
+  gap: var(--sp-2);
+  align-items: center;
   margin-bottom: var(--sp-4);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 .pager form {
   display: flex;
   gap: var(--sp-2);
-  align-items: baseline;
+  align-items: center;
+}
+
+.pager label {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.pager-arrow {
+  display: inline-grid;
+  place-items: center;
+  width: var(--pager-size);
+  height: var(--pager-size); /* a touch target, though only the icon shows */
+  border-radius: var(--radius-sm);
+  color: var(--accent);
+}
+
+a.pager-arrow:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+a.pager-arrow:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
 }
 
 .pager-off {
-  color: var(--muted); /* Previous on the first page, Next on the last: there, so nothing moves from page to page */
+  /* ‹ on the first page, › on the last: there, so nothing moves from page to page */
+  color: var(--muted);
+  opacity: 0.45;
 }
 
 .pager input[type="number"] {
-  width: 6em;
+  box-sizing: border-box;
+  width: calc(var(--digits, 3) * 1ch + 1.25em);
+  height: var(--pager-size);
+  padding: 0 0.4em;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  text-align: center;
+  appearance: textfield; /* no spin buttons: the arrows page */
+}
+
+.pager input[type="number"]::-webkit-inner-spin-button,
+.pager input[type="number"]::-webkit-outer-spin-button {
+  margin: 0;
+  appearance: none;
+}
+
+.pager input[type="number"]:focus-visible {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+
+.pager button {
+  height: var(--pager-size);
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--surface);
+  font: inherit;
+  cursor: pointer;
+}
+
+.pager form:not(:focus-within) button {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* Hierarchy trees (U-7, U-17): nested lists, each level indented; a toggle before each node with children, ▸ closed
