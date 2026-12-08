@@ -246,10 +246,10 @@ def _split(items: Sequence[_Item], before: bool, test: typing.Callable[[Token], 
 _SPLITS: tuple[tuple[bool, typing.Callable[[Token], bool]], ...] = (
     (True, lambda token: token.kind == TokenKind.KEYWORD),
     (False, lambda token: token.kind == TokenKind.PUNCTUATION and token.text == ","),
-    (True, lambda token: token.kind == TokenKind.CONSTRUCTOR and token.text in _BOOLEANS),
+    (False, lambda token: token.kind == TokenKind.CONSTRUCTOR and token.text in _BOOLEANS),
 )
 """Where a run of tokens with more than one set of parentheses breaks, loosest first: before an axiom's keyword,
-after a comma, before `and`, `or` or a chain's `o`."""
+after a comma, after `and`, `or` or a chain's `o`, so the operands start their lines and line up."""
 
 
 def _broken(items: Sequence[_Item], depth: int, hang: int) -> list[_OpenLine]:
@@ -281,9 +281,10 @@ def manchester_lines(tokens: Sequence[Token]) -> tuple[Line, ...]:
     """Return spaced tokens as lines: one if they hold at most one set of parentheses, else broken by their structure.
 
     Broken, a run of tokens at one level of parentheses breaks before an axiom's keyword, else after each comma, else
-    before each `and`, `or` or `o`, each piece on lines of its own at the same depth. A piece with no such break, such
-    as a restriction (`p some (…)`), puts parentheses that need breaking on a line one step in; the lines inside them
-    hang past the opening parenthesis. Parentheses around a single token (`not (A)`) don't count.
+    after each `and`, `or` or `o`, each piece on lines of its own at the same depth, so the operands line up. A piece
+    with no such break, such as a restriction (`p some (…)`), puts parentheses that need breaking on a line one step
+    in; the lines inside them hang past the opening parenthesis. Parentheses around a single token (`not (A)`) don't
+    count.
 
     Example:
         >>> a, b, c = (Entity(kind=EntityKind.CLASS, iri=f"urn:{name}") for name in "ABC")
@@ -294,7 +295,7 @@ def manchester_lines(tokens: Sequence[Token]) -> tuple[Line, ...]:
         >>> [(line.depth, line.hang, manchester_text(line.tokens)) for line in manchester_lines(
         ...     ObjectUnionOf(operands=(expression, c)).manchester_tokens()
         ... )]
-        [(0, 0, '(<urn:p> some'), (1, 1, '(<urn:A> and (<urn:p> some <urn:B>) and <urn:C>))'), (0, 0, 'or <urn:C>')]
+        [(0, 0, '(<urn:p> some'), (1, 1, '(<urn:A> and (<urn:p> some <urn:B>) and <urn:C>)) or'), (0, 0, '<urn:C>')]
     """
     if _parentheses(_bracketed(tokens)) <= 1:
         return (Line(0, 0, tuple(tokens)),)
