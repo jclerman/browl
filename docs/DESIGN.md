@@ -63,7 +63,7 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 | **U-29** · The layout makes good use of space and is as readable as possible without looking harsh. | v1 |
 | **U-30** · An entity's Overview tab shows annotations in one panel and logical axioms in another. For a given window size, each panel has the same position and size on every entity page, whatever the entity's content, and scrolls within itself, independently of the other. | v1 |
 | **U-31** · Property pages show the property's domains and ranges, if any, in the logical-axioms panel. | v1 |
-| **U-32** · The panels are compact: each annotation value or axiom takes one line, wrapping only when it doesn't fit, but an axiom with more than one set of parentheses, which is broken across lines by its structure (P-37). A property with several values (e.g. 10 synonyms) is named once, with one line per value. | v1 |
+| **U-32** · The panels are compact: each annotation value or axiom takes one line, wrapping only when it doesn't fit; an axiom with more than one set of parentheses is instead broken across lines by its structure (P-37). A property with several values (e.g. 10 synonyms) is named once, with one line per value. | v1 |
 | **U-44** · A one-page view of an entity page, labeled "Scroll as one page": all of its content in one page scroll, with no panel scrolling on its own. Used for printing and on small screens (phones, short windows), and on demand with a toggle. | v1 |
 | **U-45** · An entity page shows where the entity sits in its hierarchy, in a column beside its tabs, which folds away and can be widened: its ancestors as one merged tree, each drawn once, with its direct children below it, and its siblings on request. A punned IRI gets a tree for each hierarchy it's in. | v1 |
 | **U-46** · In the hierarchy trees and the hierarchy column, deprecated entities (`owl:deprecated true`) are struck through, with a text equivalent for screen readers. | v1 |
@@ -1327,8 +1327,8 @@ Tabs (U-28; see [2.9](#29-page-layout)):
       (`DisjointClasses: A, B, C`); a negative assertion (`not (…)`); an `OtherAxiom`; and every line with no
       subject. An axiom's annotations follow it on its line, in the rest's column (P-49). The rest, or a whole
       axiom, with more than one set of parentheses is broken across lines within its column (P-37; Axiom layout,
-      below). In a narrow tab (under
-      30rem, as the frames below) the subject goes above its lines, which keep the two columns, a step in.
+      below). In a narrow tab (under 30rem, as the frames below) the subject goes above its lines, which keep the
+      two columns, a step in.
     - **Symmetric axioms subject first:** `EquivalentTo`, `DisjointWith`, `SameAs`, `DifferentFrom`, equivalent and
       disjoint properties and `InverseOf`, in their two-member form, are written with their members sorted, so the
       subject could be on the right. A line has its subject first (`browl.owl.Axiom.with_first`): on Y's tab,
@@ -1712,9 +1712,9 @@ axioms of each.
   visitor through `jpype.JProxy` was rejected: a proxy's overloads of `visit` all reach one Python method, which would
   still dispatch on the class, and each call back from Java costs more.
 
-**Rendering:** a node renders as a stream of typed tokens (`browl.owl.Token`): keyword, IRI, literal, blank node,
-punctuation, other text (a cardinality, a facet such as `>=`), or an `OtherAxiom`'s functional syntax (isolated
-like a literal in HTML, as it holds the ontology's text), each knowing whether a space comes before it.
+**Rendering:** a node renders as a stream of typed tokens (`browl.owl.Token`): keyword, constructor, IRI, literal,
+blank node, punctuation, other text (a cardinality, a facet such as `>=`), or an `OtherAxiom`'s functional syntax
+(isolated like a literal in HTML, as it holds the ontology's text), each knowing whether a space comes before it.
 
 1. An axiom's Manchester text (`Axiom.manchester`) is its tokens (`Node.manchester_tokens`) joined: one line, every
    entity as its full IRI, `<…>`. It matches the OWLAPI's Manchester renderer, the one Protégé uses, for every logical
@@ -1739,12 +1739,11 @@ like a literal in HTML, as it holds the ontology's text), each knowing whether a
    `rdf:`, `rdfs:`, `owl:`), such as a built-in datatype, by its prefixed name (`xsd:integer`), the rest in full. A
    literal is one token, isolated in `<bdi>`; a typed one's datatype is a separate IRI token, so a custom datatype
    links to its page. Axiom keywords are wrapped in `<span class="keyword">`, and constructors in
-   `<span class="constructor">`, each styled apart (Keyword styles, below); a test checks each
-   against the OWLAPI's own list (`ManchesterOWLSyntax`). An axiom with more than one set of parentheses is broken
-   across lines (Axiom layout, below). Autoescaping
-   does all the escaping: nothing is marked safe. Literals can be huge, as labels can (2.9), so a literal, or other
-   text, is cut to 1,000 characters (`MAX_LITERAL_CHARS`), and an IRI shown as text to 200 (`MAX_IRI_CHARS`), with
-   the rest elided.
+   `<span class="constructor">`, each styled apart (Keyword styles, below); a test checks each against the OWLAPI's
+   own list (`ManchesterOWLSyntax`). An axiom with more than one set of parentheses is broken across lines (Axiom
+   layout, below). Autoescaping does all the escaping: nothing is marked safe. Literals can be huge, as labels can
+   (2.9), so a literal, or other text, is cut to 1,000 characters (`MAX_LITERAL_CHARS`), and an IRI shown as text to
+   200 (`MAX_IRI_CHARS`), with the rest elided.
 3. The models hold no HTML.
 
 **Axiom layout** _(P-37; U-32)_: an axiom is one line if it holds at most one set of parentheses; else it's broken
@@ -1767,9 +1766,9 @@ Usage tab, the rest of the axiom in its column, or the whole axiom where a line 
 - **Parentheses that need breaking**, because they hold more than one set: the `(` ends the line it opens on, after
   its operator, keyword or `p some`. The contents go on lines one step in, and the `)` ends the last line, after any
   other closing parentheses. A group that's first in a run of operands has its `(` on a line of its own.
-- **Indentation:** a step (`--sp-3`, 0.75rem) per depth, small to keep the panels dense. Steps only: no alignment
-  to a character, as names are in a proportional font. A line too long for its column wraps, keeping the frame's
-  hanging indent.
+- **Indentation:** a step (`--sp-3`, 0.75rem) per depth, small to keep the panels dense, and at most half the
+  axiom's width, so deep nesting can't push a line out of its column. Steps only: no alignment to a character, as
+  names are in a proportional font. A line too long for its column wraps, keeping the frame's hanging indent.
 - **Markup:** a broken axiom is a `<span class="axiom-lines">`, a block, with each line a block of its own,
   `<span class="axiom-line" style="--depth: n">`. An axiom's annotations, and the "(implied)" marker, follow its
   last line, on it. Copied text has line breaks where the lines break; Manchester syntax treats them as spaces.
@@ -1979,8 +1978,10 @@ Every page has the same frame (U-27, U-28, U-29):
 (`browl.pages.CONTENT_SECURITY_POLICY`) that allows scripts, and everything else but inline styles, only from browl
 itself, and no framing. The hash-IRI script moves a fetched page's `<main>` into the live page, where inline event
 handlers would run, so the policy backs up autoescaping there; the script also moves only `text/html` responses.
-Inline styles are allowed because htmx adds a `<style>` element. Swagger UI (`admin/docs`), which has an inline
-script, is exempt; every response, it included, gets `X-Frame-Options: DENY` and `X-Content-Type-Options: nosniff`.
+Inline styles are allowed because htmx adds a `<style>` element; a broken axiom's lines rely on it too, for their
+`--depth` (Axiom layout), so tightening `style-src` would need another way to indent them. Swagger UI
+(`admin/docs`), which has an inline script, is exempt; every response, it included, gets `X-Frame-Options: DENY`
+and `X-Content-Type-Options: nosniff`.
 
 **Page tabs** (U-28): inside the content area, below the page header.
 
@@ -2706,7 +2707,6 @@ flowchart LR
         P29["P-29 Compressed uploads and load files"]
         P32["P-32 Reasoner progress"]
         P36["P-36 Cancel a load"]
-        P37["P-37 Axiom line breaks"]
         P50["P-50 Load step history"]
     end
     S5b["S-5b OLS4 comparison"]
@@ -2806,7 +2806,7 @@ go into this document.
 | P-32 | Show the reasoner's own progress (per task, as Protégé does), running ROBOT's reasoning through its Java API with a progress monitor | A-5 | P-31, P-30 | To do | [#74](https://github.com/jclerman/browl/issues/74) |
 | P-36 | Cancel from the admin status page: a running load or rebuild (the job stops, its new store and derived files are removed, and the served ontology is unchanged) or a background build after a load; and a time limit on pre-caching | A-10 | P-22, P-31 | To do | [#111](https://github.com/jclerman/browl/issues/111) |
 | P-50 | Load step history on the admin status page: each stage's sub-steps kept with their times, in expandable stage boxes, and a box for the background builds after a load, with how long they took (2.13) | A-5 | P-31 | To do | [#155](https://github.com/jclerman/browl/issues/155) |
-| P-37 | Axioms broken across lines by their structure, where they have more than one set of parentheses: `and` and `or` leading their lines, opening parentheses ending theirs, indented by depth; axiom keywords and constructors each semibold in a color of its own; on the Overview's Logical axioms panel and the Usage tab (2.8, 2.9); amends U-32 | U-32 | P-15, P-16, P-27 | To do | [#114](https://github.com/jclerman/browl/issues/114) |
+| P-37 | Axioms broken across lines by their structure, where they have more than one set of parentheses: `and` and `or` leading their lines, opening parentheses ending theirs, indented by depth; axiom keywords and constructors each semibold in a color of its own; on the Overview's Logical axioms panel and the Usage tab (2.8, 2.9); amends U-32 | U-32 | P-15, P-16, P-27 | Done | [#114](https://github.com/jclerman/browl/issues/114) |
 | P-26 | Update README: remove Owlready2 and Fuseki (now the OWLAPI via JPype); replace "cached once built" with the bounded cache | | | Done | [#7](https://github.com/jclerman/browl/pull/7) |
 
 ### Later
