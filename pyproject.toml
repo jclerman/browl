@@ -65,6 +65,14 @@ verbosity_assertions = 2
 filterwarnings = [
     # pytest-base-url, which pytest-playwright uses, defines a session fixture as a method.
     "ignore:Session-scoped fixtures defined as instance methods:pytest.PytestRemovedIn10Warning",
+    # Fail the run if a test leaves a SQLite connection open (#200); wrap each in `closing`. On Python 3.13+, collecting
+    # an unclosed connection warns. The first filter makes that warning an exception; raised during collection, pytest
+    # reports it as unraisable, and the second filter makes that report an error. Collection may come in a later test,
+    # which then fails instead; to find the culprit, wrap `sqlite3.connect` to record its callers, as #200 did.
+    # `tests/leaks.py` makes sure collection comes before the run ends. In the second filter, `.` stands for `:`, which
+    # would end the field.
+    "error:unclosed database:ResourceWarning",
+    "error:Exception ignored (in. <sqlite3.Connection|while finalizing database connection):pytest.PytestUnraisableExceptionWarning",
 ]
 
 [tool.coverage.run]

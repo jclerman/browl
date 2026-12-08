@@ -905,23 +905,23 @@ def test_property_labels() -> None:
     And that a property's count of its sub-properties' values is transitive, as `sub_property` is, and leaves out
     prose ones', which a search of it doesn't reach.
     """
-    connection = sqlite3.connect(":memory:")
-    connection.executescript(SCHEMA)
-    connection.executemany(
-        "INSERT INTO entity (iri, type, path, display_name, curie) VALUES (?, 'annotation_property', '', ?, ?)",
-        [(f"{EX}named", "a name", "ex:named"), (f"{EX}a/sub", None, "chosen:sub")],
-    )
-    rows = [
-        (1, "http://www.w3.org/2002/07/owl#versionInfo", 1, "owl:versionInfo"),
-        (2, f"{EX}named", 0, None),
-        (3, f"{EX}a/sub", 5, None),
-        (4, f"{EX}a/subsub", 7, "exa:subsub"),
-        (5, "urn:x", 2, None),
-    ]
-    connection.executemany("INSERT INTO search_property VALUES (?, ?, 0, 0, ?, ?)", rows)
-    connection.execute("INSERT INTO search_property VALUES (6, ?, 1, 0, 9, NULL)", (f"{EX}note",))  # prose
-    connection.executemany("INSERT INTO sub_property VALUES (?, ?)", [(2, 3), (2, 4), (3, 4), (2, 6)])
-    found = {p.iri: (p.label, p.sub_values) for p in search_properties(connection)}
+    with closing(sqlite3.connect(":memory:")) as connection:
+        connection.executescript(SCHEMA)
+        connection.executemany(
+            "INSERT INTO entity (iri, type, path, display_name, curie) VALUES (?, 'annotation_property', '', ?, ?)",
+            [(f"{EX}named", "a name", "ex:named"), (f"{EX}a/sub", None, "chosen:sub")],
+        )
+        rows = [
+            (1, "http://www.w3.org/2002/07/owl#versionInfo", 1, "owl:versionInfo"),
+            (2, f"{EX}named", 0, None),
+            (3, f"{EX}a/sub", 5, None),
+            (4, f"{EX}a/subsub", 7, "exa:subsub"),
+            (5, "urn:x", 2, None),
+        ]
+        connection.executemany("INSERT INTO search_property VALUES (?, ?, 0, 0, ?, ?)", rows)
+        connection.execute("INSERT INTO search_property VALUES (6, ?, 1, 0, 9, NULL)", (f"{EX}note",))  # prose
+        connection.executemany("INSERT INTO sub_property VALUES (?, ?)", [(2, 3), (2, 4), (3, 4), (2, 6)])
+        found = {p.iri: (p.label, p.sub_values) for p in search_properties(connection)}
     assert found == {
         "http://www.w3.org/2002/07/owl#versionInfo": ("owl:versionInfo", 0),
         f"{EX}named": ("a name", 12),

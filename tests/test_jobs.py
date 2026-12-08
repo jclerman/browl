@@ -83,7 +83,7 @@ def test_store_migrates_forward(data_dir: Path, monkeypatch: pytest.MonkeyPatch)
     store = JobStore(path)
     assert schema_version(path) == len(browl.jobs.MIGRATIONS)
     assert store.read() == state
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         assert connection.execute("SELECT count(*) FROM later").fetchone() == (0,)
 
 
@@ -96,14 +96,14 @@ def test_store_rolls_back_failed_migration(data_dir: Path, monkeypatch: pytest.M
     with pytest.raises(sqlite3.OperationalError, match="missing"):
         JobStore(path)
     assert schema_version(path) == len(browl.jobs.MIGRATIONS) - 1
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         assert connection.execute("SELECT name FROM sqlite_master WHERE name = 'later'").fetchone() is None
 
 
 def test_store_refuses_newer_schema(data_dir: Path) -> None:
     """Check that a database from a newer browl is refused, not used."""
     path = data_dir / STATE_DB
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute("PRAGMA user_version = 99")
     with pytest.raises(RuntimeError, match="schema version 99"):
         JobStore(path)

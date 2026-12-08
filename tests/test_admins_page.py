@@ -3,6 +3,7 @@
 import html
 import sqlite3
 from collections.abc import Iterator
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -195,7 +196,7 @@ def test_cross_site_refused(client: TestClient) -> None:
 def test_write_fails(client: TestClient, data_dir: Path) -> None:
     """Check that if the database can't be written, the page says so rather than failing."""
     add(client, "y@example.org")
-    with sqlite3.connect(data_dir / STATE_DB) as connection:
+    with closing(sqlite3.connect(data_dir / STATE_DB)) as connection, connection:
         connection.execute("CREATE TRIGGER no_insert BEFORE INSERT ON admin BEGIN SELECT RAISE(ABORT, 'no'); END")
         connection.execute("CREATE TRIGGER no_delete BEFORE DELETE ON admin BEGIN SELECT RAISE(ABORT, 'no'); END")
     response = client.post(ADMINS, data={"email": "x@example.org"}, headers=SAME_SITE)

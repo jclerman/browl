@@ -5387,7 +5387,7 @@ def test_remove_admin_fails(page: Page, live_server: Callable[[FastAPI], LiveSer
     """Check that a removal the database refuses shows why, rather than nothing (review M2)."""
     server = live_server(make_app())
     server.app.state.admins.add("other@example.org", None, datetime.now(UTC))
-    with sqlite3.connect(server.app.state.admins.path) as connection:
+    with contextlib.closing(sqlite3.connect(server.app.state.admins.path)) as connection, connection:
         connection.execute("CREATE TRIGGER no_delete BEFORE DELETE ON admin BEGIN SELECT RAISE(ABORT, 'no'); END")
     open_admins(page, server, accept=True)
     with page.expect_navigation():
