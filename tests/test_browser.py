@@ -943,6 +943,16 @@ def rem(page: Page) -> float:
     return size
 
 
+BASELINE = """(each) => {
+  const mark = each.appendChild(document.createElement("span"));
+  mark.style.display = "inline-block"; // empty, so its bottom is on the baseline
+  const y = mark.getBoundingClientRect().bottom;
+  mark.remove();
+  return y;
+}"""
+"""JS returning where an element's last line's baseline is, from the window's top."""
+
+
 def box(locator: Locator) -> FloatRect:
     """Return a visible element's bounding box."""
     result = locator.bounding_box()
@@ -2582,8 +2592,8 @@ def paged(server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> LiveServer:
 def test_usage_tab_fills_frame(page: Page, paged: LiveServer) -> None:
     """Check the Usage tab in the window-filling frame: the page doesn't scroll; the tab panel does, under the paging.
 
-    The paging reads "Previous page Page N of M Go Next page", the arrows' names and Go hidden but read, and the count
-    is in the tab's label only.
+    The paging reads "Previous page Page N of M Next page", the arrows' names hidden but read, and the count is in the
+    tab's label only.
     """
     page.set_viewport_size(WIDE)
     page.goto(f"{paged.url}{THING}?tab=usage&page=2")
@@ -2591,7 +2601,7 @@ def test_usage_tab_fills_frame(page: Page, paged: LiveServer) -> None:
     assert overflows(panel)
     assert not page_scrolls(page)  # the subjects visually hidden in each line take no room
     pager = page.get_by_role("navigation", name="Usage pages")
-    expect(pager).to_have_text(re.compile(rf"^\s*Previous page\s+Page\s+of\s+{USAGE_PAGES}\s*Go\s*Next page\s*$"))
+    expect(pager).to_have_text(re.compile(rf"^\s*Previous page\s+Page\s+of\s+{USAGE_PAGES}\s*Next page\s*$"))
     expect(pager.get_by_role("spinbutton")).to_have_value("2")
     count = USAGE_PAGES * USAGE_SUBJECTS * USAGE_LINES
     expect(tab(page, f"Usage ({count})")).to_be_visible()
@@ -2617,13 +2627,19 @@ def test_usage_tab_columns(page: Page, paged: LiveServer) -> None:
 
 
 def test_usage_tab_look(page: Page, paged: LiveServer) -> None:
-    """Check that the first page's previous page arrow is faded, not a link, and the entity is highlighted, in bold."""
+    """Check that the first page's previous page arrow is faded, a disabled link, and the entity bold and highlighted.
+
+    The disabled link has no `href` and takes no focus.
+    """
     page.set_viewport_size(WIDE)
     page.goto(f"{paged.url}{THING}?tab=usage")
     pager = page.get_by_role("navigation", name="Usage pages")
-    expect(pager.get_by_role("link")).to_have_text(["Next page"])
+    expect(pager.get_by_role("link", disabled=False)).to_have_text(["Next page"])
+    off = pager.get_by_role("link", name="Previous page", disabled=True)
+    expect(off).not_to_have_attribute("href", re.compile(".*"))
+    assert off.evaluate("(each) => each.tabIndex") == -1
     color = "(each) => getComputedStyle(each).color"
-    assert pager.locator(".pager-off").evaluate(color) != pager.get_by_role("link").evaluate(color)
+    assert off.evaluate(color) != pager.get_by_role("link", disabled=False).evaluate(color)
     mark = page.locator(".usage-frame mark").first
     background, weight = mark.evaluate(
         "(each) => [getComputedStyle(each).backgroundColor, getComputedStyle(each).fontWeight]"
@@ -2633,29 +2649,62 @@ def test_usage_tab_look(page: Page, paged: LiveServer) -> None:
     assert int(weight) >= 600
 
 
-def test_pager_look(page: Page, paged: LiveServer) -> None:
-    """Check the pager's look (#221): bare arrow icons, tinted on hover, and Go shown only while the form has the focus.
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_pager_look(page: Page, paged: LiveServer, scheme: str) -> None:
+    """Check the pager's look (#221) in each theme: bare arrow icons, tinted on hover, and no Go button.
 
-    Enter in the page box goes to the page, as Go does.
+    The page box, reached with Tab, goes to the page on Enter, keeping the focus. On the last page the next page
+    arrow is faded, where and as big as it was on the page before, so nothing moves.
     """
+    page.emulate_media(color_scheme=scheme)
     page.set_viewport_size(WIDE)
-    page.goto(f"{paged.url}{THING}?tab=usage&page=2")
+    page.goto(f"{paged.url}{THING}?tab=usage&page={USAGE_PAGES - 1}")
     nav = pager(page)
     arrow = pager_link(page, "Next page")
     style = "(each) => [getComputedStyle(each).borderStyle, getComputedStyle(each).backgroundColor]"
     assert arrow.evaluate(style) == ["none", "rgba(0, 0, 0, 0)"]  # no button's border or background
     assert arrow.locator("svg").is_visible()
-    page.locator("h1").hover()
     arrow.hover()
     expect(arrow).not_to_have_css("background-color", "rgba(0, 0, 0, 0)")
-    go = nav.get_by_role("button", name="Go")
-    assert box(go)["width"] <= 1  # hidden, though screen readers find it
-    nav.get_by_role("spinbutton").focus()
-    assert box(go)["width"] > 1
-    nav.get_by_role("spinbutton").fill("3")
-    nav.get_by_role("spinbutton").press("Enter")
-    expect(page).to_have_url(f"{paged.url}{THING}?tab=usage&page=3")
-    expect_usage_page(page, 3)
+    expect(nav.get_by_role("button")).to_have_count(0)  # Enter in the page box goes to the page
+    color = "(each) => getComputedStyle(each).color"
+    linked, where = arrow.evaluate(color), box(arrow)
+    pager_link(page, "Previous page").focus()
+    page.keyboard.press("Tab")
+    number = nav.get_by_role("spinbutton")
+    expect(number).to_be_focused()
+    number.fill(str(USAGE_PAGES))
+    page.keyboard.press("Enter")
+    expect(page).to_have_url(f"{paged.url}{THING}?tab=usage&page={USAGE_PAGES}")
+    expect_usage_page(page, USAGE_PAGES)
+    expect(number).to_be_focused()
+    off = nav.get_by_role("link", name="Next page", disabled=True)
+    assert off.evaluate(color) not in (linked, nav.locator("label").evaluate(color))  # fainter than the label too
+    assert box(off) == pytest.approx(where)
+    off.hover()
+    expect(off).to_have_css("background-color", "rgba(0, 0, 0, 0)")  # not a control
+
+
+def test_page_box_fits_digits(page: Page, paged: LiveServer) -> None:
+    """Check that the page box fits the page count's digits, `--digits`, and is at least two digits wide (#221).
+
+    A number one digit longer doesn't fit, so the check can fail.
+    """
+    page.set_viewport_size(WIDE)
+    page.goto(f"{paged.url}{THING}?tab=usage")
+    number = pager(page).get_by_role("spinbutton")
+    expect(number).to_have_attribute("style", "--digits: 1")
+
+    def fits(digits: int, value: str) -> bool:
+        set_value = f"(each) => {{ each.style.setProperty('--digits', '{digits}'); each.value = '{value}'; }}"
+        number.evaluate(set_value)
+        result: bool = number.evaluate("(each) => each.scrollWidth <= each.clientWidth")
+        return result
+
+    assert fits(1, "88")
+    least = box(number)["width"]
+    assert fits(2, "88") and box(number)["width"] == least
+    assert fits(4, "8888") and not fits(4, "88888")
 
 
 def test_usage_tab_narrow(page: Page, paged: LiveServer) -> None:
@@ -2767,8 +2816,8 @@ def pager(page: Page) -> Locator:
 
 
 def pager_link(page: Page, name: str) -> Locator:
-    """Return the paging's previous or next page arrow, by its name, "Previous page" or "Next page"."""
-    return pager(page).get_by_role("link", name=name)
+    """Return the paging's "Previous page" or "Next page" link."""
+    return pager(page).get_by_role("link", name=name, exact=True, disabled=False)
 
 
 def expect_usage_page(page: Page, number: int) -> None:
@@ -2776,10 +2825,16 @@ def expect_usage_page(page: Page, number: int) -> None:
     expect(pager(page).get_by_role("spinbutton")).to_have_value(str(number))
 
 
+def settled(page: Page) -> None:
+    """Wait for a panel swapped in to settle: htmx handles its pager's form only then; before, Enter loads the page."""
+    expect(page.locator("#tab-panel")).not_to_have_class(re.compile(r"\bhtmx-settling\b"))
+
+
 def go_to(page: Page, number: str) -> None:
-    """Go to a page with the paging's form."""
+    """Go to a page with the paging's form: the number, then Enter."""
+    settled(page)
     pager(page).get_by_role("spinbutton").fill(number)
-    pager(page).get_by_role("button", name="Go").click()
+    pager(page).get_by_role("spinbutton").press("Enter")
 
 
 def test_usage_next_swaps_panel(page: Page, paged: LiveServer) -> None:
@@ -2827,7 +2882,7 @@ def test_usage_previous_swaps_panel(page: Page, paged: LiveServer) -> None:
     assert page.evaluate("history.length") == length + 2
 
 
-def test_usage_go_swaps_panel(page: Page, paged: LiveServer) -> None:
+def test_usage_form_swaps_panel(page: Page, paged: LiveServer) -> None:
     """Check that the form fetches only the page's panel and pushes its URL, the first page's without `page`."""
     page.goto(f"{paged.url}{THING}?tab=usage")
     mark(page)
@@ -2842,11 +2897,11 @@ def test_usage_go_swaps_panel(page: Page, paged: LiveServer) -> None:
     go_to(page, "1")
     expect(page).to_have_url(f"{paged.url}{THING}?tab=usage")
     expect_usage_page(page, 1)
-    expect(pager(page).get_by_role("button", name="Go")).to_be_focused()
+    expect(number).to_be_focused()
     assert marked(page)
 
 
-def test_usage_go_leading_zero_and_page_shown(page: Page, paged: LiveServer) -> None:
+def test_usage_form_leading_zero_and_page_shown(page: Page, paged: LiveServer) -> None:
     """Check that the form reads `02` as page 2, and replaces the entry of the page shown (#118, C3).
 
     So each page keeps one URL, and no entry is repeated. The paging swapped in is a new element.
@@ -2866,7 +2921,7 @@ def test_usage_go_leading_zero_and_page_shown(page: Page, paged: LiveServer) -> 
     assert marked(page)
 
 
-def test_usage_go_invalid_number(page: Page, paged: LiveServer) -> None:
+def test_usage_form_invalid_number(page: Page, paged: LiveServer) -> None:
     """Check that the form fetches nothing for a number that isn't one of the pages.
 
     The valid number's request comes after any the others made, so they'd be recorded first.
@@ -3045,7 +3100,7 @@ def test_usage_pager_modifier_click_left_to_browser(page: Page, paged: LiveServe
     assert requests == []
 
 
-@pytest.mark.parametrize("control", ["Next", "Go"])
+@pytest.mark.parametrize("control", ["Next", "form"])
 @pytest.mark.parametrize("failure", ["status", "network"])
 def test_usage_pager_failure_loads_page(page: Page, paged: LiveServer, failure: str, control: str) -> None:
     """Check that a Usage page whose panel can't be fetched is loaded instead."""
@@ -3099,7 +3154,7 @@ def test_usage_back_to_foreign_panel_reloads(page: Page, paged: LiveServer) -> N
 def test_hash_entity_usage_pages(page: Page, paged: LiveServer) -> None:
     """Check that a hash entity's Usage pages come from the hash route, their URLs keeping the fragment.
 
-    Next, Go, Back and Forward each fetch their panel there (#118, S5).
+    Next, the form, Back and Forward each fetch their panel there (#118, S5).
     """
     page.goto(f"{paged.url}{VOCAB}?tab=usage#Gamma")
     expect(page.locator("main h1")).to_have_text(f"{EX}/vocab#Gamma")
@@ -5145,19 +5200,20 @@ def test_search_without_javascript(page: Page, searchable: LiveServer) -> None:
 def test_search_pager(page: Page, searchable: LiveServer, javascript: bool) -> None:
     """Check that the results page's pager (P-45) loads whole pages, with or without JS.
 
-    Go to page 1 loads the first page's URL, without `page`.
+    Enter in the page box submits its form, which has no button; page 1 loads the first page's URL, without `page`.
     """
     search = f"{searchable.url}/_browl/search"
     page.goto(f"{search}?q=item&type=class")
     results_pager = page.get_by_role("navigation", name="Result pages")
-    expect(results_pager).to_have_text(re.compile(r"^\s*Previous page\s+Page\s+of\s+2\s*Go\s*Next page\s*$"))
+    expect(results_pager).to_have_text(re.compile(r"^\s*Previous page\s+Page\s+of\s+2\s*Next page\s*$"))
+    expect(results_pager.get_by_role("button")).to_have_count(0)
     expect(page.locator(".results-head")).to_contain_text(f"Showing 1–{PAGE_SIZE} of {MANY_ITEMS}")
     results_pager.get_by_role("link", name="Next page").click()
     expect(page).to_have_url(f"{search}?q=item&type=class&page=2")
     expect(results_pager.get_by_role("spinbutton")).to_have_value("2")
     expect(page.locator(".hits .hit")).to_have_count(MANY_ITEMS - PAGE_SIZE)
     results_pager.get_by_role("spinbutton").fill("1")
-    results_pager.get_by_role("button", name="Go").click()
+    results_pager.get_by_role("spinbutton").press("Enter")
     expect(page).to_have_url(f"{search}?q=item&type=class")
     expect(page.locator(".hits .hit")).to_have_count(PAGE_SIZE)
 
@@ -5253,7 +5309,15 @@ def test_search_page_side_by_side(page: Page, searchable: LiveServer) -> None:
     assert abs((heading["y"] + heading["height"]) - (title["y"] + title["height"])) < title["height"] / 2  # one row
     expect(page.locator("#results-heading")).to_be_in_viewport()  # it doesn't scroll with the hits
     expect(page.locator("input[name=type]").first).to_be_in_viewport()
-    expect(page.get_by_role("navigation", name="Result pages")).to_be_in_viewport()  # in the heading's row
+    expect_beside(page.locator("#results-heading"), page.get_by_role("navigation", name="Result pages"))
+
+
+def expect_beside(heading: Locator, nav: Locator) -> None:
+    """Check that a pager is in its heading's row, its text on the heading's baseline (#221)."""
+    expect(nav).to_be_in_viewport()
+    row, pager_box = box(heading), box(nav)
+    assert pager_box["y"] < row["y"] + row["height"] and row["y"] < pager_box["y"] + pager_box["height"]
+    assert nav.locator("label").evaluate(BASELINE) == pytest.approx(heading.evaluate(BASELINE), abs=0.5)
 
 
 @pytest.mark.parametrize("query", ["?q=item", ""], ids=["results", "blank"])
@@ -5480,7 +5544,11 @@ PHONE_PAGES = [
     "/_browl/admin/status",
     "/_browl/admin/admins",
 ]
-"""Pages of each kind, which `test_fits_phone_width` checks; add new pages here."""
+"""Pages of each kind, which `test_fits_phone_width` checks; add new pages here.
+
+Paged search results and the Individuals list need fixtures of their own: `test_paged_search_fits_phone_width`, and
+`tests.test_individuals`' `test_list_fits_phone_width`.
+"""
 
 
 @pytest.mark.parametrize("font", [16, 24], ids=["default-font", "large-font"])
@@ -5492,14 +5560,27 @@ def test_fits_phone_width(page: Page, server: LiveServer, path: str, width: int,
     It's signed in as an admin, with long addresses listed: the admins table once pushed its Remove buttons off screen.
     It's checked at the browser's default font size, and at a raised one, which every size in rem follows.
     """
-    page.context.new_cdp_session(page).send("Page.setFontSizes", {"fontSizes": {"standard": font}})
     long = "a.very.long.local.part.for.an.address"
     server.app.state.admins.add(f"{long}@a-long-subdomain.example.org", f"{long}@example.org", datetime.now(UTC))
     cookie = session_cookie(server.app.state.settings.data_dir, AUTH_ON["SEED_ADMINS"][0])
     page.context.add_cookies([{"name": SESSION_COOKIE, "value": cookie, "url": server.url}])
+    assert_fits_phone(page, f"{server.url}{path}", width, font)
+
+
+def assert_fits_phone(page: Page, url: str, width: int, font: int) -> None:
+    """Open a page at a phone's width and a font size, and check that it fits, also with the menu open."""
+    page.context.new_cdp_session(page).send("Page.setFontSizes", {"fontSizes": {"standard": font}})
     page.set_viewport_size({"width": width, "height": 700})
-    page.goto(f"{server.url}{path}")
+    page.goto(url)
     assert rem(page) == font
     assert_fits(page)
     page.locator(".site-menu summary").click()
     assert_fits(page)
+
+
+@pytest.mark.parametrize("font", [16, 24], ids=["default-font", "large-font"])
+@pytest.mark.parametrize("width", PHONE_WIDTHS)
+def test_paged_search_fits_phone_width(page: Page, searchable: LiveServer, width: int, font: int) -> None:
+    """Check that a results page with a pager fits a phone's width (#221)."""
+    assert_fits_phone(page, f"{searchable.url}/_browl/search?q=item&type=class", width, font)
+    expect(page.get_by_role("navigation", name="Result pages")).to_be_visible()
