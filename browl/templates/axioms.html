@@ -28,7 +28,7 @@
 {%- else -%}
 <span class="axiom-lines">
 {%- for line in lines -%}
-<span class="axiom-line" style="--depth: {{ line.depth }}; --hang: {{ line.hang }}">
+<span class="axiom-line" style="--depth: {{ line.depth }}">
 {{- manchester_tokens(line.tokens, links, mark) }}{% if loop.last %}{{ after }}{% endif %}</span>
 {%- endfor -%}
 </span>

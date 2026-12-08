@@ -157,12 +157,10 @@ class Line:
 
     Attributes:
         depth: How many steps it's indented.
-        hang: How many opening parentheses it's indented past, so a line inside one starts under the text after it.
         tokens: Its tokens, with their spacing; none before the first.
     """
 
     depth: int
-    hang: int
     tokens: tuple[Token, ...]
 
 
@@ -226,7 +224,6 @@ def _parentheses(items: Iterable[_Item]) -> int:
 @dataclass(slots=True)
 class _OpenLine:
     depth: int
-    hang: int
     tokens: list[Token]
 
 
@@ -243,48 +240,79 @@ def _split(items: Sequence[_Item], before: bool, test: typing.Callable[[Token], 
     return [piece for piece in pieces if piece]
 
 
+def _is_keyword(item: _Item) -> bool:
+    return isinstance(item, Token) and item.kind == TokenKind.KEYWORD
+
+
 _SPLITS: tuple[tuple[bool, typing.Callable[[Token], bool]], ...] = (
-    (True, lambda token: token.kind == TokenKind.KEYWORD),
     (False, lambda token: token.kind == TokenKind.PUNCTUATION and token.text == ","),
-    (False, lambda token: token.kind == TokenKind.CONSTRUCTOR and token.text in _BOOLEANS),
+    (True, lambda token: token.kind == TokenKind.CONSTRUCTOR and token.text in _BOOLEANS),
 )
-"""Where a run of tokens with more than one set of parentheses breaks, loosest first: before an axiom's keyword,
-after a comma, after `and`, `or` or a chain's `o`, so the operands start their lines and line up."""
+"""Where a run of tokens with more than one set of parentheses breaks, after an axiom's keywords: after each comma,
+else before each `and`, `or` or a chain's `o`."""
 
 
-def _broken(items: Sequence[_Item], depth: int, hang: int) -> list[_OpenLine]:
+def _broken(items: Sequence[_Item], depth: int) -> list[_OpenLine]:
     """Return the items, all at one level of parentheses, as lines, broken if they hold more than one set."""
     if _parentheses(items) <= 1:
-        return [_OpenLine(depth, hang, list(_flat(items)))]
+        return [_OpenLine(depth, list(_flat(items)))]
+    pieces = _split(items, True, _is_keyword)
+    if len(pieces) > 1 or _is_keyword(items[0]):
+        return _broken_axiom(pieces, depth)
     for before, test in _SPLITS:
         pieces = _split(items, before, test)
         if len(pieces) > 1:
-            return [line for piece in pieces for line in _broken(piece, depth, hang)]
-    # A restriction, complement or the like: the parentheses that need breaking start a line, one step in, unless the
-    # line has nothing before them; the lines inside them start under the text after the opening parenthesis.
-    lines = [_OpenLine(depth, hang, [])]
+            return [line for piece in pieces for line in _broken(piece, depth)]
+    # A restriction, complement or the like: parentheses that need breaking open at the end of the line, their
+    # contents on lines one step in, and close at the end of the last.
+    lines = [_OpenLine(depth, [])]
     for item in items:
         if isinstance(item, Token) or item.open.text != "(" or _parentheses((item,)) <= 1:
             lines[-1].tokens.extend(_flat((item,)))
             continue
-        if lines[-1].tokens:
-            lines.append(_OpenLine(depth + 1, hang, []))
-        inner = _broken(item.items, lines[-1].depth, lines[-1].hang + 1)
-        lines[-1].tokens.extend((item.open, *inner[0].tokens))
-        lines.extend(inner[1:])
+        lines[-1].tokens.append(item.open)
+        lines.extend(_broken(item.items, depth + 1))
         if item.close is not None:
             lines[-1].tokens.append(item.close)
+    return lines
+
+
+def _broken_axiom(pieces: Sequence[Sequence[_Item]], depth: int) -> list[_OpenLine]:
+    """Return an axiom, split before its keywords, as lines.
+
+    An operand that needs breaking goes on lines one step in, after its keyword. The keyword ends the line before, if
+    that's the operand before it on one line; else it's a line of its own.
+    """
+    lines: list[_OpenLine] = []
+    one_line = False
+    for piece in pieces:
+        if not _is_keyword(piece[0]):
+            piece_lines = _broken(piece, depth)
+            lines.extend(piece_lines)
+            one_line = len(piece_lines) == 1
+            continue
+        keyword, rest = piece[0], piece[1:]
+        if _parentheses(rest) <= 1:
+            lines.append(_OpenLine(depth, list(_flat(piece))))
+            one_line = True
+            continue
+        assert isinstance(keyword, Token)
+        if one_line:
+            lines[-1].tokens.append(keyword)
+        else:
+            lines.append(_OpenLine(depth, [keyword]))
+        lines.extend(_broken(rest, depth + 1))
+        one_line = False
     return lines
 
 
 def manchester_lines(tokens: Sequence[Token]) -> tuple[Line, ...]:
     """Return spaced tokens as lines: one if they hold at most one set of parentheses, else broken by their structure.
 
-    Broken, a run of tokens at one level of parentheses breaks before an axiom's keyword, else after each comma, else
-    after each `and`, `or` or `o`, each piece on lines of its own at the same depth, so the operands line up. A piece
-    with no such break, such as a restriction (`p some (…)`), puts parentheses that need breaking on a line one step
-    in; the lines inside them hang past the opening parenthesis. Parentheses around a single token (`not (A)`) don't
-    count.
+    Broken, an axiom's operand that needs breaking goes on lines one step in, after its keyword. A run of tokens at one
+    level of parentheses breaks after each comma, else before each `and`, `or` or `o`, each piece on lines of its own
+    at the same depth. Parentheses that need breaking open at the end of a line, their contents on lines one step in,
+    and close at the end of the last. Parentheses around a single token (`not (A)`) don't count.
 
     Example:
         >>> a, b, c = (Entity(kind=EntityKind.CLASS, iri=f"urn:{name}") for name in "ABC")
@@ -292,16 +320,16 @@ def manchester_lines(tokens: Sequence[Token]) -> tuple[Line, ...]:
         >>> expression = ObjectSomeValuesFrom(
         ...     property=p, filler=ObjectIntersectionOf(operands=(a, ObjectSomeValuesFrom(property=p, filler=b), c))
         ... )
-        >>> [(line.depth, line.hang, manchester_text(line.tokens)) for line in manchester_lines(
+        >>> [(line.depth, manchester_text(line.tokens)) for line in manchester_lines(
         ...     ObjectUnionOf(operands=(expression, c)).manchester_tokens()
         ... )]
-        [(0, 0, '(<urn:p> some'), (1, 1, '(<urn:A> and (<urn:p> some <urn:B>) and <urn:C>)) or'), (0, 0, '<urn:C>')]
+        [(0, '('), (1, '<urn:p> some ('), (2, '<urn:A> and (<urn:p> some <urn:B>) and <urn:C>))'), (0, 'or <urn:C>')]
     """
     if _parentheses(_bracketed(tokens)) <= 1:
-        return (Line(0, 0, tuple(tokens)),)
+        return (Line(0, tuple(tokens)),)
     return tuple(
-        Line(line.depth, line.hang, (replace(line.tokens[0], space=False), *line.tokens[1:]))
-        for line in _broken(_bracketed(tokens), 0, 0)
+        Line(line.depth, (replace(line.tokens[0], space=False), *line.tokens[1:]))
+        for line in _broken(_bracketed(tokens), 0)
         if line.tokens
     )
 

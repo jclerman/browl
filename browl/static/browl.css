@@ -1425,16 +1425,15 @@ code {
   font-weight: 600;
 }
 
-/* An axiom broken across lines by its structure (P-37): a block per line, indented a small step per depth and past
-   the opening parentheses it's inside, so it starts under the text after them. A line that wraps keeps the frame's
-   hanging indent. */
+/* An axiom broken across lines by its structure (P-37): a block per line, indented a small step per depth. A line
+   that wraps keeps the frame's hanging indent. */
 .axiom-lines {
   display: block;
 }
 
 .axiom-line {
   display: block;
-  margin-left: calc(var(--depth, 0) * var(--sp-3) + var(--hang, 0) * 0.35em);
+  margin-left: calc(var(--depth, 0) * var(--sp-3));
 }
 
 .frame mark {
