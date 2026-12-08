@@ -54,7 +54,8 @@ MACOS_JAVA_HOME = "/usr/libexec/java_home"
 FIXTURE_MARKS = {"java": "java", "fuseki_url": "fuseki", "browser": "browser"}
 """The mark each of these fixtures gives the tests that use it."""
 
-pytest_plugins = ["pytester"]  # for `test_marks.py`, which runs pytest on tests of its own
+# `pytester` for the tests that run pytest on tests of their own.
+pytest_plugins = ["pytester", "tests.leaks"]
 
 
 STRAY_MARKS = pytest.StashKey[str]()
