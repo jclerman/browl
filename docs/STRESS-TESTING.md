@@ -89,9 +89,7 @@ Each run's JUnit report and the Playwright traces of its failed tests (`--tracin
    `TEST_WORKERS=0`, which runs the whole order in one process. Then narrow it to the two tests involved.
 5. Starve the machine: run more workers than it has cores (e.g. `TEST_WORKERS=32` on 12), or load it alongside with
    `stress-ng --cpu 0` (Homebrew's or the distribution's `stress-ng`). Setup timeouts, such as the live server's
-   `WAIT_S` to start, show up first. This is the only condition that slows subprocesses and the races between them
-   and the test: #227's runner race failed in about 4% of 200 runs with 24 CPU burners on 12 cores, and in none
-   without them.
+   `WAIT_S` to start, show up first.
 
 ## Limits
 
