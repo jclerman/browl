@@ -351,9 +351,29 @@ def test_every_node_type(references: list[Reference]) -> None:
         token.text
         for reference in references
         for token in reference.node.manchester_tokens()
-        if token.kind == TokenKind.KEYWORD
+        if token.kind in (TokenKind.KEYWORD, TokenKind.CONSTRUCTOR)
     }
     assert {word.removesuffix(":") for word in used} <= {word.removesuffix(":") for word in keywords}
+    constructors = {
+        token.text
+        for reference in references
+        for token in reference.node.manchester_tokens()
+        if token.kind == TokenKind.CONSTRUCTOR
+    }
+    assert constructors == {
+        "some",
+        "only",
+        "value",
+        "min",
+        "max",
+        "exactly",
+        "and",
+        "or",
+        "not",
+        "Self",
+        "inverse",
+        "o",
+    }
     adapter = TypeAdapter(list[owl.AnyAxiom])
     every = [reference.node for reference in references]
     assert adapter.validate_json(adapter.dump_json(every)) == every
@@ -508,7 +528,7 @@ def check_quoted(axiom: owl.Axiom) -> None:
     for token in axiom.manchester_tokens():
         if token.kind != TokenKind.LITERAL:
             assert not any(mark in token.text for mark in ('"', "\u202e", "example.org/B")), axiom.manchester
-            assert token.kind != TokenKind.KEYWORD or token.text != "and", axiom.manchester
+            assert token.kind != TokenKind.CONSTRUCTOR or token.text != "and", axiom.manchester
         else:
             assert token.text.startswith('"'), axiom.manchester
     assert "http://example.org/B" not in axiom.iris()
@@ -829,23 +849,33 @@ def test_page(data_dir: Path, fuseki_url: str, dataset: str, monkeypatch: pytest
         mineral = client.get("/_browl/hash", params={"path": "/axioms", "fragment": "Mineral", "panel": "1"}).text
     heart_link = '<a href="/axioms#Heart"><bdi>&lt;b&gt;Heart&lt;/b&gt; &amp; &#34;soul&#34;</bdi></a>'
     keyword = '<span class="keyword">{}</span>'.format
+    constructor = '<span class="constructor">{}</span>'.format
     assert re.search(r'<dt>SubClass Of</dt>\s*<dd dir="ltr"><a href="/axioms#Organ"><bdi>organ</bdi></a></dd>', page)
     assert (
-        f'<dd dir="ltr"><a href="/axioms#hasPart"><bdi>http://example.org/axioms#hasPart</bdi></a> {keyword("some")} '
+        f'<dd dir="ltr"><a href="/axioms#hasPart"><bdi>{NS}hasPart</bdi></a> {constructor("some")} '
         f'<mark>{heart_link}</mark> {keyword("SubClassOf")} <code dir="ltr">&lt;{NS}Vertebrate&gt;</code>'
         f"{boxed(f'<code dir="ltr">{NS}note</code>: <bdi class="value">general</bdi>')}</dd>"
     ) in page  # a general class axiom, shown whole, the entity highlighted
-    assert f"{keyword('value')} <bdi>&#34;see &lt;{NS}Dog&gt; &amp; \\&#34;friends\\&#34;&#34;@en</bdi>" in person
+    assert (  # a superclass with two sets of parentheses, broken across lines
+        '<dd dir="ltr"><span class="axiom-lines"><span class="axiom-line" style="--depth: 0">'
+        f'<a href="/axioms#partOf"><bdi>part of</bdi></a> {constructor("some")} (</span>'
+        f'<span class="axiom-line" style="--depth: 1"><a href="/axioms#Animal"><bdi>{NS}Animal</bdi></a> '
+        f'{constructor("and")} ({constructor("not")} (<a href="/axioms#Plant"><bdi>{NS}Plant</bdi></a>)))</span>'
+        "</span></dd>"
+    ) in page
+    assert f"{constructor('value')} <bdi>&#34;see &lt;{NS}Dog&gt; &amp; \\&#34;friends\\&#34;&#34;@en</bdi>" in person
     label = re.escape('<bdi class="value">&lt;b&gt;Heart&lt;/b&gt; &amp; &#34;soul&#34;</bdi>')
     assert re.search(rf'<dt><code dir="ltr">rdfs:label</code></dt>\s*<dd>{label}</dd>', page)  # the annotations panel
-    assert f'{keyword("some")} <code dir="ltr">xsd:integer</code>[&gt;= ' in person  # a built-in datatype
+    assert f'{constructor("some")} <code dir="ltr">xsd:integer</code>[&gt;= ' in person  # a built-in datatype
     code = '<code dir="ltr">&lt;{}&gt;</code>'.format
     keys = f"{re.escape(code(f'{NS}hasSSN'))}, {re.escape(code(f'{NS}ssn'))}"
     assert re.search(rf'<dt>Keys</dt>\s*<dd dir="ltr">{keys}</dd>', person)
     assert '<p class="note">None.</p>' in comment  # it has no logical axioms
     # A literal of a custom datatype, which has no page.
     assert f'<bdi>&#34;B&#34;</bdi>^^<code dir="ltr">&lt;{NS}Grade&gt;</code>' in person
-    chain = f'<code dir="ltr">&lt;{NS}hasParent&gt;</code> {keyword("o")} <code dir="ltr">&lt;{NS}hasBrother&gt;</code>'
+    chain = (
+        f'<code dir="ltr">&lt;{NS}hasParent&gt;</code> {constructor("o")} <code dir="ltr">&lt;{NS}hasBrother&gt;</code>'
+    )
     assert re.search(rf'<dt>SuperProperty Of \(Chain\)</dt>\s*<dd dir="ltr">{re.escape(chain)}</dd>', uncle)
     assert "SubClass Of" not in comment and "None." not in page
     # Sections from n-ary and symmetric axioms, as the OWLAPI converts them.
@@ -893,7 +923,7 @@ def test_individual_page(data_dir: Path, fuseki_url: str, dataset: str, monkeypa
             for name in ("alice", "bob", "carol", "Dog")
         }
     link = '<a href="/axioms#{0}"><bdi>http://example.org/axioms#{0}</bdi></a>'.format
-    keyword = '<span class="keyword">{}</span>'.format
+    constructor = '<span class="constructor">{}</span>'.format
 
     def frame(name: str) -> str:
         page = pages[name]
@@ -905,7 +935,7 @@ def test_individual_page(data_dir: Path, fuseki_url: str, dataset: str, monkeypa
     assert frame("alice") == "".join(
         [
             '<dl class="frame">',
-            f'<dt>Types</dt><dd dir="ltr">{link("likes")} {keyword("some")} {code("Pet")}</dd>',
+            f'<dt>Types</dt><dd dir="ltr">{link("likes")} {constructor("some")} {code("Pet")}</dd>',
             f'<dt>Different From</dt><dd dir="ltr">{link("bob")}</dd><dd dir="ltr">{link("carol")}, {link("tom")}</dd>',
             heading("Object property assertions"),
             f"{by(link('hasChild'))}{value}{link('bob')}</dd>",

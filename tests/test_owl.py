@@ -1,6 +1,7 @@
 """Tests for the tree of OWL nodes: their tokens and text, JSON round trips, walks, and the axioms template's HTML."""
 
 import pytest
+from markupsafe import Markup
 from pydantic import TypeAdapter
 
 from browl import owl
@@ -143,7 +144,7 @@ def test_tokens() -> None:
         Token(TokenKind.IRI, f"<{NS}A>", f"{NS}A"),
         Token(TokenKind.KEYWORD, "SubClassOf", space=True),
         Token(TokenKind.IRI, f"<{NS}p>", f"{NS}p", space=True),
-        Token(TokenKind.KEYWORD, "some", space=True),
+        Token(TokenKind.CONSTRUCTOR, "some", space=True),
         Token(TokenKind.PUNCTUATION, "(", space=True),
         Token(TokenKind.PUNCTUATION, "{"),
         Token(TokenKind.IRI, f"<{NS}i>", f"{NS}i"),
@@ -342,7 +343,7 @@ def test_html() -> None:
         '<a href="/A"><bdi>&lt;b&gt;A&lt;/b&gt; &amp; &#34;a&#34; &#39;b&#39;</bdi></a> '
         '<span class="keyword">SubClassOf</span> '
         f'<code dir="ltr">&lt;{NS}d&gt;</code> '
-        '<span class="keyword">value</span> '
+        '<span class="constructor">value</span> '
         f"<bdi>&#34;&lt;{NS}A&gt; &amp; &lt;i&gt;&#34;@en</bdi>"
     )
 
@@ -361,7 +362,7 @@ def test_html_punctuation() -> None:
     html = render(axiom.manchester_tokens(), {DT.iri: EntityLink(DT.iri, "DT", "/DT")})
     assert html == (
         '_:x <span class="keyword">Type</span> <code dir="ltr">&lt;http://example.org/d&gt;</code> '
-        '<span class="keyword">min</span> 2 {<bdi>&#34;1&#34;</bdi>^^<a href="/DT"><bdi>DT</bdi></a>}'
+        '<span class="constructor">min</span> 2 {<bdi>&#34;1&#34;</bdi>^^<a href="/DT"><bdi>DT</bdi></a>}'
     )
 
 
@@ -401,9 +402,9 @@ def test_html_standard_names() -> None:
     )
     links = {INTEGER.iri: no_link(INTEGER.iri), thing.iri: EntityLink(thing.iri, "Thing", "/Thing")}
     assert render(axiom.manchester_tokens(), links) == (
-        '<a href="/Thing"><bdi>Thing</bdi></a> <span class="keyword">and</span> '
+        '<a href="/Thing"><bdi>Thing</bdi></a> <span class="constructor">and</span> '
         f'<code dir="ltr">&lt;{NS}A&gt;</code> <span class="keyword">SubClassOf</span> '
-        f'<code dir="ltr">&lt;{NS}d&gt;</code> <span class="keyword">some</span> <code dir="ltr">xsd:integer</code>'
+        f'<code dir="ltr">&lt;{NS}d&gt;</code> <span class="constructor">some</span> <code dir="ltr">xsd:integer</code>'
     )
 
 
@@ -420,3 +421,124 @@ def test_html_long() -> None:
         f"<bdi>&#34;{'x' * (MAX_LITERAL_CHARS - 2)}…</bdi>"
     )
     assert render(other.manchester_tokens(), {}) == f"<bdi>{'o' * (MAX_LITERAL_CHARS - 1)}…</bdi>"
+
+
+def lines(node: owl.Node) -> list[str]:
+    """Return a node's Manchester lines (`owl.manchester_lines`), indented two spaces a depth, without `NS`."""
+    return [
+        "  " * line.depth + owl.manchester_text(line.tokens).replace(NS, "")
+        for line in owl.manchester_lines(node.manchester_tokens())
+    ]
+
+
+def some(filler: owl.ClassExpression, prop: owl.Entity = P) -> owl.ObjectSomeValuesFrom:
+    """Return `prop some filler`."""
+    return owl.ObjectSomeValuesFrom(property=prop, filler=filler)
+
+
+def both(*operands: owl.ClassExpression) -> owl.ObjectIntersectionOf:
+    """Return the operands' intersection."""
+    return owl.ObjectIntersectionOf(operands=operands)
+
+
+def either(*operands: owl.ClassExpression) -> owl.ObjectUnionOf:
+    """Return the operands' union."""
+    return owl.ObjectUnionOf(operands=operands)
+
+
+@pytest.mark.parametrize(
+    ("node", "expected"),
+    [
+        # At most one set of parentheses: one line, however long.
+        (both(A, some(B), C), ["<A> and (<p> some <B>) and <C>"]),
+        # Parentheses around one token don't count, nor do braces and brackets.
+        (both(A, owl.ObjectComplementOf(operand=B)), ["<A> and (not (<B>))"]),
+        (
+            some(owl.ObjectOneOf(items=(IND_I, IND_J)), owl.ObjectInverseOf(property=P)),
+            ["inverse (<p>) some ({<i>, <j>})"],
+        ),
+        # Before each `and` or `or`; a group that needs breaking opens at the line's end, its contents a step in.
+        (
+            both(A, either(some(B), some(C))),
+            ["<A>", "and (", "  (<p> some <B>)", "  or (<p> some <C>))"],
+        ),
+        # A restriction's filler opens at the end of the line, and closes at the end of the last.
+        (
+            some(both(A, some(B), some(C, Q))),
+            ["<p> some (", "  <A>", "  and (<p> some <B>)", "  and (<q> some <C>))"],
+        ),
+        # Nested: each group a step further in, the closing parentheses together at the end.
+        (
+            some(both(A, some(both(B, some(C))))),
+            ["<p> some (", "  <A>", "  and (", "    <p> some (", "      <B> and (<p> some <C>))))"],
+        ),
+        # A group first in a run of operands opens a line of its own.
+        (
+            either(some(both(A, some(B))), C),
+            ["(", "  <p> some (", "    <A> and (<p> some <B>)))", "or <C>"],
+        ),
+        # An axiom's operand that needs breaking goes a step in, after its keyword, which ends the line before.
+        (
+            owl.SubClassOf(sub=A, super=both(B, either(C, some(A)))),
+            ["<A> SubClassOf", "  <B>", "  and (", "    <C> or (<p> some <A>))"],
+        ),
+        # An operand on one line after its keyword stays there; a broken one before it puts the keyword on a line.
+        (
+            owl.SubClassOf(sub=both(A, some(both(B, some(C)))), super=B),
+            ["<A>", "and (", "  <p> some (", "    <B> and (<p> some <C>)))", "SubClassOf <B>"],
+        ),
+        (
+            owl.SubClassOf(sub=both(A, some(both(B, some(C)))), super=both(A, some(both(B, some(C))))),
+            [
+                "<A>",
+                "and (",
+                "  <p> some (",
+                "    <B> and (<p> some <C>)))",
+                "SubClassOf",
+                "  <A>",
+                "  and (",
+                "    <p> some (",
+                "      <B> and (<p> some <C>)))",
+            ],
+        ),
+        # A list breaks after each comma, a keyword before it on a line of its own.
+        (
+            owl.DisjointClasses(members=(A, both(B, some(C)), either(C, some(A)))),
+            ["DisjointClasses:", "  <A>,", "  <B> and (<p> some <C>),", "  <C> or (<p> some <A>)"],
+        ),
+    ],
+)
+def test_lines(node: owl.Node, expected: list[str]) -> None:
+    """Check how a node breaks across lines, and that the lines hold its tokens, in order, each once."""
+    assert lines(node) == expected
+    tokens = [(token.kind, token.text) for token in node.manchester_tokens()]
+    lined = [
+        (token.kind, token.text) for line in owl.manchester_lines(node.manchester_tokens()) for token in line.tokens
+    ]
+    assert lined == tokens
+
+
+def test_lines_spacing() -> None:
+    """Check that no line starts with a space, and the tokens after keep theirs."""
+    [first, *rest] = owl.manchester_lines(both(A, either(some(B), some(C))).manchester_tokens())
+    assert all(not line.tokens[0].space for line in (first, *rest))
+    assert [token.space for token in rest[0].tokens] == [False, True]  # and (
+
+
+def test_html_lines() -> None:
+    """Check that a broken axiom is a block per line, indented by its depth, with what follows it on the last line."""
+    source = '{% from "axioms.html" import manchester %}{{ manchester(tokens, links, after=after) }}'
+    after = Markup("<small>after</small>")
+    html = templates.env.from_string(source).render(
+        tokens=both(A, either(B, some(C))).manchester_tokens(), links={}, after=after
+    )
+    a, b, c, p = (f'<code dir="ltr">&lt;{NS}{name}&gt;</code>' for name in "ABCp")
+    constructor = '<span class="constructor">{}</span>'.format
+    assert html == (
+        '<span class="axiom-lines">'
+        f'<span class="axiom-line" style="--depth: 0">{a}</span>'
+        f'<span class="axiom-line" style="--depth: 0">{constructor("and")} (</span>'
+        f'<span class="axiom-line" style="--depth: 1">{b} {constructor("or")} ({p} {constructor("some")} {c}))'
+        "<small>after</small></span>"
+        "</span>"
+    )
