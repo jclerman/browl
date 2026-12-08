@@ -27,10 +27,12 @@ class Runner:
 
     Attributes:
         processes: The processes running.
+        stopping: Whether `kill_all` has run, so a process that starts later is killed at once.
     """
 
     def __init__(self) -> None:  # noqa: D107
         self.processes: set[asyncio.subprocess.Process] = set()
+        self.stopping = False
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         """Serve one run."""
@@ -42,10 +44,10 @@ class Runner:
                 await writer.wait_closed()
 
     def kill_all(self) -> None:
-        """Kill every process group still running."""
+        """Kill every process group still running, and from now on each as it starts."""
+        self.stopping = True
         for process in self.processes:
-            with suppress(ProcessLookupError, PermissionError):
-                os.killpg(process.pid, signal.SIGKILL)
+            _kill_group(process)
 
     async def _run(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
@@ -61,9 +63,11 @@ class Runner:
             with suppress(OSError):
                 await _send(writer, Reply(error=str(error)))
             return
+        self.processes.add(process)
+        if self.stopping:  # it started as the runner stopped, after kill_all (#227)
+            _kill_group(process)
         name = request.name
         logger.info("Running %s (pid %d): %s", name, process.pid, " ".join(request.command))
-        self.processes.add(process)
         output = asyncio.ensure_future(_forward(process, writer))
         hangup = asyncio.ensure_future(_hangup(reader))
         try:
@@ -79,6 +83,11 @@ class Runner:
         logger.info("%s (pid %d) ended with status %s", name, process.pid, process.returncode)
         with suppress(OSError):
             await _send(writer, Reply(status=process.returncode))
+
+
+def _kill_group(process: asyncio.subprocess.Process) -> None:
+    with suppress(ProcessLookupError, PermissionError):
+        os.killpg(process.pid, signal.SIGKILL)
 
 
 async def _send(writer: asyncio.StreamWriter, reply: Reply) -> None:
