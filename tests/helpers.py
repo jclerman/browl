@@ -244,16 +244,20 @@ def turtle(iri: str, *imports: str, extra: str = "") -> str:
 
 
 @asynccontextmanager
-async def serve_runs(directory: Path) -> AsyncIterator[Path]:
-    """Serve the sandbox's runs in this process, on this event loop, on a socket in the directory, which it yields."""
+async def serve_runs(directory: Path, runner: Runner | None = None) -> AsyncIterator[Path]:
+    """Serve the sandbox's runs in this process, on this event loop, on a socket in the directory, which it yields.
+
+    It stops as the runner's `serve` does. Give a runner to reach into it.
+    """
     socket = directory / "socket"
-    runner = Runner()
+    runner = runner or Runner()
     server = await asyncio.start_unix_server(runner.handle, socket)
     try:
         yield socket
     finally:
         server.close()
         runner.kill_all()
+        await runner.wait_for_starts()
 
 
 WAIT_S = 10.0

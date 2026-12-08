@@ -11,13 +11,14 @@ import sys
 import time
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import pytest
 
 import browl.ofn
 import browl.process
 import browl.robot
+import browl.sandbox
 from browl.jobtypes import Reasoner, StageError
 from browl.process import run_process
 from browl.robot import reasoning_stage
@@ -278,7 +279,8 @@ async def test_runner_shutdown(runner_process: RunnerProcess, short_dir: Path) -
     """Check that the runner, on SIGTERM, kills the process groups it runs and exits, and that their runs fail.
 
     It mustn't wait for a group that ignores SIGTERM, as `stop_group` would, which logs a warning after `TERM_GRACE_S`.
-    The warning tells, not the time the runner takes to exit, which a loaded machine can make long (#227).
+    So the test checks for that warning, not how long the runner takes to exit, which a loaded machine can stretch
+    (#227).
     """
     process, socket, log = runner_process
     pid = short_dir / "pid"
@@ -294,21 +296,49 @@ async def test_runner_shutdown(runner_process: RunnerProcess, short_dir: Path) -
     assert await left_in_group(pgid) == []
 
 
-async def test_run_started_while_stopping(short_dir: Path) -> None:
-    """Check that a run that starts after the runner's `kill_all` is killed at once, not left to its time limit.
-
-    Such a run is one that starts as the runner gets SIGTERM, after `kill_all` but before it exits (#227).
-    """
+async def test_run_refused_while_stopping(short_dir: Path) -> None:
+    """Check that a run requested after the runner's `kill_all`, as it gets SIGTERM, is refused, not started (#227)."""
     runner = Runner()
-    socket = short_dir / "socket"
-    server = await asyncio.start_unix_server(runner.handle, socket)
-    try:
+    async with serve_runs(short_dir, runner) as socket:
         runner.kill_all()
-        completed, _ = await sandboxed(socket, "trap '' TERM; sleep 60")
-    finally:
-        server.close()
+        with pytest.raises(StageError, match=r"^the tool sandbox couldn't run process: the tool sandbox is stopping$"):
+            await sandboxed(socket, "true")
+
+
+async def test_run_starting_while_stopping(
+    short_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Check that the runner, stopping, waits for a run still starting, then kills its whole group at once.
+
+    Were the runner to exit first, the start would be cancelled, and asyncio then kills only the process, not its group
+    (#227). A stub holds the start after the process has started, as a loaded machine can.
+    """
+    released = asyncio.Event()
+    start_process = browl.sandbox.start_process
+
+    async def held(*args: Any, **kwargs: Any) -> asyncio.subprocess.Process:
+        process = await start_process(*args, **kwargs)
+        await released.wait()
+        return process
+
+    monkeypatch.setattr(browl.sandbox, "start_process", held)
+    pid = short_dir / "pid"
+    runner = Runner()
+    async with serve_runs(short_dir, runner) as socket:
+        run = asyncio.create_task(sandboxed(socket, f"trap '' TERM; sleep 60 & echo $$ > {pid}; wait"))
+        pgid = await wait_for(pid, run)
+        runner.kill_all()
+        starts = asyncio.create_task(runner.wait_for_starts())
+        await asyncio.sleep(0)
+        assert not starts.done()
+        released.set()
+        await starts
+        completed, _ = await run
     assert completed.status == -signal.SIGKILL
     assert not completed.timed_out
+    assert await left_in_group(pgid) == []
+    assert "still starting" not in caplog.text
+    assert "didn't exit on SIGTERM" not in caplog.text
 
 
 async def test_robot_in_sandbox(

@@ -6,6 +6,9 @@ the client sends a `browl.process.Request` as one JSON line; the runner starts t
 line as a `Reply`, `{"line": "..."}`. Once the process ends, or the client closes its side of the connection, the runner
 stops what's left of the group and sends `{"status": <exit status>}`. A request it can't run gets `{"error": "..."}`.
 
+On SIGTERM or SIGINT, the runner kills every process group it started, refuses new runs, and waits for those still
+starting, killing each group as it starts, before it exits (#227).
+
 The client (`run_process` with `sandbox`) keeps the time limit and the free-space watch.
 """
 
@@ -21,18 +24,23 @@ from browl.process import READ_BYTES, Reply, Request, output_lines, start_proces
 
 logger = logging.getLogger(__name__)
 
+STARTS_S = 10.0
+"""How long the runner, stopping, waits for runs still starting; only a guard against a hang, since starts are quick."""
+
 
 class Runner:
     """Runs each connection's command, and stops every process group it started when it shuts down.
 
     Attributes:
         processes: The processes running.
-        stopping: Whether `kill_all` has run, so a process that starts later is killed at once.
+        stopping: Whether `kill_all` has run, so no run starts, and a process still starting is killed once it has.
     """
 
     def __init__(self) -> None:  # noqa: D107
         self.processes: set[asyncio.subprocess.Process] = set()
         self.stopping = False
+        self._starting = 0
+        self._starts_ended = asyncio.Event()  # set once stopping with no process starting
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         """Serve one run."""
@@ -44,10 +52,44 @@ class Runner:
                 await writer.wait_closed()
 
     def kill_all(self) -> None:
-        """Kill every process group still running, and from now on each as it starts."""
+        """Kill every process group still running, and from now on each as it starts; refuse new runs."""
         self.stopping = True
         for process in self.processes:
             _kill_group(process)
+        self._note_starts()
+
+    async def wait_for_starts(self) -> None:
+        """Wait, after `kill_all`, for the processes still starting to start, and so be killed.
+
+        Stopping the event loop would cancel a start, and asyncio then kills only the process, not its group (#227).
+        No start begins once `stopping` is set, and one in progress doesn't wait on the process, so this ends quickly;
+        if it takes `STARTS_S`, it logs a warning and returns.
+        """
+        try:
+            async with asyncio.timeout(STARTS_S):
+                await self._starts_ended.wait()
+        except TimeoutError:
+            logger.warning("Runs still starting after %s s: %d", STARTS_S, self._starting)
+
+    def _note_starts(self) -> None:
+        if self.stopping and not self._starting:
+            self._starts_ended.set()
+
+    async def _start(self, request: Request) -> asyncio.subprocess.Process:
+        """Start a request's process, unless stopping; if the runner stops meanwhile, kill its group once started."""
+        if self.stopping:
+            raise ValueError("the tool sandbox is stopping")
+        self._starting += 1
+        try:
+            process = await start_process(request.command, request.env)
+            # No await since start_process returned, so kill_all either saw this process or set stopping (#227).
+            self.processes.add(process)
+            if self.stopping:
+                _kill_group(process)
+            return process
+        finally:
+            self._starting -= 1
+            self._note_starts()
 
     async def _run(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
@@ -57,15 +99,12 @@ class Runner:
             if not line.endswith(b"\n"):
                 raise ValueError("the connection closed before the request ended")
             request = Request.model_validate_json(line)
-            process = await start_process(request.command, request.env)
+            process = await self._start(request)
         except (ValueError, OSError) as error:  # pydantic's ValidationError is a ValueError
             logger.warning("Refused a request: %s", error)
             with suppress(OSError):
                 await _send(writer, Reply(error=str(error)))
             return
-        self.processes.add(process)
-        if self.stopping:  # it started as the runner stopped, after kill_all (#227)
-            _kill_group(process)
         name = request.name
         logger.info("Running %s (pid %d): %s", name, process.pid, " ".join(request.command))
         output = asyncio.ensure_future(_forward(process, writer))
@@ -127,6 +166,7 @@ async def serve(socket: Path) -> None:
     finally:
         server.close()  # not wait_closed(), which waits for the runs
         runner.kill_all()
+        await runner.wait_for_starts()
     logger.info("Stopped")
 
 
