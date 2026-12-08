@@ -1,6 +1,7 @@
 """Browser tests: what only a browser running browl's scripts shows (the hash-IRI script, htmx, no-JS fallbacks).
 
-They drive headless Chromium through Playwright against the app on a live server (`live_server`).
+They drive headless Chromium, or WebKit (`make test-webkit`), through Playwright against the app on a live server
+(`live_server`).
 """
 
 import asyncio
@@ -289,7 +290,7 @@ def test_iri_redirect_special_fragment(page: Page, server: LiveServer, request: 
     """Check that the fallback route's redirect for a hash IRI with `{` `}` in its fragment lands on the entity."""
     if in_webkit(page):
         reason = "WebKit escapes `{` `}` in a redirect's fragment, which the lookup doesn't match (#229)"
-        request.applymarker(pytest.mark.xfail(reason=reason, strict=True))
+        request.applymarker(pytest.mark.xfail(reason=reason, raises=AssertionError, strict=True))
     page.goto(f"{server.url}/_browl/iri?iri={urllib.parse.quote(SPECIAL, safe='')}")
     expect(page.locator("main h1")).to_have_text(SPECIAL)
 
@@ -854,15 +855,15 @@ def in_webkit(page: Page) -> bool:
 
 
 def clicks_focus(page: Page) -> bool:
-    """Return whether a click focuses the link or button clicked: not in WebKit on macOS, as in Safari."""
+    """Return whether a click focuses the link or button clicked: not in WebKit, as in Safari on macOS."""
     return not in_webkit(page)
 
 
 def tab_key(page: Page) -> str:
     """Return the key that moves the focus to the next control of any kind: Alt+Tab in WebKit.
 
-    WebKit's Tab, like Safari's by default, moves only between text boxes and the like, skipping links, buttons and
-    checkboxes.
+    WebKit's Tab, like Safari's on macOS by default, moves only between text boxes and the like, skipping links,
+    buttons and checkboxes.
     """
     return "Alt+Tab" if in_webkit(page) else "Tab"
 
@@ -1085,13 +1086,13 @@ def test_selected_tab_not_fetched(page: Page, server: LiveServer) -> None:
     assert [query_of(url).get("tab") for url in requests] == [["usage"], None]
 
 
-@pytest.mark.chromium_only(reason="WebKit on macOS doesn't focus a clicked link, as Safari doesn't")
 def test_first_click_focuses_tab(page: Page, server: LiveServer) -> None:
-    """Check that a tab opened by a first click keeps the focus, in the Tab sequence (#92, S3)."""
+    """Check that a tab opened by a first click is in the Tab sequence, with the focus if a click gives it (#92, S3)."""
     page.goto(f"{server.url}/example.org/plain")
     tab(page, "Usage").click()
     expect_selected(page, "Usage")
-    expect(tab(page, "Usage")).to_be_focused()
+    if clicks_focus(page):
+        expect(tab(page, "Usage")).to_be_focused()
     expect(tab(page, "Usage")).to_have_attribute("tabindex", "0")
 
 
@@ -2870,7 +2871,8 @@ def go_to(page: Page, number: str) -> None:
 def test_usage_next_swaps_panel(page: Page, paged: LiveServer) -> None:
     """Check that Next fetches only the next page's panel, swaps it in and pushes its URL, without a page load.
 
-    The panel scrolls to its top, and the focus stays on Next, or goes to the panel if the last page has none.
+    The panel scrolls to its top, and the focus stays on Next, or goes to the panel if the last page has none. In
+    WebKit, where a click doesn't focus the link, the panel has the focus throughout.
     """
     page.goto(f"{paged.url}{THING}?tab=usage&page=3")
     mark(page)
@@ -2887,9 +2889,7 @@ def test_usage_next_swaps_panel(page: Page, paged: LiveServer) -> None:
     assert page.evaluate("history.length") == length + 1
     expect(page.locator("main h1")).to_have_count(1)  # the panel alone, not a page inside the page
     assert panel.evaluate("(each) => each.scrollTop") == 0
-    if not clicks_focus(page):
-        return  # the rest is about the focus, which a click doesn't give the link here
-    expect(pager_link(page, "Next page")).to_be_focused()
+    expect(pager_link(page, "Next page") if clicks_focus(page) else panel).to_be_focused()
     pager_link(page, "Next page").click()
     expect_usage_page(page, 5)
     expect(panel).to_be_focused()
@@ -3125,9 +3125,7 @@ ALT_CLICK = pytest.param(
     marks=pytest.mark.chromium_only(
         reason="Playwright's WebKit follows an Alt-click as a plain click; Safari downloads"
     ),
-    id="Alt",
 )
-"""An Alt-click, which downloads the link."""
 
 
 @pytest.mark.parametrize("name", ["Previous page", "Next page"])
@@ -5592,6 +5590,19 @@ def test_remove_admin_fails(page: Page, live_server: Callable[[FastAPI], LiveSer
 PHONE_WIDTHS = [320, 390]
 """Phone screen widths to check pages at: a small phone's, and a common one's."""
 
+PHONE_FONTS = [
+    pytest.param(16, id="default-font"),
+    pytest.param(
+        24,
+        marks=pytest.mark.chromium_only(
+            reason="WebKit can't set its default font size without CDP, and a root font size doesn't move media "
+            "queries' breakpoints"
+        ),
+        id="large-font",
+    ),
+]
+"""Font sizes to check pages at: the browser's default, and a raised one (`assert_fits_phone`)."""
+
 PHONE_PAGES = [
     "/example.org/onto",
     "/example.org/onto?tab=usage",
@@ -5608,7 +5619,7 @@ Paged search results and the Individuals list need fixtures of their own: `test_
 """
 
 
-@pytest.mark.parametrize("font", [16, 24], ids=["default-font", "large-font"])
+@pytest.mark.parametrize("font", PHONE_FONTS)
 @pytest.mark.parametrize("width", PHONE_WIDTHS)
 @pytest.mark.parametrize("path", PHONE_PAGES)
 def test_fits_phone_width(page: Page, server: LiveServer, path: str, width: int, font: int) -> None:
@@ -5627,22 +5638,20 @@ def test_fits_phone_width(page: Page, server: LiveServer, path: str, width: int,
 def assert_fits_phone(page: Page, url: str, width: int, font: int) -> None:
     """Open a page at a phone's width and a font size, and check that it fits, also with the menu open.
 
-    The font size is the browser's default, set through a CDP session; WebKit has none, so there it's the root's, which
-    every size in rem follows just the same.
+    The font size is the browser's default, which every size in rem, media queries' too, follows. It's set through a
+    CDP session, so in WebKit only the default, 16, can be checked (`PHONE_FONTS`).
     """
     if not in_webkit(page):
         page.context.new_cdp_session(page).send("Page.setFontSizes", {"fontSizes": {"standard": font}})
     page.set_viewport_size({"width": width, "height": 700})
     page.goto(url)
-    if in_webkit(page):
-        page.add_style_tag(content=f":root {{ font-size: {font}px; }}")
     assert rem(page) == font
     assert_fits(page)
     page.locator(".site-menu summary").click()
     assert_fits(page)
 
 
-@pytest.mark.parametrize("font", [16, 24], ids=["default-font", "large-font"])
+@pytest.mark.parametrize("font", PHONE_FONTS)
 @pytest.mark.parametrize("width", PHONE_WIDTHS)
 def test_paged_search_fits_phone_width(page: Page, searchable: LiveServer, width: int, font: int) -> None:
     """Check that a results page with a pager fits a phone's width (#221)."""

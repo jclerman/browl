@@ -57,8 +57,7 @@ poetry run pytest -m browser --headed --slowmo 500
 
 `make test-webkit` runs them in WebKit, Safari's engine, instead, installing it first (`make webkit`, about 70 MB); run
 it on macOS before merging a UI change ([`docs/CODING-STANDARDS.md`](docs/CODING-STANDARDS.md)). On Linux, WebKit
-needs its own system libraries: `poetry run playwright install-deps webkit`. A test that can't run in WebKit, such as
-one that uses a CDP session, is marked `chromium_only`, with the reason, which the skip reports.
+needs its own system libraries: `poetry run playwright install-deps webkit`.
 
 ## Running the app
 

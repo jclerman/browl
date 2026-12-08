@@ -47,11 +47,9 @@ test: $(if $(ROBOT_JAR),,$(ROBOT_JAR_CACHE)) $(if $(JENA_HOME),,$(JENA_STAMP)) b
 test-contexts: $(if $(ROBOT_JAR),,$(ROBOT_JAR_CACHE)) $(if $(JENA_HOME),,$(JENA_STAMP)) browser  ## Run tests, also recording which test covered each line (slower)
 	COVERAGE_CORE=ctrace poetry run pytest --cov --cov-context=test --numprocesses $(TEST_WORKERS) --dist $(TEST_DIST)
 
-# The browser tests in WebKit, Safari's engine, rather than Chromium, to catch what Safari does differently, such as not
-# focusing a clicked button (#226). Run on macOS before merging a UI change (docs/CODING-STANDARDS.md): Linux's WebKit
-# is another port, without some of macOS's behaviours. Without --cov: they cover only part of the package.
+# Without --cov: the browser tests cover only part of the package. Chromium too: some tests run it in an inner pytest.
 .PHONY: test-webkit
-test-webkit: $(if $(ROBOT_JAR),,$(ROBOT_JAR_CACHE)) $(if $(JENA_HOME),,$(JENA_STAMP)) webkit  ## Run the browser tests in WebKit, Safari's engine, in parallel (TEST_WORKERS)
+test-webkit: $(if $(ROBOT_JAR),,$(ROBOT_JAR_CACHE)) $(if $(JENA_HOME),,$(JENA_STAMP)) browser webkit  ## Run the browser tests in WebKit, Safari's engine, in parallel (TEST_WORKERS)
 	poetry run pytest -m browser --browser webkit --numprocesses $(TEST_WORKERS) --dist $(TEST_DIST)
 
 # Runs tests repeatedly under harsher conditions, to find flaky ones (docs/STRESS-TESTING.md): TESTS selects them, as

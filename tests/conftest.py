@@ -60,7 +60,7 @@ pytest_plugins = ["pytester", "tests.leaks"]
 
 
 STRAY_MARKS = pytest.StashKey[str]()
-"""Why a test fails: it has a mark of `FIXTURE_MARKS` without the fixture that gives it."""
+"""Why a test fails: it has a mark of `FIXTURE_MARKS` without the fixture that gives it, or misuses `chromium_only`."""
 CALL_REPORT = pytest.StashKey[pytest.TestReport]()
 """The report of a test's call (`pytest_runtest_makereport`)."""
 
@@ -71,9 +71,9 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> Generator[None]:
 
     Marks: a test that uses a fixture of `FIXTURE_MARKS`, directly or through another fixture, gets that fixture's
     mark, so `pytest -m "not fuseki"` and the like can select or skip it. A test given one of these marks by hand,
-    without the fixture, is an error. It's recorded here, and the test fails when it runs (`pytest_runtest_setup`),
-    reported under its own name. Failing here, during collection, would crash an xdist worker with an internal
-    error that names some other test.
+    without the fixture, is an error, as is a `chromium_only` mark without a reason or the `browser` fixture. It's
+    recorded here, and the test fails when it runs (`pytest_runtest_setup`), reported under its own name. Failing
+    here, during collection, would crash an xdist worker with an internal error that names some other test.
 
     Order: this hook wraps the other `pytest_collection_modifyitems` hooks. The marking runs before them, because
     one of them applies `-m`, which selects tests by their marks and deselects the rest, so the marks must be there
@@ -91,8 +91,14 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> Generator[None]:
                 item.add_marker(mark)
             elif item.get_closest_marker(mark):
                 stray.append(f"`{mark}` without the `{fixture}` fixture")
-        if stray:
-            item.stash[STRAY_MARKS] = f"marked {', '.join(stray)}; use the fixture, which gives the mark"
+        problems = [f"marked {', '.join(stray)}; use the fixture, which gives the mark"] if stray else []
+        if mark := item.get_closest_marker("chromium_only"):
+            if "browser" not in fixtures:
+                problems.append("marked `chromium_only` without the `browser` fixture")
+            if not chromium_only_reason(mark):
+                problems.append("marked `chromium_only` without a reason")
+        if problems:
+            item.stash[STRAY_MARKS] = "; ".join(problems)
     yield
     if stress.SHUFFLE_SEED is not None:
         items[:] = stress.shuffle(items, lambda item: item.nodeid.split("::")[0], stress.SHUFFLE_SEED)
@@ -114,22 +120,19 @@ def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestR
 
 @pytest.hookimpl(tryfirst=True)  # before its fixtures are set up
 def pytest_runtest_setup(item: pytest.Item) -> None:
-    """Fail a test marked without the fixture that gives the mark; skip one marked `chromium_only` in another browser.
-
-    `chromium_only(reason)` is for what only Chromium can do (e.g. CDP sessions), or where WebKit differs on purpose,
-    as Safari does; the reason says which (`make test-webkit`, docs/CODING-STANDARDS.md).
-    """
+    """Fail a test whose marks are misused (`STRAY_MARKS`); skip one marked `chromium_only` in another browser."""
     if reason := item.stash.get(STRAY_MARKS, None):
         pytest.fail(reason, pytrace=False)
-    if (mark := item.get_closest_marker("chromium_only")) and browser_of(item) not in (None, "chromium"):
-        pytest.skip(f"Chromium only: {mark.kwargs['reason']}")
-
-
-def browser_of(item: pytest.Item) -> str | None:
-    """Return the browser a test runs in (pytest-playwright's `browser_name`), or None if it uses none."""
     callspec = getattr(item, "callspec", None)
-    name: str | None = callspec.params.get("browser_name") if callspec else None
-    return name
+    browser = callspec.params.get("browser_name") if callspec else None  # pytest-playwright's
+    if (mark := item.get_closest_marker("chromium_only")) and browser not in (None, "chromium"):
+        pytest.skip(f"Chromium only: {chromium_only_reason(mark)}")
+
+
+def chromium_only_reason(mark: pytest.Mark) -> str | None:
+    """Return a `chromium_only` mark's reason, given by keyword or position."""
+    reason: str | None = mark.kwargs.get("reason", mark.args[0] if mark.args else None)
+    return reason
 
 
 @pytest.fixture
@@ -262,14 +265,17 @@ def browser(launch_browser: Callable[[], Browser], browser_name: str) -> Iterato
 
 
 @pytest.fixture
-def page(page: Page, request: pytest.FixtureRequest) -> Iterator[Page]:
+def page(page: Page, browser_name: str, request: pytest.FixtureRequest) -> Iterator[Page]:
     """Yield pytest-playwright's page, under `tests/stress.py`'s switches, if they're set.
 
     Under `BROWL_TEST_LATENCY` or `BROWL_TEST_NAV_DELAY`, fail a test that passed if one of the page's navigations was
     aborted (`stress.watch_aborts`). Under `BROWL_TEST_NAV_DELAY`, turn the page's HTTP cache off, and under
     `BROWL_TEST_CPU_THROTTLE`, slow its CPU down, through a CDP session; `keep_media` keeps `page.emulate_media`
-    working with the session attached.
+    working with the session attached. These switches need Chromium; in another browser, the test fails.
     """
+    if browser_name != "chromium" and (switches := chromium_switches()):
+        message = f"{', '.join(switches)}: only in Chromium, not {browser_name} (docs/STRESS-TESTING.md)"
+        pytest.fail(message, pytrace=False)
     aborted = stress.watch_aborts(page) if stress.LATENCY or stress.NAV_DELAY else None
     if stress.NAV_DELAY or stress.CPU_THROTTLE != 1:
         session = page.context.new_cdp_session(page)
@@ -288,6 +294,16 @@ def page(page: Page, request: pytest.FixtureRequest) -> Iterator[Page]:
     call = request.node.stash.get(CALL_REPORT, None)
     if aborted and not (call and call.failed):
         pytest.fail(f"navigations aborted, likely by another started while they were under way (#203): {aborted}")
+
+
+def chromium_switches() -> list[str]:
+    """Return the stress switches set that need Chromium: its CDP sessions, or its `net::ERR_ABORTED`."""
+    switches = {
+        stress.LATENCY_ENV: stress.LATENCY is not None,
+        stress.NAV_DELAY_ENV: stress.NAV_DELAY is not None,
+        stress.CPU_THROTTLE_ENV: stress.CPU_THROTTLE != 1,
+    }
+    return [name for name, on in switches.items() if on]
 
 
 def keep_media(page: Page, session: CDPSession) -> None:

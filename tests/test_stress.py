@@ -19,7 +19,7 @@ from playwright.sync_api import Browser
 from playwright.sync_api import Error as PlaywrightError
 
 from tests import stress
-from tests.conftest import keep_media
+from tests.conftest import chromium_switches, keep_media
 from tests.helpers import LiveServer, StaticServer, run_apart
 from tests.stress import Flaky
 
@@ -473,6 +473,28 @@ def test_main_warns_of_ignored(
     assert messages[0] == warning
     assert messages[-1] == warning
     assert any("tests.test_y::test_d" in message for message in messages)
+
+
+@pytest.mark.parametrize(
+    ("latency", "nav_delay", "throttle", "switches"),
+    [
+        (None, None, 1.0, []),
+        ((0.0, 0.0), None, 1.0, [stress.LATENCY_ENV]),
+        (None, (0.0, 1.0), 4.0, [stress.NAV_DELAY_ENV, stress.CPU_THROTTLE_ENV]),
+    ],
+)
+def test_chromium_switches(
+    monkeypatch: pytest.MonkeyPatch,
+    latency: tuple[float, float] | None,
+    nav_delay: tuple[float, float] | None,
+    throttle: float,
+    switches: list[str],
+) -> None:
+    """Check that `chromium_switches` names the switches set that need Chromium, which `page` fails a test under."""
+    monkeypatch.setattr(stress, "LATENCY", latency)
+    monkeypatch.setattr(stress, "NAV_DELAY", nav_delay)
+    monkeypatch.setattr(stress, "CPU_THROTTLE", throttle)
+    assert chromium_switches() == switches
 
 
 @pytest.mark.chromium_only(reason="it attaches a CDP session")
