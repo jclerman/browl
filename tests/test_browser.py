@@ -2898,7 +2898,21 @@ def test_usage_form_swaps_panel(page: Page, paged: LiveServer) -> None:
     expect(page).to_have_url(f"{paged.url}{THING}?tab=usage")
     expect_usage_page(page, 1)
     expect(number).to_be_focused()
+
     assert marked(page)
+
+
+def test_usage_form_caret_after_number(page: Page, paged: LiveServer) -> None:
+    """Check that after Enter swaps a page in, the caret is after the number, so Backspace and a digit edit it."""
+    page.goto(f"{paged.url}{THING}?tab=usage&page=2")
+    number = pager(page).get_by_role("spinbutton")
+    go_to(page, "3")
+    expect(page).to_have_url(f"{paged.url}{THING}?tab=usage&page=3")  # swapped in: the box shows 3 before, too
+    settled(page)
+    expect(number).to_be_focused()
+    page.keyboard.press("Backspace")
+    page.keyboard.type("2")
+    expect(number).to_have_value("2")  # "23" if the caret were before the number
 
 
 def test_usage_form_leading_zero_and_page_shown(page: Page, paged: LiveServer) -> None:
