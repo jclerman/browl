@@ -9,13 +9,15 @@ running out (-XX:+ExitOnOutOfMemoryError, exit code 3); a run that runs out goes
 
 Usage, from the repo root, with JAVA_HOME pointing at Java 21:
     poetry run python research/P-35/heap.py collect URL NAME [--top N] [--sample N] [--iri IRI ...]
+    poetry run python research/P-35/heap.py sweep URL NAME [--keep N]
     poetry run python research/P-35/heap.py synth [--mb 1 4 16 64]
     poetry run python research/P-35/heap.py measure INPUTS... --heap 512m 256m 128m [--runs N] [--label LABEL]
 
 `collect` reads each sampled entity's Overview fragment (`browl.axioms.fetch_fragment`) and its Usage tab's first page's
 fragments (`browl.usage_tab.fetch_usage_fragments`) from a store S-7's Fuseki serves as /gen-1: the `--top` most-used
 entities, a random `--sample` of the rest, and any `--iri`. It first builds the derived database and usage table, with
-browl's own code, in data/NAME/, unless they're there. It writes data/NAME.pickle. `synth` writes
+browl's own code, in data/NAME/, unless they're there. It writes data/NAME.pickle. `sweep` records the size of every
+entity's Overview fragment and every Usage page's fragments, and keeps the largest as inputs. `synth` writes
 data/synthetic.pickle. `measure` writes data/measure-LABEL.json: per heap size, the worker's baseline (heap after a
 warm-up and a GC, and resident memory), and per input its peak heap (the sum of the heap pools' peaks, so an upper
 bound), render time and GC time.
@@ -23,6 +25,7 @@ bound), render time and GC time.
 
 import argparse
 import asyncio
+import heapq
 import json
 import math
 import os
@@ -135,6 +138,113 @@ async def collect(url: str, name: str, top: int, sample: int, extra: list[str]) 
     (DATA / f"{name}.pickle").write_bytes(pickle.dumps(inputs))
     sizes = sorted(each["bytes"] for each in inputs)
     print(json.dumps({"inputs": len(inputs), "skipped": skipped, "bytes": summary(sizes)}, indent=1))
+
+
+async def sweep(url: str, name: str, keep: int) -> None:
+    """Fetch every entity's Overview fragment and every page of its Usage tab, recording their sizes.
+
+    Needs the derived database and usage table `collect` built. Writes data/NAME-sweep.json (the sizes' distribution
+    per kind, the largest, and what was refused), and data/NAME-largest.pickle: the `keep` largest inputs of each kind,
+    for `measure`.
+    """
+    from browl import usage_tab
+    from browl.axioms import TooManyAxiomsError, fetch_fragment
+    from browl.derived import DerivedReader, derived_path
+    from browl.fuseki import FusekiClient
+    from browl.precache.keys import build_keys
+    from browl.precache.stage import HOOKS
+    from browl.settings import Settings
+    from browl.usage_tables import UsageTables, table_path
+    from browl.usages import UsageStore, read_table_page
+
+    data_dir = DATA / name
+    settings = Settings.model_validate(
+        {"BASE_URL": "http://purl.obolibrary.org/obo/", "AUTH_DISABLED": True, "DATA_DIR": str(data_dir)}
+    )
+    keys = build_keys(settings, HOOKS)
+    dataset = f"gen-{GENERATION}"
+    with sqlite3.connect(derived_path(data_dir, GENERATION)) as derived:
+        ids = dict(derived.execute("SELECT id, iri FROM entity"))
+    with sqlite3.connect(table_path(data_dir, GENERATION)) as table:
+        listed = table.execute("SELECT entity, listed FROM usage_count WHERE listed > 0").fetchall()
+    iris = sorted(set(ids.values()))
+    sizes: dict[str, list[int]] = {"overview": [], "usage": []}
+    largest: dict[str, list[tuple[int, int, dict[str, Any]]]] = {"overview": [], "usage": []}
+    refused: list[tuple[str, str, int, str]] = []
+    began = time.monotonic()
+
+    def record(kind: str, each: dict[str, Any]) -> None:
+        sizes[kind].append(each["bytes"])
+        heap = largest[kind]
+        item = (each["bytes"], len(sizes[kind]), each)  # the count breaks ties, so dicts are never compared
+        if len(heap) < keep:
+            heapq.heappush(heap, item)
+        elif item > heap[0]:
+            heapq.heapreplace(heap, item)
+
+    def progress(done: int, total: int, what: str) -> None:
+        if done % 2000 == 0:
+            print(f"{what}: {done:,} of {total:,} after {time.monotonic() - began:.0f} s", flush=True)
+
+    async with httpx2.AsyncClient(base_url=url, timeout=600) as http:
+        sparql = FusekiClient(http)
+        for done, iri_ in enumerate(iris):
+            progress(done, len(iris), "overviews")
+            try:
+                fragment = await fetch_fragment(sparql, dataset, iri_)
+            except TooManyAxiomsError as error:
+                refused.append((iri_, "overview", 1, str(error)))
+                continue
+            record("overview", overview_input(name, iri_, fragment.ntriples))
+        tables = UsageTables(data_dir, sparql, keys)
+        tables.key = "bench"  # as `collect` built it
+        reader = DerivedReader(data_dir, keys)
+        store = UsageStore(sparql, reader, GENERATION, "", tables)
+        pages = [
+            (ids[entity], page) for entity, count in listed for page in range(math.ceil(count / usage_tab.PAGE_USAGES))
+        ]
+        for done, (iri_, page) in enumerate(pages):
+            progress(done, len(pages), "usage pages")
+            first = page * usage_tab.PAGE_USAGES
+            table_page = await read_table_page(store, iri_, first, first + usage_tab.PAGE_USAGES)
+            if table_page is None or not table_page.usages:
+                continue
+            try:
+                fragments = await usage_tab.fetch_usage_fragments(store, iri_, table_page.usages)
+            except TooManyAxiomsError as error:
+                refused.append((iri_, "usage", page + 1, str(error)))
+                continue
+            groups = usage_tab._grouped(table_page.usages)
+            subjects = {str(subject): len(each) for subject, each in groups if subject is not None}
+            args = (fragments.subject, fragments.general, iri_, subjects, fragments.annotations, fragments.assertions)
+            size = sum(len(part) for part in args if isinstance(part, bytes))
+            record(
+                "usage", {"source": name, "kind": "usage", "iri": iri_, "page": page + 1, "args": args, "bytes": size}
+            )
+        reader.close()
+        await tables.close()
+    kept = [each for kind in largest for _, _, each in sorted(largest[kind], key=lambda item: -item[0])]
+    DATA.mkdir(exist_ok=True)
+    (DATA / f"{name}-largest.pickle").write_bytes(pickle.dumps(kept))
+    result = {
+        "seconds": round(time.monotonic() - began),
+        "refused": refused,
+        **{
+            kind: {
+                "inputs": len(values),
+                "bytes": summary(values) | {"p99": sorted(values)[math.ceil(0.99 * len(values)) - 1]},
+                "over_1MB": sum(value > 2**20 for value in values),
+                "largest": [
+                    {"iri": each["iri"], "page": each.get("page"), "bytes": each["bytes"]}
+                    for each in kept
+                    if each["kind"] == kind
+                ][:10],
+            }
+            for kind, values in sizes.items()
+        },
+    }
+    (DATA / f"{name}-sweep.json").write_text(json.dumps(result, indent=1))
+    print(json.dumps(result, indent=1))
 
 
 def triple(s: str, p: str, o: str) -> str:
@@ -416,6 +526,10 @@ def main() -> None:
     collecting.add_argument("--top", type=int, default=30)
     collecting.add_argument("--sample", type=int, default=300)
     collecting.add_argument("--iri", action="append", default=[])
+    sweeping = commands.add_parser("sweep")
+    sweeping.add_argument("url")
+    sweeping.add_argument("name")
+    sweeping.add_argument("--keep", type=int, default=20)
     making = commands.add_parser("synth")
     making.add_argument("--mb", type=int, nargs="+", default=[1, 4, 16, 64])
     measuring = commands.add_parser("measure")
@@ -427,6 +541,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "collect":
         asyncio.run(collect(args.url, args.name, args.top, args.sample, args.iri))
+    elif args.command == "sweep":
+        asyncio.run(sweep(args.url, args.name, args.keep))
     elif args.command == "synth":
         made = synthetic(args.mb)
         DATA.mkdir(exist_ok=True)

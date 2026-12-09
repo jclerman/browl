@@ -61,6 +61,31 @@ docker run --rm --cpus=2 --memory=4g -v "$PWD/research/P-35:/work/research/P-35"
   when it has room, so it's not what a render needs. What counts is the smallest heap at which every input renders
   without slowing down.
 
+### Every input in Uberon and HPO
+
+`heap.py sweep` fetched every entity's Overview fragment and every page of every Usage tab, recording sizes only
+(Uberon 261 s, HPO 247 s), and kept the 20 largest of each kind; `measure` then rendered those 80 in the app's
+container.
+
+| Ontology | Kind | Inputs | p50 / p95 / p99 / max | Largest |
+| --- | --- | --- | --- | --- |
+| Uberon | Overview | 27,363 | 5.4 / 12 / 19 / 350 KB | NCBITaxon_9606 (human, in taxon constraints), 158 KB NCBITaxon_40674 |
+| Uberon | Usage page | 26,013 | 9.5 / 66 / 85 / 240 KB | RO_0002568 page 1; RO_0002373, RO_0002372 page 5 (200 KB) |
+| HPO | Overview | 33,134 | 3.2 / 7.9 / 11 / 37 KB | CL_0000831 |
+| HPO | Usage page | 24,007 | 3.7 / 62 / 169 / 232 KB | BFO_0000066 page 1; RO_0000052 page 82 (224 KB) |
+
+None was refused by the count limits, and none is over 1 MB. The 80 largest, Serial collector, 2 CPUs and 4 GB:
+
+| JVM options | Heap | Failed | Render ms p50 / p95 / max | RSS |
+| --- | --- | --- | --- | --- |
+| Serial | 64 MB | none | 12 / 20 / 48 | 253 MB |
+| Serial | 32 MB | none | 17 / 33 / 51 | 242 MB |
+| Serial, C1 only | 64 MB | none | 17 / 37 / 39 | 222 MB |
+| Serial, C1 only | 32 MB | none | 29 / 40 / 56 | 214 MB |
+
+So the largest real input, 350 KB, is a twelfth of the 4 MB limit proposed below, and renders in under 60 ms at a
+32 MB heap.
+
 ### Synthetic inputs at browl's limits
 
 Render time in ms at each heap size; ✗ ran out of heap.
@@ -189,8 +214,8 @@ What each lever saved, real inputs at a 64 MB heap:
 
 ## What it suggests for P-35
 
-- **A byte limit for a render's input, below `CONSTRUCT_MAX_BYTES`.** The largest real input was 173 KB; a limit of
-  about 4 MB is over 20 times that, renders in under 100 ms at every heap tried, and bounds a worker's heap. Over the
+- **A byte limit for a render's input, below `CONSTRUCT_MAX_BYTES`.** The largest real input was 350 KB; a limit of
+  about 4 MB is over 10 times that, renders in under 100 ms at every heap tried, and bounds a worker's heap. Over the
   limit, the panel gets the "too many axioms" note, as for the count limits, without using a worker.
 - **The Serial collector, with a heap of 64–128 MB.** One render at a time gains nothing from G1's concurrency, and
   Serial keeps a worker 50 MB smaller at 128 MB. With a 4 MB limit, 64 MB holds every input here; 128 MB leaves room
@@ -201,9 +226,11 @@ What each lever saved, real inputs at a 64 MB heap:
   The web process drops by the JVM it no longer starts (about 110 MB of its RSS, plus whatever its heap had grown to).
 - **Recycle a worker past a set RSS**, as a backstop: what a large render took isn't given back.
 
-## Not measured yet
+## Not measured
 
-- **NCBITaxon**, whose store is larger (24 M triples) but whose fragments S-4 and P-15 found to be as small. Its
-  derived database and usage table take about 5 minutes to build.
+- **NCBITaxon**, on purpose. A worker's memory follows one page's input, which the page size and the count limits
+  bound, not the ontology's size. NCBITaxon's axioms are simple (labels, synonyms, a named parent), P-15 found its
+  fragments render as fast as Uberon's, and its extreme, an entity with 47,783 direct subclasses, reaches workers only
+  as Usage pages of 50 usages. P-24's check at scale renders its pages anyway.
 - **Several workers at once**, and the pool's other costs (crossing the process boundary, replacing a worker), which
   P-35's implementation measures.
