@@ -204,8 +204,31 @@ Tooling and code conventions are in [`CODING-STANDARDS.md`](CODING-STANDARDS.md)
   ([S-1 findings](../research/S-1/README.md)).
 - **Isolating page work** (N-6): a page's ontology content can be crafted, and in one worker process a slow render
   stalls every request, since Python can't stop a running thread. P-35 moves rendering (the Overview's axioms, the
-  Usage tab's, and the API routes that return them) into killable subprocesses with a deadline. Until then, code that
-  handles ontology content per page should keep that move easy:
+  Usage tab's, and the API routes that return them) into a pool of render workers, killable subprocesses with a
+  deadline, and the web process then starts no JVM. Decided from measurements on Uberon and HPO, in the app's image
+  with the Linode's 2 CPUs and 4 GB ([P-35 findings](../research/P-35/README.md)):
+  - **The pool:** three worker processes, each with its own JVM, started on its main thread, each running one render
+    at a time. A worker gets a page's fetched triples and returns its nodes, tokens and lines, so all the work that
+    grows with ontology content runs there; the web process only renders the returned tokens as HTML. The pool is
+    browl's own: `ProcessPoolExecutor` breaks the whole pool when one of its processes is killed.
+  - **Deadlines:** a page waits at most 1 s for a free worker, then at most 3 s for its render, so at most 4 s in all.
+    Past the render's deadline the worker is killed and replaced. Either way only that panel fails, with its short
+    generic message (an API route, its error response), logged with the entity's IRI. The slowest real render
+    measured took under 60 ms.
+  - **Input limit:** a render's input, its fragments' N-Triples, is at most 4 MB, over ten times the largest in Uberon
+    or HPO (350 KB). A larger one gets the "too many axioms" note without using a worker.
+  - **A worker's JVM:** a 64 MB heap, the Serial collector, the C1 compiler only (`-XX:TieredStopAtLevel=1
+    -XX:ReservedCodeCacheSize=32m -Xss512k`) and `-XX:+ExitOnOutOfMemoryError`, so running out of heap fails that
+    panel and replaces the worker. Every real input renders at 32 MB; 64 MB leaves room, and holds an input at the
+    limit. A worker's RSS settles at about 210–230 MB, mostly Python, its modules and the JVM's own memory rather than
+    the heap; one that grows past a set RSS is replaced after its render, since what a large render took isn't given
+    back.
+  - **Light imports:** a worker imports only the modules that parse and convert (`browl.axioms`,
+    `browl.usage_axioms`, `browl.owl`, `browl.owlapi`), which `tests/test_worker_imports.py` holds to an allowlist.
+    Through the `browl.precache` package's `__init__`, they once imported the whole pre-cache pipeline, which cost
+    each worker 36 MB and 0.6 s.
+
+  Until then, code that handles ontology content per page should keep that move easy:
   - Write it as a function from plain data (fetched triples, IRIs) to Pydantic models, with no request, database
     handle or global state, so it can run in another process, as `entity_axioms` and `usage_axioms` do.
   - Keep work that grows with ontology content in those functions, not in templates or route code, and keep it
@@ -625,7 +648,8 @@ would put every triple in a named graph and hide the default graph.
 **Heap sizes:** the app's JVM only renders per-page fragments, so it needs a small heap (`APP_JVM_MAX_HEAP`). After a
 heap failure the app restarts its process instead of carrying on, because the error can also kill JPype's internal
 reference-cleanup thread ([S-1 findings](../research/S-1/README.md)): the JVM runs with `-XX:+ExitOnOutOfMemoryError`,
-which ends the process (exit code 3), and Compose restarts the container. The default of 1 GB was confirmed in P-4
+which ends the process (exit code 3), and Compose restarts the container. P-35 moves rendering to render workers,
+each with its own small heap, and drops this JVM (2.1, Isolating page work). The default of 1 GB was confirmed in P-4
 ([P-4 findings](../research/P-4/README.md)): through browl's bridge, all of Uberon as N-Triples (1.2 M triples, 391 k
 axioms) parsed at 384 MB but not 256 MB, and a page's fragment is at most a few thousand triples. A heap failure
 would recur on every retry of the same page, so the Fuseki client refuses a fragment larger than 64 MiB before the
@@ -2359,6 +2383,12 @@ parameters, which it gives each once, in a fixed order, so reordered URLs share 
 cache wraps a plain function that stores rendered strings. `functools.lru_cache` is not
 applied to `async` handlers, because it would store unrun coroutine objects rather than pages.
 
+Once rendering runs in render workers (P-35, 2.1), a panel that failed because of its content is cached like any
+other, so a reload doesn't spend another worker's 3 s on it: a render past its deadline, a worker out of heap on the
+input, or an input over the limit. A failure that says nothing about the page isn't cached: no worker free within its
+1 s, or a worker that died for another reason. An admin-only route of the JSON API clears the cache, in case a page is
+ever cached in a bad state (P-21).
+
 ### 2.11 Authentication and admins
 
 - Google sign-in via OpenID Connect (Authlib); the session is a signed cookie. Only routes under
@@ -2460,7 +2490,11 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `PAGE_CACHE_SIZE` | `100` | `0` turns the cache off; O-10 |
 | `REASONER_TIMEOUT_S`, `REASONER_MAX_HEAP` | `3600`, `8g` (S-2) | O-8; ELK needs 1 GB for Uberon and 16 GB for NCBITaxon, so set `16g` for ontologies of that size |
 | `MATERIALIZE_PROPERTIES` | `[]` | object property IRIs, or CURIEs with ROBOT's default prefixes (e.g. `obo:BFO_0000050`), for which reasoning materializes `SubClassOf(C, P some D)` (2.4) |
-| `APP_JVM_MAX_HEAP` | `1g`, confirmed in P-4 (2.4) | heap for the app's in-process JVM, which only renders per-page fragments (S-4) |
+| `APP_JVM_MAX_HEAP` | `1g`, confirmed in P-4 (2.4) | heap for the app's in-process JVM, which only renders per-page fragments (S-4); removed by P-35, whose render workers replace that JVM |
+| `RENDER_WORKERS` | `3` (P-35) | how many render workers (2.1, Isolating page work) |
+| `RENDER_WAIT_S`, `RENDER_DEADLINE_S` | `1`, `3` (P-35) | the longest a page waits for a free render worker, and then for its render |
+| `RENDER_MAX_BYTES` | `4000000` (P-35) | the largest render input; a larger one gets the "too many axioms" note |
+| `RENDER_WORKER_HEAP` | `64m` (P-35) | each render worker's JVM heap |
 | `FUSEKI_URL` | `http://fuseki:3030` | Fuseki's address on the Compose network |
 | `ROBOT_JAR` | `/opt/robot/robot.jar`, where the app image installs it | used both on the app's classpath and for reasoning subprocesses. With `SANDBOX_SOCKET`, the sandbox runs the command the app builds, so this path, and `JAVA_HOME`'s Java, must exist in the sandbox's image too; the app's image has both |
 | `JENA_HOME` | `/opt/jena`, where the app image installs it | Jena's command-line tools: the TDB2 loader, and `riot` to list imports |
