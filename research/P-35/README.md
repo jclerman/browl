@@ -215,18 +215,46 @@ What each lever saved, real inputs at a 64 MB heap:
 | Serial collector (from G1) | 288 → 262 | unchanged | unchanged |
 | C1 compiler only, 32 MB code cache, 512 KB stacks (`-XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=32m -Xss512k`) | 262 → 229 | 0.6 / 4.4 / 27 → 0.9 / 5.0 / 32 | up to 60% slower (16 MB literals: 191 → 307 ms) |
 | `MALLOC_ARENA_MAX=2` | 229 → 227 | unchanged | |
-| Not importing what a render doesn't use | about −40 (estimated) | | |
+| Not importing what a render doesn't use (PR #231) | about −36 (Python with browl's modules: 100 → 64) | | |
 
 - **The biggest saving isn't a JVM setting.** `browl.axioms` imports three helpers from `browl.precache.core`, and the
   `browl.precache` package's `__init__` imports the whole pre-cache pipeline: the stages, the loader, the upload
-  handling, numpy and scipy. That's 40 MB and 1.3 s of imports per worker, which also slows replacing one. A worker
-  that imports only the conversion code (`browl.owl`, `browl.owlapi`, and the parse and convert half of
-  `browl.axioms` and `browl.usage_tab`) avoids it; the split between what the web process does (fetching) and what a
-  worker does (parsing and converting) is the boundary P-35 draws anyway.
+  handling, numpy and scipy. That cost each worker about 36 MB and 0.65 s, which also slows replacing one: measured in
+  the app's image once PR #231 had made the package's `__init__` import nothing, RSS after the imports went from 100 to
+  64 MB and their time from 1.35 to 0.7 s. A worker that imports only the conversion code (`browl.owl`, `browl.owlapi`,
+  and the parse and convert halves, `browl.axioms` and `browl.usage_axioms`) avoids it; the split between what the web
+  process does (fetching) and what a worker does (parsing and converting) is the boundary P-35 draws anyway.
 - **C1 only** saves 34 MB, mostly the C2 compiler's working memory, for slightly slower renders: still far inside
   N-3's 300 ms.
 - **Not worth it:** `MALLOC_ARENA_MAX` (a worker has few threads), and class data sharing for `robot.jar`'s classes,
   which would share at most the 40 MB of class metadata across workers, for a build step that makes an archive.
+
+### Starting a worker
+
+`startup.py` starts a worker's process afresh, as replacing one does, and times it until ready: its imports, its
+JVM's start, and one small render to warm up. In the app's image, under Docker with 2 CPUs and 4 GB, the C1-only
+options above and a 64 MB heap; 15 runs, in three containers:
+
+| Measure | Median | Range |
+| --- | --- | --- |
+| Wall time to ready | 1.08 s | 1.06–1.17 s |
+| CPU time to ready (all threads) | 1.38 s | 1.30–1.51 s |
+| Imports | 0.65 s | 0.63–0.74 s |
+| The JVM's start | 0.08 s | 0.08–0.09 s |
+| The warm-up render (loads the OWLAPI's classes) | 0.24 s | 0.23–0.24 s |
+| RSS when ready | 157 MB | 157–159 MB |
+
+```sh
+docker run --rm --cpus=2 --memory=4g -v "$PWD/research/P-35:/work/research/P-35" \
+  -e JAVA_TOOL_OPTIONS="-XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=32m -Xss512k" \
+  browl-p35 python /work/research/P-35/startup.py --runs 5 --heap 64m
+```
+
+- **Replacing a worker costs about 1.1 s of wall time and 1.4 s of CPU,** most of it Python's imports. A crafted
+  page can make a worker be replaced at most twice per load (DESIGN.md §2.1, the failure record), so respawns need
+  no cap of their own.
+- **A worker is ready at about 157 MB,** and grows to its settled 210–230 MB as real renders fill the JVM's code
+  cache and metadata.
 
 ## What it suggests for P-35
 
@@ -248,5 +276,4 @@ What each lever saved, real inputs at a 64 MB heap:
   bound, not the ontology's size. NCBITaxon's axioms are simple (labels, synonyms, a named parent), P-15 found its
   fragments render as fast as Uberon's, and its extreme, an entity with 47,783 direct subclasses, reaches workers only
   as Usage pages of 50 usages. P-24's check at scale renders its pages anyway.
-- **Several workers at once**, and the pool's other costs (crossing the process boundary, replacing a worker), which
-  P-35's implementation measures.
+- **Several workers at once**, and crossing the process boundary, which P-35's implementation measures.
