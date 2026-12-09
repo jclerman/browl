@@ -735,7 +735,7 @@ It also hashes the values of the `Settings` fields the hook declares (`@hook("ba
   hook changes the components, so it rebuilds; reordering hooks, and edits to `browl.precache.keys`, are left to review.
 
 **Pre-caching hooks** (P-9). The stage reads the ontology's header (below), starts the file with its `meta` row, then
-runs the hooks in `browl.precache.HOOKS` in order (each in a module of its own), so a hook may read tables an earlier
+runs the hooks in `browl.precache.stage.HOOKS` in order (each in a module of its own), so a hook may read tables an earlier
 one filled: P-10 (entities), P-11 (names), P-12 (hierarchies), P-19 (search), and P-27 (the blank-node owner map). Each
 gets the Fuseki client, the generation's dataset, the dataset clause that merges in the imports if any were loaded, and
 a writer. A SQLite connection must stay on one thread while the queries stream on the event loop, so the build runs on a

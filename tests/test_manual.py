@@ -3,8 +3,8 @@
 import re
 from pathlib import Path
 
-from browl import precache
 from browl.precache import header
+from browl.precache.stage import HOOKS
 from browl.settings import Settings
 
 OPERATOR = Path(__file__).resolve().parent.parent / "docs" / "manual" / "operator.md"
@@ -24,7 +24,7 @@ def test_rebuild_settings_are_documented() -> None:
     match = REBUILD.search(OPERATOR.read_text())
     assert match, "the operator manual has no sentence on the settings that trigger a rebuild"
     named = set(re.findall(r"`([A-Z_]+)`", match.group(1)))
-    declared = header.SETTINGS.union(*(hook.settings for hook in precache.HOOKS))
+    declared = header.SETTINGS.union(*(hook.settings for hook in HOOKS))
     assert named == {name.upper() for name in declared}
 
 

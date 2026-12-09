@@ -19,7 +19,8 @@ from browl.fuseki import UNION_FROM, FusekiAdmin, FusekiAdminError, FusekiClient
 from browl.jobs import JobContext, Site, Stage
 from browl.jobtypes import ImportResult, StageError
 from browl.loading import LoaderProgress, count_store, dataset_name, loading_stage, store_path
-from browl.precache import HOOKS, build_keys
+from browl.precache.keys import build_keys
+from browl.precache.stage import HOOKS
 from browl.process import Completed
 from browl.settings import Settings
 from tests.conftest import DATA, find_robot_jar

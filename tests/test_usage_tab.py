@@ -24,7 +24,7 @@ import browl.precache.stage
 import browl.usage_tab
 import browl.usage_tables
 import browl.usages
-from browl import nesting, owl, owlapi
+from browl import nesting, owl, owlapi, usage_axioms
 from browl.axioms import axioms_about, convert_axioms, entity_axioms, fetch_fragment, is_declaration
 from browl.derived import UsageRootKind
 from browl.frames import frame_groups
@@ -844,10 +844,10 @@ def test_java_failure(jvm: None, monkeypatch: pytest.MonkeyPatch) -> None:
     def fail(*args: object) -> None:
         raise jpype.JClass("java.lang.IllegalStateException")("no luck")
 
-    monkeypatch.setattr(browl.usage_tab, "convert_axioms", fail)
+    monkeypatch.setattr(usage_axioms, "convert_axioms", fail)
     triples = f"{CLASSES}<{NS}A> {SUBCLASS} <{NS}E> .\n".encode()
     with pytest.raises(browl.owlapi.FragmentError, match="no luck"):
-        asyncio.run(owlapi.run_java(browl.usage_tab.usage_axioms, triples, b"", f"{NS}E", {f"{NS}A": 1}))
+        asyncio.run(owlapi.run_java(usage_axioms.usage_axioms, triples, b"", f"{NS}E", {f"{NS}A": 1}))
 
 
 async def test_fragment_types(store: UsageStore) -> None:
@@ -881,13 +881,13 @@ def test_shared_and_unclaimed(jvm: None, caplog: pytest.LogCaptureFixture) -> No
     ).encode()
     general = f"{CLASSES}<{NS}D> {SUBCLASS} <{NS}E> .\n".encode()
     subjects = {f"{NS}A": 1, f"{NS}B": 1}
-    by_subject, rest = asyncio.run(owlapi.run_java(browl.usage_tab.usage_axioms, triples, general, f"{NS}E", subjects))
+    by_subject, rest = asyncio.run(owlapi.run_java(usage_axioms.usage_axioms, triples, general, f"{NS}E", subjects))
     texts = {subject: [axiom.manchester.replace(NS, "") for axiom in axioms] for subject, axioms in by_subject.items()}
     assert texts == {f"{NS}A": ["<A> DisjointWith <B>"], f"{NS}B": ["<B> SubClassOf <E>"]}
     assert [axiom.manchester.replace(NS, "") for axiom in rest] == ["<D> SubClassOf <E>"]
     assert "Leaving out 1 axioms of a page of the usages of http://example.org/axioms#E" in caplog.text
     with pytest.raises(browl.owlapi.FragmentError, match="couldn't parse"):
-        asyncio.run(owlapi.run_java(browl.usage_tab.usage_axioms, b"not N-Triples", b"", f"{NS}E", subjects))
+        asyncio.run(owlapi.run_java(usage_axioms.usage_axioms, b"not N-Triples", b"", f"{NS}E", subjects))
 
 
 async def test_blank_object(jvm: None, fuseki_url: str, settings: Settings) -> None:
@@ -1053,7 +1053,7 @@ def symmetric_triples(predicate: str, type_: str) -> bytes:
 def test_symmetric_subject_first(jvm: None, predicate: str, type_: str, keyword: str) -> None:
     """Check that a symmetric axiom stated on Z, on A's Usage tab, is written with Z, its subject, first."""
     triples = symmetric_triples(predicate, type_)
-    found, _ = asyncio.run(owlapi.run_java(browl.usage_tab.usage_axioms, triples, b"", f"{NS}A", {f"{NS}Z": 1}))
+    found, _ = asyncio.run(owlapi.run_java(usage_axioms.usage_axioms, triples, b"", f"{NS}A", {f"{NS}Z": 1}))
     [axiom] = found[f"{NS}Z"]
     assert axiom.manchester == f"<{NS}Z> {keyword} <{NS}A>"
     split = axiom.subject_split(f"{NS}Z")
