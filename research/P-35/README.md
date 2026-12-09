@@ -151,6 +151,42 @@ Synthetic inputs, G1 (render ms):
 - **G1 needs more room for huge arrays.** A large literal is one array, which G1 must place in contiguous regions, so
   16 MB of literals failed at 96 MB here but rendered at 48 MB on the Mac. Inputs up to 4 MB rendered at every size.
 
+### What a worker's memory is, and what lowers it
+
+In the app's container (Serial collector, 32–64 MB heap, after every real input), a worker's 250–260 MB is about:
+
+| Part | MB | Measured with |
+| --- | --- | --- |
+| Python itself | 13–24 | RSS |
+| Python modules: pydantic and JPype 23, `browl.owl` 23 (its Pydantic models), the rest of what `browl.axioms` imports 40 | about 85 | RSS after each import |
+| The JVM's heap | 32–64 | Native Memory Tracking (NMT) |
+| Class metadata and symbols (`robot.jar`'s classes) | 40 | NMT |
+| Compiled code, and the compilers' working memory | 36 | NMT |
+| Native libraries (libjvm), JPype's buffers, the allocator | about 50 | the rest |
+
+Only 33 MB of it is shared with other processes (`Shared_Clean` in `/proc/self/smaps_rollup`), so three workers cost
+about three times one.
+
+What each lever saved, real inputs at a 64 MB heap:
+
+| Change | RSS | Render ms p50 / p95 / max | Synthetic inputs |
+| --- | --- | --- | --- |
+| Serial collector (from G1) | 288 → 262 | unchanged | unchanged |
+| C1 compiler only, 32 MB code cache, 512 KB stacks (`-XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=32m -Xss512k`) | 262 → 229 | 0.6 / 4.4 / 27 → 0.9 / 5.0 / 32 | up to 60% slower (16 MB literals: 191 → 307 ms) |
+| `MALLOC_ARENA_MAX=2` | 229 → 227 | unchanged | |
+| Not importing what a render doesn't use | about −40 (estimated) | | |
+
+- **The biggest saving isn't a JVM setting.** `browl.axioms` imports three helpers from `browl.precache.core`, and the
+  `browl.precache` package's `__init__` imports the whole pre-cache pipeline: the stages, the loader, the upload
+  handling, numpy and scipy. That's 40 MB and 1.3 s of imports per worker, which also slows replacing one. A worker
+  that imports only the conversion code (`browl.owl`, `browl.owlapi`, and the parse and convert half of
+  `browl.axioms` and `browl.usage_tab`) avoids it; the split between what the web process does (fetching) and what a
+  worker does (parsing and converting) is the boundary P-35 draws anyway.
+- **C1 only** saves 34 MB, mostly the C2 compiler's working memory, for slightly slower renders: still far inside
+  N-3's 300 ms.
+- **Not worth it:** `MALLOC_ARENA_MAX` (a worker has few threads), and class data sharing for `robot.jar`'s classes,
+  which would share at most the 40 MB of class metadata across workers, for a build step that makes an archive.
+
 ## What it suggests for P-35
 
 - **A byte limit for a render's input, below `CONSTRUCT_MAX_BYTES`.** The largest real input was 173 KB; a limit of
@@ -159,8 +195,10 @@ Synthetic inputs, G1 (render ms):
 - **The Serial collector, with a heap of 64–128 MB.** One render at a time gains nothing from G1's concurrency, and
   Serial keeps a worker 50 MB smaller at 128 MB. With a 4 MB limit, 64 MB holds every input here; 128 MB leaves room
   for inputs not yet found.
-- **Budget about 300 MB of RSS per worker**: three workers about 0.9 GB. The web process drops by the JVM it no longer
-  starts (about 110 MB of its RSS, plus whatever its heap had grown to).
+- **A worker that imports only what it renders with**, and the C1-only JVM settings: about 190 MB of RSS per
+  worker (estimated from the two measured savings).
+- **Budget about 300 MB of RSS per worker**, or about 200 MB with the two points above: three workers 0.6–0.9 GB.
+  The web process drops by the JVM it no longer starts (about 110 MB of its RSS, plus whatever its heap had grown to).
 - **Recycle a worker past a set RSS**, as a backstop: what a large render took isn't given back.
 
 ## Not measured yet
