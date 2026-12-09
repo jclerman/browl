@@ -86,6 +86,22 @@ None was refused by the count limits, and none is over 1 MB. The 80 largest, Ser
 So the largest real input, 350 KB, is a twelfth of the 4 MB limit proposed below, and renders in under 60 ms at a
 32 MB heap.
 
+### How far below 32 MB
+
+The same 80 largest real inputs, and the synthetic ones, with the Serial collector in the app's container:
+
+| Heap | Largest real: failed | Render ms p50 / p95 / max | GC ms p50 / p95 | Synthetic that failed |
+| --- | --- | --- | --- | --- |
+| 64 MB | none | 12 / 20 / 48 | 1 / 2 | literals of 16 and 64 MB |
+| 32 MB | none | 13 / 32 / 57 | 1 / 1 | also literals of 4 MB |
+| 24 MB | none | 36 / 46 / 73 | 12 / 25 | as at 32 MB |
+| 16 MB | none | 80 / 138 / 231 | 46 / 82 | |
+
+- **Real inputs never ran out**, down to 16 MB; below 32 MB the collector takes over instead: three times slower at
+  24 MB, six times at 16 MB. 32 MB is just above that knee.
+- **The byte limit decides the heap.** With the Serial collector, a 4 MB input of literals needs more than 32 MB (it
+  rendered at 64 MB); 1 MB renders at 24 MB.
+
 ### Synthetic inputs at browl's limits
 
 Render time in ms at each heap size; ✗ ran out of heap.
@@ -217,9 +233,9 @@ What each lever saved, real inputs at a 64 MB heap:
 - **A byte limit for a render's input, below `CONSTRUCT_MAX_BYTES`.** The largest real input was 350 KB; a limit of
   about 4 MB is over 10 times that, renders in under 100 ms at every heap tried, and bounds a worker's heap. Over the
   limit, the panel gets the "too many axioms" note, as for the count limits, without using a worker.
-- **The Serial collector, with a heap of 64–128 MB.** One render at a time gains nothing from G1's concurrency, and
-  Serial keeps a worker 50 MB smaller at 128 MB. With a 4 MB limit, 64 MB holds every input here; 128 MB leaves room
-  for inputs not yet found.
+- **The Serial collector, with a 64 MB heap.** One render at a time gains nothing from G1's concurrency, and Serial
+  keeps a worker 50 MB smaller at 128 MB. 64 MB holds an input at the 4 MB limit and leaves real inputs well clear of
+  the knee, for about 10 MB more RSS per worker than 32 MB. 32 MB would do with a 1 MB limit (How far below 32 MB).
 - **A worker that imports only what it renders with**, and the C1-only JVM settings: about 190 MB of RSS per
   worker (estimated from the two measured savings).
 - **Budget about 300 MB of RSS per worker**, or about 200 MB with the two points above: three workers 0.6–0.9 GB.
