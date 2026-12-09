@@ -28,7 +28,6 @@ from browl import (
     loading,
     lookup,
     owlapi,
-    precache,
     robot,
     search,
     search_page,
@@ -39,6 +38,8 @@ from browl.derived import DerivedReader, NotCurrentError
 from browl.fuseki import FusekiClient, dataset_clause, ping
 from browl.jobs import STATE_DB, JobContext, JobRunner, JobState, Stage, StageFunction
 from browl.pages import API_PATH, STATIC_DIR, PageFrame, SiteGate, derived_not_current
+from browl.precache import keys as precache_keys
+from browl.precache import stage as precache_stage
 from browl.precache.core import has_loaded_imports
 from browl.settings import Settings, load_settings
 from browl.usage_tables import UsageTables
@@ -151,11 +152,11 @@ def create_app(
                     Stage.IMPORTS: imports.imports_stage,
                     Stage.REASONING: robot.reasoning_stage,
                     Stage.LOADING: functools.partial(loading.loading_stage, http=client),
-                    Stage.PRE_CACHING: functools.partial(precache.pre_caching_stage, http=client),
+                    Stage.PRE_CACHING: functools.partial(precache_stage.pre_caching_stage, http=client),
                 }
             else:
                 functions = stages
-            keys = precache.build_keys(settings, precache.HOOKS)
+            keys = precache_keys.build_keys(settings, precache_stage.HOOKS)
             tables = app.state.usage_tables = UsageTables(settings.data_dir, app.state.sparql, keys)
             build_tables = stages is None if usage_tables is None else usage_tables
 
@@ -165,7 +166,7 @@ def create_app(
                         await tables.start(context.generation, dataset_clause(has_loaded_imports(context.imports)))
                     except Exception:
                         logger.exception("Couldn't start the usage table build of generation %d", context.generation)
-                await precache.remove_previous(context)
+                await precache_stage.remove_previous(context)
 
             app.state.jobs = await JobRunner.open(settings, functions, on_ready=on_ready)
             await _remove_orphan_tokens(app.state.api_tokens, settings)
@@ -175,7 +176,7 @@ def create_app(
                 rebuilding = False
                 if stages is None:
                     rebuilding = await app.state.jobs.rebuild(
-                        functools.partial(precache.rebuild, http=client),
+                        functools.partial(precache_stage.rebuild, http=client),
                         functools.partial(derived.is_current, settings.data_dir, keys=keys),
                     )
                 if build_tables and not rebuilding:  # else the rebuild's end starts it

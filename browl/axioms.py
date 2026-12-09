@@ -8,7 +8,7 @@ An entity's axioms are those the OWLAPI lists for it (`getAxioms(entity)`), and 
 the general class axioms that mention it, for an object property the property chains that imply it, with their
 annotations (U-35). That's every logical axiom about the entity, plus an annotation property's domain, range and
 super-properties; not its annotation assertions, nor its usage in other entities' axioms, which the Usage tab shows
-(`browl.usage_tab`, which also converts annotation assertions).
+(`browl.usage_tab`; `browl.usage_axioms` converts them, annotation assertions too).
 """
 
 from __future__ import annotations

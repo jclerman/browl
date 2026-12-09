@@ -1,0 +1,112 @@
+"""Tests that a render worker's modules import only what rendering needs (P-35, DESIGN.md §2.1).
+
+Each render worker is a process of its own, so every module it imports costs memory in each one. Importing the
+`browl.precache` package's whole pipeline once cost a worker about 36 MB and 0.65 s of start-up, measured in the app's
+image (research/P-35). The check runs in a fresh interpreter, so what other tests imported doesn't count.
+"""
+
+import json
+import subprocess
+import sys
+import sysconfig
+from pathlib import Path
+
+ROOT = Path(__file__).parent.parent
+
+WORKER_MODULES = ("browl.axioms", "browl.usage_axioms")
+"""The modules a render worker imports for its work: the Overview's axioms, and a Usage tab page's."""
+
+ALLOWED_BROWL = frozenset(
+    {
+        "browl",
+        "browl.admins",  # by browl.settings
+        "browl.axioms",
+        "browl.derived",  # by browl.precache.core
+        "browl.documented",  # by browl.owl
+        # By browl.axioms' fetching code (`fetch_fragment`) and browl.precache.core: a known gap, as a worker doesn't
+        # fetch, which P-35's implementation may split out.
+        "browl.fuseki",
+        "browl.jobtypes",  # by browl.precache.core and browl.derived
+        "browl.names",  # by browl.owl
+        "browl.nesting",
+        "browl.owl",
+        "browl.owlapi",
+        "browl.precache",  # the package of browl.precache.core, which imports none of its modules
+        "browl.precache.core",  # by browl.axioms (`logged_iri` and the queries) and browl.usage_axioms (`logged_iri`)
+        "browl.rdf",
+        "browl.settings",  # by browl.names
+        "browl.tasks",
+        "browl.usage_axioms",
+    }
+)
+"""The browl modules a worker imports."""
+
+ALLOWED_PACKAGES = frozenset(
+    {
+        "_jpype",  # by jpype: its extension module
+        "annotated_types",  # by pydantic
+        "docstring_parser",  # by browl.documented
+        "dotenv",  # by pydantic_settings
+        "httpx2",  # by browl.fuseki (about 2 MB with idna): the same gap as browl.fuseki's
+        "idna",  # by httpx2
+        "jpype",
+        "langcodes",  # by browl.settings, for language tags
+        "numpy",  # by jpype
+        "pydantic",
+        "pydantic_core",  # by pydantic
+        "pydantic_settings",  # by browl.settings
+        "typing_extensions",  # by pydantic
+        "typing_inspection",  # by pydantic
+    }
+)
+"""The third-party packages a worker imports, by their top-level names."""
+
+_IMPORTED = """
+import json, sys
+before = set(sys.modules)
+for name in sys.argv[1:]:
+    __import__(name)
+import browl
+imported = sorted(set(sys.modules) - before)
+files = {name: getattr(sys.modules.get(name), "__file__", None) for name in {each.split(".")[0] for each in imported}}
+print(json.dumps({"before": sorted(before), "imported": imported, "files": files, "browl": browl.__file__}))
+"""
+
+
+def _is_stdlib(name: str, file: str | None) -> bool:
+    """Return whether a top-level module, loaded from `file`, is the standard library's, private ones included.
+
+    `sys.stdlib_module_names` leaves out some private modules, such as `_sysconfigdata_*`, so one loaded from the
+    standard library's directories, and not from their `site-packages`, counts too.
+    """
+    if name in sys.stdlib_module_names:
+        return True
+    if file is None:
+        return False
+    path = Path(file).resolve()
+    stdlib = {Path(sysconfig.get_paths()[key]).resolve() for key in ("stdlib", "platstdlib")}
+    return "site-packages" not in path.parts and any(path.is_relative_to(each) for each in stdlib)
+
+
+def test_worker_imports_only_what_it_needs() -> None:
+    """A worker's modules import exactly the allowed browl modules and third-party packages.
+
+    If this fails with modules not allowed, a change made a worker import more: such as a module that imports the web
+    app (FastAPI, Jinja2), or a package `__init__` that imports its modules. Import what's needed from a lighter module,
+    or, if the worker really needs it, add it to the allowed sets with a comment saying what imports it. If it fails
+    with allowed modules not imported, a change made a worker import less: remove them from the allowed sets.
+    """
+    found = json.loads(
+        subprocess.run(
+            [sys.executable, "-c", _IMPORTED, *WORKER_MODULES], check=True, capture_output=True, text=True, cwd=ROOT
+        ).stdout
+    )
+    assert Path(found["browl"]).resolve().is_relative_to(ROOT.resolve()), "the probe imported another checkout's browl"
+    assert not [name for name in found["before"] if name.split(".")[0] == "browl"], "browl was imported at start-up"
+    imported = set(found["imported"])
+    browl = {name for name in imported if name.split(".")[0] == "browl"}
+    packages = {name for name, file in found["files"].items() if name != "browl" and not _is_stdlib(name, file)}
+    assert sorted(browl - ALLOWED_BROWL) == [], "not allowed: import less, or allow them with a comment"
+    assert sorted(ALLOWED_BROWL - browl) == [], "allowed but not imported: remove them"
+    assert sorted(packages - ALLOWED_PACKAGES) == [], "not allowed: import less, or allow them with a comment"
+    assert sorted(ALLOWED_PACKAGES - packages) == [], "allowed but not imported: remove them"

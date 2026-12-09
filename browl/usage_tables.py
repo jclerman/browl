@@ -247,7 +247,8 @@ class UsageTables:
     Args:
         data_dir: The data directory.
         sparql: The Fuseki client.
-        derived_keys: The build keys of the derived databases the tables are built from (`browl.precache.build_keys`).
+        derived_keys: The build keys of the derived databases the tables are built from
+            (`browl.precache.keys.build_keys`).
     """
 
     def __init__(self, data_dir: Path, sparql: FusekiClient, derived_keys: Mapping[str, str]) -> None:

@@ -7,9 +7,6 @@
 - `stage`: the stage itself, which runs the hooks in `HOOKS`, and the rebuild after a restart.
 
 A hook's module imports only what the hook uses, for its build key (`browl.precache.keys`).
+
+The package imports none of its modules, so a render worker that imports `core` stays light (DESIGN.md §2.1, P-35).
 """
-
-from browl.precache.keys import build_keys
-from browl.precache.stage import HOOKS, pre_caching_stage, rebuild, remove_previous
-
-__all__ = ["HOOKS", "build_keys", "pre_caching_stage", "rebuild", "remove_previous"]

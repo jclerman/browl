@@ -284,7 +284,8 @@ def test_schema_key_follows_schema(
 # Prints the build keys for the settings given as JSON, run where `browl` is importable but `tests` may not be.
 _PRINT_KEYS = """
 import json, sys
-from browl.precache import HOOKS, build_keys
+from browl.precache.keys import build_keys
+from browl.precache.stage import HOOKS
 from browl.settings import Settings
 print(json.dumps(build_keys(Settings.model_validate(json.loads(sys.argv[1])), HOOKS)))
 """
