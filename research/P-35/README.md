@@ -8,7 +8,8 @@ measured.
 
 ## Setup
 
-- Apple M3 Pro (12 cores, 36 GB RAM), on the Mac, not in containers; Java 21.0.13. Measured 2026-12-09.
+- Apple M3 Pro (12 cores, 36 GB RAM); Java 21.0.13. Measured 2026-12-09, on the Mac, then in the app's image
+  (Debian's OpenJDK 21) with Docker's limits set as on the Linode: 2 CPUs and 4 GB (see In the app's container).
 - Jena Fuseki 6.2.0 serving S-4's TDB2 stores as `/gen-1` (`research/S-7/fuseki.sh`): Uberon and HPO.
 - `heap.py collect` builds the derived database and usage table with browl's own code (in `data/NAME/`), then reads
   the inputs a worker would get, through browl's code: each entity's Overview fragment (`fetch_fragment`) and its Usage
@@ -30,6 +31,17 @@ poetry run python research/P-35/heap.py synth
 poetry run python research/P-35/heap.py measure research/P-35/data/uberon.pickle --heap 256m 64m 32m --label uberon-real
 poetry run python research/P-35/heap.py measure research/P-35/data/uberon.pickle research/P-35/data/synthetic.pickle \
   --heap 256m 128m 96m 64m 48m 32m --label uberon
+```
+
+In the app's image, built from the checkout, with the directory mounted two levels deep so the script's paths hold, and
+`robot.jar` found from `ROBOT_JAR`, which the image sets (`JAVA_TOOL_OPTIONS=-XX:+UseSerialGC` to try the Serial
+collector):
+
+```sh
+docker build -t browl-p35 .
+docker run --rm --cpus=2 --memory=4g -v "$PWD/research/P-35:/work/research/P-35" browl-p35 \
+  python /work/research/P-35/heap.py measure \
+  /work/research/P-35/data/uberon.pickle /work/research/P-35/data/hpo.pickle --heap 256m 128m 64m 32m --label linux-real
 ```
 
 ## Results
@@ -86,21 +98,74 @@ Render time in ms at each heap size; ✗ ran out of heap.
   nodes, tokens, sort text and JSON, and Python doesn't return that memory to the OS. One 64 MB fragment grew a worker
   by 300–600 MB, which stays.
 
+### Where a large render's memory goes
+
+Literals this large aren't expected in real ontologies; they show how memory scales with what a worker is given. For
+one fragment holding 64 MB of literals, on the Mac (`tracemalloc` for Python's share):
+
+| | 96 MB heap | 512 MB heap |
+| --- | --- | --- |
+| Python: the literal, and its quoted form in the Manchester token | +132 MB | +132 MB |
+| The JVM's heap, committed and kept | 96 MB | 280 MB |
+| Other native memory (JPype's string conversion, the allocator) | about 60 MB | about 60 MB |
+| RSS growth | +276 MB | +445 MB |
+
+- **Python's code holds the least it can, almost.** Each literal is in Python twice: as the node's text, and quoted and
+  escaped in its token, which `entity_axioms` makes while it dedupes the axioms and the node caches. The line layout
+  and the sort text add nothing more; the JSON adds one transient copy, which crossing a process boundary needs
+  anyway. The quoted copy could be made only when rendering, but that's at most one more copy of the literals, never
+  more than an input's size.
+- **Most of the growth is the JVM's heap**, which grows as far as `-Xmx` lets it and isn't given back. So a lower
+  `-Xmx` bounds a worker's memory more than any change to the Python code would.
+
+### In the app's container
+
+The app's image, under Docker with 2 CPUs and 4 GB (the Linode's size); the JVM picks G1 there, as on the Linode. Real
+inputs are Uberon's and HPO's together (1,040).
+
+| Collector | Heap | Failed | Render ms p50 / p95 / max | RSS after every real input |
+| --- | --- | --- | --- | --- |
+| G1 | 256 MB | none | 0.6 / 4.5 / 16 | 343 MB |
+| G1 | 128 MB | none | 0.6 / 4.8 / 15 | 319 MB |
+| G1 | 64 MB | none | 0.6 / 4.6 / 23 | 288 MB |
+| G1 | 32 MB | none | 0.6 / 4.5 / 30 | 265 MB |
+| Serial | 128 MB | none | 0.6 / 4.6 / 31 | 266 MB |
+| Serial | 64 MB | none | 0.6 / 4.6 / 21 | 275 MB |
+| Serial | 32 MB | none | 0.6 / 4.4 / 29 | 259 MB |
+
+Synthetic inputs, G1 (render ms):
+
+| Input | 128 MB | 96 MB | 64 MB | 48 MB |
+| --- | --- | --- | --- | --- |
+| 1,000 axioms | 134 | 136 | 136 | 156 |
+| union of 4,990 classes | 150 | 186 | 183 | 179 |
+| literals, 4 MB | 60 | 72 | 62 | 75 |
+| literals, 16 MB | 225 | ✗ | ✗ | ✗ |
+| literals, 64 MB | ✗ | ✗ | ✗ | ✗ |
+
+- **Real pages render faster than on the Mac** (p95 4.5 against 6.3 ms), and need no more heap: 32 MB still serves
+  all of them.
+- **RSS follows `-Xmx` under G1, not under Serial.** At 128 MB of heap a worker settled at 319 MB with G1 and 266 MB
+  with Serial, at the same speed. Python with browl's modules is 101 MB here (86 on the Mac); the JVM's start adds
+  about 110 MB.
+- **G1 needs more room for huge arrays.** A large literal is one array, which G1 must place in contiguous regions, so
+  16 MB of literals failed at 96 MB here but rendered at 48 MB on the Mac. Inputs up to 4 MB rendered at every size.
+
 ## What it suggests for P-35
 
 - **A byte limit for a render's input, below `CONSTRUCT_MAX_BYTES`.** The largest real input was 173 KB; a limit of
-  about 4 MB is over 20 times that, renders in under 100 ms, and bounds a worker's heap and its growth in Python. Over
-  the limit, the panel gets the "too many axioms" note, as for the count limits, without using a worker.
-- **A heap of 64–128 MB per worker.** With a 4 MB limit, 64 MB holds every input here with little slowdown; 128 MB
-  leaves room for inputs we haven't found. It's not where the memory goes, so being generous costs little.
+  about 4 MB is over 20 times that, renders in under 100 ms at every heap tried, and bounds a worker's heap. Over the
+  limit, the panel gets the "too many axioms" note, as for the count limits, without using a worker.
+- **The Serial collector, with a heap of 64–128 MB.** One render at a time gains nothing from G1's concurrency, and
+  Serial keeps a worker 50 MB smaller at 128 MB. With a 4 MB limit, 64 MB holds every input here; 128 MB leaves room
+  for inputs not yet found.
 - **Budget about 300 MB of RSS per worker**: three workers about 0.9 GB. The web process drops by the JVM it no longer
-  starts (about 120 MB of its RSS, plus whatever its heap had grown to).
-- **Recycle a worker that grows**, such as past a set RSS, since Python keeps what a large render took.
+  starts (about 110 MB of its RSS, plus whatever its heap had grown to).
+- **Recycle a worker past a set RSS**, as a backstop: what a large render took isn't given back.
 
 ## Not measured yet
 
 - **NCBITaxon**, whose store is larger (24 M triples) but whose fragments S-4 and P-15 found to be as small. Its
   derived database and usage table take about 5 minutes to build.
-- **Linux, in the app's container.** RSS depends on the allocator (glibc's arenas against macOS's), and with 2 CPUs
-  or less than 1,792 MB of memory the JVM picks the Serial collector instead of G1, which has less overhead. To repeat
-  in the image before the numbers go into §2.1.
+- **Several workers at once**, and the pool's other costs (crossing the process boundary, replacing a worker), which
+  P-35's implementation measures.

@@ -42,7 +42,7 @@ import httpx2
 
 HERE = Path(__file__).parent
 DATA = HERE / "data"
-ROBOT_JAR = HERE.parents[1] / ".cache" / "robot.jar"
+ROBOT_JAR = Path(os.environ.get("ROBOT_JAR") or HERE.parents[1] / ".cache" / "robot.jar")  # the app image sets it
 GENERATION = 1
 OWL = "http://www.w3.org/2002/07/owl#"
 RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
@@ -312,6 +312,9 @@ def child(heap: str, runs: int, start: int, paths: list[str]) -> None:
 
 
 def rss_mb() -> float:
+    status = Path("/proc/self/status")
+    if status.exists():  # Linux, whose slim images have no `ps`
+        return round(int(re.search(r"^VmRSS:\s+(\d+) kB", status.read_text(), re.MULTILINE)[1]) / 1024, 1)  # type: ignore[index]
     out = subprocess.run(["ps", "-o", "rss=", "-p", str(os.getpid())], check=True, capture_output=True, text=True)
     return round(int(out.stdout.strip()) / 1024, 1)
 
