@@ -3,10 +3,10 @@
 A page counts the entity's usages first. With at most `MAX_STREAMED_USAGES`, it reads them all, sorts them by subject
 and takes its slice; with more, the tab shows the count and says it's preparing them, which the usage table (P-27c)
 will serve. The page's usages are then fetched as two fragments (`fetch_usage_fragments`) and parsed by the OWLAPI
-(`usage_axioms`): one of the usages with a subject, whose axioms are matched to their subjects, and one of those with
-none; a third holds the reified axioms that annotate them. Each line is an axiom in Manchester syntax, with its
-annotations (U-35). The tab's label carries the count, which the page fetches after it renders (`read_count`), so the
-Overview never waits for it.
+(`browl.usage_axioms.usage_axioms`): one of the usages with a subject, whose axioms are matched to their subjects, and
+one of those with none; a third holds the reified axioms that annotate them. Each line is an axiom in Manchester
+syntax, with its annotations (U-35). The tab's label carries the count, which the page fetches after it renders
+(`read_count`), so the Overview never waits for it.
 """
 
 import asyncio

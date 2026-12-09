@@ -1,9 +1,7 @@
-"""A Usage tab page's axioms, parsed by the OWLAPI from its fetched fragments, as a typed tree (DESIGN.md §2.8).
+"""A Usage tab page's axioms (DESIGN.md §2.8).
 
-The Usage tab (`browl.usage_tab`) fetches a page's usages as fragments (`browl.usage_tab.fetch_usage_fragments`);
-`usage_axioms` parses them and converts the axioms into nodes (`browl.owl`), matched to the page's subjects. It's the
-parse-and-convert half of the tab, apart from the fetching and the page so that it imports only what parsing needs, as
-the Overview's is in `browl.axioms`, whose conversion it shares.
+Parse the fragments `browl.usage_tab.fetch_usage_fragments` fetched, and convert them into nodes (`browl.owl`) matched
+to the page's subjects. Apart from `browl.usage_tab` so a render worker imports only what parsing needs (P-35).
 """
 
 import logging
@@ -91,8 +89,8 @@ def usage_axioms(
 def _is_usage(axiom: Any) -> bool:
     """Return whether a fragment's axiom can be a usage: any but a declaration without annotations.
 
-    The declaration types every page fetches (`fetch_usage_fragments`) are such; an annotated declaration is a usage of
-    the entity its annotations name.
+    The declaration types every page fetches (`browl.usage_tab.fetch_usage_fragments`) are such; an annotated
+    declaration is a usage of the entity its annotations name.
     """
     return axiom.isAnnotated() or not is_declaration(axiom)
 

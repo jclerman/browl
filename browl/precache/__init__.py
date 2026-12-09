@@ -8,6 +8,5 @@
 
 A hook's module imports only what the hook uses, for its build key (`browl.precache.keys`).
 
-The package imports none of its modules, so importing one, such as `core`, doesn't import the whole pipeline: render
-workers import `core` (`logged_iri`), and must stay light (DESIGN.md §2.1, P-35). Import what you need from the module.
+The package imports none of its modules, so a render worker that imports `core` stays light (DESIGN.md §2.1, P-35).
 """

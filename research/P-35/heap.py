@@ -3,8 +3,8 @@
 A render worker runs one render at a time, so its heap is a baseline plus one render's peak, and the peak is bounded by
 the largest input it's given. This collects real inputs from a store, makes synthetic ones at browl's limits, then
 renders all of them in a fresh JVM at each heap size, as a worker would: the OWLAPI's parse and the conversion to nodes
-(`browl.axioms.entity_axioms`, `browl.usage_tab.usage_axioms`), then the tokens, the line layout, the sort text and the
-JSON (`browl.owl`). Each heap size runs in its own process, since the JVM's heap is fixed at start and it exits on
+(`browl.axioms.entity_axioms`, `browl.usage_axioms.usage_axioms`), then the tokens, the line layout, the sort text and
+the JSON (`browl.owl`). Each heap size runs in its own process, since the JVM's heap is fixed at start and it exits on
 running out (-XX:+ExitOnOutOfMemoryError, exit code 3); a run that runs out goes on from the next input.
 
 Usage, from the repo root, with JAVA_HOME pointing at Java 21:
@@ -342,7 +342,7 @@ def child(heap: str, runs: int, start: int, paths: list[str]) -> None:
 
     from browl import owl, owlapi
     from browl.axioms import entity_axioms
-    from browl.usage_tab import usage_axioms
+    from browl.usage_axioms import usage_axioms
 
     before_jvm = rss_mb()  # Python with browl's modules imported
     owlapi.start_jvm(ROBOT_JAR, heap)
