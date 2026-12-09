@@ -181,6 +181,9 @@ Tooling and code conventions are in [`CODING-STANDARDS.md`](CODING-STANDARDS.md)
    sandbox        the runner's socket                              app, sandbox
 ```
 
+The diagram shows the app as it is until P-35 (Isolating page work, below), which will move rendering into render
+workers, each with its own JVM, so that the app starts none.
+
 - **Fuseki with a TDB2 store** holds the loaded ontology, in its own container. The store persists on disk, so after a
   restart Fuseki is ready in under a second, whatever the ontology's size. Entity pages query it when requested: an
   entity's own triples, its children, its references; 2–4 ms per query on NCBITaxon
@@ -188,47 +191,64 @@ Tooling and code conventions are in [`CODING-STANDARDS.md`](CODING-STANDARDS.md)
 - **Derived SQLite database** holds whatever needs the whole ontology, computed once per load from a few bulk SPARQL
   queries: entity list, display names, hierarchy edges and counts, RDFS-entailed name values, hash prefixes, equivalence
   groups, prefixes and the search index. _(Q5, N-4)_
-- **OWLAPI in an in-process JVM**, reached through JPype from the classes in `robot.jar`, renders Manchester syntax. For
-  each page it parses only the triples fetched for that entity, so it needs a small heap and no whole-ontology load
-  ([2.8](#28-entity-pages)). _(post-log)_ The JVM starts at app startup on the main thread: started from another
-  thread, JPype's shutdown hangs at exit. It starts with `-Xrs`, which leaves SIGINT and SIGTERM to Python, so Uvicorn
-  shuts down gracefully instead of the JVM ending the process at once (P-4). A fragment's imports are kept as
-  declarations but never loaded: each fragment's OWLAPI manager has one ontology factory, which refuses to load any
-  document but the fragment, so no import's IRI is ever opened, however the triple is written (P-4).
+- **OWLAPI in an in-process JVM**, until P-35 moves it into render workers (Isolating page work, below), reached through
+  JPype from the classes in `robot.jar`, renders Manchester syntax. For each page it parses only the triples fetched for
+  that entity, so it needs a small heap and no whole-ontology load ([2.8](#28-entity-pages)). _(post-log)_ The JVM
+  starts at app startup on the main thread: started from another thread, JPype's shutdown hangs at exit. It starts with
+  `-Xrs`, which leaves SIGINT and SIGTERM to Python, so Uvicorn shuts down gracefully instead of the JVM ending the
+  process at once (P-4). A fragment's imports are kept as declarations but never loaded: each fragment's OWLAPI manager
+  has one ontology factory, which refuses to load any document but the fragment, so no import's IRI is ever opened,
+  however the triple is written (P-4).
 - **ROBOT as a subprocess** runs the optional reasoning, in its own JVM so time and memory limits can be enforced and a
   runaway run killed; in the Compose deployment, in the sandbox container (2.4, P-30). Jena's TDB2 loader also runs as
   a subprocess, building the store for each load. _(Q7c)_
 - **One server worker process.** Concurrency comes from async request handling: SPARQL calls use an async HTTP client,
-  and all OWLAPI calls run on one dedicated thread. Parallel threads gave no extra throughput, because each render
-  alternates Java and Python work, and Python's GIL serializes the Python part
-  ([S-1 findings](../research/S-1/README.md)).
-- **Isolating page work** (N-6): a page's ontology content can be crafted, and in one worker process a slow render
-  stalls every request, since Python can't stop a running thread. P-35 moves rendering (the Overview's axioms, the
-  Usage tab's, and the API routes that return them) into a pool of render workers, killable subprocesses with a
-  deadline, and the web process then starts no JVM. Decided from measurements on Uberon and HPO, in the app's image
-  with the Linode's 2 CPUs and 4 GB ([P-35 findings](../research/P-35/README.md)):
-  - **The pool:** three worker processes, each with its own JVM, started on its main thread, each running one render
-    at a time. A worker gets a page's fetched triples and returns its nodes, tokens and lines, so all the work that
-    grows with ontology content runs there; the web process only renders the returned tokens as HTML. The pool is
-    browl's own: `ProcessPoolExecutor` breaks the whole pool when one of its processes is killed.
-  - **Deadlines:** a page waits at most 1 s for a free worker, then at most 3 s for its render, so at most 4 s in all.
-    Past the render's deadline the worker is killed and replaced. Either way only that panel fails, with its short
-    generic message (an API route, its error response), logged with the entity's IRI. The slowest real render
-    measured took under 60 ms.
-  - **Input limit:** a render's input, its fragments' N-Triples, is at most 4 MB, over ten times the largest in Uberon
-    or HPO (350 KB). A larger one gets the "too many axioms" note without using a worker.
-  - **A worker's JVM:** a 64 MB heap, the Serial collector, the C1 compiler only (`-XX:TieredStopAtLevel=1
-    -XX:ReservedCodeCacheSize=32m -Xss512k`) and `-XX:+ExitOnOutOfMemoryError`, so running out of heap fails that
-    panel and replaces the worker. Every real input renders at 32 MB; 64 MB leaves room, and holds an input at the
-    limit. A worker's RSS settles at about 210–230 MB, mostly Python, its modules and the JVM's own memory rather than
-    the heap; one that grows past a set RSS is replaced after its render, since what a large render took isn't given
-    back.
+  and all OWLAPI calls run on one dedicated thread, until P-35 moves them into render workers (Isolating page work,
+  below). Parallel threads gave no extra throughput, because each render alternates Java and Python work, and Python's
+  GIL serializes the Python part ([S-1 findings](../research/S-1/README.md)).
+- **Isolating page work** (N-6), planned in P-35: a page's ontology content can be crafted, and in one worker process
+  a slow render stalls every request, since Python can't stop a running thread. P-35 will move rendering (the
+  Overview's axioms, the Usage tab's, and the API routes that return them) into a pool of render workers, killable
+  subprocesses with a deadline, and the web process will then start no JVM. Decided from measurements on Uberon and
+  HPO, in the app's image with the Linode's 2 CPUs and 4 GB ([P-35 findings](../research/P-35/README.md)):
+  - **The pool:** three worker processes (`RENDER_WORKERS`), each with its own JVM, started on its main thread, each
+    running one render at a time. A worker gets a page's fetched triples and returns its nodes, tokens and lines, so
+    all the work that grows with ontology content runs there; the web process only renders the returned tokens as
+    HTML. The pool is browl's own: `ProcessPoolExecutor` breaks the whole pool when one of its processes is killed.
+  - **Replies** cross as JSON (or bytes), validated into the Pydantic models in the web process, never pickled, with a
+    size cap set from measured replies: a worker parses crafted content, and a compromised one must not run code in
+    the web process, which holds the session and OIDC secrets.
+  - **Environment:** a worker starts with a scrubbed environment, only what it needs (Java's paths, the JVM options,
+    its heap) and no app secrets, and never loads the app's settings from the environment (it imports
+    `browl.settings`, through `browl.names`, but builds no `Settings`).
+  - **Deadlines,** per panel: a panel waits at most 1 s for a free worker (`RENDER_WAIT_S`), then at most 3 s for its
+    render (`RENDER_DEADLINE_S`), so at most 4 s; a page with two rendered panels can wait longer. Past the render's
+    deadline the worker is killed and replaced. Either way only that panel fails, with its short generic message (an
+    API route, its error response), logged with the entity's IRI. The slowest real render measured took under 60 ms.
+  - **Failure record:** the web process counts failures by `(generation, IRI, panel)`, a Usage panel's key including
+    its page. A worker out of heap on the input (exit code 3) marks the key failed at once; a render past its
+    deadline, or a worker dying any other way while rendering it (the kernel's OOM killer, a JVM crash), marks it
+    failed the second time, so one deadline missed under CPU contention isn't enough. A failed key gets its panel's
+    message without using a worker. Waiting past 1 s for a free worker is never recorded, as it says nothing about the
+    page. The record is bounded by the ontology's entities and panels; the page cache's eviction and `PAGE_CACHE_SIZE`
+    don't affect it, and a load, or the admin route that clears the page cache (2.13), clears it.
+  - **Input limit:** a render's input, its fragments' N-Triples, is at most 4 MB (`RENDER_MAX_BYTES`), over ten times
+    the largest in Uberon or HPO (350 KB). The CONSTRUCTs whose results go to a worker are capped at it, so the web
+    process never holds up to `CONSTRUCT_MAX_BYTES`; annotations that take it past are left out first, as now
+    ("annotations left out"); a Usage page's fragments count together. A larger input gets the "too many axioms"
+    note without using a worker, so needs no failure record.
+  - **A worker's JVM:** a 64 MB heap (`RENDER_WORKER_HEAP`), the Serial collector, the C1 compiler only
+    (`-XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=32m -Xss512k`) and `-XX:+ExitOnOutOfMemoryError`, so running
+    out of heap fails that panel and replaces the worker. Every real input renders at 32 MB; 64 MB holds an input at
+    the limit. Workers settle at about 210–230 MB of RSS; one past `RENDER_WORKER_MAX_RSS` (300 MB) is replaced after
+    its render, since what a large render took isn't given back.
+  - **Replacing a worker** takes about 1.1 s (1.4 s of CPU) from its process's start until ready, at 157 MB.
+    Replacements have no cap: the failure record limits each crafted panel to two replacements per load.
   - **Light imports:** a worker imports only the modules that parse and convert (`browl.axioms`,
-    `browl.usage_axioms`, `browl.owl`, `browl.owlapi`), which `tests/test_worker_imports.py` holds to an allowlist.
-    Through the `browl.precache` package's `__init__`, they once imported the whole pre-cache pipeline, which cost
-    each worker 36 MB and 0.6 s.
+    `browl.usage_axioms`, `browl.owl`, `browl.owlapi`), held to an allowlist by `tests/test_worker_imports.py`; the
+    `browl.precache` package's `__init__` imports none of its modules, which saves each worker about 36 MB and 0.65 s.
 
-  Until then, code that handles ontology content per page should keep that move easy:
+  Until P-35 lands, code that handles ontology content per page should keep that move easy:
   - Write it as a function from plain data (fetched triples, IRIs) to Pydantic models, with no request, database
     handle or global state, so it can run in another process, as `entity_axioms` and `usage_axioms` do.
   - Keep work that grows with ontology content in those functions, not in templates or route code, and keep it
@@ -648,8 +668,8 @@ would put every triple in a named graph and hide the default graph.
 **Heap sizes:** the app's JVM only renders per-page fragments, so it needs a small heap (`APP_JVM_MAX_HEAP`). After a
 heap failure the app restarts its process instead of carrying on, because the error can also kill JPype's internal
 reference-cleanup thread ([S-1 findings](../research/S-1/README.md)): the JVM runs with `-XX:+ExitOnOutOfMemoryError`,
-which ends the process (exit code 3), and Compose restarts the container. P-35 moves rendering to render workers,
-each with its own small heap, and drops this JVM (2.1, Isolating page work). The default of 1 GB was confirmed in P-4
+which ends the process (exit code 3), and Compose restarts the container. P-35 will move rendering to render workers,
+each with its own small heap, and drop this JVM (2.1, Isolating page work). The default of 1 GB was confirmed in P-4
 ([P-4 findings](../research/P-4/README.md)): through browl's bridge, all of Uberon as N-Triples (1.2 M triples, 391 k
 axioms) parsed at 384 MB but not 256 MB, and a page's fragment is at most a few thousand triples. A heap failure
 would recur on every retry of the same page, so the Fuseki client refuses a fragment larger than 64 MiB before the
@@ -759,15 +779,15 @@ It also hashes the values of the `Settings` fields the hook declares (`@hook("ba
   hook changes the components, so it rebuilds; reordering hooks, and edits to `browl.precache.keys`, are left to review.
 
 **Pre-caching hooks** (P-9). The stage reads the ontology's header (below), starts the file with its `meta` row, then
-runs the hooks in `browl.precache.stage.HOOKS` in order (each in a module of its own), so a hook may read tables an earlier
-one filled: P-10 (entities), P-11 (names), P-12 (hierarchies), P-19 (search), and P-27 (the blank-node owner map). Each
-gets the Fuseki client, the generation's dataset, the dataset clause that merges in the imports if any were loaded, and
-a writer. A SQLite connection must stay on one thread while the queries stream on the event loop, so the build runs on a
-single-thread executor that owns the connection, and hooks hand it rows in batches (`browl.precache.core.batched`).
-So a hook's work never blocks the event loop, but its Python work holds the GIL, slowing requests served meanwhile:
-e.g. on NCBITaxon, the names hook's normalizing and the hierarchies hook's turning rows into arrays and counting
-descendants. That's accepted, as loads are rare and pages are still served. (The `sqlite3` module releases the GIL
-while SQLite runs a statement.)
+runs the hooks in `browl.precache.stage.HOOKS` in order (each in a module of its own), so a hook may read tables an
+earlier one filled: P-10 (entities), P-11 (names), P-12 (hierarchies), P-19 (search), and P-27 (the blank-node owner
+map). Each gets the Fuseki client, the generation's dataset, the dataset clause that merges in the imports if any were
+loaded, and a writer. A SQLite connection must stay on one thread while the queries stream on the event loop, so the
+build runs on a single-thread executor that owns the connection, and hooks hand it rows in batches
+(`browl.precache.core.batched`). So a hook's work never blocks the event loop, but its Python work holds the GIL,
+slowing requests served meanwhile: e.g. on NCBITaxon, the names hook's normalizing and the hierarchies hook's turning
+rows into arrays and counting descendants. That's accepted, as loads are rare and pages are still served. (The `sqlite3`
+module releases the GIL while SQLite runs a statement.)
 Every bulk query goes through `PreCacheContext.bulk_select`, which checks that it's complete ([2.14](#214-risks)); hooks
 get the plain client too, for small queries, but nothing stops one using it for a bulk query, so review checks they
 don't. Any hook's failure fails the stage. A hook creates the indexes of each table it fills when it's done
@@ -1378,7 +1398,7 @@ Tabs (U-28; see [2.9](#29-page-layout)):
       into the query; or any blank node, as a reified axiom's blank target can be a copy of the triple's node. The
       OWLAPI makes an axiom of a reified one even without its triple, and the query can find a subject's others with
       a blank object and the same predicate, so these are parsed apart, and each adds its annotations only to the
-      page's axiom that is the same without them (`browl.usage_tab.usage_axioms`). Every fragment is pruned, and its
+      page's axiom that is the same without them (`browl.usage_axioms.usage_axioms`). Every fragment is pruned, and its
       annotations counted, as the Overview's is (Axiom annotations, below). If these would take the page past
       `CONSTRUCT_MAX_BYTES`, `MAX_FRAGMENT_IRIS` or `MAX_FRAGMENT_ANNOTATIONS`, or their query fails, the lines are
       shown without them, with a note; past the caps without them, the page is too large to show.
@@ -2383,11 +2403,9 @@ parameters, which it gives each once, in a fixed order, so reordered URLs share 
 cache wraps a plain function that stores rendered strings. `functools.lru_cache` is not
 applied to `async` handlers, because it would store unrun coroutine objects rather than pages.
 
-Once rendering runs in render workers (P-35, 2.1), a panel that failed because of its content is cached like any
-other, so a reload doesn't spend another worker's 3 s on it: a render past its deadline, a worker out of heap on the
-input, or an input over the limit. A failure that says nothing about the page isn't cached: no worker free within its
-1 s, or a worker that died for another reason. An admin-only route of the JSON API clears the cache, in case a page is
-ever cached in a bad state (P-21).
+Once rendering runs in render workers (P-35), the cache doesn't hold panels that failed: P-35's failure record serves
+them, so a page reload doesn't use a worker again (2.1, Isolating page work). An admin-only route of the JSON API
+clears the cache and that record, in case a page is ever cached in a bad state (P-21, 2.13).
 
 ### 2.11 Authentication and admins
 
@@ -2491,10 +2509,11 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `REASONER_TIMEOUT_S`, `REASONER_MAX_HEAP` | `3600`, `8g` (S-2) | O-8; ELK needs 1 GB for Uberon and 16 GB for NCBITaxon, so set `16g` for ontologies of that size |
 | `MATERIALIZE_PROPERTIES` | `[]` | object property IRIs, or CURIEs with ROBOT's default prefixes (e.g. `obo:BFO_0000050`), for which reasoning materializes `SubClassOf(C, P some D)` (2.4) |
 | `APP_JVM_MAX_HEAP` | `1g`, confirmed in P-4 (2.4) | heap for the app's in-process JVM, which only renders per-page fragments (S-4); removed by P-35, whose render workers replace that JVM |
-| `RENDER_WORKERS` | `3` (P-35) | how many render workers (2.1, Isolating page work) |
-| `RENDER_WAIT_S`, `RENDER_DEADLINE_S` | `1`, `3` (P-35) | the longest a page waits for a free render worker, and then for its render |
-| `RENDER_MAX_BYTES` | `4000000` (P-35) | the largest render input; a larger one gets the "too many axioms" note |
-| `RENDER_WORKER_HEAP` | `64m` (P-35) | each render worker's JVM heap |
+| `RENDER_WORKERS` | `3` (planned, P-35) | how many render workers (2.1, Isolating page work) |
+| `RENDER_WAIT_S`, `RENDER_DEADLINE_S` | `1`, `3` (planned, P-35) | the longest a panel waits for a free render worker, and then for its render |
+| `RENDER_MAX_BYTES` | `4000000` (planned, P-35) | the largest render input; a larger one gets the "too many axioms" note |
+| `RENDER_WORKER_HEAP` | `64m` (planned, P-35) | each render worker's JVM heap |
+| `RENDER_WORKER_MAX_RSS` | `300m` (planned, P-35) | a render worker whose RSS passes it is replaced after its render; workers settle at about 210–230 MB |
 | `FUSEKI_URL` | `http://fuseki:3030` | Fuseki's address on the Compose network |
 | `ROBOT_JAR` | `/opt/robot/robot.jar`, where the app image installs it | used both on the app's classpath and for reasoning subprocesses. With `SANDBOX_SOCKET`, the sandbox runs the command the app builds, so this path, and `JAVA_HOME`'s Java, must exist in the sandbox's image too; the app's image has both |
 | `JENA_HOME` | `/opt/jena`, where the app image installs it | Jena's command-line tools: the TDB2 loader, and `riot` to list imports |
@@ -2551,9 +2570,12 @@ Pages link to the service's own routes by root-relative paths, never by URLs bui
 `Host`, which a proxy may change and a client may forge (P-5).
 
 **JSON API** (U-42, P-33). Read-only routes under `api/v1/` that return, as JSON, the same data the HTML pages show,
-from the same functions ([2.8](#28-entity-pages), "Panel data apart from its HTML"). An entity is named by its IRI in
-the query string, as in `iri?iri=…`, so hash IRIs and IRIs that share a URL need no special handling. The version in
-the path leaves room for incompatible changes, such as relation trees (U-38) changing what parents and children mean.
+from the same functions ([2.8](#28-entity-pages), "Panel data apart from its HTML"), and one admin-only route that
+changes state, planned in P-21: a POST (or DELETE) that clears the page cache and P-35's failure record (2.10), refused
+from another site's page (`Sec-Fetch-Site`) like the other admin POSTs (2.11), or taking a bearer token only. An entity
+is named by its IRI in the query string, as in `iri?iri=…`, so hash IRIs and IRIs that share a URL need no special
+handling. The version in the path leaves room for incompatible changes, such as relation trees (U-38) changing what
+parents and children mean.
 
 | Path | Returns | Access |
 | --- | --- | --- |
