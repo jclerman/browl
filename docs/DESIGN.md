@@ -239,9 +239,10 @@ workers, each with its own JVM, so that the app starts none.
     note without using a worker, so needs no failure record.
   - **A worker's JVM:** a 64 MB heap (`RENDER_WORKER_HEAP`), the Serial collector, the C1 compiler only
     (`-XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=32m -Xss512k`) and `-XX:+ExitOnOutOfMemoryError`, so running
-    out of heap fails that panel and replaces the worker. Every real input renders at 32 MB; 64 MB holds an input at
-    the limit. Workers settle at about 210–230 MB of RSS; one past `RENDER_WORKER_MAX_RSS` (300 MB) is replaced after
-    its render, since what a large render took isn't given back.
+    out of heap fails that panel and replaces the worker. Every real input renders even at 16 MB, but garbage collection
+    slows it below 32 MB; 64 MB runs at full speed and holds an input at the limit. Workers settle at about 210–230 MB
+    of RSS; one past `RENDER_WORKER_MAX_RSS` (300 MB) is replaced after its render, since what a large render took isn't
+    given back.
   - **Replacing a worker** takes about 1.1 s (1.4 s of CPU) from its process's start until ready, at 157 MB.
     Replacements have no cap: the failure record limits each crafted panel to two replacements per load.
   - **Light imports:** a worker imports only the modules that parse and convert (`browl.axioms`,
