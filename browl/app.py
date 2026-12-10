@@ -27,7 +27,6 @@ from browl import (
     individuals,
     loading,
     lookup,
-    owlapi,
     robot,
     search,
     search_page,
@@ -38,9 +37,11 @@ from browl.derived import DerivedReader, NotCurrentError
 from browl.fuseki import FusekiClient, dataset_clause, ping
 from browl.jobs import STATE_DB, JobContext, JobRunner, JobState, Stage, StageFunction
 from browl.pages import API_PATH, STATIC_DIR, PageFrame, SiteGate, derived_not_current
+from browl.prctl import forbid_inspection
 from browl.precache import keys as precache_keys
 from browl.precache import stage as precache_stage
 from browl.precache.core import has_loaded_imports
+from browl.render import Renderer, RenderPool
 from browl.settings import Settings, load_settings
 from browl.usage_tables import UsageTables
 from browl.usages import UsageCounts, ready_store
@@ -104,28 +105,29 @@ def create_app(
     settings: Settings | None = None,
     fuseki_transport: httpx2.AsyncBaseTransport | None = None,
     oidc_transport: httpx2.AsyncBaseTransport | None = None,
-    start_jvm: bool = True,
+    renderer: Renderer | None = None,
     stages: Mapping[Stage, StageFunction] | None = None,
     usage_tables: bool | None = None,
 ) -> FastAPI:
     """Build the application, loading the settings from the environment unless given.
 
-    On startup the app starts the JVM (DESIGN.md §2.1), on the main thread, where Uvicorn runs the startup (a test
-    client doesn't, so tests start it first); it opens its Fuseki client, the load job runner (`app.state.jobs`) and the
-    derived database's reader (`app.state.derived`, read through `browl.pages.read_derived`), and deletes the API tokens
-    of owners who are no longer admins (`browl.api_tokens.TokenStore.remove_orphans`). If the ready
-    generation's derived database isn't current (`browl.precache.keys`), e.g. after an upgrade changed the code that
-    builds it, it's rebuilt in the background (`JobRunner.rebuild`, §2.4). Its usage table (`app.state.usage_tables`)
-    is built in the background once it's current, if it isn't already. On shutdown a running usage table build, load
-    job or rebuild is cancelled, and the readers' connections closed. Pages are gated on the job state (`SiteGate`,
-    §2.13). Admin routes need an admin signed in (§2.11), unless `AUTH_DISABLED`.
+    On startup the app makes its process undumpable on Linux (`browl.prctl.forbid_inspection`), starts its render
+    workers (`app.state.renderer`, a `browl.render.RenderPool`; DESIGN.md §2.1), and waits until they're ready; it
+    opens its Fuseki client, the load job runner (`app.state.jobs`) and the derived database's reader
+    (`app.state.derived`, read through `browl.pages.read_derived`), and deletes the API tokens of owners who are no
+    longer admins (`browl.api_tokens.TokenStore.remove_orphans`). If the ready generation's derived database isn't
+    current (`browl.precache.keys`), e.g. after an upgrade changed the code that builds it, it's rebuilt in the
+    background (`JobRunner.rebuild`, §2.4). Its usage table (`app.state.usage_tables`) is built in the background once
+    it's current, if it isn't already. On shutdown a running usage table build, load job or rebuild is cancelled, the
+    render workers stopped, and the readers' connections closed. Pages are gated on the job state (`SiteGate`, §2.13).
+    Admin routes need an admin signed in (§2.11), unless `AUTH_DISABLED`.
 
     Args:
         settings: The settings; loaded from the environment if not given.
         fuseki_transport: The transport for the Fuseki client, which tests replace; httpx2's default if not given.
         oidc_transport: The transport for sign-in's calls to Google, which tests replace; httpx2's default if not
             given.
-        start_jvm: Whether to start the JVM; tests that don't need it turn it off.
+        renderer: What renders panels' axioms, which tests replace; a `RenderPool` as the settings say if not given.
         stages: The load job's background stages; tests replace them. If not given: imports, reasoning, loading
             and pre-caching, and the derived database is rebuilt at startup if needed; if given, it never is. Either
             way, each job that reaches ready deletes the previous derived databases.
@@ -141,8 +143,17 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        if start_jvm:
-            owlapi.start_jvm(settings.robot_jar, settings.app_jvm_max_heap)
+        forbid_inspection()  # before any worker starts, so none can read this process's secrets (DESIGN.md §2.1)
+        app.state.renderer = renderer or RenderPool.from_settings(settings)
+        await app.state.renderer.start()
+        try:
+            async with serve(app):
+                yield
+        finally:
+            await app.state.renderer.close()
+
+    @asynccontextmanager
+    async def serve(app: FastAPI) -> AsyncIterator[None]:
         async with httpx2.AsyncClient(base_url=str(settings.fuseki_url), transport=fuseki_transport) as client:
             app.state.fuseki_http = client
             app.state.sparql = FusekiClient(client)
@@ -213,6 +224,7 @@ def create_app(
     app.include_router(api_tokens.router, prefix=reserved)
     app.include_router(api.public, prefix=reserved)
     app.include_router(api.router, prefix=reserved)
+    app.include_router(api.admin, prefix=reserved)
     app.include_router(lookup.reserved_router, prefix=reserved)
     app.include_router(trees.router, prefix=reserved)
     app.include_router(search_page.router, prefix=reserved)

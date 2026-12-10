@@ -1,6 +1,5 @@
 """Tests for entities' axioms: fetched fragments, closures, nodes against the OWLAPI's rendering, the entity page."""
 
-import asyncio
 import logging
 import re
 from collections.abc import Iterator
@@ -17,7 +16,7 @@ import browl.lookup
 import browl.overview
 from browl import axioms, frames, nesting, owl, owlapi
 from browl.derived import EntityType
-from browl.fuseki import UNION_FROM, FusekiClient
+from browl.fuseki import CONSTRUCT_MAX_BYTES, UNION_FROM, FusekiClient
 from browl.jobs import Stage
 from browl.owl import TokenKind
 from browl.rdf import OWL, RDF, RDFS, XSD, XSD_LEXICAL_FORMS
@@ -68,7 +67,7 @@ def whole(ntriples: bytes) -> tuple[list[owl.Axiom], dict[str, list[owl.Axiom]]]
 @pytest.fixture(scope="module")
 def rendered(ntriples: bytes) -> tuple[list[owl.Axiom], dict[str, list[owl.Axiom]]]:
     """Return `whole` for the test ontology."""
-    return asyncio.run(owlapi.run_java(whole, ntriples))
+    return whole(ntriples)
 
 
 @pytest.fixture(scope="module")
@@ -314,8 +313,8 @@ def compared() -> list[Reference]:
 
 @pytest.fixture(scope="module")
 def references() -> list[Reference]:
-    """Return `compared`, run on the Java thread."""
-    return asyncio.run(owlapi.run_java(compared))
+    """Return `compared`, once for the module."""
+    return compared()
 
 
 def test_matches_owlapi(references: list[Reference]) -> None:
@@ -548,7 +547,7 @@ def test_unquoted_literals() -> None:
 
     The OWLAPI writes some unquoted.
     """
-    unquoted, converted = asyncio.run(owlapi.run_java(hostile_assertions))
+    unquoted, converted = hostile_assertions()
     assert unquoted == set(XSD_LEXICAL_FORMS)
     for datatype, axiom in converted:
         if datatype == f"{XSD}boolean":
@@ -567,8 +566,8 @@ _:r <http://www.w3.org/2002/07/owl#onProperty> <{NS}p> .
 _:r <http://www.w3.org/2002/07/owl#hasValue> "1 \\" and <http://example.org/B>"^^<{XSD}decimal> .
 """.encode()
     found = [
-        *asyncio.run(owlapi.run_java(axioms.entity_axioms, ntriples, f"{NS}i")),
-        *asyncio.run(owlapi.run_java(axioms.entity_axioms, ntriples, f"{NS}A")),
+        *axioms.entity_axioms(ntriples, f"{NS}i"),
+        *axioms.entity_axioms(ntriples, f"{NS}A"),
     ]
     assert [axiom.kind for axiom in found] == ["DataPropertyAssertion", "SubClassOf"]
     for axiom in found:
@@ -583,7 +582,7 @@ _:r <http://www.w3.org/2002/07/owl#hasValue> "1 \\" and <http://example.org/B>"^
 def test_valid_unquoted(datatype: str, lexical: str, shown: str) -> None:
     """Check that valid literals the OWLAPI writes unquoted are unquoted."""
     ntriples = f'<{NS}i> <{NS}p> "{lexical}"^^<{XSD}{datatype}> .\n{DATA_PROPERTY}'.encode()
-    [axiom] = asyncio.run(owlapi.run_java(axioms.entity_axioms, ntriples, f"{NS}i"))
+    [axiom] = axioms.entity_axioms(ntriples, f"{NS}i")
     assert axiom.manchester == f"<{NS}i> <{NS}p> {shown}"
     assert axiom.iris() == (f"{NS}i", f"{NS}p", f"{XSD}{datatype}")
 
@@ -604,7 +603,7 @@ def relative_iri() -> list[owl.AnyAxiom]:
 def test_invalid_iri(caplog: pytest.LogCaptureFixture) -> None:
     """Check that an axiom with an IRI its node refuses is logged and shown in functional syntax, not the others."""
     with caplog.at_level(logging.WARNING, logger="browl.axioms"):
-        found = asyncio.run(owlapi.run_java(relative_iri))
+        found = relative_iri()
     assert [(type(node), node.kind, node.manchester) for node in found] == [
         (owl.SubClassOf, "SubClassOf", f"<{NS}A> SubClassOf <http://www.w3.org/2002/07/owl#Thing>"),
         (owl.OtherAxiom, "SubClassOf", "SubClassOf(<relative> owl:Thing)"),
@@ -634,12 +633,12 @@ def nested(depth: int, intersections: bool) -> list[owl.AnyAxiom]:
 @pytest.mark.parametrize("intersections", [False, True])
 def test_depth(intersections: bool) -> None:
     """Check that an axiom `MAX_DEPTH` deep converts and round-trips through JSON; one deeper is a `FragmentError`."""
-    deepest = asyncio.run(owlapi.run_java(nested, nesting.MAX_DEPTH, intersections))
+    deepest = nested(nesting.MAX_DEPTH, intersections)
     assert deepest[0].iris() == (f"{NS}A", f"{NS}B")
     adapter = TypeAdapter(list[owl.AnyAxiom])
     assert adapter.validate_json(adapter.dump_json(deepest)) == deepest
     with pytest.raises(owlapi.FragmentError, match=f"^an axiom's nodes nest more than {nesting.MAX_DEPTH} deep$"):
-        asyncio.run(owlapi.run_java(nested, nesting.MAX_DEPTH + 1, intersections))
+        nested(nesting.MAX_DEPTH + 1, intersections)
 
 
 def test_deep_fragment() -> None:
@@ -650,7 +649,7 @@ def test_deep_fragment() -> None:
         lines.append(f"_:b{level} <{RDF}type> <{OWL}Class> .")
         lines.append(f"_:b{level} <{OWL}complementOf> {f'_:b{level + 1}' if level < 999 else f'<{NS}B>'} .")
     with pytest.raises(owlapi.FragmentError, match="nest more than"):
-        asyncio.run(owlapi.run_java(axioms.entity_axioms, "\n".join(lines).encode(), f"{NS}A"))
+        axioms.entity_axioms("\n".join(lines).encode(), f"{NS}A")
 
 
 def unconvertible() -> list[str]:
@@ -667,7 +666,7 @@ def unconvertible() -> list[str]:
 
 def test_unconvertible() -> None:
     """Check that an object that isn't an axiom, or that no node type covers, fails as a `FragmentError`."""
-    not_axiom, no_node = asyncio.run(owlapi.run_java(unconvertible))
+    not_axiom, no_node = unconvertible()
     assert not_axiom == "not an axiom: Entity"
     assert re.fullmatch(r"browl has no node type for [\w.]+SWRLVariable\w*", no_node)
 
@@ -685,7 +684,7 @@ ANONYMOUS = "".join(
 def test_anonymous_labels() -> None:
     """Check that anonymous individuals are labelled in order of appearance, the same each time a fragment is parsed."""
     for _ in range(2):
-        found = asyncio.run(owlapi.run_java(axioms.entity_axioms, ANONYMOUS, f"{NS}i"))
+        found = axioms.entity_axioms(ANONYMOUS, f"{NS}i")
         assert [axiom.manchester.replace(NS, "") for axiom in found] == ["<i> <p> _:b1", "<i> <q> _:b1", "<i> <r> _:b2"]
 
 
@@ -693,9 +692,9 @@ def test_too_many(ntriples: bytes, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that an entity with more than `MAX_AXIOMS` axioms isn't rendered."""
     monkeypatch.setattr(axioms, "MAX_AXIOMS", 2)
     with pytest.raises(axioms.TooManyAxiomsError, match="the entity has 3 axioms, more than 2"):
-        asyncio.run(owlapi.run_java(axioms.entity_axioms, ntriples, f"{NS}Cat"))
+        axioms.entity_axioms(ntriples, f"{NS}Cat")
     monkeypatch.setattr(axioms, "MAX_AXIOMS", 3)
-    assert len(asyncio.run(owlapi.run_java(axioms.entity_axioms, ntriples, f"{NS}Cat"))) == 3
+    assert len(axioms.entity_axioms(ntriples, f"{NS}Cat")) == 3
 
 
 def annotated_twice() -> list[owl.Axiom]:
@@ -716,7 +715,7 @@ def annotated_twice() -> list[owl.Axiom]:
 
 def test_annotations_collapse() -> None:
     """Check that an axiom stated with an annotation and without is the entity's twice, and one line of its frame."""
-    found = asyncio.run(owlapi.run_java(annotated_twice))
+    found = annotated_twice()
     assert [(axiom.manchester, len(axiom.annotations)) for axiom in found] == [
         (f"<{NS}Cat> SubClassOf <{NS}Animal>", 0),
         (f"<{NS}Cat> SubClassOf <{NS}Animal>", 1),
@@ -751,7 +750,7 @@ def converted_annotated(ntriples: bytes) -> list[owl.AnyAxiom]:
 def test_axiom_annotations() -> None:
     """Check that an axiom keeps its annotations, sorted, nested ones under theirs, anonymous individuals relabelled."""
     for _ in range(2):
-        [axiom] = asyncio.run(owlapi.run_java(converted_annotated, ANNOTATED))
+        [axiom] = converted_annotated(ANNOTATED)
         assert axiom.manchester == f"<{NS}A> SubClassOf <{NS}B>"
         shown = [
             (owl.manchester_text(each.manchester_tokens()).replace(NS, ""), len(each.annotations))
@@ -778,7 +777,7 @@ def relative_annotation() -> list[owl.AnyAxiom]:
 def test_unconvertible_annotations(caplog: pytest.LogCaptureFixture) -> None:
     """Check that an axiom whose annotations a node refuses is shown without them, and that it's logged."""
     with caplog.at_level(logging.WARNING, logger="browl.axioms"):
-        [axiom] = asyncio.run(owlapi.run_java(relative_annotation))
+        [axiom] = relative_annotation()
     assert (axiom.manchester, axiom.annotations) == (f"<{NS}A> SubClassOf <{NS}B>", ())
     assert "Not showing an axiom's annotations, as browl can't hold them as nodes" in caplog.text
 
@@ -787,9 +786,11 @@ def test_unconvertible_annotations(caplog: pytest.LogCaptureFixture) -> None:
 async def test_empty_fragment(fuseki_url: str, dataset: str) -> None:
     """Check that an IRI the store doesn't hold has an empty fragment, and no axioms."""
     async with httpx2.AsyncClient(base_url=fuseki_url) as http:
-        fragment = await axioms.fetch_fragment(FusekiClient(http), dataset, f"{NS}Nobody")
+        fragment = await axioms.fetch_fragment(
+            FusekiClient(http), dataset, f"{NS}Nobody", max_bytes=CONSTRUCT_MAX_BYTES
+        )
     assert fragment == axioms.Fragment(b"")
-    assert await owlapi.run_java(axioms.entity_axioms, fragment.ntriples, f"{NS}Nobody") == []
+    assert axioms.entity_axioms(fragment.ntriples, f"{NS}Nobody") == []
 
 
 @pytest.mark.anyio
@@ -813,9 +814,9 @@ async def test_fragment_matches_whole(
     async with httpx2.AsyncClient(base_url=fuseki_url) as http:
         sparql = FusekiClient(http)
         for iri, expected in closures.items():
-            fragment = await axioms.fetch_fragment(sparql, dataset, iri, clause)
+            fragment = await axioms.fetch_fragment(sparql, dataset, iri, clause, max_bytes=CONSTRUCT_MAX_BYTES)
             assert fragment.annotations_left_out is None
-            assert await owlapi.run_java(axioms.entity_axioms, fragment.ntriples, iri) == expected, iri
+            assert axioms.entity_axioms(fragment.ntriples, iri) == expected, iri
 
 
 ENTITIES = [

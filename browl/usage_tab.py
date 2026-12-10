@@ -30,19 +30,19 @@ from browl.axioms import (
     pruned_annotations,
 )
 from browl.derived import UsageRootKind
-from browl.fuseki import CONSTRUCT_MAX_BYTES, ResultTooLargeError, SparqlError, filled_query
+from browl.fuseki import ResultTooLargeError, SparqlError, filled_query
 from browl.jobs import JobState
 from browl.links import LOOKUP_BATCH, EntityLink, read_entity_links
 from browl.names import sort_name
-from browl.owlapi import FragmentError, run_java
+from browl.owlapi import FragmentError
 from browl.pager import page_count
 from browl.pages import link_root, read_derived
 from browl.precache.core import PREFIXES, logged_iri, sparql_file
 from browl.precache.owner_map import is_mapped
 from browl.precache.usage_table import SubjectGroup
 from browl.rdf import IRI, RDF, BlankNode, Literal, RDFSyntaxError, literal_digest, ntriples_iris, ntriples_term
+from browl.render import FailureKey, Panel, Renderer, RenderError, UsagePageKey
 from browl.tasks import caught, task_group
-from browl.usage_axioms import usage_axioms
 from browl.usage_tables import TableNotReadyError
 from browl.usages import (
     MAX_STREAMED_USAGES,
@@ -303,11 +303,22 @@ async def read_usage_tab(
             chunk = [usage for each in picked for usage in each[:per_subject]]
             continued, sizes = False, [len(each) for each in picked]
     try:
-        shown, left_out = await read_usage_page(store, iri, chunk, continued)
+        shown, left_out = await read_usage_page(
+            store,
+            iri,
+            chunk,
+            continued,
+            request.app.state.renderer,
+            page=(page, page_size, per_subject),
+            max_bytes=request.app.state.settings.render_max_bytes,
+        )
     except TooManyAxiomsError as error:
         logger.warning("Not showing page %d of the usages of %s: %s", page, logged_iri(iri), error)
         return unshown(too_many=True)
-    except (SparqlError, RDFSyntaxError, FragmentError):
+    except (RenderError, FragmentError) as error:
+        logger.error("Couldn't show page %d of the usages of %s: %s", page, logged_iri(iri), error)
+        return unshown()
+    except (SparqlError, RDFSyntaxError):
         logger.exception("Couldn't show page %d of the usages of %s", page, logged_iri(iri))
         return unshown()
     if sizes is not None:  # a group per subject, in order (`read_usage_page`)
@@ -342,26 +353,45 @@ class UsagePage(NamedTuple):
     annotations_left_out: LeftOut | None = None
 
 
-async def read_usage_page(store: UsageStore, iri: str, chunk: Sequence[Usage], continued: bool) -> UsagePage:
-    """Return a page of an entity's usages, by subject, with their axioms.
+async def read_usage_page(
+    store: UsageStore,
+    iri: str,
+    chunk: Sequence[Usage],
+    continued: bool,
+    renderer: Renderer,
+    *,
+    max_bytes: int,
+    page: UsagePageKey | None = None,
+) -> UsagePage:
+    """Return a page of an entity's usages, by subject, with their axioms, rendered by a render worker.
 
     Args:
         store: Where the usages were read.
         iri: The entity's IRI.
         chunk: The page's usages, in the tab's order (`sorted_usages`).
         continued: Whether the page's first subject's usages started on an earlier page.
+        renderer: What renders the axioms (`browl.render`).
+        max_bytes: The most bytes the page's fragments may come to (`fetch_usage_fragments`).
+        page: The page's key in the failure record (`browl.render.FailureKey`).
 
     Raises:
         SparqlError: A query failed.
         RDFSyntaxError: An IRI isn't valid.
         TooManyAxiomsError: The page's fragments are too large, or mention too many IRIs (`fetch_usage_fragments`).
-        FragmentError: The OWLAPI couldn't parse a fragment, or convert an axiom (`usage_axioms`).
+        FragmentError: The OWLAPI couldn't parse a fragment, or convert an axiom (`browl.usage_axioms.usage_axioms`).
+        RenderError: The axioms couldn't be rendered.
     """
     groups = _grouped(chunk)
-    fragments = await fetch_usage_fragments(store, iri, chunk)
+    fragments = await fetch_usage_fragments(store, iri, chunk, max_bytes)
     subjects: dict[str, int] = {subject: len(each) for subject, each in groups if subject is not None}
-    by_subject, general = await run_java(
-        usage_axioms, fragments.subject, fragments.general, iri, subjects, fragments.annotations, fragments.assertions
+    by_subject, general = await renderer.usage_axioms(
+        FailureKey(store.generation, iri, Panel.USAGE, page),
+        fragments.subject,
+        fragments.general,
+        iri,
+        subjects,
+        fragments.annotations,
+        fragments.assertions,
     )
     shown = [
         UsageGroup(
@@ -441,7 +471,7 @@ class UsageFragments(NamedTuple):
     assertions: bytes = b""
 
 
-async def fetch_usage_fragments(store: UsageStore, iri: str, usages: Sequence[Usage]) -> UsageFragments:
+async def fetch_usage_fragments(store: UsageStore, iri: str, usages: Sequence[Usage], max_bytes: int) -> UsageFragments:
     """Return the triples from which the OWLAPI can parse a page's usages' axioms (DESIGN.md §2.8).
 
     The first fragment holds the usages with a subject: a triple whose terms are known, written here, a property's
@@ -455,18 +485,21 @@ async def fetch_usage_fragments(store: UsageStore, iri: str, usages: Sequence[Us
     axioms on them (`sparql/usage-assertions.rq`) and the closures of the class expressions they name. The closures
     lose the anonymous individuals' triples they reach, which are roots of their own (`_without_individuals`). Each has
     the declaration types of every IRI any mentions (`sparql/declaration-types.rq`), and is pruned of cyclic or too
-    deeply nested annotations (`browl.axioms.pruned_annotations`), in a thread, off the event loop.
+    deeply nested annotations (`browl.axioms.pruned_annotations`), in a thread, off the event loop. The fragments
+    together come to at most `max_bytes`, a render worker's input limit (`RENDER_MAX_BYTES`), the annotations being
+    left out first if they'd take them past it.
 
     Args:
         store: Where the usages were read.
         iri: The entity's IRI.
         usages: The page's usages.
+        max_bytes: The most bytes the fragments may come to.
 
     Raises:
         SparqlError: A query failed.
         RDFSyntaxError: An IRI isn't valid.
-        TooManyAxiomsError: The first two fragments, or a property's values, come to more than
-            `browl.fuseki.CONSTRUCT_MAX_BYTES`, so the OWLAPI's heap can't hold them, or mention more than
+        TooManyAxiomsError: The fragments but the annotations, or a property's values, come to more than
+            `max_bytes`, so a render worker's heap mightn't hold them, or mention more than
             `browl.axioms.MAX_FRAGMENT_IRIS` IRIs, or hold more than `browl.axioms.MAX_FRAGMENT_ANNOTATIONS`
             annotations.
     """
@@ -486,7 +519,7 @@ async def fetch_usage_fragments(store: UsageStore, iri: str, usages: Sequence[Us
             store,
             iri,
             {usage.subject for usage in usages if usage.source == UsageSource.PREDICATE and usage.subject is not None},
-            max_chars=CONSTRUCT_MAX_BYTES,
+            max_chars=max_bytes,
         )
     except ResultTooLargeError as error:
         raise TooManyAxiomsError(f"the page's values are too large: {error}") from error
@@ -528,21 +561,24 @@ async def fetch_usage_fragments(store: UsageStore, iri: str, usages: Sequence[Us
             else:  # a reified axiom
                 closures.append(label)
                 reified.append(label)
-    async with task_group() as group:
-        parts = [
-            group.create_task(_construct(store, query, empty, rows))
-            for query, empty, rows in (
-                (_TRIPLES, _NO_TRIPLES, owned),
-                (_CLOSURES, _NO_ROOTS, closures),
-                (_REIFIED, _NO_AXIOMS, reified),
+    try:
+        async with task_group() as group:
+            parts = [
+                group.create_task(_construct(store, query, empty, rows, max_bytes))
+                for query, empty, rows in (
+                    (_TRIPLES, _NO_TRIPLES, owned),
+                    (_CLOSURES, _NO_ROOTS, closures),
+                    (_REIFIED, _NO_AXIOMS, reified),
+                )
+            ]
+            general_task = group.create_task(_construct(store, _CLOSURES, _NO_ROOTS, general, max_bytes))
+            assertions_task = group.create_task(_construct(store, _ASSERTIONS, _NO_ANNOTATED, assertions, max_bytes))
+            expressions_task = group.create_task(_construct(store, _CLOSURES, _NO_ROOTS, expressions, max_bytes))
+            annotations_task = group.create_task(
+                caught(_construct(store, _ANNOTATIONS, _NO_ANNOTATED, sorted(annotated), max_bytes), SparqlError)
             )
-        ]
-        general_task = group.create_task(_construct(store, _CLOSURES, _NO_ROOTS, general))
-        assertions_task = group.create_task(_construct(store, _ASSERTIONS, _NO_ANNOTATED, assertions))
-        expressions_task = group.create_task(_construct(store, _CLOSURES, _NO_ROOTS, expressions))
-        annotations_task = group.create_task(
-            caught(_construct(store, _ANNOTATIONS, _NO_ANNOTATED, sorted(annotated)), SparqlError)
-        )
+    except ResultTooLargeError as error:
+        raise TooManyAxiomsError(f"the page's fragments are too large: {error}") from error
     subject_triples = "".join(lines).encode() + b"".join(part.result() for part in parts)
     general_triples, annotation_triples, left_out = general_task.result(), b"", None
     if isinstance(result := annotations_task.result(), ResultTooLargeError):
@@ -561,24 +597,39 @@ async def fetch_usage_fragments(store: UsageStore, iri: str, usages: Sequence[Us
         annotation_triples,
         assertions_task.result(),
         expressions_task.result(),
+        max_bytes,
     )
     left_out = left_out or fragments.annotations_left_out
-    if left_out == LeftOut.TOO_MANY:
-        logger.warning("Showing usages of %s without their annotations, which are too many", logged_iri(iri))
     if mentioned:
         values = [f"<{each}>" for each in sorted(mentioned)]
-        types = await store.sparql.construct(store.dataset, _filled(store, _TYPES, _NO_IRIS, values))
+        try:
+            types = await store.sparql.construct(
+                store.dataset, _filled(store, _TYPES, _NO_IRIS, values), max_bytes=max_bytes
+            )
+        except ResultTooLargeError as error:
+            raise TooManyAxiomsError(f"the page's IRIs' types are too large: {error}") from error
         fragments = UsageFragments(
             fragments.subject + types,
             fragments.general + types if fragments.general else b"",
             fragments.annotations + types if fragments.annotations else b"",
             assertions=fragments.assertions + types if fragments.assertions else b"",
         )
+        if _size(fragments) > max_bytes and fragments.annotations:  # the types, each fragment's, took them past it
+            fragments, left_out = fragments._replace(annotations=b""), LeftOut.TOO_MANY
+        if (size := _size(fragments)) > max_bytes:
+            raise TooManyAxiomsError(f"the page's fragments come to {size:,} bytes, more than {max_bytes:,}")
+    if left_out == LeftOut.TOO_MANY:
+        logger.warning("Showing usages of %s without their annotations, which are too many", logged_iri(iri))
     return fragments._replace(annotations_left_out=left_out)
 
 
+def _size(fragments: UsageFragments) -> int:
+    """Return how many bytes a page's fragments come to together."""
+    return len(fragments.subject) + len(fragments.general) + len(fragments.annotations) + len(fragments.assertions)
+
+
 def _checked(
-    subject: bytes, general: bytes, annotations: bytes, assertions: bytes, expressions: bytes
+    subject: bytes, general: bytes, annotations: bytes, assertions: bytes, expressions: bytes, max_bytes: int
 ) -> tuple[UsageFragments, set[str]]:
     """Return a page's fragments pruned (`browl.axioms.pruned_annotations`), and the IRIs they mention.
 
@@ -592,8 +643,8 @@ def _checked(
     subject, general = _without_individuals(subject), _without_individuals(general)
     assertions += _without_individuals(expressions)
     # Each query's result is capped, but not the literals written here, nor the results together.
-    if (size := len(subject) + len(general) + len(assertions)) > CONSTRUCT_MAX_BYTES:
-        raise TooManyAxiomsError(f"the page's fragments come to {size:,} bytes, more than {CONSTRUCT_MAX_BYTES:,}")
+    if (size := len(subject) + len(general) + len(assertions)) > max_bytes:
+        raise TooManyAxiomsError(f"the page's fragments come to {size:,} bytes, more than {max_bytes:,}")
     pruned = [pruned_annotations(each) for each in (subject, general, assertions)]
     (subject, _), (general, _), (assertions, _) = pruned
     if (count := sum(found for _, found in pruned)) > MAX_FRAGMENT_ANNOTATIONS:
@@ -605,7 +656,7 @@ def _checked(
     too_many = fragments._replace(annotations_left_out=LeftOut.TOO_MANY), mentioned
     if not annotations:
         return fragments, mentioned
-    if size + len(annotations) > CONSTRUCT_MAX_BYTES:
+    if size + len(annotations) > max_bytes:
         return too_many
     annotations, more = pruned_annotations(annotations)
     with_annotations = mentioned | ntriples_iris(annotations)
@@ -635,11 +686,15 @@ def _without_individuals(ntriples: bytes) -> bytes:
     return b"".join(line for line in lines if line.split(b" ", 1)[0] not in individuals)
 
 
-async def _construct(store: UsageStore, query: str, empty: str, rows: Sequence[str]) -> bytes:
-    """Return a CONSTRUCT or DESCRIBE query's result, with `rows` in its empty `VALUES` block; none without rows."""
+async def _construct(store: UsageStore, query: str, empty: str, rows: Sequence[str], max_bytes: int) -> bytes:
+    """Return a CONSTRUCT or DESCRIBE query's result, with `rows` in its empty `VALUES` block; none without rows.
+
+    Raises:
+        ResultTooLargeError: The result is larger than `max_bytes`.
+    """
     if not rows:
         return b""
-    return await store.sparql.construct(store.dataset, _filled(store, query, empty, rows))
+    return await store.sparql.construct(store.dataset, _filled(store, query, empty, rows), max_bytes=max_bytes)
 
 
 def _filled(store: UsageStore, query: str, empty: str, rows: Iterable[str]) -> str:

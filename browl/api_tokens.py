@@ -14,7 +14,7 @@ import json
 import logging
 import sqlite3
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -245,6 +245,15 @@ class TokenStore:
             connection.execute("UPDATE api_token SET last_used_at = ? WHERE id = ?", (at.isoformat(), token.id))
 
 
+def is_admin(settings: Settings, admins: AdminStore, email: str) -> bool:
+    """Return whether an account is an admin's: a seed admin's, or listed in the `admin` table (§2.11).
+
+    Raises:
+        sqlite3.Error: The database couldn't be read.
+    """
+    return settings.is_seed_admin(email) or admins.account(email).listed
+
+
 def has_api_access(settings: Settings, admins: AdminStore, email: str) -> bool:
     """Return whether an account may use the API's non-public routes: for now, whether it's an admin's (§2.11).
 
@@ -254,11 +263,56 @@ def has_api_access(settings: Settings, admins: AdminStore, email: str) -> bool:
     Raises:
         sqlite3.Error: The database couldn't be read.
     """
-    return settings.is_seed_admin(email) or admins.account(email).listed
+    return is_admin(settings, admins, email)
 
 
-def _refused(detail: str) -> HTTPException:
+def refused(detail: str) -> HTTPException:
+    """Return the API's 401 for a request without valid credentials, saying what it needs."""
     return HTTPException(status.HTTP_401_UNAUTHORIZED, detail, headers={"WWW-Authenticate": "Bearer"})
+
+
+async def checked_token(
+    request: Request, given: str, allowed: Callable[[Settings, AdminStore, str], bool], refusal: str
+) -> ApiToken:
+    """Return the stored row of a request's API token, if its owner is `allowed`, and record its use.
+
+    The token is kept in `request.state.api_token`, for logs (`requester`). Failing to record its use is logged, but
+    doesn't fail the request.
+
+    Args:
+        request: The request.
+        given: The token it gave (`Authorization: Bearer …`).
+        allowed: Whether the token's owner may use the route, such as `has_api_access`.
+        refusal: The 401's message for a token that isn't valid or allowed.
+
+    Raises:
+        HTTPException: 401, a token unknown, revoked, or whose owner isn't allowed; 500, the database couldn't be read.
+    """
+    settings: Settings = request.app.state.settings
+    admins: AdminStore = request.app.state.admins
+    tokens: TokenStore = request.app.state.api_tokens
+    try:
+        token = await asyncio.to_thread(tokens.find, given) if is_token(given) else None
+        if token is None or not await asyncio.to_thread(allowed, settings, admins, token.owner):
+            raise refused(refusal)
+    except sqlite3.Error as error:
+        logger.exception("Couldn't check an API request's access in %s", tokens.path)
+        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Couldn't check the request's access.") from error
+    try:
+        await asyncio.to_thread(tokens.used, token, datetime.now(UTC))
+    except sqlite3.Error as error:  # e.g. the database locked: access is granted, so the request goes on
+        logger.warning("Couldn't record API token %d's use in %s: %s", token.id, tokens.path, error)
+    request.state.api_token = token
+    return token
+
+
+def requester(request: Request) -> str:
+    """Return who sent a request, for a log line: an API token's number and owner, else the account signed in."""
+    token: ApiToken | None = getattr(request.state, "api_token", None)
+    if token is not None:
+        return f"API token {token.id} of {token.owner}"
+    user: str | None = getattr(request.state, "user", None)
+    return user or "no one signed in (AUTH_DISABLED)"
 
 
 async def require_api_access(
@@ -276,25 +330,46 @@ async def require_api_access(
     settings: Settings = request.app.state.settings
     if settings.auth_disabled:
         return
+    if credentials is not None:
+        refusal = "The API token isn't valid: it's unknown, revoked, or its owner has no API access."
+        await checked_token(request, credentials.credentials, has_api_access, refusal)
+        return
     admins: AdminStore = request.app.state.admins
-    tokens: TokenStore = request.app.state.api_tokens
+    user = getattr(request.state, "user", None)
     try:
-        if credentials is None:
-            user = getattr(request.state, "user", None)
-            if user is not None and await asyncio.to_thread(has_api_access, settings, admins, user):
-                return
-            raise _refused("An API token (Authorization: Bearer …) or an admin's session is required.")
-        given = credentials.credentials
-        token = await asyncio.to_thread(tokens.find, given) if is_token(given) else None
-        if token is None or not await asyncio.to_thread(has_api_access, settings, admins, token.owner):
-            raise _refused("The API token isn't valid: it's unknown, revoked, or its owner has no API access.")
+        if user is not None and await asyncio.to_thread(has_api_access, settings, admins, user):
+            return
     except sqlite3.Error as error:
-        logger.exception("Couldn't check an API request's access in %s", tokens.path)
+        logger.exception("Couldn't check an API request's access in %s", admins.path)
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Couldn't check the request's access.") from error
-    try:
-        await asyncio.to_thread(tokens.used, token, datetime.now(UTC))
-    except sqlite3.Error as error:  # e.g. the database locked: access is granted, so the request goes on
-        logger.warning("Couldn't record API token %d's use in %s: %s", token.id, tokens.path, error)
+    raise refused("An API token (Authorization: Bearer …) or an admin's session is required.")
+
+
+async def require_admin_access(
+    request: Request, credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)]
+) -> None:
+    """Let through only an admin: with an API token of an admin's, or an admin's session from this site (§2.13).
+
+    A session's request sent from another site's page is refused (`browl.pages.same_origin`), as for the other admin
+    POSTs; a token can't be sent by another site's page without its script knowing it. With `AUTH_DISABLED`, everyone
+    is an admin.
+
+    Raises:
+        HTTPException: 401, with neither, or with a token that isn't an admin's; 403, a session's from another site, or
+            not an admin's; 500, the database couldn't be read.
+    """
+    settings: Settings = request.app.state.settings
+    if credentials is None:
+        same_origin(request)
+        if settings.auth_disabled or getattr(request.state, "is_admin", False) is True:
+            return
+        if getattr(request.state, "user", None) is not None:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only an admin may do this.")
+        raise refused("An admin's API token (Authorization: Bearer …) or session is required.")
+    if settings.auth_disabled:
+        return
+    refusal = "The API token isn't valid: it's unknown, revoked, or not an admin's."
+    await checked_token(request, credentials.credentials, is_admin, refusal)
 
 
 router = APIRouter(

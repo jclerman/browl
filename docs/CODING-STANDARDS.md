@@ -119,8 +119,8 @@ instructions specific to coding agents. Requirements and architecture are in [`D
 
 - **Logging:** the standard library's `logging`, configured in one place, with plain-text output. Modules get their
   logger with `logging.getLogger(__name__)`. Don't use `print`.
-- **Async:** request handlers never block the event loop. Java (OWLAPI) and SQLite calls run in the thread pool;
-  Fuseki is called with an async HTTP client.
+- **Async:** request handlers never block the event loop. SQLite calls run in the thread pool; Java (OWLAPI) calls run
+  only in render workers, reached through `browl.render` (DESIGN.md §2.1); Fuseki is called with an async HTTP client.
 - **SQL:** the standard library's `sqlite3` with hand-written SQL; no ORM. The derived database is rebuilt on every
   load, and when its build keys change, so it needs no migrations ([`DESIGN.md`](DESIGN.md) §2.5, Build keys);
   pre-caching hooks follow [`SCHEMA.md`](SCHEMA.md)'s rules for the keys. The persistent database (job state, admins)

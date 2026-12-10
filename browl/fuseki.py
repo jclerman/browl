@@ -28,9 +28,8 @@ STREAM_READ_TIMEOUT_S = 600.0
 """Time limit for each wait for data while streaming, whose total time depends on the ontology's size."""
 
 CONSTRUCT_MAX_BYTES = 64 * 2**20
-"""Largest result `construct` holds. Its result is parsed by the OWLAPI, and the JVM exits on running out of heap, so
-a huge fragment could crash the app again on every retry. The default heap (`APP_JVM_MAX_HEAP`, 1g) parsed 160 MB of
-N-Triples, all of Uberon, even at 384 MB (research/P-4); a page's fragment is a few thousand triples at most."""
+"""Largest result `construct` holds by default, so a malformed or huge result can't grow without bound. The CONSTRUCTs
+whose results a render worker parses are capped lower, at `RENDER_MAX_BYTES` (DESIGN.md §2.1)."""
 
 MAX_LINE_CHARS = 16 * 2**20
 """Longest line accepted in any result, so a malformed one can't grow without bound."""

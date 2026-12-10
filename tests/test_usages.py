@@ -55,7 +55,7 @@ def anyio_backend() -> str:
 @pytest.fixture(scope="module")
 def ntriples(jvm: None) -> bytes:
     """Return the test ontology as N-Triples."""
-    return asyncio.run(owlapi.run_java(ontology_ntriples))
+    return ontology_ntriples()
 
 
 @pytest.fixture(scope="module")
@@ -246,13 +246,13 @@ async def test_usages_match_owlapi(store: UsageStore, ntriples: bytes, settings:
         iri: await with_types(store, await store.sparql.construct(store.dataset, f"DESCRIBE <{iri}>")) for iri in iris
     }
     subjects = await store.sparql.construct(store.dataset, "DESCRIBE ?s WHERE { ?s ?p ?o FILTER isIRI(?s) }")
-    expected = await owlapi.run_java(owlapi_usages, ntriples, described, subjects)
+    expected = owlapi_usages(ntriples, described, subjects)
     for iri in iris:
         usages = await read_usages(store, iri)
         found = []
         for usage in usages:
             closure = usage.root is not None and usage.root.kind != UsageRootKind.ASSERTION
-            axioms_found = await owlapi.run_java(parsed, await usage_triples(store, iri, usage), closure)
+            axioms_found = parsed(await usage_triples(store, iri, usage), closure)
             assert len(axioms_found) == 1, (iri, usage, axioms_found)
             found.extend(axioms_found)
         assert sorted(found) == sorted(expected[iri]), iri

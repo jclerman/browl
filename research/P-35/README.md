@@ -3,7 +3,7 @@
 Measurements behind P-35 ([#96](https://github.com/jclerman/browl/issues/96)): how much heap a render worker's JVM
 needs, and how much memory a worker takes in all, so the pool's size and heap can be chosen. A worker runs one render
 at a time, so its heap is a baseline plus one render's peak, and the peak is bounded by the largest input it's given.
-The decisions will be in [DESIGN.md §2.1](../../docs/DESIGN.md#21-architecture-overview); this records how they were
+The decisions are in [DESIGN.md §2.1](../../docs/DESIGN.md#21-architecture-overview); this records how they were
 measured.
 
 ## Setup
@@ -256,6 +256,72 @@ docker run --rm --cpus=2 --memory=4g -v "$PWD/research/P-35:/work/research/P-35"
 - **A worker is ready at about 157 MB,** and grows to its settled 210–230 MB as real renders fill the JVM's code
   cache and metadata.
 
+### Crossing the process boundary
+
+Measured once P-35 was built. `boundary.py` renders every input above that's within `RENDER_MAX_BYTES` (4 MB; the
+4.2 MB literal is over it) three ways, each the median of 5 runs after one to warm up: the worker's work done in the
+measuring process (`browl.render_worker.handle`), as the web process did it before P-35; the panel's whole call through
+a `RenderPool` of one worker (the request's JSON, the pipes, the worker's work, the reply's JSON and its validation into
+nodes, the worker's RSS read from `/proc`); and the web process's own CPU work, the request's JSON and the reply's
+validation. In the app's image, 2 CPUs and 4 GB, the C1-only options and a 64 MB heap:
+
+```sh
+docker run --rm --cpus=2 --memory=4g -v "$PWD/research/P-35:/work/research/P-35" browl-p35 \
+  python /work/research/P-35/boundary.py /work/research/P-35/data/uberon.pickle /work/research/P-35/data/hpo.pickle \
+  /work/research/P-35/data/uberon-largest.pickle /work/research/P-35/data/hpo-largest.pickle \
+  /work/research/P-35/data/synthetic.pickle --runs 5 --label boundary-linux
+```
+
+| Inputs | In process, ms p50 / p95 / max | Through the pool | Added by the boundary | The web process's work | Reply ÷ input, p50 / p95 / max |
+| --- | --- | --- | --- | --- | --- |
+| Real (Uberon, HPO and the 80 largest), 1,120 | 1.0 / 12 / 40 | 1.3 / 13 / 36 | 0.3 / 1.2 / 11 | 0.03 / 0.85 / 2.3 | 0.37 / 1.3 / 2.3 |
+| Synthetic within the limit, 4 | 2 / 160 / 160 | 2.6 / 211 / 211 | 0.6 / 55 / 55 | 0.1 / 12 / 12 | 0.58 / 1.0 / 1.0 |
+
+- **The boundary costs a real panel 0.3 ms at the median and 1.2 ms at p95,** and the web process's own share of it,
+  which holds its event loop, under 1 ms at p95. A whole render through the pool is 13 ms at p95, far inside N-3's
+  300 ms for a page. The synthetic inputs at browl's limits (1,000 axioms, a union of 4,990 classes) take about 200 ms,
+  of which about 50 ms is the boundary: their replies' JSON and its validation.
+- **A reply is at most 2.3 times its input,** so one for an input at the 4 MB limit is under 10 MB: `MAX_REPLY_BYTES`,
+  32 MiB, leaves room for inputs whose JSON is larger still.
+- **Replacing a worker,** from killing it until its replacement has sent its ready frame, took 1.10–1.21 s (5 runs), as
+  `startup.py` found; a worker was ready at 155 MB.
+
+On the Mac (M3 Pro) the boundary added 5.9 / 8.5 / 9.7 ms for the 40 largest Uberon inputs, most of it reading the
+worker's RSS with `ps`, as macOS has no `/proc`; that's development only.
+
+### Under less CPU, and under contention
+
+Do the 1 s wait and 3 s deadline hold on a slower or busier box? `throttle.sh` reruns `boundary.py` (3 runs per input)
+and `startup.py` in the app's image, at fewer CPUs and with busy loops (`python -c 'while 1: pass'`) in the same
+container, standing in for a reasoner or a load running alongside. Docker Desktop on the M3 Pro; the 2-CPU row is the
+run above. Renders are through the pool, in ms; replacing a worker, kill to ready, in s:
+
+| Container | Real, p50 / p95 / p99 / max | Synthetic at the limits, max | Replacing a worker | A start's CPU |
+| --- | --- | --- | --- | --- |
+| 2 CPUs | 1.3 / 13 / 30 / 36 | 211 | 1.1–1.2 | 1.4 s |
+| 2 CPUs, 2 busy loops | 1.3 / 17 / 64 / 77 | 386 | 1.7–1.8 | 1.3 s |
+| 1 CPU | 1.9 / 88 / 184 / 193 | 1,183 | 5.0–5.3 | 1.8 s |
+| 1 CPU, 2 busy loops | 1.3 / 82 / 101 / 170 | 781 | 3.4–3.6 | 1.3 s |
+| 0.5 CPU | 14 / 403 / 988 / 1,101 | 6,195 | 23–27 | 3.8 s |
+
+- **The 3 s deadline holds for every real input at every setting,** with 15 times room at 1 CPU and nearly 3 times at
+  half a CPU. Only the synthetic inputs at browl's limits pass it, at half a CPU; there they'd fail and be recorded,
+  as the failure record intends.
+- **Contention on the Linode's 2 CPUs costs little:** two busy loops alongside slow the slowest real render to 77 ms
+  and a replacement to 1.8 s.
+- **A smaller CPU share slows a worker far more than in proportion,** and its start most of all: from 1.1 s to about
+  5 s at 1 CPU and 25 s at half a CPU, though a start's CPU barely grows. Docker's CPU quota throttles the container
+  in 100 ms periods, and the JVM's threads and Python wait out each one together. While a worker is replaced the pool
+  is one short, so a box with under a CPU for browl would see "no worker free" more often under load before a
+  render missed its deadline.
+- **So the defaults suit the Linode,** and `RENDER_DEADLINE_S` and `RENDER_WAIT_S` are the settings to raise on a box
+  with under a CPU to spare. 1 CPU with busy loops ran faster than 1 CPU alone; the runs are single samples on a
+  laptop VM, so read their order of magnitude, not small differences.
+
+```sh
+research/P-35/throttle.sh  # about 20 minutes; writes data/throttle-*.json and data/throttle-*-startup.txt
+```
+
 ## What it suggests for P-35
 
 - **A byte limit for a render's input, below `CONSTRUCT_MAX_BYTES`.** The largest real input was 350 KB; a limit of
@@ -276,4 +342,5 @@ docker run --rm --cpus=2 --memory=4g -v "$PWD/research/P-35:/work/research/P-35"
   bound, not the ontology's size. NCBITaxon's axioms are simple (labels, synonyms, a named parent), P-15 found its
   fragments render as fast as Uberon's, and its extreme, an entity with 47,783 direct subclasses, reaches workers only
   as Usage pages of 50 usages. P-24's check at scale renders its pages anyway.
-- **Several workers at once**, and crossing the process boundary, which P-35's implementation measures.
+- **Several workers at once.** Each renders one input at a time, apart; the tests check that a render past its deadline
+  doesn't slow the others (`tests/test_render.py`).

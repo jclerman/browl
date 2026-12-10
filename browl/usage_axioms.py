@@ -12,7 +12,7 @@ import jpype
 
 from browl import owl
 from browl.axioms import axioms_about, convert_axioms, is_declaration, merged_annotations
-from browl.owlapi import FragmentError, check_java_thread, ntriples_ontology
+from browl.owlapi import FragmentError, ntriples_ontology
 from browl.precache.core import logged_iri
 
 logger = logging.getLogger(__name__)
@@ -37,7 +37,7 @@ def usage_axioms(
     subject's others with a blank object and the same predicate. The anonymous individuals' assertions are parsed apart
     too, and go with those of no subject.
 
-    Call this on the Java thread (`browl.owlapi.run_java`).
+    Call this in a render worker (`browl.render_worker`), whose JVM is running.
 
     Args:
         subject_triples: The usages with a subject, as N-Triples.
@@ -52,7 +52,6 @@ def usage_axioms(
         FragmentError: The OWLAPI couldn't parse a fragment, or failed on it with any other Java exception, or an axiom
             holds an object of a kind no node type covers, or nests too deep.
     """
-    check_java_thread()
     found: dict[str, list[Any]] = {subject: [] for subject in subjects}
     unclaimed: list[Any] = []
     general: list[Any] = []

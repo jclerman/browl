@@ -1,4 +1,4 @@
-"""Tests that a render worker's modules import only what rendering needs (P-35, DESIGN.md §2.1).
+"""Tests that a render worker's modules import only what rendering needs, and the web process starts no JVM (P-35).
 
 Each render worker is a process of its own, so every module it imports costs memory in each one. Importing the
 `browl.precache` package's whole pipeline once cost a worker about 36 MB and 0.65 s of start-up, measured in the app's
@@ -13,8 +13,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
 
-WORKER_MODULES = ("browl.axioms", "browl.usage_axioms")
-"""The modules a render worker imports for its work: the Overview's axioms, and a Usage tab page's."""
+WORKER_MODULES = ("browl.render_worker", "browl.axioms", "browl.usage_axioms")
+"""The modules a render worker imports: its entry module, and those for the Overview's axioms and a Usage tab page's."""
 
 ALLOWED_BROWL = frozenset(
     {
@@ -33,7 +33,9 @@ ALLOWED_BROWL = frozenset(
         "browl.owlapi",
         "browl.precache",  # the package of browl.precache.core, which imports none of its modules
         "browl.precache.core",  # by browl.axioms (`logged_iri` and the queries) and browl.usage_axioms (`logged_iri`)
+        "browl.prctl",  # by browl.render_worker, to die with the web process (`die_with_parent`)
         "browl.rdf",
+        "browl.render_worker",
         "browl.settings",  # by browl.names
         "browl.tasks",
         "browl.usage_axioms",
@@ -70,6 +72,25 @@ import browl
 imported = sorted(set(sys.modules) - before)
 files = {name: getattr(sys.modules.get(name), "__file__", None) for name in {each.split(".")[0] for each in imported}}
 print(json.dumps({"before": sorted(before), "imported": imported, "files": files, "browl": browl.__file__}))
+"""
+
+
+_NO_JVM = """
+import sys
+import jpype
+from fastapi.testclient import TestClient
+from browl.app import create_app
+from browl.render import Renderer
+from browl.settings import Settings
+
+class Unused(Renderer):
+    async def call(self, request):
+        raise AssertionError("rendered")
+
+settings = Settings.model_validate({"BASE_URL": "http://example.org/", "AUTH_DISABLED": True, "DATA_DIR": sys.argv[1]})
+with TestClient(create_app(settings, renderer=Unused(), stages={}, usage_tables=False)) as client:
+    client.get("/_browl/health")
+print(jpype.isJVMStarted())
 """
 
 
@@ -110,3 +131,14 @@ def test_worker_imports_only_what_it_needs() -> None:
     assert sorted(ALLOWED_BROWL - browl) == [], "allowed but not imported: remove them"
     assert sorted(packages - ALLOWED_PACKAGES) == [], "not allowed: import less, or allow them with a comment"
     assert sorted(ALLOWED_PACKAGES - packages) == [], "allowed but not imported: remove them"
+
+
+def test_web_process_starts_no_jvm(tmp_path: Path) -> None:
+    """The web process, started and serving, starts no JVM: only render workers do (DESIGN.md §2.1).
+
+    In a fresh interpreter, as another test may have started the test process's JVM.
+    """
+    found = subprocess.run(
+        [sys.executable, "-c", _NO_JVM, str(tmp_path)], check=True, capture_output=True, text=True, cwd=ROOT
+    )
+    assert found.stdout.strip().splitlines()[-1] == "False"

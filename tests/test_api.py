@@ -41,6 +41,7 @@ from browl.jobs import STATE_DB, JobState, Stage
 from browl.overview import ReadAxioms
 from browl.pages import CONTENT_SECURITY_POLICY, RETRY_AFTER_S
 from browl.rdf import IRI, RDFS
+from browl.render import FailureKey, Panel
 from browl.search import MAX_OFFSET, CommonValue, SearchQuery, SearchResults
 from browl.swagger_ui import SWAGGER_UI_URL
 from browl.usage_tab import PAGE_USAGES, POLL_S, PageNotFoundError, UsageGroup, UsageTab
@@ -253,6 +254,7 @@ def test_openapi(client: TestClient) -> None:
             "individuals",
             "individual/types",
             "search",
+            "caches",
         )
     )
     models = schema["components"]["schemas"]
@@ -1392,3 +1394,64 @@ def test_search_properties_capped(client: TestClient) -> None:
 def test_search_bad_query(client: TestClient) -> None:
     """Check that a query that's too long is 400."""
     assert "isn't valid" in error(client, "search", 400, q="x" * 1001)
+
+
+def test_clear_caches(secured: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an admin, by session from this site or by token, clears the page cache and the failure record."""
+    cleared: list[None] = []
+    monkeypatch.setattr(browl.api, "clear_page_cache", lambda: cleared.append(None))
+    failures = secured.app.state.renderer.failures  # type: ignore[attr-defined]
+    key = FailureKey(1, HASH, Panel.OVERVIEW)
+
+    def clear(headers: dict[str, str] | None = None) -> int:
+        failures.strike(key, out_of_heap=True)
+        response = secured.delete(f"{API}/caches", headers=headers)
+        assert failures.failed(key) == (response.status_code != 204)
+        return response.status_code
+
+    assert clear() == 401
+    sign_in(secured, data_dir, "someone@example.org")
+    assert clear(SAME_SITE) == 403
+    sign_in(secured, data_dir, SEED)
+    assert clear({"Sec-Fetch-Site": "cross-site"}) == 403
+    assert clear(SAME_SITE) == 204
+    token = create(secured)
+    secured.cookies.clear()
+    assert clear({"Authorization": f"Bearer {token}", "Sec-Fetch-Site": "cross-site"}) == 204
+    assert clear({"Authorization": f"Bearer {new_token()}"}) == 401
+    assert len(cleared) == 2
+    assert secured.get(f"{API}/caches", headers={"Authorization": f"Bearer {token}"}).status_code == 405
+
+
+def test_clear_caches_token(secured: TestClient, data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Check that an admin's token records its use, and is logged by number and owner; a non-admin's is refused."""
+    sign_in(secured, data_dir, SEED)
+    token = create(secured)
+    secured.cookies.clear()
+    with caplog.at_level(logging.INFO, logger="browl.api"):
+        assert secured.delete(f"{API}/caches", headers={"Authorization": f"Bearer {token}"}).status_code == 204
+    [row] = TokenStore(data_dir / STATE_DB).tokens(SEED)
+    assert row.last_used_at is not None
+    assert f"for API token {row.id} of {SEED}" in caplog.text
+    former, _ = TokenStore(data_dir / STATE_DB).create("former@example.org", "former", datetime.now(UTC))
+    response = secured.delete(f"{API}/caches", headers={"Authorization": f"Bearer {former}"})
+    assert response.status_code == 401
+    assert "not an admin's" in response.json()["detail"]
+
+
+def test_clear_caches_auth_disabled(client: TestClient) -> None:
+    """Check that with `AUTH_DISABLED` everyone is an admin, even with a token that isn't valid."""
+    assert client.delete(f"{API}/caches", headers={"Authorization": f"Bearer {new_token()}"}).status_code == 204
+    assert client.delete(f"{API}/caches", headers=SAME_SITE).status_code == 204
+
+
+def test_clear_caches_database_error(secured: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a token that can't be checked, as the database can't be read, is a 500."""
+
+    def broken(*args: object) -> None:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(TokenStore, "find", broken)
+    response = secured.delete(f"{API}/caches", headers={"Authorization": f"Bearer {new_token()}"})
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Couldn't check the request's access."

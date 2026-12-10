@@ -38,7 +38,7 @@ from fastapi import FastAPI
 from playwright.sync_api import Browser, BrowserType, CDPSession, Page, Playwright, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
-from browl import owlapi
+from browl import render_worker
 from browl.settings import Settings
 from tests import stress
 from tests.helpers import LiveServer, StaticServer, new_test_dataset
@@ -400,8 +400,9 @@ def java() -> None:
 
 @pytest.fixture(scope="session")
 def jvm(java: None) -> None:
-    """Start the JVM in the test process, on the main thread as it must be."""
-    owlapi.start_jvm(find_robot_jar(), "1g")
+    """Start the JVM in the test process, on the main thread as it must be, as a render worker starts its own."""
+    if not jpype.isJVMStarted():
+        render_worker.start_java(str(find_robot_jar()), ["-Xmx1g", "-Xrs"])
 
 
 def _docker(*args: str) -> str:

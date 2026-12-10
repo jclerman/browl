@@ -27,10 +27,10 @@ import jpype
 from pydantic import ValidationError
 
 from browl import owl
-from browl.fuseki import CONSTRUCT_MAX_BYTES, FusekiClient, ResultTooLargeError, SparqlError, filled_query
+from browl.fuseki import FusekiClient, ResultTooLargeError, SparqlError, filled_query
 from browl.nesting import MAX_ANNOTATION_DEPTH, MAX_DEPTH, annotation_sources
 from browl.owl import EntityKind
-from browl.owlapi import FragmentError, check_java_thread, ntriples_ontology
+from browl.owlapi import FragmentError, ntriples_ontology
 from browl.precache.core import PREFIXES, logged_iri, sparql_file
 from browl.rdf import IRI, OWL, RDF, RDFSyntaxError, ntriples_iris
 from browl.tasks import caught, task_group
@@ -95,36 +95,46 @@ class Fragment:
         return self.axioms + self.annotations
 
 
-async def fetch_fragment(sparql: FusekiClient, dataset: str, iri: str, dataset_clause: str = "") -> Fragment:
+async def fetch_fragment(
+    sparql: FusekiClient, dataset: str, iri: str, dataset_clause: str = "", *, max_bytes: int
+) -> Fragment:
     """Return the triples from which the OWLAPI can parse an entity's axioms, with their annotations (DESIGN.md §2.8).
 
     They are the entity's triples with their blank-node closure, the axioms rooted at blank nodes that list or mention
     it (`sparql/entity-axioms.rq`), the symmetric axioms stated on other entities (`sparql/entity-symmetric.rq`), the
     reified axioms and nested annotations that annotate them (`sparql/entity-axiom-annotations.rq`, pruned by
     `pruned_annotations`), and the types of every IRI those mention (`sparql/entity-types.rq`). If the annotations
-    would take the triples past `browl.fuseki.CONSTRUCT_MAX_BYTES`, `MAX_FRAGMENT_IRIS` or
-    `MAX_FRAGMENT_ANNOTATIONS`, or their query fails, they're left out, which is logged, so the axioms can still be
-    shown. The scans run in a thread, off the event loop.
+    would take the triples past `max_bytes`, `MAX_FRAGMENT_IRIS` or `MAX_FRAGMENT_ANNOTATIONS`, or their query fails,
+    they're left out, which is logged, so the axioms can still be shown. The scans run in a thread, off the event loop.
 
     Args:
         sparql: The Fuseki client.
         dataset: The dataset that serves the ontology.
         iri: The entity's IRI.
         dataset_clause: The dataset clause that makes the queries see the imports (`browl.fuseki.dataset_clause`).
+        max_bytes: The most bytes the triples may come to: a render worker's input limit (`RENDER_MAX_BYTES`).
 
     Raises:
         SparqlError: A query failed.
         RDFSyntaxError: The IRI isn't valid.
-        TooManyAxiomsError: The triples, without the annotations, mention more than `MAX_FRAGMENT_IRIS` IRIs.
+        TooManyAxiomsError: The triples, without the annotations, come to more than `max_bytes`, or mention more than
+            `MAX_FRAGMENT_IRIS` IRIs.
     """
     entity = {_ENTITY: f"<{IRI(iri)}>"}
-    async with task_group() as group:
-        own = group.create_task(sparql.construct(dataset, filled_query(_AXIOMS, dataset_clause, entity)))
-        symmetric = group.create_task(sparql.construct(dataset, filled_query(_SYMMETRIC, dataset_clause, entity)))
-        annotations = group.create_task(
-            caught(sparql.construct(dataset, filled_query(_AXIOM_ANNOTATIONS, dataset_clause, entity)), SparqlError)
-        )
+
+    async def construct(query: str) -> bytes:
+        return await sparql.construct(dataset, filled_query(query, dataset_clause, entity), max_bytes=max_bytes)
+
+    try:
+        async with task_group() as group:
+            own = group.create_task(construct(_AXIOMS))
+            symmetric = group.create_task(construct(_SYMMETRIC))
+            annotations = group.create_task(caught(construct(_AXIOM_ANNOTATIONS), SparqlError))
+    except ResultTooLargeError as error:
+        raise TooManyAxiomsError(f"the fragment is too large: {error}") from error
     triples = own.result() + symmetric.result()
+    if len(triples) > max_bytes:  # each query's result is capped, but not the two together
+        raise TooManyAxiomsError(f"the fragment comes to {len(triples):,} bytes, more than {max_bytes:,}")
     mentioned = await asyncio.to_thread(fragment_iris, triples)
     annotation_triples, left_out = b"", None
     if isinstance(result := annotations.result(), ResultTooLargeError):
@@ -137,26 +147,34 @@ async def fetch_fragment(sparql: FusekiClient, dataset: str, iri: str, dataset_c
         )
         left_out = LeftOut.FAILED
     elif result:
-        checked = await asyncio.to_thread(_checked_annotations, result, len(triples), mentioned)
+        checked = await asyncio.to_thread(_checked_annotations, result, len(triples), mentioned, max_bytes)
         if checked is None:
             left_out = LeftOut.TOO_MANY
         else:
             annotation_triples, mentioned = checked
-    if left_out == LeftOut.TOO_MANY:
-        logger.warning("Showing the axioms of %s without their annotations, which are too many", logged_iri(iri))
     if mentioned:
         values = f"VALUES ?iri {{ {' '.join(f'<{each}>' for each in sorted(mentioned))} }}"
-        triples += await sparql.construct(dataset, filled_query(_TYPES, dataset_clause, {_NO_IRIS: values}))
+        types_query = filled_query(_TYPES, dataset_clause, {_NO_IRIS: values})
+        try:
+            triples += await sparql.construct(dataset, types_query, max_bytes=max_bytes - len(triples))
+        except ResultTooLargeError as error:
+            raise TooManyAxiomsError(f"the fragment is too large with its IRIs' types: {error}") from error
+        if len(triples) + len(annotation_triples) > max_bytes:  # the types of the annotations' IRIs took it past
+            annotation_triples, left_out = b"", LeftOut.TOO_MANY
+    if left_out == LeftOut.TOO_MANY:
+        logger.warning("Showing the axioms of %s without their annotations, which are too many", logged_iri(iri))
     return Fragment(triples, annotation_triples, left_out)
 
 
-def _checked_annotations(ntriples: bytes, size: int, mentioned: set[str]) -> tuple[bytes, set[str]] | None:
+def _checked_annotations(
+    ntriples: bytes, size: int, mentioned: set[str], max_bytes: int
+) -> tuple[bytes, set[str]] | None:
     """Return axiom annotations' triples, pruned, and the IRIs a fragment mentions with them; None if they're too many.
 
     They're too many if they'd take a fragment of `size` bytes that mentions `mentioned` past its caps
     (`fetch_fragment`).
     """
-    if size + len(ntriples) > CONSTRUCT_MAX_BYTES:
+    if size + len(ntriples) > max_bytes:
         return None
     pruned, count = pruned_annotations(ntriples)
     if count > MAX_FRAGMENT_ANNOTATIONS:
@@ -447,7 +465,6 @@ def entity_closure(ontology: Any, iri: str) -> list[Any]:
     Returns:
         The `OWLAxiom`s, each once.
     """
-    check_java_thread()
     java = _java()
     found: dict[Any, None] = {}
     for entity in ontology.getEntitiesInSignature(java.IRI.create(iri)):
@@ -485,7 +502,6 @@ def axioms_about(ontology: Any, iri: str) -> list[Any]:
     Returns:
         The `OWLAxiom`s, each once.
     """
-    check_java_thread()
     java = _java()
     subject = java.IRI.create(iri)
     found: dict[Any, None] = dict.fromkeys(ontology.getAnnotationAssertionAxioms(subject))
@@ -589,13 +605,12 @@ def convert_axioms(axioms: Iterable[Any]) -> list[owl.AnyAxiom]:
     order are then the same each time. An axiom with a value its node refuses, such as an IRI that isn't absolute, is
     logged and kept as an `OtherAxiom`, in functional syntax, so the rest still show.
 
-    Call this on the Java thread (`browl.owlapi.run_java`).
+    Call this in a render worker (`browl.render_worker`), whose JVM is running.
 
     Raises:
         FragmentError: An axiom holds an object of a kind no node type covers, or its nodes nest more than
             `MAX_DEPTH` deep.
     """
-    check_java_thread()
     converter = _converter()
     axioms = list(axioms)
     nodes = [_axiom_node(converter, axiom) for axiom in axioms]
@@ -650,7 +665,7 @@ def _unlabelled(node: owl.AnyAxiom) -> str:
 def entity_axioms(ntriples: bytes, iri: str) -> list[owl.AnyAxiom]:
     """Parse a fragment fetched for an entity (`fetch_fragment`) and return the entity's axioms, as nodes.
 
-    Call this on the Java thread (`browl.owlapi.run_java`).
+    Call this in a render worker (`browl.render_worker`), whose JVM is running.
 
     Raises:
         FragmentError: The OWLAPI couldn't parse the fragment, or failed on it with any other Java exception, or an

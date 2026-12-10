@@ -4691,12 +4691,32 @@
     }
   },
   "info": {
-    "description": "Read-only JSON of what browl's pages show. Routes but the public ones need an API token, which an admin creates on the admin pages' API tokens page, sent as `Authorization: Bearer \u2026`.",
+    "description": "Read-only JSON of what browl's pages show, and one admin route that clears caches. Routes but the public ones need an API token, which an admin creates on the admin pages' API tokens page, sent as `Authorization: Bearer \u2026`.",
     "title": "browl JSON API",
     "version": "VERSION"
   },
   "openapi": "3.1.0",
   "paths": {
+    "/_browl/api/v1/caches": {
+      "delete": {
+        "description": "Clear the page cache, and the record of panels whose rendering failed, so they're rendered afresh. Admins only.\n\nIn case a page is ever cached in a bad state, or a panel's rendering failed for a reason since fixed (DESIGN.md\n\u00a72.10). A load clears both anyway.",
+        "operationId": "clear_caches__browl_api_v1_caches_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Clear Caches",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
     "/_browl/api/v1/class/individuals": {
       "get": {
         "description": "Return a page of a class's Individuals tab: its named individuals, by name, each with some other types.",

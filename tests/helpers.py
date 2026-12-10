@@ -26,7 +26,7 @@ import jpype
 import uvicorn
 from fastapi import FastAPI
 
-from browl import auth, derived, search
+from browl import auth, derived, render_worker, search
 from browl.app import create_app
 from browl.derived import DerivedReader
 from browl.fuseki import END_VARIABLE, TSV, FusekiClient
@@ -42,6 +42,7 @@ from browl.precache.entities import Reserved, fill_hash_prefix, fill_type_count,
 from browl.precache.keys import build_keys
 from browl.precache.stage import HOOKS, pre_cache
 from browl.rdf import RDF, RDFS
+from browl.render import Renderer
 from browl.sandbox import Runner
 from browl.settings import Settings
 from browl.urls import URLMapper
@@ -57,6 +58,15 @@ AUTH_ON = {
 """Overrides for `make_settings` and `make_app` that turn authentication on, with a seed admin."""
 
 
+class LocalRenderer(Renderer):
+    """Renders in the test process, whose JVM the `jvm` fixture starts, as a render worker would, its reply as JSON."""
+
+    async def call(self, request: bytes) -> render_worker.Reply:
+        """Render a request here (`browl.render_worker.handle`), and return its reply, through JSON as a worker's."""
+        reply = render_worker.handle(render_worker.REQUEST.validate_json(request))
+        return render_worker.REPLY.validate_json(render_worker.REPLY.dump_json(reply))
+
+
 def make_settings(**overrides: object) -> Settings:
     """Return settings for tests: authentication off, DATA_DIR from the environment, and any overrides."""
     defaults = {"BASE_URL": "http://example.org/", "AUTH_DISABLED": True, "DATA_DIR": os.environ["DATA_DIR"]}
@@ -70,16 +80,16 @@ def make_app(
     usage_tables: bool = False,
     **overrides: object,
 ) -> FastAPI:
-    """Return an app that doesn't start the JVM, with `make_settings(**overrides)` and the transports given.
+    """Return an app with `make_settings(**overrides)` and the transports given, rendering in the test process.
 
-    Its load jobs run no background stages, unless `real_stages`, when they run the app's own; it builds no usage
-    tables unless `usage_tables`.
+    Its renderer is a `LocalRenderer`. Its load jobs run no background stages, unless `real_stages`, when they run the
+    app's own; it builds no usage tables unless `usage_tables`.
     """
     return create_app(
         make_settings(**overrides),
         fuseki_transport=fuseki_transport,
         oidc_transport=oidc_transport,
-        start_jvm=False,
+        renderer=LocalRenderer(),
         stages=None if real_stages else {},
         usage_tables=usage_tables,
     )

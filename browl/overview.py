@@ -24,7 +24,7 @@ from browl.annotations import (
     group_annotations,
     shown_annotations,
 )
-from browl.axioms import LeftOut, TooManyAxiomsError, entity_axioms, fetch_fragment
+from browl.axioms import LeftOut, TooManyAxiomsError, fetch_fragment
 from browl.derived import EntityType
 from browl.frames import AxiomGroup, KindGroups, by_kind, frame_groups
 from browl.fuseki import SparqlError
@@ -33,10 +33,11 @@ from browl.links import EntityLink, read_entity_links
 from browl.loading import dataset_name
 from browl.names import name_property_iris
 from browl.owl import Annotation, AnyAxiom, prefixed_name
-from browl.owlapi import FragmentError, run_java
+from browl.owlapi import FragmentError
 from browl.pages import links_root, read_derived, templates
 from browl.precache.core import logged_iri
 from browl.rdf import IRI, RDFSyntaxError
+from browl.render import FailureKey, Panel, Renderer, RenderError, RenderFailedError
 from browl.settings import Settings
 from browl.tasks import caught, task_group
 from browl.usages import ready_store
@@ -178,7 +179,7 @@ async def read_overview(request: Request, state: JobState, iri: str, *, individu
     dataset = dataset_name(generation)
     async with task_group() as group:
         annotations_task = group.create_task(read_annotations(request, dataset, iri, clause))
-        axioms_task = group.create_task(_read_axioms(request, dataset, iri, clause))
+        axioms_task = group.create_task(_read_axioms(request, generation, iri, clause))
     annotations = annotations_task.result()
     read_axioms = axioms_task.result()
     axioms = read_axioms.axioms
@@ -231,7 +232,7 @@ async def read_axioms_panel(
         NotCurrentError: No generation is ready, or its derived database isn't current.
     """
     generation, clause = ready_store(state)
-    read = await _read_axioms(request, dataset_name(generation), iri, clause)
+    read = await _read_axioms(request, generation, iri, clause)
     prefix, root = links_root(request)
     mentioned = [each for axiom in read.axioms or () for each in axiom.iris()]
 
@@ -341,30 +342,38 @@ def annotations_panel(read: ReadAnnotations, links: Mapping[str, EntityLink], se
     return AnnotationsPanel(groups=groups, annotations_left_out=read.annotations_left_out)
 
 
-async def _read_axioms(request: Request, dataset: str, iri: str, clause: str) -> ReadAxioms:
-    """Return an entity's axioms (`browl.axioms.entity_axioms`), whether they're too many, and why not annotated.
+async def _read_axioms(request: Request, generation: int, iri: str, clause: str) -> ReadAxioms:
+    """Return an entity's axioms, rendered in a render worker, whether they're too many, and why not annotated.
 
-    The axioms are None if they can't be shown: too many, or reading them failed, which is logged. If the OWLAPI fails
-    on the fragment with its annotations, such as a malformed annotation, it's read again without them, which is
-    logged too.
+    The axioms are None if they can't be shown: too many, or reading or rendering them failed, which is logged. If the
+    fragment with its annotations fails, the OWLAPI on a malformed annotation or the render losing its worker, it's
+    read again without them, under a key of its own (`FailureKey.without_annotations`), which is logged too.
     """
+    settings: Settings = request.app.state.settings
+    renderer: Renderer = request.app.state.renderer
+    key = FailureKey(generation, iri, Panel.OVERVIEW)
     try:
-        fragment = await fetch_fragment(request.app.state.sparql, dataset, iri, clause)
+        fragment = await fetch_fragment(
+            request.app.state.sparql, dataset_name(generation), iri, clause, max_bytes=settings.render_max_bytes
+        )
         left_out = fragment.annotations_left_out
         try:
-            axioms = await run_java(entity_axioms, fragment.ntriples, iri)
-        except FragmentError:
+            axioms = await renderer.entity_axioms(key, fragment.ntriples, iri)
+        except (FragmentError, RenderFailedError) as error:
             if not fragment.annotations:
                 raise
-            logger.exception(
-                "Showing the axioms of %s without their annotations, which couldn't be read", logged_iri(iri)
+            logger.error(
+                "Showing the axioms of %s without their annotations, which couldn't be read: %s", logged_iri(iri), error
             )
-            axioms = await run_java(entity_axioms, fragment.axioms, iri)
+            axioms = await renderer.entity_axioms(key._replace(without_annotations=True), fragment.axioms, iri)
             left_out = LeftOut.FAILED
     except TooManyAxiomsError as error:
         logger.warning("Not showing the axioms of %s: %s", logged_iri(iri), error)
         return ReadAxioms(None, too_many=True)
-    except (SparqlError, RDFSyntaxError, FragmentError):
+    except (RenderError, FragmentError) as error:
+        logger.error("Couldn't show the axioms of %s: %s", logged_iri(iri), error)
+        return ReadAxioms(None)
+    except (SparqlError, RDFSyntaxError):
         logger.exception("Couldn't show the axioms of %s", logged_iri(iri))
         return ReadAxioms(None)
     return ReadAxioms(axioms, annotations_left_out=left_out)

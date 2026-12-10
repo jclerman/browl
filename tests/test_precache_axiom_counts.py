@@ -8,7 +8,6 @@ from contextlib import closing
 import jpype
 import pytest
 
-from browl import owlapi
 from browl.derived import AxiomKind, read_axiom_counts
 from browl.fuseki import SparqlError
 from browl.precache.axiom_counts import _number, _typed_apart, count_axioms
@@ -74,8 +73,8 @@ async def stored_counts(
 
 async def test_axioms_ofn(jvm: None, fuseki_url: str, settings: Settings) -> None:
     """Check the counts of every kind of OWL 2 axiom (`tests/data/axioms.ofn`) against the OWLAPI's."""
-    ntriples = await owlapi.run_java(ontology_ntriples)
-    expected = await owlapi.run_java(owlapi_counts, ntriples)
+    ntriples = ontology_ntriples()
+    expected = owlapi_counts(ntriples)
     assert await stored_counts(fuseki_url, settings, ntriples) == expected
 
 
@@ -93,7 +92,7 @@ _:i <{RDFS}comment> "An anonymous individual's annotation." .
 
 async def test_anonymous_individuals(jvm: None, fuseki_url: str, settings: Settings) -> None:
     """Check the counts of anonymous individuals' assertions, whose subject is blank, against the OWLAPI's."""
-    expected = await owlapi.run_java(owlapi_counts, ANONYMOUS)
+    expected = owlapi_counts(ANONYMOUS)
     assert await stored_counts(fuseki_url, settings, ANONYMOUS) == expected
 
 
@@ -226,5 +225,5 @@ DATATYPES_BOTH_WAYS = f"""\
 
 async def test_datatypes_both_ways(jvm: None, fuseki_url: str, settings: Settings) -> None:
     """Check two datatypes defined as each other, and two classes stated equivalent both ways, against the OWLAPI."""
-    expected = await owlapi.run_java(owlapi_counts, DATATYPES_BOTH_WAYS)
+    expected = owlapi_counts(DATATYPES_BOTH_WAYS)
     assert await stored_counts(fuseki_url, settings, DATATYPES_BOTH_WAYS) == expected

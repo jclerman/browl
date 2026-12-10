@@ -19,7 +19,6 @@ import browl.precache.usage_table
 import browl.usage_tab
 import browl.usage_tables
 import browl.usages
-from browl import owlapi
 from browl.fuseki import UNION_FROM, FusekiClient, SparqlError
 from browl.jobs import JobLock, JobState
 from browl.precache.core import DerivedWriter
@@ -49,7 +48,7 @@ from browl.usages import (
     read_table_subjects,
     read_usages,
 )
-from tests.helpers import WAIT_S, loaded, make_settings, ontology_ntriples, until
+from tests.helpers import WAIT_S, LocalRenderer, loaded, make_settings, ontology_ntriples, until
 from tests.helpers import connect as connect_derived
 
 pytestmark = pytest.mark.anyio
@@ -68,7 +67,7 @@ def anyio_backend() -> str:
 @pytest.fixture(scope="module")
 def ntriples(jvm: None) -> bytes:
     """Return the test ontology as N-Triples."""
-    return asyncio.run(owlapi.run_java(ontology_ntriples))
+    return ontology_ntriples()
 
 
 @pytest.fixture(scope="module")
@@ -164,6 +163,7 @@ async def tab_page(
         usage_tables=store.tables,
         usage_counts=UsageCounts(),
         settings=settings,
+        renderer=LocalRenderer(),
     )
     request = SimpleNamespace(app=SimpleNamespace(state=state), scope={"type": "http"})
     jobs = JobState(generation=store.generation, ready_generation=store.generation)

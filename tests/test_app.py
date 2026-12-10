@@ -18,6 +18,7 @@ from browl import admin
 from browl.app import _start_usage_table, create_app
 from browl.fuseki import FusekiClient
 from browl.jobs import JobRunner, JobState, Site, Stage
+from browl.render import RenderPool
 from browl.swagger_ui import SWAGGER_UI_URL
 from browl.usage_tables import UsageTables
 from tests.helpers import derived_stage, make_app, make_settings
@@ -170,22 +171,28 @@ def test_api_docs_are_under_admin(prefix: str) -> None:
     assert not any("redoc" in route.path for route in admin.router.routes)  # type: ignore[attr-defined]
 
 
-def test_startup_starts_jvm(monkeypatch: pytest.MonkeyPatch, robot_jar: Path) -> None:
-    """Check that startup starts the JVM with ROBOT_JAR and APP_JVM_MAX_HEAP, and makes the SPARQL client."""
+def test_startup_starts_render_pool(monkeypatch: pytest.MonkeyPatch, robot_jar: Path) -> None:
+    """Check that startup starts a render pool as the settings say, and makes the SPARQL client; shutdown stops it."""
     calls = []
-    monkeypatch.setattr(browl.app.owlapi, "start_jvm", lambda *args: calls.append(args))
-    app = create_app(make_settings(ROBOT_JAR=str(robot_jar), APP_JVM_MAX_HEAP="768m"))
+
+    async def record(pool: RenderPool) -> None:
+        calls.append(pool)
+
+    monkeypatch.setattr(RenderPool, "start", record)
+    monkeypatch.setattr(RenderPool, "close", record)
+    settings = make_settings(
+        ROBOT_JAR=str(robot_jar), RENDER_WORKERS="2", RENDER_WORKER_HEAP="48m", RENDER_WORKER_MAX_RSS="1g"
+    )
+    app = create_app(settings)
     with TestClient(app):
         assert isinstance(app.state.sparql, FusekiClient)
         assert isinstance(app.state.fuseki_http, httpx2.AsyncClient)
         assert isinstance(app.state.jobs, JobRunner)
-    assert calls == [(robot_jar, "768m")]
-
-
-def test_startup_with_running_jvm(jvm: None, robot_jar: Path) -> None:
-    """Check that the app starts when the JVM is already running, as in tests, whose client runs off the main thread."""
-    with TestClient(create_app(make_settings(ROBOT_JAR=str(robot_jar)))) as client:
-        assert client.get("/_browl/health").status_code == 200
+        pool = app.state.renderer
+        assert calls == [pool]
+    assert calls == [pool, pool]
+    assert (pool.robot_jar, pool.size, pool.java_options[0], pool.max_rss) == (robot_jar, 2, "-Xmx48m", 2**30)
+    assert (pool.wait_s, pool.deadline_s) == (settings.render_wait_s, settings.render_deadline_s)
 
 
 def test_startup_fails_without_robot_jar(tmp_path: Path) -> None:
