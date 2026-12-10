@@ -13,8 +13,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
 
-WORKER_MODULES = ("browl.axioms", "browl.usage_axioms")
-"""The modules a render worker imports for its work: the Overview's axioms, and a Usage tab page's."""
+WORKER_MODULES = ("browl.render_worker", "browl.axioms", "browl.usage_axioms")
+"""The modules a render worker imports: its entry module, and those for the Overview's axioms and a Usage tab page's."""
 
 ALLOWED_BROWL = frozenset(
     {
@@ -34,6 +34,7 @@ ALLOWED_BROWL = frozenset(
         "browl.precache",  # the package of browl.precache.core, which imports none of its modules
         "browl.precache.core",  # by browl.axioms (`logged_iri` and the queries) and browl.usage_axioms (`logged_iri`)
         "browl.rdf",
+        "browl.render_worker",
         "browl.settings",  # by browl.names
         "browl.tasks",
         "browl.usage_axioms",

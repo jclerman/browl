@@ -1,24 +1,28 @@
-"""The JSON API (U-42; DESIGN.md §2.13, JSON API): read-only routes under `/{RESERVED_PREFIX}/api/v1/`.
+"""The JSON API (U-42; DESIGN.md §2.13, JSON API): routes under `/{RESERVED_PREFIX}/api/v1/`.
 
-Each returns, as JSON, the data an HTML page shows, from the functions that page uses. `info`, `ontology` and the
-docs are public; the rest need an API token or an admin's session (`browl.api_tokens.require_api_access`). An entity
+Each read-only route returns, as JSON, the data an HTML page shows, from the functions that page uses. `info`,
+`ontology` and the docs are public; the rest need an API token or an admin's session
+(`browl.api_tokens.require_api_access`). One admin route, `caches`, changes state (`require_admin_access`). An entity
 is named by its IRI in the query string. Errors are JSON, `{"detail": …}`: an unknown IRI is 404, a bad parameter 400
 (`validation_error`), an unexpected error 500 (`server_error`). While no ontology is ready, the site gate answers
 every route but `info` and the docs with 503 (`browl.pages.unavailable_json`). Responses carry
 `Access-Control-Allow-Origin: *`, without credentials (`ApiCors`).
 """
 
+import asyncio
+import logging
 import sqlite3
 from collections.abc import Sequence
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Security, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.routing import iter_route_contexts
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import ValidationError
 from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -26,6 +30,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 import browl
 from browl import derived
 from browl.admin import with_root_server
+from browl.admins import AdminStore
 from browl.api_models import (
     API_TITLE,
     AnnotationsPanel,
@@ -56,7 +61,7 @@ from browl.api_models import (
     linked,
     named_unions,
 )
-from browl.api_tokens import require_api_access
+from browl.api_tokens import TokenStore, bearer, is_token, require_api_access
 from browl.derived import ALL_INDIVIDUALS, Entity, entities_with_iri, read_meta, ready_generation
 from browl.fuseki import SparqlError
 from browl.hierarchy import (
@@ -78,8 +83,19 @@ from browl.loading import dataset_name
 from browl.names import name_properties, normalize
 from browl.overview import read_annotations_panel, read_axioms_panel, read_equivalents
 from browl.pager import page_count
-from browl.pages import API_PATH, TREES, TreePage, is_api, is_under, links_root, read_derived
+from browl.pages import (
+    API_PATH,
+    TREES,
+    TreePage,
+    clear_page_cache,
+    is_api,
+    is_under,
+    links_root,
+    read_derived,
+    same_origin,
+)
 from browl.rdf import RDFSyntaxError
+from browl.render import Renderer
 from browl.search import MAX_COUNT, MAX_LIMIT, MAX_OFFSET, SearchBackend, SearchQuery
 from browl.search_page import PAGE_SIZE as SEARCH_PAGE
 from browl.search_page import property_choices
@@ -87,6 +103,8 @@ from browl.settings import Settings
 from browl.swagger_ui import swagger_ui_html
 from browl.usage_tab import PAGE_USAGES, POLL_S, PageNotFoundError, read_usage_tab
 from browl.usages import ready_store
+
+logger = logging.getLogger(__name__)
 
 VERSION_PATH = f"{API_PATH}/v1"
 """The API's path under the reserved prefix: its version 1."""
@@ -180,8 +198,9 @@ async def api_openapi(request: Request) -> JSONResponse:
             get_openapi(
                 title=API_TITLE,
                 version=browl.__version__,
-                description="Read-only JSON of what browl's pages show. Routes but the public ones need an API token,"
-                " which an admin creates on the admin pages' API tokens page, sent as `Authorization: Bearer …`.",
+                description="Read-only JSON of what browl's pages show, and one admin route that clears caches. Routes"
+                " but the public ones need an API token, which an admin creates on the admin pages' API tokens page,"
+                " sent as `Authorization: Bearer …`.",
                 routes=routes,
             )
         )
@@ -613,6 +632,66 @@ async def search(
         for found in results.common
     ]
     return SearchPage(page=page, page_size=page_size, total=count, total_exact=exact, items=items, common=common)
+
+
+async def require_admin_access(
+    request: Request, credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)]
+) -> None:
+    """Let through only an admin: with an API token of an admin's, or an admin's session from this site (§2.13).
+
+    A session's request sent from another site's page is refused (`browl.pages.same_origin`), as for the other admin
+    POSTs; a token can't be sent by another site's page without its script knowing it. With `AUTH_DISABLED`, everyone
+    is an admin.
+
+    Raises:
+        HTTPException: 401, with neither, or with a token that isn't an admin's; 403, a session's from another site, or
+            not an admin's; 500, the database couldn't be read.
+    """
+    settings: Settings = request.app.state.settings
+    if credentials is None:
+        same_origin(request)
+        if settings.auth_disabled or getattr(request.state, "is_admin", False) is True:
+            return
+        if getattr(request.state, "user", None) is not None:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only an admin may do this.")
+        raise _refused("An admin's API token (Authorization: Bearer …) or session is required.")
+    if settings.auth_disabled:
+        return
+    admins: AdminStore = request.app.state.admins
+    tokens: TokenStore = request.app.state.api_tokens
+
+    def is_admins(given: str) -> bool:
+        token = tokens.find(given) if is_token(given) else None
+        return token is not None and (settings.is_seed_admin(token.owner) or admins.account(token.owner).listed)
+
+    try:
+        allowed = await asyncio.to_thread(is_admins, credentials.credentials)
+    except sqlite3.Error as error:
+        logger.exception("Couldn't check an admin API request's access in %s", tokens.path)
+        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Couldn't check the request's access.") from error
+    if not allowed:
+        raise _refused("The API token isn't valid: it's unknown, revoked, or not an admin's.")
+
+
+def _refused(detail: str) -> HTTPException:
+    return HTTPException(status.HTTP_401_UNAUTHORIZED, detail, headers={"WWW-Authenticate": "Bearer"})
+
+
+admin = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Admin"], dependencies=[Depends(require_admin_access)])
+"""The routes only admins may use, which change state (§2.13)."""
+
+
+@admin.delete("/caches", status_code=status.HTTP_204_NO_CONTENT)
+async def clear_caches(request: Request) -> None:
+    """Clear the page cache, and the record of panels whose rendering failed, so they're rendered afresh. Admins only.
+
+    In case a page is ever cached in a bad state, or a panel's rendering failed for a reason since fixed (DESIGN.md
+    §2.10). A load clears both anyway.
+    """
+    clear_page_cache()
+    renderer: Renderer = request.app.state.renderer
+    renderer.failures.clear()
+    logger.info("Cleared the page cache and the render failure record, for %s", getattr(request.state, "user", None))
 
 
 async def validation_error(request: Request, error: Exception) -> Response:

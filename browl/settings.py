@@ -19,6 +19,17 @@ UNTAGGED = "none"
 _RESERVED_PREFIX = re.compile(r"_[A-Za-z0-9._~-]+")  # one path segment of URL-safe characters
 _IRI_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 _JAVA_HEAP = re.compile(r"[1-9][0-9]*[kKmMgG]")  # -Xmx syntax, with a unit: a bare number would be bytes
+_SIZE_UNITS = {"k": 2**10, "m": 2**20, "g": 2**30}
+
+
+def size_bytes(size: str) -> int:
+    """Return a size in `-Xmx` syntax with a unit, as settings give it, in bytes.
+
+    Examples:
+        >>> size_bytes("300m")
+        314572800
+    """
+    return int(size[:-1]) * _SIZE_UNITS[size[-1].lower()]
 
 
 def confirm_unique(values: list[str]) -> list[str]:
@@ -68,7 +79,16 @@ class Settings(BaseSettings):
         reasoner_max_heap: Reasoner heap limit (O-8).
         materialize_properties: Object property IRIs, or CURIEs with ROBOT's default prefixes, whose inferred
             `SubClassOf(C, P some D)` axioms reasoning adds.
-        app_jvm_max_heap: Heap for the app's JVM, which only renders per-page fragments; to be confirmed in P-4.
+        render_workers: How many render workers render pages' axioms, each a process with its own JVM (P-35,
+            DESIGN.md §2.1).
+        render_wait_s: The longest a panel waits for a free render worker, in seconds.
+        render_deadline_s: The longest a panel's render may take, in seconds; past it, its worker is killed and
+            replaced.
+        render_max_bytes: The largest input a render worker is given, in bytes; a larger one gets the "too many
+            axioms" note.
+        render_worker_heap: Each render worker's JVM heap.
+        render_worker_max_rss: A render worker whose resident memory is past this, in `-Xmx` syntax, is replaced after
+            its render.
         fuseki_url: Fuseki's address.
         robot_jar: Path to `robot.jar`, where the app image installs it.
         jena_home: Jena's command-line tools, where the app image installs them.
@@ -98,7 +118,12 @@ class Settings(BaseSettings):
     reasoner_timeout_s: int = Field(default=3600, gt=0)
     reasoner_max_heap: str = "8g"
     materialize_properties: list[str] = []
-    app_jvm_max_heap: str = "1g"
+    render_workers: int = Field(default=3, gt=0)
+    render_wait_s: float = Field(default=1.0, gt=0)
+    render_deadline_s: float = Field(default=3.0, gt=0)
+    render_max_bytes: int = Field(default=4_000_000, gt=0)
+    render_worker_heap: str = "64m"
+    render_worker_max_rss: str = "300m"
     fuseki_url: HttpUrl = HttpUrl("http://fuseki:3030")
     robot_jar: Path = Path("/opt/robot/robot.jar")
     jena_home: Path = Path("/opt/jena")
@@ -125,7 +150,7 @@ class Settings(BaseSettings):
         """Read an empty value, such as `SANDBOX_SOCKET=`, as unset, not as the current directory."""
         return None if value == "" else value
 
-    @field_validator("reasoner_max_heap", "app_jvm_max_heap")
+    @field_validator("reasoner_max_heap", "render_worker_heap", "render_worker_max_rss")
     @classmethod
     def check_java_heap(cls, value: str) -> str:
         """Require a Java heap size in `-Xmx` syntax with a unit, such as 512m or 8g."""

@@ -1,6 +1,5 @@
 """Tests for the Usage tab (P-27b): its order, pages, axioms, label and failures, on the test ontology in Fuseki."""
 
-import asyncio
 import html
 import math
 import re
@@ -21,10 +20,11 @@ import browl.fuseki
 import browl.lookup
 import browl.owlapi
 import browl.precache.stage
+import browl.render
 import browl.usage_tab
 import browl.usage_tables
 import browl.usages
-from browl import nesting, owl, owlapi, usage_axioms
+from browl import nesting, owl, usage_axioms
 from browl.axioms import axioms_about, convert_axioms, entity_axioms, fetch_fragment, is_declaration
 from browl.derived import UsageRootKind
 from browl.frames import frame_groups
@@ -46,7 +46,16 @@ from browl.usage_tab import (
     usage_label,
 )
 from browl.usages import Usage, UsageSource, UsageStore, read_usages
-from tests.helpers import boxed, connect, fuseki_dataset, loaded, make_app, make_settings, ontology_ntriples
+from tests.helpers import (
+    LocalRenderer,
+    boxed,
+    connect,
+    fuseki_dataset,
+    loaded,
+    make_app,
+    make_settings,
+    ontology_ntriples,
+)
 from tests.test_axiom_annotations import AXIOM, CYCLE, depth, nested_chain, note
 from tests.test_usages import is_anonymous_assertion, usage_triples
 
@@ -66,7 +75,7 @@ def anyio_backend() -> str:
 @pytest.fixture(scope="module")
 def ntriples(jvm: None) -> bytes:
     """Return the test ontology as N-Triples."""
-    return asyncio.run(owlapi.run_java(ontology_ntriples))
+    return ontology_ntriples()
 
 
 @pytest.fixture(scope="module")
@@ -127,7 +136,7 @@ async def test_every_usage_once(
         expected: Counter[tuple[str | None, str]] = Counter()
         for usage in usages:
             closure = usage.root is not None and usage.root.kind != UsageRootKind.ASSERTION
-            axiom = await owlapi.run_java(lone_axiom, await usage_triples(store, iri, usage), closure)
+            axiom = lone_axiom(await usage_triples(store, iri, usage), closure)
             subject = usage.subject
             expected[subject, unlabelled((axiom if subject is None else axiom.with_first(subject)).manchester)] += 1
         found: Counter[tuple[str | None, str]] = Counter()
@@ -135,7 +144,7 @@ async def test_every_usage_once(
         for page in range(1, pages + 1):
             chunk = ordered[(page - 1) * size : page * size]
             continued = page > 1 and bool(chunk) and ordered[(page - 1) * size - 1].subject == chunk[0].subject
-            groups = (await read_usage_page(store, iri, chunk, continued)).groups
+            groups = (await read_usage_page(store, iri, chunk, continued, LocalRenderer())).groups
             assert [group.subject for group in groups] == list(dict.fromkeys(usage.subject for usage in chunk))
             for group in groups:
                 on_page = sum(usage.subject == group.subject for usage in chunk)
@@ -403,7 +412,7 @@ def annotation_pairs(axiom: owl.AnyAxiom) -> list[tuple[str, str]]:
 
 async def usage_lines(store: UsageStore, iri: str) -> list[tuple[str, list[tuple[str, str]]]]:
     """Return an entity's usages' axioms, on one page: each in Manchester syntax, with its annotations."""
-    groups = (await read_usage_page(store, iri, await read_usages(store, iri), False)).groups
+    groups = (await read_usage_page(store, iri, await read_usages(store, iri), False, LocalRenderer())).groups
     return [(axiom.manchester, annotation_pairs(axiom)) for group in groups for axiom in group.axioms]
 
 
@@ -602,27 +611,25 @@ MESSAGE = "The usages can't be shown just now."
 TOO_LARGE = "This page's usages are too large to show here."
 
 
-@pytest.mark.parametrize("failing", ["count_usages", "read_usages", "fetch_usage_fragments", "usage_axioms"])
+@pytest.mark.parametrize("failing", ["count_usages", "read_usages", "fetch_usage_fragments", "render"])
 def test_failure(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, failing: str
 ) -> None:
-    """Check that a failed count, read, fetch or parse fails only the tab's content, with a message, and is logged."""
+    """Check that a failed count, read, fetch or render fails only the tab's content, with a message, and is logged."""
 
-    def fail(*args: object) -> None:
-        error = browl.owlapi.FragmentError if failing == "usage_axioms" else browl.fuseki.SparqlError
-        raise error("no luck")
+    async def fail(*args: object) -> None:
+        raise (browl.render.RenderFailedError if failing == "render" else browl.fuseki.SparqlError)("no luck")
 
-    async def fail_async(*args: object) -> None:
-        fail()
-
-    monkeypatch.setattr(browl.usage_tab, failing, fail if failing == "usage_axioms" else fail_async)
+    if failing == "render":  # the app's renderer, as the page reaches it
+        monkeypatch.setattr(client.app.state.renderer, "usage_axioms", fail)  # type: ignore[attr-defined]
+    else:
+        monkeypatch.setattr(browl.usage_tab, failing, fail)
     response = panel(client, "Dog")
     assert response.status_code == 200
     assert MESSAGE in response.text
     [record] = [record for record in caplog.records if record.name == "browl.usage_tab"]
     assert record.levelname == "ERROR"
-    assert record.exc_info is not None
-    assert "no luck" in str(record.exc_info[1])
+    assert "no luck" in (record.getMessage() if failing == "render" else str(record.exc_info and record.exc_info[1]))
     if failing == "count_usages":
         count = client.get("/_browl/usage-count", params={"iri": f"{NS}Dog"})
         assert (count.status_code, count.text) == (200, "Usage")
@@ -637,15 +644,21 @@ def test_too_many_iris(client: TestClient, monkeypatch: pytest.MonkeyPatch, capl
 
 
 def test_too_large(client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """Check that a page whose fragments, or a property's values, are too large for a query's result says so.
+    """Check that a page whose fragments, or a property's values, are past a render's input limit says so.
 
-    The triples whose terms are known are written into the fragment, not fetched, so no query's cap holds them.
+    The limit caps each query's result (`RENDER_MAX_BYTES`), and the page's fragments together.
     """
-    monkeypatch.setattr(browl.usage_tab, "CONSTRUCT_MAX_BYTES", 40)
+    limit_input(client, monkeypatch, 40)
     assert TOO_LARGE in panel(client, "Animal").text  # its usages' triples, written in
-    assert "bytes, more than 40" in caplog.text
+    assert "than 40" in caplog.text
     assert TOO_LARGE in panel(client, "age").text  # `:alice :age 42`: its values, read first
     assert "the page's values are too large: the result is longer than 40 characters" in caplog.text
+
+
+def limit_input(client: TestClient, monkeypatch: pytest.MonkeyPatch, max_bytes: int) -> None:
+    """Set the client's app's limit on a render's input (`RENDER_MAX_BYTES`)."""
+    state = client.app.state._state  # type: ignore[attr-defined]  # Starlette's `State` holds its attributes here
+    monkeypatch.setitem(state, "settings", state["settings"].model_copy(update={"render_max_bytes": max_bytes}))
 
 
 ANNOTATIONS_TOO_MANY = "These usages' annotations are too many to show here."
@@ -656,10 +669,10 @@ def answer_annotations(monkeypatch: pytest.MonkeyPatch, answer: Callable[[], byt
     """Make the Usage tab's annotations query answer with what `answer` returns, or raises; the others as they are."""
     construct = browl.usage_tab._construct
 
-    async def patched(store: UsageStore, query: str, empty: str, rows: Sequence[str]) -> bytes:
+    async def patched(store: UsageStore, query: str, empty: str, rows: Sequence[str], max_bytes: int) -> bytes:
         if query == browl.usage_tab._ANNOTATIONS:
             return answer()
-        return await construct(store, query, empty, rows)
+        return await construct(store, query, empty, rows, max_bytes)
 
     monkeypatch.setattr(browl.usage_tab, "_construct", patched)
 
@@ -697,7 +710,7 @@ def test_annotations_past_caps(client: TestClient, monkeypatch: pytest.MonkeyPat
     The page, within the cap without them, is shown.
     """
     if cap == "bytes":
-        monkeypatch.setattr(browl.usage_tab, "CONSTRUCT_MAX_BYTES", 20_000)
+        limit_input(client, monkeypatch, 20_000)
         notes = f'_:big <{NS}note> "{"x" * 20_000}" .\n'
     else:
         monkeypatch.setattr(browl.usage_tab, "MAX_FRAGMENT_IRIS", 100)
@@ -847,7 +860,7 @@ def test_java_failure(jvm: None, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(usage_axioms, "convert_axioms", fail)
     triples = f"{CLASSES}<{NS}A> {SUBCLASS} <{NS}E> .\n".encode()
     with pytest.raises(browl.owlapi.FragmentError, match="no luck"):
-        asyncio.run(owlapi.run_java(usage_axioms.usage_axioms, triples, b"", f"{NS}E", {f"{NS}A": 1}))
+        usage_axioms.usage_axioms(triples, b"", f"{NS}E", {f"{NS}A": 1})
 
 
 async def test_fragment_types(store: UsageStore) -> None:
@@ -881,13 +894,13 @@ def test_shared_and_unclaimed(jvm: None, caplog: pytest.LogCaptureFixture) -> No
     ).encode()
     general = f"{CLASSES}<{NS}D> {SUBCLASS} <{NS}E> .\n".encode()
     subjects = {f"{NS}A": 1, f"{NS}B": 1}
-    by_subject, rest = asyncio.run(owlapi.run_java(usage_axioms.usage_axioms, triples, general, f"{NS}E", subjects))
+    by_subject, rest = usage_axioms.usage_axioms(triples, general, f"{NS}E", subjects)
     texts = {subject: [axiom.manchester.replace(NS, "") for axiom in axioms] for subject, axioms in by_subject.items()}
     assert texts == {f"{NS}A": ["<A> DisjointWith <B>"], f"{NS}B": ["<B> SubClassOf <E>"]}
     assert [axiom.manchester.replace(NS, "") for axiom in rest] == ["<D> SubClassOf <E>"]
     assert "Leaving out 1 axioms of a page of the usages of http://example.org/axioms#E" in caplog.text
     with pytest.raises(browl.owlapi.FragmentError, match="couldn't parse"):
-        asyncio.run(owlapi.run_java(usage_axioms.usage_axioms, b"not N-Triples", b"", f"{NS}E", subjects))
+        usage_axioms.usage_axioms(b"not N-Triples", b"", f"{NS}E", subjects)
 
 
 async def test_blank_object(jvm: None, fuseki_url: str, settings: Settings) -> None:
@@ -896,7 +909,7 @@ async def test_blank_object(jvm: None, fuseki_url: str, settings: Settings) -> N
     triples = f"{CLASSES}{remark} {RDF_TYPE} <{OWL_NS}AnnotationProperty> .\n<{NS}A> {remark} _:x .\n"
     async with loaded(fuseki_url, settings, {None: triples.encode()}, "") as blank:
         [usage] = await read_usages(blank, f"{NS}remark")
-        [group] = (await read_usage_page(blank, f"{NS}remark", [usage], False)).groups
+        [group] = (await read_usage_page(blank, f"{NS}remark", [usage], False, LocalRenderer())).groups
     assert group.subject == f"{NS}A"
     assert [axiom.manchester for axiom in group.axioms] == [f"<{NS}A> <{NS}remark> _:b1"]
 
@@ -919,7 +932,11 @@ async def test_imports(fuseki_url: str, ntriples: bytes, settings: Settings, sto
             for each in (store, split):
                 usages = await read_usages(each, iri)
                 ordered = await each.derived.read(each.generation, lambda c, found=usages: sorted_usages(c, found))
-                pages.append((await read_usage_page(each, iri, ordered[: browl.usage_tab.PAGE_USAGES], False)).groups)
+                pages.append(
+                    (
+                        await read_usage_page(each, iri, ordered[: browl.usage_tab.PAGE_USAGES], False, LocalRenderer())
+                    ).groups
+                )
             assert pages[0] == pages[1], name
             assert pages[0]
 
@@ -996,7 +1013,7 @@ def column_kinds(ntriples: bytes) -> tuple[set[tuple[str, bool]], list[tuple[str
 
 def test_columns_by_kind(jvm: None, ntriples: bytes) -> None:
     """Check which kinds of axiom are shown in columns under their subject, and that their parts make the whole."""
-    kinds, texts = asyncio.run(owlapi.run_java(column_kinds, ntriples))
+    kinds, texts = column_kinds(ntriples)
     assert kinds == {(kind, True) for kind in SPLIT_KINDS} | {(kind, False) for kind in WHOLE_KINDS}
     assert texts
     for joined, whole in texts:
@@ -1053,7 +1070,7 @@ def symmetric_triples(predicate: str, type_: str) -> bytes:
 def test_symmetric_subject_first(jvm: None, predicate: str, type_: str, keyword: str) -> None:
     """Check that a symmetric axiom stated on Z, on A's Usage tab, is written with Z, its subject, first."""
     triples = symmetric_triples(predicate, type_)
-    found, _ = asyncio.run(owlapi.run_java(usage_axioms.usage_axioms, triples, b"", f"{NS}A", {f"{NS}Z": 1}))
+    found, _ = usage_axioms.usage_axioms(triples, b"", f"{NS}A", {f"{NS}Z": 1})
     [axiom] = found[f"{NS}Z"]
     assert axiom.manchester == f"<{NS}Z> {keyword} <{NS}A>"
     split = axiom.subject_split(f"{NS}Z")
@@ -1066,11 +1083,11 @@ async def test_symmetric_on_both_tabs(jvm: None, fuseki_url: str, settings: Sett
     triples = symmetric_triples("disjointWith", "Class")
     async with loaded(fuseki_url, settings, {None: triples}, "") as small:
         [usage] = await read_usages(small, f"{NS}A")
-        [group] = (await read_usage_page(small, f"{NS}A", [usage], False)).groups
+        [group] = (await read_usage_page(small, f"{NS}A", [usage], False, LocalRenderer())).groups
         fragment = await fetch_fragment(small.sparql, small.dataset, f"{NS}A", small.dataset_clause)
     assert group.subject == f"{NS}Z"
     assert [axiom.manchester for axiom in group.axioms] == [f"<{NS}Z> DisjointWith <{NS}A>"]
-    axioms = await owlapi.run_java(entity_axioms, fragment.ntriples, f"{NS}A")
+    axioms = entity_axioms(fragment.ntriples, f"{NS}A")
     [section] = frame_groups(axioms, f"{NS}A", [], str)
     assert section.label == "Disjoint With"
     assert [owl.manchester_text(line.manchester_tokens()) for line in section.lines] == [f"<{NS}Z>"]
@@ -1098,7 +1115,7 @@ async def test_linked_anonymous_same_or_different(
     async with loaded(fuseki_url, settings, {None: triples.encode()}, "") as small:
         assert await read_usages(small, f"{NS}a") == []
         fragment = await fetch_fragment(small.sparql, small.dataset, f"{NS}a", small.dataset_clause)
-    axioms = await owlapi.run_java(entity_axioms, fragment.ntriples, f"{NS}a")
+    axioms = entity_axioms(fragment.ntriples, f"{NS}a")
     sections = frame_groups(axioms, f"{NS}a", [], str, individual=True)
     shown = [
         (each.label, [unlabelled(owl.manchester_text(line.manchester_tokens())) for line in each.lines])
@@ -1183,7 +1200,7 @@ async def test_copied_target(jvm: None, fuseki_url: str, settings: Settings) -> 
         [(_, tagged)] = await usage_lines(small, f"{NS}comment")
         fragment = await fetch_fragment(small.sparql, small.dataset, f"{NS}A", small.dataset_clause)
     assert tagged == [(f"{NS}note", "mixed case")]
-    axioms = await owlapi.run_java(entity_axioms, fragment.ntriples, f"{NS}A")
+    axioms = entity_axioms(fragment.ntriples, f"{NS}A")
     [section] = frame_groups(axioms, f"{NS}A", [], str)
     assert [(owl.manchester_text(line.manchester_tokens()), list(line.annotations)) for line in section.lines] == [
         (f"<{NS}p> some <{NS}B>", [annotation for axiom in axioms for annotation in axiom.annotations])
@@ -1196,7 +1213,9 @@ async def test_nested_annotations(jvm: None, fuseki_url: str, settings: Settings
     """Check a line whose annotations nest in a cycle, or past `MAX_ANNOTATION_DEPTH`: pruned, and the axiom shown."""
     triples = CYCLE if nested == "cycle" else AXIOM + nested_chain(nesting.MAX_DEPTH + 10)
     async with loaded(fuseki_url, settings, {None: triples.encode()}, "") as small:
-        [group] = (await read_usage_page(small, f"{NS}B", await read_usages(small, f"{NS}B"), False)).groups
+        [group] = (
+            await read_usage_page(small, f"{NS}B", await read_usages(small, f"{NS}B"), False, LocalRenderer())
+        ).groups
     [axiom] = group.axioms
     assert axiom.without_annotations().manchester == f"<{NS}A> SubClassOf <{NS}B>"
     if nested == "cycle":
@@ -1319,6 +1338,6 @@ def test_table_failure(client: TestClient, monkeypatch: pytest.MonkeyPatch, capl
 async def test_missing_value(store: UsageStore, caplog: pytest.LogCaptureFixture) -> None:
     """Check that a property's usage past its subject's values, which can't happen, is logged and left out."""
     usage = Usage(UsageSource.PREDICATE, IRI(f"{NS}Cat"), index=5)
-    [group] = (await read_usage_page(store, f"{NS}remark", [usage], False)).groups
+    [group] = (await read_usage_page(store, f"{NS}remark", [usage], False, LocalRenderer())).groups
     assert group.axioms == []
     assert f"No value 5 of {NS}remark for {NS}Cat" in caplog.text

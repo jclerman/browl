@@ -340,12 +340,12 @@ def label(each: dict[str, Any]) -> str:
 def child(heap: str, runs: int, start: int, paths: list[str]) -> None:
     import jpype
 
-    from browl import owl, owlapi
+    from browl import owl, render_worker
     from browl.axioms import entity_axioms
     from browl.usage_axioms import usage_axioms
 
     before_jvm = rss_mb()  # Python with browl's modules imported
-    owlapi.start_jvm(ROBOT_JAR, heap)
+    render_worker.start_java(str(ROBOT_JAR), [f"-Xmx{heap}", "-XX:+ExitOnOutOfMemoryError", "-Xrs"])
     adapter: Any = None
 
     def beans() -> tuple[Any, list[Any], list[Any]]:
@@ -409,7 +409,7 @@ def child(heap: str, runs: int, start: int, paths: list[str]) -> None:
         return {"heap_used_mb": round(int(memory.getHeapMemoryUsage().getUsed()) / 2**20, 1)}
 
     def run(job: Any) -> Any:
-        return asyncio.run(owlapi.run_java(job))
+        return job()  # on the main thread, which started the JVM, as in a render worker
 
     print(json.dumps({"baseline": run(baseline) | {"rss_before_jvm_mb": before_jvm, "rss_mb": rss_mb()}}), flush=True)
     inputs = [each for path in paths for each in pickle.loads(Path(path).read_bytes())]

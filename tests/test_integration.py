@@ -69,7 +69,7 @@ async def test_fragment(jvm: None, sparql: FusekiClient, family_dataset: str) ->
         with owlapi.ntriples_ontology(ntriples) as fragment:
             return sorted(str(axiom) for axiom in fragment.getLogicalAxioms())
 
-    [axiom] = await owlapi.run_java(logical_axioms)
+    [axiom] = logical_axioms()
     assert axiom.startswith("EquivalentClasses(")
     assert f"ObjectSomeValuesFrom(<{FAMILY}hasChild> <{FAMILY}Person>)" in axiom
 
@@ -83,7 +83,7 @@ async def test_fragment_with_base_direction(jvm: None, sparql: FusekiClient, fam
         with owlapi.ntriples_ontology(ntriples) as fragment:
             return [str(axiom) for axiom in fragment.getAxioms()]
 
-    assert f'AnnotationAssertion(rdfs:label <{FAMILY}Person> "شخص"@ar--rtl)' in await owlapi.run_java(axioms)
+    assert f'AnnotationAssertion(rdfs:label <{FAMILY}Person> "شخص"@ar--rtl)' in axioms()
 
 
 async def test_fragment_with_imports(jvm: None, sparql: FusekiClient, family_dataset: str, site: StaticServer) -> None:
@@ -99,7 +99,7 @@ async def test_fragment_with_imports(jvm: None, sparql: FusekiClient, family_dat
         with owlapi.ntriples_ontology(ntriples) as fragment:
             return [str(declaration.getIRI()) for declaration in fragment.getImportsDeclarations()]
 
-    assert await owlapi.run_java(imports) == [f"{server}/family-import.owl"]
+    assert imports() == [f"{server}/family-import.owl"]
     assert requests == []
 
 

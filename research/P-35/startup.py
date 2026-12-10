@@ -32,32 +32,18 @@ def rss_mb() -> float:
 
 def child(heap: str) -> None:
     began = time.perf_counter()
-    import asyncio
-
-    from pydantic import TypeAdapter
-
-    from browl import owl, owlapi
-    from browl.axioms import entity_axioms
-    from browl.usage_axioms import usage_axioms  # noqa: F401  (a worker imports it too)
+    from browl import render_worker  # what a worker imports, and so all it imports
 
     imported = time.perf_counter()
-    owlapi.start_jvm(ROBOT_JAR, heap)
+    render_worker.start_java(str(ROBOT_JAR), [f"-Xmx{heap}", "-Xrs"])
     started = time.perf_counter()
-
-    def warm_up() -> None:
-        lines = [
-            f"<{NS}{name}> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/2002/07/owl#Class> .\n"
-            for name in "EC"
-        ]
-        lines.append(f"<{NS}E> <http://www.w3.org/2000/01/rdf-schema#subClassOf> <{NS}C> .\n")
-        found = entity_axioms("".join(lines).encode(), f"{NS}E")
-        for axiom in found:
-            tokens = axiom.manchester_tokens()
-            owl.manchester_lines(tokens)
-            owl.manchester_text(tokens)
-        TypeAdapter(list[owl.AnyAxiom]).dump_json(found)
-
-    asyncio.run(owlapi.run_java(warm_up))
+    lines = [
+        f"<{NS}{name}> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/2002/07/owl#Class> .\n"
+        for name in "EC"
+    ]
+    lines.append(f"<{NS}E> <http://www.w3.org/2000/01/rdf-schema#subClassOf> <{NS}C> .\n")
+    request = render_worker.OverviewRequest(ntriples="".join(lines), iri=f"{NS}E")
+    render_worker.REPLY.dump_json(render_worker.handle(request))
     ready = time.perf_counter()
     report = {
         "cpu_s": round(time.process_time(), 2),

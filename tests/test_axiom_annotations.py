@@ -5,7 +5,6 @@ nested annotations; the caps that leave them out with a note. The Usage tab's ar
 """
 
 import asyncio
-import functools
 import logging
 import re
 from collections.abc import Callable, Iterator
@@ -19,7 +18,7 @@ from pydantic import TypeAdapter
 
 import browl.annotations
 import browl.overview
-from browl import axioms, frames, nesting, owl, owlapi
+from browl import axioms, frames, nesting, owl
 from browl.annotations import (
     IRIValue,
     LiteralValue,
@@ -152,14 +151,14 @@ def test_annotation_count() -> None:
 
 def parsed(ntriples: bytes) -> list[owl.AnyAxiom]:
     """Return `A`'s axioms in N-Triples, pruned as a page's fragment is."""
-    return asyncio.run(owlapi.run_java(axioms.entity_axioms, pruned_annotations(ntriples)[0], f"{NS}A"))
+    return axioms.entity_axioms(pruned_annotations(ntriples)[0], f"{NS}A")
 
 
 @pytest.mark.usefixtures("jvm")
 def test_cycle_parses() -> None:
     """Check that a cycle of annotations, which overflows the OWLAPI parser's stack, shows once pruned."""
     with pytest.raises(axioms.FragmentError):  # the OWLAPI's StackOverflowError, unpruned
-        asyncio.run(owlapi.run_java(axioms.entity_axioms, CYCLE.encode(), f"{NS}A"))
+        axioms.entity_axioms(CYCLE.encode(), f"{NS}A")
     [axiom] = parsed(CYCLE.encode())
     assert axiom.annotations == (note("0", note("1", note("2"))),)
 
@@ -187,7 +186,7 @@ def deep_axiom() -> list[owl.AnyAxiom]:
 @pytest.mark.usefixtures("jvm")
 def test_deep_conversion() -> None:
     """Check that converting stops at `MAX_ANNOTATION_DEPTH`, rather than failing the axiom at `MAX_DEPTH`."""
-    [axiom] = asyncio.run(owlapi.run_java(deep_axiom))
+    [axiom] = deep_axiom()
     assert depth(axiom.annotations) == nesting.MAX_ANNOTATION_DEPTH
     TypeAdapter(owl.AnyAxiom).validate_json(TypeAdapter(owl.AnyAxiom).dump_json(axiom))  # within JSON's depth
 
@@ -351,11 +350,10 @@ async def test_fragment_caps(
 ) -> None:
     """Check that annotations that would take the fragment past its caps are left out, and the axioms still fetched."""
     monkeypatch.setattr(axioms, "MAX_FRAGMENT_IRIS", max_iris)
-    monkeypatch.setattr(axioms, "CONSTRUCT_MAX_BYTES", max_bytes)
     sparql = fuseki_stub(
         {ANNOTATIONS_QUERY: ntriples(ANNOTATION), TYPES_QUERY: ntriples(""), "DESCRIBE": ntriples(OWN)}
     )
-    fragment = await fetch_fragment(sparql, "ds", f"{NS}A")
+    fragment = await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=max_bytes)
     assert fragment.annotations_left_out == left_out
     assert (f"<{NOTE}>".encode() in fragment.ntriples) == (left_out is None)
 
@@ -377,16 +375,40 @@ async def test_fragment_too_many_annotations(caplog: pytest.LogCaptureFixture) -
 
 
 @pytest.mark.anyio
-async def test_fragment_result_too_large(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """Check that annotations whose query's result is larger than `FusekiClient.construct` holds are too many."""
-    small = functools.partialmethod(FusekiClient.construct, max_bytes=len(OWN))
-    monkeypatch.setattr(FusekiClient, "construct", small)
+async def test_fragment_result_too_large(caplog: pytest.LogCaptureFixture) -> None:
+    """Check that annotations whose query's result is past a render's input limit are too many."""
     sparql = fuseki_stub(
         {ANNOTATIONS_QUERY: ntriples(ANNOTATION), TYPES_QUERY: ntriples(""), "DESCRIBE": ntriples(OWN)}
     )
-    fragment = await fetch_fragment(sparql, "ds", f"{NS}A")
+    fragment = await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=len(OWN))
     assert fragment == axioms.Fragment(OWN.encode(), annotations_left_out=LeftOut.TOO_MANY)
     assert "without their annotations, which are too many" in caplog.text
+
+
+@pytest.mark.anyio
+async def test_fragment_types_too_large(caplog: pytest.LogCaptureFixture) -> None:
+    """Check that annotations are left out if the types of the IRIs they mention take the fragment past the limit."""
+    types = f"<{NS}C> <{RDF}type> <{OWL}Class> .\n"
+    sparql = fuseki_stub(
+        {ANNOTATIONS_QUERY: ntriples(ANNOTATION), TYPES_QUERY: ntriples(types), "DESCRIBE": ntriples(OWN)}
+    )
+    within = len(OWN) + len(ANNOTATION) + len(types)
+    fragment = await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=within)
+    assert fragment.annotations_left_out is None
+    fragment = await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=within - 1)
+    assert fragment == axioms.Fragment((OWN + types).encode(), annotations_left_out=LeftOut.TOO_MANY)
+    assert "without their annotations, which are too many" in caplog.text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("too_large", ["axioms", "types"])
+async def test_fragment_too_large(too_large: str) -> None:
+    """Check that a fragment past a render's input limit without its annotations has too many axioms to show."""
+    types = f"<{NS}B> <{RDF}type> <{OWL}Class> .\n"
+    sparql = fuseki_stub({ANNOTATIONS_QUERY: ntriples(""), TYPES_QUERY: ntriples(types), "DESCRIBE": ntriples(OWN)})
+    limit = len(OWN) - 1 if too_large == "axioms" else len(OWN) + len(types) - 1
+    with pytest.raises(axioms.TooManyAxiomsError, match="too large"):
+        await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=limit)
 
 
 @pytest.mark.anyio
