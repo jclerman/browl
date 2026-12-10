@@ -81,7 +81,7 @@ class Runner:
             raise ValueError("the tool sandbox is stopping")
         self._starting += 1
         try:
-            process = await start_process(request.command, request.env)
+            process = await start_process(request.command, request.env, name=request.name)
             # No await since start_process returned, so kill_all either saw this process or set stopping (#227).
             self.processes.add(process)
             if self.stopping:

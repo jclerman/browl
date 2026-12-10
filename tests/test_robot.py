@@ -308,6 +308,37 @@ async def test_stops_group_on_second_cancel(
     assert await left_in_group(int(pid_file.read_text())) == []
 
 
+async def test_stops_group_when_cancelled_while_starting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path
+) -> None:
+    """Check that a run cancelled while its process starts, before its pipes are connected, still stops its group.
+
+    The process runs before `create_subprocess_exec` returns; cancelled then, asyncio kills only the process (#236).
+    Twice cancelled, as in `test_stops_group_on_second_cancel`, it still waits for the group to stop.
+    """
+    pid_file, term_file = tmp_path / "pid", tmp_path / "term"
+    script = f"trap '' TERM; sleep 60 & trap 'echo > {term_file}' TERM; echo $$ > {pid_file}"
+    fake_java(tmp_path, monkeypatch, f"{script}; while kill -0 $! 2>/dev/null; do wait $!; done")
+    monkeypatch.setattr(browl.process, "TERM_GRACE_S", 1.0)
+    loop = asyncio.get_running_loop()
+    connect, connected = loop.connect_read_pipe, asyncio.Event()
+
+    async def held_connect(*args: object, **kwargs: object) -> object:
+        await connected.wait()
+        return await connect(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(loop, "connect_read_pipe", held_connect)
+    task = asyncio.create_task(run_robot([], tmp_path, make_settings()))
+    await wait_for(pid_file, task)  # running, while its start waits for the pipes
+    task.cancel()
+    connected.set()
+    await until(term_file.exists, "SIGTERM to be sent, and ignored")
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert await left_in_group(int(pid_file.read_text())) == []
+
+
 async def test_failed_run_leaves_no_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path, where: dict[str, str]
 ) -> None:

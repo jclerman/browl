@@ -154,7 +154,7 @@ async def run_process(
     run: _Run
     if sandbox is None:
         logger.info("Running %s", " ".join(command))
-        process = await start_process(command, env or {}, stderr_apart=on_stdout is not None)
+        process = await start_process(command, env or {}, stderr_apart=on_stdout is not None, name=name)
         run = _Local(process, name, line, on_stdout)
     elif on_stdout is not None:
         raise ValueError("on_stdout can't be used with a sandbox")
@@ -176,23 +176,42 @@ async def run_process(
 
 
 async def start_process(
-    command: Sequence[str], env: Mapping[str, str], *, stderr_apart: bool = False
+    command: Sequence[str], env: Mapping[str, str], *, stderr_apart: bool = False, name: str = "process"
 ) -> asyncio.subprocess.Process:
     """Start a command in its own process group, with `tool_environment()` and `env`, reading its output.
+
+    If cancelled while the process starts, it still stops the process group once started (`stop_group`), however often
+    it's cancelled, before the cancellation goes on. The process can run before `create_subprocess_exec` returns, as
+    that still connects the pipes; cancelled then, asyncio would kill only the process, leaving whatever it started
+    running (#236).
 
     Args:
         command: The program and its arguments.
         env: Variables it gets besides the `ENVIRONMENT` ones.
         stderr_apart: Read its stderr apart from its standard output, rather than merged into it.
+        name: What to call it in the log.
     """
-    return await asyncio.create_subprocess_exec(
-        *command,
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE if stderr_apart else asyncio.subprocess.STDOUT,
-        env={**tool_environment(), **env},
-        start_new_session=True,  # its own process group, so it and anything it starts can be stopped together
+    starting = asyncio.ensure_future(
+        asyncio.create_subprocess_exec(
+            *command,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE if stderr_apart else asyncio.subprocess.STDOUT,
+            env={**tool_environment(), **env},
+            start_new_session=True,  # its own process group, so it and anything it starts can be stopped together
+        )
     )
+    try:
+        return await asyncio.shield(starting)
+    except asyncio.CancelledError:
+        await _despite_cancellation(asyncio.ensure_future(_stop_once_started(starting, name)))
+        raise
+
+
+async def _stop_once_started(starting: asyncio.Future[asyncio.subprocess.Process], name: str) -> None:
+    await asyncio.wait({starting})
+    if not starting.cancelled() and starting.exception() is None:  # else it never started
+        await stop_group(starting.result(), name)
 
 
 class Request(BaseModel):
