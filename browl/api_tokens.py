@@ -345,6 +345,33 @@ async def require_api_access(
     raise refused("An API token (Authorization: Bearer …) or an admin's session is required.")
 
 
+async def require_admin_access(
+    request: Request, credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)]
+) -> None:
+    """Let through only an admin: with an API token of an admin's, or an admin's session from this site (§2.13).
+
+    A session's request sent from another site's page is refused (`browl.pages.same_origin`), as for the other admin
+    POSTs; a token can't be sent by another site's page without its script knowing it. With `AUTH_DISABLED`, everyone
+    is an admin.
+
+    Raises:
+        HTTPException: 401, with neither, or with a token that isn't an admin's; 403, a session's from another site, or
+            not an admin's; 500, the database couldn't be read.
+    """
+    settings: Settings = request.app.state.settings
+    if credentials is None:
+        same_origin(request)
+        if settings.auth_disabled or getattr(request.state, "is_admin", False) is True:
+            return
+        if getattr(request.state, "user", None) is not None:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only an admin may do this.")
+        raise refused("An admin's API token (Authorization: Bearer …) or session is required.")
+    if settings.auth_disabled:
+        return
+    refusal = "The API token isn't valid: it's unknown, revoked, or not an admin's."
+    await checked_token(request, credentials.credentials, is_admin, refusal)
+
+
 router = APIRouter(
     prefix="/admin",
     dependencies=[Depends(require_admin)],

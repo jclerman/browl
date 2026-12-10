@@ -14,14 +14,13 @@ import sqlite3
 from collections.abc import Sequence
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Security, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.routing import iter_route_contexts
-from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import ValidationError
 from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -59,7 +58,7 @@ from browl.api_models import (
     linked,
     named_unions,
 )
-from browl.api_tokens import bearer, checked_token, is_admin, refused, requester, require_api_access
+from browl.api_tokens import requester, require_admin_access, require_api_access
 from browl.derived import ALL_INDIVIDUALS, Entity, entities_with_iri, read_meta, ready_generation
 from browl.fuseki import SparqlError
 from browl.hierarchy import (
@@ -90,7 +89,6 @@ from browl.pages import (
     is_under,
     links_root,
     read_derived,
-    same_origin,
 )
 from browl.rdf import RDFSyntaxError
 from browl.render import Renderer
@@ -630,33 +628,6 @@ async def search(
         for found in results.common
     ]
     return SearchPage(page=page, page_size=page_size, total=count, total_exact=exact, items=items, common=common)
-
-
-async def require_admin_access(
-    request: Request, credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)]
-) -> None:
-    """Let through only an admin: with an API token of an admin's, or an admin's session from this site (§2.13).
-
-    A session's request sent from another site's page is refused (`browl.pages.same_origin`), as for the other admin
-    POSTs; a token can't be sent by another site's page without its script knowing it. With `AUTH_DISABLED`, everyone
-    is an admin.
-
-    Raises:
-        HTTPException: 401, with neither, or with a token that isn't an admin's; 403, a session's from another site, or
-            not an admin's; 500, the database couldn't be read.
-    """
-    settings: Settings = request.app.state.settings
-    if credentials is None:
-        same_origin(request)
-        if settings.auth_disabled or getattr(request.state, "is_admin", False) is True:
-            return
-        if getattr(request.state, "user", None) is not None:
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only an admin may do this.")
-        raise refused("An admin's API token (Authorization: Bearer …) or session is required.")
-    if settings.auth_disabled:
-        return
-    refusal = "The API token isn't valid: it's unknown, revoked, or not an admin's."
-    await checked_token(request, credentials.credentials, is_admin, refusal)
 
 
 admin = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Admin"], dependencies=[Depends(require_admin_access)])

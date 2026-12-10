@@ -2612,7 +2612,7 @@ Pages link to the service's own routes by root-relative paths, never by URLs bui
 from the same functions ([2.8](#28-entity-pages), "Panel data apart from its HTML"), and one admin-only route that
 changes state: `DELETE api/v1/caches` clears the page cache and P-35's failure record (2.10). It takes an admin's
 session, refused from another site's page (`Sec-Fetch-Site`) like the other admin POSTs (2.11), or an admin's API
-token (`browl.api.require_admin_access`). An entity
+token (`browl.api_tokens.require_admin_access`). An entity
 is named by its IRI in the query string, as in `iri?iri=…`, so hash IRIs and IRIs that share a URL need no special
 handling. The version in the path leaves room for incompatible changes, such as relation trees (U-38) changing what
 parents and children mean.
