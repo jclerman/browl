@@ -219,7 +219,7 @@ async def test_renders(started: list[RenderPool], robot_jar: Path, monkeypatch: 
     environ = Path(f"/proc/{pid}/environ")  # Linux's, as in the app's image
     if environ.exists():
         assert b"not-for-workers" not in environ.read_bytes()
-    ps = await asyncio.create_subprocess_exec("ps", "-o", "command=", "-p", str(pid), stdout=subprocess.PIPE)
+    ps = await asyncio.create_subprocess_exec("ps", "-ww", "-o", "command=", "-p", str(pid), stdout=subprocess.PIPE)
     command, _ = await ps.communicate()
     options = "-Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=32m -Xss512k"
     assert f"-I -m browl.render_worker {robot_jar} {options} -XX:+ExitOnOutOfMemoryError -Xrs" in command.decode()
@@ -577,7 +577,8 @@ async def test_process_rss_ps(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
 
 async def test_worker_ended_while_free(started: list[RenderPool], robot_jar: Path) -> None:
     """Check that a free worker that ended, as by the kernel's OOM killer, is replaced, counting against no input."""
-    pool = await start(started, pool_of(robot_jar))
+    # Its only worker's replacement must start within the wait: about 1.1 s, longer on a busy runner.
+    pool = await start(started, pool_of(robot_jar, wait_s=10.0))
     [worker] = pool._workers
     os.kill(worker.process.pid, signal.SIGKILL)
     await until(lambda: worker.process.returncode is not None, "the worker to end")
