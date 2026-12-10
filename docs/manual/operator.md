@@ -55,7 +55,7 @@ derived database. [DESIGN.md](../DESIGN.md#data-and-persistence) has the details
   | --- | --- | --- |
   | fuseki | Its heap (`FUSEKI_HEAP`) plus about 0.5 GiB. NCBITaxon (2.6 M classes) needs about 500 MiB of heap | 1.5 GiB |
   | sandbox | `REASONER_MAX_HEAP` plus about 0.5 GiB, only while a reasoner runs. ELK needs about 1 GiB for Uberon and 16 GiB for NCBITaxon | 8.5 GiB while reasoning |
-  | app | Its render workers, each about 250 MiB (`RENDER_WORKERS` of them, each with a `RENDER_WORKER_HEAP` heap), plus the Python process, which builds the derived data after each load | About 0.75 GiB for the workers, plus the Python process: not yet measured; watch `docker stats` during your ontology's first load |
+  | app | Its render workers, each about 210–230 MB (`RENDER_WORKERS` of them, each with a `RENDER_WORKER_HEAP` heap), plus the Python process, which builds the derived data after each load | About 0.75 GiB for the workers, plus the Python process: not yet measured; watch `docker stats` during your ontology's first load |
 
   Fuseki's store is memory-mapped, so spare memory makes pages faster.
 - **Disk**, roughly: on the jobs volume, the upload (up to 20 GB by default), its fetched imports, and the reasoner's
@@ -145,7 +145,7 @@ at startup and refuses to start, naming the variable, if one is missing or inval
 | `RENDER_WAIT_S`, `RENDER_DEADLINE_S` | `1`, `3` | The longest a panel waits for a free render worker, and then for its render, in seconds. Past either, only that panel fails, saying its axioms can't be shown; a render past its deadline has its worker replaced |
 | `RENDER_MAX_BYTES` | `4000000` | The largest input a render worker is given, in bytes. A page whose axioms are larger says they're too many to show |
 | `RENDER_WORKER_HEAP` | `64m` | Each render worker's JVM heap |
-| `RENDER_WORKER_MAX_RSS` | `300m` | A render worker whose memory is past this after a render is replaced |
+| `RENDER_WORKER_MAX_RSS` | `300m` | A render worker whose memory is past this after a render is replaced. It must be at least `RENDER_WORKER_HEAP` plus `192m` |
 | `MAX_UPLOAD_BYTES` | `20000000000` | The largest upload accepted (20 GB), decompressed; a gzipped upload may be a fifth of it as sent |
 | `PAGE_CACHE_SIZE` | `100` | Reserved for the page cache, which isn't in 0.1.0; it has no effect yet |
 

@@ -192,11 +192,11 @@ Tooling and code conventions are in [`CODING-STANDARDS.md`](CODING-STANDARDS.md)
 - **The OWLAPI in render workers' JVMs** (Isolating page work, below), reached through JPype from the classes in
   `robot.jar`, parses the triples fetched for a page's panel, which browl converts to nodes and renders in Manchester
   syntax. For each panel it parses only the triples fetched for that entity, so it needs a small heap and no
-  whole-ontology load ([2.8](#28-entity-pages)). _(post-log)_ Each worker starts its JVM on its main thread: started from
-  another thread, JPype's shutdown hangs at exit. It starts with `-Xrs`, which leaves signals to Python (P-4). The web
-  process starts no JVM (P-35). A fragment's imports are kept as declarations but never loaded: each fragment's OWLAPI manager
-  has one ontology factory, which refuses to load any document but the fragment, so no import's IRI is ever opened,
-  however the triple is written (P-4).
+  whole-ontology load ([2.8](#28-entity-pages)). _(post-log)_ Each worker starts its JVM on its main thread: started
+  from another thread, JPype's shutdown hangs at exit. It starts with `-Xrs`, which leaves signals to Python (P-4). The
+  web process starts no JVM (P-35). A fragment's imports are kept as declarations but never loaded: each fragment's
+  OWLAPI manager has one ontology factory, which refuses to load any document but the fragment, so no import's IRI is
+  ever opened, however the triple is written (P-4).
 - **ROBOT as a subprocess** runs the optional reasoning, in its own JVM so time and memory limits can be enforced and a
   runaway run killed; in the Compose deployment, in the sandbox container (2.4, P-30). Jena's TDB2 loader also runs as
   a subprocess, building the store for each load. _(Q7c)_
@@ -216,49 +216,72 @@ Tooling and code conventions are in [`CODING-STANDARDS.md`](CODING-STANDARDS.md)
     names. That rendering stays in the web process by choice: it grows only with the reply, which the cap bounds, and
     moving it into the worker would mean reworking frames and templates to carry those names. The pool is browl's own
     (`RenderPool`): `ProcessPoolExecutor` breaks the whole pool when one of its processes is killed. The app starts it
-    at startup, and waits until its workers are ready.
+    at startup, and waits until its workers are ready. A worker runs Python isolated (`python -I`), so neither the
+    working directory nor `PYTHONPATH` is on its path, and on Linux the kernel kills it if the web process ends
+    (`PR_SET_PDEATHSIG`), so one stuck in Java doesn't outlive it; the pool waits for every worker it killed when it
+    closes.
   - **Replies** cross as JSON in length-prefixed frames over the worker's pipes, validated into the Pydantic models in
-    the web process, never pickled, at most 32 MiB (`MAX_REPLY_BYTES`): a reply measured at most 2.3 times its
-    input's size. A worker parses crafted content, and a compromised one must not run code in the web process, which
-    holds the session and OIDC secrets. A reply that isn't valid, isn't the kind asked for, or is too large fails the
-    panel and counts as a failure (below); an invalid or oversized one also replaces the worker.
+    the web process, never pickled, at most three times the input limit (`REPLY_SIZE_FACTOR`, 12 MB at the default):
+    a reply measured at most 2.3 times its input's size. A worker parses crafted content, and a compromised one must
+    not run code in the web process, which holds the session and OIDC secrets. A reply that isn't valid, isn't the kind
+    asked for (or a Usage page's reply not for its subjects), or is too large fails the panel and counts as a failure
+    (below); an invalid or oversized one also replaces the worker. The models stop at the first error in each list
+    (`browl.owl.FirstErrorOnly`), as Pydantic's error for each item cost 1.9 GB for an invalid 10 MB reply, and the
+    error logged gives only the count and the first; a reply over 1 MB is validated in a thread, which holds the event
+    loop for a fraction of the time (Pydantic holds the GIL in stretches). A worker's text, such as a failed render's
+    message, is logged quoted and cut short, so it can't forge log lines.
   - **Environment:** a worker starts with a scrubbed environment, only what Python and Java need (`PATH`,
-    `JAVA_HOME`, the locale, `TMPDIR`) and no app secrets; its JVM's options and heap come as arguments. It never
-    loads the app's settings (it imports `browl.settings`, through `browl.names`, but builds no `Settings`).
+    `JAVA_HOME`, the locale, `TMPDIR`), so no app secret is in its environment; its JVM's options and heap come as
+    arguments. It never loads the app's settings (it imports `browl.settings`, through `browl.names`, but builds no
+    `Settings`). That keeps secrets out of its environment only: a worker runs as the web process's user, in its
+    container, so a compromised one could read `DATA_DIR` (the session key, `state.sqlite3`'s tables), write there, and
+    open sockets. On Linux the web process makes itself undumpable at startup (`PR_SET_DUMPABLE`), so a worker can't
+    read its memory or its `/proc/<pid>/environ` (the OIDC secret), nor trace it; that also turns off its core dumps
+    and debuggers' attaching. Running workers as another user without `/data`, or in the sandbox container's posture,
+    is #232. Still, this is narrower than before P-35, when the web process parsed the content itself.
   - **Deadlines,** per panel: a panel waits at most 1 s for a free worker (`RENDER_WAIT_S`), then at most 3 s for its
     render (`RENDER_DEADLINE_S`), so at most 4 s; a page with two rendered panels can wait longer. Past the render's
-    deadline the worker is killed and replaced; so is a worker whose request is cancelled, as it may be mid-render.
+    deadline the worker is killed and replaced; so is a worker whose render is cancelled, as it may be mid-render.
     Either way only that panel fails, with its short generic message (an API route, its error response), logged with
-    the entity's IRI. The waits are asyncio's, so they never block the event loop. The slowest real render measured
-    took under 60 ms.
+    the entity's IRI. Requests for one key (below) at once share one render, which a request cancelled, as by a client
+    gone, leaves to the others; a render all its requests left runs on, to its reply or its deadline, its reply unused.
+    The waits are asyncio's, so they never block the event loop. The slowest real render measured took under 60 ms.
   - **Failure record** (`FailureRecord`): the web process counts failures by `(generation, IRI, panel)`, a Usage
     panel's key including its page (its number, size and usages per subject). A worker out of heap on the input (exit
     code 3) marks the key failed at once; a render past its deadline, or a worker dying any other way while rendering
     it (the kernel's OOM killer, a JVM crash), or a bad reply, marks it failed the second time, so one deadline missed
     under CPU contention isn't enough. A failed key gets its panel's message without using a worker. Waiting past 1 s
-    for a free worker is never recorded, as it says nothing about the page. The record holds one generation's keys, so
-    it's bounded by the ontology's entities and panels; the page cache's eviction and `PAGE_CACHE_SIZE` don't affect
-    it. A load clears it (the first key of the new generation does), and so does the admin route that clears the page
-    cache (2.13).
+    for a free worker is never recorded, as it says nothing about the page, nor is a free worker found ended, which is
+    replaced. Requests for a key at once share its render, so they cost one worker and one strike, and a crafted panel
+    two replacements per load however many request it together. The Overview's fragment without its annotations, read
+    again when the one with them fails, by the OWLAPI or by losing its worker, has a key of its own, so a crafted
+    annotation hides only the annotations. The record holds one generation's keys, so it's bounded by the ontology's
+    entities and panels; the page cache's eviction and `PAGE_CACHE_SIZE` don't affect it. A load clears it (the first
+    key of the newer generation does; a late strike of an older one, from a render begun before the load, is ignored),
+    and so does the admin route that clears the page cache (2.13).
   - **Input limit:** a render's input, its fragments' N-Triples, is at most 4 MB (`RENDER_MAX_BYTES`), over ten times
     the largest in Uberon or HPO (350 KB). The CONSTRUCTs whose results go to a worker are capped at it, so the web
     process never holds up to `CONSTRUCT_MAX_BYTES`; annotations that take it past are left out first ("annotations
-    left out"), even when it's their IRIs' types that do; a Usage page's fragments count together. A larger input gets
-    the "too many axioms" note without using a worker, so needs no failure record.
+    left out"), even when it's their IRIs' types that do; the Overview's queries count together, as do a Usage page's
+    fragments. A larger input gets the "too many axioms" note without using a worker, so needs no failure record.
   - **A worker's JVM:** a 64 MB heap (`RENDER_WORKER_HEAP`), the Serial collector, the C1 compiler only
     (`-XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=32m -Xss512k`) and `-XX:+ExitOnOutOfMemoryError`, so running
     out of heap fails that panel and replaces the worker; also `-Xrs` and the proxy options that keep ROBOT off the
     network (2.4). Every real input renders even at 16 MB, but garbage collection slows it below 32 MB; 64 MB runs at
     full speed and holds an input at the limit. Workers settle at about 210–230 MB of RSS; one past
     `RENDER_WORKER_MAX_RSS` (300 MB) after its render is replaced, since what a large render took isn't given back.
-    The web process reads a worker's RSS from `/proc` (`ps` elsewhere, in development).
+    The settings require it to be at least 192 MB above `RENDER_WORKER_HEAP` (`MIN_RSS_OVER_HEAP`), a worker's memory
+    besides its heap with some room, so a worker isn't replaced after every render. The web process reads a worker's
+    RSS from `/proc` (`ps` elsewhere, in development, within 5 s).
   - **Crossing the process boundary** adds 0.3 ms to a real panel's render at the median, 1.2 ms at p95 and 11 ms at
     most, over every real input above; of that, the web process's own work (the request's JSON and the reply's
     validation) is under 1 ms at p95. A whole render through the pool takes 13 ms at p95 and 37 ms at most, and
     synthetic inputs at browl's limits about 200 ms (55 ms of it the boundary), so pages still meet N-3.
-  - **Replacing a worker** takes about 1.1 s from killing it until its replacement is ready (1.1 s, 1.4 s of CPU,
-    from its process's start, at 157 MB). Replacements have no cap: the failure record limits each crafted panel to
-    two replacements per load. A worker that fails to start is retried every second.
+  - **Replacing a worker** takes about 1.1 s from killing it until its replacement is ready, using 1.4 s of CPU; it's
+    ready at 157 MB. Replacements have no cap: the failure record limits each crafted panel to two replacements per
+    load. An ontology with many slow entities could still keep the pool replacing workers, and other panels would get
+    "no worker free"; a site-wide replacement budget would fail healthy pages too, so there's none on purpose, as
+    ontologies come from admins (or the imports they fetch). A worker that fails to start is retried every second.
   - **Light imports:** a worker imports only its entry module and the modules that parse and convert
     (`browl.render_worker`, `browl.axioms`, `browl.usage_axioms`, `browl.owl`, `browl.owlapi`), held to an allowlist
     by `tests/test_worker_imports.py`; the `browl.precache` package's `__init__` imports none of its modules, which
@@ -687,10 +710,9 @@ would put every triple in a named graph and hide the default graph.
 (`RENDER_WORKER_HEAP`, 64 MB; 2.1, Isolating page work). A worker's JVM runs with `-XX:+ExitOnOutOfMemoryError`, so a
 heap failure ends that worker (exit code 3) instead of carrying on, as the error can also kill JPype's internal
 reference-cleanup thread ([S-1 findings](../research/S-1/README.md)); the pool replaces it, and fails only that panel,
-for good, as it would fail again on every retry. Before P-35 the app's own JVM did this, with a 1 GB heap
-(`APP_JVM_MAX_HEAP`, confirmed in P-4: [P-4 findings](../research/P-4/README.md)), and a heap failure restarted the
-app's container. A render's input is at most `RENDER_MAX_BYTES` (4 MB), which caps the CONSTRUCTs that fetch it; other
-CONSTRUCTs are capped at 64 MiB (`CONSTRUCT_MAX_BYTES`), and any result's line at 16 Mi characters.
+for good, as it would fail again on every retry. A render's input is at most `RENDER_MAX_BYTES` (4 MB), which caps the
+CONSTRUCTs that fetch it; other CONSTRUCTs are capped at 64 MiB (`CONSTRUCT_MAX_BYTES`), and any result's line at 16 Mi
+characters.
 
 Fuseki's heap defaults to 1 GB (`FUSEKI_HEAP` in `.env`, read by `docker-compose.yml`). Measured in P-3 on NCBITaxon,
 with the bulk pre-caching queries ([2.5](#25-derived-data-pre-caching)) and then page queries from 1 and 16 clients:
