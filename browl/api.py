@@ -9,7 +9,6 @@ every route but `info` and the docs with 503 (`browl.pages.unavailable_json`). R
 `Access-Control-Allow-Origin: *`, without credentials (`ApiCors`).
 """
 
-import asyncio
 import logging
 import sqlite3
 from collections.abc import Sequence
@@ -30,7 +29,6 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 import browl
 from browl import derived
 from browl.admin import with_root_server
-from browl.admins import AdminStore
 from browl.api_models import (
     API_TITLE,
     AnnotationsPanel,
@@ -61,7 +59,7 @@ from browl.api_models import (
     linked,
     named_unions,
 )
-from browl.api_tokens import TokenStore, bearer, is_token, require_api_access
+from browl.api_tokens import bearer, checked_token, is_admin, refused, requester, require_api_access
 from browl.derived import ALL_INDIVIDUALS, Entity, entities_with_iri, read_meta, ready_generation
 from browl.fuseki import SparqlError
 from browl.hierarchy import (
@@ -654,27 +652,11 @@ async def require_admin_access(
             return
         if getattr(request.state, "user", None) is not None:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Only an admin may do this.")
-        raise _refused("An admin's API token (Authorization: Bearer …) or session is required.")
+        raise refused("An admin's API token (Authorization: Bearer …) or session is required.")
     if settings.auth_disabled:
         return
-    admins: AdminStore = request.app.state.admins
-    tokens: TokenStore = request.app.state.api_tokens
-
-    def is_admins(given: str) -> bool:
-        token = tokens.find(given) if is_token(given) else None
-        return token is not None and (settings.is_seed_admin(token.owner) or admins.account(token.owner).listed)
-
-    try:
-        allowed = await asyncio.to_thread(is_admins, credentials.credentials)
-    except sqlite3.Error as error:
-        logger.exception("Couldn't check an admin API request's access in %s", tokens.path)
-        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Couldn't check the request's access.") from error
-    if not allowed:
-        raise _refused("The API token isn't valid: it's unknown, revoked, or not an admin's.")
-
-
-def _refused(detail: str) -> HTTPException:
-    return HTTPException(status.HTTP_401_UNAUTHORIZED, detail, headers={"WWW-Authenticate": "Bearer"})
+    refusal = "The API token isn't valid: it's unknown, revoked, or not an admin's."
+    await checked_token(request, credentials.credentials, is_admin, refusal)
 
 
 admin = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Admin"], dependencies=[Depends(require_admin_access)])
@@ -691,7 +673,7 @@ async def clear_caches(request: Request) -> None:
     clear_page_cache()
     renderer: Renderer = request.app.state.renderer
     renderer.failures.clear()
-    logger.info("Cleared the page cache and the render failure record, for %s", getattr(request.state, "user", None))
+    logger.info("Cleared the page cache and the render failure record, for %s", requester(request))
 
 
 async def validation_error(request: Request, error: Exception) -> Response:

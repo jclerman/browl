@@ -1421,3 +1421,37 @@ def test_clear_caches(secured: TestClient, data_dir: Path, monkeypatch: pytest.M
     assert clear({"Authorization": f"Bearer {new_token()}"}) == 401
     assert len(cleared) == 2
     assert secured.get(f"{API}/caches", headers={"Authorization": f"Bearer {token}"}).status_code == 405
+
+
+def test_clear_caches_token(secured: TestClient, data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Check that an admin's token records its use, and is logged by number and owner; a non-admin's is refused."""
+    sign_in(secured, data_dir, SEED)
+    token = create(secured)
+    secured.cookies.clear()
+    with caplog.at_level(logging.INFO, logger="browl.api"):
+        assert secured.delete(f"{API}/caches", headers={"Authorization": f"Bearer {token}"}).status_code == 204
+    [row] = TokenStore(data_dir / STATE_DB).tokens(SEED)
+    assert row.last_used_at is not None
+    assert f"for API token {row.id} of {SEED}" in caplog.text
+    former, _ = TokenStore(data_dir / STATE_DB).create("former@example.org", "former", datetime.now(UTC))
+    response = secured.delete(f"{API}/caches", headers={"Authorization": f"Bearer {former}"})
+    assert response.status_code == 401
+    assert "not an admin's" in response.json()["detail"]
+
+
+def test_clear_caches_auth_disabled(client: TestClient) -> None:
+    """Check that with `AUTH_DISABLED` everyone is an admin, even with a token that isn't valid."""
+    assert client.delete(f"{API}/caches", headers={"Authorization": f"Bearer {new_token()}"}).status_code == 204
+    assert client.delete(f"{API}/caches", headers=SAME_SITE).status_code == 204
+
+
+def test_clear_caches_database_error(secured: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a token that can't be checked, as the database can't be read, is a 500."""
+
+    def broken(*args: object) -> None:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(TokenStore, "find", broken)
+    response = secured.delete(f"{API}/caches", headers={"Authorization": f"Bearer {new_token()}"})
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Couldn't check the request's access."
