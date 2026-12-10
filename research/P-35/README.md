@@ -289,6 +289,39 @@ docker run --rm --cpus=2 --memory=4g -v "$PWD/research/P-35:/work/research/P-35"
 On the Mac (M3 Pro) the boundary added 5.9 / 8.5 / 9.7 ms for the 40 largest Uberon inputs, most of it reading the
 worker's RSS with `ps`, as macOS has no `/proc`; that's development only.
 
+### Under less CPU, and under contention
+
+Do the 1 s wait and 3 s deadline hold on a slower or busier box? `throttle.sh` reruns `boundary.py` (3 runs per input)
+and `startup.py` in the app's image, at fewer CPUs and with busy loops (`python -c 'while 1: pass'`) in the same
+container, standing in for a reasoner or a load running alongside. Docker Desktop on the M3 Pro; the 2-CPU row is the
+run above. Renders are through the pool, in ms; replacing a worker, kill to ready, in s:
+
+| Container | Real, p50 / p95 / p99 / max | Synthetic at the limits, max | Replacing a worker | A start's CPU |
+| --- | --- | --- | --- | --- |
+| 2 CPUs | 1.3 / 13 / 30 / 36 | 211 | 1.1–1.2 | 1.4 s |
+| 2 CPUs, 2 busy loops | 1.3 / 17 / 64 / 77 | 386 | 1.7–1.8 | 1.3 s |
+| 1 CPU | 1.9 / 88 / 184 / 193 | 1,183 | 5.0–5.3 | 1.8 s |
+| 1 CPU, 2 busy loops | 1.3 / 82 / 101 / 170 | 781 | 3.4–3.6 | 1.3 s |
+| 0.5 CPU | 14 / 403 / 988 / 1,101 | 6,195 | 23–27 | 3.8 s |
+
+- **The 3 s deadline holds for every real input at every setting,** with 15 times room at 1 CPU and nearly 3 times at
+  half a CPU. Only the synthetic inputs at browl's limits pass it, at half a CPU; there they'd fail and be recorded,
+  as the failure record intends.
+- **Contention on the Linode's 2 CPUs costs little:** two busy loops alongside slow the slowest real render to 77 ms
+  and a replacement to 1.8 s.
+- **A smaller CPU share slows a worker far more than in proportion,** and its start most of all: from 1.1 s to about
+  5 s at 1 CPU and 25 s at half a CPU, though a start's CPU barely grows. Docker's CPU quota throttles the container
+  in 100 ms periods, and the JVM's threads and Python wait out each one together. While a worker is replaced the pool
+  is one short, so a box with under a CPU for browl would see "no worker free" more often under load before a
+  render missed its deadline.
+- **So the defaults suit the Linode,** and `RENDER_DEADLINE_S` and `RENDER_WAIT_S` are the settings to raise on a box
+  with under a CPU to spare. 1 CPU with busy loops ran faster than 1 CPU alone; the runs are single samples on a
+  laptop VM, so read their order of magnitude, not small differences.
+
+```sh
+research/P-35/throttle.sh  # about 20 minutes; writes data/throttle-*.json and data/throttle-*-startup.txt
+```
+
 ## What it suggests for P-35
 
 - **A byte limit for a render's input, below `CONSTRUCT_MAX_BYTES`.** The largest real input was 350 KB; a limit of
