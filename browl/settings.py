@@ -16,9 +16,14 @@ logger = logging.getLogger(__name__)
 UNTAGGED = "none"
 """Reserved `LANGUAGE_RANKING` entry for values without a language tag."""
 
+MIN_RSS_OVER_HEAP = 192 * 2**20
+"""How far `RENDER_WORKER_MAX_RSS` must be above `RENDER_WORKER_HEAP`: a render worker's resident memory besides its
+heap, about 150–170 MB once settled (210–230 MB with a 64 MB heap; research/P-35), and some room, so a worker isn't
+replaced after every render."""
+
 _RESERVED_PREFIX = re.compile(r"_[A-Za-z0-9._~-]+")  # one path segment of URL-safe characters
 _IRI_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
-_JAVA_HEAP = re.compile(r"[1-9][0-9]*[kKmMgG]")  # -Xmx syntax, with a unit: a bare number would be bytes
+_SIZE = re.compile(r"[1-9][0-9]*[kKmMgG]")  # -Xmx syntax, with a unit: a bare number would be bytes
 _SIZE_UNITS = {"k": 2**10, "m": 2**20, "g": 2**30}
 
 
@@ -152,10 +157,23 @@ class Settings(BaseSettings):
 
     @field_validator("reasoner_max_heap", "render_worker_heap", "render_worker_max_rss")
     @classmethod
-    def check_java_heap(cls, value: str) -> str:
-        """Require a Java heap size in `-Xmx` syntax with a unit, such as 512m or 8g."""
-        if not _JAVA_HEAP.fullmatch(value):
-            raise ValueError("must be a Java heap size, such as 512m or 8g")
+    def check_size(cls, value: str) -> str:
+        """Require a size in `-Xmx` syntax with a unit, such as 512m or 8g."""
+        if not _SIZE.fullmatch(value):
+            raise ValueError("must be a size in -Xmx syntax, such as 512m or 8g")
+        return value
+
+    # After `check_size`, which `render_worker_heap`, declared earlier, has passed if it's in info.data.
+    @field_validator("render_worker_max_rss")
+    @classmethod
+    def check_max_rss(cls, value: str, info: ValidationInfo) -> str:
+        """Require `RENDER_WORKER_MAX_RSS` to be at least `MIN_RSS_OVER_HEAP` above `RENDER_WORKER_HEAP`."""
+        heap = info.data.get("render_worker_heap")
+        if heap is not None and size_bytes(value) < size_bytes(heap) + MIN_RSS_OVER_HEAP:
+            raise ValueError(
+                f"must be at least RENDER_WORKER_HEAP ({heap}) plus {MIN_RSS_OVER_HEAP >> 20}m, a worker's memory "
+                "besides its heap"
+            )
         return value
 
     @field_validator("materialize_properties")

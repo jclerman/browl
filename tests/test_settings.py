@@ -17,7 +17,7 @@ AUTH = {
 
 INVALID_TAG = "invalid language tags"
 DUPLICATES = "duplicate entries"
-HEAP_SIZE = "must be a Java heap size"
+HEAP_SIZE = "must be a size in -Xmx syntax"
 PREFIX_RULE = "must start with '_' and be one path segment"
 NOT_EMAIL = "not email addresses"
 
@@ -245,6 +245,7 @@ def test_only_uppercase_env_names_are_read(
         ("RENDER_WORKER_HEAP", "1 g", HEAP_SIZE),
         ("RENDER_WORKER_HEAP", "1024", HEAP_SIZE),
         ("RENDER_WORKER_MAX_RSS", "300", HEAP_SIZE),
+        ("RENDER_WORKER_MAX_RSS", "255m", r"at least RENDER_WORKER_HEAP \(64m\) plus 192m"),
         ("RENDER_WORKERS", "0", "greater than 0"),
         ("RENDER_WAIT_S", "0", "greater than 0"),
         ("RENDER_DEADLINE_S", "0", "greater than 0"),
@@ -283,3 +284,14 @@ def test_settings_are_immutable(settings_env: pytest.MonkeyPatch) -> None:
     s = load_settings()
     with pytest.raises(ValidationError):
         s.page_cache_size = 5  # type: ignore[misc]
+
+
+def test_max_rss_above_heap(settings_env: pytest.MonkeyPatch) -> None:
+    """Check that a render worker's RSS limit must leave room above its heap, lest it be replaced after every render."""
+    settings = settings_with(settings_env, RENDER_WORKER_HEAP="1g", RENDER_WORKER_MAX_RSS="1216m")
+    assert settings.render_worker_max_rss == "1216m"
+    with pytest.raises(ValidationError, match=r"at least RENDER_WORKER_HEAP \(1g\) plus 192m"):
+        settings_with(settings_env, RENDER_WORKER_HEAP="1g", RENDER_WORKER_MAX_RSS="1215m")
+    with pytest.raises(ValidationError) as error:  # a heap that isn't valid reports only itself
+        settings_with(settings_env, RENDER_WORKER_HEAP="1 g", RENDER_WORKER_MAX_RSS="1m")
+    assert [each["loc"] for each in error.value.errors()] == [("RENDER_WORKER_HEAP",)]
