@@ -27,7 +27,7 @@ import jpype
 from pydantic import ValidationError
 
 from browl import owl
-from browl.fuseki import CONSTRUCT_MAX_BYTES, FusekiClient, ResultTooLargeError, SparqlError, filled_query
+from browl.fuseki import FusekiClient, ResultTooLargeError, SparqlError, filled_query
 from browl.nesting import MAX_ANNOTATION_DEPTH, MAX_DEPTH, annotation_sources
 from browl.owl import EntityKind
 from browl.owlapi import FragmentError, ntriples_ontology
@@ -96,7 +96,7 @@ class Fragment:
 
 
 async def fetch_fragment(
-    sparql: FusekiClient, dataset: str, iri: str, dataset_clause: str = "", max_bytes: int = CONSTRUCT_MAX_BYTES
+    sparql: FusekiClient, dataset: str, iri: str, dataset_clause: str = "", *, max_bytes: int
 ) -> Fragment:
     """Return the triples from which the OWLAPI can parse an entity's axioms, with their annotations (DESIGN.md §2.8).
 
@@ -133,6 +133,8 @@ async def fetch_fragment(
     except ResultTooLargeError as error:
         raise TooManyAxiomsError(f"the fragment is too large: {error}") from error
     triples = own.result() + symmetric.result()
+    if len(triples) > max_bytes:  # each query's result is capped, but not the two together
+        raise TooManyAxiomsError(f"the fragment comes to {len(triples):,} bytes, more than {max_bytes:,}")
     mentioned = await asyncio.to_thread(fragment_iris, triples)
     annotation_triples, left_out = b"", None
     if isinstance(result := annotations.result(), ResultTooLargeError):

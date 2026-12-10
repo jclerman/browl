@@ -8,7 +8,7 @@ import pytest
 from browl import owlapi
 from tests.helpers import StaticServer
 
-pytestmark = [pytest.mark.usefixtures("jvm"), pytest.mark.anyio]
+pytestmark = pytest.mark.usefixtures("jvm")
 
 OWL = "http://www.w3.org/2002/07/owl#"
 RDF_TYPE = "<http://www.w3.org/1999/02/22-rdf-syntax-ns#type>"
@@ -29,7 +29,7 @@ def axioms(ntriples: bytes) -> list[str]:
         return sorted(str(axiom) for axiom in ontology.getAxioms())
 
 
-async def test_parse_fragment() -> None:
+def test_parse_fragment() -> None:
     """Check that N-Triples parse as an ontology with the axioms they state, blank nodes included."""
     assert axioms(FRAGMENT) == [
         "Declaration(Class(<http://example.org/A>))",
@@ -39,7 +39,7 @@ async def test_parse_fragment() -> None:
     ]
 
 
-async def test_fragment_released() -> None:
+def test_fragment_released() -> None:
     """Check that each fragment gets a fresh manager, from which it's removed after use."""
 
     def parse() -> tuple[object, int]:
@@ -71,7 +71,7 @@ IMPORTS = f"<{OWL}imports>"
     ],
     ids=["plain", "escaped-iri", "escaped-predicate", "blank-node-subject", "file"],
 )
-async def test_imports_not_fetched(triple: str, imported: str, site: StaticServer, tmp_path: Path) -> None:
+def test_imports_not_fetched(triple: str, imported: str, site: StaticServer, tmp_path: Path) -> None:
     """Check that an import is kept as a declaration but never fetched, however its triple is written.
 
     The imported IRIs point at a local HTTP server, which records any request, and at a file holding an ontology, which
@@ -93,7 +93,7 @@ async def test_imports_not_fetched(triple: str, imported: str, site: StaticServe
     assert requests == []
 
 
-async def test_fragment_manager_loads_nothing_else(site: StaticServer) -> None:
+def test_fragment_manager_loads_nothing_else(site: StaticServer) -> None:
     """Check that a fragment's manager refuses to load any other document, but can still create ontologies."""
     server, requests = site.url, site.requested
 
@@ -115,7 +115,7 @@ async def test_fragment_manager_loads_nothing_else(site: StaticServer) -> None:
     [b"Error 500: Server Error\n", FRAGMENT + b"<http://example.org/A> <http://exa"],
     ids=["error-text", "cut"],
 )
-async def test_parse_error(ntriples: bytes) -> None:
+def test_parse_error(ntriples: bytes) -> None:
     """Check that the OWLAPI parses fragments strictly as N-Triples, so text that isn't raises FragmentError."""
     with pytest.raises(owlapi.FragmentError, match="couldn't parse"):
         axioms(ntriples)

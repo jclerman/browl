@@ -22,7 +22,7 @@ from browl.annotations import AnnotationGroup, IRIValue
 from browl.axioms import Fragment, fetch_fragment
 from browl.derived import EntityType
 from browl.frames import frame_groups
-from browl.fuseki import UNION_FROM, FusekiClient, SparqlError
+from browl.fuseki import CONSTRUCT_MAX_BYTES, UNION_FROM, FusekiClient, SparqlError
 from browl.jobs import JobState, Stage
 from browl.jobtypes import ImportResult
 from browl.links import EntityLink
@@ -30,7 +30,7 @@ from browl.loading import dataset_name
 from browl.overview import ReadAnnotations, ReadAxioms
 from browl.rdf import IRI as RDFIRI
 from browl.rdf import OWL, RDF, RDFS, RDFSyntaxError
-from browl.render import Reply, WorkerLostError
+from browl.render import FailureKey, Panel, Reply, WorkerLostError
 from tests.helpers import LocalRenderer, derived_stage, make_app, no_axioms, no_value_annotations
 
 pytestmark = pytest.mark.usefixtures("data_dir")
@@ -196,7 +196,7 @@ def test_fragment_error(
 ) -> None:
     """Check that a fragment the OWLAPI can't parse fails only the axioms panel, and its parser's error is logged."""
 
-    async def fetched(*args: object) -> Fragment:
+    async def fetched(*args: object, **kwargs: object) -> Fragment:
         return Fragment(b"<http://example.org/onto#A> <http://exa\n")
 
     monkeypatch.setattr(browl.overview, "fetch_fragment", fetched)
@@ -223,7 +223,7 @@ def test_annotations_unreadable(
     """Check that a fragment the OWLAPI can't read with its annotations is read again without them, with a note."""
     axioms = f"<{IRI}> <{RDF}type> <{OWL}Class> .\n<{IRI}> <{RDFS}subClassOf> <{OWL}Thing> .\n"
 
-    async def fetched(*args: object) -> Fragment:
+    async def fetched(*args: object, **kwargs: object) -> Fragment:
         return Fragment(axioms.encode(), b"_:ax <http://exa\n")
 
     monkeypatch.setattr(browl.overview, "fetch_fragment", fetched)
@@ -246,7 +246,7 @@ def test_java_error(
 ) -> None:
     """Check that any other Java exception, here from the conversion, fails only the axioms panel, and is logged."""
 
-    async def fetched(*args: object) -> Fragment:
+    async def fetched(*args: object, **kwargs: object) -> Fragment:
         return Fragment(f"<{IRI}> <{RDF}type> <{OWL}Class> .\n".encode())
 
     def fail(axioms: object) -> None:
@@ -271,7 +271,7 @@ def test_rdf_syntax_error(
     """Check that an IRI the fetch finds invalid fails only the axioms panel, and is logged."""
     error = RDFSyntaxError("not a valid IRI")
 
-    async def fetched(*args: object) -> bytes:
+    async def fetched(*args: object, **kwargs: object) -> bytes:
         raise error
 
     monkeypatch.setattr(browl.overview, "fetch_fragment", fetched)
@@ -329,10 +329,11 @@ def test_render_failure(no_annotations: None, caplog: pytest.LogCaptureFixture, 
         app.state.jobs.register(Stage.PRE_CACHING, derived_stage([(IRI, EntityType.CLASS)]))
         test_client.portal.call(app.state.jobs.start)
         test_client.portal.call(app.state.jobs.wait)
+        generation = ready_state(test_client).generation
         with caplog.at_level(logging.WARNING, logger="browl.overview"):
             page = test_client.get("/_browl/hash", params=PANEL)
     assert page.status_code == 200
-    [record] = [record for record in caplog.records if record.name == "browl.overview"]
+    record = [record for record in caplog.records if record.name == "browl.overview"][-1]
     assert IRI in record.getMessage()
     if failure == "too-large":
         assert "This entity has too many axioms to show here." in page.text
@@ -341,7 +342,39 @@ def test_render_failure(no_annotations: None, caplog: pytest.LogCaptureFixture, 
     else:
         assert MESSAGE in page.text
         assert "deadline" in record.getMessage() and record.levelname == "ERROR"
-        assert len(calls) == 1
+        key = FailureKey(generation, IRI, Panel.OVERVIEW)  # and again without the annotations, which the line is too
+        assert app.state.renderer.failures._strikes == {key: 1, key._replace(without_annotations=True): 1}
+        assert len(calls) == 2
+
+
+def test_annotated_fragment_loses_worker(
+    jvm: None, no_annotations: None, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Check that a fragment whose annotations lose the worker is read again without them, under a key of its own.
+
+    So a crafted annotation that kills its worker hides only the annotations, not the entity's axioms.
+    """
+    axioms = f"<{IRI}> <{RDF}type> <{OWL}Class> .\n<{IRI}> <{RDFS}subClassOf> <{OWL}Thing> .\n"
+    annotation = "_:ax <http://example.org/crafted> <http://example.org/x> .\n"
+
+    async def fetched(*args: object, **kwargs: object) -> Fragment:
+        return Fragment(axioms.encode(), annotation.encode())
+
+    class Killed(LocalRenderer):
+        async def call(self, request: bytes) -> Reply:
+            if b"crafted" in request:
+                raise WorkerLostError("the worker ended with exit status -9")
+            return await super().call(request)
+
+    monkeypatch.setattr(browl.overview, "fetch_fragment", fetched)
+    renderer = client.app.state.renderer = Killed()  # type: ignore[attr-defined]
+    page = client.get("/_browl/hash", params=PANEL)
+    assert page.status_code == 200
+    assert MESSAGE not in page.text
+    assert "owl:Thing" in page.text
+    assert "These axioms' annotations can't be shown just now." in page.text
+    [key] = renderer.failures._strikes
+    assert (key.iri, key.without_annotations) == (IRI, False)
 
 
 def ready_state(client: TestClient) -> JobState:
@@ -439,7 +472,7 @@ async def test_failed_query_cancels_other() -> None:
 
     async with httpx2.AsyncClient(transport=httpx2.MockTransport(fuseki), base_url="http://fuseki") as http:
         with pytest.raises(SparqlError):
-            await fetch_fragment(FusekiClient(http), "ds", IRI)
+            await fetch_fragment(FusekiClient(http), "ds", IRI, max_bytes=CONSTRUCT_MAX_BYTES)
         assert cancelled.is_set()
 
 

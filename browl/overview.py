@@ -37,7 +37,7 @@ from browl.owlapi import FragmentError
 from browl.pages import links_root, read_derived, templates
 from browl.precache.core import logged_iri
 from browl.rdf import IRI, RDFSyntaxError
-from browl.render import FailureKey, Panel, Renderer, RenderError
+from browl.render import FailureKey, Panel, Renderer, RenderError, RenderFailedError
 from browl.settings import Settings
 from browl.tasks import caught, task_group
 from browl.usages import ready_store
@@ -346,26 +346,26 @@ async def _read_axioms(request: Request, generation: int, iri: str, clause: str)
     """Return an entity's axioms, rendered in a render worker, whether they're too many, and why not annotated.
 
     The axioms are None if they can't be shown: too many, or reading or rendering them failed, which is logged. If the
-    OWLAPI fails on the fragment with its annotations, such as a malformed annotation, it's read again without them,
-    which is logged too.
+    fragment with its annotations fails, the OWLAPI on a malformed annotation or the render losing its worker, it's
+    read again without them, under a key of its own (`FailureKey.without_annotations`), which is logged too.
     """
     settings: Settings = request.app.state.settings
     renderer: Renderer = request.app.state.renderer
     key = FailureKey(generation, iri, Panel.OVERVIEW)
     try:
         fragment = await fetch_fragment(
-            request.app.state.sparql, dataset_name(generation), iri, clause, settings.render_max_bytes
+            request.app.state.sparql, dataset_name(generation), iri, clause, max_bytes=settings.render_max_bytes
         )
         left_out = fragment.annotations_left_out
         try:
             axioms = await renderer.entity_axioms(key, fragment.ntriples, iri)
-        except FragmentError as error:
+        except (FragmentError, RenderFailedError) as error:
             if not fragment.annotations:
                 raise
             logger.error(
                 "Showing the axioms of %s without their annotations, which couldn't be read: %s", logged_iri(iri), error
             )
-            axioms = await renderer.entity_axioms(key, fragment.axioms, iri)
+            axioms = await renderer.entity_axioms(key._replace(without_annotations=True), fragment.axioms, iri)
             left_out = LeftOut.FAILED
     except TooManyAxiomsError as error:
         logger.warning("Not showing the axioms of %s: %s", logged_iri(iri), error)

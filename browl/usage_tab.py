@@ -30,7 +30,7 @@ from browl.axioms import (
     pruned_annotations,
 )
 from browl.derived import UsageRootKind
-from browl.fuseki import CONSTRUCT_MAX_BYTES, ResultTooLargeError, SparqlError, filled_query
+from browl.fuseki import ResultTooLargeError, SparqlError, filled_query
 from browl.jobs import JobState
 from browl.links import LOOKUP_BATCH, EntityLink, read_entity_links
 from browl.names import sort_name
@@ -41,7 +41,7 @@ from browl.precache.core import PREFIXES, logged_iri, sparql_file
 from browl.precache.owner_map import is_mapped
 from browl.precache.usage_table import SubjectGroup
 from browl.rdf import IRI, RDF, BlankNode, Literal, RDFSyntaxError, literal_digest, ntriples_iris, ntriples_term
-from browl.render import FailureKey, Panel, Renderer, RenderError
+from browl.render import FailureKey, Panel, Renderer, RenderError, UsagePageKey
 from browl.tasks import caught, task_group
 from browl.usage_tables import TableNotReadyError
 from browl.usages import (
@@ -359,8 +359,9 @@ async def read_usage_page(
     chunk: Sequence[Usage],
     continued: bool,
     renderer: Renderer,
-    page: tuple[int, int, int | None] | None = None,
-    max_bytes: int = CONSTRUCT_MAX_BYTES,
+    *,
+    max_bytes: int,
+    page: UsagePageKey | None = None,
 ) -> UsagePage:
     """Return a page of an entity's usages, by subject, with their axioms, rendered by a render worker.
 
@@ -370,8 +371,8 @@ async def read_usage_page(
         chunk: The page's usages, in the tab's order (`sorted_usages`).
         continued: Whether the page's first subject's usages started on an earlier page.
         renderer: What renders the axioms (`browl.render`).
-        page: The page's number, size and most usages per subject, for the failure record (`browl.render.FailureKey`).
         max_bytes: The most bytes the page's fragments may come to (`fetch_usage_fragments`).
+        page: The page's key in the failure record (`browl.render.FailureKey`).
 
     Raises:
         SparqlError: A query failed.
@@ -470,9 +471,7 @@ class UsageFragments(NamedTuple):
     assertions: bytes = b""
 
 
-async def fetch_usage_fragments(
-    store: UsageStore, iri: str, usages: Sequence[Usage], max_bytes: int = CONSTRUCT_MAX_BYTES
-) -> UsageFragments:
+async def fetch_usage_fragments(store: UsageStore, iri: str, usages: Sequence[Usage], max_bytes: int) -> UsageFragments:
     """Return the triples from which the OWLAPI can parse a page's usages' axioms (DESIGN.md §2.8).
 
     The first fragment holds the usages with a subject: a triple whose terms are known, written here, a property's
@@ -601,8 +600,6 @@ async def fetch_usage_fragments(
         max_bytes,
     )
     left_out = left_out or fragments.annotations_left_out
-    if left_out == LeftOut.TOO_MANY:
-        logger.warning("Showing usages of %s without their annotations, which are too many", logged_iri(iri))
     if mentioned:
         values = [f"<{each}>" for each in sorted(mentioned)]
         try:
@@ -619,9 +616,10 @@ async def fetch_usage_fragments(
         )
         if _size(fragments) > max_bytes and fragments.annotations:  # the types, each fragment's, took them past it
             fragments, left_out = fragments._replace(annotations=b""), LeftOut.TOO_MANY
-            logger.warning("Showing usages of %s without their annotations, which are too many", logged_iri(iri))
         if (size := _size(fragments)) > max_bytes:
             raise TooManyAxiomsError(f"the page's fragments come to {size:,} bytes, more than {max_bytes:,}")
+    if left_out == LeftOut.TOO_MANY:
+        logger.warning("Showing usages of %s without their annotations, which are too many", logged_iri(iri))
     return fragments._replace(annotations_left_out=left_out)
 
 

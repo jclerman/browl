@@ -16,7 +16,7 @@ import browl.lookup
 import browl.overview
 from browl import axioms, frames, nesting, owl, owlapi
 from browl.derived import EntityType
-from browl.fuseki import UNION_FROM, FusekiClient
+from browl.fuseki import CONSTRUCT_MAX_BYTES, UNION_FROM, FusekiClient
 from browl.jobs import Stage
 from browl.owl import TokenKind
 from browl.rdf import OWL, RDF, RDFS, XSD, XSD_LEXICAL_FORMS
@@ -313,7 +313,7 @@ def compared() -> list[Reference]:
 
 @pytest.fixture(scope="module")
 def references() -> list[Reference]:
-    """Return `compared`, run on the Java thread."""
+    """Return `compared`, once for the module."""
     return compared()
 
 
@@ -786,7 +786,9 @@ def test_unconvertible_annotations(caplog: pytest.LogCaptureFixture) -> None:
 async def test_empty_fragment(fuseki_url: str, dataset: str) -> None:
     """Check that an IRI the store doesn't hold has an empty fragment, and no axioms."""
     async with httpx2.AsyncClient(base_url=fuseki_url) as http:
-        fragment = await axioms.fetch_fragment(FusekiClient(http), dataset, f"{NS}Nobody")
+        fragment = await axioms.fetch_fragment(
+            FusekiClient(http), dataset, f"{NS}Nobody", max_bytes=CONSTRUCT_MAX_BYTES
+        )
     assert fragment == axioms.Fragment(b"")
     assert axioms.entity_axioms(fragment.ntriples, f"{NS}Nobody") == []
 
@@ -812,7 +814,7 @@ async def test_fragment_matches_whole(
     async with httpx2.AsyncClient(base_url=fuseki_url) as http:
         sparql = FusekiClient(http)
         for iri, expected in closures.items():
-            fragment = await axioms.fetch_fragment(sparql, dataset, iri, clause)
+            fragment = await axioms.fetch_fragment(sparql, dataset, iri, clause, max_bytes=CONSTRUCT_MAX_BYTES)
             assert fragment.annotations_left_out is None
             assert axioms.entity_axioms(fragment.ntriples, iri) == expected, iri
 
