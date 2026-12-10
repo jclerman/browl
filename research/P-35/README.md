@@ -3,7 +3,7 @@
 Measurements behind P-35 ([#96](https://github.com/jclerman/browl/issues/96)): how much heap a render worker's JVM
 needs, and how much memory a worker takes in all, so the pool's size and heap can be chosen. A worker runs one render
 at a time, so its heap is a baseline plus one render's peak, and the peak is bounded by the largest input it's given.
-The decisions will be in [DESIGN.md §2.1](../../docs/DESIGN.md#21-architecture-overview); this records how they were
+The decisions are in [DESIGN.md §2.1](../../docs/DESIGN.md#21-architecture-overview); this records how they were
 measured.
 
 ## Setup
@@ -256,6 +256,39 @@ docker run --rm --cpus=2 --memory=4g -v "$PWD/research/P-35:/work/research/P-35"
 - **A worker is ready at about 157 MB,** and grows to its settled 210–230 MB as real renders fill the JVM's code
   cache and metadata.
 
+### Crossing the process boundary
+
+Measured once P-35 was built. `boundary.py` renders every input above that's within `RENDER_MAX_BYTES` (4 MB; the
+4.2 MB literal is over it) three ways, each the median of 5 runs after one to warm up: the worker's work done in the
+measuring process (`browl.render_worker.handle`), as the web process did it before P-35; the panel's whole call through
+a `RenderPool` of one worker (the request's JSON, the pipes, the worker's work, the reply's JSON and its validation into
+nodes, the worker's RSS read from `/proc`); and the web process's own CPU work, the request's JSON and the reply's
+validation. In the app's image, 2 CPUs and 4 GB, the C1-only options and a 64 MB heap:
+
+```sh
+docker run --rm --cpus=2 --memory=4g -v "$PWD/research/P-35:/work/research/P-35" browl-p35 \
+  python /work/research/P-35/boundary.py /work/research/P-35/data/uberon.pickle /work/research/P-35/data/hpo.pickle \
+  /work/research/P-35/data/uberon-largest.pickle /work/research/P-35/data/hpo-largest.pickle \
+  /work/research/P-35/data/synthetic.pickle --runs 5 --label boundary-linux
+```
+
+| Inputs | In process, ms p50 / p95 / max | Through the pool | Added by the boundary | The web process's work | Reply ÷ input, p50 / p95 / max |
+| --- | --- | --- | --- | --- | --- |
+| Real (Uberon, HPO and the 80 largest), 1,120 | 1.0 / 12 / 40 | 1.3 / 13 / 36 | 0.3 / 1.2 / 11 | 0.03 / 0.85 / 2.3 | 0.37 / 1.3 / 2.3 |
+| Synthetic within the limit, 4 | 2 / 160 / 160 | 2.6 / 211 / 211 | 0.6 / 55 / 55 | 0.1 / 12 / 12 | 0.58 / 1.0 / 1.0 |
+
+- **The boundary costs a real panel 0.3 ms at the median and 1.2 ms at p95,** and the web process's own share of it,
+  which holds its event loop, under 1 ms at p95. A whole render through the pool is 13 ms at p95, far inside N-3's
+  300 ms for a page. The synthetic inputs at browl's limits (1,000 axioms, a union of 4,990 classes) take about 200 ms,
+  of which about 50 ms is the boundary: their replies' JSON and its validation.
+- **A reply is at most 2.3 times its input,** so one for an input at the 4 MB limit is under 10 MB: `MAX_REPLY_BYTES`,
+  32 MiB, leaves room for inputs whose JSON is larger still.
+- **Replacing a worker,** from killing it until its replacement has sent its ready frame, took 1.10–1.21 s (5 runs), as
+  `startup.py` found; a worker was ready at 155 MB.
+
+On the Mac (M3 Pro) the boundary added 5.9 / 8.5 / 9.7 ms for the 40 largest Uberon inputs, most of it reading the
+worker's RSS with `ps`, as macOS has no `/proc`; that's development only.
+
 ## What it suggests for P-35
 
 - **A byte limit for a render's input, below `CONSTRUCT_MAX_BYTES`.** The largest real input was 350 KB; a limit of
@@ -276,4 +309,5 @@ docker run --rm --cpus=2 --memory=4g -v "$PWD/research/P-35:/work/research/P-35"
   bound, not the ontology's size. NCBITaxon's axioms are simple (labels, synonyms, a named parent), P-15 found its
   fragments render as fast as Uberon's, and its extreme, an entity with 47,783 direct subclasses, reaches workers only
   as Usage pages of 50 usages. P-24's check at scale renders its pages anyway.
-- **Several workers at once**, and crossing the process boundary, which P-35's implementation measures.
+- **Several workers at once.** Each renders one input at a time, apart; the tests check that a render past its deadline
+  doesn't slow the others (`tests/test_render.py`).

@@ -27,8 +27,9 @@ implied by its IRI.
   step.
 - The ontology is stored in [Apache Jena Fuseki](https://jena.apache.org/documentation/fuseki2/) (TDB2) and queried
   with SPARQL when a page is requested.
-- Manchester syntax is rendered by the [OWLAPI](https://github.com/owlcs/owlapi), which runs in the app's process
-  through [JPype](https://github.com/jpype-project/jpype).
+- Manchester syntax is rendered by the [OWLAPI](https://github.com/owlcs/owlapi), through
+  [JPype](https://github.com/jpype-project/jpype), in a pool of render worker processes, so one slow page can't stall
+  the site.
 - Reasoning runs [ROBOT](https://github.com/ontodev/robot) as a separate process, with time and memory limits, in a
   sandbox container with no network and none of the app's other files.
 - Data that needs the whole ontology (names, hierarchy counts, the search index) is computed once per load and stored in

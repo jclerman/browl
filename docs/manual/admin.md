@@ -139,7 +139,7 @@ admin pages refuse you from your next request.
 
 ## The JSON API and its tokens
 
-browl serves what its pages show as JSON too, for programs: read-only routes under `/_browl/api/v1/`, documented, with
+browl serves what its pages show as JSON too, for programs: routes under `/_browl/api/v1/`, documented, with
 every model, at `/_browl/api/v1/docs`, which anyone may open. An entity is named by its IRI, as in
 `/_browl/api/v1/entity?iri=…`, and a paged route takes `page` and `page_size` and answers with `page`, `page_size`,
 `total`, `total_exact` and `items`. Usage (`/_browl/api/v1/entity/usage?iri=…`) is paged by subject: each item is one
@@ -154,6 +154,14 @@ you):
 
 ```sh
 curl -H "Authorization: Bearer browl_…" "https://your.site/_browl/api/v1/entity?iri=http://purl.obolibrary.org/obo/UBERON_0000948"
+```
+
+One route changes state, for admins only: `DELETE /_browl/api/v1/caches`. A page's axioms that failed to render twice,
+or ran out of memory once, aren't rendered again until the next load, and say they can't be shown; this route forgets
+those failures, and clears the page cache, so they're tried afresh:
+
+```sh
+curl -X DELETE -H "Authorization: Bearer browl_…" "https://your.site/_browl/api/v1/caches"
 ```
 
 On the **API tokens** page, give a token a label and choose **Create**. A token is `browl_` and a random UUID, such as

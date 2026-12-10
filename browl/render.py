@@ -44,8 +44,8 @@ from browl.settings import Settings, size_bytes
 logger = logging.getLogger(__name__)
 
 MAX_REPLY_BYTES = 32 * 2**20
-"""The largest reply taken from a worker. A reply's JSON is at most about three times its input's N-Triples
-(research/P-35, Crossing the process boundary), and an input is at most `RENDER_MAX_BYTES`, 4 MB by default."""
+"""The largest reply taken from a worker. A reply's JSON was at most 2.3 times its input's N-Triples (research/P-35,
+Crossing the process boundary), and an input is at most `RENDER_MAX_BYTES`, 4 MB by default."""
 
 START_TIMEOUT_S = 60.0
 """The longest a worker may take to be ready; it takes about a second (research/P-35, Starting a worker)."""
