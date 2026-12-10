@@ -210,11 +210,13 @@ Tooling and code conventions are in [`CODING-STANDARDS.md`](CODING-STANDARDS.md)
   deadline (`browl.render`, `browl.render_worker`), and the web process starts no JVM. Decided from measurements on
   Uberon and HPO, in the app's image with the Linode's 2 CPUs and 4 GB ([P-35 findings](../research/P-35/README.md)):
   - **The pool:** three worker processes (`RENDER_WORKERS`), each with its own JVM, started on its main thread, each
-    running one render at a time. A worker gets a panel's fetched triples, parses them, converts them to nodes and
-    sorts them by their Manchester text, and returns the nodes. The web process validates them, and renders their
-    tokens and lines (linear in the reply, which is capped) and the frame's sections, whose order needs the derived
-    database's names. The pool is browl's own (`RenderPool`): `ProcessPoolExecutor` breaks the whole pool when one of
-    its processes is killed. The app starts it at startup, and waits until its workers are ready.
+    running one render at a time. A worker gets a panel's fetched triples, parses them, converts them to nodes and sorts
+    them by their Manchester text, and returns the nodes. The web process validates them, and renders their tokens and
+    lines (linear in the reply, which is capped) and the frame's sections, whose order needs the derived database's
+    names. That rendering stays in the web process by choice: it grows only with the reply, which the cap bounds, and
+    moving it into the worker would mean reworking frames and templates to carry those names. The pool is browl's own
+    (`RenderPool`): `ProcessPoolExecutor` breaks the whole pool when one of its processes is killed. The app starts it
+    at startup, and waits until its workers are ready.
   - **Replies** cross as JSON in length-prefixed frames over the worker's pipes, validated into the Pydantic models in
     the web process, never pickled, at most 32 MiB (`MAX_REPLY_BYTES`): a reply measured at most 2.3 times its
     input's size. A worker parses crafted content, and a compromised one must not run code in the web process, which
@@ -2897,7 +2899,7 @@ The exception is N-6, whose work item is written down so per-page code keeps it 
 
 | ID | Work item | Delivers | Depends on | Status | Tracking |
 | --- | --- | --- | --- | --- | --- |
-| P-35 | Render pages' ontology content in a pool of killable subprocesses, each with its own JVM, with a deadline per render; past it, only that panel fails | N-6 | P-15b, P-27 | To do | [#96](https://github.com/jclerman/browl/issues/96) |
+| P-35 | Render pages' ontology content in a pool of killable subprocesses, each with its own JVM, with a deadline per render; past it, only that panel fails | N-6 | P-15b, P-27 | Done | [#96](https://github.com/jclerman/browl/issues/96) |
 
 **Novel features** _(post-log)_. EBI's [OLS4](https://github.com/EBISPOT/ols4) already offers much of v1 for many
 ontologies at once. It shows hierarchies along configured properties, but it does no reasoning, and its "Related from"
