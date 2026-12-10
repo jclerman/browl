@@ -141,8 +141,8 @@ at startup and refuses to start, naming the variable, if one is missing or inval
 | `REASONER_TIMEOUT_S` | `3600` | Time limit for a reasoner run, in seconds |
 | `REASONER_MAX_HEAP` | `8g` | Heap limit for a reasoner run. Set `16g` for ontologies of NCBITaxon's size |
 | `MATERIALIZE_PROPERTIES` | `[]` | Object properties for which reasoning also adds inferred `SubClassOf(C, P some D)` axioms, as IRIs or CURIEs such as `obo:BFO_0000050` |
-| `RENDER_WORKERS` | `3` | How many render workers the app runs: processes, each with its own JVM, that render pages' axioms, one panel at a time each |
-| `RENDER_WAIT_S`, `RENDER_DEADLINE_S` | `1`, `3` | The longest a panel waits for a free render worker, and then for its render, in seconds. Past either, only that panel fails, saying its axioms can't be shown; a render past its deadline has its worker replaced |
+| `RENDER_WORKERS` | `3` | How many render workers the app runs: processes, each with its own JVM, that render pages' axioms, one panel at a time each. An idle worker costs memory (about 220 MB), not CPU, so there can be more workers than CPUs: renders take milliseconds, and the workers are there so that one slow page doesn't hold up the rest |
+| `RENDER_WAIT_S`, `RENDER_DEADLINE_S` | `1`, `3` | The longest a panel waits for a free render worker, and then for its render, in seconds. Past either, only that panel fails, saying its axioms can't be shown; a render past its deadline has its worker replaced. On a box with under one CPU to spare, raise these rather than lowering `RENDER_WORKERS`: renders, and replacing a worker most of all, slow down far more than in proportion there, so a panel needs longer either way, and fewer workers would only make the wait for a free one longer too |
 | `RENDER_MAX_BYTES` | `4000000` | The largest input a render worker is given, in bytes. A page whose axioms are larger says they're too many to show |
 | `RENDER_WORKER_HEAP` | `64m` | Each render worker's JVM heap |
 | `RENDER_WORKER_MAX_RSS` | `300m` | A render worker whose memory is past this after a render is replaced. It must be at least `RENDER_WORKER_HEAP` plus `192m` |
