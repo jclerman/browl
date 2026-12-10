@@ -41,7 +41,7 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 | Requirement | Priority |
 | --- | --- |
 | **U-1** · The ontology home page shows the ontology's metadata: title, ontology IRI, version (IRI, else `owl:versionInfo`), annotations, imports, entity and triple counts, and whether a reasoner was applied and which one. Imports that couldn't be loaded are listed in a prominent warning (in red), with why. _(Q7c; P-8)_ | v1 |
-| **U-2** · Every declared entity except a datatype (U-52) has a page at a URL implied by its IRI (see [2.3](#23-iri--url-mapping)). The ontology itself counts as a declared entity, and its page is the home page. No other entity-specific pages exist. _(Q1, Q2a)_ | v1 |
+| **U-2** · Every declared entity except a datatype (U-52), and every annotation property the ontology uses, declared or not (U-55), has a page at a URL implied by its IRI (see [2.3](#23-iri--url-mapping)). The ontology itself counts as a declared entity, and its page is the home page. No other entity-specific pages exist. _(Q1, Q2a; U-55 added used annotation properties)_ | v1 |
 | **U-3** · An entity page shows its immediate parents, its annotation values, and its logical axioms in Manchester syntax. | v1 |
 | **U-4** · Every entity mentioned on any page is a link to that entity's page. | v1 |
 | **U-5** · Each entity page shows its full IRI near the top, in a collapsed (fold-away) section, plus its CURIE when one exists. _(Q18b)_ | v1 |
@@ -73,13 +73,14 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 | **U-50** · Prose properties (definitions, comments, notes) can be searched by full text: a value matches if it has every query word, in any order, and every quoted phrase, its words adjacent and in order; matches rank by relevance. They're searched when chosen on the full results page, which shows their hits apart from name matches. _(P-46)_ | v1 |
 | **U-18** · Named individuals have pages, found by search (with a "Named individual" type filter) and from a list of all individuals by name, which the navigation bar links. Each class page with members lists them, the named individuals with a type assertion naming it (asserted, or inferred where a reasoner ran), in an Individuals tab, with paging; its subclasses' members aren't listed. _(Q17; was Later; P-47, P-48)_ | v1 |
 | **U-35** · Axiom annotations (e.g. cross-references on a synonym or definition) are shown with the annotation value or axiom they annotate, on its line: on the Overview's panels and on every line of the Usage tab. _(was Later; P-49)_ | v1 |
+| **U-55** · Every annotation property the ontology or its imports use (in an annotation assertion or an axiom annotation) is an entity, with a page, its Usage tab, and a place in the annotation-property list, whether or not it's declared. OWL 2's built-in annotation properties (`rdfs:label`, `rdfs:comment`, `owl:versionInfo`, …) need no declaration, so they're never flagged. Any other undeclared one, which OWL 2 DL requires to be declared, is marked undeclared on its page and in the list, and loading warns about it. Unused built-ins get no page. _(P-51)_ | v1 |
+| **U-21** · Search matches entities by their CURIE or IRI, on by default, in the autocomplete and on the results page: an exact CURIE (expanded with the site's prefixes, [2.7](#27-display-names)) or IRI finds its entity first, and a partial CURIE (`GO:0008`, `rdfs:com`) completes. _(Q12 had it optional and off by default; replaced, P-52)_ | v1 |
 | **U-49** · A visitor can choose the order in which properties rank search results, in place of the name properties' order. _(P-42 makes it possible)_ | Later |
 | **U-51** · A view of the individuals organized by their direct types, beside U-18's flat list. | Later |
 | **U-52** · Declared datatypes have pages, with their annotations and definitions (`DatatypeDefinition`), and are listed from the navigation bar, so no declared entity lacks a page. _(Q17 skipped them for v1)_ | Later |
 | **U-53** · Prose annotation values (definitions, comments, notes: U-50's prose properties) link the entities they mention: by ID, CURIE or IRI (e.g. `HP:0001250`, `UBERON_0000948`), and, where an admin turns it on, by label or synonym. They're found when the page is requested. A mention that names several entities offers a choice among them, and an entity's own names aren't linked on its page. | Later |
 | **U-54** · The API (U-42) finds the entity mentions in text a client sends, with the same matching as U-53's links, the label and synonym tier only where it's turned on: each mention's span as an offset and length in the text as sent, so a client can mark it up without searching the text again, how it matched (ID, CURIE, IRI, label or synonym) and the entities it names, with their IRIs, CURIEs, display names and page URLs. | Later |
 | **U-20** · Autocomplete tolerates typos. _(Q8)_ | Later |
-| **U-21** · Autocomplete can optionally match IRIs and CURIEs. Never on by default. _(Q12)_ | Later |
 | **U-22** · Imported entities can link out to their real IRI where it is hosted. _(Q3)_ | Later |
 | **U-23** · Content negotiation: an entity URL returns RDF (e.g. Turtle) when asked for it with the HTTP `Accept` header. _(Q4)_ | Later |
 | **U-24** · Optionally hide results in less-preferred languages entirely. _(Q10)_ | Later |
@@ -2801,10 +2802,12 @@ flowchart LR
     subgraph P4["Phase 4: Browsing"]
         P39["P-39 Deprecated struck through"]
         P40["P-40 Shorter tree URLs"]
+        P51["P-51 Pages for used annotation properties"]
     end
     subgraph P5["Phase 5: Search, caching, auth"]
         P44["P-44 Admin search settings"]
         P46["P-46 Prose search"]
+        P52["P-52 Search by CURIE or IRI"]
         P21["P-21 Page cache"]
     end
     subgraph P6["Phase 6: Hardening"]
@@ -2884,6 +2887,7 @@ go into this document.
 | P-47 | Individuals' pages: named individuals as entities, searchable, with their Overview sections, Usage tab and hierarchy column; anonymous individuals' assertions listed (2.5, 2.8, 2.9) | U-10, U-18 | P-16, P-27, P-38, P-42 | Done | [#162](https://github.com/jclerman/browl/issues/162) |
 | P-48 | Individuals tab on class pages and the navigation bar's list of all individuals, by name with P-45's pager, from one `member` table filled at pre-caching (2.5, 2.8, 2.9, Proposed) | U-18, U-27, U-28 | P-47, P-45 | Done | [#164](https://github.com/jclerman/browl/issues/164) |
 | P-49 | Axiom annotations inline, in muted bordered boxes, after the annotation value or axiom they annotate: on the Overview's panels and every Usage tab line (2.8) | U-35 | P-16, P-27 | Done | [#163](https://github.com/jclerman/browl/issues/163) |
+| P-51 | Pages for every annotation property the ontology uses, declared or not: built-ins without a flag, other undeclared ones marked and warned about at load; links to them from the annotations panel, the Usage tab, search and the API; measure pre-caching and the Usage tab on NCBITaxon, where `rdfs:label` is on about 3 M classes (2.3, 2.5, 2.8) | U-2, U-55 | P-10, P-16, P-27 | To do | [#243](https://github.com/jclerman/browl/issues/243) |
 
 ### Phase 5: Search, caching, auth
 
@@ -2896,6 +2900,7 @@ go into this document.
 | P-43 | Sticky search filters: kept in the browser on request, used by the navigation bar's box, with a "Filtered" link to the search page, where they're shown and cleared (2.9) | U-48 | P-20 | Done | [#133](https://github.com/jclerman/browl/issues/133) |
 | P-44 | Admin search settings: name properties and their order, language ranking, properties left out, which are prose and which are searched by default, stored per ontology IRI over the environment's defaults; a settings page from the ontology's properties and languages; applied by pre-caching into a new file beside the served one (2.6, Proposed) | A-11, O-13 | P-22, P-42 | To do | [#134](https://github.com/jclerman/browl/issues/134) |
 | P-46 | Prose search: an FTS5 index of the prose properties' values, ranked by BM25, searched when chosen; the results page shows its hits apart from name matches, with the matched words marked (2.6, Proposed) | U-50 | P-42 | To do | [#140](https://github.com/jclerman/browl/issues/140) |
+| P-52 | Search by CURIE or IRI: an exact one finds its entity first, a partial CURIE completes, on by default; whether an exact match opens the entity's page is decided; an index on `entity.curie` (shared with P-40), measured on NCBITaxon against N-2 (2.6) | U-21 | P-11, P-19, P-20 | To do | [#244](https://github.com/jclerman/browl/issues/244) |
 | P-33 | JSON API over the pages' data: routes under `api/v1/` returning the models the pages render, and API tokens (2.8, 2.11, 2.13) | U-42 | P-16, P-17, P-18, P-19, P-27, P-38, P-47, P-48, P-49 | Done | [#76](https://github.com/jclerman/browl/issues/76) |
 | P-21 | Page cache keyed by generation | O-10, N-3 | P-16 | To do | [#40](https://github.com/jclerman/browl/issues/40) |
 | P-22 | Google sign-in, admin-route protection, dev no-auth mode (cancelling a job: P-36) | A-1, O-6, O-7 | P-6 | Done | [#17](https://github.com/jclerman/browl/issues/17) |
@@ -2917,7 +2922,7 @@ go into this document.
 
 ### Later
 
-Requirements marked **Later** (U-20–U-25, U-33, U-34, U-36–U-41, U-43, U-49, U-51–U-54, A-8, A-9, O-12) are not yet
+Requirements marked **Later** (U-20, U-22–U-25, U-33, U-34, U-36–U-41, U-43, U-49, U-51–U-54, A-8, A-9, O-12) are not yet
 broken into work items.
 The exception is N-6, whose work item is written down so per-page code keeps it in mind (2.1):
 
