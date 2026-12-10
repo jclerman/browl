@@ -180,10 +180,9 @@ async def start_process(
 ) -> asyncio.subprocess.Process:
     """Start a command in its own process group, with `tool_environment()` and `env`, reading its output.
 
-    If cancelled while the process starts, it still stops the process group once started (`stop_group`), however often
-    it's cancelled, before the cancellation goes on. The process can run before `create_subprocess_exec` returns, as
-    that still connects the pipes; cancelled then, asyncio would kill only the process, leaving whatever it started
-    running (#236).
+    Cancelled while the process starts, which can run before `create_subprocess_exec` returns, it stops the group once
+    started, however often cancelled, where asyncio would kill only the process (#236). A direct cancel of the start's
+    task, e.g. by `asyncio.run`'s teardown, still kills only the process, as `wait_to_end` notes.
 
     Args:
         command: The program and its arguments.
@@ -202,16 +201,13 @@ async def start_process(
         )
     )
     try:
-        return await asyncio.shield(starting)
+        return await wait_to_end(starting)
     except asyncio.CancelledError:
-        await _despite_cancellation(asyncio.ensure_future(_stop_once_started(starting, name)))
+        if not starting.cancelled() and starting.exception() is None:  # else it never started
+            process = starting.result()
+            logger.info("%s (pid %d): cancelled as it started; stopping it", name, process.pid)
+            await _despite_cancellation(asyncio.ensure_future(stop_group(process, name)))
         raise
-
-
-async def _stop_once_started(starting: asyncio.Future[asyncio.subprocess.Process], name: str) -> None:
-    await asyncio.wait({starting})
-    if not starting.cancelled() and starting.exception() is None:  # else it never started
-        await stop_group(starting.result(), name)
 
 
 class Request(BaseModel):

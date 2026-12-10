@@ -35,7 +35,18 @@ from browl.robot import (
 )
 from browl.settings import Settings
 from tests.conftest import DATA, find_robot_jar
-from tests.helpers import StaticServer, left_in_group, make_app, make_settings, serve_runs, until, wait_for
+from tests.helpers import (
+    WAIT_S,
+    StaticServer,
+    group_killed,
+    hold_pipes,
+    left_in_group,
+    make_app,
+    make_settings,
+    serve_runs,
+    until,
+    wait_for,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -282,61 +293,80 @@ async def test_stops_group_on_cancel(
     fake_java(tmp_path, monkeypatch, f"trap '' TERM; sleep 60 & echo $$ > {pid_file}; wait")
     monkeypatch.setattr(browl.process, "TERM_GRACE_S", 0.2)
     task = asyncio.create_task(run_robot([], tmp_path, make_settings(**where)))
-    await wait_for(pid_file, task)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    assert await left_in_group(int(pid_file.read_text())) == []
+    with group_killed(pid_file):
+        await wait_for(pid_file, task)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert await left_in_group(int(pid_file.read_text())) == []
+
+
+async def check_stops_group_on_cancels(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    cancels: int,
+    released: asyncio.Event | None = None,
+) -> None:
+    """Run ROBOT, cancel it, and again once SIGTERM is sent if `cancels` is 2; check that its process group stops.
+
+    `released` is the event `hold_pipes` returns, set after the first cancel, so the run is cancelled as it starts.
+    """
+    pid_file, term_file = tmp_path / "pid", tmp_path / "term"
+    # The sleep inherits the ignored TERM; the shell records TERM, and goes on waiting.
+    script = f"trap '' TERM; sleep 60 & trap 'echo > {term_file}' TERM; echo $$ > {pid_file}"
+    fake_java(tmp_path, monkeypatch, f"{script}; while kill -0 $! 2>/dev/null; do wait $!; done")
+    monkeypatch.setattr(browl.process, "TERM_GRACE_S", 1.0 if cancels == 2 else 0.2)  # time to cancel again
+    task = asyncio.create_task(run_robot([], tmp_path, settings))
+    with group_killed(pid_file):
+        await wait_for(pid_file, task)
+        task.cancel()
+        if released is not None:
+            released.set()
+        if cancels == 2:
+            await until(term_file.exists, "SIGTERM to be sent, and ignored")
+            task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            async with asyncio.timeout(WAIT_S):  # without #236's fix, a held start ends only when the sleep does
+                await task
+        assert await left_in_group(int(pid_file.read_text())) == []
 
 
 async def test_stops_group_on_second_cancel(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path, where: dict[str, str]
 ) -> None:
     """Check that a run cancelled again while its process group is being stopped still waits for it to stop."""
-    pid_file, term_file = tmp_path / "pid", tmp_path / "term"
-    # The sleep inherits the ignored TERM; the shell records TERM, and goes on waiting.
-    script = f"trap '' TERM; sleep 60 & trap 'echo > {term_file}' TERM; echo $$ > {pid_file}"
-    fake_java(tmp_path, monkeypatch, f"{script}; while kill -0 $! 2>/dev/null; do wait $!; done")
-    monkeypatch.setattr(browl.process, "TERM_GRACE_S", 1.0)
-    task = asyncio.create_task(run_robot([], tmp_path, make_settings(**where)))
-    await wait_for(pid_file, task)
-    task.cancel()
-    await until(term_file.exists, "SIGTERM to be sent, and ignored")
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    assert await left_in_group(int(pid_file.read_text())) == []
+    await check_stops_group_on_cancels(tmp_path, monkeypatch, make_settings(**where), cancels=2)
 
 
+@pytest.mark.parametrize("cancels", [1, 2])
 async def test_stops_group_when_cancelled_while_starting(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path, cancels: int
 ) -> None:
     """Check that a run cancelled while its process starts, before its pipes are connected, still stops its group.
 
     The process runs before `create_subprocess_exec` returns; cancelled then, asyncio kills only the process (#236).
-    Twice cancelled, as in `test_stops_group_on_second_cancel`, it still waits for the group to stop.
+    Only here: through the sandbox, the client's cancel doesn't reach the runner's start (`test_sandbox.py` cancels it).
     """
-    pid_file, term_file = tmp_path / "pid", tmp_path / "term"
-    script = f"trap '' TERM; sleep 60 & trap 'echo > {term_file}' TERM; echo $$ > {pid_file}"
-    fake_java(tmp_path, monkeypatch, f"{script}; while kill -0 $! 2>/dev/null; do wait $!; done")
-    monkeypatch.setattr(browl.process, "TERM_GRACE_S", 1.0)
-    loop = asyncio.get_running_loop()
-    connect, connected = loop.connect_read_pipe, asyncio.Event()
+    await check_stops_group_on_cancels(tmp_path, monkeypatch, make_settings(), cancels, hold_pipes(monkeypatch))
 
-    async def held_connect(*args: object, **kwargs: object) -> object:
-        await connected.wait()
-        return await connect(*args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(loop, "connect_read_pipe", held_connect)
+async def test_start_failing_when_cancelled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path) -> None:
+    """Check that a run cancelled while its process starts raises the cancellation, not how the start then fails."""
+    starting, failing = asyncio.Event(), asyncio.Event()
+
+    async def failed_start(*args: object, **kwargs: object) -> None:
+        starting.set()
+        await failing.wait()
+        raise OSError("the start failed")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", failed_start)
     task = asyncio.create_task(run_robot([], tmp_path, make_settings()))
-    await wait_for(pid_file, task)  # running, while its start waits for the pipes
+    await until(starting.is_set, "the start")
     task.cancel()
-    connected.set()
-    await until(term_file.exists, "SIGTERM to be sent, and ignored")
-    task.cancel()
+    failing.set()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert await left_in_group(int(pid_file.read_text())) == []
 
 
 async def test_failed_run_leaves_no_output(
