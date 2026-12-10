@@ -8,6 +8,7 @@ import http.server
 import itertools
 import json
 import os
+import signal
 import sqlite3
 import subprocess
 import threading
@@ -23,6 +24,7 @@ from typing import Any
 import httpx2
 import itsdangerous
 import jpype
+import pytest
 import uvicorn
 from fastapi import FastAPI
 
@@ -345,6 +347,33 @@ async def left_in_group(pgid: int) -> list[str]:
 def _running_in_group(pgid: int) -> list[str]:
     ps = subprocess.run(["ps", "-A", "-o", "pgid=,stat=,pid=,command="], check=True, capture_output=True, text=True)
     return [line for line in ps.stdout.splitlines() if int(line.split()[0]) == pgid and line.split()[1][0] != "Z"]
+
+
+@contextlib.contextmanager
+def group_killed(pid_file: Path) -> Iterator[None]:
+    """Kill the process group whose ID the file holds, if any, on leaving, so a failed test leaves nothing running."""
+    try:
+        yield
+    finally:
+        if pid_file.exists() and (pgid := pid_file.read_text().strip()):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(int(pgid), signal.SIGKILL)
+
+
+def hold_pipes(monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
+    """Hold the connection of a starting process's pipes until the returned event is set.
+
+    The process runs meanwhile, as `create_subprocess_exec` hasn't returned: a cancel then lands as in #236.
+    """
+    loop = asyncio.get_running_loop()
+    connect, released = loop.connect_read_pipe, asyncio.Event()
+
+    async def held(*args: Any, **kwargs: Any) -> Any:
+        await released.wait()
+        return await connect(*args, **kwargs)
+
+    monkeypatch.setattr(loop, "connect_read_pipe", held)
+    return released
 
 
 # Stubs and helpers for the pre-caching tests: a stubbed Fuseki's answers, a job, and its derived database.

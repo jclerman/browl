@@ -25,7 +25,15 @@ from browl.robot import reasoning_stage
 from browl.sandbox import Runner
 from browl.settings import Settings
 from tests.conftest import find_robot_jar
-from tests.helpers import StaticServer, left_in_group, make_settings, serve_runs, wait_for
+from tests.helpers import (
+    StaticServer,
+    group_killed,
+    hold_pipes,
+    left_in_group,
+    make_settings,
+    serve_runs,
+    wait_for,
+)
 from tests.test_robot import job
 
 pytestmark = pytest.mark.anyio
@@ -340,6 +348,34 @@ async def test_run_starting_while_stopping(
     assert await left_in_group(pgid) == []
     assert "still starting" not in caplog.text
     assert "didn't exit on SIGTERM" not in caplog.text
+
+
+async def test_run_cancelled_while_starting(short_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a run whose start the runner cancels, once the process runs, still has its whole group stopped.
+
+    As when the runner exits with a run still starting after `STARTS_S` (#236).
+    """
+    monkeypatch.setattr(browl.process, "TERM_GRACE_S", 0.2)
+    released = hold_pipes(monkeypatch)
+    runner, handlers = Runner(), list[asyncio.Task[Any]]()
+    handle = runner.handle
+
+    async def recorded(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        handlers.append(asyncio.current_task())  # type: ignore[arg-type]
+        await handle(reader, writer)
+
+    monkeypatch.setattr(runner, "handle", recorded)
+    pid = short_dir / "pid"
+    async with serve_runs(short_dir, runner) as socket:
+        run = asyncio.create_task(sandboxed(socket, f"trap '' TERM; sleep 60 & echo $$ > {pid}; wait"))
+        with group_killed(pid):
+            pgid = await wait_for(pid, run)  # running, while its start waits for the pipes
+            [handler] = handlers
+            handler.cancel()
+            released.set()
+            with pytest.raises(StageError, match="closed the connection"):
+                await run
+            assert await left_in_group(pgid) == []
 
 
 async def test_robot_in_sandbox(
