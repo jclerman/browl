@@ -21,7 +21,9 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from browl import owl
 from browl.axioms import TooManyAxiomsError, entity_axioms
+from browl.owl import FirstErrorOnly
 from browl.owlapi import FragmentError
+from browl.prctl import die_with_parent
 from browl.usage_axioms import usage_axioms
 
 logger = logging.getLogger(__name__)
@@ -72,7 +74,7 @@ class UsageRequest(BaseModel):
 type Request = Annotated[OverviewRequest | UsageRequest, Field(discriminator="panel")]
 
 
-class OverviewReply(BaseModel):
+class OverviewReply(FirstErrorOnly, BaseModel):
     """An entity's axioms, for its Overview."""
 
     model_config = ConfigDict(frozen=True)
@@ -81,7 +83,7 @@ class OverviewReply(BaseModel):
     axioms: list[owl.AnyAxiom]
 
 
-class UsageReply(BaseModel):
+class UsageReply(FirstErrorOnly, BaseModel):
     """A Usage tab page's axioms: by subject, and those of no subject."""
 
     model_config = ConfigDict(frozen=True)
@@ -91,7 +93,7 @@ class UsageReply(BaseModel):
     general: list[owl.AnyAxiom]
 
 
-class FailedReply(BaseModel):
+class FailedReply(FirstErrorOnly, BaseModel):
     """A render that failed as a render can, rather than by losing its worker.
 
     The OWLAPI couldn't parse an input (`browl.owlapi.FragmentError`), or the entity has too many axioms
@@ -136,9 +138,14 @@ def handle(request: Request) -> Reply:
         return FailedReply(too_many=True, message=str(error))
 
 
+def frame(payload: bytes) -> bytes:
+    """Return a frame: the payload's length (`FRAME_HEADER_BYTES`, big-endian), then the payload."""
+    return len(payload).to_bytes(FRAME_HEADER_BYTES) + payload
+
+
 def write_frame(stream: BinaryIO, payload: bytes) -> None:
-    """Write a frame: the payload's length (`FRAME_HEADER_BYTES`, big-endian), then the payload."""
-    stream.write(len(payload).to_bytes(FRAME_HEADER_BYTES) + payload)
+    """Write a frame (`frame`)."""
+    stream.write(frame(payload))
     stream.flush()
 
 
@@ -170,6 +177,7 @@ def start_java(robot_jar: str, options: Sequence[str]) -> None:
 
 def main(argv: Sequence[str]) -> None:
     """Start the JVM, warm it up, say it's ready, and render requests until the standard input ends."""
+    die_with_parent(os.getppid())
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl-C reaches the whole process group; the web process stops it
     replies = os.fdopen(os.dup(sys.stdout.fileno()), "wb")

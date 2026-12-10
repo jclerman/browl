@@ -10,7 +10,7 @@ runs after one to warm up:
 - `web_ms`: of that, the web process's own CPU work, which holds its event loop: the request's JSON and the reply's
   validation.
 
-It also records each reply's size against its input's, for the reply's cap (`browl.render.MAX_REPLY_BYTES`), and the
+It also records each reply's size against its input's, for the reply's cap (`browl.render.REPLY_SIZE_FACTOR`), and the
 time to replace a worker: from killing it until its replacement is ready.
 
 Usage, in the app's image (see README.md):
@@ -69,7 +69,7 @@ async def measure(paths: list[str], runs: int) -> dict[str, Any]:
     inputs = [each for path in paths for each in pickle.loads(Path(path).read_bytes())]
     inputs = [each for each in inputs if each["bytes"] <= MAX_BYTES]  # a larger one never reaches a worker
     render_worker.start_java(str(ROBOT_JAR), ["-Xmx64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xrs"])
-    pool = RenderPool(ROBOT_JAR, 1, "64m", 2**40, 30.0, 30.0)  # RSS checked, never replaced
+    pool = RenderPool(ROBOT_JAR, 1, "64m", 2**40, 30.0, 30.0, 4_000_000)  # RSS checked, never replaced
     await pool.start()
     results = []
     try:

@@ -37,7 +37,8 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Annotated, Any, ClassVar, TypeGuard, override
 
-from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, computed_field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, GetCoreSchemaHandler, NonNegativeInt, computed_field, model_validator
+from pydantic_core import CoreSchema
 
 from browl.documented import Documented
 from browl.names import BUILTIN_PREFIXES
@@ -48,6 +49,7 @@ STANDARD_PREFIXES = {BUILTIN_PREFIXES[prefix]: prefix for prefix in ("xsd", "rdf
 
 _LOCAL_NAME_START = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_")
 _LOCAL_NAME_CHARS = _LOCAL_NAME_START | frozenset("0123456789-")
+_CONTAINERS = frozenset({"list", "tuple", "set", "frozenset", "dict"})  # pydantic-core's schemas that take fail_fast
 
 
 def prefixed_name(iri: str) -> str | None:
@@ -436,7 +438,34 @@ def _is_concrete(node_type: type[Node]) -> bool:
     return isinstance(node_type.model_fields["type"].default, NodeType)
 
 
-class Node(Documented, BaseModel):
+class FirstErrorOnly:
+    """A mixin for a Pydantic model whose validation stops at the first error in each of its lists, tuples and dicts.
+
+    Pydantic otherwise reports every item that isn't valid, at a few hundred bytes each: a 10 MB reply from a render
+    worker (`browl.render`) that isn't valid took 1.9 GB to validate. Mixed in before `BaseModel`, so its hook is the
+    one Pydantic calls; each model needs it itself, as Pydantic reuses a nested model's own validator.
+    """
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
+        """Return the model's core schema, as Pydantic builds it, with `fail_fast` on its containers."""
+        return _fail_fast(handler(source))
+
+
+def _fail_fast(schema: Any) -> Any:
+    """Set `fail_fast` on every container in a core schema, in place, and return it."""
+    if isinstance(schema, dict):
+        if isinstance(kind := schema.get("type"), str) and kind in _CONTAINERS:  # else a field named "type"
+            schema["fail_fast"] = True
+        for value in schema.values():
+            _fail_fast(value)
+    elif isinstance(schema, list):
+        for value in schema:
+            _fail_fast(value)
+    return schema
+
+
+class Node(Documented, FirstErrorOnly, BaseModel):
     """A node of the tree: an axiom, an expression, an entity or a literal.
 
     A node renders as Manchester syntax tokens (`manchester_tokens`), built from its Manchester layout: a sequence of

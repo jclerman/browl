@@ -7,15 +7,17 @@ process holds the app's secrets. The app's renderer is a `RenderPool`; tests giv
 A panel waits at most `RENDER_WAIT_S` for a free worker (`NoWorkerError`), then at most `RENDER_DEADLINE_S` for its
 render; past it, the worker is killed and replaced. A worker that dies on an input, misses its deadline or sends a reply
 that isn't valid counts against the input in the `FailureRecord`, which then fails the panel without using a worker
-(`RenderFailedError`). Either way only that panel fails, with its short message.
+(`RenderFailedError`). Either way only that panel fails, with its short message. Concurrent requests for one input
+share its render, so it costs at most one worker at a time.
 """
 
 import asyncio
+import functools
 import logging
 import os
 import sys
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from enum import StrEnum
 from pathlib import Path
 from typing import NamedTuple, Self
@@ -38,14 +40,25 @@ from browl.render_worker import (
     Request,
     UsageReply,
     UsageRequest,
+    frame,
 )
 from browl.settings import Settings, size_bytes
 
 logger = logging.getLogger(__name__)
 
-MAX_REPLY_BYTES = 32 * 2**20
-"""The largest reply taken from a worker. A reply's JSON was at most 2.3 times its input's N-Triples (research/P-35,
-Crossing the process boundary), and an input is at most `RENDER_MAX_BYTES`, 4 MB by default."""
+REPLY_SIZE_FACTOR = 3
+"""How many times its input's size (`RENDER_MAX_BYTES`) a reply may be, 12 MB at the default. A reply's JSON was at
+most 2.3 times its input's N-Triples (research/P-35, Crossing the process boundary); this leaves a margin."""
+
+THREAD_VALIDATION_BYTES = 2**20
+"""The size from which a reply is validated in a thread: validating a large one, which runs Pydantic's Python
+validators, held the event loop for a third of a second, and in a thread for under a tenth."""
+
+MAX_LOGGED_CHARS = 500
+"""The most characters of a worker's text, such as a failed render's message, that a log line shows."""
+
+PS_TIMEOUT_S = 5.0
+"""The longest `ps` may take to read a worker's resident memory, where there's no `/proc`."""
 
 START_TIMEOUT_S = 60.0
 """The longest a worker may take to be ready; it takes about a second (research/P-35, Starting a worker)."""
@@ -75,6 +88,11 @@ WORKER_JAVA_OPTIONS = (
 WORKER_ENVIRONMENT = ("PATH", "JAVA_HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR")
 """The only environment variables a worker gets: what Python and Java need, and none of the app's settings."""
 
+type UsagePageKey = tuple[int, int, int | None]
+"""A Usage page's number, size and most usages per subject (`browl.usage_tab.read_usage_tab`)."""
+
+_PROC = Path("/proc")  # Linux's, as in the app's image; elsewhere, such as macOS in development, `ps` reads RSS
+
 
 class Panel(StrEnum):
     """A panel whose axioms a worker renders."""
@@ -90,13 +108,16 @@ class FailureKey(NamedTuple):
         generation: The generation whose store the input came from.
         iri: The entity's IRI.
         panel: The panel.
-        page: A Usage page's number, size and most usages per subject (`browl.usage_tab.read_usage_tab`); else None.
+        page: A Usage page's key (`UsagePageKey`); else None.
+        without_annotations: Whether the input is the Overview's fragment without its annotations, read again when
+            the fragment with them failed (`browl.overview`).
     """
 
     generation: int
     iri: str
     panel: Panel
-    page: tuple[int, int, int | None] | None = None
+    page: UsagePageKey | None = None
+    without_annotations: bool = False
 
 
 class RenderError(Exception):
@@ -128,8 +149,9 @@ class FailureRecord:
     """How often rendering each input lost its worker, by `FailureKey`, apart from any page cache (DESIGN.md §2.1).
 
     Running out of heap fails a key at once; a missed deadline, or any other death, on its `STRIKES`th time, so one
-    deadline missed under CPU contention isn't enough. It holds one generation's keys: a key of another, after a load,
-    clears it, as does the admin route (`browl.api.clear_caches`).
+    deadline missed under CPU contention isn't enough. It holds one generation's keys: a key of a newer one, after a
+    load, clears it, and one of an older one, from a render begun before the load, is ignored; so does the admin route
+    (`browl.api.clear_caches`).
     """
 
     def __init__(self) -> None:
@@ -143,6 +165,8 @@ class FailureRecord:
 
     def strike(self, key: FailureKey, out_of_heap: bool) -> None:
         """Count a lost worker against a key."""
+        if self._generation is not None and key.generation < self._generation:
+            return
         if key.generation != self._generation:
             self.clear()
             self._generation = key.generation
@@ -153,8 +177,22 @@ class FailureRecord:
         self._strikes.clear()
 
 
+def logged_text(text: str) -> str:
+    r"""Return a worker's text as a log line shows it: cut short, and quoted, so its newlines can't forge log lines.
+
+    Examples:
+        >>> print(logged_text("line\nforged"))
+        'line\nforged'
+    """
+    return repr(text if len(text) <= MAX_LOGGED_CHARS else f"{text[:MAX_LOGGED_CHARS]}…")
+
+
 class Renderer(ABC):
     """Renders panels' axioms, failing a panel whose key has failed (`FailureRecord`) without rendering it.
+
+    Requests for one key at once share its render, which is the same input, so a crafted panel requested many times
+    at once costs one worker, and one strike. A request cancelled leaves the render to the others; one that all its
+    requests have left runs on until its reply or its deadline, its reply unused.
 
     Attributes:
         failures: The failure record.
@@ -163,6 +201,7 @@ class Renderer(ABC):
     def __init__(self) -> None:
         """Start with an empty failure record."""
         self.failures = FailureRecord()
+        self._rendering: dict[FailureKey, asyncio.Task[Reply]] = {}
 
     async def start(self) -> None:  # noqa: B027  (a renderer may need no starting)
         """Get ready to render."""
@@ -205,22 +244,58 @@ class Renderer(ABC):
             annotations=annotations.decode(),
             assertions=assertions.decode(),
         )
-        reply = await self._render(key, request, UsageReply)
+
+        def check(reply: UsageReply) -> str | None:
+            if reply.by_subject.keys() != request.subjects.keys():
+                return "the worker's reply isn't for the page's subjects"
+            return None
+
+        reply = await self._render(key, request, UsageReply, check)
         return reply.by_subject, reply.general
 
-    async def _render[R: OverviewReply | UsageReply](self, key: FailureKey, request: Request, expected: type[R]) -> R:
+    async def _render[R: OverviewReply | UsageReply](
+        self, key: FailureKey, request: Request, expected: type[R], check: Callable[[R], str | None] | None = None
+    ) -> R:
+        """Render a request, or share the render of its key already running (`Renderer`).
+
+        `check` says what's wrong with a reply of the kind expected, if anything, which counts as a lost worker.
+        """
         if self.failures.failed(key):
             raise RenderFailedError("rendering it failed before")
+        task = self._rendering.get(key)
+        if task is None:
+            task = asyncio.create_task(self._rendered(key, request, expected, check))
+            self._rendering[key] = task
+            task.add_done_callback(functools.partial(self._done, key))
+        reply = await asyncio.shield(task)
+        if isinstance(reply, FailedReply):
+            message = logged_text(reply.message)
+            raise TooManyAxiomsError(message) if reply.too_many else FragmentError(message)
+        assert isinstance(reply, expected)
+        return reply
+
+    async def _rendered[R: OverviewReply | UsageReply](
+        self, key: FailureKey, request: Request, expected: type[R], check: Callable[[R], str | None] | None
+    ) -> Reply:
+        """Render a request, counting a lost worker, a reply of another kind or one `check` refuses against its key."""
         try:
             reply = await self.call(REQUEST.dump_json(request))
-            if not isinstance(reply, expected | FailedReply):
+            if isinstance(reply, FailedReply):
+                return reply
+            if not isinstance(reply, expected):
                 raise WorkerLostError(f"the worker replied with {reply.kind}, not {expected.__name__}")
+            if check is not None and (problem := check(reply)) is not None:
+                raise WorkerLostError(problem)
         except WorkerLostError as error:
             self.failures.strike(key, error.out_of_heap)
             raise RenderFailedError(str(error)) from error
-        if isinstance(reply, FailedReply):
-            raise TooManyAxiomsError(reply.message) if reply.too_many else FragmentError(reply.message)
         return reply
+
+    def _done(self, key: FailureKey, task: asyncio.Task[Reply]) -> None:
+        if self._rendering.get(key) is task:
+            del self._rendering[key]
+        if not task.cancelled():
+            task.exception()  # retrieved, so a render all its requests left isn't logged as never retrieved
 
     @abstractmethod
     async def call(self, request: bytes) -> Reply:
@@ -238,21 +313,34 @@ def worker_environment(environment: Mapping[str, str]) -> dict[str, str]:
 
 
 async def process_rss(pid: int) -> int | None:
-    """Return a process's resident memory in bytes, from `/proc` or else `ps`; None if it can't be read."""
-    status = Path(f"/proc/{pid}/status")
+    """Return a process's resident memory in bytes, from `/proc` if there is one, else `ps`; None if it can't be read.
+
+    It can't, for one, once the process has ended.
+    """
+    if _PROC.is_dir():
+        try:
+            text = (_PROC / str(pid) / "status").read_text()  # a small file in memory: no need for a thread
+        except OSError:
+            return None
+        for line in text.splitlines():
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1]) * 1024
+        return None
     try:
-        text = await asyncio.to_thread(status.read_text)
-    except FileNotFoundError:  # not Linux, such as macOS in development
         ps = await asyncio.create_subprocess_exec(
             "ps", "-o", "rss=", "-p", str(pid), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
         )
-        output, _ = await ps.communicate()
-        found = output.strip()
-        return int(found) * 1024 if ps.returncode == 0 and found.isdigit() else None
-    for line in text.splitlines():
-        if line.startswith("VmRSS:"):
-            return int(line.split()[1]) * 1024
-    return None
+    except OSError:
+        return None
+    try:
+        async with asyncio.timeout(PS_TIMEOUT_S):
+            output, _ = await ps.communicate()
+    except TimeoutError:
+        ps.kill()
+        await ps.wait()
+        return None
+    found = output.strip()
+    return int(found) * 1024 if ps.returncode == 0 and found.isdigit() else None
 
 
 class _Worker:
@@ -269,7 +357,7 @@ class _Worker:
         """
         assert self.process.stdin is not None
         try:
-            self.process.stdin.write(len(request).to_bytes(FRAME_HEADER_BYTES) + request)
+            self.process.stdin.write(frame(request))
             await self.process.stdin.drain()
         except ConnectionError:
             raise await self._lost() from None
@@ -309,7 +397,8 @@ class RenderPool(Renderer):
 
     browl's own pool, as `concurrent.futures.ProcessPoolExecutor` breaks entirely when one of its processes is killed.
     A worker lost on a request (`WorkerLostError`), or past `RENDER_WORKER_MAX_RSS` after it, is replaced, without
-    limit: the failure record bounds how often one input can cost a worker.
+    limit: the failure record bounds how often one input can cost a worker. So is a free worker found ended, as by the
+    kernel's OOM killer, which counts against no input.
 
     Args:
         robot_jar: The `robot.jar` the workers' JVMs load.
@@ -318,9 +407,20 @@ class RenderPool(Renderer):
         max_rss: The resident memory, in bytes, past which a worker is replaced after its render.
         wait_s: The longest a request waits for a free worker.
         deadline_s: The longest a render may take.
+        max_input_bytes: The largest input a worker is given (`RENDER_MAX_BYTES`); a reply may be `REPLY_SIZE_FACTOR`
+            times it.
     """
 
-    def __init__(self, robot_jar: Path, size: int, heap: str, max_rss: int, wait_s: float, deadline_s: float) -> None:
+    def __init__(
+        self,
+        robot_jar: Path,
+        size: int,
+        heap: str,
+        max_rss: int,
+        wait_s: float,
+        deadline_s: float,
+        max_input_bytes: int,
+    ) -> None:
         """Make the pool; `start` starts its workers."""
         super().__init__()
         self.robot_jar = robot_jar
@@ -329,8 +429,10 @@ class RenderPool(Renderer):
         self.max_rss = max_rss
         self.wait_s = wait_s
         self.deadline_s = deadline_s
+        self.max_reply_bytes = REPLY_SIZE_FACTOR * max_input_bytes
         self._free: asyncio.Queue[_Worker] = asyncio.Queue()
         self._workers: set[_Worker] = set()
+        self._killed: set[_Worker] = set()  # killed, maybe not yet ended, for `close` to wait for
         self._starting: set[asyncio.Task[None]] = set()
         self._closed = False
 
@@ -344,6 +446,7 @@ class RenderPool(Renderer):
             size_bytes(settings.render_worker_max_rss),
             settings.render_wait_s,
             settings.render_deadline_s,
+            settings.render_max_bytes,
         )
 
     async def start(self) -> None:
@@ -360,42 +463,42 @@ class RenderPool(Renderer):
         for each in started:
             if isinstance(each, BaseException):
                 for worker in workers:
-                    self._discard(worker)
+                    self._kill(worker)
                 raise each
         for worker in workers:
             self._free.put_nowait(worker)
         logger.info("Started %d render workers, with %s", self.size, " ".join(self.java_options))
 
     async def close(self) -> None:
-        """Stop starting workers, and kill those running."""
+        """Stop rendering and starting workers, and kill those running, waiting until they've ended."""
         self._closed = True
-        for task in self._starting:
+        for task in [*self._starting, *self._rendering.values()]:
             task.cancel()
-        await asyncio.gather(*self._starting, return_exceptions=True)
-        for worker in self._workers:
-            worker.kill()
-        await asyncio.gather(*(worker.process.wait() for worker in self._workers))
-        self._workers.clear()
+        await asyncio.gather(*self._starting, *self._rendering.values(), return_exceptions=True)
+        for worker in list(self._workers):
+            self._kill(worker)
+        await asyncio.gather(*(worker.process.wait() for worker in self._killed))
+        self._killed.clear()
 
     async def call(self, request: bytes) -> Reply:
         """Render a request in a free worker, killing and replacing it if it's lost on it (`Renderer.call`)."""
         if self._closed:
             raise NoWorkerError("the render workers have stopped")
-        try:
-            worker = await asyncio.wait_for(self._free.get(), self.wait_s)
-        except TimeoutError as error:
-            raise NoWorkerError(f"no render worker was free within {self.wait_s} s") from error
+        worker = await self._free_worker()
         keep = False
         try:
             try:
                 async with asyncio.timeout(self.deadline_s):
-                    payload = await worker.exchange(request, MAX_REPLY_BYTES)
+                    payload = await worker.exchange(request, self.max_reply_bytes)
             except TimeoutError as error:
                 raise WorkerLostError(f"the render took longer than its deadline, {self.deadline_s} s") from error
             try:
-                reply = REPLY.validate_json(payload)
+                if len(payload) < THREAD_VALIDATION_BYTES:
+                    reply = REPLY.validate_json(payload)
+                else:
+                    reply = await asyncio.to_thread(REPLY.validate_json, payload)
             except ValidationError as error:
-                raise WorkerLostError(f"the worker's reply isn't valid: {error}") from error
+                raise WorkerLostError(_invalid(error)) from error
             rss = await process_rss(worker.process.pid)
             if rss is not None and rss > self.max_rss:
                 logger.info("Replacing a render worker whose resident memory, %d MB, is past its limit", rss >> 20)
@@ -408,9 +511,33 @@ class RenderPool(Renderer):
             else:  # whatever went wrong, even a cancelled request, the worker may be mid-render
                 self._replace(worker)
 
-    def _replace(self, worker: _Worker) -> None:
+    async def _free_worker(self) -> _Worker:
+        """Return a free worker, within `wait_s`, replacing any found ended, as by the kernel's OOM killer, unrecorded.
+
+        Raises:
+            NoWorkerError: No worker was free in time.
+        """
+        deadline = asyncio.get_running_loop().time() + self.wait_s
+        while True:
+            try:
+                async with asyncio.timeout_at(deadline):
+                    worker = await self._free.get()
+            except TimeoutError as error:
+                raise NoWorkerError(f"no render worker was free within {self.wait_s} s") from error
+            if worker.process.returncode is None:
+                return worker
+            status = worker.process.returncode
+            logger.warning("Replacing a render worker that ended while free, with exit status %d", status)
+            self._replace(worker)
+
+    def _kill(self, worker: _Worker) -> None:
         worker.kill()
         self._workers.discard(worker)
+        self._killed = {each for each in self._killed if each.process.returncode is None}
+        self._killed.add(worker)
+
+    def _replace(self, worker: _Worker) -> None:
+        self._kill(worker)
         if self._closed:
             return
         task = asyncio.create_task(self._restart(worker))
@@ -443,6 +570,7 @@ class RenderPool(Renderer):
         try:
             process = await asyncio.create_subprocess_exec(
                 sys.executable,
+                "-I",  # isolated: the working directory, PYTHONPATH and the user's site-packages aren't on its path
                 "-m",
                 "browl.render_worker",
                 str(self.robot_jar),
@@ -461,13 +589,19 @@ class RenderPool(Renderer):
             if ready != READY:
                 raise WorkerStartError("a render worker didn't say it was ready")
         except (WorkerLostError, TimeoutError) as error:
-            self._discard(worker)
+            self._kill(worker)
             raise WorkerStartError(f"a render worker didn't start: {error}") from error
         except BaseException:
-            self._discard(worker)
+            self._kill(worker)
             raise
         return worker
 
-    def _discard(self, worker: _Worker) -> None:
-        worker.kill()
-        self._workers.discard(worker)
+
+def _invalid(error: ValidationError) -> str:
+    """Return why a reply isn't valid: how many errors, and the first, never the reply, which may be large.
+
+    Its models stop at the first error in each container (`browl.owl.FirstErrorOnly`), so there are few.
+    """
+    first = error.errors(include_url=False, include_context=False, include_input=False)[0]
+    where = ".".join(str(each) for each in first["loc"])
+    return f"the worker's reply isn't valid ({error.error_count()} errors), at {logged_text(where)}: {first['msg']}"

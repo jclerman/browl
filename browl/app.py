@@ -37,6 +37,7 @@ from browl.derived import DerivedReader, NotCurrentError
 from browl.fuseki import FusekiClient, dataset_clause, ping
 from browl.jobs import STATE_DB, JobContext, JobRunner, JobState, Stage, StageFunction
 from browl.pages import API_PATH, STATIC_DIR, PageFrame, SiteGate, derived_not_current
+from browl.prctl import forbid_inspection
 from browl.precache import keys as precache_keys
 from browl.precache import stage as precache_stage
 from browl.precache.core import has_loaded_imports
@@ -110,15 +111,16 @@ def create_app(
 ) -> FastAPI:
     """Build the application, loading the settings from the environment unless given.
 
-    On startup the app starts its render workers (`app.state.renderer`, a `browl.render.RenderPool`; DESIGN.md §2.1),
-    and waits until they're ready; it opens its Fuseki client, the load job runner (`app.state.jobs`) and the
-    derived database's reader (`app.state.derived`, read through `browl.pages.read_derived`), and deletes the API tokens
-    of owners who are no longer admins (`browl.api_tokens.TokenStore.remove_orphans`). If the ready
-    generation's derived database isn't current (`browl.precache.keys`), e.g. after an upgrade changed the code that
-    builds it, it's rebuilt in the background (`JobRunner.rebuild`, §2.4). Its usage table (`app.state.usage_tables`)
-    is built in the background once it's current, if it isn't already. On shutdown a running usage table build, load
-    job or rebuild is cancelled, the render workers stopped, and the readers' connections closed. Pages are gated on
-    the job state (`SiteGate`, §2.13). Admin routes need an admin signed in (§2.11), unless `AUTH_DISABLED`.
+    On startup the app makes its process undumpable on Linux (`browl.prctl.forbid_inspection`), starts its render
+    workers (`app.state.renderer`, a `browl.render.RenderPool`; DESIGN.md §2.1), and waits until they're ready; it
+    opens its Fuseki client, the load job runner (`app.state.jobs`) and the derived database's reader
+    (`app.state.derived`, read through `browl.pages.read_derived`), and deletes the API tokens of owners who are no
+    longer admins (`browl.api_tokens.TokenStore.remove_orphans`). If the ready generation's derived database isn't
+    current (`browl.precache.keys`), e.g. after an upgrade changed the code that builds it, it's rebuilt in the
+    background (`JobRunner.rebuild`, §2.4). Its usage table (`app.state.usage_tables`) is built in the background once
+    it's current, if it isn't already. On shutdown a running usage table build, load job or rebuild is cancelled, the
+    render workers stopped, and the readers' connections closed. Pages are gated on the job state (`SiteGate`, §2.13).
+    Admin routes need an admin signed in (§2.11), unless `AUTH_DISABLED`.
 
     Args:
         settings: The settings; loaded from the environment if not given.
@@ -141,6 +143,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        forbid_inspection()  # before any worker starts, so none can read this process's secrets (DESIGN.md §2.1)
         app.state.renderer = renderer or RenderPool.from_settings(settings)
         await app.state.renderer.start()
         try:

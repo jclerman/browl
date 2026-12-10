@@ -206,7 +206,7 @@ def test_fragment_error(
     assert MESSAGE in page.text
     assert "parse" not in page.text
     [record] = [record for record in caplog.records if record.name == "browl.overview"]
-    assert f"Couldn't show the axioms of {IRI}: the OWLAPI couldn't parse the fragment" in record.getMessage()
+    assert f"Couldn't show the axioms of {IRI}: \"the OWLAPI couldn't parse the fragment" in record.getMessage()
     assert len([record for record in caplog.records if record.name == "browl.render_worker"]) == 1  # in full
     assert "FragmentError: the OWLAPI couldn't parse the fragment" in caplog.text
     assert "Detailed logs:" in caplog.text  # the Java exception's, with its parsers' errors
@@ -234,7 +234,7 @@ def test_annotations_unreadable(
     assert "owl:Thing" in page.text
     assert "These axioms' annotations can't be shown just now." in page.text
     [record] = [record for record in caplog.records if record.name == "browl.overview"]
-    assert "without their annotations, which couldn't be read: the OWLAPI couldn't parse" in record.getMessage()
+    assert "without their annotations, which couldn't be read: \"the OWLAPI couldn't parse" in record.getMessage()
 
 
 def test_java_error(
