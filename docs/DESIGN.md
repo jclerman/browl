@@ -76,6 +76,8 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 | **U-49** · A visitor can choose the order in which properties rank search results, in place of the name properties' order. _(P-42 makes it possible)_ | Later |
 | **U-51** · A view of the individuals organized by their direct types, beside U-18's flat list. | Later |
 | **U-52** · Declared datatypes have pages, with their annotations and definitions (`DatatypeDefinition`), and are listed from the navigation bar, so no declared entity lacks a page. _(Q17 skipped them for v1)_ | Later |
+| **U-53** · Prose annotation values (definitions, comments, notes: U-50's prose properties) link the entities they mention: by ID, CURIE or IRI (e.g. `HP:0001250`, `UBERON_0000948`), and, where an admin turns it on, by label or synonym. A mention that names several entities offers a choice among them, and an entity's own names aren't linked on its page. | Later |
+| **U-54** · The API (U-42) finds the entity mentions in text a client sends, with the same matching as U-53's links: each mention's span as an offset and length in the text as sent, so a client can mark it up without searching the text again, how it matched (ID, CURIE, IRI, label or synonym) and the entities it names, with their IRIs, CURIEs, display names and page URLs. | Later |
 | **U-20** · Autocomplete tolerates typos. _(Q8)_ | Later |
 | **U-21** · Autocomplete can optionally match IRIs and CURIEs. Never on by default. _(Q12)_ | Later |
 | **U-22** · Imported entities can link out to their real IRI where it is hosted. _(Q3)_ | Later |
@@ -2915,7 +2917,7 @@ go into this document.
 
 ### Later
 
-Requirements marked **Later** (U-20–U-25, U-33, U-34, U-36–U-41, U-43, U-49, U-51, U-52, A-8, A-9, O-12) are not yet
+Requirements marked **Later** (U-20–U-25, U-33, U-34, U-36–U-41, U-43, U-49, U-51–U-54, A-8, A-9, O-12) are not yet
 broken into work items.
 The exception is N-6, whose work item is written down so per-page code keeps it in mind (2.1):
 
@@ -2936,6 +2938,8 @@ the load pipeline, and serving one ontology at a time. In rough priority order:
 5. Similar classes by ontology structure (U-41). OLS4 offers similarity from text embeddings of labels and synonyms
    (S-5); U-41 uses the ontology's graph instead.
 6. Ontology diff (U-43), shown in graph context: a new area of work, in [ONTOLOGY-DIFF.md](ONTOLOGY-DIFF.md).
+7. Entity links in prose, and an API route that finds entity mentions in any text (U-53, U-54, below). The route
+   is like BioPortal's Annotator, but for the served ontology and with the same matching its pages use.
 
 **Relation-tree edges from equivalence definitions** (for U-38). `EquivalentClasses(C, A and (P some D))` gives `C` the
 parent `D` in the tree for `P`. Tentatively, the edges query (P-12) finds these itself: it walks the `owl:intersectionOf`
@@ -2970,6 +2974,38 @@ whenever the store has any named graph, not only imports (`browl.fuseki.dataset_
 entities by graph must skip the inferred graph. One behavior to settle then: the merged view would bring back the
 shortcut `rdfs:subClassOf` links that reasoning removes, since they're asserted, so trees (P-12) would need to drop
 them again.
+
+**Entity mentions in prose** (for U-53, U-54). One function finds the mentions in a text: the page's annotations
+panel uses it on prose values, and the API route uses it on the text a client sends, as U-42 has the API reuse the
+pages' functions. It returns mentions, not HTML: each one's span, how it matched, and the IRIs it names. The panel then
+renders each span with `entity_link` (2.9), or as a choice where the span names several entities. Matching has two tiers:
+
+- **IDs, CURIEs and IRIs.** Tokens shaped like a CURIE (`HP:0001250`), an OBO-style ID (`UBERON_0000948`) or an IRI,
+  looked up against the entity table's IRIs and CURIEs (P-10, P-11). Such matches are unambiguous and cheap, so this
+  tier is always on. It can be built first.
+- **Labels and synonyms.** Spans of words in the text that equal an entity's name-like value once normalized as search
+  normalizes it (2.6). The longest match wins; then the leftmost. Common names would make false links: "cell", "left",
+  "part" and short acronyms appear in prose as ordinary words. So this tier needs guards, such as a minimum length,
+  case-sensitive matching for short or all-capital names, and leaving out names that are common words. It also
+  needs a setting to turn it on (A-11's settings), and a choice of which properties' values count (labels only, or
+  exact synonyms too). It is measured first:
+  - **Lookup:** each run of up to _n_ words in the text (_n_ is the longest name's word count, capped) is looked up by
+    its exact normalized value. That is either a seek per whole-value lane of the search index (P-19), or one seek in a
+    smaller index of normalized names built beside it. The alternative, an in-memory automaton such as Aho–Corasick
+    over every name, matches in one pass, but on NCBITaxon's 9.8 M values (P-42) it may cost gigabytes in each
+    process that holds it.
+  - **When:** at render time, per value, or once per load for every prose value, stored with its spans. On HPO and
+    Uberon, about 35 K prose values (P-46), a load-time pass is cheap; it also lets the Usage tab (U-26) list prose
+    mentions as usages, which render-time matching can't do. The API route matches at request time either way.
+- **The route:** `POST api/v1/mentions`, access as for the other entity routes (2.13), taking the text (capped in size,
+  like `MAX_QUERY_CHARS`) and which tiers to use, and returning the mentions in text order, with each entity's IRI,
+  CURIE, display name and page URL (U-54).
+  - **Spans:** each mention gives an `offset` and `length` into the text as sent, not its normalized form (which can
+    differ in length), so a client can wrap each span in a link without searching the text again. A name mentioned
+    twice is two mentions. Mentions don't overlap (the longest match wins), so a client can apply them in order.
+  - **Units:** Unicode code points by default, as Python counts them; a parameter can ask for UTF-16 code units
+    instead, as JavaScript strings count them, since the two differ for characters outside the Basic Multilingual
+    Plane. The pages' own renderer uses the code-point spans directly.
 
 **Editing, and keeping the derived data current** _(post-log)_. If browl later allows editing, an edit written to
 Fuseki shows at once on every page that queries the store, but not in the derived database or the usage table
