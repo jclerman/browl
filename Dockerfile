@@ -28,10 +28,15 @@ ENV POETRY_NO_INTERACTION=1 POETRY_VIRTUALENVS_IN_PROJECT=true
 RUN pip install --no-cache-dir poetry==2.5.1
 WORKDIR /app
 COPY pyproject.toml poetry.lock ./
+# Also installs the versioning plugin (pyproject.toml) for `poetry build`.
 RUN poetry install --only main --no-root
 COPY README.md LICENSE ./
 COPY browl ./browl
-RUN poetry build --format wheel \
+# browl's version, which the plugin would take from git, but .git isn't sent: `make up` computes it on the host
+# (scripts/version.sh), and docker-compose.yml passes it. The default is wrong on purpose, so a build without it says so.
+# Declared here, so a new version doesn't invalidate the dependencies' layer.
+ARG BROWL_VERSION=0.0.0+unknown
+RUN POETRY_DYNAMIC_VERSIONING_BYPASS=${BROWL_VERSION} poetry build --format wheel \
     && .venv/bin/pip install --no-cache-dir --no-deps dist/*.whl
 
 FROM ${PYTHON_IMAGE}

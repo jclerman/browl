@@ -126,7 +126,7 @@ class Info(Documented, BaseModel):
 
     Attributes:
         name: Always "browl".
-        version: Its version (`browl.__version__`), which changes at a release.
+        version: Its version (`browl.__version__`): a release's, or between releases a development version after it.
     """
 
     model_config = ConfigDict(frozen=True)

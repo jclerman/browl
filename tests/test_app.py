@@ -1,7 +1,6 @@
 """Tests for the FastAPI application and its health route."""
 
 import asyncio
-import tomllib
 from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -129,11 +128,13 @@ def test_create_app_loads_settings(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_api_docs_show_title_and_version(client: TestClient) -> None:
-    """Check that the OpenAPI schema, which the Swagger page shows, has browl's title and its pyproject.toml version."""
-    pyproject = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text())
+    """Check that the OpenAPI schema, which the Swagger page shows, has browl's title and version.
+
+    The version is the one installed, which the versioning plugin set from git, not pyproject.toml's placeholder.
+    """
     info = client.get("/_browl/admin/openapi.json").json()["info"]
     assert info["title"] == "OWL Ontology Browser"
-    assert info["version"] == browl.__version__ == pyproject["project"]["version"]
+    assert info["version"] == browl.__version__ != "0.0.0"
 
 
 @pytest.mark.parametrize(("root_path", "servers"), [("", None), ("/site", [{"url": "/site"}])])

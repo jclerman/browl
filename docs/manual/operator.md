@@ -45,6 +45,8 @@ derived database. [DESIGN.md](../DESIGN.md#data-and-persistence) has the details
 
 - **Docker Engine 25 or later, with Compose v2.24 or later**, on Linux, macOS or Windows. browl's images are built for
   the host's architecture (amd64 and arm64 both work).
+- **Git, make and a POSIX shell**, with which `make up` builds the images and starts them, giving the app its version
+  from the git checkout. On Windows, WSL has them.
 - **A domain name and HTTPS** for anything but a local trial: Google sign-in accepts `http` only for `localhost`.
 - **A Google OAuth client**, which you register yourself ([`AUTHENTICATION.md`](../AUTHENTICATION.md)). It's free and
   needs no billing.
@@ -65,7 +67,7 @@ derived database. [DESIGN.md](../DESIGN.md#data-and-persistence) has the details
 
 ## Deploying with Docker Compose
 
-browl doesn't publish images yet; Compose builds them from the source.
+browl doesn't publish images yet; `make up` builds them from the source, with Compose.
 
 1. **Get the source** at the release you want:
 
@@ -105,11 +107,14 @@ browl doesn't publish images yet; Compose builds them from the source.
 4. **Start it:**
 
    ```sh
-   docker compose up -d --build
+   make up
    ```
 
-   The first build downloads Java, ROBOT, Jena and Fuseki, and takes a few minutes. `docker compose ps` shows the
-   three services as `healthy` once they're up.
+   This builds the images and runs `docker compose up -d` with them. The app's image gets browl's version from the
+   checkout, which it reports at `/_browl/api/v1/info`: `0.1.0` at that release's tag. Images built with a plain
+   `docker compose up --build` or `docker compose build` report `0.0.0+unknown` instead. The first build downloads
+   Java, ROBOT, Jena and Fuseki, and takes a few minutes. `docker compose ps` shows the three services as `healthy`
+   once they're up.
 
 5. **Check it** at `BASE_URL`: with no ontology loaded, the site says it's not available. Opening
    `/_browl/admin/upload` should send you to Google to sign in; if it shows the upload form instead, sign-in is off.
@@ -120,8 +125,8 @@ browl doesn't publish images yet; Compose builds them from the source.
 
 The Compose project's name, `browl` (set in `docker-compose.yml`), prefixes the volumes: `browl_data`, …. A second
 deployment on the same host needs a name of its own, even from another directory, or it takes over the first one's
-volumes: run its every command as `docker compose -p <name> …` (or set `COMPOSE_PROJECT_NAME=<name>` in its `.env`),
-with another `BROWL_PORT`. Its volumes are then `<name>_data`, ….
+volumes: set `COMPOSE_PROJECT_NAME=<name>` in its `.env`, which `make up` reads too (or run its every `docker compose`
+command as `docker compose -p <name> …`), with another `BROWL_PORT`. Its volumes are then `<name>_data`, ….
 
 ## Settings
 
@@ -227,7 +232,7 @@ Check out the new release and rebuild:
 ```sh
 git fetch --tags
 git checkout 0.2.0   # the release you're upgrading to
-docker compose up -d --build
+make up
 ```
 
 The volumes are kept. If the new release computes its derived data differently, the app rebuilds it from the served

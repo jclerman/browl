@@ -27,7 +27,10 @@ jobs:
         # The minimum supported version and the newest one the dependencies support.
         python-version: ["3.12", "3.14"]
     steps:
+      # With the history and tags, from which the versioning plugin sets browl's version (tests/test_version.py).
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       # Installed before setup-python so setup-python can cache Poetry's venvs.
       - name: Install Poetry
@@ -171,15 +174,28 @@ jobs:
     name: Build and start the Docker images
     runs-on: ubuntu-latest
     steps:
+      # With the history and tags, from which browl's version is computed.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # As `make up` computes it, for the app's image (docker-compose.yml's BROWL_VERSION).
+      - name: Compute browl's version
+        id: version
+        run: |
+          version=$(scripts/version.sh)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v4
 
       # Built with Bake from docker-compose.yml so the layers are cached in GitHub's cache, one scope per image. The
       # tags are Compose's own image names, so `docker compose up` uses these images instead of building them again.
       # The sandbox's image is built from the app's Dockerfile, so it reads the app's cache.
+      # Bake reads BROWL_VERSION from the environment, as Compose does.
       - name: Build the images
         uses: docker/bake-action@v7
+        env:
+          BROWL_VERSION: ${{ steps.version.outputs.version }}
         with:
           source: .
           files: docker-compose.yml
@@ -203,6 +219,12 @@ jobs:
       # The app's own health check passes even when Fuseki is down, so check that it reaches Fuseki.
       - name: Check that the app reaches Fuseki
         run: curl -fsS http://localhost:8000/_browl/health | jq -e '.fuseki == "up"'
+
+      # The version computed above, not the Dockerfile's default.
+      - name: Check the app's version
+        env:
+          BROWL_VERSION: ${{ steps.version.outputs.version }}
+        run: curl -fsS http://localhost:8000/_browl/api/v1/info | jq -e --arg v "$BROWL_VERSION" '.version == $v'
 
       - name: Check Java and the tools in the images
         run: |

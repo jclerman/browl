@@ -83,6 +83,18 @@ else
     fail "pre-commit git hook (run \`make install\`)"
 fi
 
+# browl's version comes from git (scripts/version.sh): the plugin that sets it, and a release tag to count from.
+if [ -d "$(dirname "$0")/../.poetry/plugins/poetry_dynamic_versioning" ]; then
+    ok "poetry-dynamic-versioning (in .poetry/)"
+else
+    fail "poetry-dynamic-versioning (run \`make install\`)"
+fi
+if git describe --tags --match '[0-9]*.[0-9]*.[0-9]*' >/dev/null 2>&1; then
+    ok "a release tag (browl's version: $("$(dirname "$0")/version.sh"))"
+else
+    warn "a release tag (run \`git fetch --tags\`): without one, browl's version counts from 0.0.0"
+fi
+
 echo "Optional (CI has them):"
 
 # As tests/conftest.py finds it: JAVA_HOME, else on macOS an installed Java 21, else java on PATH.

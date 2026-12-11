@@ -1,16 +1,35 @@
 [project]
 name = "browl"
-version = "0.1.0"
 description = "Host an OWL ontology as a browsable website, with a page for every entity at a URL implied by its IRI."
 readme = "README.md"
 authors = [{ name = "Jeffrey C. Lerman", email = "Jeffrey.Lerman@gmail.com" }]
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
-dynamic = ["dependencies"]
+dynamic = ["version", "dependencies"]
 
 [tool.poetry]
 requires-poetry = ">=2.5.1"
+# A placeholder: poetry-dynamic-versioning sets the version from git (docs/CODING-STANDARDS.md, Versions).
+
+# `poetry install` and `poetry sync` install it into .poetry/plugins, for the commands after them.
+version = "0.0.0"
+
+[tool.poetry.requires-plugins]
+poetry-dynamic-versioning = { version = "^1.10.1", extras = ["plugin"] }
+
+# scripts/version.sh computes the same version without Poetry; tests/test_version.py checks that they agree.
+[tool.poetry-dynamic-versioning]
+enable = true
+vcs = "git"
+# Release tags: plain semver, with no leading v.
+pattern = '^(?P<base>\d+\.\d+\.\d+)$'
+style = "pep440"
+# Between releases, e.g. 0.1.0.post25.dev0+g2b1c719: "g" for git, as git describe has it.
+commit-prefix = "g"
+# Uncommitted changes to tracked files add .dirty; untracked files, such as a local .python-version, don't.
+dirty = true
+ignore-untracked = true
 
 [[tool.poetry.source]]
 name = "PyPI"
