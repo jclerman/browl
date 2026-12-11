@@ -153,14 +153,34 @@ Then have Compose read both files, by adding this line to `.env`, and pull and s
 COMPOSE_FILE=docker-compose.yml:docker-compose.images.yml
 ```
 
+On Windows outside WSL, separate the two files with `;` instead (or also set `COMPOSE_PATH_SEPARATOR=:`).
+
 ```sh
 docker compose pull
 docker compose up -d --no-build
 ```
 
+Check `pull`'s output: since the services can also be built, some Compose versions only warn when a pull fails (e.g.
+while the packages are still private), saying the images must be built; `up` then fails with "No such image".
 `--no-build` stops Compose building an image that's missing instead of failing. The images report their own version,
 so there's no `make up`; with this override in place, `make up` would build images under the published names. (A
 packaged Compose file will replace this override: #240.)
+
+For production, pin each image by its digest as well, so the registry can't serve you different images under the tag:
+`image: ghcr.io/jclerman/browl:0.2.0@sha256:…`. Compose then pulls the digest and ignores the tag. This prints an
+image's digest (for all architectures):
+
+```sh
+docker buildx imagetools inspect --format '{{.Manifest.Digest}}' ghcr.io/jclerman/browl:0.2.0
+```
+
+Each image has signed build provenance, which names the commit and the workflow run that built it. To check that an
+image was built by browl's release workflow, with [GitHub's CLI](https://cli.github.com/):
+
+```sh
+gh attestation verify oci://ghcr.io/jclerman/browl:0.2.0 --repo jclerman/browl \
+  --signer-workflow jclerman/browl/.github/workflows/release.yml
+```
 
 ## Settings
 
@@ -269,8 +289,8 @@ git checkout 0.2.0   # the release you're upgrading to
 make up
 ```
 
-With the [published images](#using-the-published-images), check out the release too, set its version in
-`docker-compose.images.yml`, then `docker compose pull` and `docker compose up -d --no-build`.
+With the [published images](#using-the-published-images), check out the release too, set its version (and digests, if
+you pin them) in `docker-compose.images.yml`, then `docker compose pull` and `docker compose up -d --no-build`.
 
 The volumes are kept. If the new release computes its derived data differently, the app rebuilds it from the served
 ontology at startup, with the site on its "loading" page meanwhile; that takes about as long as a load's Pre-Cache

@@ -164,18 +164,21 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   prints it, with `scripts/version.sh`, which needs no Poetry, and pass it to the build as `BROWL_VERSION`. A plain
   `docker compose build` gets the Dockerfile's default, `0.0.0+unknown`. So does `make up` outside a usable git
   checkout (no git, a source tarball, or a checkout git refuses because another user owns it), where the script warns
-  but succeeds. `tests/test_version.py` checks that the script and the plugin agree; change them together.
+  but succeeds. `tests/test_version.py` checks that the script and the plugin agree; change them together. The shell
+  scripts take the tag grammar from `scripts/tag-grammar.sh`, which matches `pyproject.toml`'s pattern
+  (`tests/test_release.py` checks that they agree).
 - Builds need the tags, so CI checks out the whole history. It checks that the installed version, a wheel built with
   pip and the app's image all have the script's version, and fails if that's `0.0.0+unknown`.
 - **Releasing:** publish a GitHub release for the tag, marked pre-release just when the tag is a pre-release's. The
-  tag's commit must be on `main`, or for a hotfix to an older line on a `release/X.Y` branch (an exception to the
-  branch names below). `.github/workflows/release.yml` then builds the images from that commit on amd64 and arm64
-  runners, pushes them untagged, runs CI's checks on them (`scripts/run-stack-checks.sh`), requiring the tag as the
-  app's version, and tags `ghcr.io/jclerman/browl` and `ghcr.io/jclerman/browl-fuseki` with the version, and `latest`
-  if it's the highest release and not a pre-release, with signed build provenance. It never overwrites a version's
-  images: to redo a release, delete them in GHCR first. If tagging fails partway, re-run the failed jobs, not all of
-  them. GHCR makes a new package private, and has no API to change that, so after the first release make both packages
-  public in their settings on GitHub.
+  tag's commit must be on `main`, or for a hotfix to an older line on a `release/X.Y` branch (an exception to the branch
+  names below). `.github/workflows/release.yml` then builds the images from that commit on amd64 and arm64 runners,
+  pushes them untagged, runs CI's checks on them (`scripts/run-stack-checks.sh`), requiring the tag as the app's
+  version, and tags `ghcr.io/jclerman/browl` and `ghcr.io/jclerman/browl-fuseki` with the version, and `latest` if it's
+  the highest release and not a pre-release, with signed build provenance. It never overwrites a version's images: to
+  redo a release, delete them in GHCR first. If tagging fails partway, re-run the failed jobs, not all of them. To
+  promote a pre-release, tag the final on the same commit; the pre-release's release then can't be re-run, as the
+  commit's version is now the final's. GHCR makes a new package private, and has no API to change that, so after the
+  first release make both packages public in their settings on GitHub.
 - The release workflow's actions are pinned by commit, and the Dockerfiles' base images by digest; Dependabot updates
   both, and CI's actions, weekly (`.github/dependabot.yml`).
 

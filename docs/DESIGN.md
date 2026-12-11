@@ -2758,8 +2758,7 @@ Settled in P-33:
 - **Version.** `api/v1/info` reports `browl.__version__`, which poetry-dynamic-versioning sets from git: a release's
   tag, or between releases a development version that sorts after it, so a build between releases is told apart from
   the release. `make up` gives the app's image the same version; a plain `docker compose up` reports `0.0.0+unknown`
-  (#238; [`CODING-STANDARDS.md`](CODING-STANDARDS.md#versions)). The release workflow publishes an image only once
-  its `api/v1/info` reports the release's tag (#239).
+  (#238; [`CODING-STANDARDS.md`](CODING-STANDARDS.md#versions), which also covers releasing, #239).
 
 ### 2.14 Risks
 

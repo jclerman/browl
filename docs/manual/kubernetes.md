@@ -54,7 +54,10 @@ against your cluster. Any platform must provide what Compose does:
 
 Each release after 0.1.0 publishes its images, for amd64 and arm64, to GitHub's container registry, from which the
 manifests below pull them: `ghcr.io/jclerman/browl:<version>` for the app and the sandbox, and
-`ghcr.io/jclerman/browl-fuseki:<version>`. Pin the version, as they do, rather than `latest`.
+`ghcr.io/jclerman/browl-fuseki:<version>`. Pin the version, as they do, rather than `latest`, and for production the
+digest too (`ghcr.io/jclerman/browl:0.2.0@sha256:…`); the operator manual's
+[Using the published images](operator.md#using-the-published-images) says how to read an image's digest and check its
+build provenance.
 
 To build them yourself instead, e.g. for a registry of your own, build from the release and push them there. The app's
 image takes browl's version as a build argument, since the build doesn't see `.git`; without it, the app reports
