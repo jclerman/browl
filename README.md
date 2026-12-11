@@ -50,6 +50,10 @@ classes): "kid" matches labels (kidney, kidney mass, …) and synonyms (*kidney 
 
 ![Suggestions for "kid" on RadLex: seven classes whose labels start with kidney, then three found by a synonym, each shown as the synonym, in italics, then an arrow and the class's name: kidney lobes → set of kidney lobes, kidney stone → renal calculus, kidney cortex → cortex of kidney](docs/screenshots/autocomplete-radlex.png)
 
+*RadLex® is © the Radiological Society of North America (RSNA), and is shown under the
+[RadLex License 2.1](https://www.rsna.org/uploadedFiles/RSNA/Content/Informatics/RadLex_License_Agreement_and_Terms_of_Use_V2_Final.pdf).
+browl isn't affiliated with or endorsed by RSNA.*
+
 The rest are from a small demo ontology. The [user's guide](docs/manual/user.md) and
 [admin's guide](docs/manual/admin.md) have more.
 
