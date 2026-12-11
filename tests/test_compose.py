@@ -124,8 +124,9 @@ def built(plugin: None, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Pa
         shutil.copy(ROOT / name, project / name)
     (project / ".poetry").symlink_to(PLUGINS)
     dist = project / "dist"
-    poetry = Path(shutil.which("poetry") or "poetry").resolve()
-    poetry_python = poetry.read_text().splitlines()[0].removeprefix("#!")
+    # Poetry's own Python, the first `Executable:` of `poetry debug info` (the second is the project's virtualenv).
+    info = run(ROOT, "poetry", "debug", "info")
+    poetry_python = next(line.split(":", 1)[1].strip() for line in info.splitlines() if line.startswith("Executable:"))
     with pytest.MonkeyPatch.context() as monkeypatch:
         isolate_git(monkeypatch)
         run(project, "git", "init", "--quiet", "--initial-branch=main")
