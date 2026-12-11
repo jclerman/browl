@@ -177,8 +177,8 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   the highest release and not a pre-release, with signed build provenance. It never overwrites a version's images: to
   redo a release, delete them in GHCR first. If tagging fails partway, re-run the failed jobs, not all of them. To
   promote a pre-release, tag the final on the same commit; the pre-release's release then can't be re-run, as the
-  commit's version is now the final's. GHCR makes a new package private, and has no API to change that, so after the
-  first release make both packages public in their settings on GitHub.
+  commit's version is now the final's. A package the workflow creates takes the repo's visibility, so both are public
+  (as for `0.2.0a1`); if one ever isn't, make it public in its settings on GitHub, as there's no API for that.
 - The release workflow's actions are pinned by commit, and the Dockerfiles' base images by digest; Dependabot updates
   both, and CI's actions, weekly (`.github/dependabot.yml`).
 
