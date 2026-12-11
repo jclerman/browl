@@ -40,10 +40,9 @@ ignore-untracked = true
 # release's images (docs/manual/operator.md); the plugin restores the file afterwards. The default files and patterns
 # (__version__ = "…") still apply elsewhere, and match nothing: browl reads its version from its metadata.
 [[tool.poetry-dynamic-versioning.substitution.folders]]
-
 path = "browl/deploy"
 files = ["docker-compose.yml"]
-patterns = ['''(^\s*image:.*\bghcr\.io/jclerman/browl(?:-fuseki)?:\$\{BROWL_IMAGE_TAG:-)0\.0\.0(\})''']
+patterns = ['(\$\{BROWL_IMAGE_TAG:-)0\.0\.0(\})']
 
 [[tool.poetry.source]]
 name = "PyPI"

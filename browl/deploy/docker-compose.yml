@@ -1,8 +1,6 @@
-# browl's services (DESIGN.md §2.1, O-1): the app, Fuseki, and the sandbox the app runs ROBOT in, from the images
-# published for a release (docs/manual/operator.md): BROWL_IMAGE_TAG if set, else the package's own version, which
-# building the package writes over the images' 0.0.0 (pyproject.toml's substitution). Packaged with browl, and defined
-# only here: the repo's docker-compose.yml builds these services from source. Settings (§2.12) come from .env in the
-# project directory, this file's own unless --project-directory names another; see .env.example.
+# browl's services (DESIGN.md §2.1, O-1), from the published images; the repo's docker-compose.yml builds them from
+# source. The images' tag is BROWL_IMAGE_TAG, else the package's version, which building browl writes over the 0.0.0
+# (pyproject.toml's substitution). Settings (§2.12) come from the project directory's .env; see .env.example.
 name: browl
 
 # The sandbox's socket, on the `sandbox` volume.
