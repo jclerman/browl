@@ -110,11 +110,10 @@ browl doesn't publish images yet; `make up` builds them from the source, with Co
    make up
    ```
 
-   This builds the images and runs `docker compose up -d` with them. The app's image gets browl's version from the
-   checkout, which it reports at `/_browl/api/v1/info`: `0.1.0` at that release's tag. Images built with a plain
-   `docker compose up --build` or `docker compose build` report `0.0.0+unknown` instead. The first build downloads
-   Java, ROBOT, Jena and Fuseki, and takes a few minutes. `docker compose ps` shows the three services as `healthy`
-   once they're up.
+   This builds the images and runs `docker compose up -d` with them, giving the app the checkout's version, which it
+   reports at `/_browl/api/v1/info` (a plain `docker compose up --build` reports `0.0.0+unknown`). The first build
+   downloads Java, ROBOT, Jena and Fuseki, and takes a few minutes. `docker compose ps` shows the three services as
+   `healthy` once they're up.
 
 5. **Check it** at `BASE_URL`: with no ontology loaded, the site says it's not available. Opening
    `/_browl/admin/upload` should send you to Google to sign in; if it shows the upload form instead, sign-in is off.

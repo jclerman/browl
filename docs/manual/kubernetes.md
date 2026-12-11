@@ -52,11 +52,12 @@ against your cluster. Any platform must provide what Compose does:
 
 ## Images
 
-Build the images from the release and push them to a registry your cluster can pull from:
+Build the images from the release and push them to a registry your cluster can pull from. The app's image takes
+browl's version as a build argument, since the build doesn't see `.git`; without it, the app reports `0.0.0+unknown`.
 
 ```sh
 git checkout 0.1.0
-docker build -t registry.example.org/browl-app:0.1.0 .
+docker build --build-arg BROWL_VERSION="$(make --silent version)" -t registry.example.org/browl-app:0.1.0 .
 docker build -t registry.example.org/browl-fuseki:0.1.0 docker/fuseki
 docker push registry.example.org/browl-app:0.1.0
 docker push registry.example.org/browl-fuseki:0.1.0

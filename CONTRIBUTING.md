@@ -67,9 +67,8 @@ make up                 # build the images, with browl's version from git, and s
 docker compose logs -f  # follow the logs
 ```
 
-The site is then at <http://localhost:8000/>. Images built with a plain `docker compose up --build` work too, but
-report the version `0.0.0+unknown` ([`docs/CODING-STANDARDS.md`](docs/CODING-STANDARDS.md#versions) says how the
-version is set). The settings are described in the operator manual
+The site is then at <http://localhost:8000/>; [`docs/CODING-STANDARDS.md`](docs/CODING-STANDARDS.md#versions) says
+how its version is set. The settings are described in the operator manual
 ([`docs/manual/operator.md`](docs/manual/operator.md#settings)), and all of them in [`docs/DESIGN.md`](docs/DESIGN.md)
 §2.12. To try sign-in itself, register a Google OAuth client as
 [`docs/AUTHENTICATION.md`](docs/AUTHENTICATION.md) says.
