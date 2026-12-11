@@ -2567,17 +2567,18 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `SEED_ADMINS` | none | required unless `AUTH_DISABLED`; O-6 |
 | `AUTH_DISABLED` | `false` | O-7 |
 
-**The Compose deployment**: three services, `app`, `fuseki` and `sandbox` (2.4), and four named volumes, defined once,
-in the compose file packaged with browl (`browl/deploy/docker-compose.yml`, in the wheel and the sdist; #240). It runs
-the published images (#239) of the package's own version, which poetry-dynamic-versioning's substitution writes over the
-file's placeholder tag, `0.0.0`, when it builds the package, or of `BROWL_IMAGE_TAG` if set. Only a release's version
-names published images; a development version's (`+g…`) isn't even a valid tag. The repo's `docker-compose.yml`, for
-development, includes it with an override file, `docker/build.yml`, that gives each service a build from source instead,
-under Compose's own image names (`browl-app`, …), which CI's and the release workflow's Bake builds tag. Both name the
-project `browl`; the app's `.env` is the project directory's. The volumes: `data` (`DATA_DIR`: job state, admins,
-derived database), `jobs` (`DATA_DIR/uploads`: the current job's files, shared with the sandbox), `fuseki` (Fuseki's
-base, shared with the app's loader) and `sandbox` (the runner's socket); what each holds and survives is in [Data and
-persistence](#data-and-persistence).
+**The Compose deployment**: three services, `app`, `fuseki` and `sandbox` (2.4), in a project named `browl`, and four
+named volumes: `data` (`DATA_DIR`: job state, admins, derived database), `jobs` (`DATA_DIR/uploads`: the current job's
+files, shared with the sandbox), `fuseki` (Fuseki's base, shared with the app's loader) and `sandbox` (the runner's
+socket); what each holds and survives is in [Data and persistence](#data-and-persistence).
+
+They're defined once, in the compose file packaged with browl (`browl/deploy/docker-compose.yml`, in the wheel and the
+sdist; #240), which runs the published images (#239) tagged `BROWL_IMAGE_TAG`, else the package's version: building the
+package writes it over the file's placeholder, `0.0.0` (poetry-dynamic-versioning's substitution). Only releases have
+published images. The repo's `docker-compose.yml`, for development, includes that file with `docker/build.yml`, which
+builds each service from source instead, under Compose's own image names (`browl-app`, …), as CI's and the release
+workflow's Bake builds do. Either way the app's `.env` is the project directory's. In a clone, `--env-file` doesn't stop
+Compose reading that `.env` to interpolate the included file: the named file's values win, and `.env` fills in the rest.
 Compose reads a few variables of its own from `.env`, not browl settings: `BROWL_PORT`, the app's host port;
 `FUSEKI_HEAP` and `FUSEKI_MEM_LIMIT` (2.4); and `SANDBOX_MEM_LIMIT`, the sandbox's memory limit, none by default, which
 must hold `REASONER_MAX_HEAP` plus about 0.5 GiB. Upgrading a stack from before P-30 leaves its earlier uploads on the

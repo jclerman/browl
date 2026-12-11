@@ -46,7 +46,8 @@ derived database. [DESIGN.md](../DESIGN.md#data-and-persistence) has the details
 - **Docker Engine 25 or later, with Compose v2.24 or later**, on Linux, macOS or Windows. browl's images are built for
   the host's architecture, and published for amd64 and arm64.
 - **Git, make and a POSIX shell**, with which `make up` builds the images and starts them, giving the app its version
-  from the git checkout. On Windows, WSL has them. With the [published images](#using-the-published-images), only git.
+  from the git checkout. On Windows, WSL has them. The [published images](#using-the-published-images) need **Python
+  3.12 or later** (Debian 12's `python3` is 3.11), git and a shell instead.
 - **A domain name and HTTPS** for anything but a local trial: Google sign-in accepts `http` only for `localhost`.
 - **A Google OAuth client**, which you register yourself ([`AUTHENTICATION.md`](../AUTHENTICATION.md)). It's free and
   needs no billing.
@@ -133,42 +134,55 @@ command as `docker compose -p <name> …`), with another `BROWL_PORT`. Its volum
 Each release after 0.1.0 publishes its images to GitHub's container registry, for amd64 and arm64:
 `ghcr.io/jclerman/browl` (the app and the sandbox) and `ghcr.io/jclerman/browl-fuseki`, tagged with the release's
 version, and `latest` for the newest release that isn't a pre-release. The compose file packaged with browl,
-`browl/deploy/docker-compose.yml`, runs the images of the installed browl's version, and needs nothing else from the
-source.
+`browl/deploy/docker-compose.yml`, runs the images of the installed browl's version, and needs no checkout.
 
 To use them instead of building, follow the steps above, with these in place of steps 1, 3 and 4. A `browl up` command
 (#241) will replace them.
 
-- **Step 1: install browl** at the release you want, in a virtual environment in a directory for the deployment (with
-  Python 3.12 or later). browl has no command yet, so pipx won't install it until #241 adds one.
+- **Step 1: install browl** at the release you want, in a virtual environment in a directory for the deployment. It
+  needs Python 3.12 or later: check `python3 --version`, or name the version, as here. Until browl is on PyPI (#242),
+  pip installs it from the release's tag, with git (pipx needs a command, which #241 adds):
 
   ```sh
   mkdir browl && cd browl
-  python3 -m venv .venv
-  .venv/bin/pip install browl==0.2.0
+  python3.12 -m venv .venv
+  .venv/bin/pip install "browl @ git+https://github.com/jclerman/browl@0.2.0"
   ```
 
-- **Step 3: write `.env`** in that directory, with the settings above. The package doesn't include `.env.example`;
-  the release's is in the repo, e.g. <https://github.com/jclerman/browl/blob/0.2.0/.env.example>.
+  On Windows, the virtual environment's programs are in `.venv\Scripts\`, not `.venv/bin/`.
 
-- **Step 4: start it**, from that directory, with the packaged file, whose path this prints:
+- **Step 3: write `.env`** in that directory, as in step 3 above, from the release's example, which the package doesn't
+  include: e.g. <https://github.com/jclerman/browl/blob/0.2.0/.env.example>. As there, for a real deployment delete
+  `AUTH_DISABLED=true` and run `chmod 600 .env`; for a local trial, set `BROWL_PORT=127.0.0.1:8000`.
+
+- **Step 4: start it** with the packaged file. Every `docker compose` command for the deployment needs that file and
+  the deployment's directory, so define a shell function for them in your shell's profile (e.g. `~/.bashrc`), with
+  the directory's absolute path (`pwd` prints it) in place of `/srv/browl`:
 
   ```sh
-  file=$(.venv/bin/python -c \
-    'from importlib.resources import files; print(files("browl") / "deploy" / "docker-compose.yml")')
-  docker compose -f "$file" --project-directory . pull
-  docker compose -f "$file" --project-directory . up -d
+  browl_compose() {
+    docker compose --project-directory /srv/browl -f "$(/srv/browl/.venv/bin/python -c \
+      'from importlib.resources import files; print(files("browl") / "deploy" / "docker-compose.yml")')" "$@"
+  }
   ```
 
-Every later `docker compose` command for the deployment (`ps`, `logs`, `down`, …) needs the same
-`-f "$file" --project-directory .`, run in its directory, so an alias saves typing:
-`alias browl-compose="docker compose -f '$file' --project-directory ."`. `--project-directory .` is what makes Compose
-read this directory's `.env`: without it, Compose looks for `.env` beside the packaged file, inside the installed
-package, and silently runs without your settings.
+  Then, in a new shell:
 
-The images' tag is the installed browl's version; `BROWL_IMAGE_TAG=0.2.0` in `.env` runs another release's instead. A
-development build of browl, between releases, has no published images of its own, so needs it. A clone's
-`docker-compose.yml` builds the images instead, as `make up` does.
+  ```sh
+  browl_compose pull
+  browl_compose up -d
+  ```
+
+Use `browl_compose` wherever this manual says `docker compose` (`ps`, `logs`, `down`, …). `--project-directory` is what
+makes Compose read the deployment's `.env`: without it, Compose looks for `.env` beside the packaged file, inside the
+installed package, and silently runs without your settings. Name the directory absolutely, not as `.`: run in another
+directory, such as a clone, `.` would recreate this deployment's containers, under the same project name, with that
+directory's `.env`.
+
+The images' tag is the installed browl's version; `BROWL_IMAGE_TAG=0.2.0` in `.env` runs another release's instead.
+Set it to a release's version, not `latest`, which moves to each new release; to pin the images, use their digests
+(below). If you installed browl from source between releases, set `BROWL_IMAGE_TAG` to a release. A clone's
+`docker-compose.yml` ignores it, as it builds the images.
 
 For production, pin each image by its digest as well, so the registry can't serve you different images under the tag.
 Write a second Compose file in the deployment's directory, `docker-compose.digests.yml`, that names the images with
@@ -184,19 +198,19 @@ services:
     image: ghcr.io/jclerman/browl-fuseki:0.2.0@sha256:…
 ```
 
-Then pass it to every command as a second `-f`, after the packaged file (and in the alias):
-`docker compose -f "$file" -f docker-compose.digests.yml --project-directory . pull`. Compose then pulls the digests and
-ignores the tag. This prints an image's digest (for all architectures):
+Then add `-f /srv/browl/docker-compose.digests.yml` to `browl_compose`, after the packaged file. Compose then pulls the
+digests and ignores the tag. This prints an image's digest (for all architectures):
 
 ```sh
 docker buildx imagetools inspect --format '{{.Manifest.Digest}}' ghcr.io/jclerman/browl:0.2.0
 ```
 
-Each image has signed build provenance, which names the commit and the workflow run that built it. To check that an
-image was built by browl's release workflow, with [GitHub's CLI](https://cli.github.com/):
+Each image has signed build provenance, which names the commit and the workflow run that built it. To check that the
+digests you pin were built by browl's release workflow, with [GitHub's CLI](https://cli.github.com/), for each of the
+two images (`browl` and `browl-fuseki`):
 
 ```sh
-gh attestation verify oci://ghcr.io/jclerman/browl:0.2.0 --repo jclerman/browl \
+gh attestation verify oci://ghcr.io/jclerman/browl@sha256:… --repo jclerman/browl \
   --signer-workflow jclerman/browl/.github/workflows/release.yml
 ```
 
@@ -234,7 +248,7 @@ Compose itself reads a few more from `.env`, which aren't browl settings:
 | `FUSEKI_HEAP` | `1g` | Fuseki's heap. Raise it for ontologies larger than NCBITaxon or with large imports |
 | `FUSEKI_MEM_LIMIT` | none | A memory limit for Fuseki's container: the heap plus about 0.5 GiB, e.g. `1536m`. Optional; it contains a runaway Fuseki |
 | `SANDBOX_MEM_LIMIT` | none | A memory limit for the sandbox's container: `REASONER_MAX_HEAP` plus about 0.5 GiB, e.g. `8704m` |
-| `BROWL_IMAGE_TAG` | the installed browl's version | The release whose [published images](#using-the-published-images) the packaged compose file runs, e.g. `0.2.0`. A clone's `docker-compose.yml`, which builds the images, ignores it |
+| `BROWL_IMAGE_TAG` | the installed browl's version | The release whose [published images](#using-the-published-images) the packaged compose file runs, e.g. `0.2.0`: a release's version, not `latest`. A clone's `docker-compose.yml`, which builds the images, ignores it |
 
 The rest (`FUSEKI_URL`, `SANDBOX_SOCKET`, `DATA_DIR`, `FUSEKI_BASE`, `ROBOT_JAR`, `JENA_HOME`) have defaults that suit
 the images, or are set by the compose file; change them only when deploying another way.
@@ -309,8 +323,13 @@ make up
 ```
 
 With the [published images](#using-the-published-images), install the new release in the deployment's directory,
-`.venv/bin/pip install browl==0.2.1`, update `BROWL_IMAGE_TAG` in `.env` if you set it, and the digests in
-`docker-compose.digests.yml` if you pin them, then pull and start the images as in step 4.
+`.venv/bin/pip install "browl @ git+https://github.com/jclerman/browl@0.2.1"`, update `BROWL_IMAGE_TAG` in `.env` if you
+set it, and the digests in `docker-compose.digests.yml` if you pin them, then `browl_compose pull` and
+`browl_compose up -d`.
+
+A clone that ran the published images with a `docker-compose.images.yml` override, named by `COMPOSE_FILE` in `.env`
+(as this manual said before 0.2.0), must drop both on upgrading: delete that line and the file. With them, `make up`
+builds the images under the registry's names. Then build with `make up`, or switch to the packaged file.
 
 The volumes are kept. If the new release computes its derived data differently, the app rebuilds it from the served
 ontology at startup, with the site on its "loading" page meanwhile; that takes about as long as a load's Pre-Cache
