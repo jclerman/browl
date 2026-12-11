@@ -242,6 +242,17 @@ async def test_fetch(site: StaticServer, tmp_path: Path, data_dir: Path) -> None
         assert (tmp_path / "large").read_bytes() == large
 
 
+@pytest.mark.parametrize(
+    ("version", "agent"),
+    [("0.1.0", "browl/0.1.0"), ("0.1.0.post2.dev0+g2b1c719.dirty", "browl/0.1.0.post2.dev0")],
+)
+async def test_fetch_client_user_agent(monkeypatch: pytest.MonkeyPatch, version: str, agent: str) -> None:
+    """Check that fetches send browl's public version, without the commit and dirtiness of its local part."""
+    monkeypatch.setattr(browl, "__version__", version)
+    async with fetch_client(allow_all) as client:
+        assert client.headers["User-Agent"] == agent
+
+
 async def test_fetch_gzipped(site: StaticServer, tmp_path: Path, data_dir: Path) -> None:
     """Check that a gzipped import is stored gzipped, its syntax and size those of its content.
 

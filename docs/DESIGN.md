@@ -116,7 +116,7 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 
 | Requirement | Priority |
 | --- | --- |
-| **O-1** · The service starts with one command (`docker compose up`). It runs as three containers: the app, Fuseki, and the sandbox that runs ROBOT (P-30). _(S-4; was a single container)_ | v1 |
+| **O-1** · The service starts with one command (`make up`). It runs as three containers: the app, Fuseki, and the sandbox that runs ROBOT (P-30). _(S-4; was a single container)_ | v1 |
 | **O-2** · `BASE_URL` (where the service is served) is set per deployment. IRIs under it get their native paths. _(Q1c)_ | v1 |
 | **O-3** · The reserved prefix for the service's own pages is configurable, defaults to `_browl`, and must start with `_`. _(Q1d)_ | v1 |
 | **O-4** · The ordered list of name annotation properties (default: `rdfs:label` first) is configurable and is used for both display names and search. _(Q18a)_ | v1 |
@@ -2755,8 +2755,10 @@ Settled in P-33:
 - **Not done.** Entity URLs don't answer `Accept: application/json`; that waits for U-23's content negotiation. Rate
   limiting comes later, and where browl runs as replicas (e.g. on Kubernetes) belongs upstream, at the ingress. The
   page cache (P-21) doesn't keep JSON responses.
-- **Version.** `api/v1/info` reports `browl.__version__`, which changes only at a release; deriving it from git (a
-  dynamic-versioning plugin) will tell builds between releases apart.
+- **Version.** `api/v1/info` reports `browl.__version__`, which poetry-dynamic-versioning sets from git: a release's
+  tag, or between releases a development version that sorts after it, so a build between releases is told apart from
+  the release. `make up` gives the app's image the same version; a plain `docker compose up` reports `0.0.0+unknown`
+  (#238; [`CODING-STANDARDS.md`](CODING-STANDARDS.md#versions)).
 
 ### 2.14 Risks
 

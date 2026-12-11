@@ -1,0 +1,2 @@
+# A checkout with CRLF line endings (Windows git with core.autocrlf) breaks shell scripts, e.g. from WSL.
+*.sh text eol=lf

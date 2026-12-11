@@ -14,7 +14,11 @@ x-healthcheck-timing: &healthcheck-timing
 
 services:
   app:
-    build: &app-build .
+    build: &app-build
+      context: .
+      # Passed only when set, as `make up` sets it; otherwise the Dockerfile's default (docs/CODING-STANDARDS.md).
+      args:
+        - BROWL_VERSION
     env_file:
       - path: .env
         required: false

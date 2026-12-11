@@ -14,7 +14,8 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   tests, and may `print`.
 - **Make targets:** `make install`, `make doctor` (checks the tools development needs), `make lint`, `make test`,
   `make schema-docs` (regenerates the SQLite schema docs, [`SCHEMA.md`](SCHEMA.md)), `make check-schema-docs` (fails if
-  they're out of date), and `make ci` (lint, the schema docs check, then test, as CI runs them).
+  they're out of date), `make ci` (lint, the schema docs check, then test, as CI runs them), and `make up` (builds
+  the images with browl's version and starts them; [Versions](#versions)).
   [`CONTRIBUTING.md`](../CONTRIBUTING.md) lists the tools.
 - **Reuse before writing.** Use the standard library or a well-maintained package where one does the job. Write your
   own only for a good reason (e.g. performance, quality, trustworthiness), and say why in the PR.
@@ -132,6 +133,38 @@ instructions specific to coding agents. Requirements and architecture are in [`D
 - Jinja2 autoescaping stays on. Use `|safe` only on HTML that `browl` itself built and escaped.
 - Plain CSS with custom properties; no CSS framework or build step.
 - JavaScript is limited to htmx and small scripts (such as the hash-IRI script), served from static files, not inline.
+
+## Versions
+
+- **A release's version is set by tagging** its commit with plain semver, without a `v` (`0.2.0`). browl's version
+  comes from git: poetry-dynamic-versioning sets it when Poetry installs or builds browl (`pyproject.toml`'s `version`
+  is a placeholder), and its build backend does the same for builds without Poetry (`pip install .`). A build from the
+  tag gets the tag's version.
+- Between releases, a build gets a PEP 440 development version that sorts after the last release:
+  `0.1.0.post25.dev0+g2b1c719` is 25 commits after `0.1.0`, at commit `2b1c719`. Uncommitted changes to tracked files
+  add `.dirty`; untracked files don't. The last release is the highest release tag merged into the commit, so a
+  hotfix's lower tag merged in later doesn't count; pre-release tags such as `0.2.0rc1` aren't release tags. With no
+  release tag (e.g. in a shallow clone), the version counts every commit from `0.0.0`.
+- `make install` runs `poetry install --no-root`, which installs the plugin (Poetry installs a project's plugins at
+  install) and the dependencies, then `poetry sync`, which installs browl with its version: a plugin loads only from
+  the Poetry command after the one that installed it. The venv's editable install records the version, so
+  `browl.__version__` there is the one from the last `make install`; run it again to update it. Built packages and
+  images get the version at build time.
+- poetry.lock doesn't cover the plugin or the build backend's requirements, so `pyproject.toml` pins the plugin
+  exactly, in both `[tool.poetry.requires-plugins]` and `[build-system]`; `tests/test_version.py` checks that the two
+  pins agree. Bump them together, then run `make install`. Keep `version` last in `[tool.poetry]`: the plugin rewrites
+  the file during each Poetry command, and moves the key to the table's end when it restores it.
+- **Not pinned or hashed:** the plugin's own dependencies (dunamai, Jinja2, MarkupSafe; and tomlkit in builds without
+  Poetry), which Poetry can't lock, as with Poetry itself in CI and the Dockerfile. So build release artifacts for
+  PyPI with `poetry build` in CI, from the plugin `make install` installed, not with an isolated pip build
+  (`python -m build`, `pip wheel`), which resolves the backend's requirements afresh.
+- The images are built without `.git`: `make up` and `make images` compute the version on the host, as `make version`
+  prints it, with `scripts/version.sh`, which needs no Poetry, and pass it to the build as `BROWL_VERSION`. A plain
+  `docker compose build` gets the Dockerfile's default, `0.0.0+unknown`. So does `make up` outside a usable git
+  checkout (no git, a source tarball, or a checkout git refuses because another user owns it), where the script warns
+  but succeeds. `tests/test_version.py` checks that the script and the plugin agree; change them together.
+- Builds need the tags, so CI checks out the whole history. It checks that the installed version, a wheel built with
+  pip and the app's image all have the script's version, and fails if that's `0.0.0+unknown`.
 
 ## Git and pull requests
 

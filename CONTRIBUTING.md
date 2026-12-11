@@ -24,7 +24,7 @@ pre-commit fetches the linters it runs, with their own runtimes, the first time 
 ## Setting up
 
 ```sh
-make install   # create the venv from poetry.lock, and install the pre-commit git hook
+make install   # create the venv from poetry.lock, with browl's version from git, and install the pre-commit git hook
 make doctor    # check the tools above, and say what's missing
 make ci        # lint and test, as CI does
 make help      # list all targets
@@ -63,10 +63,12 @@ needs its own system libraries: `poetry run playwright install-deps webkit`.
 
 ```sh
 cp .env.example .env    # development settings: sign-in off
-docker compose up --build
+make up                 # build the images, with browl's version from git, and start them
+docker compose logs -f  # follow the logs
 ```
 
-The site is then at <http://localhost:8000/>. The settings are described in the operator manual
+The site is then at <http://localhost:8000/>; [`docs/CODING-STANDARDS.md`](docs/CODING-STANDARDS.md#versions) says
+how its version is set. The settings are described in the operator manual
 ([`docs/manual/operator.md`](docs/manual/operator.md#settings)), and all of them in [`docs/DESIGN.md`](docs/DESIGN.md)
 §2.12. To try sign-in itself, register a Google OAuth client as
 [`docs/AUTHENTICATION.md`](docs/AUTHENTICATION.md) says.

@@ -276,7 +276,7 @@ def test_openapi_snapshot(client: TestClient) -> None:
     `UPDATE_API_SNAPSHOT=1 poetry run pytest tests/test_api.py -k openapi_snapshot` writes it afresh.
     """
     schema = get(client, "openapi.json")
-    schema["info"]["version"] = "VERSION"  # changes at each release
+    schema["info"]["version"] = "VERSION"  # changes at each commit
     served = json.dumps(schema, indent=2, sort_keys=True) + "\n"  # as pre-commit formats it
     if os.environ.get(UPDATE_SNAPSHOT) == "1":
         OPENAPI_SNAPSHOT.write_text(served, encoding="utf-8")

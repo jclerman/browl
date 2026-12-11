@@ -1,16 +1,38 @@
 [project]
 name = "browl"
-version = "0.1.0"
 description = "Host an OWL ontology as a browsable website, with a page for every entity at a URL implied by its IRI."
 readme = "README.md"
 authors = [{ name = "Jeffrey C. Lerman", email = "Jeffrey.Lerman@gmail.com" }]
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
-dynamic = ["dependencies"]
+dynamic = ["version", "dependencies"]
 
 [tool.poetry]
 requires-poetry = ">=2.5.1"
+# A placeholder: poetry-dynamic-versioning sets it from git (docs/CODING-STANDARDS.md, Versions). Keep it last in the
+# table, with no comment after it: the plugin restores this file after each Poetry command, moving `version` to the
+# table's end, after any comments there.
+version = "0.0.0"
+
+[tool.poetry.requires-plugins]
+# Pinned exactly, as in [build-system], since poetry.lock doesn't cover plugins (docs/CODING-STANDARDS.md, Versions).
+poetry-dynamic-versioning = { version = "==1.10.1", extras = ["plugin"] }
+
+# scripts/version.sh computes the same version without Poetry: change them together.
+[tool.poetry-dynamic-versioning]
+enable = true
+vcs = "git"
+# Release tags: plain semver, with no leading v.
+pattern = '^(?P<base>\d+\.\d+\.\d+)$'
+# The highest release tag merged into HEAD, not the nearest, so a merged hotfix's lower tag doesn't win.
+highest-tag = true
+style = "pep440"
+# "g" for git, as git describe has it.
+commit-prefix = "g"
+# Uncommitted changes to tracked files add .dirty; untracked files, such as a local .python-version, don't.
+dirty = true
+ignore-untracked = true
 
 [[tool.poetry.source]]
 name = "PyPI"
@@ -140,6 +162,7 @@ allowed-confusables = ["–"]
 # Which docstring style D enforces (Google style, per AGENTS.md).
 convention = "google"
 
+# The plugin's backend wraps poetry-core's, so builds without Poetry (`pip install .`) get the version from git too.
 [build-system]
-requires = ["poetry-core>=2.5.0,<3.0.0"]
-build-backend = "poetry.core.masonry.api"
+requires = ["poetry-core>=2.5.0,<3.0.0", "poetry-dynamic-versioning==1.10.1"]
+build-backend = "poetry_dynamic_versioning.backend"

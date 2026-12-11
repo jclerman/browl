@@ -5,8 +5,11 @@
 # DEVELOPMENT
 ################################################################################
 
+# The first command also installs the versioning plugin (pyproject.toml), which loads only from the next one, so the
+# sync installs browl with its version from git (docs/CODING-STANDARDS.md, Versions).
 .PHONY: install
 install:  ## Install dependencies into the Poetry venv, matching poetry.lock, and the pre-commit git hook
+	poetry install --no-root
 	poetry sync
 	poetry run pre-commit install
 
@@ -160,6 +163,26 @@ check-schema-docs: $(TBLS) schema-dbs  ## Check that docs/schema/ matches the co
 	for db in $(SCHEMA_DOCS); do \
 		$(TBLS) lint --config .tbls/$$db.yml && $(TBLS) diff --config .tbls/$$db.yml || exit 1; \
 	done
+
+################################################################################
+# DEPLOYMENT
+################################################################################
+
+# Sets BROWL_VERSION, browl's version from git, for the command after it: the app's image gets it as a build argument
+# (docs/CODING-STANDARDS.md, Versions). Shared by the targets below, so `make version` shows what the images get.
+WITH_VERSION = version=$$(scripts/version.sh) && export BROWL_VERSION=$$version &&
+
+.PHONY: up
+up:  ## Build the images, with browl's version from git, and start the services (docs/manual/operator.md)
+	$(WITH_VERSION) docker compose up -d --build
+
+.PHONY: images
+images:  ## Build the images, with browl's version from git, without starting them
+	$(WITH_VERSION) docker compose build
+
+.PHONY: version
+version:  ## Print browl's version from git, as the images get it
+	@$(WITH_VERSION) echo "$$BROWL_VERSION"
 
 ################################################################################
 # UTILS

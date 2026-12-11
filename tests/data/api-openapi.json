@@ -2411,7 +2411,7 @@
             "type": "string"
           },
           "version": {
-            "description": "Its version, which changes at a release.",
+            "description": "Its version: a release's, or between releases a development version after it.",
             "title": "Version",
             "type": "string"
           }
