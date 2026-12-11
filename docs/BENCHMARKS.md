@@ -18,7 +18,6 @@ NCBITaxon, among the largest in common use. For what a deployment needs, see the
 | Usage tabs' table, built after serving starts | Seconds | About 4 min |
 | Memory, idle after the load | 1.6 GiB: app 850 MiB, Fuseki 710 MiB, sandbox 43 MiB | 2.8 GiB: app 1.45 GiB, Fuseki 1.36 GiB, sandbox 14 MiB |
 | Memory, after the queries below | 1.6 GiB: app 890 MiB, Fuseki 730 MiB, sandbox 43 MiB | 4.4 GiB: app 1.6 GiB, Fuseki 2.8 GiB, sandbox 14 MiB |
-| CPU, idle | Under 1% | Under 1% |
 | Disk: triple store, derived data, Usage table | Not measured | 3.7 GB, 2.8 GB, 0.6 GB |
 | Autocomplete, 421 queries: p50 / p95 / max | 15 / 17 / 41 ms | 7 / 17 / 45 ms |
 | Advanced search, 121 queries: p50 / p95 / max | 16 / 20 / 21 ms | 16 / 28 / 42 ms |
@@ -35,7 +34,7 @@ entity pages are those whose data it reads from disk.
 - **Host:** a MacBook Pro (Apple M3 Pro), with Docker Desktop 29.9's VM given 12 CPUs and 7.65 GiB of memory, running
   the Docker Compose stack.
 - **Loads:** the stage times are the load job's own, as the admin Status page shows them.
-- **Memory and CPU:** `docker stats --no-stream`, once the load and the Usage table's build had finished, then again
+- **Memory:** `docker stats --no-stream`, once the load and the Usage table's build had finished, then again
   after the queries.
 - **Queries:** one client, in sequence, over HTTP to the app's port, timing each whole response:
   - **Autocomplete:** the suggestions fragment (`/_browl/search?suggest=1&q=…`) for every two-letter string over

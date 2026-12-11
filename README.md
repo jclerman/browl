@@ -70,7 +70,7 @@ Advanced search, with its filters.
 browl scales well. NCBITaxon has 36× RadLex's triples (24 million against 0.67 million) and 63× its classes, yet
 hosting it takes less than 3× the memory: about 4.4 GiB in all, against 1.6 GiB. Search is just as fast on both:
 autocomplete answers in 17 ms at p95 on each, measured end to end over HTTP. An entity page takes 17 ms at the median
-on NCBITaxon, against 13 ms on RadLex. Idle, browl uses under 1% of a CPU.
+on NCBITaxon, against 13 ms on RadLex.
 
 A smaller ontology fits a small VM: one site serves RadLex from a 2-core, 4 GB Linode shared with other services, with
 smaller heaps than the defaults, swap, and no reasoner.
