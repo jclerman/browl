@@ -444,8 +444,9 @@ The database is the job state's source of truth, so nothing here ties browl to o
 | **pre-caching** | A few bulk SPARQL queries fetch the whole-ontology data, and the derived SQLite database is built from them ([2.5](#25-derived-data-pre-caching)). Each generation has its own file, `DATA_DIR/derived/{generation}.sqlite3`, written as a temporary file beside it and renamed into place once complete (after an `fsync`), so a file at its final name is always whole and never written again, and readers never see one change. If pre-caching fails, the temporary file is deleted and the previous generation's file stays (P-9). |
 | **ready** | The new generation number is recorded; pages are served again. Then, still under the job lock, every other generation's derived file, and any temporary file a build left, is deleted (P-9). |
 
-Uberon goes from upload file to ready in 7 s without reasoning, measured end to end; NCBITaxon is estimated at about
-5 minutes ([S-4 findings](../research/S-4/README.md)).
+Uberon went from upload file to ready in 7 s without reasoning, measured end to end in S-4
+([findings](../research/S-4/README.md)), which estimated NCBITaxon at about 5 minutes. With today's pre-caching,
+NCBITaxon takes 9 minutes, and RadLex 20 s ([BENCHMARKS.md](BENCHMARKS.md)).
 
 **Gzipped files** (P-29a). An upload or import may be gzipped, named for its syntax and then `.gz` (`ontology.ttl.gz`;
 `.owl.gz` is RDF/XML). Uploading a compressed file saves a slow connection most of the transfer: gzip shrinks an
