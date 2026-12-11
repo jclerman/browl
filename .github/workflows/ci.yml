@@ -30,6 +30,7 @@ jobs:
       # With the history and tags, from which the versioning plugin sets the installed browl's version.
       - uses: actions/checkout@v7
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       # Installed before setup-python so setup-python can cache Poetry's venvs.
@@ -177,6 +178,7 @@ jobs:
       # With the history and tags, from which browl's version is computed.
       - uses: actions/checkout@v7
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       # As `make up` computes it, for the app's image; Bake and the checks below read it from the environment. Outside a
@@ -217,24 +219,8 @@ jobs:
             fuseki.cache-to=type=gha,scope=fuseki,mode=max
             sandbox.cache-from=type=gha,scope=app
 
-      # .env.example's settings: a local BASE_URL, authentication off.
-      - name: Start the services and wait until they're healthy
-        run: |
-          cp .env.example .env
-          docker compose up -d --no-build --wait --wait-timeout 120
-
-      # The app reaches Fuseki and reports the version computed above; Java, ROBOT and Jena are in the images; the
-      # sandbox is isolated; Fuseki is unreachable from the host and keeps its datasets; the app outlives Fuseki.
-      - name: Check the services
-        run: scripts/check-stack.sh "$BROWL_VERSION"
-
-      - name: Show the services' logs
-        if: failure()
-        run: docker compose logs
-
-      - name: Stop the services
-        if: always()
-        run: docker compose down -v
+      - name: Start and check the services
+        run: scripts/run-stack-checks.sh "$BROWL_VERSION"
 
   # The check that branch protection requires: one stable name, whatever the jobs above are. It must run even when a
   # job fails (a skipped required check counts as passing), so it checks the results explicitly.

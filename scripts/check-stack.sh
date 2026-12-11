@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Check a running Compose stack of browl's images: CI's images job and the release workflow run it after `docker compose
-# up --wait`. Usage: scripts/check-stack.sh VERSION, the version the app must report. It uses the Compose project
-# Docker Compose would (COMPOSE_PROJECT_NAME, else docker-compose.yml's), and stops Fuseki at the end.
+# Check a running Compose stack of browl's images, as scripts/run-stack-checks.sh starts it. Usage:
+# scripts/check-stack.sh VERSION, the version the app must report. Stops Fuseki at the end.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -33,7 +32,12 @@ curl -fsS "$app/_browl/health" | jq -e '.fuseki == "up"'
 
 # The version the image was built with, not the Dockerfile's default.
 check "Check the app's version"
-curl -fsS "$app/_browl/api/v1/info" | jq -e --arg v "$version" '.version == $v'
+reported=$(curl -fsS "$app/_browl/api/v1/info" | jq -r .version)
+if [ "$reported" != "$version" ]; then
+    echo "The app reports version $reported, not $version" >&2
+    exit 1
+fi
+echo "$reported"
 
 check "Check Java and the tools in the images"
 docker compose exec -T app sh -c \
@@ -97,7 +101,7 @@ docker compose stop fuseki
 curl -fsS "$app/_browl/health" | jq -e '.fuseki == "down"'
 docker compose exec -T app curl -fsS http://localhost:8000/_browl/health
 
-# Ends the last check's output, which has no newline of its own.
+# The health route's JSON, above, ends without a newline.
 echo
 if [ -n "$group" ]; then echo "::endgroup::"; fi
 echo "All checks passed"
