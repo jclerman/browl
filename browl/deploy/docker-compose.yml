@@ -1,7 +1,8 @@
 # browl's services (DESIGN.md §2.1, O-1): the app, Fuseki, and the sandbox the app runs ROBOT in, from the images
-# published for the release BROWL_IMAGE_TAG (docs/manual/operator.md). Packaged with browl, and defined only here: the
-# repo's docker-compose.yml builds these services from source. Settings (§2.12) come from .env in the project
-# directory, this file's own unless --project-directory names another; see .env.example.
+# published for a release (docs/manual/operator.md): BROWL_IMAGE_TAG if set, else the package's own version, which
+# building the package writes over the images' 0.0.0 (pyproject.toml's substitution). Packaged with browl, and defined
+# only here: the repo's docker-compose.yml builds these services from source. Settings (§2.12) come from .env in the
+# project directory, this file's own unless --project-directory names another; see .env.example.
 name: browl
 
 # The sandbox's socket, on the `sandbox` volume.
@@ -16,7 +17,7 @@ x-healthcheck-timing: &healthcheck-timing
 
 services:
   app:
-    image: &app-image ghcr.io/jclerman/browl:${BROWL_IMAGE_TAG:?set BROWL_IMAGE_TAG to browl's release, e.g. 0.2.0}
+    image: &app-image ghcr.io/jclerman/browl:${BROWL_IMAGE_TAG:-0.0.0}
     env_file:
       - path: .env
         required: false
@@ -43,7 +44,7 @@ services:
     restart: unless-stopped
 
   fuseki:
-    image: ghcr.io/jclerman/browl-fuseki:${BROWL_IMAGE_TAG:?set BROWL_IMAGE_TAG to browl's release, e.g. 0.2.0}
+    image: ghcr.io/jclerman/browl-fuseki:${BROWL_IMAGE_TAG:-0.0.0}
     # No published ports: the admin protocol is open to anything that reaches Fuseki (docker/fuseki/shiro.ini).
     environment:
       # The heap: 1g holds NCBITaxon's bulk queries with about 2x headroom; raise it for larger ontologies or large

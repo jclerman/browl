@@ -10,5 +10,3 @@ include:
       - docker/build.yml
     # So their relative paths, such as the app's .env and the builds' contexts, are this directory's.
     project_directory: .
-    # The images' tag, which the packaged file requires though the builds replace its images.
-    env_file: docker/build.env
