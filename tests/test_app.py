@@ -1,6 +1,8 @@
 """Tests for the FastAPI application and its health route."""
 
 import asyncio
+import os
+import subprocess
 from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -9,6 +11,7 @@ from typing import Any
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from packaging.version import Version
 
 import browl
 import browl.app
@@ -130,11 +133,16 @@ def test_create_app_loads_settings(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_api_docs_show_title_and_version(client: TestClient) -> None:
     """Check that the OpenAPI schema, which the Swagger page shows, has browl's title and version.
 
-    The version is the one installed, which the versioning plugin set from git, not pyproject.toml's placeholder.
+    The version is the one installed, which the versioning plugin set from git. In CI, which installs browl just before
+    the tests, it's also the version scripts/version.sh gives the checkout; locally, it may be from an older install.
     """
     info = client.get("/_browl/admin/openapi.json").json()["info"]
     assert info["title"] == "OWL Ontology Browser"
-    assert info["version"] == browl.__version__ != "0.0.0"
+    assert info["version"] == browl.__version__
+    Version(browl.__version__)  # raises InvalidVersion unless it's a PEP 440 version
+    if os.environ.get("CI"):
+        script = Path(__file__).parent.parent / "scripts" / "version.sh"
+        assert browl.__version__ == subprocess.run([script], check=True, capture_output=True, text=True).stdout.strip()
 
 
 @pytest.mark.parametrize(("root_path", "servers"), [("", None), ("/site", [{"url": "/site"}])])

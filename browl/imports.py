@@ -312,8 +312,16 @@ def fetch_client(allowed: AddressCheck | None = None) -> httpx2.AsyncClient:
         follow_redirects=True,
         max_redirects=MAX_REDIRECTS,
         timeout=httpx2.Timeout(CONNECT_TIMEOUT_S, read=IDLE_S),
-        headers={"Accept": ACCEPT, "User-Agent": f"browl/{browl.__version__}"},
+        headers={"Accept": ACCEPT, "User-Agent": user_agent()},
     )
+
+
+def user_agent() -> str:
+    """Return the User-Agent for fetching imports: browl's public version, without the local part after a `+`.
+
+    The local part names the commit and whether it had uncommitted changes, which other hosts needn't learn.
+    """
+    return f"browl/{browl.__version__.partition('+')[0]}"
 
 
 class FetchError(Exception):
