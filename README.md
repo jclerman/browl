@@ -22,9 +22,10 @@ For people browsing the ontology (no account needed):
   node's children and of all its descendants. Each entity page has a local tree of its ancestors and children.
 - **Individuals**: a list of every named individual, with its types, and on each class a tab of its direct
   individuals.
-- **Search**: suggestions as you type, matching names, IDs and synonyms by any word's start, ignoring case and
-  accents; and an Advanced search page with filters by entity type and annotation property, optionally including
-  values entailed through sub-properties.
+- **Autocomplete search**, fast even on large ontologies: suggestions as you type, from labels, IDs and synonyms,
+  matching the start of any word and ignoring case and accents. A suggestion found through a synonym shows the
+  synonym and the entity's name. An Advanced search page lists every result, with filters by entity type and
+  annotation property, optionally including values entailed through sub-properties.
 - **The home page**: the ontology's IRI, version, annotations, imports, prefixes, entity and axiom counts, and the
   reasoner applied.
 
@@ -44,8 +45,13 @@ For operators:
 
 ## Screenshots
 
-From a small demo ontology. The [user's guide](docs/manual/user.md) and [admin's guide](docs/manual/admin.md) have
-more.
+Autocomplete on [RadLex](https://www.rsna.org/practice-tools/data-tools-and-standards/radlex-radiology-lexicon) (48,000
+classes): "kid" matches labels (kidney, kidney mass, …) and synonyms (*kidney stone* → renal calculus).
+
+![Suggestions for "kid" on RadLex: seven classes whose labels start with kidney, then three found by a synonym, each shown as the synonym, in italics, then an arrow and the class's name: kidney lobes → set of kidney lobes, kidney stone → renal calculus, kidney cortex → cortex of kidney](docs/screenshots/autocomplete-radlex.png)
+
+The rest are from a small demo ontology. The [user's guide](docs/manual/user.md) and
+[admin's guide](docs/manual/admin.md) have more.
 
 An entity page: its local hierarchy, annotations and logical axioms.
 
@@ -58,6 +64,28 @@ The class tree, with counts of children and descendants.
 Advanced search, with its filters.
 
 ![The Advanced search page for "dog": filters by entity type, property and values on the left, results on the right](docs/manual/screenshots/search-results.png)
+
+## Performance and footprint
+
+browl is light enough for a small VM: one site serves RadLex from a 2-core, 4 GB Linode it shares with other
+services, peaking near 3 GB during a load.
+
+Measured on RadLex 4.5-dev (48,000 classes, 666,000 triples, a 52 MB RDF/XML file), without a reasoner, on a Mac
+laptop's Docker VM, end to end over HTTP:
+
+| | |
+| --- | --- |
+| Memory, idle, with RadLex loaded | About 1.6 GiB in all: the app 850 MiB (with its three render workers), Fuseki 700 MiB, the sandbox 40 MiB |
+| CPU, idle | Under 1% |
+| Loading, upload to serving | 20 s: 5 s building the triple store, 12 s computing names, hierarchy counts and the search index |
+| Autocomplete, 421 queries of 2–3 letters | 15 ms at the median, 17 ms at p95 |
+| Advanced search results, 121 queries | 16 ms at the median, 20 ms at p95 |
+| Entity page, first view (uncached), 400 classes | 13 ms at the median, 24 ms at p95, 82 ms at most |
+
+At larger scale ([design doc](docs/DESIGN.md)): Uberon loads in 7 s and NCBITaxon (2.6 million classes) in about 4–5
+minutes; Fuseki needs only about 500 MiB of heap for NCBITaxon. ELK classifies Uberon in 13 s within 1 GB, and
+NCBITaxon in about 6.5 minutes with a 16 GB heap. The [operator's guide](docs/manual/operator.md#requirements) has
+the requirements in full.
 
 ## Architecture
 
