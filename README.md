@@ -8,18 +8,56 @@ implied by its IRI.
 **Status:** usable, but short of v1. What's left is tracked in the implementation plan in
 [`docs/DESIGN.md`](docs/DESIGN.md#3-implementation-plan).
 
-## Features (planned for v1)
+## Features
 
-- A home page with the ontology's metadata: IRI, version, annotations, imports, entity counts, and the reasoner applied.
-- A page for each entity: its annotations, and its logical axioms in Manchester syntax, with every entity mentioned
-  shown as a link. A Usage tab lists the axioms in which other entities refer to it.
-- Collapsible hierarchy trees for classes and for each property type, with counts of immediate children and of all
-  descendants.
-- Autocomplete search over entity names, filterable by entity type and by name property, optionally including values
-  entailed through sub-properties.
-- An admin page for uploading the ontology (RDF/XML, Turtle or OWL Functional Syntax, optionally gzipped), optionally
-  classified first with the [ELK](https://github.com/liveontologies/elk-reasoner) or
-  [HermiT](https://github.com/owlcs/hermit-reasoner) reasoner. Admins sign in with Google.
+For people browsing the ontology (no account needed):
+
+- **A page for every entity**: every declared class, property and named individual, at a URL implied by its IRI, so
+  an ontology can use the site as its IRIs' home. Each page shows the entity's annotations, grouped by property, with
+  annotations on annotations; and its logical axioms in Manchester syntax, color-coded and broken across lines by
+  their structure. Every entity mentioned is a link to its page.
+- **Usage**: a tab listing the axioms in which other entities refer to this one, grouped by the entity that states
+  them, with a count, in pages.
+- **Hierarchies**: collapsible, keyboard-navigable trees for classes and for each kind of property, with counts of each
+  node's children and of all its descendants. Each entity page has a local tree of its ancestors and children.
+- **Individuals**: a list of every named individual, with its types, and on each class a tab of its direct
+  individuals.
+- **Search**: suggestions as you type, matching names, IDs and synonyms by any word's start, ignoring case and
+  accents; and an Advanced search page with filters by entity type and annotation property, optionally including
+  values entailed through sub-properties.
+- **The home page**: the ontology's IRI, version, annotations, imports, prefixes, entity and axiom counts, and the
+  reasoner applied.
+
+For admins and programs:
+
+- **Loading an ontology**: upload RDF/XML, Turtle or OWL Functional Syntax, optionally gzipped, optionally classified
+  first with the [ELK](https://github.com/liveontologies/elk-reasoner) or
+  [HermiT](https://github.com/owlcs/hermit-reasoner) reasoner. The ontology's imports are fetched and served beside
+  it. A status page follows each load stage by stage; small ontologies load in seconds, and NCBITaxon (2.6 million
+  classes) in minutes.
+- **Sign-in with Google** for admins, who manage the list of admins in the UI.
+- **A JSON API** serving what the pages show, with interactive docs, and API tokens that admins create and revoke.
+
+For operators:
+
+- **Docker Compose or Kubernetes**: three containers, with the reasoner in a sandbox that has no network.
+
+## Screenshots
+
+From a small demo ontology. The [user's guide](docs/manual/user.md) and [admin's guide](docs/manual/admin.md) have
+more.
+
+An entity page: its local hierarchy, annotations and logical axioms.
+
+![The page of the class "dog": its hierarchy column on the left, then its annotations (labels in three languages, a cross-reference, a definition with its source, synonyms) and its logical axioms](docs/manual/screenshots/entity-overview.png)
+
+The class tree, with counts of children and descendants.
+
+![The class tree, with living thing, animal, pet, vertebrate and mammal open, each node with its counts of children and descendants](docs/manual/screenshots/tree.png)
+
+Advanced search, with its filters.
+
+![The Advanced search page for "dog": filters by entity type, property and values on the left, results on the right](docs/manual/screenshots/search-results.png)
 
 ## Architecture
 
