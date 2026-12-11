@@ -89,11 +89,12 @@ if [ -d "$(dirname "$0")/../.poetry/plugins/poetry_dynamic_versioning" ]; then
 else
     fail "poetry-dynamic-versioning (run \`make install\`)"
 fi
-if git describe --tags --match '[0-9]*.[0-9]*.[0-9]*' >/dev/null 2>&1; then
-    ok "a release tag (browl's version: $("$(dirname "$0")/version.sh"))"
-else
-    warn "a release tag (run \`git fetch --tags\`): without one, browl's version counts from 0.0.0"
-fi
+version=$("$(dirname "$0")/version.sh" 2>/dev/null)
+case $version in
+    0.0.0+unknown) warn "a usable git checkout: without one, browl's version is 0.0.0+unknown" ;;
+    0.0.0*) warn "a release tag (run \`git fetch --tags\`): without one, browl's version counts from 0.0.0" ;;
+    *) ok "a release tag (browl's version: $version)" ;;
+esac
 
 echo "Optional (CI has them):"
 

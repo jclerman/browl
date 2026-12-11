@@ -16,18 +16,19 @@ requires-poetry = ">=2.5.1"
 version = "0.0.0"
 
 [tool.poetry.requires-plugins]
-# `poetry install` and `poetry sync` install it into .poetry/plugins, for the commands after them. poetry.lock doesn't
-# cover plugins, so it's pinned exactly, as in [build-system]; its own dependencies are left to it.
+# Pinned exactly, as in [build-system], since poetry.lock doesn't cover plugins (docs/CODING-STANDARDS.md, Versions).
 poetry-dynamic-versioning = { version = "==1.10.1", extras = ["plugin"] }
 
-# scripts/version.sh computes the same version without Poetry; tests/test_version.py checks that they agree.
+# scripts/version.sh computes the same version without Poetry: change them together.
 [tool.poetry-dynamic-versioning]
 enable = true
 vcs = "git"
 # Release tags: plain semver, with no leading v.
 pattern = '^(?P<base>\d+\.\d+\.\d+)$'
+# The highest release tag merged into HEAD, not the nearest, so a merged hotfix's lower tag doesn't win.
+highest-tag = true
 style = "pep440"
-# Between releases, e.g. 0.1.0.post25.dev0+g2b1c719: "g" for git, as git describe has it.
+# "g" for git, as git describe has it.
 commit-prefix = "g"
 # Uncommitted changes to tracked files add .dirty; untracked files, such as a local .python-version, don't.
 dirty = true
@@ -161,8 +162,7 @@ allowed-confusables = ["–"]
 # Which docstring style D enforces (Google style, per AGENTS.md).
 convention = "google"
 
-# The plugin's backend wraps poetry-core's, so builds that don't go through Poetry (`pip install .`, `python -m build`)
-# get the version from git too. The plugin's version matches [tool.poetry.requires-plugins].
+# The plugin's backend wraps poetry-core's, so builds without Poetry (`pip install .`) get the version from git too.
 [build-system]
 requires = ["poetry-core>=2.5.0,<3.0.0", "poetry-dynamic-versioning==1.10.1"]
 build-backend = "poetry_dynamic_versioning.backend"
