@@ -10,13 +10,15 @@ dynamic = ["version", "dependencies"]
 
 [tool.poetry]
 requires-poetry = ">=2.5.1"
-# A placeholder: poetry-dynamic-versioning sets the version from git (docs/CODING-STANDARDS.md, Versions).
-
-# `poetry install` and `poetry sync` install it into .poetry/plugins, for the commands after them.
+# A placeholder: poetry-dynamic-versioning sets it from git (docs/CODING-STANDARDS.md, Versions). Keep it last in the
+# table, with no comment after it: the plugin restores this file after each Poetry command, moving `version` to the
+# table's end, after any comments there.
 version = "0.0.0"
 
 [tool.poetry.requires-plugins]
-poetry-dynamic-versioning = { version = "^1.10.1", extras = ["plugin"] }
+# `poetry install` and `poetry sync` install it into .poetry/plugins, for the commands after them. poetry.lock doesn't
+# cover plugins, so it's pinned exactly, as in [build-system]; its own dependencies are left to it.
+poetry-dynamic-versioning = { version = "==1.10.1", extras = ["plugin"] }
 
 # scripts/version.sh computes the same version without Poetry; tests/test_version.py checks that they agree.
 [tool.poetry-dynamic-versioning]
@@ -159,6 +161,8 @@ allowed-confusables = ["–"]
 # Which docstring style D enforces (Google style, per AGENTS.md).
 convention = "google"
 
+# The plugin's backend wraps poetry-core's, so builds that don't go through Poetry (`pip install .`, `python -m build`)
+# get the version from git too. The plugin's version matches [tool.poetry.requires-plugins].
 [build-system]
-requires = ["poetry-core>=2.5.0,<3.0.0"]
-build-backend = "poetry.core.masonry.api"
+requires = ["poetry-core>=2.5.0,<3.0.0", "poetry-dynamic-versioning==1.10.1"]
+build-backend = "poetry_dynamic_versioning.backend"

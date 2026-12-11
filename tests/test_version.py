@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
@@ -118,3 +119,19 @@ def test_script_matches_plugin(repo: Path, make_state: Callable[[Path], str]) ->
     expected = make_state(repo)
     assert plugin_version(repo) == expected
     assert script_version(repo) == expected
+
+
+def test_build_requirements_match_plugins() -> None:
+    """Check that the build backend's requirements pin the same plugin versions as Poetry installs.
+
+    poetry.lock doesn't cover either, so each is pinned exactly; if they differed, `pip install .` and `poetry build`
+    could compute different versions.
+    """
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    plugins = {
+        name: spec["version"] if isinstance(spec, dict) else spec
+        for name, spec in pyproject["tool"]["poetry"]["requires-plugins"].items()
+    }
+    requires = pyproject["build-system"]["requires"]
+    assert all(spec.startswith("==") for spec in plugins.values())
+    assert {f"{name}{spec}" for name, spec in plugins.items()} <= set(requires)

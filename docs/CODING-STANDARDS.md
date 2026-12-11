@@ -138,7 +138,13 @@ instructions specific to coding agents. Requirements and architecture are in [`D
 
 - **A release's version is set by tagging** its commit with plain semver, without a `v` (`0.2.0`). browl's version
   comes from git: poetry-dynamic-versioning sets it when Poetry installs or builds browl (`pyproject.toml`'s `version`
-  is a placeholder). A build from the tag gets the tag's version.
+  is a placeholder), and its build backend does the same for builds without Poetry (`pip install .`). A build from the
+  tag gets the tag's version.
+- poetry.lock doesn't cover the plugin or the build backend's requirements, so `pyproject.toml` pins the plugin
+  exactly, in both `[tool.poetry.requires-plugins]` and `[build-system]`, and leaves its own dependencies to it;
+  `tests/test_version.py` checks that the two pins agree. Bump them together, then run `make install`. Keep `version`
+  last in `[tool.poetry]`: the plugin rewrites the file during each Poetry command, and moves the key to the table's
+  end when it restores it.
 - Between releases, a build gets a PEP 440 development version that sorts after the last release:
   `0.1.0.post25.dev0+g2b1c719` is 25 commits after `0.1.0`, at commit `2b1c719`. Uncommitted changes to tracked files
   add `.dirty`.
