@@ -1,8 +1,9 @@
 name: Release
 
 # Publishing a GitHub release, whose tag is the version (docs/CODING-STANDARDS.md, Versions), publishes browl's images
-# to GHCR: the app's, which the sandbox uses too, and Fuseki's, each for amd64 and arm64. The actions are pinned by
-# commit, as they run with a token that can push the images; Dependabot updates them (.github/dependabot.yml).
+# to GHCR: the app's, which the sandbox uses too, and Fuseki's, each for amd64 and arm64. Then it publishes the Python
+# package to TestPyPI, and once approved, to PyPI. The actions are pinned by commit, as they run with tokens that can
+# publish; Dependabot updates them (.github/dependabot.yml).
 on:
   release:
     types: [published]
@@ -243,3 +244,93 @@ jobs:
           subject-digest: ${{ steps.tag.outputs.fuseki }}
           push-to-registry: true
           create-storage-record: false
+
+  package:
+    name: Build the Python package
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Poetry
+        run: pipx install poetry==2.5.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # Built with Poetry and the plugin pyproject.toml pins, not with an isolated pip build, which would resolve the
+      # build backend's requirements afresh (docs/CODING-STANDARDS.md, Versions). The first command installs the
+      # plugin, with browl but none of its dependencies; the plugin loads from the next.
+      - name: Build the sdist and wheel
+        run: |
+          poetry install --only-root
+          poetry build
+
+      # The version is the tag, written into the packaged compose file's image tags and the README's links.
+      - name: Check the packages
+        run: |
+          set -x  # to show which check failed
+          test "$(ls dist)" = "$(printf '%s\n' "browl-$TAG-py3-none-any.whl" "browl-$TAG.tar.gz")"
+          wheel="dist/browl-$TAG-py3-none-any.whl"
+          test "$(unzip -p "$wheel" browl/deploy/docker-compose.yml | grep -Fc "\${BROWL_IMAGE_TAG:-$TAG}")" = 2
+          unzip -p "$wheel" '*.dist-info/METADATA' > "$RUNNER_TEMP/METADATA"
+          grep -Fq "]: https://github.com/jclerman/browl/blob/$TAG/" "$RUNNER_TEMP/METADATA"
+          if grep -E ']: https://[^ ]*jclerman/browl/(blob/)?main/' "$RUNNER_TEMP/METADATA"; then exit 1; fi
+          pipx run twine==7.0.0 check --strict dist/*
+
+      # Kept as long as the PyPI job may wait for approval.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: python-package
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  # Every release, as a check of the upload before PyPI's, which can't be redone: PyPI never takes a version twice.
+  # Trusted publishing (OIDC) to the project's publisher on TestPyPI, for this workflow and environment; no token is
+  # stored. A version already there, from an earlier run, is skipped.
+  testpypi:
+    name: Publish to TestPyPI
+    needs: package
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/browl/${{ github.event.release.tag_name }}/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: python-package
+          path: dist
+
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true
+
+  # After the images are tagged, which the package's compose file runs, and once a reviewer approves: the pypi
+  # environment requires one. As for TestPyPI, with PyPI's trusted publisher.
+  pypi:
+    name: Publish to PyPI
+    needs: [publish, testpypi]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/browl/${{ github.event.release.tag_name }}/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: python-package
+          path: dist
+
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3

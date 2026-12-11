@@ -140,14 +140,17 @@ To use them instead of building, follow the steps above, with these in place of 
 (#241) will replace them.
 
 - **Step 1: install browl** at the release you want, in a virtual environment in a directory for the deployment. It
-  needs Python 3.12 or later: check `python3 --version`, or name the version, as here. Until browl is on PyPI (#242),
-  pip installs it from the release's tag, with git (pipx needs a command, which #241 adds):
+  needs Python 3.12 or later: check `python3 --version`, or name the version, as here. pip installs it from PyPI
+  (pipx needs a command, which #241 adds):
 
   ```sh
   mkdir browl && cd browl
   python3.12 -m venv .venv
-  .venv/bin/pip install "browl @ git+https://github.com/jclerman/browl@0.2.0"
+  .venv/bin/pip install browl==0.2.0
   ```
+
+  Releases from before browl was on PyPI, such as 0.2.0a1, install from their tag with git instead:
+  `.venv/bin/pip install "browl @ git+https://github.com/jclerman/browl@0.2.0a1"`.
 
   On Windows, the virtual environment's programs are in `.venv\Scripts\`, not `.venv/bin/`.
 
@@ -323,7 +326,7 @@ make up
 ```
 
 With the [published images](#using-the-published-images), install the new release in the deployment's directory,
-`.venv/bin/pip install "browl @ git+https://github.com/jclerman/browl@0.2.1"`, update `BROWL_IMAGE_TAG` in `.env` if you
+`.venv/bin/pip install browl==0.2.1`, update `BROWL_IMAGE_TAG` in `.env` if you
 set it, and the digests in `docker-compose.digests.yml` if you pin them, then `browl_compose pull` and
 `browl_compose up -d`.
 

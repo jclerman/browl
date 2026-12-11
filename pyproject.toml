@@ -7,6 +7,27 @@ license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dynamic = ["version", "dependencies"]
+keywords = ["owl", "ontology", "semantic web", "rdf", "sparql", "linked data", "fastapi"]
+# No license classifier: PEP 639 forbids one alongside the license expression above.
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Web Environment",
+    "Framework :: FastAPI",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Internet :: WWW/HTTP :: Dynamic Content",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+]
+
+[project.urls]
+Homepage = "https://github.com/jclerman/browl"
+Documentation = "https://github.com/jclerman/browl/blob/main/docs/manual/MANUAL.md"
+Source = "https://github.com/jclerman/browl"
+Issues = "https://github.com/jclerman/browl/issues"
+Changelog = "https://github.com/jclerman/browl/releases"
 
 [tool.poetry]
 requires-poetry = ">=2.5.1"
@@ -43,6 +64,17 @@ ignore-untracked = true
 path = "browl/deploy"
 files = ["docker-compose.yml"]
 patterns = ['(\$\{BROWL_IMAGE_TAG:-)0\.0\.0(\})']
+
+# And over `main` in the README's links into the repo, which are absolute so they work on PyPI, so each release's page
+# there links to its own tag's files. A build between releases gets links to a tag that doesn't exist; only releases
+# are published. tests/test_readme.py checks the links.
+[[tool.poetry-dynamic-versioning.substitution.folders]]
+path = "."
+files = ["README.md"]
+patterns = [
+    '(https://github\.com/jclerman/browl/blob/)main(/)',
+    '(https://raw\.githubusercontent\.com/jclerman/browl/)main(/)',
+]
 
 [[tool.poetry.source]]
 name = "PyPI"

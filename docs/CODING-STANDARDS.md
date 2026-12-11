@@ -158,8 +158,8 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   the file during each Poetry command, and moves the key to the table's end when it restores it.
 - **Not pinned or hashed:** the plugin's own dependencies (dunamai, Jinja2, MarkupSafe; and tomlkit in builds without
   Poetry), which Poetry can't lock, as with Poetry itself in CI and the Dockerfile. So build release artifacts for
-  PyPI with `poetry build` in CI, from the plugin `make install` installed, not with an isolated pip build
-  (`python -m build`, `pip wheel`), which resolves the backend's requirements afresh.
+  PyPI with `poetry build` in CI, with the plugin Poetry installs from `[tool.poetry.requires-plugins]`, not with an
+  isolated pip build (`python -m build`, `pip wheel`), which resolves the backend's requirements afresh.
 - The images are built without `.git`: `make up` and `make images` compute the version on the host, as `make version`
   prints it, with `scripts/version.sh`, which needs no Poetry, and pass it to the build as `BROWL_VERSION`. A plain
   `docker compose build` gets the Dockerfile's default, `0.0.0+unknown`. So does `make up` outside a usable git
@@ -179,6 +179,18 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   promote a pre-release, tag the final on the same commit; the pre-release's release then can't be re-run, as the
   commit's version is now the final's. A package the workflow creates takes the repo's visibility, so both are public
   (as for `0.2.0a1`); if one ever isn't, make it public in its settings on GitHub, as there's no API for that.
+- The same workflow builds the sdist and wheel with `poetry build`, checks that their version is the tag, and
+  publishes them to TestPyPI, then, after the images are tagged, to PyPI. The PyPI job waits for a reviewer's approval
+  (the `pypi` environment's protection rule): approve it under the run's "Review deployments". PyPI never takes a
+  version twice, so check the TestPyPI upload first (`pip install --index-url https://test.pypi.org/simple/
+  --extra-index-url https://pypi.org/simple/ browl==X.Y.Z` in a fresh venv); to skip PyPI for a release, reject the
+  job. Both use trusted publishing, with no stored token: each index has a publisher for this repo,
+  `release.yml` and its environment (`testpypi`, `pypi`). Pip installs a pre-release only when asked for (`--pre`, or
+  its exact version). The README's links into the repo are absolute, for PyPI's page; a build points them at its
+  version's tag, and `tests/test_readme.py` checks them.
+- **The steps:** tag the commit and push the tag; draft a GitHub release for it (marked pre-release just when the tag
+  is a pre-release's) and publish it; wait for the images and the TestPyPI upload, check the latter, and approve the
+  PyPI job.
 - The release workflow's actions are pinned by commit, and the Dockerfiles' base images by digest; Dependabot updates
   both, and CI's actions, weekly (`.github/dependabot.yml`).
 
