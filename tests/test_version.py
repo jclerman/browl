@@ -43,6 +43,12 @@ def script_version(project: Path) -> str:
     return run(project, "scripts/version.sh")
 
 
+def copy_scripts(project: Path, *names: str) -> None:
+    """Copy scripts, and the release tags' grammar they read, to a project's scripts directory."""
+    for name in (*names, "tag-grammar.sh"):
+        shutil.copy(ROOT / "scripts" / name, project / "scripts")
+
+
 def test_script_matches_plugin_here(plugin: None) -> None:
     """Check that the script gives this checkout the version the plugin does."""
     assert script_version(ROOT) == plugin_version(ROOT)
@@ -59,7 +65,7 @@ def test_script_falls_back_outside_git(tmp_path: Path, monkeypatch: pytest.Monke
     """Check that outside a git checkout the script prints the images' default version, and warns, but succeeds."""
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.resolve().parent))
     (tmp_path / "scripts").mkdir()
-    shutil.copy(ROOT / "scripts" / "version.sh", tmp_path / "scripts")
+    copy_scripts(tmp_path, "version.sh")
     result = subprocess.run(["scripts/version.sh"], cwd=tmp_path, check=False, capture_output=True, text=True)
     assert (result.returncode, result.stdout) == (0, "0.0.0+unknown\n")
     assert "not in a usable git checkout" in result.stderr
@@ -83,7 +89,7 @@ def repo(plugin: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     project = tmp_path / "repo"
     (project / "scripts").mkdir(parents=True)
     shutil.copy(ROOT / "pyproject.toml", project)
-    shutil.copy(ROOT / "scripts" / "version.sh", project / "scripts")
+    copy_scripts(project, "version.sh")
     (project / ".poetry").symlink_to(PLUGINS)
     run(project, "git", "init", "--quiet", "--initial-branch=main")
     run(project, "git", "add", "pyproject.toml", "scripts")
@@ -251,6 +257,19 @@ def hotfix_merged(repo: Path) -> str:
 def test_script_matches_plugin(repo: Path, make_state: Callable[[Path], str]) -> None:
     """Check that the script and the plugin give the version expected of a repository's state."""
     expected = make_state(repo)
+    assert plugin_version(repo) == expected
+    assert script_version(repo) == expected
+
+
+@pytest.mark.parametrize(
+    "name", ["v0.2.0", "0.2.0rc01", "0.2.0c1", "0.2.0-rc1", "0.2.0.dev1", "0.2.0RC1", "0.2.0rc", "01.2.0", "0.02.0"]
+)
+def test_script_and_plugin_skip_other_tags(repo: Path, name: str) -> None:
+    """Check that the script and the plugin skip a tag that isn't a release's, though higher than the last release."""
+    tag(repo, "0.1.0")
+    commit(repo)
+    tag(repo, name)
+    expected = f"0.1.0.post2.dev0+g{commit(repo)}"
     assert plugin_version(repo) == expected
     assert script_version(repo) == expected
 

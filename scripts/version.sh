@@ -4,6 +4,8 @@
 
 set -e
 cd "$(dirname "$0")/.."
+# shellcheck source=scripts/tag-grammar.sh
+. scripts/tag-grammar.sh
 
 # No git, no checkout (a source tarball), or one git refuses (owned by another user): the images' default version.
 if ! git rev-parse --verify --quiet HEAD >/dev/null 2>&1; then
@@ -21,7 +23,7 @@ esac
 # The highest release tag (X.Y.Z, or a pre-release's X.Y.ZaN, bN or rcN) merged into HEAD, wherever it is in the
 # history, in PEP 440's order. sed puts a sort key before each: X.Y.Z, the stage (a 0, b 1, rc 2, a final 3), N.
 tag=$(git for-each-ref --merged HEAD --format='%(refname:strip=2)' refs/tags/ |
-    grep -Ex '[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)(0|[1-9][0-9]*))?' |
+    grep -Ex "$RELEASE_TAG" |
     sed -E -e 's/^[0-9.]+$/&.3.0 &/' -e 's/^([0-9.]+)a([0-9]+)$/\1.0.\2 &/' -e 's/^([0-9.]+)b([0-9]+)$/\1.1.\2 &/' \
         -e 's/^([0-9.]+)rc([0-9]+)$/\1.2.\2 &/' |
     sort -t . -k 1,1n -k 2,2n -k 3,3n -k 4,4n -k 5,5n | tail -n 1 | cut -d ' ' -f 2)
