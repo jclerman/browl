@@ -1,0 +1,23 @@
+# Keeps the pins current that nothing else updates: the workflows' actions (release.yml's by commit SHA) and the
+# Dockerfiles' base images (by tag and digest). One PR a week per ecosystem, with all its updates.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directories: [/, /docker/fuseki]
+    schedule:
+      interval: weekly
+    # Python's patch releases only: a newer Python in the image is a choice of its own.
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      base-images:
+        patterns: ["*"]
