@@ -93,7 +93,10 @@ The [operator's guide](docs/manual/operator.md#requirements) has the requirement
 - Data that needs the whole ontology (names, hierarchy counts, the search index) is computed once per load and stored in
   SQLite.
 - Deployed as three containers, the app, Fuseki and the sandbox: with Docker Compose, or on Kubernetes from the
-  [Kubernetes guide](docs/manual/kubernetes.md)'s example manifests.
+  [Kubernetes guide](docs/manual/kubernetes.md)'s example manifests. Each release's images are published to GitHub's
+  container registry for amd64 and arm64, with build attestations
+  ([Using the published images](docs/manual/operator.md#using-the-published-images)), or Compose builds them from
+  source.
 
 ## Documentation
 
