@@ -45,7 +45,7 @@ docker compose exec -T app sh -c \
 docker compose exec -T fuseki java -version
 
 # P-30: ROBOT and the OFN lister run in the sandbox, which has no network (no DNS either), none of the app's files but
-# the jobs volume, none of its settings, and the hardening docker-compose.yml gives it. Each network check passes only
+# the jobs volume, none of its settings, and the hardening the compose file gives it. Each network check passes only
 # on the error it expects.
 check "Check the sandbox's isolation"
 docker inspect "$(docker compose ps -q sandbox)" | jq -e '.[0] | .Config.User == "10001:10001"
