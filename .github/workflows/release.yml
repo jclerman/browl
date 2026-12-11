@@ -44,7 +44,7 @@ jobs:
           PRERELEASE: ${{ github.event.release.prerelease }}
         run: scripts/release-tag.sh "$TAG" "$PRERELEASE"
 
-      # So a release publishes only merged commits: main's, or a release branch's for a hotfix to an older line.
+      # So a release publishes only merged commits: main's, or a hotfix branch's for an older line.
       - name: Check that the commit is on main or a hotfix branch
         run: scripts/release-commit.sh
 
