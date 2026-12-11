@@ -23,9 +23,10 @@ poetry-dynamic-versioning = { version = "==1.10.1", extras = ["plugin"] }
 [tool.poetry-dynamic-versioning]
 enable = true
 vcs = "git"
-# Release tags: plain semver, with no leading v.
-pattern = '^(?P<base>\d+\.\d+\.\d+)$'
-# The highest release tag merged into HEAD, not the nearest, so a merged hotfix's lower tag doesn't win.
+# Release tags: X.Y.Z, with no leading v; pre-releases add PEP 440's aN, bN or rcN (0.2.0rc1).
+pattern = '^(?P<base>\d+\.\d+\.\d+)(?:(?P<stage>a|b|rc)(?P<revision>0|[1-9]\d*))?$'
+# The highest release tag merged into HEAD by PEP 440's order (a < b < rc < final), not the nearest, so a merged
+# hotfix's lower tag doesn't win.
 highest-tag = true
 style = "pep440"
 # "g" for git, as git describe has it.

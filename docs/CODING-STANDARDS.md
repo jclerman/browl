@@ -136,15 +136,17 @@ instructions specific to coding agents. Requirements and architecture are in [`D
 
 ## Versions
 
-- **A release's version is set by tagging** its commit with plain semver, without a `v` (`0.2.0`). browl's version
-  comes from git: poetry-dynamic-versioning sets it when Poetry installs or builds browl (`pyproject.toml`'s `version`
-  is a placeholder), and its build backend does the same for builds without Poetry (`pip install .`). A build from the
-  tag gets the tag's version.
+- **A release's version is set by tagging** its commit `X.Y.Z`, without a `v` (`0.2.0`). A pre-release's tag adds PEP
+  440's `aN`, `bN` or `rcN` (`0.2.0a1`, `0.2.0b1`, `0.2.0rc1`), so the tag is the version the wheel, the images and
+  `api/v1/info` report. browl's version comes from git: poetry-dynamic-versioning sets it when Poetry installs or builds
+  browl (`pyproject.toml`'s `version` is a placeholder), and its build backend does the same for builds without Poetry
+  (`pip install .`). A build from the tag gets the tag's version.
 - Between releases, a build gets a PEP 440 development version that sorts after the last release:
   `0.1.0.post25.dev0+g2b1c719` is 25 commits after `0.1.0`, at commit `2b1c719`. Uncommitted changes to tracked files
-  add `.dirty`; untracked files don't. The last release is the highest release tag merged into the commit, so a
-  hotfix's lower tag merged in later doesn't count; pre-release tags such as `0.2.0rc1` aren't release tags. With no
-  release tag (e.g. in a shallow clone), the version counts every commit from `0.0.0`.
+  add `.dirty`; untracked files don't. The last release is the highest release tag merged into the commit, in PEP
+  440's order (`0.2.0a1` < `0.2.0b1` < `0.2.0rc1` < `0.2.0rc10` < `0.2.0`), so a hotfix's lower tag merged in later
+  doesn't count. After a pre-release the count starts from it: `0.2.0rc1.post3.dev0+g2b1c719`, which sorts between
+  `0.2.0rc1` and `0.2.0`. With no release tag (e.g. in a shallow clone), the version counts every commit from `0.0.0`.
 - `make install` runs `poetry install --no-root`, which installs the plugin (Poetry installs a project's plugins at
   install) and the dependencies, then `poetry sync`, which installs browl with its version: a plugin loads only from
   the Poetry command after the one that installed it. The venv's editable install records the version, so
