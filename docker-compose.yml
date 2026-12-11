@@ -16,10 +16,9 @@ services:
   app:
     build: &app-build
       context: .
+      # Passed only when set, as `make up` sets it; otherwise the Dockerfile's default (docs/CODING-STANDARDS.md).
       args:
-        # browl's version, from git: `make up` sets it (scripts/version.sh). Without it, 0.0.0+unknown, as the
-        # Dockerfile's default.
-        BROWL_VERSION: ${BROWL_VERSION:-0.0.0+unknown}
+        - BROWL_VERSION
     env_file:
       - path: .env
         required: false

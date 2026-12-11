@@ -21,23 +21,23 @@ RUN curl -fsSL -o /jena.tar.gz \
     && tar -xzf /jena.tar.gz -C /jena --strip-components=1 \
     && rm -rf /jena/javadoc /jena/src-examples
 
-# A virtualenv with the locked runtime dependencies, then browl installed from its wheel; the final image gets only the
-# virtualenv. The dependencies are installed first, so their layer is reused when only browl's code changes.
-FROM ${PYTHON_IMAGE} AS python-build
+# A virtualenv with the locked runtime dependencies only, which the final image copies, then installs browl's wheel
+# into: browl's code and version change far more often than the dependencies, so only that small layer changes.
+FROM ${PYTHON_IMAGE} AS python-deps
 ENV POETRY_NO_INTERACTION=1 POETRY_VIRTUALENVS_IN_PROJECT=true
 RUN pip install --no-cache-dir poetry==2.5.1
 WORKDIR /app
 COPY pyproject.toml poetry.lock ./
 # Also installs the versioning plugin (pyproject.toml) for `poetry build`.
 RUN poetry install --only main --no-root
+
+FROM python-deps AS wheel
 COPY README.md LICENSE ./
 COPY browl ./browl
-# browl's version, which the plugin would take from git, but .git isn't sent: `make up` computes it on the host
-# (scripts/version.sh), and docker-compose.yml passes it. The default is wrong on purpose, so a build without it says so.
-# Declared here, so a new version doesn't invalidate the dependencies' layer.
+# Here, after the dependencies, since it changes at every commit. .git isn't sent, so `make up` passes the version
+# (docs/CODING-STANDARDS.md, Versions); the default is wrong on purpose, so a build without it says so.
 ARG BROWL_VERSION=0.0.0+unknown
-RUN POETRY_DYNAMIC_VERSIONING_BYPASS=${BROWL_VERSION} poetry build --format wheel \
-    && .venv/bin/pip install --no-cache-dir --no-deps dist/*.whl
+RUN POETRY_DYNAMIC_VERSIONING_BYPASS=${BROWL_VERSION} poetry build --format wheel
 
 FROM ${PYTHON_IMAGE}
 # Java 21 (Jena 6 needs it) from Debian, which backports its security fixes; curl is for the container health check;
@@ -55,7 +55,10 @@ RUN useradd --uid 10001 --user-group --create-home browl \
 
 COPY --from=downloads /robot.jar /opt/robot/robot.jar
 COPY --from=downloads /jena /opt/jena
-COPY --from=python-build /app/.venv /app/.venv
+COPY --from=python-deps /app/.venv /app/.venv
+# Mounted, not copied, so the wheel itself isn't left in a layer.
+RUN --mount=type=bind,from=wheel,source=/app/dist,target=/tmp/dist \
+    /app/.venv/bin/pip install --no-cache-dir --no-deps /tmp/dist/*.whl
 
 # JAVA_HOME is the link made above, since Debian names the JVM's directory after its own architecture names.
 # ROBOT_JAR and JENA_HOME match the settings' defaults; set here as well so the image says where its tools are.

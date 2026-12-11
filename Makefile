@@ -5,12 +5,12 @@
 # DEVELOPMENT
 ################################################################################
 
-# The first sync installs the versioning plugin (pyproject.toml) after Poetry has started, too late for browl itself, so
-# browl is installed again, with its version from git. Run it again to update the version an editable install recorded.
+# The first command also installs the versioning plugin (pyproject.toml), which loads only from the next one, so the
+# sync installs browl with its version from git (docs/CODING-STANDARDS.md, Versions).
 .PHONY: install
 install:  ## Install dependencies into the Poetry venv, matching poetry.lock, and the pre-commit git hook
+	poetry install --no-root
 	poetry sync
-	poetry install --only-root
 	poetry run pre-commit install
 
 .PHONY: doctor
@@ -168,20 +168,21 @@ check-schema-docs: $(TBLS) schema-dbs  ## Check that docs/schema/ matches the co
 # DEPLOYMENT
 ################################################################################
 
-# The images are built without .git, so the app's takes browl's version as a build argument (docker-compose.yml),
-# computed here from git without Poetry, which a deployment needn't have. A plain `docker compose build` gets
-# 0.0.0+unknown instead.
+# Sets BROWL_VERSION, browl's version from git, for the command after it: the app's image gets it as a build argument
+# (docs/CODING-STANDARDS.md, Versions). Shared by the targets below, so `make version` shows what the images get.
+WITH_VERSION = version=$$(scripts/version.sh) && export BROWL_VERSION=$$version &&
+
 .PHONY: up
 up:  ## Build the images, with browl's version from git, and start the services (docs/manual/operator.md)
-	version=$$(scripts/version.sh) && BROWL_VERSION=$$version docker compose up -d --build
+	$(WITH_VERSION) docker compose up -d --build
 
 .PHONY: images
 images:  ## Build the images, with browl's version from git, without starting them
-	version=$$(scripts/version.sh) && BROWL_VERSION=$$version docker compose build
+	$(WITH_VERSION) docker compose build
 
 .PHONY: version
 version:  ## Print browl's version from git, as the images get it
-	@scripts/version.sh
+	@$(WITH_VERSION) echo "$$BROWL_VERSION"
 
 ################################################################################
 # UTILS
