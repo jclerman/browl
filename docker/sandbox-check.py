@@ -132,8 +132,12 @@ async def imports_isolated(settings: Settings, directory: Path, iris: tuple[str,
             with_proxy = "with" if proxy else "without"
             what = f"{len(requests)} requests received" if iri.startswith("http:") else f"file found: {found}"
             print(f"{'ok' if ok else 'FAIL'}: {iri}, {with_proxy} the no-network JVM options: {what}")
+            # In the sandbox ROBOT must fail; in the control it fails on the file too, which isn't an ontology.
+            expected = "failed" if sandboxed or not iri.startswith("http:") else "succeeded"
+            outcome = "succeeded" if reason_ is None else "failed"
             lines = [line for line in (reason_ or "").splitlines() if iri in line]
-            print(f"  ROBOT {'succeeded' if reason_ is None else 'failed'}", *lines[:1], sep="\n  ")
+            note = " (as expected)" if outcome == expected else ""
+            print(f"  ROBOT {outcome}{note}", *lines[:1], sep="\n  ")
     return failures
 
 

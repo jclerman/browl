@@ -161,7 +161,7 @@ docker compose up -d --no-build
 ```
 
 Check `pull`'s output: since the services can also be built, some Compose versions only warn when a pull fails (e.g.
-while the packages are still private), saying the images must be built; `up` then fails with "No such image".
+for a version that has no images), saying the images must be built; `up` then fails with "No such image".
 `--no-build` stops Compose building an image that's missing instead of failing. The images report their own version,
 so there's no `make up`; with this override in place, `make up` would build images under the published names. (A
 packaged Compose file will replace this override: #240.)
