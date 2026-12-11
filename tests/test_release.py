@@ -61,10 +61,10 @@ def test_grammar_matches_pyproject() -> None:
 
 @pytest.fixture
 def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Return a git repository with one commit, with scripts/release-tag.sh."""
+    """Return a git repository with one commit, with scripts/release-tag.sh and scripts/release-commit.sh."""
     isolate_git(monkeypatch)
     (tmp_path / "scripts").mkdir()
-    copy_scripts(tmp_path, "release-tag.sh")
+    copy_scripts(tmp_path, "release-tag.sh", "release-commit.sh")
     run(tmp_path, "git", "init", "--quiet", "--initial-branch=main")
     commit(tmp_path)
     return tmp_path
@@ -113,6 +113,50 @@ def test_release_tag_refuses(checkout: Path, name: str, prerelease: str, error: 
     result = release_tag(checkout, name, prerelease)
     assert (result.returncode, result.stdout) == (1, "")
     assert error in result.stderr
+
+
+def release_commit(checkout: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run scripts/release-commit.sh."""
+    command = ["scripts/release-commit.sh", *args]
+    return subprocess.run(command, cwd=checkout, check=False, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize(
+    ("branches", "on"),
+    [
+        pytest.param(["main"], "origin/main", id="main"),
+        pytest.param(["release/0.1"], "origin/release/0.1", id="release-branch"),
+        pytest.param(["feature"], None, id="other-branch"),
+        pytest.param(["release-0.1"], None, id="release-prefix"),
+        pytest.param([], None, id="none"),
+    ],
+)
+def test_release_commit(checkout: Path, branches: list[str], on: str | None) -> None:
+    """Check that a release's commit, one past origin/main, passes just when a release branch or main has it."""
+    base = run(checkout, "git", "rev-parse", "HEAD")
+    commit(checkout)
+    run(checkout, "git", "update-ref", "refs/remotes/origin/main", base)
+    for branch in branches:
+        run(checkout, "git", "update-ref", f"refs/remotes/origin/{branch}", "HEAD")
+    result = release_commit(checkout)
+    if on:
+        assert (result.returncode, result.stdout) == (0, f"HEAD is on {on}\n")
+    else:
+        assert result.returncode == 1
+        assert "HEAD isn't on origin/main or an origin/release/* branch" in result.stderr
+
+
+def test_release_commit_behind_main(checkout: Path) -> None:
+    """Check that a commit that main has, though not at its tip, passes, and that one main hasn't fails."""
+    base = run(checkout, "git", "rev-parse", "HEAD")
+    commit(checkout)
+    run(checkout, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+    run(checkout, "git", "checkout", "--quiet", "--detach", base)
+    assert release_commit(checkout).returncode == 0
+    run(checkout, "git", "update-ref", "refs/remotes/origin/main", base)
+    other = commit(checkout)
+    assert (release_commit(checkout, other).returncode, release_commit(checkout, base).returncode) == (1, 0)
+    assert release_commit(checkout, "a", "b").returncode == 2
 
 
 APP = "ghcr.io/jclerman/browl"
