@@ -57,7 +57,7 @@ derived database. [DESIGN.md](../DESIGN.md#data-and-persistence) has the details
   | --- | --- | --- |
   | fuseki | Its heap (`FUSEKI_HEAP`) plus about 0.5 GiB. NCBITaxon (2.6 M classes) needs about 500 MiB of heap | 1.5 GiB |
   | sandbox | `REASONER_MAX_HEAP` plus about 0.5 GiB, only while a reasoner runs. ELK needs about 1 GiB for Uberon and 16 GiB for NCBITaxon | 8.5 GiB while reasoning |
-  | app | Its render workers, each about 210–230 MB (`RENDER_WORKERS` of them, each with a `RENDER_WORKER_HEAP` heap), plus the Python process, which builds the derived data after each load | About 0.75 GiB for the workers, plus the Python process: not yet measured; watch `docker stats` during your ontology's first load |
+  | app | Its render workers, each about 210–230 MB (`RENDER_WORKERS` of them, each with a `RENDER_WORKER_HEAP` heap), plus the Python process, which builds the derived data after each load | About 0.75 GiB for the workers, plus the Python process: 850 MiB in all serving RadLex (48 K classes), 1.6 GiB serving NCBITaxon ([benchmarks](../BENCHMARKS.md)) |
 
   Fuseki's store is memory-mapped, so spare memory makes pages faster.
 - **Disk**, roughly: on the jobs volume, the upload (up to 20 GB by default), its fetched imports, and the reasoner's

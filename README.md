@@ -8,18 +8,75 @@ implied by its IRI.
 **Status:** usable, but short of v1. What's left is tracked in the implementation plan in
 [`docs/DESIGN.md`](docs/DESIGN.md#3-implementation-plan).
 
-## Features (planned for v1)
+## Features
 
-- A home page with the ontology's metadata: IRI, version, annotations, imports, entity counts, and the reasoner applied.
-- A page for each entity: its annotations, and its logical axioms in Manchester syntax, with every entity mentioned
-  shown as a link. A Usage tab lists the axioms in which other entities refer to it.
-- Collapsible hierarchy trees for classes and for each property type, with counts of immediate children and of all
-  descendants.
-- Autocomplete search over entity names, filterable by entity type and by name property, optionally including values
-  entailed through sub-properties.
-- An admin page for uploading the ontology (RDF/XML, Turtle or OWL Functional Syntax, optionally gzipped), optionally
-  classified first with the [ELK](https://github.com/liveontologies/elk-reasoner) or
-  [HermiT](https://github.com/owlcs/hermit-reasoner) reasoner. Admins sign in with Google.
+For people browsing the ontology (no account needed):
+
+- **A page for every entity**: every declared class, property and named individual, at a URL implied by its IRI, so
+  an ontology can use the site as its IRIs' home. Each page shows the entity's annotations, grouped by property, with
+  annotations on annotations; and its logical axioms in Manchester syntax, color-coded and broken across lines by
+  their structure. Every entity mentioned is a link to its page.
+- **Usage**: a tab listing the axioms in which other entities refer to this one, grouped by the entity that states
+  them, with a count, paginated.
+- **Hierarchies**: collapsible, keyboard-navigable trees for classes and for each kind of property, with counts of each
+  node's children and of all its descendants. Each entity page has a local tree of its ancestors and children.
+- **Individuals**: a list of every named individual, with its types, and on each class a tab of its direct
+  individuals.
+- **Autocomplete search**, fast even on large ontologies: suggestions as you type, from names, IDs and synonyms,
+  matching the start of any word and ignoring case and accents. A suggestion found through a synonym shows the
+  synonym and the entity's name. An Advanced search page lists every result, with filters by entity type and
+  annotation property, optionally including values entailed through sub-properties.
+- **The home page**: the ontology's IRI, version, annotations, imports, prefixes, entity and axiom counts, and the
+  reasoner applied.
+
+For admins and programs:
+
+- **Loading an ontology**: upload RDF/XML, Turtle or OWL Functional Syntax, optionally gzipped, optionally classified
+  first with the [ELK](https://github.com/liveontologies/elk-reasoner) or
+  [HermiT](https://github.com/owlcs/hermit-reasoner) reasoner. The ontology's imports are fetched and served beside
+  it. A status page follows each load stage by stage; small ontologies load in seconds, and NCBITaxon (3 million
+  classes) in about 9 minutes.
+- **Sign-in with Google** for admins, who manage the list of admins in the UI.
+- **A JSON API** serving what the pages show, with interactive docs, and API tokens that admins create and revoke.
+
+## Screenshots
+
+Autocomplete on [RadLex](https://www.rsna.org/practice-tools/data-tools-and-standards/radlex-radiology-lexicon) (48,000
+classes): "kid" matches labels (kidney, kidney mass, …) and synonyms (*kidney stone* → renal calculus).
+
+![Suggestions for "kid" on RadLex: seven classes whose labels start with kidney, then three found by a synonym, each shown as the synonym, in italics, then an arrow and the class's name: kidney lobes → set of kidney lobes, kidney stone → renal calculus, kidney cortex → cortex of kidney](docs/screenshots/autocomplete-radlex.png)
+
+*RadLex® is © the Radiological Society of North America (RSNA), all rights reserved, and is shown under the
+[RadLex License 2.1](https://www.rsna.org/uploadedFiles/RSNA/Content/Informatics/RadLex_License_Agreement_and_Terms_of_Use_V2_Final.pdf),
+on an "as is" basis, without warranties of any kind. browl isn't affiliated with or endorsed by RSNA.*
+
+The rest are from a small demo ontology. The [user's guide](docs/manual/user.md) and
+[admin's guide](docs/manual/admin.md) have more.
+
+An entity page: its local hierarchy, annotations and logical axioms.
+
+![The page of the class "dog": its hierarchy column on the left, then its annotations (labels in three languages, a cross-reference, a definition with its source, synonyms) and its logical axioms](docs/manual/screenshots/entity-overview.png)
+
+The class tree, with counts of children and descendants.
+
+![The class tree, with living thing, animal, pet, vertebrate and mammal open, each node with its counts of children and descendants](docs/manual/screenshots/tree.png)
+
+Advanced search, with its filters.
+
+![The Advanced search page for "dog": filters by entity type, property and values on the left, results on the right](docs/manual/screenshots/search-results.png)
+
+## Performance and footprint
+
+browl scales well. NCBITaxon has 36× RadLex's triples (24 million against 0.67 million) and 63× its classes, yet
+hosting it takes less than 3× the memory: about 4.4 GiB in all, against 1.6 GiB. Search is just as fast on both:
+autocomplete answers in 17 ms at p95 on each, measured end to end over HTTP. An entity page takes 17 ms at the median
+on NCBITaxon, against 13 ms on RadLex.
+
+A smaller ontology fits a small VM: one site serves RadLex from a 2-core, 4 GB Linode shared with other services, with
+smaller heaps than the defaults, swap, and no reasoner.
+
+[Benchmarks](docs/BENCHMARKS.md) has the full figures, including load times and disk use, and how they were measured.
+The [operator's guide](docs/manual/operator.md#requirements) has the requirements.
 
 ## Architecture
 
@@ -31,10 +88,15 @@ implied by its IRI.
   [JPype](https://github.com/jpype-project/jpype), in a pool of render worker processes, so one slow page can't stall
   the site.
 - Reasoning runs [ROBOT](https://github.com/ontodev/robot) as a separate process, with time and memory limits, in a
-  sandbox container with no network and none of the app's other files.
+  sandbox container with no network (on Kubernetes, if the cluster enforces NetworkPolicy) and none of the app's other
+  files.
 - Data that needs the whole ontology (names, hierarchy counts, the search index) is computed once per load and stored in
   SQLite.
-- Deployed with Docker Compose, as three containers: the app, Fuseki and the sandbox.
+- Deployed as three containers, the app, Fuseki and the sandbox: with Docker Compose, or on Kubernetes from the
+  [Kubernetes guide](docs/manual/kubernetes.md)'s example manifests. Each release's images are published to GitHub's
+  container registry for amd64 and arm64, with build attestations
+  ([Using the published images](docs/manual/operator.md#using-the-published-images)), or Compose builds them from
+  source.
 
 ## Documentation
 
