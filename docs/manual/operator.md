@@ -123,7 +123,7 @@ derived database. [DESIGN.md](../DESIGN.md#data-and-persistence) has the details
 `docker compose stop` and `start` stop and restart the containers; `down` also removes them, but keeps the volumes.
 `docker compose down -v` **deletes the volumes**, and with them the ontology and the admin list.
 
-The Compose project's name, `browl` (set in `docker-compose.yml`), prefixes the volumes: `browl_data`, …. A second
+The Compose project's name, `browl` (set in the compose files), prefixes the volumes: `browl_data`, …. A second
 deployment on the same host needs a name of its own, even from another directory, or it takes over the first one's
 volumes: set `COMPOSE_PROJECT_NAME=<name>` in its `.env`, which `make up` reads too (or run its every `docker compose`
 command as `docker compose -p <name> …`), with another `BROWL_PORT`. Its volumes are then `<name>_data`, ….
@@ -132,43 +132,58 @@ command as `docker compose -p <name> …`), with another `BROWL_PORT`. Its volum
 
 Each release after 0.1.0 publishes its images to GitHub's container registry, for amd64 and arm64:
 `ghcr.io/jclerman/browl` (the app and the sandbox) and `ghcr.io/jclerman/browl-fuseki`, tagged with the release's
-version, and `latest` for the newest release that isn't a pre-release. To use them instead of building, follow the
-steps above, checking out the release whose images you'll run (its `docker-compose.yml` matches them), but in place of
-step 4's `make up`, write a second Compose file, `docker-compose.images.yml`, that names the images, pinned to that
-version:
+version, and `latest` for the newest release that isn't a pre-release. The compose file packaged with browl,
+`browl/deploy/docker-compose.yml`, runs them, and needs nothing else from the source. (A `browl` command, installed with
+`pipx install browl`, will run it for you: #241.)
+
+To use them instead of building, follow the steps above, but in place of step 1, put the release's compose file and
+`.env.example` in a directory of their own, e.g. from the release's tag (a clone checked out at the release has them
+too):
+
+```sh
+mkdir browl && cd browl
+curl -fsSLO https://raw.githubusercontent.com/jclerman/browl/0.2.0/browl/deploy/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/jclerman/browl/0.2.0/.env.example
+```
+
+In step 3's `.env`, also set the release whose images to run:
+
+```sh
+BROWL_IMAGE_TAG=0.2.0
+```
+
+In place of step 4's `make up`, pull and start the images:
+
+```sh
+docker compose pull
+docker compose up -d
+```
+
+Run Compose in that directory, as here: the compose file reads `.env` from the project directory, which is the compose
+file's own unless `--project-directory` names another. A clone's `docker-compose.yml` builds the images instead, as
+`make up` does.
+
+For production, pin each image by its digest as well, so the registry can't serve you different images under the tag.
+Write a second Compose file beside the first, `docker-compose.digests.yml`, that names the images with their digests:
 
 ```yaml
 services:
   app:
-    image: ghcr.io/jclerman/browl:0.2.0
+    image: ghcr.io/jclerman/browl:0.2.0@sha256:…
   sandbox:
-    image: ghcr.io/jclerman/browl:0.2.0
+    image: ghcr.io/jclerman/browl:0.2.0@sha256:…
   fuseki:
-    image: ghcr.io/jclerman/browl-fuseki:0.2.0
+    image: ghcr.io/jclerman/browl-fuseki:0.2.0@sha256:…
 ```
 
-Then have Compose read both files, by adding this line to `.env`, and pull and start the images:
+Then have Compose read both files, by adding this line to `.env`:
 
 ```sh
-COMPOSE_FILE=docker-compose.yml:docker-compose.images.yml
+COMPOSE_FILE=docker-compose.yml:docker-compose.digests.yml
 ```
 
-On Windows outside WSL, separate the two files with `;` instead (or also set `COMPOSE_PATH_SEPARATOR=:`).
-
-```sh
-docker compose pull
-docker compose up -d --no-build
-```
-
-Check `pull`'s output: since the services can also be built, some Compose versions only warn when a pull fails (e.g.
-for a version that has no images), saying the images must be built; `up` then fails with "No such image".
-`--no-build` stops Compose building an image that's missing instead of failing. The images report their own version,
-so there's no `make up`; with this override in place, `make up` would build images under the published names. (A
-packaged Compose file will replace this override: #240.)
-
-For production, pin each image by its digest as well, so the registry can't serve you different images under the tag:
-`image: ghcr.io/jclerman/browl:0.2.0@sha256:…`. Compose then pulls the digest and ignores the tag. This prints an
-image's digest (for all architectures):
+On Windows outside WSL, separate the two files with `;` instead (or also set `COMPOSE_PATH_SEPARATOR=:`). Compose then
+pulls the digests and ignores the tag. This prints an image's digest (for all architectures):
 
 ```sh
 docker buildx imagetools inspect --format '{{.Manifest.Digest}}' ghcr.io/jclerman/browl:0.2.0
@@ -216,9 +231,10 @@ Compose itself reads a few more from `.env`, which aren't browl settings:
 | `FUSEKI_HEAP` | `1g` | Fuseki's heap. Raise it for ontologies larger than NCBITaxon or with large imports |
 | `FUSEKI_MEM_LIMIT` | none | A memory limit for Fuseki's container: the heap plus about 0.5 GiB, e.g. `1536m`. Optional; it contains a runaway Fuseki |
 | `SANDBOX_MEM_LIMIT` | none | A memory limit for the sandbox's container: `REASONER_MAX_HEAP` plus about 0.5 GiB, e.g. `8704m` |
+| `BROWL_IMAGE_TAG` | none | The release whose [published images](#using-the-published-images) the packaged compose file runs, e.g. `0.2.0`, which it requires. A clone's `docker-compose.yml`, which builds the images, ignores it |
 
 The rest (`FUSEKI_URL`, `SANDBOX_SOCKET`, `DATA_DIR`, `FUSEKI_BASE`, `ROBOT_JAR`, `JENA_HOME`) have defaults that suit
-the images, or are set by `docker-compose.yml`; change them only when deploying another way.
+the images, or are set by the compose file; change them only when deploying another way.
 [DESIGN.md §2.12](../DESIGN.md#212-configuration) lists them all.
 
 After changing `.env`, run `docker compose up -d` to recreate the containers with the new settings. **Don't do it while
@@ -289,8 +305,9 @@ git checkout 0.2.0   # the release you're upgrading to
 make up
 ```
 
-With the [published images](#using-the-published-images), check out the release too, set its version (and digests, if
-you pin them) in `docker-compose.images.yml`, then `docker compose pull` and `docker compose up -d --no-build`.
+With the [published images](#using-the-published-images), replace the compose file with the new release's, set
+`BROWL_IMAGE_TAG` to its version in `.env` (and its digests in `docker-compose.digests.yml`, if you pin them), then run
+`docker compose pull` and `docker compose up -d`.
 
 The volumes are kept. If the new release computes its derived data differently, the app rebuilds it from the served
 ontology at startup, with the site on its "loading" page meanwhile; that takes about as long as a load's Pre-Cache
