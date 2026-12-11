@@ -52,15 +52,23 @@ against your cluster. Any platform must provide what Compose does:
 
 ## Images
 
-Build the images from the release and push them to a registry your cluster can pull from. The app's image takes
-browl's version as a build argument, since the build doesn't see `.git`; without it, the app reports `0.0.0+unknown`.
+Each release after 0.1.0 publishes its images, for amd64 and arm64, to GitHub's container registry, from which the
+manifests below pull them: `ghcr.io/jclerman/browl:<version>` for the app and the sandbox, and
+`ghcr.io/jclerman/browl-fuseki:<version>`. Pin the version, as they do, rather than `latest`, and for production the
+digest too (`ghcr.io/jclerman/browl:0.2.0@sha256:…`); the operator manual's
+[Using the published images](operator.md#using-the-published-images) says how to read an image's digest and check its
+build provenance.
+
+To build them yourself instead, e.g. for a registry of your own, build from the release and push them there. The app's
+image takes browl's version as a build argument, since the build doesn't see `.git`; without it, the app reports
+`0.0.0+unknown`.
 
 ```sh
-git checkout 0.1.0
-docker build --build-arg BROWL_VERSION="$(make --silent version)" -t registry.example.org/browl-app:0.1.0 .
-docker build -t registry.example.org/browl-fuseki:0.1.0 docker/fuseki
-docker push registry.example.org/browl-app:0.1.0
-docker push registry.example.org/browl-fuseki:0.1.0
+git checkout 0.2.0
+docker build --build-arg BROWL_VERSION="$(make --silent version)" -t registry.example.org/browl-app:0.2.0 .
+docker build -t registry.example.org/browl-fuseki:0.2.0 docker/fuseki
+docker push registry.example.org/browl-app:0.2.0
+docker push registry.example.org/browl-fuseki:0.2.0
 ```
 
 Build on, or for (`docker buildx build --platform …`), your nodes' architecture.
@@ -151,7 +159,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       initContainers:
         - name: fuseki
-          image: registry.example.org/browl-fuseki:0.1.0
+          image: ghcr.io/jclerman/browl-fuseki:0.2.0
           restartPolicy: Always # a native sidecar: started, and up, before the app
           env:
             - name: JDK_JAVA_OPTIONS
@@ -176,7 +184,7 @@ spec:
             failureThreshold: 6
       containers:
         - name: app
-          image: registry.example.org/browl-app:0.1.0
+          image: ghcr.io/jclerman/browl:0.2.0
           ports:
             - {name: http, containerPort: 8000}
           envFrom:
@@ -234,7 +242,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: sandbox
-          image: registry.example.org/browl-app:0.1.0
+          image: ghcr.io/jclerman/browl:0.2.0
           command: [python, -m, browl.sandbox, /sandbox/runner.sock]
           workingDir: /tmp
           env:
@@ -360,12 +368,12 @@ ontologies.
 
 ## Upgrading
 
-Build and push the new release's images, as in [Images](#images), with its version as the tag. Then, when no load is
-running, set both Deployments' images to it:
+When no load is running, set both Deployments' images to the new release's ([Images](#images); if you build your
+own, build and push them first):
 
 ```sh
-kubectl set image deploy/browl fuseki=registry.example.org/browl-fuseki:0.2.0 app=registry.example.org/browl-app:0.2.0
-kubectl set image deploy/browl-sandbox sandbox=registry.example.org/browl-app:0.2.0
+kubectl set image deploy/browl fuseki=ghcr.io/jclerman/browl-fuseki:0.3.0 app=ghcr.io/jclerman/browl:0.3.0
+kubectl set image deploy/browl-sandbox sandbox=ghcr.io/jclerman/browl:0.3.0
 ```
 
 The `Recreate` strategy stops each old pod before its replacement starts. As with Compose

@@ -1,9 +1,11 @@
 # The browl app: Python, Java 21 for the in-process OWLAPI (JPype), ROBOT, and Jena's TDB2 loader (DESIGN.md §2.1).
 
-ARG PYTHON_IMAGE=python:3.12.16-slim-trixie
+# The base image of every stage below, pinned by digest too, so a release's base is reproducible. Dependabot updates
+# both (.github/dependabot.yml); it reads only a literal FROM, so not an ARG.
+FROM python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS base
 
 # Pinned downloads, checked against checksums recorded here when the pins were chosen.
-FROM ${PYTHON_IMAGE} AS downloads
+FROM base AS downloads
 ARG ROBOT_VERSION=v1.9.11
 ARG ROBOT_SHA256=53cd275c8e4c0dad1fc2c1c34174876795cd7d6b6926e1444adcbb0cb3c7ab26
 ARG JENA_VERSION=6.2.0
@@ -23,7 +25,7 @@ RUN curl -fsSL -o /jena.tar.gz \
 
 # A virtualenv with the locked runtime dependencies only, which the final image copies, then installs browl's wheel
 # into: browl's code and version change far more often than the dependencies, so only that small layer changes.
-FROM ${PYTHON_IMAGE} AS python-deps
+FROM base AS python-deps
 ENV POETRY_NO_INTERACTION=1 POETRY_VIRTUALENVS_IN_PROJECT=true
 RUN pip install --no-cache-dir poetry==2.5.1
 WORKDIR /app
@@ -39,7 +41,7 @@ COPY browl ./browl
 ARG BROWL_VERSION=0.0.0+unknown
 RUN POETRY_DYNAMIC_VERSIONING_BYPASS=${BROWL_VERSION} poetry build --format wheel
 
-FROM ${PYTHON_IMAGE}
+FROM base
 # Java 21 (Jena 6 needs it) from Debian, which backports its security fixes; curl is for the container health check;
 # Jena's bulk loader for large ontologies (tdb2.xloader) needs jq.
 RUN apt-get update \

@@ -1,0 +1,245 @@
+name: Release
+
+# Publishing a GitHub release, whose tag is the version (docs/CODING-STANDARDS.md, Versions), publishes browl's images
+# to GHCR: the app's, which the sandbox uses too, and Fuseki's, each for amd64 and arm64. The actions are pinned by
+# commit, as they run with a token that can push the images; Dependabot updates them (.github/dependabot.yml).
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+# One run per release at a time; the publish job also takes one release at a time.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+env:
+  APP_IMAGE: ghcr.io/jclerman/browl
+  FUSEKI_IMAGE: ghcr.io/jclerman/browl-fuseki
+  TAG: ${{ github.event.release.tag_name }}
+
+jobs:
+  prepare:
+    name: Check the release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      license: ${{ steps.license.outputs.license }}
+    steps:
+      # Every job checks out the release's commit, not the tag, which could move during the run: the images job's
+      # version check then fails. With the history, branches and tags.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The tag must be a release's, and GitHub's pre-release flag must agree with it. The publish job decides `latest`.
+      - name: Check the tag
+        env:
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: scripts/release-tag.sh "$TAG" "$PRERELEASE"
+
+      # So a release publishes only merged commits: main's, or a hotfix branch's for an older line.
+      - name: Check that the commit is on main or a hotfix branch
+        run: scripts/release-commit.sh
+
+      # For the images' labels.
+      - name: Read the license
+        id: license
+        shell: python
+        run: |
+          import os, tomllib
+          with open("pyproject.toml", "rb") as pyproject, open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"license={tomllib.load(pyproject)['project']['license']}", file=output)
+
+      # Read-only, so the check below sees the packages even while they're private.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Version tags are never overwritten: this fails before building, and the publish job checks again.
+      - name: Check that the version's images don't exist
+        run: scripts/require-new-images.sh "$APP_IMAGE:$TAG" "$FUSEKI_IMAGE:$TAG"
+
+  images:
+    name: Build, push and check the images (${{ matrix.arch }})
+    needs: prepare
+    strategy:
+      matrix:
+        # Each on a runner of its own architecture, not emulated.
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # As `make up` computes it, for the app's image: it must be the tag.
+      - name: Compute browl's version
+        run: |
+          version=$(make --silent version)
+          if [ "$version" != "$TAG" ]; then
+            echo "browl's version from git, $version, isn't the release's tag, $TAG" >&2
+            exit 1
+          fi
+          echo "BROWL_VERSION=$version" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+
+      # For the build, which pushes.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # As CI's images job builds them, loaded into Docker under Compose's image names, so `docker compose up` uses
+      # them. The same build pushes the app's and Fuseki's by digest, untagged, so the images checked below are the
+      # ones pushed; the publish job tags both architectures' images together, and never images that failed the
+      # checks. The labels are those by which GHCR links the packages to the repo. The cache is the one CI's images job
+      # writes on main, though only amd64's layers match it.
+      - name: Build the images, and push them by digest
+        id: bake
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e  # v7.5.0
+        with:
+          source: .
+          files: docker-compose.yml
+          set: |
+            *.labels.org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            *.labels.org.opencontainers.image.version=${{ github.event.release.tag_name }}
+            *.labels.org.opencontainers.image.licenses=${{ needs.prepare.outputs.license }}
+            app.output=type=docker,name=browl-app
+            app.output=type=image,name=${{ env.APP_IMAGE }},push-by-digest=true,name-canonical=true,push=true
+            fuseki.output=type=docker,name=browl-fuseki
+            fuseki.output=type=image,name=${{ env.FUSEKI_IMAGE }},push-by-digest=true,name-canonical=true,push=true
+            sandbox.output=type=docker,name=browl-sandbox
+            app.cache-from=type=gha,scope=app
+            fuseki.cache-from=type=gha,scope=fuseki
+
+      # As CI's images job checks them; the app must report the tag as its version.
+      - name: Start and check the services
+        run: scripts/run-stack-checks.sh "$TAG"
+
+      - name: Record the pushed images' digests
+        env:
+          METADATA: ${{ steps.bake.outputs.metadata }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          for target in app fuseki; do
+            jq -er --arg t "$target" '.[$t]["containerimage.digest"]' <<< "$METADATA" \
+              > "$RUNNER_TEMP/digests/$target-$ARCH"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: digests-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Tag the images
+    needs: [prepare, images]
+    runs-on: ubuntu-latest
+    # One release at a time, whichever, so two can't race to `latest`. GitHub cancels a job waiting here if another
+    # queues behind it; re-run it then.
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      # With the tags as they are now, after any release tagged before this job started.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Decided here, not when the release started, so a re-run after a higher release doesn't move `latest` back.
+      - name: Decide whether to tag the images latest
+        id: latest
+        env:
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: scripts/release-tag.sh "$TAG" "$PRERELEASE" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: digests-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/digests
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Each image's multi-architecture index, from both architectures' images, tagged with the version and maybe
+      # latest. The index has the labels too, as annotations. A version's images are never overwritten, but one
+      # already tagged with these images, by a run that failed partway, may be tagged again.
+      - name: Tag the images
+        id: tag
+        env:
+          LATEST: ${{ steps.latest.outputs.latest }}
+          LICENSE: ${{ needs.prepare.outputs.license }}
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          image_of() { case $1 in app) echo "$APP_IMAGE" ;; fuseki) echo "$FUSEKI_IMAGE" ;; esac; }
+          digests_of() { cat "$RUNNER_TEMP/digests/$1-amd64" "$RUNNER_TEMP/digests/$1-arm64"; }
+          for target in app fuseki; do
+            mapfile -t digests < <(digests_of "$target")
+            scripts/require-new-images.sh --allow-same "$(image_of "$target"):$TAG" "${digests[@]}"
+          done
+          for target in app fuseki; do
+            image=$(image_of "$target")
+            mapfile -t digests < <(digests_of "$target")
+            tags=(--tag "$image:$TAG")
+            if [ "$LATEST" = true ]; then tags+=(--tag "$image:latest"); fi
+            docker buildx imagetools create "${tags[@]}" \
+              --annotation "index:org.opencontainers.image.source=$SOURCE" \
+              --annotation "index:org.opencontainers.image.version=$TAG" \
+              --annotation "index:org.opencontainers.image.licenses=$LICENSE" \
+              "${digests[@]/#/$image@}"
+            docker buildx imagetools inspect "$image:$TAG"
+            digest=$(docker buildx imagetools inspect "$image:$TAG" --format '{{.Manifest.Digest}}')
+            echo "$target=$digest" >> "$GITHUB_OUTPUT"
+          done
+
+      # Signed provenance for each index, which `gh attestation verify oci://IMAGE:TAG --repo jclerman/browl` checks;
+      # also pushed to GHCR. Storage records are for organizations' repos only.
+      - name: Attest the app's image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-name: ${{ env.APP_IMAGE }}
+          subject-digest: ${{ steps.tag.outputs.app }}
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest Fuseki's image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-name: ${{ env.FUSEKI_IMAGE }}
+          subject-digest: ${{ steps.tag.outputs.fuseki }}
+          push-to-registry: true
+          create-storage-record: false

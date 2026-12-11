@@ -136,15 +136,17 @@ instructions specific to coding agents. Requirements and architecture are in [`D
 
 ## Versions
 
-- **A release's version is set by tagging** its commit with plain semver, without a `v` (`0.2.0`). browl's version
-  comes from git: poetry-dynamic-versioning sets it when Poetry installs or builds browl (`pyproject.toml`'s `version`
-  is a placeholder), and its build backend does the same for builds without Poetry (`pip install .`). A build from the
-  tag gets the tag's version.
+- **A release's version is set by tagging** its commit `X.Y.Z`, without a `v` (`0.2.0`). A pre-release's tag adds PEP
+  440's `aN`, `bN` or `rcN` (`0.2.0a1`, `0.2.0b1`, `0.2.0rc1`), so the tag is the version the wheel, the images and
+  `api/v1/info` report. browl's version comes from git: poetry-dynamic-versioning sets it when Poetry installs or builds
+  browl (`pyproject.toml`'s `version` is a placeholder), and its build backend does the same for builds without Poetry
+  (`pip install .`). A build from the tag gets the tag's version.
 - Between releases, a build gets a PEP 440 development version that sorts after the last release:
   `0.1.0.post25.dev0+g2b1c719` is 25 commits after `0.1.0`, at commit `2b1c719`. Uncommitted changes to tracked files
-  add `.dirty`; untracked files don't. The last release is the highest release tag merged into the commit, so a
-  hotfix's lower tag merged in later doesn't count; pre-release tags such as `0.2.0rc1` aren't release tags. With no
-  release tag (e.g. in a shallow clone), the version counts every commit from `0.0.0`.
+  add `.dirty`; untracked files don't. The last release is the highest release tag merged into the commit, in PEP
+  440's order (`0.2.0a1` < `0.2.0b1` < `0.2.0rc1` < `0.2.0rc10` < `0.2.0`), so a hotfix's lower tag merged in later
+  doesn't count. After a pre-release the count starts from it: `0.2.0rc1.post3.dev0+g2b1c719`, which sorts between
+  `0.2.0rc1` and `0.2.0`. With no release tag (e.g. in a shallow clone), the version counts every commit from `0.0.0`.
 - `make install` runs `poetry install --no-root`, which installs the plugin (Poetry installs a project's plugins at
   install) and the dependencies, then `poetry sync`, which installs browl with its version: a plugin loads only from
   the Poetry command after the one that installed it. The venv's editable install records the version, so
@@ -162,9 +164,23 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   prints it, with `scripts/version.sh`, which needs no Poetry, and pass it to the build as `BROWL_VERSION`. A plain
   `docker compose build` gets the Dockerfile's default, `0.0.0+unknown`. So does `make up` outside a usable git
   checkout (no git, a source tarball, or a checkout git refuses because another user owns it), where the script warns
-  but succeeds. `tests/test_version.py` checks that the script and the plugin agree; change them together.
+  but succeeds. `tests/test_version.py` checks that the script and the plugin agree; change them together. The shell
+  scripts take the tag grammar from `scripts/tag-grammar.sh`, which matches `pyproject.toml`'s pattern
+  (`tests/test_release.py` checks that they agree).
 - Builds need the tags, so CI checks out the whole history. It checks that the installed version, a wheel built with
   pip and the app's image all have the script's version, and fails if that's `0.0.0+unknown`.
+- **Releasing:** publish a GitHub release for the tag, marked pre-release just when the tag is a pre-release's. The
+  tag's commit must be on `main`, or for a hotfix to an older line on a `hotfix/X.Y` branch (an exception to the branch
+  names below). `.github/workflows/release.yml` then builds the images from that commit on amd64 and arm64 runners,
+  pushes them untagged, runs CI's checks on them (`scripts/run-stack-checks.sh`), requiring the tag as the app's
+  version, and tags `ghcr.io/jclerman/browl` and `ghcr.io/jclerman/browl-fuseki` with the version, and `latest` if it's
+  the highest release and not a pre-release, with signed build provenance. It never overwrites a version's images: to
+  redo a release, delete them in GHCR first. If tagging fails partway, re-run the failed jobs, not all of them. To
+  promote a pre-release, tag the final on the same commit; the pre-release's release then can't be re-run, as the
+  commit's version is now the final's. GHCR makes a new package private, and has no API to change that, so after the
+  first release make both packages public in their settings on GitHub.
+- The release workflow's actions are pinned by commit, and the Dockerfiles' base images by digest; Dependabot updates
+  both, and CI's actions, weekly (`.github/dependabot.yml`).
 
 ## Git and pull requests
 

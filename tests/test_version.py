@@ -43,6 +43,12 @@ def script_version(project: Path) -> str:
     return run(project, "scripts/version.sh")
 
 
+def copy_scripts(project: Path, *names: str) -> None:
+    """Copy scripts, and the release tags' grammar they read, to a project's scripts directory."""
+    for name in (*names, "tag-grammar.sh"):
+        shutil.copy(ROOT / "scripts" / name, project / "scripts")
+
+
 def test_script_matches_plugin_here(plugin: None) -> None:
     """Check that the script gives this checkout the version the plugin does."""
     assert script_version(ROOT) == plugin_version(ROOT)
@@ -59,7 +65,7 @@ def test_script_falls_back_outside_git(tmp_path: Path, monkeypatch: pytest.Monke
     """Check that outside a git checkout the script prints the images' default version, and warns, but succeeds."""
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.resolve().parent))
     (tmp_path / "scripts").mkdir()
-    shutil.copy(ROOT / "scripts" / "version.sh", tmp_path / "scripts")
+    copy_scripts(tmp_path, "version.sh")
     result = subprocess.run(["scripts/version.sh"], cwd=tmp_path, check=False, capture_output=True, text=True)
     assert (result.returncode, result.stdout) == (0, "0.0.0+unknown\n")
     assert "not in a usable git checkout" in result.stderr
@@ -83,7 +89,7 @@ def repo(plugin: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     project = tmp_path / "repo"
     (project / "scripts").mkdir(parents=True)
     shutil.copy(ROOT / "pyproject.toml", project)
-    shutil.copy(ROOT / "scripts" / "version.sh", project / "scripts")
+    copy_scripts(project, "version.sh")
     (project / ".poetry").symlink_to(PLUGINS)
     run(project, "git", "init", "--quiet", "--initial-branch=main")
     run(project, "git", "add", "pyproject.toml", "scripts")
@@ -149,11 +155,26 @@ def after_release_dirty(repo: Path) -> str:
 
 
 def rc_after_release(repo: Path) -> str:
-    """Tag a commit 0.1.0, then the next 0.2.0rc1: a pre-release's tag isn't a release's, so it counts from 0.1.0."""
+    """Tag a commit 0.1.0, then the next 0.2.0rc1, then make a commit: it counts from the pre-release."""
     tag(repo, "0.1.0")
-    hash_ = commit(repo)
+    commit(repo)
     tag(repo, "0.2.0rc1")
-    return f"0.1.0.post1.dev0+g{hash_}"
+    return f"0.2.0rc1.post1.dev0+g{commit(repo)}"
+
+
+def rc_dirty(repo: Path) -> str:
+    """Tag a commit 0.2.0rc1, then change a tracked file."""
+    tag(repo, "0.2.0rc1")
+    (repo / "file.txt").write_text("changed")
+    return "0.2.0rc1+dirty"
+
+
+def after_rc_dirty(repo: Path) -> str:
+    """Tag a commit 0.2.0rc1, make a commit, then change a tracked file."""
+    tag(repo, "0.2.0rc1")
+    version = f"0.2.0rc1.post1.dev0+g{commit(repo)}.dirty"
+    (repo / "file.txt").write_text("changed")
+    return version
 
 
 def rc_and_release(repo: Path) -> str:
@@ -163,6 +184,36 @@ def rc_and_release(repo: Path) -> str:
     tag(repo, "0.2.0rc1")
     run(repo, "git", "tag", "0.2.0")
     return "0.2.0"
+
+
+def rc_then_release(repo: Path) -> str:
+    """Tag a commit 0.2.0rc1, a later one 0.2.0, then make a commit: the final sorts above its pre-releases."""
+    tag(repo, "0.2.0rc1")
+    commit(repo)
+    tag(repo, "0.2.0")
+    return f"0.2.0.post1.dev0+g{commit(repo)}"
+
+
+def rc10_after_rc2(repo: Path) -> str:
+    """Tag a commit 0.2.0rc2, a later one 0.2.0rc10: revisions sort as numbers, not text."""
+    tag(repo, "0.2.0rc2")
+    commit(repo)
+    tag(repo, "0.2.0rc10")
+    return "0.2.0rc10"
+
+
+def stages_merged(repo: Path) -> str:
+    """Tag 0.2.0a1, then 0.2.0rc1 on main and 0.2.0b1 on a branch merged later: a < b < rc, whatever the history."""
+    tag(repo, "0.2.0a1")
+    run(repo, "git", "switch", "--quiet", "--create", "beta")
+    commit(repo, "beta.txt")
+    tag(repo, "0.2.0b1")
+    run(repo, "git", "switch", "--quiet", "main")
+    commit(repo)
+    tag(repo, "0.2.0rc1")
+    run(repo, "git", "merge", "--quiet", "--no-edit", "beta")
+    # The two commits after 0.2.0rc1, the branch's and the merge.
+    return f"0.2.0rc1.post2.dev0+g{run(repo, 'git', 'rev-parse', '--short', 'HEAD')}"
 
 
 def hotfix_merged(repo: Path) -> str:
@@ -194,7 +245,12 @@ def hotfix_merged(repo: Path) -> str:
         after_release,
         after_release_dirty,
         rc_after_release,
+        rc_dirty,
+        after_rc_dirty,
         rc_and_release,
+        rc_then_release,
+        rc10_after_rc2,
+        stages_merged,
         hotfix_merged,
     ],
 )
@@ -205,10 +261,29 @@ def test_script_matches_plugin(repo: Path, make_state: Callable[[Path], str]) ->
     assert script_version(repo) == expected
 
 
+@pytest.mark.parametrize(
+    "name", ["v0.2.0", "0.2.0rc01", "0.2.0c1", "0.2.0-rc1", "0.2.0.dev1", "0.2.0RC1", "0.2.0rc", "01.2.0", "0.02.0"]
+)
+def test_script_and_plugin_skip_other_tags(repo: Path, name: str) -> None:
+    """Check that the script and the plugin skip a tag that isn't a release's, though higher than the last release."""
+    tag(repo, "0.1.0")
+    commit(repo)
+    tag(repo, name)
+    expected = f"0.1.0.post2.dev0+g{commit(repo)}"
+    assert plugin_version(repo) == expected
+    assert script_version(repo) == expected
+
+
 def test_after_release_sorts_after_it(repo: Path) -> None:
     """Check that a commit after a release gets a version that sorts after the release's (#238)."""
     after_release(repo)
     assert Version(script_version(repo)) > Version("0.1.0")
+
+
+def test_after_rc_sorts_between_it_and_release(repo: Path) -> None:
+    """Check that a commit after a pre-release gets a version between the pre-release's and the release's."""
+    rc_after_release(repo)
+    assert Version("0.2.0rc1") < Version(script_version(repo)) < Version("0.2.0")
 
 
 def test_worktree(repo: Path) -> None:
