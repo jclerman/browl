@@ -192,14 +192,14 @@ jobs:
           fi
           echo "BROWL_VERSION=$version" >> "$GITHUB_ENV"
 
-      # A build without Poetry (pip, through the plugin's build backend) gets the same version, in its metadata and in
-      # the packaged compose file's two image tags.
-      - name: Check the version of a wheel built with pip
+      # A build without Poetry (pip, through the plugin's build backend) gets the same version, in its metadata, the
+      # packaged compose file's two image tags and the README's links; and its README renders on PyPI (twine check).
+      # The release checks its own build likewise.
+      - name: Check the version and metadata of a wheel built with pip
         run: |
           pip wheel --quiet --no-deps --wheel-dir "$RUNNER_TEMP/wheel" .
-          unzip -p "$RUNNER_TEMP"/wheel/browl-*.whl '*.dist-info/METADATA' | grep -Fx "Version: $BROWL_VERSION"
-          test "$(unzip -p "$RUNNER_TEMP"/wheel/browl-*.whl browl/deploy/docker-compose.yml |
-            grep -Fc "\${BROWL_IMAGE_TAG:-$BROWL_VERSION}")" = 2
+          scripts/check-wheel.sh "$RUNNER_TEMP"/wheel/browl-*.whl "$BROWL_VERSION"
+          pipx run twine==7.0.0 check --strict "$RUNNER_TEMP"/wheel/browl-*.whl
 
       - uses: docker/setup-buildx-action@v4
 

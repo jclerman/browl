@@ -20,6 +20,9 @@ env:
   APP_IMAGE: ghcr.io/jclerman/browl
   FUSEKI_IMAGE: ghcr.io/jclerman/browl-fuseki
   TAG: ${{ github.event.release.tag_name }}
+  # As the Makefile sets them: the versioning plugin rewrites files only for `poetry build`.
+  POETRY_DYNAMIC_VERSIONING_COMMANDS: build,install,sync
+  POETRY_DYNAMIC_VERSIONING_COMMANDS_NO_IO: install,sync
 
 jobs:
   prepare:
@@ -273,17 +276,15 @@ jobs:
           poetry install --only-root
           poetry build
 
-      # The version is the tag, written into the packaged compose file's image tags and the README's links.
+      # The version is the tag, written into the packaged compose file's image tags and the README's links. CI checks
+      # the same of its pip-built wheel, and runs twine check, on every PR; these check this build, from the tag. The
+      # publish action runs twine check again, in its pinned container, so it isn't run here, where an unpinned
+      # dependency could alter the packages before they're uploaded.
       - name: Check the packages
         run: |
           set -x  # to show which check failed
           test "$(ls dist)" = "$(printf '%s\n' "browl-$TAG-py3-none-any.whl" "browl-$TAG.tar.gz")"
-          wheel="dist/browl-$TAG-py3-none-any.whl"
-          test "$(unzip -p "$wheel" browl/deploy/docker-compose.yml | grep -Fc "\${BROWL_IMAGE_TAG:-$TAG}")" = 2
-          unzip -p "$wheel" '*.dist-info/METADATA' > "$RUNNER_TEMP/METADATA"
-          grep -Fq "]: https://github.com/jclerman/browl/blob/$TAG/" "$RUNNER_TEMP/METADATA"
-          if grep -E ']: https://[^ ]*jclerman/browl/(blob/)?main/' "$RUNNER_TEMP/METADATA"; then exit 1; fi
-          pipx run twine==7.0.0 check --strict dist/*
+          scripts/check-wheel.sh "dist/browl-$TAG-py3-none-any.whl" "$TAG"
 
       # Kept as long as the PyPI job may wait for approval.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

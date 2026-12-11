@@ -24,6 +24,7 @@ classifiers = [
 
 [project.urls]
 Homepage = "https://github.com/jclerman/browl"
+# The latest manual, on purpose, unlike the README's links, which the build pins to the release's tag.
 Documentation = "https://github.com/jclerman/browl/blob/main/docs/manual/MANUAL.md"
 Source = "https://github.com/jclerman/browl"
 Issues = "https://github.com/jclerman/browl/issues"
@@ -65,9 +66,9 @@ path = "browl/deploy"
 files = ["docker-compose.yml"]
 patterns = ['(\$\{BROWL_IMAGE_TAG:-)0\.0\.0(\})']
 
-# And over `main` in the README's links into the repo, which are absolute so they work on PyPI, so each release's page
-# there links to its own tag's files. A build between releases gets links to a tag that doesn't exist; only releases
-# are published. tests/test_readme.py checks the links.
+# And over `main` in the README's absolute links to the repo's files (absolute for PyPI), so each release's page links
+# to its own tag. Builds between releases link to a tag that doesn't exist; only releases are published.
+# tests/test_readme.py checks the links, and tests/test_compose.py the built packages'.
 [[tool.poetry-dynamic-versioning.substitution.folders]]
 path = "."
 files = ["README.md"]

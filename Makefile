@@ -1,6 +1,12 @@
 # Running `make` with no target shows the help.
 .DEFAULT_GOAL := help
 
+# The versioning plugin rewrites files (pyproject.toml, the README, the packaged compose file) only for `poetry build`,
+# whose packages need them; install and sync set browl's version without rewriting, and other commands skip it
+# (docs/CODING-STANDARDS.md, Versions).
+export POETRY_DYNAMIC_VERSIONING_COMMANDS ?= build,install,sync
+export POETRY_DYNAMIC_VERSIONING_COMMANDS_NO_IO ?= install,sync
+
 ################################################################################
 # DEVELOPMENT
 ################################################################################
