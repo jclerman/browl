@@ -51,6 +51,8 @@ MAX_FUSEKI_PORT_ATTEMPTS = 3
 FUSEKI_LOGS = ROOT / "test-logs"  # the logs of the Fuseki containers the tests ran; CI keeps them if a test fails
 ROBOT_JAR_CACHE = ROOT / ".cache" / "robot.jar"  # where `make robot-jar` puts it
 JENA_CACHE = ROOT / ".cache" / "jena"  # where `make jena` puts it
+PLUGINS = ROOT / ".poetry"
+"""The project's Poetry plugins, which `make install` installs."""
 MACOS_JAVA_HOME = "/usr/libexec/java_home"
 FIXTURE_MARKS = {"java": "java", "fuseki_url": "fuseki", "browser": "browser"}
 """The mark each of these fixtures gives the tests that use it."""
@@ -382,6 +384,15 @@ def skip_or_fail(reason: str) -> None:
     if os.environ.get("CI"):
         pytest.fail(f"CI must run every test: {reason}")
     pytest.skip(reason)
+
+
+@pytest.fixture(scope="session")
+def plugin() -> None:
+    """Skip the test (fail it in CI) if Poetry or the versioning plugin, which `make install` installs, is missing."""
+    if not shutil.which("poetry"):
+        skip_or_fail("no Poetry on PATH")
+    if not (PLUGINS / "plugins" / "poetry_dynamic_versioning").is_dir():
+        skip_or_fail("no poetry-dynamic-versioning in .poetry/plugins (run `make install`)")
 
 
 @pytest.fixture(scope="session")
