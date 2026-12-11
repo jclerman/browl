@@ -1,12 +1,12 @@
-# OWL-Browse
+# OWL-Browse (browl)
 
-![browl](browl/static/browl-wordmark.svg)
+![browl][browl/static/browl-wordmark.svg]
 
 OWL-Browse (`browl`) hosts an OWL ontology as a browsable website. Every declared entity gets its own page, at a URL
 implied by its IRI.
 
 **Status:** usable, but short of v1. What's left is tracked in the implementation plan in
-[`docs/DESIGN.md`](docs/DESIGN.md#3-implementation-plan).
+[`docs/DESIGN.md`][docs/DESIGN.md#3-implementation-plan].
 
 ## Features
 
@@ -44,26 +44,26 @@ For admins and programs:
 Autocomplete on [RadLex](https://www.rsna.org/practice-tools/data-tools-and-standards/radlex-radiology-lexicon) (48,000
 classes): "kid" matches labels (kidney, kidney mass, …) and synonyms (*kidney stone* → renal calculus).
 
-![Suggestions for "kid" on RadLex: seven classes whose labels start with kidney, then three found by a synonym, each shown as the synonym, in italics, then an arrow and the class's name: kidney lobes → set of kidney lobes, kidney stone → renal calculus, kidney cortex → cortex of kidney](docs/screenshots/autocomplete-radlex.png)
+![Suggestions for "kid" on RadLex: seven classes whose labels start with kidney, then three found by a synonym, each shown as the synonym, in italics, then an arrow and the class's name: kidney lobes → set of kidney lobes, kidney stone → renal calculus, kidney cortex → cortex of kidney][docs/screenshots/autocomplete-radlex.png]
 
 *RadLex® is © the Radiological Society of North America (RSNA), all rights reserved, and is shown under the
 [RadLex License 2.1](https://www.rsna.org/uploadedFiles/RSNA/Content/Informatics/RadLex_License_Agreement_and_Terms_of_Use_V2_Final.pdf),
 on an "as is" basis, without warranties of any kind. browl isn't affiliated with or endorsed by RSNA.*
 
-The rest are from a small demo ontology. The [user's guide](docs/manual/user.md) and
-[admin's guide](docs/manual/admin.md) have more.
+The rest are from a small demo ontology. The [user's guide][docs/manual/user.md] and
+[admin's guide][docs/manual/admin.md] have more.
 
 An entity page: its local hierarchy, annotations and logical axioms.
 
-![The page of the class "dog": its hierarchy column on the left, then its annotations (labels in three languages, a cross-reference, a definition with its source, synonyms) and its logical axioms](docs/manual/screenshots/entity-overview.png)
+![The page of the class "dog": its hierarchy column on the left, then its annotations (labels in three languages, a cross-reference, a definition with its source, synonyms) and its logical axioms][docs/manual/screenshots/entity-overview.png]
 
 The class tree, with counts of children and descendants.
 
-![The class tree, with living thing, animal, pet, vertebrate and mammal open, each node with its counts of children and descendants](docs/manual/screenshots/tree.png)
+![The class tree, with living thing, animal, pet, vertebrate and mammal open, each node with its counts of children and descendants][docs/manual/screenshots/tree.png]
 
 Advanced search, with its filters.
 
-![The Advanced search page for "dog": filters by entity type, property and values on the left, results on the right](docs/manual/screenshots/search-results.png)
+![The Advanced search page for "dog": filters by entity type, property and values on the left, results on the right][docs/manual/screenshots/search-results.png]
 
 ## Performance and footprint
 
@@ -75,8 +75,8 @@ on NCBITaxon, against 13 ms on RadLex.
 A smaller ontology fits a small VM: one site serves RadLex from a 2-core, 4 GB Linode shared with other services, with
 smaller heaps than the defaults, swap, and no reasoner.
 
-[Benchmarks](docs/BENCHMARKS.md) has the full figures, including load times and disk use, and how they were measured.
-The [operator's guide](docs/manual/operator.md#requirements) has the requirements.
+[Benchmarks][docs/BENCHMARKS.md] has the full figures, including load times and disk use, and how they were measured.
+The [operator's guide][docs/manual/operator.md#requirements] has the requirements.
 
 ## Architecture
 
@@ -93,28 +93,50 @@ The [operator's guide](docs/manual/operator.md#requirements) has the requirement
 - Data that needs the whole ontology (names, hierarchy counts, the search index) is computed once per load and stored in
   SQLite.
 - Deployed as three containers, the app, Fuseki and the sandbox: with Docker Compose, or on Kubernetes from the
-  [Kubernetes guide](docs/manual/kubernetes.md)'s example manifests. Each release's images are published to GitHub's
+  [Kubernetes guide][docs/manual/kubernetes.md]'s example manifests. Each release's images are published to GitHub's
   container registry for amd64 and arm64, with build attestations
-  ([Using the published images](docs/manual/operator.md#using-the-published-images)), or Compose builds them from
+  ([Using the published images][docs/manual/operator.md#using-the-published-images]), or Compose builds them from
   source.
 
 ## Documentation
 
-The [manual](docs/manual/MANUAL.md) has a part for each kind of reader: [operators](docs/manual/operator.md), who
-deploy browl (with Docker Compose or [Kubernetes](docs/manual/kubernetes.md)); [admins](docs/manual/admin.md), who
-load the ontology; and [users](docs/manual/user.md), who browse it.
+The [manual][docs/manual/MANUAL.md] has a part for each kind of reader: [operators][docs/manual/operator.md], who
+deploy browl (with Docker Compose or [Kubernetes][docs/manual/kubernetes.md]); [admins][docs/manual/admin.md], who
+load the ontology; and [users][docs/manual/user.md], who browse it.
 
 ## Development
 
-See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the tools you need and how to set up, and
-[`AGENTS.md`](AGENTS.md) for coding agents.
+See [`CONTRIBUTING.md`][CONTRIBUTING.md] for the tools you need and how to set up, and
+[`AGENTS.md`][AGENTS.md] for coding agents.
 
 ## License
 
-browl is licensed under the [Apache License 2.0](LICENSE). Redistributions and derivative works must carry the
-attribution in [`NOTICE`](NOTICE) (section 4(d) of the license).
+browl is licensed under the [Apache License 2.0][LICENSE]. Redistributions and derivative works must carry the
+attribution in [`NOTICE`][NOTICE] (section 4(d) of the license).
 
 ## Citing browl
 
-If you use browl in your work, please cite it: [`CITATION.cff`](CITATION.cff) has the details, and GitHub's "Cite this
+If you use browl in your work, please cite it: [`CITATION.cff`][CITATION.cff] has the details, and GitHub's "Cite this
 repository" button formats them.
+
+<!-- Absolute, so they work on PyPI; a release's build points them at its tag (pyproject.toml). -->
+
+[browl/static/browl-wordmark.svg]: https://raw.githubusercontent.com/jclerman/browl/main/browl/static/browl-wordmark.svg
+[docs/DESIGN.md#3-implementation-plan]: https://github.com/jclerman/browl/blob/main/docs/DESIGN.md#3-implementation-plan
+[docs/screenshots/autocomplete-radlex.png]: https://raw.githubusercontent.com/jclerman/browl/main/docs/screenshots/autocomplete-radlex.png
+[docs/manual/user.md]: https://github.com/jclerman/browl/blob/main/docs/manual/user.md
+[docs/manual/admin.md]: https://github.com/jclerman/browl/blob/main/docs/manual/admin.md
+[docs/manual/screenshots/entity-overview.png]: https://raw.githubusercontent.com/jclerman/browl/main/docs/manual/screenshots/entity-overview.png
+[docs/manual/screenshots/tree.png]: https://raw.githubusercontent.com/jclerman/browl/main/docs/manual/screenshots/tree.png
+[docs/manual/screenshots/search-results.png]: https://raw.githubusercontent.com/jclerman/browl/main/docs/manual/screenshots/search-results.png
+[docs/BENCHMARKS.md]: https://github.com/jclerman/browl/blob/main/docs/BENCHMARKS.md
+[docs/manual/operator.md#requirements]: https://github.com/jclerman/browl/blob/main/docs/manual/operator.md#requirements
+[docs/manual/kubernetes.md]: https://github.com/jclerman/browl/blob/main/docs/manual/kubernetes.md
+[docs/manual/operator.md#using-the-published-images]: https://github.com/jclerman/browl/blob/main/docs/manual/operator.md#using-the-published-images
+[docs/manual/MANUAL.md]: https://github.com/jclerman/browl/blob/main/docs/manual/MANUAL.md
+[docs/manual/operator.md]: https://github.com/jclerman/browl/blob/main/docs/manual/operator.md
+[CONTRIBUTING.md]: https://github.com/jclerman/browl/blob/main/CONTRIBUTING.md
+[AGENTS.md]: https://github.com/jclerman/browl/blob/main/AGENTS.md
+[LICENSE]: https://github.com/jclerman/browl/blob/main/LICENSE
+[NOTICE]: https://github.com/jclerman/browl/blob/main/NOTICE
+[CITATION.cff]: https://github.com/jclerman/browl/blob/main/CITATION.cff

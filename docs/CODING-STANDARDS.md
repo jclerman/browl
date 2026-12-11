@@ -152,14 +152,19 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   the Poetry command after the one that installed it. The venv's editable install records the version, so
   `browl.__version__` there is the one from the last `make install`; run it again to update it. Built packages and
   images get the version at build time.
+- The plugin rewrites `pyproject.toml`, the README and the packaged compose file while a Poetry command runs, then
+  restores them, so an edit saved meanwhile is lost. The Makefile and the release workflow limit that to `poetry
+  build`: `POETRY_DYNAMIC_VERSIONING_COMMANDS=build,install,sync` and `…_COMMANDS_NO_IO=install,sync`, with which
+  install and sync set the version without rewriting files and other commands skip the plugin (so `poetry version`
+  prints the placeholder; use `make version`). Set both in your shell and IDE too (`CONTRIBUTING.md`).
 - poetry.lock doesn't cover the plugin or the build backend's requirements, so `pyproject.toml` pins the plugin
   exactly, in both `[tool.poetry.requires-plugins]` and `[build-system]`; `tests/test_version.py` checks that the two
   pins agree. Bump them together, then run `make install`. Keep `version` last in `[tool.poetry]`: the plugin rewrites
   the file during each Poetry command, and moves the key to the table's end when it restores it.
 - **Not pinned or hashed:** the plugin's own dependencies (dunamai, Jinja2, MarkupSafe; and tomlkit in builds without
   Poetry), which Poetry can't lock, as with Poetry itself in CI and the Dockerfile. So build release artifacts for
-  PyPI with `poetry build` in CI, from the plugin `make install` installed, not with an isolated pip build
-  (`python -m build`, `pip wheel`), which resolves the backend's requirements afresh.
+  PyPI with `poetry build` in CI, with the plugin Poetry installs from `[tool.poetry.requires-plugins]`, not with an
+  isolated pip build (`python -m build`, `pip wheel`), which resolves the backend's requirements afresh.
 - The images are built without `.git`: `make up` and `make images` compute the version on the host, as `make version`
   prints it, with `scripts/version.sh`, which needs no Poetry, and pass it to the build as `BROWL_VERSION`. A plain
   `docker compose build` gets the Dockerfile's default, `0.0.0+unknown`. So does `make up` outside a usable git
@@ -169,16 +174,33 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   (`tests/test_release.py` checks that they agree).
 - Builds need the tags, so CI checks out the whole history. It checks that the installed version, a wheel built with
   pip and the app's image all have the script's version, and fails if that's `0.0.0+unknown`.
-- **Releasing:** publish a GitHub release for the tag, marked pre-release just when the tag is a pre-release's. The
-  tag's commit must be on `main`, or for a hotfix to an older line on a `hotfix/X.Y` branch (an exception to the branch
-  names below). `.github/workflows/release.yml` then builds the images from that commit on amd64 and arm64 runners,
-  pushes them untagged, runs CI's checks on them (`scripts/run-stack-checks.sh`), requiring the tag as the app's
-  version, and tags `ghcr.io/jclerman/browl` and `ghcr.io/jclerman/browl-fuseki` with the version, and `latest` if it's
-  the highest release and not a pre-release, with signed build provenance. It never overwrites a version's images: to
-  redo a release, delete them in GHCR first. If tagging fails partway, re-run the failed jobs, not all of them. To
-  promote a pre-release, tag the final on the same commit; the pre-release's release then can't be re-run, as the
-  commit's version is now the final's. A package the workflow creates takes the repo's visibility, so both are public
-  (as for `0.2.0a1`); if one ever isn't, make it public in its settings on GitHub, as there's no API for that.
+- **Releasing** (the steps are below): the tag's commit must be on `main`, or for a hotfix to an older line on a
+  `hotfix/X.Y` branch (an exception to the branch names below). `.github/workflows/release.yml` then builds the images
+  from that commit on amd64 and arm64 runners, pushes them untagged, runs CI's checks on them
+  (`scripts/run-stack-checks.sh`), requiring the tag as the app's version, and tags `ghcr.io/jclerman/browl` and
+  `ghcr.io/jclerman/browl-fuseki` with the version, and `latest` if it's the highest release and not a pre-release, with
+  signed build provenance. It never overwrites a version's images: to redo a release, delete them in GHCR first. If
+  tagging fails partway, re-run the failed jobs, not all of them. To promote a pre-release, tag the final on the same
+  commit; the pre-release's release then can't be re-run, as the commit's version is now the final's. A package the
+  workflow creates takes the repo's visibility, so both are public (as for `0.2.0a1`); if one ever isn't, make it public
+  in its settings on GitHub, as there's no API for that.
+- The same workflow builds the sdist and wheel with `poetry build`, checks them (`scripts/check-wheel.sh`, which CI
+  also runs, with `twine check`, on its own wheel), and uploads them to TestPyPI, then, after the images are tagged and
+  a reviewer approves, to PyPI. Both by trusted publishing: each index has a publisher for this repo, `release.yml`
+  and an environment, `testpypi` or `pypi`. Both environments accept only release tags (`[0-9]*.[0-9]*.[0-9]*`), and
+  `pypi` requires a reviewer. The README's links to the repo's files are absolute, for PyPI, and a build pins them to
+  its tag.
+- **The steps:**
+  1. Tag the commit and push the tag.
+  2. Draft a GitHub release for it, marked pre-release just when the tag is a pre-release's, and publish it.
+  3. When the TestPyPI job is done, check its upload in a fresh venv, taking only browl from TestPyPI, as anyone
+     can put other packages' names there: `pip download --no-deps --index-url https://test.pypi.org/simple/
+     browl==X.Y.Z --dest DIR`, then `pip install DIR/browl-*.whl`.
+  4. Check that the run's commit and tag are the release's, then approve the PyPI job under the run's "Review
+     deployments"; or reject it to leave the release off PyPI.
+- **Recovery:** a rejected or failed PyPI job can be run again with "Re-run failed jobs" on the same run, within 30
+  days (the artifact's retention and GitHub's limit): it uploads the same files, without a new TestPyPI upload. A
+  full re-run, or publishing the release again, fails, because the images exist.
 - The release workflow's actions are pinned by commit, and the Dockerfiles' base images by digest; Dependabot updates
   both, and CI's actions, weekly (`.github/dependabot.yml`).
 

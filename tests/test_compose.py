@@ -170,6 +170,40 @@ def test_build_writes_the_version_into_the_packaged_file(built: Path) -> None:
         assert f"\nVersion: {VERSION}\n" in wheel_file(wheel, f"browl-{VERSION}.dist-info/METADATA")
 
 
+def test_build_pins_the_readme_links_to_the_version(built: Path) -> None:
+    """The packages' README, and the long description in their metadata, link to the repo's files at the version's tag.
+
+    The README's links to the repo's files are on `main` (tests/test_readme.py), which the build replaces, so a
+    release's page on PyPI links to its own files. scripts/check-wheel.sh, which CI and the release run, passes on the
+    wheels.
+    """
+    readme = (ROOT / "README.md").read_text()
+    expected = readme.replace("/jclerman/browl/blob/main/", f"/jclerman/browl/blob/{VERSION}/")
+    expected = expected.replace("/jclerman/browl/main/", f"/jclerman/browl/{VERSION}/")
+    assert expected != readme
+    with tarfile.open(built / SDIST) as sdist:
+        texts = {}
+        for name in ("README.md", "PKG-INFO"):
+            file = sdist.extractfile(f"browl-{VERSION}/{name}")
+            assert file is not None
+            texts[name] = file.read().decode()
+    assert texts["README.md"] == expected
+    # The metadata's body is the long description, with a newline more in the wheels.
+    assert texts["PKG-INFO"].rstrip().endswith(expected.rstrip())
+    for wheel in (built / WHEEL, built / "from-sdist" / WHEEL):
+        assert wheel_file(wheel, f"browl-{VERSION}.dist-info/METADATA").rstrip().endswith(expected.rstrip())
+        run(ROOT, "scripts/check-wheel.sh", str(wheel), VERSION)
+
+
+def test_check_wheel_refuses_another_version(built: Path) -> None:
+    """scripts/check-wheel.sh fails, saying why, for a version other than the wheel's."""
+    result = subprocess.run(
+        ["scripts/check-wheel.sh", str(built / WHEEL), "9.9.9"], cwd=ROOT, capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 1
+    assert "its version isn't 9.9.9" in result.stderr
+
+
 def test_installed_package_runs_its_release(compose: None, built: Path, tmp_path: Path) -> None:
     """The operator manual's commands: the installed wheel's file, run from a directory with a `.env`, runs its release.
 

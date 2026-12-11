@@ -30,6 +30,15 @@ make ci        # lint and test, as CI does
 make help      # list all targets
 ```
 
+When you run Poetry yourself, or your IDE does, set these in your shell's profile and the IDE's environment, as the
+`Makefile` does. Otherwise the versioning plugin rewrites `README.md`, `pyproject.toml` and the packaged compose file
+during every Poetry command, and an edit you save meanwhile is lost ([`docs/CODING-STANDARDS.md`](docs/CODING-STANDARDS.md#versions)):
+
+```sh
+export POETRY_DYNAMIC_VERSIONING_COMMANDS=build,install,sync
+export POETRY_DYNAMIC_VERSIONING_COMMANDS_NO_IO=install,sync
+```
+
 The first `make test` downloads `robot.jar` and Jena's tools into `.cache/`, at the versions the `Dockerfile` pins, and
 Playwright's headless Chromium (`make browser`, about 100 MB) into Playwright's own cache, for the tests marked
 `browser`; if that download fails, `make test` warns and runs without them. The first `make ci` (or `make tbls`)
