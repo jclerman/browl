@@ -167,6 +167,13 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   but succeeds. `tests/test_version.py` checks that the script and the plugin agree; change them together.
 - Builds need the tags, so CI checks out the whole history. It checks that the installed version, a wheel built with
   pip and the app's image all have the script's version, and fails if that's `0.0.0+unknown`.
+- **Releasing:** publish a GitHub release for the tag, marked pre-release just when the tag is a pre-release's.
+  `.github/workflows/release.yml` then builds the images from the tag on amd64 and arm64 runners, runs CI's checks on
+  them (`scripts/check-stack.sh`), requiring the tag as the app's version, and pushes `ghcr.io/jclerman/browl` and
+  `ghcr.io/jclerman/browl-fuseki` tagged with the version, and `latest` if it's the highest release and not a
+  pre-release. It never overwrites a version's images: to redo a release, delete them in GHCR first. GHCR makes a new
+  package private, and has no API to change that, so after the first release make both packages public in their
+  settings on GitHub.
 
 ## Git and pull requests
 
