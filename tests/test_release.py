@@ -125,14 +125,14 @@ def release_commit(checkout: Path, *args: str) -> subprocess.CompletedProcess[st
     ("branches", "on"),
     [
         pytest.param(["main"], "origin/main", id="main"),
-        pytest.param(["release/0.1"], "origin/release/0.1", id="release-branch"),
+        pytest.param(["hotfix/0.1"], "origin/hotfix/0.1", id="hotfix-branch"),
         pytest.param(["feature"], None, id="other-branch"),
-        pytest.param(["release-0.1"], None, id="release-prefix"),
+        pytest.param(["hotfix-0.1"], None, id="hotfix-prefix"),
         pytest.param([], None, id="none"),
     ],
 )
 def test_release_commit(checkout: Path, branches: list[str], on: str | None) -> None:
-    """Check that a release's commit, one past origin/main, passes just when a release branch or main has it."""
+    """Check that a release's commit, one past origin/main, passes just when a hotfix branch or main has it."""
     base = run(checkout, "git", "rev-parse", "HEAD")
     commit(checkout)
     run(checkout, "git", "update-ref", "refs/remotes/origin/main", base)
@@ -143,7 +143,7 @@ def test_release_commit(checkout: Path, branches: list[str], on: str | None) -> 
         assert (result.returncode, result.stdout) == (0, f"HEAD is on {on}\n")
     else:
         assert result.returncode == 1
-        assert "HEAD isn't on origin/main or an origin/release/* branch" in result.stderr
+        assert "HEAD isn't on origin/main or an origin/hotfix/* branch" in result.stderr
 
 
 def test_release_commit_behind_main(checkout: Path) -> None:

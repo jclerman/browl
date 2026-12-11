@@ -170,7 +170,7 @@ instructions specific to coding agents. Requirements and architecture are in [`D
 - Builds need the tags, so CI checks out the whole history. It checks that the installed version, a wheel built with
   pip and the app's image all have the script's version, and fails if that's `0.0.0+unknown`.
 - **Releasing:** publish a GitHub release for the tag, marked pre-release just when the tag is a pre-release's. The
-  tag's commit must be on `main`, or for a hotfix to an older line on a `release/X.Y` branch (an exception to the branch
+  tag's commit must be on `main`, or for a hotfix to an older line on a `hotfix/X.Y` branch (an exception to the branch
   names below). `.github/workflows/release.yml` then builds the images from that commit on amd64 and arm64 runners,
   pushes them untagged, runs CI's checks on them (`scripts/run-stack-checks.sh`), requiring the tag as the app's
   version, and tags `ghcr.io/jclerman/browl` and `ghcr.io/jclerman/browl-fuseki` with the version, and `latest` if it's
