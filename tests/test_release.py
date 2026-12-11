@@ -1,12 +1,16 @@
 """Tests for the release workflow's scripts, and the grammar of release tags they share with pyproject.toml."""
 
+import json
+import os
 import re
+import shutil
 import subprocess
 import tomllib
 from pathlib import Path
 
 import pytest
 
+from tests.conftest import skip_or_fail
 from tests.test_version import ROOT, commit, copy_scripts, isolate_git, run, tag
 
 TAGS = {
@@ -109,3 +113,141 @@ def test_release_tag_refuses(checkout: Path, name: str, prerelease: str, error: 
     result = release_tag(checkout, name, prerelease)
     assert (result.returncode, result.stdout) == (1, "")
     assert error in result.stderr
+
+
+APP = "ghcr.io/jclerman/browl"
+FUSEKI = "ghcr.io/jclerman/browl-fuseki"
+NOT_FOUND = f"ERROR: {APP}:0.2.0: not found"
+
+STUB_DOCKER = """#!/bin/sh
+# `docker buildx imagetools inspect [--raw] REF`: prints $IMAGES/REF (/, : and @ as _), else fails with $ERROR.
+for ref; do :; done
+file=$IMAGES/$(printf %s "$ref" | tr '/:@' '___')
+if [ -f "$file" ]; then cat "$file"; else echo "$ERROR" >&2; exit 1; fi
+"""
+
+
+@pytest.fixture
+def registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Return the directory of a stub registry's images, which a stub `docker` on PATH reads; empty at first."""
+    for tool in ("bash", "jq"):
+        if not shutil.which(tool):
+            skip_or_fail(f"no {tool} on PATH")
+    (tmp_path / "bin").mkdir()
+    docker = tmp_path / "bin" / "docker"
+    docker.write_text(STUB_DOCKER)
+    docker.chmod(0o755)
+    images = tmp_path / "images"
+    images.mkdir()
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("IMAGES", str(images))
+    monkeypatch.setenv("ERROR", NOT_FOUND)
+    return images
+
+
+def push(registry: Path, ref: str, manifests: list[str] | None = None) -> None:
+    """Add an image to the stub registry, or with manifests an index of them."""
+    content = {"manifests": [{"digest": digest} for digest in manifests]} if manifests is not None else {"config": {}}
+    (registry / re.sub("[/:@]", "_", ref)).write_text(json.dumps(content))
+
+
+def require_new(*args: str) -> subprocess.CompletedProcess[str]:
+    """Run scripts/require-new-images.sh."""
+    command = [str(ROOT / "scripts" / "require-new-images.sh"), *args]
+    return subprocess.run(command, check=False, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        NOT_FOUND,
+        "ERROR: failed to authorize: unexpected status from GET request to https://ghcr.io/token: 403 Forbidden",
+        "ERROR: denied: denied",
+        "ERROR: unauthorized: authentication required",
+    ],
+    ids=["not-found", "403", "denied", "unauthorized"],
+)
+def test_require_new_passes_when_absent(registry: Path, monkeypatch: pytest.MonkeyPatch, error: str) -> None:
+    """Check that images the registry says it hasn't got, or denies access to, as GHCR a new package, pass."""
+    monkeypatch.setenv("ERROR", error)
+    result = require_new(f"{APP}:0.2.0", f"{FUSEKI}:0.2.0")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == f"{APP}:0.2.0 doesn't exist yet\n{FUSEKI}:0.2.0 doesn't exist yet\n"
+
+
+@pytest.mark.parametrize("existing", [APP, FUSEKI])
+def test_require_new_fails_when_one_exists(registry: Path, existing: str) -> None:
+    """Check that the script fails if either image exists."""
+    push(registry, f"{existing}:0.2.0", [])
+    result = require_new(f"{APP}:0.2.0", f"{FUSEKI}:0.2.0")
+    assert result.returncode == 1
+    assert f"{existing}:0.2.0 exists already" in result.stderr
+
+
+def test_require_new_fails_on_other_errors(registry: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that the script fails if the registry's error doesn't say whether the image exists."""
+    monkeypatch.setenv("ERROR", "ERROR: dial tcp: lookup ghcr.io: no such host")
+    result = require_new(f"{APP}:0.2.0")
+    assert result.returncode == 1
+    assert f"Can't tell whether {APP}:0.2.0 exists" in result.stderr
+    assert "no such host" in result.stderr
+    result = require_new("--allow-same", f"{APP}:0.2.0", "sha256:a")
+    assert result.returncode == 1
+    assert f"Can't tell whether {APP}:0.2.0 exists" in result.stderr
+
+
+def test_require_new_usage(registry: Path) -> None:
+    """Check that the script needs an image, and with --allow-same an image and a digest."""
+    for args in [(), ("--allow-same", f"{APP}:0.2.0")]:
+        result = require_new(*args)
+        assert result.returncode == 2
+        assert "usage:" in result.stderr
+
+
+def test_allow_same_passes_when_absent(registry: Path) -> None:
+    """Check that with --allow-same an image that doesn't exist passes."""
+    result = require_new("--allow-same", f"{APP}:0.2.0", "sha256:a", "sha256:r")
+    assert (result.returncode, result.stdout) == (0, f"{APP}:0.2.0 doesn't exist yet\n")
+
+
+@pytest.mark.parametrize(
+    ("amd64", "arm64", "tagged", "same"),
+    [
+        pytest.param([], [], ["sha256:r", "sha256:a"], True, id="images"),
+        pytest.param(["sha256:a", "sha256:a-att"], ["sha256:r", "sha256:r-att"], None, True, id="attested"),
+        pytest.param([], [], ["sha256:a"], False, id="one-missing"),
+        pytest.param([], [], ["sha256:a", "sha256:r", "sha256:x"], False, id="one-more"),
+        pytest.param([], [], ["sha256:a", "sha256:x"], False, id="other"),
+        pytest.param(
+            ["sha256:a", "sha256:a-att"],
+            ["sha256:r", "sha256:r-att"],
+            ["sha256:a", "sha256:r"],
+            False,
+            id="attestations-missing",
+        ),
+    ],
+)
+def test_allow_same(registry: Path, amd64: list[str], arm64: list[str], tagged: list[str] | None, same: bool) -> None:
+    """Check that with --allow-same a tag that exists passes just when it's an index of the images given.
+
+    Each architecture's digest, sha256:a or sha256:r, names an image, or with attestations an index (its manifests).
+    The tag's index lists those images, or by default the indexes' manifests.
+    """
+    for digest, manifests in [("sha256:a", amd64), ("sha256:r", arm64)]:
+        push(registry, f"{APP}@{digest}", manifests or None)
+    push(registry, f"{APP}:0.2.0", tagged if tagged is not None else amd64 + arm64)
+    result = require_new("--allow-same", f"{APP}:0.2.0", "sha256:a", "sha256:r")
+    if same:
+        assert (result.returncode, result.stdout) == (0, f"{APP}:0.2.0 exists already, with the same images\n")
+    else:
+        assert result.returncode == 1
+        assert f"{APP}:0.2.0 exists already, with other images" in result.stderr
+
+
+def test_allow_same_fails_for_an_image(registry: Path) -> None:
+    """Check that with --allow-same a tag that's an image, not an index of the images given, fails."""
+    push(registry, f"{APP}@sha256:a")
+    push(registry, f"{APP}:0.2.0")
+    result = require_new("--allow-same", f"{APP}:0.2.0", "sha256:a")
+    assert result.returncode == 1
+    assert "with other images" in result.stderr
