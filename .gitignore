@@ -34,7 +34,7 @@ htmlcov/
 # VS Code
 .vscode/
 
-# Local settings for docker-compose.yml (see .env.example)
+# Local settings for the compose files (see .env.example)
 .env
 
 # Local PR review notes

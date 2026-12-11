@@ -10,11 +10,9 @@ from pathlib import Path
 import pytest
 from packaging.version import Version
 
-from tests.conftest import skip_or_fail
+from tests.conftest import PLUGINS, skip_or_fail
 
 ROOT = Path(__file__).parent.parent
-PLUGINS = ROOT / ".poetry"
-"""The project's Poetry plugins, which `make install` installs."""
 
 
 def run(project: Path, *command: str) -> str:
@@ -22,15 +20,6 @@ def run(project: Path, *command: str) -> str:
     result = subprocess.run(command, cwd=project, check=False, capture_output=True, text=True)
     assert result.returncode == 0, f"`{shlex.join(command)}` failed ({result.returncode}):\n{result.stderr}"
     return result.stdout.strip()
-
-
-@pytest.fixture(scope="session")
-def plugin() -> None:
-    """Skip the test (fail it in CI) if Poetry or the versioning plugin, which `make install` installs, is missing."""
-    if not shutil.which("poetry"):
-        skip_or_fail("no Poetry on PATH")
-    if not (PLUGINS / "plugins" / "poetry_dynamic_versioning").is_dir():
-        skip_or_fail("no poetry-dynamic-versioning in .poetry/plugins (run `make install`)")
 
 
 def plugin_version(project: Path) -> str:

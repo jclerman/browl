@@ -116,7 +116,7 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 
 | Requirement | Priority |
 | --- | --- |
-| **O-1** · The service starts with one command (`make up`). It runs as three containers: the app, Fuseki, and the sandbox that runs ROBOT (P-30). Each release's images are published (GHCR), so it can also run without building them (#239). _(S-4; was a single container)_ | v1 |
+| **O-1** · The service starts with one command (`make up`). It runs as three containers: the app, Fuseki, and the sandbox that runs ROBOT (P-30). Each release's images are published (GHCR), so it can also run without building them (#239), from the compose file packaged with browl, which runs the images of its own version (#240). _(S-4; was a single container)_ | v1 |
 | **O-2** · `BASE_URL` (where the service is served) is set per deployment. IRIs under it get their native paths. _(Q1c)_ | v1 |
 | **O-3** · The reserved prefix for the service's own pages is configurable, defaults to `_browl`, and must start with `_`. _(Q1d)_ | v1 |
 | **O-4** · The ordered list of name annotation properties (default: `rdfs:label` first) is configurable and is used for both display names and search. _(Q18a)_ | v1 |
@@ -346,7 +346,7 @@ and without `SANDBOX_SOCKET`, ROBOT and the OFN lister run beside it, unsandboxe
 | Derived store and search (v1) | SQLite (Python standard library), queried in a thread pool | FTS5 later for any-word search. _(Q8, Q11)_ |
 | Reasoning | ROBOT (Java), as a subprocess | ELK and HermiT. |
 | Authentication | Authlib (OpenID Connect with Google), Starlette signed-cookie sessions | |
-| Deployment | Docker Compose: `app`, `fuseki` and `sandbox` services, named volumes (2.12) | The app image includes Java 21, `robot.jar` and Jena's command-line tools (for the TDB2 loader). _(S-4)_ Each release's images, the app's (also the sandbox's) and Fuseki's, are published to GHCR for amd64 and arm64 (`.github/workflows/release.yml`, #239). |
+| Deployment | Docker Compose: `app`, `fuseki` and `sandbox` services, named volumes (2.12) | The app image includes Java 21, `robot.jar` and Jena's command-line tools (for the TDB2 loader). _(S-4)_ Each release's images, the app's (also the sandbox's) and Fuseki's, are published to GHCR for amd64 and arm64 (`.github/workflows/release.yml`, #239). The packaged compose file runs them; the repo's builds them (2.12, #240). |
 | Browser tests (development only) | Playwright for Python (pytest-playwright), headless Chromium, and WebKit (`make test-webkit`) | Runs the pages' scripts (`static/hash.js`, htmx) and no-JS fallbacks, from pytest; Playwright brings its own driver, so no Node or JS test runner. _(P-34)_ |
 
 ### 2.3 IRI → URL mapping
@@ -718,7 +718,7 @@ for good, as it would fail again on every retry. A render's input is at most `RE
 CONSTRUCTs that fetch it; other CONSTRUCTs are capped at 64 MiB (`CONSTRUCT_MAX_BYTES`), and any result's line at 16 Mi
 characters.
 
-Fuseki's heap defaults to 1 GB (`FUSEKI_HEAP` in `.env`, read by `docker-compose.yml`). Measured in P-3 on NCBITaxon,
+Fuseki's heap defaults to 1 GB (`FUSEKI_HEAP` in `.env`, read by the compose file). Measured in P-3 on NCBITaxon,
 with the bulk pre-caching queries ([2.5](#25-derived-data-pre-caching)) and then page queries from 1 and 16 clients:
 the heap held 430–490 MiB after garbage collection at its peak, during the bulk name-dictionary query, so 1 GB leaves
 about 2× headroom. 512 MB was too tight (constant collection; median page time at 16 clients rose from about 22 to
@@ -753,7 +753,7 @@ the memory. Without a limit that cache fills spare memory (about 1.6 GiB in `doc
 NCBITaxon), so judge Fuseki's needs by the cgroup's anonymous memory, not by `docker stats`. A memory limit doesn't
 lower what Fuseki needs; it contains a runaway Fuseki (a heap set too large, a leak), which is then killed and
 restarted instead of squeezing the app or the host. So the limit is optional: `FUSEKI_MEM_LIMIT` in `.env`, read by
-`docker-compose.yml`, with none by default, since a fixed one wouldn't follow `FUSEKI_HEAP`. Set it to the heap plus
+the compose file, with none by default, since a fixed one wouldn't follow `FUSEKI_HEAP`. Set it to the heap plus
 0.5 GiB, and raise it with the heap. At 1.5 GiB, and even at 1 GiB, nothing was killed under 16-client load and the
 bulk queries; the kernel evicted the store's cached pages instead, and the bulk queries slowed from 40 s to 45–50 s.
 Below 1,792 MiB the JVM picks SerialGC instead of G1, which made no difference here. A 768 MB heap passed the bulk
@@ -2560,17 +2560,25 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `FUSEKI_URL` | `http://fuseki:3030` | Fuseki's address on the Compose network |
 | `ROBOT_JAR` | `/opt/robot/robot.jar`, where the app image installs it | used both on the app's classpath and for reasoning subprocesses. With `SANDBOX_SOCKET`, the sandbox runs the command the app builds, so this path, and `JAVA_HOME`'s Java, must exist in the sandbox's image too; the app's image has both |
 | `JENA_HOME` | `/opt/jena`, where the app image installs it | Jena's command-line tools: the TDB2 loader, and `riot` to list imports |
-| `FUSEKI_BASE` | `/fuseki`, where `docker-compose.yml` mounts Fuseki's volume in the app | the loader builds each store under its `databases/`, where Fuseki opens it (2.4) |
+| `FUSEKI_BASE` | `/fuseki`, where the compose file mounts Fuseki's volume in the app | the loader builds each store under its `databases/`, where Fuseki opens it (2.4) |
 | `DATA_DIR` | `/data` | mounted volume; O-9, [Data and persistence](#data-and-persistence) |
 | `MAX_UPLOAD_BYTES` | `20000000000` (20 GB) | the largest upload accepted, decompressed; a gzipped one may be a fifth of it as sent (P-29a); A-2 |
 | `SANDBOX_SOCKET` | none; the Compose deployment sets it | the tool sandbox's Unix socket (`browl.sandbox`), where ROBOT and the OFN lister run (P-30); unset, they run in the app container, and startup logs a warning |
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `SEED_ADMINS` | none | required unless `AUTH_DISABLED`; O-6 |
 | `AUTH_DISABLED` | `false` | O-7 |
 
-**The Compose deployment** (`docker-compose.yml`): three services, `app`, `fuseki` and `sandbox` (2.4), and four named
-volumes: `data` (`DATA_DIR`: job state, admins, derived database), `jobs` (`DATA_DIR/uploads`: the current job's files,
-shared with the sandbox), `fuseki` (Fuseki's base, shared with the app's loader) and `sandbox` (the runner's socket);
-what each holds and survives is in [Data and persistence](#data-and-persistence).
+**The Compose deployment**: three services, `app`, `fuseki` and `sandbox` (2.4), in a project named `browl`, and four
+named volumes: `data` (`DATA_DIR`: job state, admins, derived database), `jobs` (`DATA_DIR/uploads`: the current job's
+files, shared with the sandbox), `fuseki` (Fuseki's base, shared with the app's loader) and `sandbox` (the runner's
+socket); what each holds and survives is in [Data and persistence](#data-and-persistence).
+
+They're defined once, in the compose file packaged with browl (`browl/deploy/docker-compose.yml`, in the wheel and the
+sdist; #240), which runs the published images (#239) tagged `BROWL_IMAGE_TAG`, else the package's version: building the
+package writes it over the file's placeholder, `0.0.0` (poetry-dynamic-versioning's substitution). Only releases have
+published images. The repo's `docker-compose.yml`, for development, includes that file with `docker/build.yml`, which
+builds each service from source instead, under Compose's own image names (`browl-app`, …), as CI's and the release
+workflow's Bake builds do. Either way the app's `.env` is the project directory's. In a clone, `--env-file` doesn't stop
+Compose reading that `.env` to interpolate the included file: the named file's values win, and `.env` fills in the rest.
 Compose reads a few variables of its own from `.env`, not browl settings: `BROWL_PORT`, the app's host port;
 `FUSEKI_HEAP` and `FUSEKI_MEM_LIMIT` (2.4); and `SANDBOX_MEM_LIMIT`, the sandbox's memory limit, none by default, which
 must hold `REASONER_MAX_HEAP` plus about 0.5 GiB. Upgrading a stack from before P-30 leaves its earlier uploads on the

@@ -28,7 +28,7 @@ COPY --from=downloads /fuseki-server.jar /opt/fuseki/
 COPY shiro.ini jetty.xml /opt/fuseki/
 
 # FUSEKI_BASE holds the registered datasets' configuration and, under databases/, their TDB2 stores.
-# The heap is set by docker-compose.yml, through JDK_JAVA_OPTIONS (which the java launcher reads itself).
+# The heap is set by browl/deploy/docker-compose.yml, through JDK_JAVA_OPTIONS (which the java launcher reads itself).
 ENV FUSEKI_BASE=/fuseki
 USER fuseki
 EXPOSE 3030
