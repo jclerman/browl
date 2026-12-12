@@ -30,6 +30,10 @@ Source = "https://github.com/jclerman/browl"
 Issues = "https://github.com/jclerman/browl/issues"
 Changelog = "https://github.com/jclerman/browl/releases"
 
+[project.scripts]
+# Runs the published images with Docker Compose (#241); standard library only.
+browl = "browl.cli:main"
+
 [tool.poetry]
 requires-poetry = ">=2.5.1"
 # A placeholder: poetry-dynamic-versioning sets it from git (docs/CODING-STANDARDS.md, Versions). Keep it last in the
@@ -124,6 +128,7 @@ markers = [
     "java: needs Java and robot.jar; given by the java fixture (tests/conftest.py)",
     "fuseki: needs Fuseki; given by the fuseki_url fixture",
     "browser: needs Playwright's headless Chromium, or WebKit (make test-webkit); given by the browser fixture",
+    "demo: runs `browl demo` in real Docker, pulling the images; opt-in, with BROWL_TEST_DEMO_IMAGE_TAG (tests/test_cli.py)",
     "chromium_only(reason): a browser test skipped in other browsers, such as WebKit, for the reason given",
 ]
 # Show full assertion diffs (as with -vv) without making other output verbose.
@@ -200,6 +205,8 @@ allowed-confusables = ["–"]
 "research/**" = ["D", "T20"]
 # Deployment checks, run in a container, report by printing.
 "docker/**" = ["T20"]
+# The `browl` command reports by printing.
+"browl/cli.py" = ["T20"]
 
 [tool.ruff.lint.pydocstyle]
 # Which docstring style D enforces (Google style, per AGENTS.md).

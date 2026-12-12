@@ -116,7 +116,7 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 
 | Requirement | Priority |
 | --- | --- |
-| **O-1** · The service starts with one command (`make up`). It runs as three containers: the app, Fuseki, and the sandbox that runs ROBOT (P-30). Each release's images are published (GHCR), so it can also run without building them (#239), from the compose file packaged with browl, which runs the images of its own version (#240). _(S-4; was a single container)_ | v1 |
+| **O-1** · The service starts with one command (`make up`). It runs as three containers: the app, Fuseki, and the sandbox that runs ROBOT (P-30). Each release's images are published (GHCR), so it can also run without building them (#239), from the compose file packaged with browl, which runs the images of its own version (#240), with the `browl` command (`browl up`, `browl demo`; #241). _(S-4; was a single container)_ | v1 |
 | **O-2** · `BASE_URL` (where the service is served) is set per deployment. IRIs under it get their native paths. _(Q1c)_ | v1 |
 | **O-3** · The reserved prefix for the service's own pages is configurable, defaults to `_browl`, and must start with `_`. _(Q1d)_ | v1 |
 | **O-4** · The ordered list of name annotation properties (default: `rdfs:label` first) is configurable and is used for both display names and search. _(Q18a)_ | v1 |
@@ -2476,7 +2476,9 @@ record, in case a page is ever cached in a bad state (2.13).
   `MAX_TOKENS` (100). Its last use is recorded to within a minute (`LAST_USED_STEP`), so a busy client writes the
   database at most once a minute. _(P-33)_
 - `AUTH_DISABLED=true` turns authentication off for development. It logs a prominent warning at startup and is never the
-  default. _(Q16)_
+  default. _(Q16)_ `browl demo` (#241) sets it too, which O-7 allows: the demo enables it explicitly, in a Compose
+  project of its own with none of a deployment's settings, and listens on `127.0.0.1` only (2.12). Anyone who can reach
+  that port, other users of the computer included, is an admin; the demo is for trying browl, not serving an ontology.
 
 How it works (P-22, `browl.auth`):
 
@@ -2577,14 +2579,30 @@ sdist; #240), which runs the published images (#239) tagged `BROWL_IMAGE_TAG`, e
 package writes it over the file's placeholder, `0.0.0` (poetry-dynamic-versioning's substitution). Only releases have
 published images. The repo's `docker-compose.yml`, for development, includes that file with `docker/build.yml`, which
 builds each service from source instead, under Compose's own image names (`browl-app`, …), as CI's and the release
-workflow's Bake builds do. Either way the app's `.env` is the project directory's. In a clone, `--env-file` doesn't stop
-Compose reading that `.env` to interpolate the included file: the named file's values win, and `.env` fills in the rest.
-Compose reads a few variables of its own from `.env`, not browl settings: `BROWL_PORT`, the app's host port;
-`FUSEKI_HEAP` and `FUSEKI_MEM_LIMIT` (2.4); and `SANDBOX_MEM_LIMIT`, the sandbox's memory limit, none by default, which
-must hold `REASONER_MAX_HEAP` plus about 0.5 GiB. Upgrading a stack from before P-30 leaves its earlier uploads on the
-`data` volume, hidden under the `jobs` mount; with the stack stopped (`docker compose stop`, as removing the mount point
-breaks a running app's mount), remove them with `docker run --rm -v browl_data:/old browl-app rm -rf /old/uploads` (for
-the Compose project `browl`).
+workflow's Bake builds do. Either way the app's `.env` is the project directory's, or the file `BROWL_ENV_FILE` names.
+In a clone, `--env-file` doesn't stop Compose reading that `.env` to interpolate the included file: the named file's
+values win, and `.env` fills in the rest. Compose reads a few variables of its own from `.env`, not browl settings:
+`BROWL_PORT`, the app's host port; `FUSEKI_HEAP` and `FUSEKI_MEM_LIMIT` (2.4); and `SANDBOX_MEM_LIMIT`, the sandbox's
+memory limit, none by default, which must hold `REASONER_MAX_HEAP` plus about 0.5 GiB. Upgrading a stack from before
+P-30 leaves its earlier uploads on the `data` volume, hidden under the `jobs` mount; with the stack stopped (`docker
+compose stop`, as removing the mount point breaks a running app's mount), remove them with `docker run --rm -v
+browl_data:/old browl-app rm -rf /old/uploads` (for the Compose project `browl`).
+
+The `browl` command (`browl/cli.py`, #241; `[project.scripts]`) runs the packaged file, so a pip or pipx install of
+browl needs nothing but Docker. It uses only the standard library, so it starts quickly and imports none of the app, and
+checks for Docker, Compose 2.24.4 or later and a running daemon before anything starts, and for `up` and `demo`, that
+the images are a release's, so they're published: `BROWL_IMAGE_TAG`'s, else browl's own version, which isn't a release's
+in a source checkout (`0.0.0`) or a build between releases. `browl up`, `down`, `logs` and `status` run `docker compose
+--project-directory . -f <packaged file>` (`up -d --wait`, `down`, `logs`, `ps`) in the deployment's directory, adding
+its `docker-compose.override.yml`, if any (e.g. images pinned by digest), and `browl compose …` runs any Compose command
+that way. The project is named by the file (`browl`) unless `COMPOSE_PROJECT_NAME` says otherwise. `up` needs the
+directory's `.env`, or the file `--env-file` names, which it passes to Compose and as `BROWL_ENV_FILE` to the app.
+`browl demo [FILE]` adds `browl/deploy/demo.yml`, in the project `browl-demo`, so its containers and volumes are apart
+from a deployment's: the app's port is `127.0.0.1:8765` (`--port`), whatever `BROWL_PORT` says, and its settings are
+only `BASE_URL` and `AUTH_DISABLED=true` (2.11), with no `.env`. Once the services are healthy, it uploads FILE, or the
+bundled `browl/deploy/pets.ttl`, with ELK (`--reasoner`) through `admin/upload`, polls `api/v1/ontology` until it's
+ready (503 with `Retry-After` while loading, without it if the load failed), and opens the browser. `browl demo --down`
+removes the demo and its volumes.
 
 ### 2.13 URL space for the service's own pages
 

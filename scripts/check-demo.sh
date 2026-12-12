@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Runs `browl demo` against real Docker and checks it (#241): the demo ontology is served, on localhost only, with
+# authentication off, from the demo's own Compose project and volumes; then removes the demo and checks its volumes are
+# gone. The images are BROWL_IMAGE_TAG's, else the installed browl's version. Usage: scripts/check-demo.sh PORT BROWL...,
+# BROWL... being the command to run, e.g. `browl` or `.venv/bin/browl`. It stops if a demo exists already, as it
+# removes the demo afterwards. CI runs it on the images it built, and tests/test_cli.py on the published ones.
+
+set -euo pipefail
+
+if [ $# -lt 2 ]; then
+    echo "usage: $0 PORT BROWL..." >&2
+    exit 2
+fi
+port=$1
+shift
+browl=("$@")
+project=browl-demo
+base=http://127.0.0.1:$port
+
+volumes() {
+    docker volume ls --quiet --filter "label=com.docker.compose.project=$project" | sort | tr '\n' ' '
+}
+
+if [ -n "$(docker compose ls --all --quiet --filter "name=^$project\$")" ] || [ -n "$(volumes)" ]; then
+    echo "A demo exists already; remove it with \`browl demo --down\` first" >&2
+    exit 1
+fi
+
+stop() {
+    local status=$?
+    if [ "$status" -ne 0 ]; then docker compose -p "$project" logs || true; fi
+    "${browl[@]}" demo --down --port "$port"
+    exit "$status"
+}
+trap stop EXIT
+
+set -x
+"${browl[@]}" demo --no-browser --port "$port"
+
+grep -q '"Companion Animals Ontology"' <<<"$(curl -fsS "$base/_browl/api/v1/ontology")"
+# Authentication is off: the upload page answers, rather than redirecting to sign-in.
+test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/_browl/admin/upload")" = 200
+test "$(docker compose -p "$project" port app 8000)" = "127.0.0.1:$port"
+test "$(volumes)" = "${project}_data ${project}_fuseki ${project}_jobs ${project}_sandbox "
+
+trap - EXIT
+"${browl[@]}" demo --down --port "$port"
+test -z "$(volumes)"

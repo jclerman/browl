@@ -33,13 +33,6 @@ PRINT_PACKAGED_FILE = 'from importlib.resources import files; print(files("browl
 
 
 @pytest.fixture(scope="session")
-def compose() -> None:
-    """Skip the test (fail it in CI) if `docker compose`, which `config` needs without a daemon, is missing."""
-    if shutil.which("docker") is None or subprocess.run(["docker", "compose", "version"], check=False).returncode:
-        skip_or_fail("no `docker compose`")
-
-
-@pytest.fixture(scope="session")
 def buildx(compose: None) -> None:
     """Skip the test (fail it in CI) if `docker buildx`, whose Bake builds the images, is missing."""
     if subprocess.run(["docker", "buildx", "version"], check=False).returncode:

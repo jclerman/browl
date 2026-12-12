@@ -1,0 +1,11 @@
+# `browl demo`'s changes to docker-compose.yml (browl/cli.py, #241), in a Compose project of its own, `browl-demo`, so
+# its volumes are its own: the app listens on localhost only, with authentication off (DESIGN.md §2.11, O-7), and none
+# of a deployment's settings. `!override` and `!reset` need Compose 2.24.4 or later.
+services:
+  app:
+    ports: !override
+      - "127.0.0.1:${BROWL_DEMO_PORT:-8765}:8000"
+    env_file: !reset []
+    environment:
+      BASE_URL: http://127.0.0.1:${BROWL_DEMO_PORT:-8765}/
+      AUTH_DISABLED: "true"

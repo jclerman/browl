@@ -1,6 +1,6 @@
 # The grammar of release tags (docs/CODING-STANDARDS.md, Versions), as extended regular expressions for `grep -Ex`:
-# sourced by scripts/version.sh and scripts/release-tag.sh. pyproject.toml's pattern for poetry-dynamic-versioning is
-# the same; tests/test_release.py checks that they agree.
+# sourced by scripts/version.sh and scripts/release-tag.sh. pyproject.toml's pattern for poetry-dynamic-versioning, and
+# browl/cli.py's RELEASE, are the same; tests/test_release.py checks that they agree.
 # shellcheck shell=sh disable=SC2034
 
 # A release's: X.Y.Z, with no leading zeros.

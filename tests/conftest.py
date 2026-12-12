@@ -396,6 +396,13 @@ def plugin() -> None:
 
 
 @pytest.fixture(scope="session")
+def compose() -> None:
+    """Skip the test (fail it in CI) if `docker compose`, which `config` needs without a daemon, is missing."""
+    if shutil.which("docker") is None or subprocess.run(["docker", "compose", "version"], check=False).returncode:
+        skip_or_fail("no `docker compose`")
+
+
+@pytest.fixture(scope="session")
 def robot_jar() -> Path:
     """Return the `robot.jar` the tests use (see `find_robot_jar`)."""
     return find_robot_jar()
