@@ -18,6 +18,7 @@ from browl.job_view import Activity, progress_context, usage_table_activity
 from browl.jobs import JobRunningError, JobState
 from browl.jobtypes import Reasoner
 from browl.pages import is_htmx, link_root, same_origin, templates
+from browl.routes import route
 from browl.swagger_ui import swagger_ui_html
 from browl.upload import FORMATS, StorageError, UploadError, receive_upload
 from browl.usage_tables import UsageTables
@@ -34,7 +35,7 @@ router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)])
 """The admin routes; every one needs an admin signed in."""
 
 
-@router.get("/status", response_class=HTMLResponse)
+@router.get(route("status", router.prefix), response_class=HTMLResponse)
 async def job_status(request: Request) -> HTMLResponse:
     """Show the load job's stage, start time, and failed stage and reason (A-5, A-6).
 
@@ -115,13 +116,24 @@ async def _upload_page(
     )
 
 
-@router.get("/upload", response_class=HTMLResponse)
+async def refusal(request: Request, reason: str, status_code: int) -> Response:
+    """Return a refused upload's response: the upload page with the reason, or `{"detail": reason}`.
+
+    The JSON, as the API's errors have it, is for a client that accepts JSON and not HTML, such as the `browl` command.
+    """
+    accept = request.headers.get("Accept", "")
+    if "application/json" in accept and "text/html" not in accept:
+        return JSONResponse({"detail": reason}, status_code, headers={"Cache-Control": "no-store"})
+    return await _upload_page(request, reason, status_code)
+
+
+@router.get(route("upload", router.prefix), response_class=HTMLResponse)
 async def upload_page(request: Request) -> HTMLResponse:
     """Show the upload form (A-2, A-3) and the load job's status (A-5, A-6)."""
     return await _upload_page(request)
 
 
-@router.post("/upload", response_class=HTMLResponse, dependencies=[Depends(same_origin)])
+@router.post(route("upload", router.prefix), response_class=HTMLResponse, dependencies=[Depends(same_origin)])
 async def upload(request: Request) -> Response:
     """Start a load job that replaces the ontology with the uploaded file, streamed to the jobs volume (A-2, A-4).
 
@@ -132,7 +144,8 @@ async def upload(request: Request) -> Response:
     On success, redirects to the upload page, which shows the job's progress; a refused upload gets the page with the
     reason: 400 if the request was invalid, 403 if it came from another site's page, 409 if a job was already running,
     413 if it's larger than `MAX_UPLOAD_BYTES` (a gzipped file, than a fifth of it as sent, or than all of it
-    decompressed), 507 if the jobs volume is full or would be, 500 if the file couldn't be stored for another reason.
+    decompressed), 507 if the jobs volume is full or would be, 500 if the file couldn't be stored for another reason. A
+    client that accepts JSON, and not HTML, such as the `browl` command, gets the reason as JSON instead (`refusal`).
     """
     # A refusal before the body has been read (e.g. a bad suffix, or 409) responds while the browser may still be
     # sending a large file. Some browsers might then show a connection reset instead of the page (review C3); curl and
@@ -141,12 +154,12 @@ async def upload(request: Request) -> Response:
     try:
         await receive_upload(request, request.app.state.jobs)
     except UploadError as error:
-        return await _upload_page(request, str(error), error.status_code)
+        return await refusal(request, str(error), error.status_code)
     except StorageError as error:
         code = status.HTTP_507_INSUFFICIENT_STORAGE if error.no_space else status.HTTP_500_INTERNAL_SERVER_ERROR
-        return await _upload_page(request, str(error), code)
+        return await refusal(request, str(error), code)
     except JobRunningError:
-        return await _upload_page(request, "a load job is already running", status.HTTP_409_CONFLICT)
+        return await refusal(request, "a load job is already running", status.HTTP_409_CONFLICT)
     return RedirectResponse(request.url_for("upload_page").path, status.HTTP_303_SEE_OTHER)
 
 

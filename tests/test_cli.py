@@ -16,10 +16,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from click.testing import CliRunner, Result
 
 import browl
 from browl import cli
-from browl.jobtypes import Reasoner
+from browl.routes import path
 from tests.conftest import ROOT
 from tests.test_compose import environment
 
@@ -27,21 +28,26 @@ DEMO_IMAGE_TAG = "BROWL_TEST_DEMO_IMAGE_TAG"
 """The images' tag for the demo in real Docker (`test_demo_in_docker`), which runs only if it's set."""
 
 
-def test_importing_the_cli_imports_only_the_standard_library() -> None:
-    """The command starts quickly, and imports none of the app (FastAPI, JPype, numpy).
+def invoke(argv: list[str]) -> Result:
+    """Run the `browl` command with `argv`, its output captured."""
+    return CliRunner().invoke(cli.main, argv, prog_name="browl")
+
+
+CLI_MODULES = frozenset({"browl", "browl.cli", "browl.jobtypes", "browl.routes"})
+"""The browl modules the command imports: none of the app's, which need its dependencies (#257)."""
+
+
+def test_importing_the_cli_imports_none_of_the_app() -> None:
+    """The command starts quickly, and imports only click and the standard library: not FastAPI, JPype or numpy.
 
     Checked in a fresh process, counting only what importing `browl.cli` loads, not what loads at start-up, such as
     coverage under `make test`.
     """
     code = "import json, sys; old = {*sys.modules}; import browl.cli; print(json.dumps(sorted({*sys.modules} - old)))"
     imported = json.loads(subprocess.run([sys.executable, "-c", code], check=True, capture_output=True).stdout)
-    assert {"browl", "browl.cli"} <= set(imported)
-    assert {name for name in imported if name.split(".")[0] not in sys.stdlib_module_names} == {"browl", "browl.cli"}
-
-
-def test_the_reasoners_are_the_upload_forms() -> None:
-    """The demo's `--reasoner` choices are the upload form's, which `browl.cli` can't import."""
-    assert tuple(Reasoner) == cli.REASONERS
+    assert {name for name in imported if name.split(".")[0] == "browl"} == CLI_MODULES
+    others = {name.split(".")[0] for name in imported} - {*sys.stdlib_module_names, "browl"}
+    assert others == {"click"}
 
 
 def test_the_entry_point_is_installed() -> None:
@@ -111,12 +117,11 @@ def packaged(*args: str) -> list[str]:
     return ["-f", str(cli.COMPOSE_FILE), *args]
 
 
-def test_up_runs_the_packaged_file_with_the_directorys_env(
-    docker: Docker, deployment_dir: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_up_runs_the_packaged_file_with_the_directorys_env(docker: Docker, deployment_dir: Path) -> None:
     """`browl up` runs the packaged file in the current directory, giving its `.env` to Compose and the app."""
     (deployment_dir / ".env").write_text("BASE_URL=http://localhost:8000/\n")
-    assert cli.main(["up"]) == 0
+    result = invoke(["up"])
+    assert result.exit_code == 0, result.output
     env_file = str(deployment_dir.resolve() / ".env")
     assert docker.compose_runs == [
         (
@@ -138,7 +143,8 @@ def test_env_file_names_the_settings(docker: Docker, deployment_dir: Path) -> No
     """A relative `--env-file` is made absolute, and wins over the directory's `.env`."""
     (deployment_dir / ".env").touch()
     (deployment_dir / "prod.env").touch()
-    assert cli.main(["status", "--env-file", "prod.env"]) == 0
+    result = invoke(["status", "--env-file", "prod.env"])
+    assert result.exit_code == 0, result.output
     command, env = docker.compose_runs[0]
     env_file = str(deployment_dir.resolve() / "prod.env")
     assert command[-4:] == ["--env-file", env_file, *packaged("ps")][-4:]
@@ -149,24 +155,25 @@ def test_env_file_names_the_settings(docker: Docker, deployment_dir: Path) -> No
 def test_the_directorys_override_file_comes_after_the_packaged_one(docker: Docker, deployment_dir: Path) -> None:
     """The deployment's `docker-compose.override.yml`, such as images pinned by digest, is added."""
     (deployment_dir / "docker-compose.override.yml").touch()
-    assert cli.main(["status"]) == 0
+    result = invoke(["status"])
+    assert result.exit_code == 0, result.output
     command, _ = docker.compose_runs[0]
     assert command[-5:] == [*packaged(), "-f", str(deployment_dir / "docker-compose.override.yml"), "ps"]
 
 
-def test_up_needs_settings(docker: Docker, deployment_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_up_needs_settings(docker: Docker, deployment_dir: Path) -> None:
     """Without a `.env`, `browl up` stops before running anything."""
-    assert cli.main(["up"]) == 1
-    assert f"no .env in {deployment_dir}" in capsys.readouterr().err
+    result = invoke(["up"])
+    assert result.exit_code == 1, result.output
+    assert f"no .env in {deployment_dir}" in result.stderr
     assert docker.commands == []
 
 
-def test_a_missing_env_file_is_refused(
-    docker: Docker, deployment_dir: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_a_missing_env_file_is_refused(docker: Docker, deployment_dir: Path) -> None:
     """An `--env-file` that doesn't exist is refused, before Docker is checked."""
-    assert cli.main(["down", "--env-file", "nowhere.env"]) == 1
-    assert "no settings file 'nowhere.env'" in capsys.readouterr().err
+    result = invoke(["down", "--env-file", "nowhere.env"])
+    assert result.exit_code == 2, result.output
+    assert "'nowhere.env' does not exist" in result.stderr
     assert docker.commands == []
 
 
@@ -185,7 +192,8 @@ def test_other_commands_need_no_env(
     docker: Docker, deployment_dir: Path, argv: list[str], compose_args: list[str]
 ) -> None:
     """Without a `.env`, the commands that don't start anything run without one."""
-    assert cli.main(argv) == 0
+    result = invoke(argv)
+    assert result.exit_code == 0, result.output
     assert docker.compose_runs == [
         (["docker", "compose", "--project-directory", str(deployment_dir), *packaged(*compose_args)], {})
     ]
@@ -193,9 +201,9 @@ def test_other_commands_need_no_env(
 
 def test_compose_options_go_only_to_logs(docker: Docker, deployment_dir: Path) -> None:
     """Options browl doesn't know are refused, but for `logs` and `compose`, which pass them on."""
-    with pytest.raises(SystemExit) as exit_info:
-        cli.main(["down", "-v"])
-    assert exit_info.value.code == 2
+    result = invoke(["down", "-v"])
+    assert result.exit_code == 2, result.output
+    assert "No such option '-v'" in result.stderr
     assert docker.commands == []
 
 
@@ -207,13 +215,15 @@ def test_composes_exit_status_is_browls(docker: Docker, deployment_dir: Path, mo
         "run",
         lambda command, **kwargs: run(command, **kwargs) if "ps" not in command else subprocess.CompletedProcess([], 3),
     )
-    assert cli.main(["status"]) == 3
+    result = invoke(["status"])
+    assert result.exit_code == 3, result.output
 
 
-def test_version(capsys: pytest.CaptureFixture[str]) -> None:
+def test_version() -> None:
     """`browl version` prints browl's version."""
-    assert cli.main(["version"]) == 0
-    assert capsys.readouterr().out == f"{browl.__version__}\n"
+    result = invoke(["version"])
+    assert result.exit_code == 0, result.output
+    assert result.stdout == f"{browl.__version__}\n"
 
 
 @pytest.mark.parametrize(
@@ -229,7 +239,6 @@ def test_version(capsys: pytest.CaptureFixture[str]) -> None:
 def test_missing_docker_is_reported_before_anything_starts(
     docker: Docker,
     deployment_dir: Path,
-    capsys: pytest.CaptureFixture[str],
     setup: dict[str, Any],
     message: str,
     argv: list[str],
@@ -238,8 +247,9 @@ def test_missing_docker_is_reported_before_anything_starts(
     (deployment_dir / ".env").touch()
     for name, value in setup.items():
         setattr(docker, name, value)
-    assert cli.main(argv) == 1
-    assert message in capsys.readouterr().err
+    result = invoke(argv)
+    assert result.exit_code == 1, result.output
+    assert message in result.stderr
     assert docker.compose_runs == []
 
 
@@ -248,14 +258,14 @@ def test_images_must_be_a_releases(
     docker: Docker,
     deployment_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
     argv: list[str],
 ) -> None:
     """A source checkout's browl, whose packaged file names images tagged 0.0.0, needs `BROWL_IMAGE_TAG` to start."""
     (deployment_dir / ".env").touch()
     monkeypatch.delenv("BROWL_IMAGE_TAG")
-    assert cli.main(argv) == 1
-    assert f"this browl, {browl.__version__}, isn't a release, so it has no published images" in capsys.readouterr().err
+    result = invoke(argv)
+    assert result.exit_code == 1, result.output
+    assert f"this browl, {browl.__version__}, isn't a release, so it has no published images" in result.stderr
     assert docker.commands == []
 
 
@@ -263,7 +273,8 @@ def test_the_images_tag_may_be_in_env(docker: Docker, deployment_dir: Path, monk
     """`BROWL_IMAGE_TAG` in the deployment's settings, which Compose reads, will do."""
     (deployment_dir / ".env").write_text("BASE_URL=http://localhost:8000/\n BROWL_IMAGE_TAG = 0.2.0\n")
     monkeypatch.delenv("BROWL_IMAGE_TAG")
-    assert cli.main(["up"]) == 0
+    result = invoke(["up"])
+    assert result.exit_code == 0, result.output
 
 
 @pytest.mark.parametrize(("version", "ok"), [("0.2.0", True), ("0.2.0rc1", True), ("0.2.1.dev3+g1234567", False)])
@@ -276,13 +287,15 @@ def test_a_releases_own_images_need_no_tag(
     packaged_file.write_text(text.replace("${BROWL_IMAGE_TAG:-0.0.0}", f"${{BROWL_IMAGE_TAG:-{version}}}"))
     monkeypatch.setattr(cli, "COMPOSE_FILE", packaged_file)
     monkeypatch.delenv("BROWL_IMAGE_TAG")
-    assert cli.main(["demo", "--no-browser"]) == (0 if ok else 1)
+    result = invoke(["demo", "--no-browser"])
+    assert result.exit_code == (0 if ok else 1), result.output
 
 
 def test_a_compose_version_it_cant_read_is_let_through(docker: Docker, deployment_dir: Path) -> None:
     """A development build's version, say, isn't refused: Compose itself reports what it can't read."""
     docker.compose_version = "dev\n"
-    assert cli.main(["status"]) == 0
+    result = invoke(["status"])
+    assert result.exit_code == 0, result.output
 
 
 def demo_command(port: int, *args: str) -> list[str]:
@@ -309,10 +322,11 @@ def demo_steps(monkeypatch: pytest.MonkeyPatch) -> Demo:
     return Demo(monkeypatch)
 
 
-def test_demo_starts_loads_and_opens(docker: Docker, demo_steps: Demo, capsys: pytest.CaptureFixture[str]) -> None:
+def test_demo_starts_loads_and_opens(docker: Docker, demo_steps: Demo) -> None:
     """`browl demo` starts its stack, loads the demo ontology with ELK, and opens the browser."""
-    assert cli.main(["demo"]) == 0
-    port = cli.DEMO_PORT
+    result = invoke(["demo"])
+    assert result.exit_code == 0, result.output
+    port = cli.DEMO_DEFAULT_PORT
     variables = {"BROWL_DEMO_PORT": str(port)}
     assert docker.compose_runs == [
         (demo_command(port, "ps", "--status", "running", "--quiet", "app"), variables),
@@ -323,37 +337,43 @@ def test_demo_starts_loads_and_opens(docker: Docker, demo_steps: Demo, capsys: p
         ("wait", port),
         ("open", f"http://127.0.0.1:{port}/"),
     ]
-    assert f"browl's demo is at http://127.0.0.1:{port}/" in capsys.readouterr().out
+    assert f"browl's demo is at http://127.0.0.1:{port}/" in result.stdout
 
 
 def test_demo_options(docker: Docker, demo_steps: Demo, tmp_path: Path) -> None:
     """`browl demo` loads the file given, on the port given, with the reasoner given, and opens no browser if told."""
     ontology = tmp_path / "mine.owl"
     ontology.touch()
-    assert cli.main(["demo", str(ontology), "--port", "9000", "--reasoner", "hermit", "--no-browser"]) == 0
+    result = invoke(["demo", str(ontology), "--port", "9000", "--reasoner", "hermit", "--no-browser"])
+    assert result.exit_code == 0, result.output
     assert {env["BROWL_DEMO_PORT"] for _, env in docker.compose_runs} == {"9000"}
     assert demo_steps.steps == [("upload", 9000, ontology, "hermit"), ("wait", 9000)]
 
 
 def test_demo_down_removes_its_volumes(docker: Docker, demo_steps: Demo) -> None:
     """`browl demo --down` removes the demo's containers and volumes, and loads nothing."""
-    assert cli.main(["demo", "--down"]) == 0
-    assert docker.compose_runs == [(demo_command(cli.DEMO_PORT, "down", "--volumes"), {"BROWL_DEMO_PORT": "8765"})]
+    result = invoke(["demo", "--down"])
+    assert result.exit_code == 0, result.output
+    assert docker.compose_runs == [
+        (demo_command(cli.DEMO_DEFAULT_PORT, "down", "--volumes"), {"BROWL_DEMO_PORT": "8765"})
+    ]
     assert demo_steps.steps == []
 
 
-def test_demo_refuses_a_missing_file(docker: Docker, demo_steps: Demo, capsys: pytest.CaptureFixture[str]) -> None:
+def test_demo_refuses_a_missing_file(docker: Docker, demo_steps: Demo) -> None:
     """A file that doesn't exist is refused, before Docker is checked."""
-    assert cli.main(["demo", "nowhere.ttl"]) == 1
-    assert "no file 'nowhere.ttl'" in capsys.readouterr().err
+    result = invoke(["demo", "nowhere.ttl"])
+    assert result.exit_code == 2, result.output
+    assert "'nowhere.ttl' does not exist" in result.stderr
     assert docker.commands == []
 
 
-def test_demo_refuses_a_port_in_use(docker: Docker, demo_steps: Demo, capsys: pytest.CaptureFixture[str]) -> None:
+def test_demo_refuses_a_port_in_use(docker: Docker, demo_steps: Demo) -> None:
     """A port something else holds is refused, before the demo starts."""
     demo_steps.port_free = False
-    assert cli.main(["demo"]) == 1
-    assert "port 8765 is in use: name another with --port" in capsys.readouterr().err
+    result = invoke(["demo"])
+    assert result.exit_code == 1, result.output
+    assert "port 8765 is in use: name another with --port" in result.stderr
     assert all("up" not in command for command, _ in docker.compose_runs)
 
 
@@ -361,12 +381,13 @@ def test_a_running_demo_may_hold_its_port(docker: Docker, demo_steps: Demo) -> N
     """Running the demo again loads the ontology again."""
     demo_steps.port_free = False
     docker.demo_running = True
-    assert cli.main(["demo", "--no-browser"]) == 0
+    result = invoke(["demo", "--no-browser"])
+    assert result.exit_code == 0, result.output
     assert [step[0] for step in demo_steps.steps] == ["upload", "wait"]
 
 
 def test_a_demo_that_doesnt_start_stops_there(
-    docker: Docker, demo_steps: Demo, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    docker: Docker, demo_steps: Demo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """If the stack doesn't start, browl says where to look, and uploads nothing."""
     run = docker.run
@@ -375,13 +396,14 @@ def test_a_demo_that_doesnt_start_stops_there(
         "run",
         lambda command, **kwargs: subprocess.CompletedProcess([], 1) if "up" in command else run(command, **kwargs),
     )
-    assert cli.main(["demo"]) == 1
-    assert "the demo didn't start: `docker compose -p browl-demo logs` may say why" in capsys.readouterr().err
+    result = invoke(["demo"])
+    assert result.exit_code == 1, result.output
+    assert "the demo didn't start: `docker compose -p browl-demo logs` may say why" in result.stderr
     assert demo_steps.steps == []
 
 
 def test_interrupting_says_what_keeps_running(
-    docker: Docker, demo_steps: Demo, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    docker: Docker, demo_steps: Demo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Ctrl-C while waiting says the demo is still running."""
 
@@ -389,8 +411,9 @@ def test_interrupting_says_what_keeps_running(
         raise KeyboardInterrupt
 
     monkeypatch.setattr(cli, "wait_for_load", interrupt)
-    assert cli.main(["demo"]) == 130
-    assert "anything it started is still running" in capsys.readouterr().err
+    result = invoke(["demo"])
+    assert result.exit_code == 130, result.output
+    assert "Stopped waiting; the demo is still running" in result.stderr
 
 
 def test_port_free() -> None:
@@ -462,9 +485,10 @@ def test_upload_sends_the_form_the_upload_route_reads(app: App, tmp_path: Path) 
     """The whole file goes, after the reasoner, with a name whose quotes can't end the field."""
     ontology = tmp_path / 'my "pets".ttl'
     ontology.write_bytes(b"@prefix : <https://example.org/> .\n" * 50_000)  # more than one chunk
-    app.responses[cli.UPLOAD_PATH] = [(HTTPStatus.SEE_OTHER, {"Location": cli.UPLOAD_PATH}, "")]
+    app.responses[path("upload")] = [(HTTPStatus.SEE_OTHER, {"Location": path("upload")}, "")]
     cli.upload(app.port, ontology, "elk")
     [(headers, body)] = app.uploads
+    assert headers["Accept"] == "application/json"
     boundary = headers["Content-Type"].removeprefix("multipart/form-data; boundary=")
     head, tail = cli.multipart(boundary, "elk", ontology.name)
     assert body == head + ontology.read_bytes() + tail
@@ -474,20 +498,16 @@ def test_upload_sends_the_form_the_upload_route_reads(app: App, tmp_path: Path) 
 
 
 def test_upload_reports_the_refusal(app: App) -> None:
-    """A refused upload reports the upload page's reason, as text."""
-    page = (
-        '<p id="upload-error" class="failure" role="alert">The upload was refused: a load job is '
-        "&quot;running&quot;</p>"
-    )
-    app.responses[cli.UPLOAD_PATH] = [(HTTPStatus.CONFLICT, {}, f"<main>{page}</main>")]
-    with pytest.raises(cli.CliError, match=r'^The upload was refused: a load job is "running"$'):
+    """A refused upload reports the reason the app gives as JSON."""
+    app.responses[path("upload")] = [(HTTPStatus.CONFLICT, {}, json.dumps({"detail": "a load job is already running"}))]
+    with pytest.raises(cli.CliError, match=r"^the upload was refused: a load job is already running$"):
         cli.upload(app.port, cli.DEMO_ONTOLOGY, "elk")
 
 
 def test_upload_reports_a_status_without_a_reason(app: App) -> None:
-    """A refusal without the page's reason reports the status."""
-    app.responses[cli.UPLOAD_PATH] = [(HTTPStatus.INTERNAL_SERVER_ERROR, {}, "oops")]
-    with pytest.raises(cli.CliError, match=r"^HTTP 500$"):
+    """A refusal without a reason, such as a proxy's error page, reports the status."""
+    app.responses[path("upload")] = [(HTTPStatus.BAD_GATEWAY, {}, "<html>Bad gateway</html>")]
+    with pytest.raises(cli.CliError, match=r"^the upload was refused \(HTTP 502\)$"):
         cli.upload(app.port, cli.DEMO_ONTOLOGY, "elk")
 
 
@@ -510,14 +530,14 @@ READY: tuple[int, dict[str, str], str] = (HTTPStatus.OK, {}, "{}")
 
 def test_wait_for_load_waits_while_loading(app: App) -> None:
     """Waiting goes on while the API says the ontology is loading (503 with `Retry-After`)."""
-    app.responses[cli.ONTOLOGY_PATH] = [LOADING, LOADING, READY]
+    app.responses[path("ontology")] = [LOADING, LOADING, READY]
     cli.wait_for_load(app.port)
-    assert app.responses[cli.ONTOLOGY_PATH] == [READY]
+    assert app.responses[path("ontology")] == [READY]
 
 
 def test_wait_for_load_reports_a_failure(app: App) -> None:
     """A 503 without `Retry-After`, a failed load, is reported with the status page's URL."""
-    app.responses[cli.ONTOLOGY_PATH] = [LOADING, (HTTPStatus.SERVICE_UNAVAILABLE, {}, "{}")]
+    app.responses[path("ontology")] = [LOADING, (HTTPStatus.SERVICE_UNAVAILABLE, {}, "{}")]
     with pytest.raises(cli.CliError, match=rf"^the load failed: see http://127.0.0.1:{app.port}/_browl/admin/status$"):
         cli.wait_for_load(app.port)
 

@@ -92,6 +92,7 @@ from browl.pages import (
 )
 from browl.rdf import RDFSyntaxError
 from browl.render import Renderer
+from browl.routes import route
 from browl.search import MAX_COUNT, MAX_LIMIT, MAX_OFFSET, SearchBackend, SearchQuery
 from browl.search_page import PAGE_SIZE as SEARCH_PAGE
 from browl.search_page import property_choices
@@ -161,7 +162,7 @@ async def info() -> Info:
     return Info(name="browl", version=browl.__version__)
 
 
-@public.get("/ontology")
+@public.get(route("ontology", public.prefix))
 async def ontology(request: Request) -> Ontology:
     """Return the served ontology's metadata, counts, prefixes, imports and annotations, as its home page shows them."""
     state = await request.app.state.jobs.current()

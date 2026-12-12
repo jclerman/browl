@@ -31,7 +31,7 @@ Issues = "https://github.com/jclerman/browl/issues"
 Changelog = "https://github.com/jclerman/browl/releases"
 
 [project.scripts]
-# Runs the published images with Docker Compose (#241); standard library only.
+# Runs the published images with Docker Compose (#241); imports none of the app (browl/cli.py).
 browl = "browl.cli:main"
 
 [tool.poetry]
@@ -103,6 +103,7 @@ authlib = "^1.9.10"
 itsdangerous = "^2.2.0"
 joserfc = "^1.8.0"
 docstring-parser = "^0.18.0"
+click = "^8.5.1"
 
 [tool.poetry.group.dev.dependencies]
 mypy = "^2.4.1"
@@ -205,8 +206,6 @@ allowed-confusables = ["–"]
 "research/**" = ["D", "T20"]
 # Deployment checks, run in a container, report by printing.
 "docker/**" = ["T20"]
-# The `browl` command reports by printing.
-"browl/cli.py" = ["T20"]
 
 [tool.ruff.lint.pydocstyle]
 # Which docstring style D enforces (Google style, per AGENTS.md).

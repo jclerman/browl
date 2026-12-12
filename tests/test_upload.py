@@ -23,6 +23,7 @@ from starlette.types import Message, Receive
 
 import browl.jobs
 import browl.upload
+from browl import routes
 from browl.jobs import JobContext, JobRunner, Stage
 from browl.jobtypes import Reasoner, StageError
 from browl.upload import (
@@ -39,7 +40,7 @@ from browl.upload import (
 )
 from tests.helpers import make_app, make_settings, until
 
-UPLOAD = "/_browl/admin/upload"
+UPLOAD = routes.path("upload")
 UPLOAD_WAIT = "A load is running; you can upload once it ends."
 pytestmark = pytest.mark.anyio
 
@@ -314,6 +315,35 @@ def test_refused_before_claim(client: TestClient, app: FastAPI, kwargs: dict[str
     assert response.status_code == 400
     assert escape(reason) in response.text
     assert '<form class="upload"' in response.text
+    assert app.state.jobs.state.generation is None
+
+
+@pytest.mark.parametrize(
+    ("accept", "json_wanted"),
+    [
+        ("application/json", True),
+        ("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", False),  # a browser's
+        ("text/html, application/json", False),
+        ("", False),
+    ],
+)
+def test_refusal_as_json(client: TestClient, app: FastAPI, accept: str, json_wanted: bool) -> None:
+    """Check that a client that accepts JSON and not HTML, such as the `browl` command, gets a refusal's reason so."""
+    response = client.post(
+        UPLOAD,
+        data={"reasoner": "none"},
+        files={"ontology": ("onto.zip", TURTLE)},
+        headers={"Accept": accept} if accept else {},
+        follow_redirects=False,
+    )
+    assert response.status_code == 400
+    reason = "unsupported compression '.zip'; compress the file with gzip"
+    if json_wanted:
+        assert response.json()["detail"].startswith(reason)
+        assert response.headers["Cache-Control"] == "no-store"
+    else:
+        assert response.headers["Content-Type"].startswith("text/html")
+        assert escape(reason) in response.text
     assert app.state.jobs.state.generation is None
 
 

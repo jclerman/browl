@@ -36,6 +36,7 @@ ALLOWED_BROWL = frozenset(
         "browl.prctl",  # by browl.render_worker, to die with the web process (`die_with_parent`)
         "browl.rdf",
         "browl.render_worker",
+        "browl.routes",  # by browl.settings, for RESERVED_PREFIX's default (standard library only)
         "browl.settings",  # by browl.names
         "browl.tasks",
         "browl.usage_axioms",
