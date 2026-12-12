@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from fastapi.routing import iter_route_contexts
 
-from browl.routes import DEFAULT_RESERVED_PREFIX, ROUTES, path, route
+from browl.routes import DEFAULT_RESERVED_PREFIX, ROUTES, path, router_path
 from browl.settings import Settings
 from tests.helpers import make_app
 
@@ -23,7 +23,7 @@ def test_the_settings_default_is_the_routes() -> None:
     assert Settings.model_fields["reserved_prefix"].default == DEFAULT_RESERVED_PREFIX
 
 
-def test_route_refuses_another_routers_route() -> None:
+def test_router_path_refuses_another_routers_route() -> None:
     """A router can't take a route that isn't under its prefix."""
     with pytest.raises(ValueError, match=r"^route 'ontology', /api/v1/ontology, isn't under /admin$"):
-        route("ontology", "/admin")
+        router_path("ontology", "/admin")

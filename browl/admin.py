@@ -18,7 +18,7 @@ from browl.job_view import Activity, progress_context, usage_table_activity
 from browl.jobs import JobRunningError, JobState
 from browl.jobtypes import Reasoner
 from browl.pages import is_htmx, link_root, same_origin, templates
-from browl.routes import route
+from browl.routes import router_path
 from browl.swagger_ui import swagger_ui_html
 from browl.upload import FORMATS, StorageError, UploadError, receive_upload
 from browl.usage_tables import UsageTables
@@ -35,7 +35,7 @@ router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)])
 """The admin routes; every one needs an admin signed in."""
 
 
-@router.get(route("status", router.prefix), response_class=HTMLResponse)
+@router.get(router_path("status", router.prefix), response_class=HTMLResponse)
 async def job_status(request: Request) -> HTMLResponse:
     """Show the load job's stage, start time, and failed stage and reason (A-5, A-6).
 
@@ -127,13 +127,13 @@ async def refusal(request: Request, reason: str, status_code: int) -> Response:
     return await _upload_page(request, reason, status_code)
 
 
-@router.get(route("upload", router.prefix), response_class=HTMLResponse)
+@router.get(router_path("upload", router.prefix), response_class=HTMLResponse)
 async def upload_page(request: Request) -> HTMLResponse:
     """Show the upload form (A-2, A-3) and the load job's status (A-5, A-6)."""
     return await _upload_page(request)
 
 
-@router.post(route("upload", router.prefix), response_class=HTMLResponse, dependencies=[Depends(same_origin)])
+@router.post(router_path("upload", router.prefix), response_class=HTMLResponse, dependencies=[Depends(same_origin)])
 async def upload(request: Request) -> Response:
     """Start a load job that replaces the ontology with the uploaded file, streamed to the jobs volume (A-2, A-4).
 
