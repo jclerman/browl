@@ -19,7 +19,6 @@ from types import SimpleNamespace
 import httpx2
 import pytest
 from fastapi import FastAPI, Request
-from fastapi.testclient import TestClient
 
 import browl.precache.stage
 from browl import derived, usage_tables
@@ -68,6 +67,7 @@ from tests.helpers import (
     VERSION,
     VERSION_INFO,
     VERSION_IRI,
+    TestClient,
     answer,
     connect,
     fuseki,

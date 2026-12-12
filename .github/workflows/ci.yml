@@ -225,6 +225,24 @@ jobs:
       - name: Start and check the services
         run: scripts/run-stack-checks.sh "$BROWL_VERSION"
 
+      # `browl demo` from the wheel built above, installed as pipx would, on these images (scripts/check-demo.sh, #241).
+      # Between releases the wheel's compose file names the images by a version that isn't a valid image tag (it has a
+      # +), so they're tagged `ci` for BROWL_IMAGE_TAG. The command needs only click (tests/test_cli.py), so the wheel
+      # is installed without its dependencies, and click as poetry.lock pins it, by hash.
+      - name: Check browl demo with the wheel
+        run: |
+          docker tag browl-app ghcr.io/jclerman/browl:ci
+          docker tag browl-fuseki ghcr.io/jclerman/browl-fuseki:ci
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --no-deps "$RUNNER_TEMP"/wheel/browl-*.whl
+          python3 -c '
+          import tomllib
+          [click] = [p for p in tomllib.load(open("poetry.lock", "rb"))["package"] if p["name"] == "click"]
+          print("click==" + click["version"], *("--hash=" + file["hash"] for file in click["files"]))
+          ' >"$RUNNER_TEMP/click.txt"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --require-hashes -r "$RUNNER_TEMP/click.txt"
+          BROWL_IMAGE_TAG=ci scripts/check-demo.sh 8765 "$RUNNER_TEMP/venv/bin/browl"
+
   # The check that branch protection requires: one stable name, whatever the jobs above are. It must run even when a
   # job fails (a skipped required check counts as passing), so it checks the results explicitly.
   ci-result:

@@ -195,7 +195,8 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   2. Draft a GitHub release for it, marked pre-release just when the tag is a pre-release's, and publish it.
   3. When the TestPyPI job is done, check its upload in a fresh venv, taking only browl from TestPyPI, as anyone
      can put other packages' names there: `pip download --no-deps --index-url https://test.pypi.org/simple/
-     browl==X.Y.Z --dest DIR`, then `pip install DIR/browl-*.whl`.
+     browl==X.Y.Z --dest DIR`, then `pip install DIR/browl-*.whl`. Once the images are tagged, run `browl demo` from
+     that venv, which runs the release's images, and `browl demo --down`.
   4. Check that the run's commit and tag are the release's, then approve the PyPI job under the run's "Review
      deployments"; or reject it to leave the release off PyPI.
 - **Recovery:** a rejected or failed PyPI job can be run again with "Re-run failed jobs" on the same run, within 30

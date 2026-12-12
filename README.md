@@ -8,6 +8,20 @@ implied by its IRI.
 **Status:** usable, but short of v1. What's left is tracked in the implementation plan in
 [`docs/DESIGN.md`][docs/DESIGN.md#3-implementation-plan].
 
+## Try it
+
+With [Docker](https://docs.docker.com/get-started/get-docker/) and [pipx](https://pipx.pypa.io/) installed:
+
+```sh
+pipx install browl
+browl demo
+```
+
+`browl demo` runs browl on your computer only, with a small demo ontology, and opens it in your browser; `browl demo
+FILE` loads your own ontology instead, and `browl demo --down` removes the demo. [Trying
+browl][docs/manual/operator.md#trying-browl] has more, and the rest of the operator's guide covers deploying browl with
+`browl up`.
+
 ## Features
 
 For people browsing the ontology (no account needed):
@@ -135,6 +149,7 @@ repository" button formats them.
 [docs/manual/operator.md#using-the-published-images]: https://github.com/jclerman/browl/blob/main/docs/manual/operator.md#using-the-published-images
 [docs/manual/MANUAL.md]: https://github.com/jclerman/browl/blob/main/docs/manual/MANUAL.md
 [docs/manual/operator.md]: https://github.com/jclerman/browl/blob/main/docs/manual/operator.md
+[docs/manual/operator.md#trying-browl]: https://github.com/jclerman/browl/blob/main/docs/manual/operator.md#trying-browl
 [CONTRIBUTING.md]: https://github.com/jclerman/browl/blob/main/CONTRIBUTING.md
 [AGENTS.md]: https://github.com/jclerman/browl/blob/main/AGENTS.md
 [LICENSE]: https://github.com/jclerman/browl/blob/main/LICENSE

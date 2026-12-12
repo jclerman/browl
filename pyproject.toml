@@ -30,6 +30,10 @@ Source = "https://github.com/jclerman/browl"
 Issues = "https://github.com/jclerman/browl/issues"
 Changelog = "https://github.com/jclerman/browl/releases"
 
+[project.scripts]
+# Runs the published images with Docker Compose (#241); imports none of the app (browl/cli.py).
+browl = "browl.cli:main"
+
 [tool.poetry]
 requires-poetry = ">=2.5.1"
 # A placeholder: poetry-dynamic-versioning sets it from git (docs/CODING-STANDARDS.md, Versions). Keep it last in the
@@ -99,6 +103,7 @@ authlib = "^1.9.10"
 itsdangerous = "^2.2.0"
 joserfc = "^1.8.0"
 docstring-parser = "^0.18.0"
+click = "^8.5.1"
 
 [tool.poetry.group.dev.dependencies]
 mypy = "^2.4.1"
@@ -124,6 +129,7 @@ markers = [
     "java: needs Java and robot.jar; given by the java fixture (tests/conftest.py)",
     "fuseki: needs Fuseki; given by the fuseki_url fixture",
     "browser: needs Playwright's headless Chromium, or WebKit (make test-webkit); given by the browser fixture",
+    "demo: runs `browl demo` in real Docker, pulling the images; opt-in, with BROWL_TEST_DEMO_IMAGE_TAG (tests/test_cli.py)",
     "chromium_only(reason): a browser test skipped in other browsers, such as WebKit, for the reason given",
 ]
 # Show full assertion diffs (as with -vv) without making other output verbose.

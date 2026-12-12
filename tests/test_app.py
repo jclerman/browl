@@ -10,7 +10,6 @@ from typing import Any
 
 import httpx2
 import pytest
-from fastapi.testclient import TestClient
 from packaging.version import Version
 
 import browl
@@ -23,7 +22,7 @@ from browl.jobs import JobRunner, JobState, Site, Stage
 from browl.render import RenderPool
 from browl.swagger_ui import SWAGGER_UI_URL
 from browl.usage_tables import UsageTables
-from tests.helpers import derived_stage, make_app, make_settings
+from tests.helpers import AUTH_ON, TestClient, derived_stage, make_app, make_settings
 
 UNREACHABLE = "http://127.0.0.1:1"  # nothing listens on port 1, so connections are refused at once
 
@@ -128,6 +127,41 @@ def test_create_app_loads_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BASE_URL", "http://example.org/")
     monkeypatch.setenv("AUTH_DISABLED", "true")
     assert create_app().state.settings.base_url == make_settings().base_url
+
+
+INFO = "/_browl/api/v1/info"
+"""A route that needs no ontology, Fuseki or sign-in."""
+
+
+def host_status(host: str, **overrides: object) -> int:
+    """Return the status of a request for `INFO` with this `Host`, to an app with these settings."""
+    with TestClient(make_app(**overrides)) as client:
+        return client.get(INFO, headers={"Host": host}).status_code
+
+
+@pytest.mark.parametrize(
+    "host", ["example.org", "Example.ORG:8000", "localhost", "localhost:8000", "127.0.0.1:8765", "[::1]:8000"]
+)
+def test_auth_off_serves_local_hosts(host: str) -> None:
+    """Check that with authentication off, the app answers to `BASE_URL`'s host and this machine's, on any port."""
+    assert host_status(host) == 200
+
+
+@pytest.mark.parametrize("host", ["evil.example", "evil.example:8000", "example.org.evil.example", "testserver"])
+def test_auth_off_refuses_other_hosts(host: str) -> None:
+    """Check that with authentication off, another host is refused, so a DNS rebinding site isn't an admin."""
+    assert host_status(host) == 400
+
+
+def test_auth_off_allows_base_url_host() -> None:
+    """Check that with authentication off, the host allowed besides this machine's comes from `BASE_URL`."""
+    assert host_status("onto.example:8080", BASE_URL="http://onto.example:8080/") == 200
+    assert host_status("example.org", BASE_URL="http://onto.example:8080/") == 400
+
+
+def test_auth_on_serves_any_host() -> None:
+    """Check that with authentication on, any host is served, as behind a proxy that checks it."""
+    assert host_status("evil.example", **AUTH_ON) == 200
 
 
 def test_api_docs_show_title_and_version(client: TestClient) -> None:

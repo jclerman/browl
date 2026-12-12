@@ -10,6 +10,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from browl.admins import canonical_email, parse_email
 from browl.rdf import PREFIX_NAME
+from browl.routes import DEFAULT_RESERVED_PREFIX
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +116,7 @@ class Settings(BaseSettings):
     )
 
     base_url: HttpUrl
-    reserved_prefix: str = "_browl"
+    reserved_prefix: str = DEFAULT_RESERVED_PREFIX
     name_properties: list[str] = Field(default=["rdfs:label"], min_length=1)
     language_ranking: list[str] = ["en"]
     extra_prefixes: dict[str, str] = {}

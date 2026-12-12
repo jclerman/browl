@@ -15,7 +15,6 @@ import httpcore2
 import httpx2
 import pytest
 import rdflib
-from fastapi.testclient import TestClient
 
 import browl.imports
 from browl.admin import status_context
@@ -41,7 +40,7 @@ from browl.robot import reasoning_stage
 from browl.settings import Settings
 from browl.upload import Syntax
 from tests.conftest import find_robot_jar
-from tests.helpers import StaticServer, make_app, make_settings, turtle
+from tests.helpers import StaticServer, TestClient, make_app, make_settings, turtle
 
 pytestmark = pytest.mark.anyio
 

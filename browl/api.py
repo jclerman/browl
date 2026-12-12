@@ -6,7 +6,7 @@ Each read-only route returns, as JSON, the data an HTML page shows, from the fun
 is named by its IRI in the query string. Errors are JSON, `{"detail": …}`: an unknown IRI is 404, a bad parameter 400
 (`validation_error`), an unexpected error 500 (`server_error`). While no ontology is ready, the site gate answers
 every route but `info` and the docs with 503 (`browl.pages.unavailable_json`). Responses carry
-`Access-Control-Allow-Origin: *`, without credentials (`ApiCors`).
+`Access-Control-Allow-Origin: *`, without credentials (`ApiCors`), unless `AUTH_DISABLED`, when the API needs no token.
 """
 
 import logging
@@ -92,6 +92,7 @@ from browl.pages import (
 )
 from browl.rdf import RDFSyntaxError
 from browl.render import Renderer
+from browl.routes import router_path
 from browl.search import MAX_COUNT, MAX_LIMIT, MAX_OFFSET, SearchBackend, SearchQuery
 from browl.search_page import PAGE_SIZE as SEARCH_PAGE
 from browl.search_page import property_choices
@@ -161,7 +162,7 @@ async def info() -> Info:
     return Info(name="browl", version=browl.__version__)
 
 
-@public.get("/ontology")
+@public.get(router_path("ontology", public.prefix))
 async def ontology(request: Request) -> Ontology:
     """Return the served ontology's metadata, counts, prefixes, imports and annotations, as its home page shows them."""
     state = await request.app.state.jobs.current()
@@ -658,14 +659,16 @@ async def validation_error(request: Request, error: Exception) -> Response:
 async def server_error(request: Request, error: Exception) -> Response:
     """Answer an unexpected error: the API's with 500 in JSON, without the error's details; others as Starlette does.
 
-    Starlette calls it from its outermost layer, outside `ApiCors`, so the API's answer gets its CORS header here, for
-    a client on another site to read it. Starlette then raises the error again, for the server to log.
+    Starlette calls it from its outermost layer, outside `ApiCors`, so the API's answer gets its CORS header here, as
+    `ApiCors` would give it, for a client on another site to read it. Starlette then raises the error again, for the
+    server to log.
     """
     if is_api(request.scope):
+        settings: Settings = request.app.state.settings
         return JSONResponse(
             {"detail": "Internal server error."},
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            headers={"Access-Control-Allow-Origin": "*"},
+            headers={} if settings.auth_disabled else {"Access-Control-Allow-Origin": "*"},
         )
     return PlainTextResponse("Internal Server Error", status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
@@ -674,15 +677,18 @@ class ApiCors:
     """Give the API's responses `Access-Control-Allow-Origin: *`, without credentials, and answer its preflights.
 
     Only the API's paths: the rest of the site is same-origin. A session cookie is never sent cross-origin, so another
-    site's page can use the public routes, and the others with a token.
+    site's page can use the public routes, and the others with a token. With authentication off, no route needs a
+    token, so it adds nothing: another site's page could otherwise read the whole API.
 
     Args:
         app: The application it wraps.
+        auth_disabled: Whether authentication is off (`AUTH_DISABLED`).
     """
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, *, auth_disabled: bool) -> None:
         """Wrap the app."""
         self.app = app
+        self.enabled = not auth_disabled
         self.cors = CORSMiddleware(
             app,
             allow_origins=["*"],
@@ -694,7 +700,7 @@ class ApiCors:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Serve the request, through CORS if it's the API's."""
-        if scope["type"] == "http" and is_api(scope):
+        if self.enabled and scope["type"] == "http" and is_api(scope):
             await self.cors(scope, receive, send)
         else:
             await self.app(scope, receive, send)

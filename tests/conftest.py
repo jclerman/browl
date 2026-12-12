@@ -396,6 +396,13 @@ def plugin() -> None:
 
 
 @pytest.fixture(scope="session")
+def compose() -> None:
+    """Skip the test (fail it in CI) if `docker compose`, which `config` needs without a daemon, is missing."""
+    if shutil.which("docker") is None or subprocess.run(["docker", "compose", "version"], check=False).returncode:
+        skip_or_fail("no `docker compose`")
+
+
+@pytest.fixture(scope="session")
 def robot_jar() -> Path:
     """Return the `robot.jar` the tests use (see `find_robot_jar`)."""
     return find_robot_jar()
@@ -457,7 +464,7 @@ def _container_logs(container: str) -> str:
     return result.stdout if result.returncode == 0 else f"(`docker logs` failed: {result.stdout.strip()})"
 
 
-def _free_port() -> int:
+def free_port() -> int:
     """Return a local port that's free now; something else may take it before it's used."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -486,7 +493,7 @@ def _start_fuseki(image: str, base: Path, host_network: bool) -> tuple[str, str]
     ]
     attempt = 1
     while True:
-        port = _free_port() if host_network else None
+        port = free_port() if host_network else None
         if port is None:
             network = ["--publish", "127.0.0.1::3030"]
         else:

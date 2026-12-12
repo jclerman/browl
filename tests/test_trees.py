@@ -11,14 +11,13 @@ from typing import Any
 
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 import browl.trees
 from browl.derived import EntityType
 from browl.hierarchy import CHILD_PAGE, child_index, node_ids, read_children, read_node
 from browl.jobs import Stage
 from browl.pages import TREES
-from tests.helpers import connect, derived_stage, make_app, make_settings
+from tests.helpers import TestClient, connect, derived_stage, make_app, make_settings
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
