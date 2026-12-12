@@ -11,7 +11,6 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from starlette.requests import Request
 
 import browl.lookup
@@ -21,7 +20,7 @@ from browl.jobs import JobState, Stage
 from browl.lookup import request_path
 from browl.pages import MAX_NAME_CHARS, NO_LINK, STATIC_DIR, OntologyLink, PageFrame
 from browl.usage_tab import PageNotFoundError, UsageTab
-from tests.helpers import derived_stage, iso, make_app
+from tests.helpers import TestClient, derived_stage, iso, make_app
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 

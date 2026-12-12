@@ -5,8 +5,8 @@ their paths from `ROUTES` (`router_path`), and `tests/test_routes.py` checks tha
 
 A route's full path has three parts, e.g. `/_browl` + `/admin` + `/upload`: the reserved prefix (`RESERVED_PREFIX`),
 under which the app mounts its routers; the router's own prefix (an `APIRouter`'s `prefix`); and the path its decorator
-takes. `ROUTES` holds the last two, as clients need them; `path` adds the reserved prefix, and `router_path` takes off
-the router's.
+takes. `ROUTES` holds the last two, as clients need them; `route_path` adds the reserved prefix, and `router_path` takes
+off the router's.
 """
 
 DEFAULT_RESERVED_PREFIX = "_browl"
@@ -22,10 +22,9 @@ load job's status, and the API's home page metadata."""
 
 
 def router_path(name: str, router_prefix: str) -> str:
-    """Return the path a router's decorator takes for `ROUTES[name]`: the route without the router's own prefix.
+    """Return the path a router's decorator takes for `ROUTES[name]`, given the router's `prefix` (e.g. `/admin`).
 
-    `router_prefix` is the router's `prefix` (e.g. `/admin`), not the reserved prefix, which `ROUTES` leaves out. A
-    route given to the wrong router fails here, at import, as it isn't under that router's prefix.
+    A route given to the wrong router fails here, at import.
 
     Examples:
         >>> router_path("upload", "/admin")
@@ -40,11 +39,11 @@ def router_path(name: str, router_prefix: str) -> str:
     return full.removeprefix(router_prefix)
 
 
-def path(name: str, reserved_prefix: str = DEFAULT_RESERVED_PREFIX) -> str:
+def route_path(name: str, reserved_prefix: str = DEFAULT_RESERVED_PREFIX) -> str:
     """Return the root-relative path of `ROUTES[name]`, under `reserved_prefix`.
 
     Examples:
-        >>> path("status")
+        >>> route_path("status")
         '/_browl/admin/status'
     """
     return f"/{reserved_prefix}/{ROUTES[name]}"

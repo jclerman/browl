@@ -12,7 +12,6 @@ from typing import Any
 import httpx2
 import jpype
 import pytest
-from fastapi.testclient import TestClient
 from starlette.requests import Request
 
 import browl.axioms
@@ -50,6 +49,7 @@ from browl.usage_tab import (
 from browl.usages import Usage, UsageSource, UsageStore, read_usages
 from tests.helpers import (
     LocalRenderer,
+    TestClient,
     boxed,
     connect,
     fuseki_dataset,

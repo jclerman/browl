@@ -3,7 +3,8 @@
 # authentication off, from the demo's own Compose project and volumes; then removes the demo and checks its volumes are
 # gone. The images are BROWL_IMAGE_TAG's, else the installed browl's version. Usage: scripts/check-demo.sh PORT BROWL...,
 # BROWL... being the command to run, e.g. `browl` or `.venv/bin/browl`. It stops if a demo exists already, as it
-# removes the demo afterwards. CI runs it on the images it built, and tests/test_cli.py on the published ones.
+# removes the demo afterwards. CI runs it on the images it built, and tests/test_cli.py on the published ones. The
+# project and paths are browl/cli.py's DEMO_PROJECT and browl/routes.py's ROUTES, under the default reserved prefix.
 
 set -euo pipefail
 
@@ -29,7 +30,7 @@ fi
 stop() {
     local status=$?
     if [ "$status" -ne 0 ]; then docker compose -p "$project" logs || true; fi
-    "${browl[@]}" demo --down --port "$port"
+    "${browl[@]}" demo --down
     exit "$status"
 }
 trap stop EXIT
@@ -44,5 +45,5 @@ test "$(docker compose -p "$project" port app 8000)" = "127.0.0.1:$port"
 test "$(volumes)" = "${project}_data ${project}_fuseki ${project}_jobs ${project}_sandbox "
 
 trap - EXIT
-"${browl[@]}" demo --down --port "$port"
+"${browl[@]}" demo --down
 test -z "$(volumes)"

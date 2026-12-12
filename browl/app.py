@@ -14,6 +14,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import browl
 from browl import (
@@ -50,6 +51,9 @@ logger = logging.getLogger(__name__)
 
 FUSEKI_TIMEOUT_S = 2.0
 """Time limit for the health check's whole call to Fuseki, well under the container health check's own."""
+
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]")
+"""The hosts, besides `BASE_URL`'s, that an app with authentication off answers to (`allowed_hosts`)."""
 
 
 class Health(BaseModel):
@@ -101,6 +105,15 @@ async def _remove_orphan_tokens(tokens: api_tokens.TokenStore, settings: Setting
         logger.info("Deleted %d API tokens of owners who are no longer admins", removed)
 
 
+def allowed_hosts(settings: Settings) -> list[str]:
+    """Return the hosts an app with authentication off answers to: `BASE_URL`'s and `LOCAL_HOSTS`, any port.
+
+    Only these name this machine for certain; with authentication off, a page from another name for it would be an
+    admin (§2.11). `localhost` serves the container's health check, and `127.0.0.1` `browl demo`'s upload.
+    """
+    return [host for host in (settings.base_url.host, *LOCAL_HOSTS) if host]
+
+
 def create_app(
     settings: Settings | None = None,
     fuseki_transport: httpx2.AsyncBaseTransport | None = None,
@@ -120,7 +133,8 @@ def create_app(
     background (`JobRunner.rebuild`, §2.4). Its usage table (`app.state.usage_tables`) is built in the background once
     it's current, if it isn't already. On shutdown a running usage table build, load job or rebuild is cancelled, the
     render workers stopped, and the readers' connections closed. Pages are gated on the job state (`SiteGate`, §2.13).
-    Admin routes need an admin signed in (§2.11), unless `AUTH_DISABLED`.
+    Admin routes need an admin signed in (§2.11), unless `AUTH_DISABLED`, when the app answers only to the hosts of
+    `allowed_hosts`.
 
     Args:
         settings: The settings; loaded from the environment if not given.
@@ -241,8 +255,9 @@ def create_app(
     )
     app.add_middleware(auth.AdminMark, passthrough=no_pages)
     # Outside the gate and the admin check, so their refusals, and preflights, get the API's CORS headers.
-    app.add_middleware(api.ApiCors)
-    # Outermost, so every layer within can read the session. Lax, so the session comes back with Google's redirect.
+    app.add_middleware(api.ApiCors, auth_disabled=settings.auth_disabled)
+    # Outermost but the host check, so every layer within can read the session. Lax, so the session comes back with
+    # Google's redirect.
     app.add_middleware(
         SessionMiddleware,
         secret_key=auth.session_key(settings.data_dir),
@@ -251,6 +266,10 @@ def create_app(
         same_site="lax",
         https_only=settings.base_url.scheme == "https",
     )
+    if settings.auth_disabled:
+        # Outermost, so a refused request reaches nothing else. With authentication off everyone is an admin, so
+        # another site's domain resolved to this machine (DNS rebinding) must not get its pages as same-origin.
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts(settings), www_redirect=False)
     app.add_exception_handler(NotCurrentError, derived_not_current)
     app.add_exception_handler(auth.SignInRequiredError, auth.sign_in_required)
     app.add_exception_handler(auth.NotAdminError, auth.not_admin)

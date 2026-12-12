@@ -5,17 +5,24 @@ from pathlib import Path
 import pytest
 from fastapi.routing import iter_route_contexts
 
-from browl.routes import DEFAULT_RESERVED_PREFIX, ROUTES, path, router_path
+from browl.routes import DEFAULT_RESERVED_PREFIX, ROUTES, route_path, router_path
 from browl.settings import Settings
 from tests.helpers import make_app
+
+METHODS = {"upload": {"GET", "POST"}, "status": {"GET"}, "ontology": {"GET"}}
+"""The methods the `browl` command, or a reader of its output, uses on each of `ROUTES`."""
 
 
 @pytest.mark.parametrize("reserved_prefix", [DEFAULT_RESERVED_PREFIX, "_other"])
 def test_the_app_serves_each_route(data_dir: Path, reserved_prefix: str) -> None:
-    """Each of `ROUTES` is a path the app serves, under the reserved prefix."""
+    """Each of `ROUTES` is a path the app serves, under the reserved prefix, with the methods its clients use."""
     app = make_app(RESERVED_PREFIX=reserved_prefix)
-    served = {context.path_format for context in iter_route_contexts(app.routes)}
-    assert {path(name, reserved_prefix) for name in ROUTES} <= served
+    served: dict[str | None, set[str]] = {}
+    for context in iter_route_contexts(app.routes):
+        served.setdefault(context.path_format, set()).update(context.methods or ())
+    assert METHODS.keys() == ROUTES.keys()
+    for name, methods in METHODS.items():
+        assert methods <= served.get(route_path(name, reserved_prefix), set()), name
 
 
 def test_the_settings_default_is_the_routes() -> None:

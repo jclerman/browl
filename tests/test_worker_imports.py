@@ -89,7 +89,8 @@ class Unused(Renderer):
         raise AssertionError("rendered")
 
 settings = Settings.model_validate({"BASE_URL": "http://example.org/", "AUTH_DISABLED": True, "DATA_DIR": sys.argv[1]})
-with TestClient(create_app(settings, renderer=Unused(), stages={}, usage_tables=False)) as client:
+app = create_app(settings, renderer=Unused(), stages={}, usage_tables=False)
+with TestClient(app, base_url="http://example.org") as client:
     client.get("/_browl/health")
 print(jpype.isJVMStarted())
 """

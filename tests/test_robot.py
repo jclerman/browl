@@ -9,7 +9,6 @@ from pathlib import Path
 
 import pytest
 import rdflib
-from fastapi.testclient import TestClient
 
 import browl.imports
 import browl.loading
@@ -38,6 +37,7 @@ from tests.conftest import DATA, find_robot_jar
 from tests.helpers import (
     WAIT_S,
     StaticServer,
+    TestClient,
     group_killed,
     hold_pipes,
     left_in_group,

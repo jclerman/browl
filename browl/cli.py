@@ -1,15 +1,9 @@
 """The `browl` command: run browl's published images with Docker Compose (#241).
 
 browl needs Java, ROBOT, Jena, Fuseki and the sandbox, so the command runs the compose file packaged with browl
-(`browl/deploy/docker-compose.yml`) rather than browl itself. It imports only click, the standard library and browl's
-modules that use only those (`browl.routes`, `browl.jobtypes`), so it starts quickly and needs none of the app's
-dependencies (`tests/test_cli.py`).
-
-- `browl up`, `down`, `logs`, `status` and `compose` run a deployment from the current directory, with its `.env` (or
-  `--env-file`'s file) for settings, as `docker compose --project-directory . -f <packaged file>` would, and its
-  `docker-compose.override.yml`, if any.
-- `browl demo [FILE]` runs a stack of its own, `browl-demo` (`browl/deploy/demo.yml`), on localhost only with
-  authentication off, loads FILE or the bundled demo ontology, waits for the load, and opens the browser.
+(`browl/deploy/docker-compose.yml`) rather than browl itself: a deployment in the current directory, or a demo of its
+own. It imports only click, the standard library and browl's modules that use only those (`browl.routes`,
+`browl.jobtypes`), so it starts quickly and needs none of the app's dependencies (`tests/test_cli.py`).
 """
 
 import http.client
@@ -17,11 +11,10 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import time
-import urllib.error
-import urllib.request
 import uuid
 import webbrowser
 from collections.abc import Mapping, Sequence
@@ -32,25 +25,24 @@ import click
 
 import browl
 from browl.jobtypes import Reasoner
-from browl.routes import path
+from browl.routes import route_path
 
 DEPLOY = Path(__file__).parent / "deploy"
 COMPOSE_FILE = DEPLOY / "docker-compose.yml"
 """The packaged compose file, which runs the published images of browl's version."""
 DEMO_FILE = DEPLOY / "demo.yml"
-"""The demo's changes to the compose file."""
+"""The demo's changes to the compose file. It leaves `RESERVED_PREFIX` at its default, which `browl.routes` assumes."""
 DEMO_ONTOLOGY = DEPLOY / "pets.ttl"
 """The ontology `browl demo` loads unless given one; the manual's screenshots show it too."""
 DEMO_PROJECT = "browl-demo"
 """The demo's Compose project, so its containers and volumes are apart from a deployment's (`browl`)."""
 DEMO_DEFAULT_PORT = 8765
-"""The demo's default port on localhost: not 8000, a deployment's default, so both can run. The demo's
-`RESERVED_PREFIX` is the default, as demo.yml doesn't set it."""
+"""The demo's default port on localhost: not 8000, a deployment's default, so both can run."""
 ENV_FILE = ".env"
 """A deployment's settings file, in the current directory unless `--env-file` names another."""
 OVERRIDE_FILE = "docker-compose.override.yml"
-"""A deployment's changes to the packaged file, if its directory has one, such as images pinned by digest: Compose's
-own name for such a file, which it reads only without `-f`."""
+"""A deployment's own changes to the packaged file, such as images pinned by digest, if its directory has one. Compose
+reads a file of this name by itself only without `-f`, so browl adds it."""
 
 MIN_COMPOSE: tuple[int, int, int] = (2, 24, 4)
 """The oldest Compose that reads the compose files: `env_file`'s `required` needs 2.24.0, and `!override` 2.24.4."""
@@ -60,6 +52,8 @@ POLL_S = 1.0
 """How often `browl demo` checks whether the load has finished."""
 HTTP_TIMEOUT_S = 30
 """How long `browl demo` waits for each response from the app."""
+MAX_UNANSWERED_POLLS = 60
+"""How many polls in a row the app may leave unanswered, e.g. while it restarts, before `browl demo` gives up."""
 
 RELEASE = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)((a|b|rc)(0|[1-9]\d*))?")
 """A release's version, whose images are published: scripts/tag-grammar.sh's grammar (tests/test_release.py)."""
@@ -67,8 +61,10 @@ IMAGE_TAG = re.compile(r"\$\{BROWL_IMAGE_TAG:-([^}]*)\}")
 """The packaged file's image tags, whose default is the version browl was built with."""
 PLACEHOLDER = "0.0.0"
 """The packaged file's version in a source checkout, which building browl replaces (pyproject.toml)."""
-IMAGE_TAG_SETTING = re.compile(r"^\s*BROWL_IMAGE_TAG\s*=\s*\S", re.MULTILINE)
-"""A settings file's `BROWL_IMAGE_TAG`, for Compose."""
+IMAGE_TAG_SETTING = re.compile(
+    r"""^[ \t]*(export[ \t]+)?BROWL_IMAGE_TAG[ \t]*=[ \t]*([^\s"'#]|"[^"\s]|'[^'\s])""", re.MULTILINE
+)
+"""A settings file's `BROWL_IMAGE_TAG`, for Compose, with a value: unquoted, or in quotes."""
 
 GET_DOCKER = "https://docs.docker.com/get-started/get-docker/"
 OPERATOR_MANUAL = "https://github.com/jclerman/browl/blob/main/docs/manual/operator.md"
@@ -94,21 +90,35 @@ class ComposeStack:
         """Return the `docker compose` command that runs Compose's command `args` on this project."""
         return ["docker", "compose", *self.options, *args]
 
-    def run(self, *args: str, capture: bool = False) -> subprocess.CompletedProcess[str]:
-        """Run Compose's command `args` on this project, its output captured if `capture`, else shown."""
-        return subprocess.run(
-            self.command(*args), env=os.environ | dict(self.variables), check=False, capture_output=capture, text=True
-        )
+    def run(self, *args: str, capture: bool = False, check: bool = False) -> subprocess.CompletedProcess[str]:
+        """Run Compose's command `args` on this project, its output captured if `capture`, else shown.
+
+        Ctrl-C goes to Compose, from the terminal, and browl waits for it, so Compose can stop what it started.
+
+        Raises:
+            click.exceptions.Exit: With Compose's exit status, if it failed and `check`.
+        """
+        interrupt = signal.signal(signal.SIGINT, lambda signum, frame: None)  # Compose has the default handler
+        try:
+            result = subprocess.run(
+                self.command(*args),
+                env=os.environ | dict(self.variables),
+                check=False,
+                capture_output=capture,
+                text=True,
+            )
+        finally:
+            signal.signal(signal.SIGINT, interrupt)
+        if check and result.returncode:
+            raise click.exceptions.Exit(result.returncode)
+        return result
 
 
-def deployment(env_file: Path | None, *, required: bool) -> ComposeStack:
-    """Return the deployment in the current directory, with `env_file`'s settings, else its `.env`'s, if any.
+def deployment(env_file: Path | None) -> tuple[ComposeStack, Path | None]:
+    """Return the deployment in the current directory, and its settings file: `env_file`, else its `.env`, if any.
 
     Compose reads the file for the compose file's variables (`--env-file`), and the app for its settings
     (`BROWL_ENV_FILE`). The directory's `OVERRIDE_FILE`, if any, comes after the packaged file.
-
-    Raises:
-        CliError: There's no settings file, and it's `required`.
     """
     options = ["--project-directory", str(Path.cwd())]
     variables = {}
@@ -118,15 +128,10 @@ def deployment(env_file: Path | None, *, required: bool) -> ComposeStack:
         env_file = env_file.resolve()
         options += ["--env-file", str(env_file)]
         variables["BROWL_ENV_FILE"] = str(env_file)
-    elif required:
-        raise CliError(
-            f"no {ENV_FILE} in {Path.cwd()}: write one as {OPERATOR_MANUAL}#using-the-published-images says, "
-            "or name one with --env-file"
-        )
     options += ["-f", str(COMPOSE_FILE)]
     if (override := Path.cwd() / OVERRIDE_FILE).is_file():
         options += ["-f", str(override)]
-    return ComposeStack(tuple(options), variables)
+    return ComposeStack(tuple(options), variables), env_file
 
 
 def demo_stack(port: int) -> ComposeStack:
@@ -145,6 +150,11 @@ def compose_version(text: str) -> tuple[int, ...] | None:
     """
     match = re.match(r"v?(\d+)\.(\d+)\.(\d+)", text.strip())
     return None if match is None else tuple(int(part) for part in match.groups())
+
+
+def _run(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
+    """Run `command`, which checks Docker, its output captured."""
+    return subprocess.run(command, check=False, capture_output=True, text=True)
 
 
 def check_docker() -> None:
@@ -168,7 +178,7 @@ def check_docker() -> None:
         raise CliError(f"Docker isn't running, or browl can't reach it: start Docker and try again ({reason})")
 
 
-def check_images(env_file: str | None = None) -> None:
+def check_images(env_file: Path | None = None) -> None:
     """Check that the images to run are a release's, so they're published, before anything starts.
 
     They're `BROWL_IMAGE_TAG`'s, from the environment or `env_file`, else browl's own version, which isn't a release's
@@ -177,7 +187,7 @@ def check_images(env_file: str | None = None) -> None:
     Raises:
         CliError: They're browl's own version, and that isn't a release's.
     """
-    if os.environ.get("BROWL_IMAGE_TAG") or (env_file and IMAGE_TAG_SETTING.search(Path(env_file).read_text())):
+    if os.environ.get("BROWL_IMAGE_TAG") or (env_file and IMAGE_TAG_SETTING.search(env_file.read_text())):
         return
     match = IMAGE_TAG.search(COMPOSE_FILE.read_text())
     if match is None or match.group(1) == PLACEHOLDER or not RELEASE.fullmatch(match.group(1)):
@@ -185,10 +195,6 @@ def check_images(env_file: str | None = None) -> None:
             f"this browl, {browl.__version__}, isn't a release, so it has no published images: "
             "set BROWL_IMAGE_TAG to a release's version, such as 0.2.0"
         )
-
-
-def _run(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(command, check=False, capture_output=True, text=True)
 
 
 def port_free(port: int) -> bool:
@@ -201,10 +207,11 @@ def port_free(port: int) -> bool:
     return True
 
 
-def demo_running(stack: ComposeStack) -> bool:
-    """Return whether the demo's app is running, so its port is in use by the demo itself."""
-    result = stack.run("ps", "--status", "running", "--quiet", "app", capture=True)
-    return result.returncode == 0 and bool(result.stdout.strip())
+def demo_port(stack: ComposeStack) -> int | None:
+    """Return the port on localhost of the demo's app, if it's running."""
+    result = stack.run("port", "app", "8000", capture=True)
+    port = result.stdout.strip().rpartition(":")[2]
+    return int(port) if result.returncode == 0 and port.isdigit() else None
 
 
 def multipart(boundary: str, reasoner: str, filename: str) -> tuple[bytes, bytes]:
@@ -227,7 +234,7 @@ def multipart(boundary: str, reasoner: str, filename: str) -> tuple[bytes, bytes
 def upload(port: int, ontology: Path, reasoner: str) -> None:
     """Upload `ontology` to the demo's app, streamed from the file, to load with `reasoner`.
 
-    It asks for JSON, so a refusal's reason comes as `{"detail": …}` (`browl.admin.refusal`).
+    It asks for JSON, for a refusal's reason (`browl.admin.refusal`).
 
     Raises:
         CliError: The app refused it, or couldn't be reached.
@@ -236,7 +243,7 @@ def upload(port: int, ontology: Path, reasoner: str) -> None:
     head, tail = multipart(boundary, reasoner, ontology.name)
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=HTTP_TIMEOUT_S)
     try:
-        connection.putrequest("POST", path("upload"))
+        connection.putrequest("POST", route_path("upload"))
         connection.putheader("Accept", "application/json")
         connection.putheader("Content-Type", f"multipart/form-data; boundary={boundary}")
         connection.putheader("Content-Length", str(len(head) + ontology.stat().st_size + len(tail)))
@@ -251,7 +258,7 @@ def upload(port: int, ontology: Path, reasoner: str) -> None:
             pass  # the app refused the upload before reading it all: its response says why
         response = connection.getresponse()
         body = response.read()
-    except OSError as error:
+    except (OSError, http.client.HTTPException) as error:
         raise CliError(f"couldn't upload {ontology}: {error}") from error
     finally:
         connection.close()
@@ -270,18 +277,29 @@ def wait_for_load(port: int) -> None:
     failed.
 
     Raises:
-        CliError: The load failed.
+        CliError: The load failed, or the app stopped answering (`MAX_UNANSWERED_POLLS`).
     """
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # localhost: never through a proxy
+    unanswered = 0
     while True:
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=HTTP_TIMEOUT_S)
         try:
-            with opener.open(f"http://127.0.0.1:{port}{path('ontology')}", timeout=HTTP_TIMEOUT_S):
+            connection.request("GET", route_path("ontology"))
+            response = connection.getresponse()
+            response.read()
+        except (OSError, http.client.HTTPException) as error:  # e.g. the app restarting
+            unanswered += 1
+            if unanswered >= MAX_UNANSWERED_POLLS:
+                raise CliError(
+                    f"the demo's app stopped answering: `docker compose -p {DEMO_PROJECT} logs app` may say why"
+                ) from error
+        else:
+            unanswered = 0
+            if response.status == http.client.OK:
                 return
-        except urllib.error.HTTPError as error:
-            if error.code != http.client.SERVICE_UNAVAILABLE or "Retry-After" not in error.headers:
-                raise CliError(f"the load failed: see http://127.0.0.1:{port}{path('status')}") from error
-        except OSError:
-            pass  # e.g. the app restarting; it's healthy again soon, or its logs say why not
+            if response.status != http.client.SERVICE_UNAVAILABLE or response.getheader("Retry-After") is None:
+                raise CliError(f"the load failed: see http://127.0.0.1:{port}{route_path('status')}")
+        finally:
+            connection.close()
         time.sleep(POLL_S)
 
 
@@ -289,14 +307,19 @@ def run_deployment(env_file: Path | None, *args: str, up: bool = False) -> None:
     """Run Compose's command `args` on the deployment in the current directory; `up` checks it can start first.
 
     Raises:
+        CliError: For `up`, there's no settings file.
         click.exceptions.Exit: With Compose's exit status, if it failed.
     """
-    stack = deployment(env_file, required=up)
+    stack, settings = deployment(env_file)
     if up:
-        check_images(stack.variables["BROWL_ENV_FILE"])
+        if settings is None:
+            raise CliError(
+                f"no {ENV_FILE} in {Path.cwd()}: write one as {OPERATOR_MANUAL}#using-the-published-images says, "
+                "or name one with --env-file"
+            )
+        check_images(settings)
     check_docker()
-    if code := stack.run(*args).returncode:
-        raise click.exceptions.Exit(code)
+    stack.run(*args, check=True)
 
 
 env_file_option = click.option(
@@ -304,12 +327,12 @@ env_file_option = click.option(
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help=f"The deployment's settings (default: {ENV_FILE} in the current directory).",
 )
-passing_on = {"ignore_unknown_options": True, "allow_interspersed_args": False}
-"""The settings of a command that passes the arguments it doesn't know on to Compose."""
+passes_options_to_compose = {"ignore_unknown_options": True, "allow_interspersed_args": False}
+"""The settings of a command that passes the options it doesn't know on to Compose, with its arguments."""
 
 
 @click.group(context_settings={"help_option_names": ["-h", "--help"]})
-@click.version_option(browl.__version__, prog_name="browl")
+@click.version_option(browl.__version__, message="%(version)s")
 def main() -> None:
     """Run browl, an OWL ontology browser, with Docker Compose and browl's published images."""
 
@@ -335,7 +358,7 @@ def down(env_file: Path | None) -> None:
     run_deployment(env_file, "down")
 
 
-@main.command(context_settings=passing_on)
+@main.command(context_settings=passes_options_to_compose)
 @env_file_option
 @click.argument("args", nargs=-1, type=click.UNPROCESSED)
 def logs(env_file: Path | None, args: tuple[str, ...]) -> None:
@@ -353,7 +376,7 @@ def status(env_file: Path | None) -> None:
     run_deployment(env_file, "ps")
 
 
-@main.command(context_settings=passing_on)
+@main.command(context_settings=passes_options_to_compose)
 @env_file_option
 @click.argument("args", nargs=-1, required=True, type=click.UNPROCESSED)
 def compose(env_file: Path | None, args: tuple[str, ...]) -> None:
@@ -366,7 +389,9 @@ def compose(env_file: Path | None, args: tuple[str, ...]) -> None:
 
 @main.command()
 @click.argument("file", required=False, type=click.Path(exists=True, dir_okay=False, path_type=Path))
-@click.option("--port", default=DEMO_DEFAULT_PORT, show_default=True, help="The port on localhost.")
+@click.option(
+    "--port", type=click.IntRange(1, 65535), default=DEMO_DEFAULT_PORT, show_default=True, help="The port on localhost."
+)
 @click.option(
     "--reasoner",
     type=click.Choice([reasoner.value for reasoner in Reasoner]),
@@ -382,20 +407,25 @@ def compose(env_file: Path | None, args: tuple[str, ...]) -> None:
 def demo(file: Path | None, port: int, reasoner: str, no_browser: bool, remove: bool) -> None:
     """Try browl, with a demo on this computer.
 
-    Starts browl on localhost only, with authentication off, loads FILE (default: a small demo ontology), and opens it
-    in the browser. The demo is apart from any deployment: its own Compose project, browl-demo, and volumes.
+    Starts browl on localhost only, loads FILE (default: a small demo ontology), and opens it in the browser.
+    Authentication is off, so anyone who can reach the port on this computer is an admin. The demo is apart from any
+    deployment: its own Compose project, browl-demo, and volumes; it doesn't restart with Docker.
     """
     stack = demo_stack(port)
     if remove:
         check_docker()
-        if code := stack.run("down", "--volumes").returncode:
-            raise click.exceptions.Exit(code)
+        stack.run("down", "--volumes", check=True)
         return
     ontology = file or DEMO_ONTOLOGY
     check_images()
     check_docker()
-    if not demo_running(stack) and not port_free(port):
+    running = demo_port(stack)
+    if running is None and not port_free(port):
         raise CliError(f"port {port} is in use: name another with --port")
+    if running is not None and running != port:
+        raise CliError(
+            f"the demo is running on port {running}: use --port {running}, or remove it first with `browl demo --down`"
+        )
     click.echo(f"Starting browl's demo (Compose project {DEMO_PROJECT}); the first run downloads its images.")
     if stack.run("up", "--detach", "--wait", "--wait-timeout", str(WAIT_TIMEOUT_S)).returncode:
         raise CliError(f"the demo didn't start: `docker compose -p {DEMO_PROJECT} logs` may say why")
@@ -407,7 +437,10 @@ def demo(file: Path | None, port: int, reasoner: str, no_browser: bool, remove: 
         click.echo("Stopped waiting; the demo is still running. Remove it with `browl demo --down`.", err=True)
         raise click.exceptions.Exit(130) from None
     url = f"http://127.0.0.1:{port}/"
-    click.echo(f"browl's demo is at {url} (on this computer only). Remove it with `browl demo --down`.")
+    click.echo(
+        f"browl's demo is at {url}. Authentication is off: anyone who can reach port {port} on this computer is an "
+        "admin. Remove the demo with `browl demo --down`."
+    )
     if not no_browser:
         webbrowser.open(url)
 

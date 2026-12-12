@@ -16,7 +16,6 @@ from typing import Any, get_args
 
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 import browl
 import browl.api
@@ -45,7 +44,7 @@ from browl.render import FailureKey, Panel
 from browl.search import MAX_OFFSET, CommonValue, SearchQuery, SearchResults
 from browl.swagger_ui import SWAGGER_UI_URL
 from browl.usage_tab import PAGE_USAGES, POLL_S, PageNotFoundError, UsageGroup, UsageTab
-from tests.helpers import AUTH_ON, derived_stage, make_app, no_value_annotations, session_cookie
+from tests.helpers import AUTH_ON, TestClient, derived_stage, make_app, no_value_annotations, session_cookie
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -491,31 +490,44 @@ def test_other_validation_unchanged(client: TestClient) -> None:
     assert response.status_code == 422
 
 
+ORIGIN = {"Origin": "https://elsewhere.example"}
+PREFLIGHT = ORIGIN | {"Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "authorization"}
+
+
 def test_cors(secured: TestClient) -> None:
     """Check that API responses, refusals included, allow any origin without credentials, and preflights pass."""
-    origin = {"Origin": "https://elsewhere.example"}
+    origin = ORIGIN
     for route in ("info", "entity?iri=x"):
         response = secured.get(f"{API}/{route}", headers=origin)
         assert response.headers["Access-Control-Allow-Origin"] == "*"
         assert "Access-Control-Allow-Credentials" not in response.headers
-    preflight = secured.options(
-        f"{API}/entity",
-        headers=origin | {"Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "authorization"},
-    )
+    preflight = secured.options(f"{API}/entity", headers=PREFLIGHT)
     assert preflight.status_code == 200
     assert preflight.headers["Access-Control-Allow-Origin"] == "*"
     assert "authorization" in preflight.headers["Access-Control-Allow-Headers"].lower()
     assert "Access-Control-Allow-Origin" not in secured.get("/_browl/search", headers=origin).headers
 
 
-def test_cors_gate_and_root_path(app: FastAPI) -> None:
+def test_no_cors_with_auth_off(client: TestClient) -> None:
+    """Check that with authentication off, when the API needs no token, it allows no other origin, nor preflights."""
+    for route in ("info", f"entity?iri={HASH}", "entity?iri=x"):
+        assert "Access-Control-Allow-Origin" not in client.get(f"{API}/{route}", headers=ORIGIN).headers
+    preflight = client.options(f"{API}/entity", headers=PREFLIGHT)
+    assert preflight.status_code != 200
+    assert not any(name.lower().startswith("access-control-") for name in preflight.headers)
+
+
+def test_cors_gate_and_root_path(data_dir: Path) -> None:
     """Check that the gate's 503 has the CORS header, and that under a root path, errors are JSON with it too."""
-    origin = {"Origin": "https://elsewhere.example"}
+    origin = ORIGIN
+    app = make_app(**AUTH_ON)
     with TestClient(app) as client:
+        sign_in(client, data_dir, "seed@example.org")
         response = client.get(f"{API}/entity", params={"iri": HASH}, headers=origin)
         assert (response.status_code, response.headers["Access-Control-Allow-Origin"]) == (503, "*")
         load(client, app)
     with TestClient(app, root_path="/browl") as client:
+        sign_in(client, data_dir, "seed@example.org")
         response = client.get(f"/browl{API}/entity", params={"iri": ex("nothing")}, headers=origin)
         assert (response.status_code, response.headers["Access-Control-Allow-Origin"]) == (404, "*")
         assert "No entity has the IRI" in response.json()["detail"]
@@ -765,20 +777,25 @@ def test_last_use_unrecorded(secured: TestClient, data_dir: Path, monkeypatch: p
     assert "Couldn't record API token" in caplog.text
 
 
-def test_server_error(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that an unexpected error is 500 in JSON on the API, without its details and with CORS; elsewhere text."""
+@pytest.mark.parametrize(("overrides", "cors"), [(AUTH_ON, "*"), ({}, None)], ids=["auth on", "auth off"])
+def test_server_error(overrides: dict[str, object], cors: str | None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an unexpected error is 500 in JSON on the API, without its details; elsewhere text.
+
+    It has the CORS header as the API's other responses do: only with authentication on.
+    """
 
     def broken(*args: object) -> None:
         raise sqlite3.OperationalError("secret detail")
 
-    monkeypatch.setattr(browl.api, "read_equivalents", broken)
+    monkeypatch.setattr(browl.api, "read_home", broken)
     monkeypatch.setattr(browl.app, "ping", broken)
+    app = make_app(**overrides)
     with TestClient(app, raise_server_exceptions=False) as client:
         load(client, app)
-        response = client.get(f"{API}/entity", params={"iri": HASH}, headers={"Origin": "https://elsewhere.example"})
+        response = client.get(f"{API}/ontology", headers=ORIGIN)
         assert response.status_code == 500
         assert response.json() == {"detail": "Internal server error."}
-        assert response.headers["Access-Control-Allow-Origin"] == "*"
+        assert response.headers.get("Access-Control-Allow-Origin") == cors
         page = client.get("/_browl/health")
     assert (page.status_code, page.headers["Content-Type"], page.text) == (
         500,

@@ -26,7 +26,7 @@ import itsdangerous
 import jpype
 import pytest
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, testclient
 
 from browl import auth, derived, render_worker, search
 from browl.app import create_app
@@ -59,6 +59,20 @@ AUTH_ON = {
 }
 """Overrides for `make_settings` and `make_app` that turn authentication on, with a seed admin."""
 
+TEST_URL = "http://example.org"
+"""`make_settings`'s `BASE_URL`, without the path: where `TestClient` sends its requests."""
+
+
+class TestClient(testclient.TestClient):
+    """FastAPI's `TestClient`, sending its requests to `TEST_URL`'s host, which an app with authentication off allows.
+
+    Starlette's default host, `testserver`, isn't one (`browl.app.allowed_hosts`).
+    """
+
+    def __init__(self, app: Any, base_url: str = TEST_URL, **kwargs: Any) -> None:
+        """Make a client of the app, at `base_url`."""
+        super().__init__(app, base_url=base_url, **kwargs)
+
 
 class LocalRenderer(Renderer):
     """Renders in the test process, whose JVM the `jvm` fixture starts, as a render worker would, its reply as JSON."""
@@ -71,7 +85,7 @@ class LocalRenderer(Renderer):
 
 def make_settings(**overrides: object) -> Settings:
     """Return settings for tests: authentication off, DATA_DIR from the environment, and any overrides."""
-    defaults = {"BASE_URL": "http://example.org/", "AUTH_DISABLED": True, "DATA_DIR": os.environ["DATA_DIR"]}
+    defaults = {"BASE_URL": f"{TEST_URL}/", "AUTH_DISABLED": True, "DATA_DIR": os.environ["DATA_DIR"]}
     return Settings.model_validate(defaults | overrides)
 
 

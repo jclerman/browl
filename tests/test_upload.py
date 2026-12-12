@@ -15,7 +15,6 @@ from typing import IO, Any
 import httpx2
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from jinja2.filters import do_filesizeformat
 from markupsafe import escape
 from starlette.requests import Request
@@ -38,9 +37,9 @@ from browl.upload import (
     sniff_syntax,
     upload_path,
 )
-from tests.helpers import make_app, make_settings, until
+from tests.helpers import TestClient, make_app, make_settings, until
 
-UPLOAD = routes.path("upload")
+UPLOAD = routes.route_path("upload")
 UPLOAD_WAIT = "A load is running; you can upload once it ends."
 pytestmark = pytest.mark.anyio
 

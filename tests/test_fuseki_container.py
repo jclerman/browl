@@ -32,8 +32,8 @@ def test_taken_port_tried_again(
     if not host_network:
         skip_or_fail("containers can't use the host's network here; that needs Docker on Linux, not Docker Desktop")
     ports = iter([taken_port])
-    free_port = conftest._free_port
-    monkeypatch.setattr(conftest, "_free_port", lambda: next(ports, None) or free_port())
+    free_port = conftest.free_port
+    monkeypatch.setattr(conftest, "free_port", lambda: next(ports, None) or free_port())
     container, url = conftest._start_fuseki(image, tmp_path, host_network=True)
     try:
         assert url.startswith("http://127.0.0.1:")

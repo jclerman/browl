@@ -144,8 +144,8 @@ async def upload(request: Request) -> Response:
     On success, redirects to the upload page, which shows the job's progress; a refused upload gets the page with the
     reason: 400 if the request was invalid, 403 if it came from another site's page, 409 if a job was already running,
     413 if it's larger than `MAX_UPLOAD_BYTES` (a gzipped file, than a fifth of it as sent, or than all of it
-    decompressed), 507 if the jobs volume is full or would be, 500 if the file couldn't be stored for another reason. A
-    client that accepts JSON, and not HTML, such as the `browl` command, gets the reason as JSON instead (`refusal`).
+    decompressed), 507 if the jobs volume is full or would be, 500 if the file couldn't be stored for another reason. Or
+    the reason as JSON, for a client that asks for it (`refusal`).
     """
     # A refusal before the body has been read (e.g. a bad suffix, or 409) responds while the browser may still be
     # sending a large file. Some browsers might then show a connection reset instead of the page (review C3); curl and

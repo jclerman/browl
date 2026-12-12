@@ -9,13 +9,12 @@ from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from browl.admins import Admin, AdminStore, canonical_email, parse_email
 from browl.admins_page import MAX_FORM_BYTES
 from browl.auth import SESSION_COOKIE
 from browl.jobs import STATE_DB, JobStore
-from tests.helpers import AUTH_ON, make_app, session_cookie
+from tests.helpers import AUTH_ON, TestClient, make_app, session_cookie
 
 ADMINS = "/_browl/admin/admins"
 REMOVE = "/_browl/admin/admins/remove"

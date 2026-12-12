@@ -70,8 +70,8 @@ needs its own system libraries: `poetry run playwright install-deps webkit`.
 
 One test is opt-in, as it pulls images: `test_demo_in_docker` runs `browl demo` in real Docker, with the published
 images of the release `BROWL_TEST_DEMO_IMAGE_TAG` names (`BROWL_TEST_DEMO_IMAGE_TAG=0.2.0 poetry run pytest -m demo`);
-CI runs the same check, `scripts/check-demo.sh`, on the images it builds. A source checkout's `browl` command runs the
-images tagged `0.0.0` unless `BROWL_IMAGE_TAG` names a release's.
+CI runs the same check, `scripts/check-demo.sh`, on the images it builds. A source checkout's `browl` command refuses
+to start anything unless `BROWL_IMAGE_TAG` names a release.
 
 ## Running the app
 

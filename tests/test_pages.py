@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 import browl.jobs
+from browl.auth import SESSION_COOKIE
 from browl.derived import DERIVED_DIR
 from browl.jobs import (
     INTERRUPTED_BY_RESTART,
@@ -27,7 +27,7 @@ from browl.jobs import (
 from browl.jobtypes import StageError
 from browl.pages import RETRY_AFTER_S, SiteGate, app_path, link_root, templates
 from browl.precache.usage_table import Progress
-from tests.helpers import derived_stage, make_app, until, until_sync
+from tests.helpers import AUTH_ON, TEST_URL, TestClient, derived_stage, make_app, session_cookie, until, until_sync
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -56,7 +56,7 @@ EXEMPT = [
 
 STATUS = "/_browl/admin/status"
 UPLOAD = "/_browl/admin/upload"
-BASE = "http://testserver"
+BASE = TEST_URL
 """The origin of the test client's requests, as htmx's `HX-Current-URL` would name it."""
 HTMX = {"HX-Request": "true"}
 
@@ -337,15 +337,22 @@ def test_exempt_under_root_path(app: FastAPI) -> None:
         assert 'href="/site/_browl/static/browl.css"' in response.text
 
 
-def test_links_ignore_request_host(client: TestClient, app: FastAPI) -> None:
-    """Check that pages link to root-relative paths, never to the scheme and host a request claims."""
-    start_job(client, app)
+def test_links_ignore_request_host(data_dir: Path) -> None:
+    """Check that pages link to root-relative paths, never to the scheme and host a request claims.
+
+    With authentication on: with it off, another host is refused (`browl.app.allowed_hosts`).
+    """
+    app = make_app(**AUTH_ON)
     forged = {"Host": "evil.example", "X-Forwarded-Host": "evil.example"}
-    pages = [
-        client.get("/example.org/onto", headers=forged),
-        client.get(STATUS, headers=forged),
-        client.get(STATUS, headers=forged | HTMX),
-    ]
+    with TestClient(app) as client:
+        client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, "seed@example.org"))
+        start_job(client, app)
+        pages = [
+            client.get("/example.org/onto", headers=forged),
+            client.get(STATUS, headers=forged),
+            client.get(STATUS, headers=forged | HTMX),
+        ]
+    assert [response.status_code for response in pages] == [503, 200, 200]
     for response in pages:
         assert "evil.example" not in response.text
     assert 'href="/_browl/static/browl.css"' in pages[0].text

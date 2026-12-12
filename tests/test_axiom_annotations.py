@@ -13,7 +13,6 @@ from pathlib import Path
 import httpx2
 import jpype
 import pytest
-from fastapi.testclient import TestClient
 from pydantic import TypeAdapter
 
 import browl.annotations
@@ -35,7 +34,7 @@ from browl.links import EntityLink
 from browl.nesting import annotation_sources
 from browl.pages import templates
 from browl.rdf import IRI, OWL, RDF, RDFS, XSD, BlankNode, Literal
-from tests.helpers import boxed, derived_stage, fuseki_dataset, make_app, ontology_ntriples
+from tests.helpers import TestClient, boxed, derived_stage, fuseki_dataset, make_app, ontology_ntriples
 
 NS = "http://example.org/axioms#"
 NOTE, REMARK, COMMENT = (IRI(f"{NS}{name}") for name in ("note", "remark", "comment"))

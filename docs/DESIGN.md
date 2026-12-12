@@ -2479,6 +2479,10 @@ record, in case a page is ever cached in a bad state (2.13).
   default. _(Q16)_ `browl demo` (#241) sets it too, which O-7 allows: the demo enables it explicitly, in a Compose
   project of its own with none of a deployment's settings, and listens on `127.0.0.1` only (2.12). Anyone who can reach
   that port, other users of the computer included, is an admin; the demo is for trying browl, not serving an ontology.
+  With authentication off, the API, which then needs no token, sends no CORS headers, so another site's page can't
+  read it, and the app answers only to `BASE_URL`'s host, `localhost`, `127.0.0.1` and `[::1]`
+  (`TrustedHostMiddleware`, outermost), so a site whose domain re-resolves to this machine (DNS rebinding) can't
+  reach it as same-origin.
 
 How it works (P-22, `browl.auth`):
 
@@ -2589,22 +2593,16 @@ compose stop`, as removing the mount point breaks a running app's mount), remove
 browl_data:/old browl-app rm -rf /old/uploads` (for the Compose project `browl`).
 
 The `browl` command (`browl/cli.py`, #241; `[project.scripts]`) runs the packaged file, so a pip or pipx install of
-browl needs nothing but Docker. It's written with click, and imports only click, the standard library and `browl.routes`
-and `browl.jobtypes`, which use only that, so it starts quickly and needs none of the app's dependencies (#257); and
-checks for Docker, Compose 2.24.4 or later and a running daemon before anything starts, and for `up` and `demo`, that
-the images are a release's, so they're published: `BROWL_IMAGE_TAG`'s, else browl's own version, which isn't a release's
-in a source checkout (`0.0.0`) or a build between releases. `browl up`, `down`, `logs` and `status` run `docker compose
---project-directory . -f <packaged file>` (`up -d --wait`, `down`, `logs`, `ps`) in the deployment's directory, adding
-its `docker-compose.override.yml`, if any (e.g. images pinned by digest), and `browl compose …` runs any Compose command
-that way. The project is named by the file (`browl`) unless `COMPOSE_PROJECT_NAME` says otherwise. `up` needs the
-directory's `.env`, or the file `--env-file` names, which it passes to Compose and as `BROWL_ENV_FILE` to the app.
-`browl demo [FILE]` adds `browl/deploy/demo.yml`, in the project `browl-demo`, so its containers and volumes are apart
-from a deployment's: the app's port is `127.0.0.1:8765` (`--port`), whatever `BROWL_PORT` says, and its settings are
-only `BASE_URL` and `AUTH_DISABLED=true` (2.11), with no `.env`. Once the services are healthy, it uploads FILE, or the
-bundled `browl/deploy/pets.ttl`, with ELK (`--reasoner`) through `admin/upload`, accepting JSON, so a refusal comes as
-`{"detail": …}`, polls `api/v1/ontology` until it's ready (503 with `Retry-After` while loading, without it if the load
-failed), and opens the browser. `browl demo --down` removes the demo and its volumes. `browl.routes` holds the paths the
-command uses (`ROUTES`), and the default `RESERVED_PREFIX`; the app's routes take their paths from it.
+browl needs nothing but Docker. It imports none of the app, only click, the standard library, `browl.jobtypes` and
+`browl.routes` (the paths it uses, from which the app's routes take theirs), so it needs none of the app's dependencies
+(#257). Before
+starting anything it checks for Docker, a recent enough Compose and a running daemon, and that the images are a
+release's, so they're published. A deployment is the current directory, with its `.env` (or `--env-file`'s, which the
+app reads through `BROWL_ENV_FILE`) and `docker-compose.override.yml`, if any. `browl demo` is a separate stack
+(`browl/deploy/demo.yml`), in a Compose project of its own, so its volumes are apart from a deployment's: on localhost
+only, with authentication off (2.11) and none of a deployment's settings, and nothing restarts with Docker, so the
+auth-off demo doesn't outlive a reboot. The commands and their options are in `browl/cli.py` and the operator manual
+(`docs/manual/operator.md`).
 
 ### 2.13 URL space for the service's own pages
 
@@ -2703,7 +2701,8 @@ Settled in P-33:
   ([2.11](#211-authentication-and-admins)). Later, an "api-access" permission on a role of its own (name TBD) replaces
   that check. Without either, 401 with a JSON body.
 - **CORS.** `api/v1/` responses send `Access-Control-Allow-Origin: *` without credentials, so a page on another site
-  can call the public routes, and the others with a token; a session cookie is never sent cross-origin.
+  can call the public routes, and the others with a token; a session cookie is never sent cross-origin. With
+  `AUTH_DISABLED`, when no route needs a token, they send no CORS headers, and preflights aren't approved (2.11).
 - **Errors and availability.** Errors are JSON (FastAPI's `{"detail": …}`): an unknown IRI is 404, a bad parameter
   400, and an unexpected error 500, without its details, with the CORS header too (`browl.api.server_error`, which
   Starlette calls outside the middleware). Failing to record a token's last use is logged, not an error. While no

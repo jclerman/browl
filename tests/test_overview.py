@@ -11,7 +11,6 @@ from collections.abc import Iterator
 import httpx2
 import jpype
 import pytest
-from fastapi.testclient import TestClient
 from pydantic import TypeAdapter, ValidationError
 
 import browl.axioms
@@ -31,7 +30,7 @@ from browl.overview import ReadAnnotations, ReadAxioms
 from browl.rdf import IRI as RDFIRI
 from browl.rdf import OWL, RDF, RDFS, RDFSyntaxError
 from browl.render import FailureKey, Panel, Reply, WorkerLostError
-from tests.helpers import LocalRenderer, derived_stage, make_app, no_axioms, no_value_annotations
+from tests.helpers import LocalRenderer, TestClient, derived_stage, make_app, no_axioms, no_value_annotations
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 

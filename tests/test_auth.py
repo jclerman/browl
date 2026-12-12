@@ -16,7 +16,6 @@ import httpx2
 import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.routing import APIRoute
-from fastapi.testclient import TestClient
 from joserfc import jwt
 from joserfc.jwk import RSAKey
 
@@ -36,7 +35,7 @@ from browl.auth import (
 )
 from browl.derived import EntityType
 from browl.jobs import STATE_DB, Stage
-from tests.helpers import AUTH_ON, derived_stage, make_app, session_cookie
+from tests.helpers import AUTH_ON, TestClient, derived_stage, make_app, session_cookie
 
 ISSUER = "https://accounts.google.com"
 AUTHORIZE = "https://accounts.google.com/o/oauth2/v2/auth"
