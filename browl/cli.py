@@ -372,7 +372,10 @@ def compose(env_file: Path | None, args: tuple[str, ...]) -> None:
     type=click.Choice([reasoner.value for reasoner in Reasoner]),
     default=Reasoner.ELK.value,
     show_default=True,
-    help="The reasoner to load the ontology with.",
+    help=(
+        "How to classify the ontology before serving it: none serves it as uploaded; elk adds inferred subclasses, "
+        "fast, but only for OWL 2 EL; hermit covers all of OWL 2 DL, but can be much slower."
+    ),
 )
 @click.option("--no-browser", is_flag=True, help="Don't open the browser.")
 @click.option("--down", "remove", is_flag=True, help="Remove the demo, its data included.")
