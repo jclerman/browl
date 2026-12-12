@@ -308,7 +308,7 @@ passing_on = {"ignore_unknown_options": True, "allow_interspersed_args": False}
 """The settings of a command that passes the arguments it doesn't know on to Compose."""
 
 
-@click.group()
+@click.group(context_settings={"help_option_names": ["-h", "--help"]})
 @click.version_option(browl.__version__, prog_name="browl")
 def main() -> None:
     """Run browl, an OWL ontology browser, with Docker Compose and browl's published images."""

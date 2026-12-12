@@ -219,6 +219,16 @@ def test_composes_exit_status_is_browls(docker: Docker, deployment_dir: Path, mo
     assert result.exit_code == 3, result.output
 
 
+@pytest.mark.parametrize("argv", [["-h"], ["demo", "-h"], ["up", "-h"], ["logs", "-h"], ["compose", "-h"]])
+def test_h_is_help(docker: Docker, argv: list[str]) -> None:
+    """`-h` shows help, as `--help` does, even for the commands that pass other options on to Compose."""
+    result = invoke(argv)
+    assert result.exit_code == 0, result.output
+    assert result.stdout == invoke([*argv[:-1], "--help"]).stdout
+    assert result.stdout.startswith(f"Usage: browl {' '.join(argv[:-1])}".rstrip() + " [OPTIONS]")
+    assert docker.commands == []
+
+
 def test_version() -> None:
     """`browl version` prints browl's version."""
     result = invoke(["version"])
