@@ -28,6 +28,7 @@ DIRECTIONS = frozenset({"ltr", "rtl"})
 # Patterns from the Turtle and N-Triples grammars (https://www.w3.org/TR/turtle/#sec-grammar-grammar). The pieces
 # first; then the term classes' checks of values, and the parsers' checks of terms' syntax in TSV and N-Triples.
 _IRI_CHAR = r"[^\x00-\x20<>\"{}|^`\\]"
+_SCHEME = r"[A-Za-z][A-Za-z0-9+.\-]*+:"  # an absolute IRI's scheme, with its colon
 _BLANK_NODE_LABEL = r"[\w](?:[\w.\-\u00b7\u0300-\u036f\u203f\u2040]*[\w\-\u00b7\u0300-\u036f\u203f\u2040])?"
 _LANGUAGE_TAG = r"[a-zA-Z]+(?:-[a-zA-Z0-9]+)*"
 _UCHAR = r"\\u[0-9A-Fa-f]{4}|\\U[0-9A-Fa-f]{8}"
@@ -42,11 +43,12 @@ _LITERAL = rf"{_STRING}(?:{_LANGUAGE}|\^\^{_IRI})?"
 PREFIX_NAME = re.compile(r"([A-Za-z_][A-Za-z0-9._-]*)?")
 """A CURIE prefix name browl accepts, in configuration or from an ontology: ASCII, and empty for the default prefix."""
 
-_IRI_VALUE = re.compile(rf"[A-Za-z][A-Za-z0-9+.\-]*+:{_IRI_CHAR}*+")
+_IRI_VALUE = re.compile(rf"{_SCHEME}{_IRI_CHAR}*+")
 _BLANK_NODE_VALUE = re.compile(_BLANK_NODE_LABEL)
 _LOWERCASE_LANGUAGE_TAG = re.compile(r"[a-z]+(?:-[a-z0-9]+)*")
 
 _IRI_TERM = re.compile(_IRI)
+_IRI_TERM_SCHEME = re.compile(rf"<{_SCHEME}")
 _BLANK_NODE_TERM = re.compile(_BLANK_NODE)
 _LITERAL_TERM = re.compile(_LITERAL)
 # Turtle's abbreviated literals, which SPARQL TSV may use.
@@ -103,6 +105,11 @@ class _CheckedStr(str):
         if not cls._pattern.fullmatch(value):
             raise RDFSyntaxError(f"not a valid {cls.__name__}: {value[:200]!r}")
         return super().__new__(cls, value)
+
+    @classmethod
+    def _trusted(cls, value: str) -> Self:
+        """Make one without the check, from a value already known to match the pattern."""
+        return str.__new__(cls, value)
 
     @classmethod
     def __get_pydantic_core_schema__(cls, source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
@@ -218,10 +225,15 @@ def parse_tsv_term(text: str) -> Term | None:
     match text[0]:
         case "<":
             if match := _IRI_TERM.fullmatch(text):
-                return IRI(_unescape(match.group(1)))
+                value = match.group(1)
+                # Without escapes, the term's match already shows that IRIs allow every character, so only the scheme
+                # is left to check. An escape can stand for any character, so then the unescaped value is checked.
+                if "\\" not in value and _IRI_TERM_SCHEME.match(text):
+                    return IRI._trusted(value)
+                return IRI(_unescape(value))
         case "_":
             if match := _BLANK_NODE_TERM.fullmatch(text):
-                return BlankNode(match.group(1))
+                return BlankNode._trusted(match.group(1))  # matched by BlankNode's own pattern
         case '"':
             if match := _LITERAL_TERM.fullmatch(text):
                 return _literal(*match.groups())
@@ -258,7 +270,7 @@ def parse_tsv_row(line: str, width: int) -> tuple[Term | None, ...]:
     cells = line.split("\t") if line or width else []  # a query with no variables has empty rows
     if len(cells) != width:
         raise RDFSyntaxError(f"expected {width} cells, got {len(cells)}: {line[:200]!r}")
-    return tuple(parse_tsv_term(cell) for cell in cells)
+    return tuple(map(parse_tsv_term, cells))
 
 
 def _ntriples_triple(line: str) -> tuple[list[IRI], re.Match[str]]:

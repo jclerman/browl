@@ -52,7 +52,9 @@ from browl.rdf import (
 )
 def test_parse_tsv_term(cell: str, term: object) -> None:
     """Check that each kind of term in SPARQL TSV's Turtle syntax parses, including escapes and abbreviations."""
-    assert parse_tsv_term(cell) == term
+    parsed = parse_tsv_term(cell)
+    assert parsed == term
+    assert type(parsed) is type(term)
 
 
 def test_literal_default_datatype() -> None:
@@ -241,6 +243,57 @@ def test_literal_rejects(datatype: str, language: str | None, direction: str | N
 @pytest.mark.parametrize("cell", ["<http://example.org/a\\u0020b>", '"x"^^<http://example.org/\\u003c>'])
 def test_parse_tsv_term_checks_unescaped_values(cell: str) -> None:
     """Check that a term whose syntax is valid but whose unescaped value isn't, such as an IRI with a space, fails."""
+    with pytest.raises(RDFSyntaxError, match="not a valid IRI"):
+        parse_tsv_term(cell)
+
+
+@pytest.mark.parametrize(
+    ("cell", "value"),
+    [
+        ("<http://example.org/a?b=c#d>", "http://example.org/a?b=c#d"),
+        ("<HTTP://EXAMPLE.ORG/A>", "HTTP://EXAMPLE.ORG/A"),
+        ("<Urn:X-a.b+c:d>", "Urn:X-a.b+c:d"),
+        ("<a:>", "a:"),
+        ("<a1:b>", "a1:b"),
+        ("<http://example.org/\\u0041\\U0001F600>", "http://example.org/A\U0001f600"),
+        ("<\\u0068ttp://example.org/>", "http://example.org/"),
+    ],
+)
+def test_parse_tsv_term_iri(cell: str, value: str) -> None:
+    """Check that an absolute IRI, escaped or not, parses as an `IRI` of its unescaped value."""
+    parsed = parse_tsv_term(cell)
+    assert type(parsed) is IRI
+    assert parsed == value
+
+
+@pytest.mark.parametrize(
+    "cell",
+    [
+        "<a>",
+        "<#a>",
+        "</a>",
+        "<>",
+        "<a/b:c>",
+        "<#a:b>",
+        "<?a=b:c>",
+        "<:a>",
+        "<1a:b>",
+        "<1http://example.org/>",
+        "<-a:b>",
+        "<\\u0031a:b>",
+        "<\\u003Aa>",
+        "<a\\u0020b:c>",
+        "<http://example.org/\\u0020>",
+        "<http://example.org/\\u003C>",
+        "<http://example.org/\\u003E>",
+        "<http://example.org/\\u0022>",
+        "<http://example.org/\\u007B>",
+        "<http://example.org/\\u007C>",
+        "<http://example.org/\\u005C>",
+    ],
+)
+def test_parse_tsv_term_rejects_iri(cell: str) -> None:
+    """Check that a relative IRI, or one whose escapes stand for characters IRIs don't allow, is rejected."""
     with pytest.raises(RDFSyntaxError, match="not a valid IRI"):
         parse_tsv_term(cell)
 

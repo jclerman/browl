@@ -341,7 +341,7 @@ and without `SANDBOX_SOCKET`, ROBOT and the OFN lister run beside it, unsandboxe
 | Configuration | pydantic-settings | Defaults in code; environment variables override. _(Q13)_ |
 | Ontology store | Apache Jena Fuseki with TDB2, in its own container | Queried with SPARQL over HTTP. Jena 6 needs Java 21. _(S-4)_ |
 | SPARQL client | HTTPX2 (async) | Pydantic's maintained continuation of HTTPX, which Starlette's test client also prefers. Plain SPARQL protocol; results read as TSV, fragments as N-Triples. |
-| Parsing results and RDF text | browl's own strict parsers (`browl.rdf`); rdflib in tests only | SPARQL TSV results and N-Triples are parsed as they stream, every cell and line checked, so error text Fuseki appends can't pass (2.14); fragments are pruned with the same N-Triples parser (2.8). rdflib's TSV parser doesn't stream and is slow, and its N-Triples parser accepts comments. pyoxigraph 0.5.14 (#265) parses TSV about 2× as fast once its terms are browl's (pre-caching Uberon 10–20 % faster, its usage table 23 %) and rejects the appended text there, but accepts comments in N-Triples, so it can't check those; its wheel is about 8 MB (21 MB installed). Not adopted yet. Two regex scans stay: `browl.imports`'s `_NT_IMPORT` matches only the lines a byte search finds in ROBOT's multi-GB output, cheaper than any full parse; `browl.prefixes`'s `_TURTLE_DIRECTIVE` reads directives from a file's truncated head, which a full parser rejects. Queries are filled from `.rq` templates (`browl.fuseki.filled_query`), their dataset sent as protocol parameters (2.4), so browl never edits query text otherwise; rdflib can't reliably turn algebra back into query text, and checks the templates in tests. |
+| Parsing results and RDF text | browl's own strict parsers (`browl.rdf`); rdflib in tests only | SPARQL TSV results and N-Triples are parsed as they stream, every cell and line checked, so error text Fuseki appends can't pass (2.14); fragments are pruned with the same N-Triples parser (2.8). rdflib's TSV parser doesn't stream and is slow, and its N-Triples parser accepts comments. pyoxigraph was tried for TSV and not adopted (#265; below the table). Two regex scans stay: `browl.imports`'s `_NT_IMPORT` matches only the lines a byte search finds in ROBOT's multi-GB output, cheaper than any full parse; `browl.prefixes`'s `_TURTLE_DIRECTIVE` reads directives from a file's truncated head, which a full parser rejects. Queries are filled from `.rq` templates (`browl.fuseki.filled_query`), their dataset sent as protocol parameters (2.4), so browl never edits query text otherwise; rdflib can't reliably turn algebra back into query text, and checks the templates in tests. |
 | Manchester rendering | browl's own, in Python, from a typed tree of the axioms the OWLAPI parses (`browl.owl`) | The OWLAPI, from the classes bundled in `robot.jar`, parses per-page fragments; see [2.8](#28-entity-pages). _(post-log; P-15b)_ |
 | Python ↔ Java bridge | JPype | One JVM per process, started at app startup. _(post-log)_ |
 | Derived store and search (v1) | SQLite (Python standard library), queried in a thread pool | FTS5 later for any-word search. _(Q8, Q11)_ |
@@ -349,6 +349,18 @@ and without `SANDBOX_SOCKET`, ROBOT and the OFN lister run beside it, unsandboxe
 | Authentication | Authlib (OpenID Connect with Google), Starlette signed-cookie sessions | |
 | Deployment | Docker Compose: `app`, `fuseki` and `sandbox` services, named volumes (2.12) | The app image includes Java 21, `robot.jar` and Jena's command-line tools (for the TDB2 loader). _(S-4)_ Each release's images, the app's (also the sandbox's) and Fuseki's, are published to GHCR for amd64 and arm64 (`.github/workflows/release.yml`, #239). The packaged compose file runs them; the repo's builds them (2.12, #240). |
 | Browser tests (development only) | Playwright for Python (pytest-playwright), headless Chromium, and WebKit (`make test-webkit`) | Runs the pages' scripts (`static/hash.js`, htmx) and no-JS fallbacks, from pytest; Playwright brings its own driver, so no Node or JS test runner. _(P-34)_ |
+
+pyoxigraph 0.5.14 parsed TSV faster than browl's parser but couldn't replace it (#265). Its TSV parser trims whitespace
+around cells and accepts doubles with no digits before the exponent (`E1`,
+[oxigraph#2109](https://github.com/oxigraph/oxigraph/issues/2109)); its IRI (RFC 3987) and language tag (BCP 47) checks
+are stricter than Jena's, which returns IRIs such as `<http://e.org/a#b#c>`, so browl's parser had to stay as a fallback
+anyway; it raised `MemoryError` on long non-ASCII lines, allocating a 16 MiB byte buffer per line; and its N-Triples
+parser accepts comments. Instead, `parse_tsv_term` stopped checking each IRI twice: without escapes, the term's pattern
+already allows only IRI characters, so only the scheme is checked. On 500,000 rows, browl's parser went from 2.13 s to
+1.74 s, against pyoxigraph's 1.28–1.45 s (2.83 s, 2.48 s and 1.89 s with every row kept in memory), about half the gap.
+Against `main`, which lacks other changes of #265 too, pre-caching Uberon took 4% less time (medians of three, 16.7 s
+against 17.4 s) and building its usage table 11% less (7.5 s against 8.4 s). The pyoxigraph version, with its fallback,
+took 16.6 s and 7.6 s in an earlier run of the same benchmark, no clear difference.
 
 ### 2.3 IRI → URL mapping
 
