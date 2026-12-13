@@ -65,6 +65,11 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   that looks up the default `FUSEKI_URL`'s host, `fuseki`, fails (#255). `make test`
   downloads the pinned `robot.jar` once (`make robot-jar`), and on macOS the tests find Java 21 when `JAVA_HOME` is
   unset. Locally, these tests are skipped when their needs are missing; in CI they fail instead, so CI runs every test.
+- **HTTP mocking:** to fake an HTTP service, give its client an `httpx2.MockTransport`, as `make_app`'s
+  `fuseki_transport` and `oidc_transport` take one. Use pytest-httpx2 (respx for `httpx2`) only for a client that can
+  neither take a transport nor be tested against a local server; browl has none yet. Don't mock `fetch_client`
+  (`browl/imports.py`): its address checks sit below the layer pytest-httpx2 patches, so test it against local servers,
+  as `tests/test_imports.py` does. Why: [#255's review](https://github.com/jclerman/browl/issues/255#issuecomment-7665289559).
 - Test what only a browser shows (scripts such as `static/hash.js`, htmx, `<noscript>` fallbacks) with Playwright
   (pytest-playwright): have such tests use the `page` fixture and the `live_server` fixture, which serves an app on a
   free local port, since a browser can't reach the `TestClient`. Hold or stub responses with `page.route`, so tests of
