@@ -34,21 +34,23 @@ COPY pyproject.toml poetry.lock ./
 RUN poetry install --only main --no-root
 
 # Java 21 (Jena 6 needs it) from Debian, which backports its security fixes, cut down by jlink to the modules ROBOT,
-# the OWLAPI and Jena use: about 90 MB instead of the JRE package's 200 (#266). `--strip-debug` needs objcopy
-# (binutils). The list is pinned, not derived here, since jdeps misses modules loaded only as services or by
-# reflection (jdk.crypto.ec, jdk.zipfs), which have to be added by hand anyway. To regenerate it, with Java 21's jdeps:
+# the OWLAPI and Jena use: about 115 MB, not the JRE package's 200 (#266). The modules are those Java 21's jdeps
+# reports, plus jdk.crypto.ec and jdk.zipfs, loaded only as services; after changing them, run the whole suite against
+# the image, since a missing module shows only when its classes load:
 #   jdeps --multi-release 21 --ignore-missing-deps --print-module-deps robot.jar "$JENA_HOME"/lib/*.jar
-# then add jdk.crypto.ec and jdk.zipfs, and run the whole suite against the image, including a load with each reasoner
-# and the sandbox, since a missing module shows only when its classes load.
+# The runtime is in no package that scanners see, so it records the Debian package's version (a label's value can't
+# come from a command). Its trust store is OpenJDK's bundled cacerts, not Debian's ca-certificates-java; Java makes no
+# TLS connections in browl today. `--strip-debug` needs objcopy (binutils); the CDS archive lets JVMs share the JDK's
+# class metadata.
 FROM base AS java
 RUN apt-get update \
     && apt-get install -y --no-install-recommends binutils openjdk-21-jdk-headless \
     && rm -rf /var/lib/apt/lists/*
-RUN modules="java.base java.compiler java.desktop java.naming java.net.http java.rmi java.scripting \
-        java.security.jgss java.security.sasl java.sql java.xml.crypto jdk.management jdk.unsupported \
-        jdk.crypto.ec jdk.zipfs" \
-    && jlink --strip-debug --no-header-files --no-man-pages --output /opt/java \
-        --add-modules "$(echo $modules | tr ' ' ',')"
+RUN jlink --strip-debug --no-header-files --no-man-pages --generate-cds-archive --output /opt/java \
+        --add-modules java.base,java.compiler,java.desktop,java.naming,java.net.http,java.rmi,java.scripting \
+        --add-modules java.security.jgss,java.security.sasl,java.sql,java.xml.crypto,jdk.management,jdk.unsupported \
+        --add-modules jdk.crypto.ec,jdk.zipfs \
+    && dpkg-query -W -f='${Package} ${Version}\n' openjdk-21-jdk-headless > /opt/java/DEBIAN-PACKAGE
 
 FROM python-deps AS wheel
 COPY README.md LICENSE ./
