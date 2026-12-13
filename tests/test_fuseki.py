@@ -213,14 +213,27 @@ async def test_select_truncated(body: str) -> None:
         await answer(body).select("ds", "SELECT")
 
 
-async def test_select_stream_truncated() -> None:
-    """Check that a streamed result fails at the appended error text, after the rows before it."""
+@pytest.mark.parametrize(
+    "body",
+    [f"?s\n{A}\n{TIMEOUT_TEXT}\n", [f"?s\n{A}\n".encode(), f"{TIMEOUT_TEXT}\n".encode()]],
+    ids=["one-chunk", "later-chunk"],
+)
+async def test_select_stream_truncated(body: str | list[bytes]) -> None:
+    """Check that a streamed result fails at the appended error text, after the rows before it, in any chunk."""
     rows = []
     with pytest.raises(SparqlError, match="malformed SELECT result"):
-        async with answer(f"?s\n{A}\n{TIMEOUT_TEXT}\n").select_stream("ds", "SELECT") as stream:
+        async with answer(body).select_stream("ds", "SELECT") as stream:
             async for row in stream:
                 rows.append(row)
     assert rows == [(IRI("http://example.org/a"),)]
+
+
+async def test_select_stream_later_chunks() -> None:
+    """Check that each chunk's rows parse, as the first's do, such as an IRI with two '#'s, which Jena returns."""
+    chunks = [f"?s\n{A}\n".encode(), b"<http://example.org/a#b#c>\n", f"{A}\n".encode()]
+    async with answer(chunks).select_stream("ds", "SELECT") as stream:
+        rows = [row async for row in stream]
+    assert rows == [(IRI("http://example.org/a"),), (IRI("http://example.org/a#b#c"),), (IRI("http://example.org/a"),)]
 
 
 @pytest.mark.parametrize(
