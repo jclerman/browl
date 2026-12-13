@@ -15,7 +15,7 @@ import browl.lookup
 import browl.overview
 from browl import axioms, frames, nesting, owl, owlapi
 from browl.derived import EntityType
-from browl.fuseki import CONSTRUCT_MAX_BYTES, UNION_FROM, FusekiClient
+from browl.fuseki import CONSTRUCT_MAX_BYTES, UNION_GRAPHS, FusekiClient
 from browl.jobs import Stage
 from browl.owl import TokenKind
 from browl.rdf import OWL, RDF, RDFS, XSD, XSD_LEXICAL_FORMS
@@ -794,18 +794,18 @@ async def test_empty_fragment(fuseki_url: str, dataset: str) -> None:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("fixture", "clause"), [("dataset", ""), ("split_dataset", UNION_FROM)], ids=["default-graph", "union"]
+    ("fixture", "graphs"), [("dataset", ()), ("split_dataset", UNION_GRAPHS)], ids=["default-graph", "union"]
 )
 async def test_fragment_matches_whole(
     fuseki_url: str,
     rendered: tuple[list[owl.Axiom], dict[str, list[owl.Axiom]]],
     request: pytest.FixtureRequest,
     fixture: str,
-    clause: str,
+    graphs: tuple[str, ...],
 ) -> None:
     """Check that, for every entity, the axioms rendered from its fragment are those from the whole ontology.
 
-    With imports, the dataset clause makes the queries see the named graphs too, where some of the triples are.
+    With imports, the default graphs make the queries see the named graphs too, where some of the triples are.
     """
     dataset = request.getfixturevalue(fixture)
     _, closures = rendered
@@ -813,7 +813,7 @@ async def test_fragment_matches_whole(
     async with httpx2.AsyncClient(base_url=fuseki_url) as http:
         sparql = FusekiClient(http)
         for iri, expected in closures.items():
-            fragment = await axioms.fetch_fragment(sparql, dataset, iri, clause, max_bytes=CONSTRUCT_MAX_BYTES)
+            fragment = await axioms.fetch_fragment(sparql, dataset, iri, graphs, max_bytes=CONSTRUCT_MAX_BYTES)
             assert fragment.annotations_left_out is None
             assert axioms.entity_axioms(fragment.ntriples, iri) == expected, iri
 

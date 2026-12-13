@@ -524,9 +524,9 @@ async def individual_types(request: Request, iri: IRIParam) -> IndividualTypes:
     entities = await _entities(request, state, iri)
     if not any(each.type == derived.EntityType.NAMED_INDIVIDUAL for each in entities):
         raise _bad("The entity isn't a named individual.")
-    generation, clause = ready_store(state)
+    generation, graphs = ready_store(state)
     try:
-        types = await fetch_types(request.app.state.sparql, dataset_name(generation), iri, clause)
+        types = await fetch_types(request.app.state.sparql, dataset_name(generation), iri, graphs)
     except (SparqlError, RDFSyntaxError) as error:
         raise _unreadable("types") from error
     prefix, root = links_root(request)

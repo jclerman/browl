@@ -687,8 +687,12 @@ without a reasoner, as revised in P-8's review (the OWLAPI lists OFN imports; RO
    graph, named by the IRI it's imported by. Each triple's source stays known, e.g. to mark imported entities; merging
    into one file first (ROBOT `merge`) would lose that.
 5. When the ontology has imports, queries that should see them name a dataset that merges every graph
-   (`browl.fuseki.UNION_FROM`): `FROM <urn:x-arq:DefaultGraph> FROM <urn:x-arq:UnionGraph>`. The merge is a set, so a
-   triple that the ontology and an import both state counts once. Without imports, queries have no `FROM` clause.
+   (`browl.fuseki.UNION_GRAPHS`): the default graphs `urn:x-arq:DefaultGraph` and `urn:x-arq:UnionGraph`, sent as the
+   SPARQL Protocol's `default-graph-uri` parameters rather than `FROM` clauses, so the query's text isn't edited (#265).
+   The merge is a set, so a triple that the ontology and an import both state counts once. Without imports, queries
+   name no default graph, so they see the store's own. Fuseki 6.2.0 gives the same results either way, on TDB2 and in
+   memory, for SELECT, CONSTRUCT, DESCRIBE and a bulk query's wrapper (2.14); `tests/test_loading.py` and
+   `tests/test_precache.py` check it against a real Fuseki.
 
 The job state keeps every import, whether it was loaded (with its triple count) or dropped (with why), and who imports
 it. The status page lists them, and says in red how many were dropped; the ontology's home page warns the same way
@@ -721,7 +725,7 @@ past the listing reaches no network and nothing secret; the job fails, naming it
 container, Fuseki with a 2 GB heap): TDB2 indexes named graphs separately, so a named graph costs about 2.2× in store
 size and load time (5.2 GB and 358 s, against 2.4 GB and 165 s in the default graph); page queries ran at the same speed
 on both. Keeping only the imports in named graphs means an ontology without imports pays nothing. Adding Uberon as an
-import (11 s; the store grew to 3.2 GB), the `FROM` merge cost about 1 ms per page at one client (median 4.0 against
+import (11 s; the store grew to 3.2 GB), the merge cost about 1 ms per page at one client (median 4.0 against
 2.8 ms) and nothing measurable at 16 (682 against 641 pages a second). An explicit `{ … } UNION { GRAPH ?g { … } }`
 was no faster, and returns a triple once per graph that states it. Fuseki's alternative, `tdb2:unionDefaultGraph`,
 would put every triple in a named graph and hide the default graph.
@@ -741,7 +745,7 @@ about 2× headroom. 512 MB was too tight (constant collection; median page time 
 92 ms), and at 256 MB the dictionary query ran out of memory. Page throughput didn't differ measurably between 1, 2 and
 4 GB; runs varied more with how much of the store the OS had cached. TDB2's store is memory-mapped, so memory not given
 to the heap caches the store. Raise the heap for ontologies larger than NCBITaxon or with large imports, whose bulk
-queries go through the `FROM` merge (not measured). On `OutOfMemoryError` Fuseki exits and Compose restarts it; without
+queries go through the imports' merge (not measured). On `OutOfMemoryError` Fuseki exits and Compose restarts it; without
 that, it hung after one and answered nothing.
 
 **Fuseki's container memory** is the heap plus about 0.5 GiB: plan 1.5 GiB for it at the default heap
@@ -834,13 +838,13 @@ It also hashes the values of the `Settings` fields the hook declares (`@hook("ba
 - **Outside the keys:** the stage itself (`browl.precache.stage`): which hooks run and in what order, the dataset they
   query, and the build's thread and swap. It imports the loader and the job runner, so keying it would rebuild every
   file on edits that can't change what's stored. Code that decides what's stored belongs in a keyed module instead,
-  e.g. the choice of dataset clause (`PreCacheContext.dataset_clause`, in `browl.precache.core`). Adding or removing a
+  e.g. the choice of default graphs (`PreCacheContext.default_graphs`, in `browl.precache.core`). Adding or removing a
   hook changes the components, so it rebuilds; reordering hooks, and edits to `browl.precache.keys`, are left to review.
 
 **Pre-caching hooks** (P-9). The stage reads the ontology's header (below), starts the file with its `meta` row, then
 runs the hooks in `browl.precache.stage.HOOKS` in order (each in a module of its own), so a hook may read tables an
 earlier one filled: P-10 (entities), P-11 (names), P-12 (hierarchies), P-19 (search), and P-27 (the blank-node owner
-map). Each gets the Fuseki client, the generation's dataset, the dataset clause that merges in the imports if any were
+map). Each gets the Fuseki client, the generation's dataset, the default graphs that merge in the imports if any were
 loaded, and a writer. A SQLite connection must stay on one thread while the queries stream on the event loop, so the
 build runs on a single-thread executor that owns the connection, and hooks hand it rows in batches
 (`browl.precache.core.batched`). So a hook's work never blocks the event loop, but its Python work holds the GIL,
@@ -1762,7 +1766,7 @@ axioms of each.
      since the first query drops a blank node linked from elsewhere _(P-47)_;
    - the named types of every IRI they mention, so the OWLAPI parses each as the kind of entity it is.
 
-   Each query sees the imports when the ontology has any (`browl.fuseki.UNION_FROM`, 2.4).
+   Each query sees the imports when the ontology has any (`browl.fuseki.UNION_GRAPHS`, 2.4).
 2. The OWLAPI parses that fragment as a small ontology. The axioms rendered from it are identical to those rendered
    from the whole ontology for every entity of a test ontology holding every kind of OWL 2 axiom, and for 598 of 598
    Uberon entities (300 random classes, its 292 object and data properties, and six heavily used entities) and 305 of
@@ -3010,7 +3014,7 @@ checked 2026-11-16) tests for `OWLObjectCardinalityRestriction`, which covers `m
 ([2.4](#24-load-pipeline)), so what was asserted is lost to the store; P-7 keeps the upload on disk beside it, so the
 split needs no change to reasoning. The reasoned output isn't a superset of the upload: reasoning removes redundant
 and shortcut subclass axioms, so the asserted axioms come from the upload. Following §2.4's store layout (ontology in
-the default graph, imports in named graphs, queries merging every graph with `FROM`), the asserted ontology would stay
+the default graph, imports in named graphs, queries merging every graph), the asserted ontology would stay
 in the default graph and only the inferred axioms would go in a named graph of their own. Queries already merge every
 graph, so they see both unchanged. An axiom is inferred if its triples are in that graph and not in the default graph.
 Inferences are usually far fewer than asserted axioms, so the extra load time and store size that a named graph costs
@@ -3020,8 +3024,8 @@ explanation API) and cached.
 Deferred with U-39 and U-40 (decided after P-8): until then, a load with reasoning serves the reasoned ontology alone,
 and nothing is marked inferred. The split should cost little rework. The loading stage already loads files into graphs
 by name and checks every graph's count, so it gains one more file and graph, plus computing the inferred triples (the
-reasoned output's triples that aren't the upload's). Two things would change elsewhere: the `FROM` merge would apply
-whenever the store has any named graph, not only imports (`browl.fuseki.dataset_clause`), and whatever marks imported
+reasoned output's triples that aren't the upload's). Two things would change elsewhere: the merge would apply
+whenever the store has any named graph, not only imports (`browl.fuseki.dataset_graphs`), and whatever marks imported
 entities by graph must skip the inferred graph. One behavior to settle then: the merged view would bring back the
 shortcut `rdfs:subClassOf` links that reasoning removes, since they're asserted, so trees (P-12) would need to drop
 them again.

@@ -92,7 +92,7 @@ def settings(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Settings]:
 @pytest.fixture(scope="module")
 async def store(fuseki_url: str, ntriples: bytes, settings: Settings) -> AsyncIterator[UsageStore]:
     """Yield a store of the test ontology."""
-    async with loaded(fuseki_url, settings, {None: ntriples}, "") as found:
+    async with loaded(fuseki_url, settings, {None: ntriples}, ()) as found:
         yield found
 
 
@@ -713,7 +713,7 @@ def limit_store(types: str, annotations: str = "") -> UsageStore:
         return httpx2.Response(200, text=text, headers={"Content-Type": "application/n-triples"})
 
     client = httpx2.AsyncClient(transport=httpx2.MockTransport(fuseki), base_url="http://fuseki")
-    return UsageStore(FusekiClient(client), None, 1, "")  # type: ignore[arg-type]  # no derived database is read
+    return UsageStore(FusekiClient(client), None, 1, ())  # type: ignore[arg-type]  # no derived database is read
 
 
 def types_of(size: int) -> str:
@@ -1003,7 +1003,7 @@ async def test_blank_object(jvm: None, fuseki_url: str, settings: Settings) -> N
     """Check a property's usage whose object is blank, an anonymous individual: its triple is fetched by its label."""
     remark = f"<{NS}remark>"
     triples = f"{CLASSES}{remark} {RDF_TYPE} <{OWL_NS}AnnotationProperty> .\n<{NS}A> {remark} _:x .\n"
-    async with loaded(fuseki_url, settings, {None: triples.encode()}, "") as blank:
+    async with loaded(fuseki_url, settings, {None: triples.encode()}, ()) as blank:
         [usage] = await read_usages(blank, f"{NS}remark")
         [group] = (
             await read_usage_page(blank, f"{NS}remark", [usage], False, LocalRenderer(), max_bytes=CONSTRUCT_MAX_BYTES)
@@ -1013,7 +1013,7 @@ async def test_blank_object(jvm: None, fuseki_url: str, settings: Settings) -> N
 
 
 async def test_imports(fuseki_url: str, ntriples: bytes, settings: Settings, store: UsageStore) -> None:
-    """Check that with some triples in a named graph, as an import's, read with the imports' clause, pages are the same.
+    """Check that with some triples in a named graph, as an import's, seen with the imports, pages are the same.
 
     Blank nodes stay in the default graph, since each load names its own.
     """
@@ -1023,7 +1023,7 @@ async def test_imports(fuseki_url: str, ntriples: bytes, settings: Settings, sto
     named = "".join(line for line, move in zip(lines, moved, strict=True) if move).encode()
     rest = "".join(line for line, move in zip(lines, moved, strict=True) if not move).encode()
     graphs = {None: rest, "http://example.org/imported": named}
-    async with loaded(fuseki_url, settings, graphs, browl.fuseki.UNION_FROM) as split:
+    async with loaded(fuseki_url, settings, graphs, browl.fuseki.UNION_GRAPHS) as split:
         for name in ("Animal", "Fungus", "Plant", "remark", "Dog", "note"):
             iri = f"{NS}{name}"
             pages = []
@@ -1186,13 +1186,13 @@ def test_symmetric_subject_first(jvm: None, predicate: str, type_: str, keyword:
 async def test_symmetric_on_both_tabs(jvm: None, fuseki_url: str, settings: Settings) -> None:
     """Check `Z DisjointWith A`, stated on Z, on A's tabs: on its Usage tab under Z, Z first; on its Overview, as Z."""
     triples = symmetric_triples("disjointWith", "Class")
-    async with loaded(fuseki_url, settings, {None: triples}, "") as small:
+    async with loaded(fuseki_url, settings, {None: triples}, ()) as small:
         [usage] = await read_usages(small, f"{NS}A")
         [group] = (
             await read_usage_page(small, f"{NS}A", [usage], False, LocalRenderer(), max_bytes=CONSTRUCT_MAX_BYTES)
         ).groups
         fragment = await fetch_fragment(
-            small.sparql, small.dataset, f"{NS}A", small.dataset_clause, max_bytes=CONSTRUCT_MAX_BYTES
+            small.sparql, small.dataset, f"{NS}A", small.default_graphs, max_bytes=CONSTRUCT_MAX_BYTES
         )
     assert group.subject == f"{NS}Z"
     assert [axiom.manchester for axiom in group.axioms] == [f"<{NS}Z> DisjointWith <{NS}A>"]
@@ -1221,10 +1221,10 @@ async def test_linked_anonymous_same_or_different(
             f"_:l <{RDF}first> _:x .\n_:l <{RDF}rest> _:m .\n_:m <{RDF}first> <{NS}b> .\n_:m <{RDF}rest> <{RDF}nil> .\n"
         )
     triples = f"{declared}{linked}_:x <{OWL_NS}{predicate}> <{NS}a> .\n"
-    async with loaded(fuseki_url, settings, {None: triples.encode()}, "") as small:
+    async with loaded(fuseki_url, settings, {None: triples.encode()}, ()) as small:
         assert await read_usages(small, f"{NS}a") == []
         fragment = await fetch_fragment(
-            small.sparql, small.dataset, f"{NS}a", small.dataset_clause, max_bytes=CONSTRUCT_MAX_BYTES
+            small.sparql, small.dataset, f"{NS}a", small.default_graphs, max_bytes=CONSTRUCT_MAX_BYTES
         )
     axioms = entity_axioms(fragment.ntriples, f"{NS}a")
     sections = frame_groups(axioms, f"{NS}a", [], str, individual=True)
@@ -1258,7 +1258,7 @@ async def test_closures_stop_at_anonymous_individuals(jvm: None, fuseki_url: str
         f"{declared}{restriction('_:r', '_:x')}_:r {SUBCLASS} <{NS}C> .\n_:x <{OWL_NS}differentFrom> <{NS}f> .\n"
         f"_:w {RDF_TYPE} _:e .\n{restriction('_:e', '_:z')}_:z {RDF_TYPE} <{NS}D> .\n"
     )
-    async with loaded(fuseki_url, settings, {None: triples.encode()}, "") as small:
+    async with loaded(fuseki_url, settings, {None: triples.encode()}, ()) as small:
         lines = await usage_lines(small, f"{NS}p")
     assert sorted(unlabelled(line) for line, _ in lines) == [
         f"<{NS}p> value _: SubClassOf <{NS}C>",
@@ -1272,7 +1272,7 @@ async def test_anonymous_tagged_literal(jvm: None, fuseki_url: str, settings: Se
         f"<{NS}C> {RDF_TYPE} <{OWL_NS}Class> .\n<{NS}name> {RDF_TYPE} <{OWL_NS}DatatypeProperty> .\n"
         f'_:x {RDF_TYPE} <{NS}C> .\n_:x <{NS}name> "Colour"@en-GB .\n'
     )
-    async with loaded(fuseki_url, settings, {None: triples.encode()}, "") as small:
+    async with loaded(fuseki_url, settings, {None: triples.encode()}, ()) as small:
         lines = await usage_lines(small, f"{NS}name")
     assert [unlabelled(line) for line, _ in lines] == [f'_: <{NS}name> "Colour"@en-gb']
 
@@ -1306,11 +1306,11 @@ async def test_copied_target(jvm: None, fuseki_url: str, settings: Settings) -> 
     And that a literal with a mixed-case tag is matched by its digest.
     """
     note = [(f"{NS}note", "copied")]
-    async with loaded(fuseki_url, settings, {None: COPIED.encode()}, "") as small:
+    async with loaded(fuseki_url, settings, {None: COPIED.encode()}, ()) as small:
         assert await usage_lines(small, f"{NS}B") == [(f"<{NS}A> SubClassOf <{NS}p> some <{NS}B>", note)]
         [(_, tagged)] = await usage_lines(small, f"{NS}comment")
         fragment = await fetch_fragment(
-            small.sparql, small.dataset, f"{NS}A", small.dataset_clause, max_bytes=CONSTRUCT_MAX_BYTES
+            small.sparql, small.dataset, f"{NS}A", small.default_graphs, max_bytes=CONSTRUCT_MAX_BYTES
         )
     assert tagged == [(f"{NS}note", "mixed case")]
     axioms = entity_axioms(fragment.ntriples, f"{NS}A")
@@ -1325,7 +1325,7 @@ async def test_copied_target(jvm: None, fuseki_url: str, settings: Settings) -> 
 async def test_nested_annotations(jvm: None, fuseki_url: str, settings: Settings, nested: str) -> None:
     """Check a line whose annotations nest in a cycle, or past `MAX_ANNOTATION_DEPTH`: pruned, and the axiom shown."""
     triples = CYCLE if nested == "cycle" else AXIOM + nested_chain(nesting.MAX_DEPTH + 10)
-    async with loaded(fuseki_url, settings, {None: triples.encode()}, "") as small:
+    async with loaded(fuseki_url, settings, {None: triples.encode()}, ()) as small:
         [group] = (
             await read_usage_page(
                 small,

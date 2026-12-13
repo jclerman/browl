@@ -12,6 +12,7 @@ from browl.fuseki import (
     END_VARIABLE,
     NTRIPLES,
     TSV,
+    UNION_GRAPHS,
     FusekiClient,
     ResultTooLargeError,
     SelectResult,
@@ -75,6 +76,23 @@ async def test_select_request() -> None:
     assert str(request.url) == "http://fuseki:3030/gen-3/sparql"
     assert request.headers["Accept"] == TSV
     assert urllib.parse.parse_qs(request.content.decode()) == {"query": ["SELECT ?s WHERE { ?s ?p ?o }"]}
+
+
+@pytest.mark.parametrize("graphs", [(), UNION_GRAPHS], ids=["none", "union"])
+@pytest.mark.parametrize("method", ["select", "construct"])
+async def test_default_graphs(method: str, graphs: tuple[str, ...]) -> None:
+    """Check that a query's default graphs are sent as the protocol's `default-graph-uri`, in order, its text as is."""
+    forms: list[dict[str, list[str]]] = []
+    content_type, body = (TSV, "?s\n") if method == "select" else (NTRIPLES, "")
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        forms.append(urllib.parse.parse_qs(request.content.decode()))
+        return httpx2.Response(200, headers={"Content-Type": content_type}, content=body)
+
+    query = "SELECT ?s WHERE { ?s ?p ?o }" if method == "select" else "CONSTRUCT WHERE { ?s ?p ?o }"
+    await getattr(stub(handler), method)("ds", query, default_graphs=graphs)
+    expected = {"query": [query]} | ({"default-graph-uri": list(graphs)} if graphs else {})
+    assert forms == [expected]
 
 
 async def test_select() -> None:
@@ -324,20 +342,27 @@ async def bulk_rows(client: FusekiClient, variables: tuple[str, ...] = ("s",)) -
 
 
 async def test_bulk_select_request() -> None:
-    """Check that a bulk query is sent as a subquery with its prologue and dataset clause, then the end marker."""
-    queries: list[str] = []
+    """Check that a bulk query is sent as a subquery with its prologue, then the end marker, with its default graphs."""
+    forms: list[dict[str, list[str]]] = []
 
     async def handler(request: httpx2.Request) -> httpx2.Response:
-        queries.append(urllib.parse.parse_qs(request.content.decode())["query"][0])
+        forms.append(urllib.parse.parse_qs(request.content.decode()))
         return httpx2.Response(200, headers={"Content-Type": TSV}, content=f"?s\t?{END_VARIABLE}\n\ttrue\n")
 
-    async with stub(handler).bulk_select("ds", "SELECT ?s { ?s ?p ?o }", "PREFIX : <x:>", "FROM <x:g>") as stream:
+    client = stub(handler)
+    async with client.bulk_select(
+        "ds", "SELECT ?s { ?s ?p ?o }", "PREFIX : <x:>", default_graphs=("x:g", "x:h")
+    ) as stream:
         assert [row async for row in stream] == []
-    [query] = queries
-    assert query == (
-        f"PREFIX : <x:>\nSELECT * FROM <x:g>\nWHERE {{\n{{\nSELECT ?s {{ ?s ?p ?o }}\n}}\nUNION\n"
-        f"{{ BIND(true AS ?{END_VARIABLE}) }}\n}}\n"
-    )
+    [form] = forms
+    assert form.keys() == {"query", "default-graph-uri"}
+    assert form["default-graph-uri"] == ["x:g", "x:h"]
+    assert form["query"] == [
+        (
+            f"PREFIX : <x:>\nSELECT *\nWHERE {{\n{{\nSELECT ?s {{ ?s ?p ?o }}\n}}\nUNION\n"
+            f"{{ BIND(true AS ?{END_VARIABLE}) }}\n}}\n"
+        )
+    ]
 
 
 async def test_bulk_select() -> None:

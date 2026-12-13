@@ -4,7 +4,6 @@ browl serves any OWL ontology, so its queries can rely only on the RDF, RDFS, OW
 output can't show, such as a shared restriction node, run on rdflib; the rest are tested through ROBOT (test_robot.py).
 """
 
-import re
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -13,9 +12,14 @@ from rdflib import Dataset, Graph, Literal, URIRef, namespace
 from rdflib.graph import DATASET_DEFAULT_GRAPH_ID
 from rdflib.paths import Path as PropertyPath
 from rdflib.plugins.sparql import prepareQuery, prepareUpdate
+from rdflib.plugins.sparql.parser import parseQuery, parseUpdate
+from rdflib.term import Variable
 
 import browl
-from browl import axioms, fuseki
+from browl import annotations, axioms, fuseki, hierarchy_column, usage_tab, usages
+from browl.precache import usage_table
+from browl.precache.core import PREFIXES
+from tests.helpers import algebra_nodes, dataset_clause
 
 SPARQL_DIR = Path(browl.__file__).parent / "sparql"
 FILES = sorted(SPARQL_DIR.glob("*.rq"))
@@ -63,6 +67,14 @@ def iris(node: object) -> Iterator[URIRef]:
         yield from iris(vars(node))
 
 
+def prologue(text: str) -> list[object]:
+    """Return the `PREFIX` and `BASE` declarations of a SPARQL query or update, as rdflib parses them."""
+    try:
+        return list(parseQuery(text)[0])
+    except Exception:  # noqa: BLE001  # not a query; an update's prologue comes before each of its operations
+        return [declaration for each in parseUpdate(text)["prologue"] for declaration in each]
+
+
 def nonstandard(iris: set[URIRef]) -> list[str]:
     """Return the IRIs that aren't terms of the standard vocabularies, sorted."""
     return sorted(
@@ -86,7 +98,7 @@ def test_standard_terms_only(path: Path) -> None:
     """Check that every IRI the file names is a term defined in the RDF, RDFS, OWL or XSD vocabulary, or `ALLOWED`."""
     text = path.read_text()
     found = set(iris(algebra(text)))
-    assert found or not re.search(r"PREFIX|<\S*>", text)  # a query may name no IRI, as the triple count doesn't
+    assert found or not prologue(text)  # a query may name no IRI, as the triple count doesn't
     assert nonstandard(found) == []
 
 
@@ -154,15 +166,91 @@ def test_count_triples() -> None:
     assert {(row[0], row[1].toPython()) for row in rows} == {(None, 2), (g, 1)}  # type: ignore[index]
 
 
-def test_filled_query() -> None:
-    """Check that `browl.axioms` puts the dataset clause before `WHERE`, and fails on a query it can't find it in."""
-    filled = fuseki.filled_query(axioms._SYMMETRIC, "FROM <urn:g>", {"$entity": "<http://example.org/e>"})
-    assert "\nFROM <urn:g>\nWHERE {" in filled
+E = "<http://example.org/e>"
+ENTITY = {"$entity": E}
+TEMPLATES = {
+    "hierarchy_column._TYPES": (hierarchy_column._TYPES, ENTITY),
+    "axioms._AXIOMS": (axioms._AXIOMS, ENTITY),
+    "axioms._AXIOM_ANNOTATIONS": (axioms._AXIOM_ANNOTATIONS, ENTITY),
+    "axioms._SYMMETRIC": (axioms._SYMMETRIC, ENTITY),
+    "axioms._TYPES": (axioms._TYPES, {axioms._NO_IRIS: f"VALUES ?iri {{ {E} }}"}),
+    "annotations._ANNOTATIONS": (annotations._ANNOTATIONS, ENTITY),
+    "annotations._VALUE_ANNOTATIONS": (annotations._VALUE_ANNOTATIONS, ENTITY),
+    "usages._COUNT": (usages._COUNT, ENTITY),
+    "usages._OBJECT": (usages._OBJECT, ENTITY),
+    "usages._PREDICATE": (usages._PREDICATE, ENTITY),
+    "usages._VALUES": (usages._VALUES, ENTITY | {usages._NO_SUBJECTS: f"VALUES ?subject {{ {E} }}"}),
+    "usage_tab._TRIPLES": (
+        usage_tab._TRIPLES,
+        {usage_tab._NO_TRIPLES: f"VALUES (?subject ?predicate ?object) {{ ({E} {E} <_:b>) }}"},
+    ),
+    "usage_tab._CLOSURES": (usage_tab._CLOSURES, {usage_tab._NO_ROOTS: "VALUES ?root { <_:b> }"}),
+    "usage_tab._REIFIED": (usage_tab._REIFIED, {usage_tab._NO_AXIOMS: "VALUES ?axiom { <_:b> }"}),
+    "usage_tab._ANNOTATIONS": (
+        usage_tab._ANNOTATIONS,
+        {usage_tab._NO_ANNOTATED: f'VALUES (?subject ?predicate ?object ?digest) {{ ({E} {E} UNDEF "d") }}'},
+    ),
+    "usage_tab._ASSERTIONS": (
+        usage_tab._ASSERTIONS,
+        {usage_tab._NO_ANNOTATED: f"VALUES (?subject ?predicate ?object ?digest) {{ ({E} {E} {E} UNDEF) }}"},
+    ),
+    "usage_tab._TYPES": (usage_tab._TYPES, {usage_tab._NO_IRIS: f"VALUES ?iri {{ {E} }}"}),
+    "usage_table._COUNT": (PREFIXES + usage_table._COUNT, {usage_table._NO_TYPES: usage_table._not_in([])}),
+    "usage_table._SCAN": (  # a bulk query, which is a subquery, so its prologue is sent apart (`bulk_select`)
+        PREFIXES + usage_table._SCAN,
+        {usage_table._NO_TYPES: usage_table._not_in(["http://example.org/T"])},
+    ),
+}
+"""The templates `browl.fuseki.filled_query` fills, by where they're defined, each with what fills it."""
+
+
+@pytest.mark.parametrize(("template", "parts"), TEMPLATES.values(), ids=TEMPLATES)
+def test_filled_templates(template: str, parts: dict[str, str]) -> None:
+    """Check that each template, filled, is valid SPARQL with no dataset clause and no placeholder left.
+
+    The dataset is sent as protocol parameters, so a query's text mustn't name one (DESIGN.md §2.4). A placeholder is
+    a variable, which mustn't be left in the query, or an empty `VALUES` block or `NOT IN` list.
+    """
+    filled = fuseki.filled_query(template, parts)
     prepareQuery(filled)
-    with pytest.raises(ValueError, match=re.escape("no 'WHERE {'")):
-        fuseki.filled_query("CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }", "", {})
+    assert dataset_clause(filled) == []
+    variables: set[Variable] = set()
+    for node in algebra_nodes(filled, "BGP"):
+        variables.update(term for triple in node.triples for term in triple if isinstance(term, Variable))
+    placeholders = {Variable(each.removeprefix("$")) for each in parts if each.startswith("$")}
+    assert not variables & placeholders
+    assert all(node.res for node in algebra_nodes(filled, "values"))
+    assert all(node.other for node in algebra_nodes(filled, "RelationalExpression") if node.op == "NOT IN")
+
+
+UNFILLED = {
+    "axiom-adjustments.rq",
+    "axiom-not-triples.rq",
+    "axiom-property-axioms.rq",
+    "axiom-property-types.rq",
+    "axiom-triples.rq",
+    "count-triples.rq",
+    "entity-list.rq",
+    "member-types.rq",
+    "owner-map.rq",
+    "remove-superclass-shortcuts.rq",
+}
+"""The files sent as they are, with no placeholder to fill."""
+
+
+def test_templates_listed() -> None:
+    """Check that every file is a template of `TEMPLATES` or listed as sent unfilled, and not both."""
+    filled = {path.name for path in FILES for template, _ in TEMPLATES.values() if template.endswith(path.read_text())}
+    assert filled | UNFILLED == {path.name for path in FILES}
+    assert not filled & UNFILLED
+
+
+def test_filled_query() -> None:
+    """Check that `filled_query` replaces every copy of a placeholder, and fails on one the query hasn't."""
+    filled = fuseki.filled_query("SELECT * { $entity ?p $entity }", ENTITY)
+    assert filled == f"SELECT * {{ {E} ?p {E} }}"
     with pytest.raises(ValueError, match=r"no \$entity"):
-        fuseki.filled_query(axioms._TYPES, "", {"$entity": "<http://example.org/e>"})
+        fuseki.filled_query(axioms._TYPES, ENTITY)
 
 
 SHARED = {

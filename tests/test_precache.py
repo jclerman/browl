@@ -23,7 +23,7 @@ from fastapi import FastAPI, Request
 import browl.precache.stage
 from browl import derived, usage_tables
 from browl.derived import EntityType, Meta, NotCurrentError, derived_path, entities_at, read_meta
-from browl.fuseki import END_VARIABLE, TSV, UNION_FROM, FusekiClient, SparqlError
+from browl.fuseki import END_VARIABLE, TSV, UNION_GRAPHS, FusekiClient, SparqlError
 from browl.jobs import (
     INTERRUPTED_BY_SHUTDOWN,
     JOB_LOCK,
@@ -68,6 +68,7 @@ from tests.helpers import (
     VERSION_INFO,
     VERSION_IRI,
     TestClient,
+    algebra_nodes,
     answer,
     connect,
     fuseki,
@@ -112,11 +113,12 @@ async def test_stage_builds_database(settings: Settings) -> None:
     """
     seen: list[str] = []
     queries: list[str] = []
+    graphs: list[tuple[str, ...]] = []
 
     @hook()
     async def first(context: PreCacheContext) -> None:
         seen.append("first")
-        assert (context.dataset, context.dataset_clause) == ("gen-7", UNION_FROM)
+        assert (context.dataset, context.default_graphs) == ("gen-7", UNION_GRAPHS)
         assert context.job.generation == 7
         await context.db.insert(
             "INSERT INTO prefix VALUES (?, ?)", [("ex", EX), ("owl", "http://www.w3.org/2002/07/owl#")]
@@ -137,7 +139,7 @@ async def test_stage_builds_database(settings: Settings) -> None:
         ]
 
     imports = [ImportResult(f"{EX}i", triples=3), ImportResult("file:///x", reason="dropped")]
-    async with fuseki(queries=queries) as http:
+    async with fuseki(queries=queries, graphs=graphs) as http:
         await pre_caching_stage(job(settings, 7, imports), http, hooks=[first, second])
     assert seen == ["first", "second"]
     assert derived_files(settings) == ["7.sqlite3"]
@@ -153,7 +155,8 @@ async def test_stage_builds_database(settings: Settings) -> None:
     assert (stored.title, stored.version_info) == ("Onto", "1.0")
     assert stored.loaded_at == LOADED_AT  # the job's start
     [query] = queries
-    assert "owl:Ontology" in query and "FROM" not in query  # the ontology's IRIs come from its own graph
+    assert "owl:Ontology" in query
+    assert graphs == [()]  # the ontology's IRIs come from its own graph
 
 
 async def test_stage_reports_progress(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -394,11 +397,15 @@ async def test_ontology_header_query(data_dir: Path, caplog: pytest.LogCaptureFi
     settings = make_settings(NAME_PROPERTIES=names, EXTRA_PREFIXES={"ex": EX})
     async with fuseki(queries=queries) as http:
         await ontology_header(FusekiClient(http), "gen-1", settings)
-    properties = (
-        f"{VERSION_IRI}, {VERSION_INFO}, {DCTERMS_TITLE}, {DC_TITLE}, "
-        f"<http://www.w3.org/2004/02/skos/core#prefLabel>, <{EX}name>)"
-    )
-    assert properties in queries[0]
+    [listed] = [node.other for node in algebra_nodes(queries[0], "RelationalExpression") if node.op == "IN"]
+    assert [each.n3() for each in listed] == [
+        VERSION_IRI,
+        VERSION_INFO,
+        DCTERMS_TITLE,
+        DC_TITLE,
+        "<http://www.w3.org/2004/02/skos/core#prefLabel>",
+        f"<{EX}name>",
+    ]
     assert "isn't an IRI or a known CURIE" in caplog.text
 
 
@@ -617,8 +624,10 @@ async def test_stage_on_real_fuseki(settings: Settings, loaded: tuple[httpx2.Asy
                 assert stream.variables == ("o", "s")
         async with context.bulk_select("SELECT ?s WHERE { ?s ?p ?o }", imports=False) as stream:
             counts["own"] = len([row async for row in stream])
+        # Named by `FROM` here, so the protocol parameters the bulk queries are sent with are checked against it.
+        union_from = " ".join(f"FROM <{graph}>" for graph in UNION_GRAPHS)
         plain = await context.sparql.select(
-            context.dataset, f"SELECT (COUNT(*) AS ?n) {UNION_FROM} WHERE {{ ?s ?p ?o }}"
+            context.dataset, f"SELECT (COUNT(*) AS ?n) {union_from} WHERE {{ ?s ?p ?o }}"
         )
         counts["expected"] = int(plain.rows[0][0].value)  # type: ignore[union-attr]
 
@@ -1036,12 +1045,12 @@ async def test_entities(settings: Settings, caplog: pytest.LogCaptureFixture) ->
         ("urn:x:y", "Class"),
     ]
     rows = "".join(f"<{iri}>\t<{OWL}{kind}>\t\n" for iri, kind in declared)
-    queries: list[str] = []
+    graphs: list[tuple[str, ...]] = []
     caplog.set_level(logging.WARNING, logger="browl.precache")
     ontology = f"{HEADER}<{base}/onto>\t\t\t\n{END}"
-    async with fuseki(ontology, f"{ENTITY_HEADER}{rows}{ENTITY_END}", queries=queries) as http:
+    async with fuseki(ontology, f"{ENTITY_HEADER}{rows}{ENTITY_END}", graphs=graphs) as http:
         await pre_caching_stage(job(settings, 2, [ImportResult(f"{EX}i", triples=1)]), http, hooks=[entities])
-    assert UNION_FROM in queries[1]  # the imports' entities too
+    assert graphs == [(), UNION_GRAPHS]  # the header from the ontology's own graph; the imports' entities too
     assert entity_rows(settings, 2) == [
         (f"{base}/onto", "ontology", "/onto", None),
         (f"{base}/onto#A", "class", "/onto", "A"),

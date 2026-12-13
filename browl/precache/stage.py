@@ -223,13 +223,13 @@ class _CountingClient(FusekiClient):
 
     @asynccontextmanager
     async def bulk_select(
-        self, dataset: str, query: str, prologue: str = "", dataset_clause: str = ""
+        self, dataset: str, query: str, prologue: str = "", *, default_graphs: tuple[str, ...] = ()
     ) -> AsyncIterator[BulkSelectStream]:
         """Run a bulk SELECT query, counting its rows (`FusekiClient.bulk_select`)."""
         self.streams += 1
         self.received = 0
         try:
-            async with super().bulk_select(dataset, query, prologue, dataset_clause) as stream:
+            async with super().bulk_select(dataset, query, prologue, default_graphs=default_graphs) as stream:
                 yield _CountedStream(stream, self)
         finally:
             self.streams -= 1

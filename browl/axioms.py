@@ -96,7 +96,7 @@ class Fragment:
 
 
 async def fetch_fragment(
-    sparql: FusekiClient, dataset: str, iri: str, dataset_clause: str = "", *, max_bytes: int
+    sparql: FusekiClient, dataset: str, iri: str, default_graphs: tuple[str, ...] = (), *, max_bytes: int
 ) -> Fragment:
     """Return the triples from which the OWLAPI can parse an entity's axioms, with their annotations (DESIGN.md §2.8).
 
@@ -111,7 +111,7 @@ async def fetch_fragment(
         sparql: The Fuseki client.
         dataset: The dataset that serves the ontology.
         iri: The entity's IRI.
-        dataset_clause: The dataset clause that makes the queries see the imports (`browl.fuseki.dataset_clause`).
+        default_graphs: The default graphs that make the queries see the imports (`browl.fuseki.dataset_graphs`).
         max_bytes: The most bytes the triples may come to: a render worker's input limit (`RENDER_MAX_BYTES`).
 
     Raises:
@@ -123,7 +123,9 @@ async def fetch_fragment(
     entity = {_ENTITY: f"<{IRI(iri)}>"}
 
     async def construct(query: str) -> bytes:
-        return await sparql.construct(dataset, filled_query(query, dataset_clause, entity), max_bytes=max_bytes)
+        return await sparql.construct(
+            dataset, filled_query(query, entity), max_bytes=max_bytes, default_graphs=default_graphs
+        )
 
     try:
         async with task_group() as group:
@@ -154,9 +156,11 @@ async def fetch_fragment(
             annotation_triples, mentioned = checked
     if mentioned:
         values = f"VALUES ?iri {{ {' '.join(f'<{each}>' for each in sorted(mentioned))} }}"
-        types_query = filled_query(_TYPES, dataset_clause, {_NO_IRIS: values})
+        types_query = filled_query(_TYPES, {_NO_IRIS: values})
         try:
-            triples += await sparql.construct(dataset, types_query, max_bytes=max_bytes - len(triples))
+            triples += await sparql.construct(
+                dataset, types_query, max_bytes=max_bytes - len(triples), default_graphs=default_graphs
+            )
         except ResultTooLargeError as error:
             raise TooManyAxiomsError(f"the fragment is too large with its IRIs' types: {error}") from error
         if len(triples) + len(annotation_triples) > max_bytes:  # the types of the annotations' IRIs took it past

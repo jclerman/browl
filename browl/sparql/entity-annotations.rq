@@ -3,8 +3,8 @@
 # vocabularies that isn't declared an object or data property, as the OWLAPI reads an undeclared one; a property
 # declared an annotation property too is one. A property declared only by a characteristic (owl:TransitiveProperty, …)
 # is an object or data property, not an annotation property. A blank value (an anonymous individual) is left out.
-# `$entity` stands for the entity's IRI, and browl.annotations adds the dataset clause before WHERE and a LIMIT.
-# No DISTINCT, which can slow Fuseki: browl.annotations drops repeats, which only a FROM merge could give. The
+# `$entity` stands for the entity's IRI, and browl.annotations adds a LIMIT.
+# No DISTINCT, which can slow Fuseki: browl.annotations drops repeats, which only the imports' merge could give. The
 # annotation-property test is also in entity-value-annotations.rq and entity-axiom-annotations.rq.
 SELECT ?property ?value
 WHERE {

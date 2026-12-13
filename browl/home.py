@@ -80,10 +80,10 @@ async def read_home(request: Request, state: JobState, meta: Meta) -> Home:
     Raises:
         NotCurrentError: No generation is ready, or its derived database isn't current (`browl.pages.read_derived`).
     """
-    generation, clause = ready_store(state)
+    generation, graphs = ready_store(state)
     annotations = ReadAnnotations([])
     if meta.ontology_iri is not None:
-        annotations = await read_annotations(request, dataset_name(generation), meta.ontology_iri, clause)
+        annotations = await read_annotations(request, dataset_name(generation), meta.ontology_iri, graphs)
     mentioned = annotation_iris(annotations.pairs)
     settings: Settings = request.app.state.settings
     prefix, root = settings.reserved_prefix, link_root(request.scope)

@@ -102,7 +102,7 @@ class AnnotationGroup(BaseModel):
 
 
 async def fetch_annotations(
-    sparql: FusekiClient, dataset: str, iri: str, dataset_clause: str = ""
+    sparql: FusekiClient, dataset: str, iri: str, default_graphs: tuple[str, ...] = ()
 ) -> list[tuple[IRI, AnnotationValue]]:
     """Return an entity's annotations, as (property, value) pairs, in no particular order.
 
@@ -110,7 +110,7 @@ async def fetch_annotations(
         sparql: The Fuseki client.
         dataset: The dataset that serves the ontology.
         iri: The entity's IRI.
-        dataset_clause: The dataset clause that makes the query see the imports (`browl.fuseki.dataset_clause`).
+        default_graphs: The default graphs that make the query see the imports (`browl.fuseki.dataset_graphs`).
 
     Raises:
         SparqlError: The query failed, or returned something other than an IRI property and an IRI or literal value.
@@ -118,9 +118,14 @@ async def fetch_annotations(
         TooManyAnnotationsError: The entity has more than `MAX_ANNOTATIONS` annotation values, or they're longer than
             `MAX_ANNOTATIONS_CHARS`.
     """
-    query = filled_query(_ANNOTATIONS, dataset_clause, {"$entity": f"<{IRI(iri)}>"})
+    query = filled_query(_ANNOTATIONS, {"$entity": f"<{IRI(iri)}>"})
     try:
-        result = await sparql.select(dataset, f"{query}LIMIT {MAX_ANNOTATIONS + 1}\n", max_chars=MAX_ANNOTATIONS_CHARS)
+        result = await sparql.select(
+            dataset,
+            f"{query}LIMIT {MAX_ANNOTATIONS + 1}\n",
+            max_chars=MAX_ANNOTATIONS_CHARS,
+            default_graphs=default_graphs,
+        )
     except ResultTooLargeError as error:
         raise TooManyAnnotationsError(
             f"the entity's annotations are longer than {MAX_ANNOTATIONS_CHARS} characters"
@@ -147,7 +152,7 @@ def _value(term: IRI | rdf.Literal) -> AnnotationValue:
 
 
 async def fetch_value_annotations(
-    sparql: FusekiClient, dataset: str, iri: str, dataset_clause: str = ""
+    sparql: FusekiClient, dataset: str, iri: str, default_graphs: tuple[str, ...] = ()
 ) -> ValueAnnotations:
     """Return the axiom annotations on an entity's annotations (`value_annotations`), in no particular order.
 
@@ -155,7 +160,7 @@ async def fetch_value_annotations(
         sparql: The Fuseki client.
         dataset: The dataset that serves the ontology.
         iri: The entity's IRI.
-        dataset_clause: The dataset clause that makes the query see the imports (`browl.fuseki.dataset_clause`).
+        default_graphs: The default graphs that make the query see the imports (`browl.fuseki.dataset_graphs`).
 
     Raises:
         SparqlError: The query failed, or returned a row with a term missing or of the wrong kind.
@@ -163,10 +168,13 @@ async def fetch_value_annotations(
         TooManyAxiomAnnotationsError: The values carry more than `MAX_AXIOM_ANNOTATIONS` annotations, or they're longer
             than `MAX_ANNOTATIONS_CHARS`.
     """
-    query = filled_query(_VALUE_ANNOTATIONS, dataset_clause, {"$entity": f"<{IRI(iri)}>"})
+    query = filled_query(_VALUE_ANNOTATIONS, {"$entity": f"<{IRI(iri)}>"})
     try:
         result = await sparql.select(
-            dataset, f"{query}LIMIT {MAX_AXIOM_ANNOTATIONS + 1}\n", max_chars=MAX_ANNOTATIONS_CHARS
+            dataset,
+            f"{query}LIMIT {MAX_AXIOM_ANNOTATIONS + 1}\n",
+            max_chars=MAX_ANNOTATIONS_CHARS,
+            default_graphs=default_graphs,
         )
     except ResultTooLargeError as error:
         raise TooManyAxiomAnnotationsError(

@@ -177,9 +177,9 @@ def usage_label(count: int | None) -> str:
 
 
 def _store(request: Request, state: JobState) -> UsageStore:
-    generation, clause = ready_store(state)
+    generation, graphs = ready_store(state)
     app = request.app.state
-    return UsageStore(app.sparql, app.derived, generation, clause, getattr(app, "usage_tables", None))
+    return UsageStore(app.sparql, app.derived, generation, graphs, getattr(app, "usage_tables", None))
 
 
 async def read_count(request: Request, state: JobState, iri: str) -> int | None:
@@ -604,7 +604,10 @@ async def fetch_usage_fragments(store: UsageStore, iri: str, usages: Sequence[Us
         values = [f"<{each}>" for each in sorted(mentioned)]
         try:
             types = await store.sparql.construct(
-                store.dataset, _filled(store, _TYPES, _NO_IRIS, values), max_bytes=max_bytes
+                store.dataset,
+                _filled(_TYPES, _NO_IRIS, values),
+                max_bytes=max_bytes,
+                default_graphs=store.default_graphs,
             )
         except ResultTooLargeError as error:
             raise TooManyAxiomsError(f"the page's IRIs' types are too large: {error}") from error
@@ -694,9 +697,11 @@ async def _construct(store: UsageStore, query: str, empty: str, rows: Sequence[s
     """
     if not rows:
         return b""
-    return await store.sparql.construct(store.dataset, _filled(store, query, empty, rows), max_bytes=max_bytes)
+    return await store.sparql.construct(
+        store.dataset, _filled(query, empty, rows), max_bytes=max_bytes, default_graphs=store.default_graphs
+    )
 
 
-def _filled(store: UsageStore, query: str, empty: str, rows: Iterable[str]) -> str:
-    """Return a query with its dataset clause, and rows in its empty `VALUES` block."""
-    return filled_query(query, store.dataset_clause, {empty: empty.replace("{ }", f"{{ {' '.join(rows)} }}")})
+def _filled(query: str, empty: str, rows: Iterable[str]) -> str:
+    """Return a query with rows in its empty `VALUES` block."""
+    return filled_query(query, {empty: empty.replace("{ }", f"{{ {' '.join(rows)} }}")})

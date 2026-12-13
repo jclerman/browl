@@ -21,7 +21,7 @@ from browl.annotations import AnnotationGroup, IRIValue
 from browl.axioms import Fragment, fetch_fragment
 from browl.derived import EntityType
 from browl.frames import frame_groups
-from browl.fuseki import CONSTRUCT_MAX_BYTES, UNION_FROM, FusekiClient, SparqlError, filled_query
+from browl.fuseki import CONSTRUCT_MAX_BYTES, UNION_GRAPHS, FusekiClient, SparqlError, filled_query
 from browl.jobs import JobState, Stage
 from browl.jobtypes import ImportResult
 from browl.links import EntityLink
@@ -383,12 +383,14 @@ def ready_state(client: TestClient) -> JobState:
     return state
 
 
-def record_fetches(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
-    """Make the panel's fetch fail, recording the dataset and dataset clause of each call."""
+def record_fetches(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, tuple[str, ...]]]:
+    """Make the panel's fetch fail, recording the dataset and default graphs of each call."""
     fetches = []
 
-    async def fetched(sparql: object, dataset: str, iri: str, clause: str = "", max_bytes: int = 0) -> bytes:
-        fetches.append((dataset, clause))
+    async def fetched(
+        sparql: object, dataset: str, iri: str, graphs: tuple[str, ...] = (), max_bytes: int = 0
+    ) -> bytes:
+        fetches.append((dataset, graphs))
         raise SparqlError("recorded")
 
     monkeypatch.setattr(browl.overview, "fetch_fragment", fetched)
@@ -421,22 +423,22 @@ def test_one_generation(no_annotations: None, client: TestClient, monkeypatch: p
 
 
 @pytest.mark.parametrize(
-    ("imports", "newer_job", "clause"),
+    ("imports", "newer_job", "graphs"),
     [
-        ((), False, ""),
-        ((ImportResult("http://example.org/dropped", reason="not allowed"),), False, ""),
-        ((ImportResult("http://example.org/loaded", triples=3),), False, UNION_FROM),
-        ((), True, UNION_FROM),  # a newer job's imports aren't the ready generation's
+        ((), False, ()),
+        ((ImportResult("http://example.org/dropped", reason="not allowed"),), False, ()),
+        ((ImportResult("http://example.org/loaded", triples=3),), False, UNION_GRAPHS),
+        ((), True, UNION_GRAPHS),  # a newer job's imports aren't the ready generation's
     ],
     ids=["no-imports", "dropped-import", "loaded-import", "newer-job"],
 )
-def test_dataset_clause(
+def test_default_graphs(
     no_annotations: None,
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
     imports: tuple[ImportResult, ...],
     newer_job: bool,
-    clause: str,
+    graphs: tuple[str, ...],
 ) -> None:
     """Check that the panel's queries see the imports when the ready generation has any, or may have."""
     state = ready_state(client)
@@ -449,14 +451,14 @@ def test_dataset_clause(
     monkeypatch.setattr(client.app.state.jobs, "current", state_now)
     fetches = record_fetches(monkeypatch)
     assert client.get("/_browl/hash", params=PANEL).status_code == 200
-    assert [each for _, each in fetches] == [clause]
+    assert [each for _, each in fetches] == [graphs]
 
 
 @pytest.mark.anyio
 async def test_failed_query_cancels_other() -> None:
     """Check that when one of the fragment's two first queries fails, the other is cancelled, and the error raised."""
     started, cancelled = asyncio.Event(), asyncio.Event()
-    symmetric = filled_query(browl.axioms._SYMMETRIC, "", {"$entity": f"<{IRI}>"})
+    symmetric = filled_query(browl.axioms._SYMMETRIC, {"$entity": f"<{IRI}>"})
 
     async def fuseki(request: httpx2.Request) -> httpx2.Response:
         query = urllib.parse.parse_qs((await request.aread()).decode())["query"][0]

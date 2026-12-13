@@ -26,7 +26,7 @@ from enum import StrEnum
 from itertools import batched
 
 from browl.derived import DerivedReader, UsageRootKind, ready_generation
-from browl.fuseki import UNION_FROM, FusekiClient, SparqlError, dataset_clause, filled_query
+from browl.fuseki import UNION_GRAPHS, FusekiClient, SparqlError, dataset_graphs, filled_query
 from browl.jobs import JobState
 from browl.links import LOOKUP_BATCH
 from browl.loading import dataset_name
@@ -149,7 +149,7 @@ class UsageStore:
         sparql: The Fuseki client.
         derived: The derived databases' reader.
         generation: The generation.
-        dataset_clause: The dataset clause that makes queries see the imports (`browl.fuseki.dataset_clause`), as the
+        default_graphs: The default graphs that make queries see the imports (`browl.fuseki.dataset_graphs`), as the
             owner map does.
         tables: The usage tables, which serve counts and pages once the generation's is ready; None if never.
     """
@@ -157,7 +157,7 @@ class UsageStore:
     sparql: FusekiClient
     derived: DerivedReader
     generation: int
-    dataset_clause: str
+    default_graphs: tuple[str, ...]
     tables: UsageTables | None = None
 
     @property
@@ -166,17 +166,17 @@ class UsageStore:
         return dataset_name(self.generation)
 
     def query(self, query: str, iri: str, limit: int | None = None) -> str:
-        """Return a query for an entity, with the dataset clause, and a limit if one's given.
+        """Return a query for an entity, with a limit if one's given.
 
         Raises:
             RDFSyntaxError: The IRI isn't valid.
         """
-        filled = filled_query(query, self.dataset_clause, {_ENTITY: f"<{IRI(iri)}>"})
+        filled = filled_query(query, {_ENTITY: f"<{IRI(iri)}>"})
         return filled if limit is None else f"{filled}LIMIT {limit}\n"
 
 
-def ready_store(state: JobState) -> tuple[int, str]:
-    """Return a job state's ready generation, and the dataset clause that makes its queries see its imports.
+def ready_store(state: JobState) -> tuple[int, tuple[str, ...]]:
+    """Return a job state's ready generation, and the default graphs that make its queries see its imports.
 
     Raises:
         NotCurrentError: No generation is ready.
@@ -184,8 +184,8 @@ def ready_store(state: JobState) -> tuple[int, str]:
     generation = ready_generation(state)
     # Pages are served only once the latest job is ready, so its imports are the ready generation's; if a new job has
     # started meanwhile, seeing the imports' graphs too is always right, if slower.
-    clause = dataset_clause(has_loaded_imports(state.imports)) if state.generation == generation else UNION_FROM
-    return generation, clause
+    graphs = dataset_graphs(has_loaded_imports(state.imports)) if state.generation == generation else UNION_GRAPHS
+    return generation, graphs
 
 
 class UsageCounts:
@@ -240,14 +240,16 @@ async def read_usages(store: UsageStore, iri: str, limit: int = MAX_STREAMED_USA
 
 
 async def _object_usages(store: UsageStore, iri: str, limit: int) -> list[Usage]:
-    async with store.sparql.select_stream(store.dataset, store.query(_OBJECT, iri, limit)) as stream:
+    query = store.query(_OBJECT, iri, limit)
+    async with store.sparql.select_stream(store.dataset, query, default_graphs=store.default_graphs) as stream:
         subject, predicate = (stream.variables.index(name) for name in ("subject", "predicate"))
         return [Usage(UsageSource.OBJECT, _iri(row[subject]), predicate=_iri(row[predicate])) async for row in stream]
 
 
 async def _predicate_usages(store: UsageStore, iri: str, limit: int) -> list[Usage]:
     """Return the usages of an entity as a triple's predicate, from how many values of it each subject has."""
-    async with store.sparql.select_stream(store.dataset, store.query(_PREDICATE, iri, limit)) as stream:
+    query = store.query(_PREDICATE, iri, limit)
+    async with store.sparql.select_stream(store.dataset, query, default_graphs=store.default_graphs) as stream:
         values = Counter([_iri(subject) async for (subject,) in stream])
     return [Usage(UsageSource.PREDICATE, subject, index=k) for subject, count in values.items() for k in range(count)]
 
@@ -278,10 +280,8 @@ async def read_values(
     rows = " ".join(f"<{IRI(subject)}>" for subject in sorted(set(subjects)))
     if not rows:
         return {}
-    query = filled_query(
-        _VALUES, store.dataset_clause, {_ENTITY: f"<{IRI(iri)}>", _NO_SUBJECTS: f"VALUES ?subject {{ {rows} }}"}
-    )
-    result = await store.sparql.select(store.dataset, query, max_chars=max_chars)
+    query = filled_query(_VALUES, {_ENTITY: f"<{IRI(iri)}>", _NO_SUBJECTS: f"VALUES ?subject {{ {rows} }}"})
+    result = await store.sparql.select(store.dataset, query, max_chars=max_chars, default_graphs=store.default_graphs)
     subject, value, blank = (result.variables.index(name) for name in ("subject", "object", "blank"))
     found: dict[str, list[Value]] = {}
     for row in result.rows:
@@ -360,7 +360,9 @@ async def count_usages(store: UsageStore, iri: str, cache: UsageCounts | None = 
             return counted
     start = time.perf_counter()
     async with task_group() as group:
-        triples = group.create_task(store.sparql.select(store.dataset, store.query(_COUNT, iri)))
+        triples = group.create_task(
+            store.sparql.select(store.dataset, store.query(_COUNT, iri), default_graphs=store.default_graphs)
+        )
         corrections = group.create_task(store.derived.read(store.generation, lambda c: _corrections(c, iri)))
     result = triples.result()
     [row] = result.rows

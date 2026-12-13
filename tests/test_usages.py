@@ -14,7 +14,7 @@ import pytest
 from browl import axioms, owlapi
 from browl import usages as usages_module
 from browl.derived import NotCurrentError, UsageRootKind, entities_with_iri
-from browl.fuseki import UNION_FROM, FusekiClient, SelectResult, SparqlError
+from browl.fuseki import UNION_GRAPHS, FusekiClient, SelectResult, SparqlError
 from browl.precache.core import PREFIXES
 from browl.rdf import IRI, RDF, RDFS, BlankNode, Literal, RDFSyntaxError, Term, ntriples_iris
 from browl.settings import Settings
@@ -70,7 +70,7 @@ def settings(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Settings]:
 @pytest.fixture(scope="module")
 async def store(fuseki_url: str, ntriples: bytes, settings: Settings) -> AsyncIterator[UsageStore]:
     """Yield a store of the test ontology."""
-    async with loaded(fuseki_url, settings, {None: ntriples}, "") as found:
+    async with loaded(fuseki_url, settings, {None: ntriples}, ()) as found:
         yield found
 
 
@@ -81,13 +81,13 @@ nodes stay in the default graph, since each load names its own."""
 
 @pytest.fixture(scope="module")
 async def split_store(fuseki_url: str, ntriples: bytes, settings: Settings) -> AsyncIterator[UsageStore]:
-    """Yield a store of the test ontology with `SPLIT`'s triples in a named graph, read with the imports' clause."""
+    """Yield a store of the test ontology with `SPLIT`'s triples in a named graph, seen with the imports."""
     lines = ntriples.decode().splitlines(keepends=True)
     split = [line.startswith(SPLIT) and " _:" not in line for line in lines]
     named = "".join(line for line, moved in zip(lines, split, strict=True) if moved).encode()
     rest = "".join(line for line, moved in zip(lines, split, strict=True) if not moved).encode()
     assert named.count(b"\n") >= 10
-    async with loaded(fuseki_url, settings, {None: rest, "http://example.org/imported": named}, UNION_FROM) as found:
+    async with loaded(fuseki_url, settings, {None: rest, "http://example.org/imported": named}, UNION_GRAPHS) as found:
         yield found
 
 
@@ -440,7 +440,7 @@ async def test_anonymous_individuals(fuseki_url: str, settings: Settings) -> Non
         f'_:c <{owl}sameAs> {rex} .\n_:e {age} "5"^^<http://www.w3.org/2001/XMLSchema#integer> .\n'
         f"_:d {note} {heart} .\n"  # annotations alone
     )
-    async with loaded(fuseki_url, settings, {None: triples.encode()}, "") as anonymous:
+    async with loaded(fuseki_url, settings, {None: triples.encode()}, ()) as anonymous:
         for name, listed, count in (("Pet", 1, 1), ("Heart", 1, 2), ("likes", 3, 3), ("age", 1, 1), ("note", 0, 1)):
             usages = await read_usages(anonymous, f"{NS}{name}")
             assert [(usage.subject, usage.root and usage.root.kind) for usage in usages] == [
@@ -467,7 +467,7 @@ async def test_undeclared_individual(fuseki_url: str, settings: Settings) -> Non
         f"{aaron} <{RDF}type> {person} .\n"
         f"{alice} {likes} {aaron} .\n_:x {likes} {aaron} .\n"
     )
-    async with loaded(fuseki_url, settings, {None: triples.encode()}, "") as found:
+    async with loaded(fuseki_url, settings, {None: triples.encode()}, ()) as found:
         usages = await read_usages(found, f"{NS}Person")
         ordered = await found.derived.read(found.generation, lambda c: sorted_usages(c, usages))
         # aaron's name sorts first, but it's no entity's.
@@ -483,7 +483,7 @@ async def test_undeclared_individual(fuseki_url: str, settings: Settings) -> Non
 async def test_query_fails(store: UsageStore) -> None:
     """Check that a failed query, or a derived database that isn't current, fails the read and the count."""
     async with httpx2.AsyncClient(base_url="http://127.0.0.1:9") as http:  # nothing listens there
-        unreachable = UsageStore(FusekiClient(http), store.derived, store.generation, "")
+        unreachable = UsageStore(FusekiClient(http), store.derived, store.generation, ())
         with pytest.raises(SparqlError):
             await read_usages(unreachable, f"{NS}Animal")
         with pytest.raises(SparqlError):
@@ -494,7 +494,7 @@ async def test_query_fails(store: UsageStore) -> None:
         raise AssertionError
 
     async with httpx2.AsyncClient(base_url="http://fuseki", transport=httpx2.MockTransport(never)) as http:
-        missing = UsageStore(FusekiClient(http), store.derived, fresh_generation(), "")  # no database yet
+        missing = UsageStore(FusekiClient(http), store.derived, fresh_generation(), ())  # no database yet
         with pytest.raises(NotCurrentError):
             await read_usages(missing, f"{NS}Animal")
         with pytest.raises(NotCurrentError):
@@ -509,7 +509,7 @@ async def test_values_checked(store: UsageStore) -> None:
         async def select(self, *args: object, **kwargs: object) -> SelectResult:
             return SelectResult(("subject", "object", "blank"), [(IRI(f"{NS}Cat"), None, None)])
 
-    broken = UsageStore(Unbound(), store.derived, store.generation, store.dataset_clause)  # type: ignore[arg-type]
+    broken = UsageStore(Unbound(), store.derived, store.generation, store.default_graphs)  # type: ignore[arg-type]
     with pytest.raises(SparqlError, match="gave no value"):
         await read_values(broken, f"{NS}remark", [f"{NS}Cat"])
 

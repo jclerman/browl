@@ -19,7 +19,7 @@ import browl.precache.usage_table
 import browl.usage_tab
 import browl.usage_tables
 import browl.usages
-from browl.fuseki import UNION_FROM, FusekiClient, SparqlError
+from browl.fuseki import UNION_GRAPHS, FusekiClient, SparqlError
 from browl.jobs import JobLock, JobState
 from browl.precache.core import DerivedWriter
 from browl.precache.keys import build_keys
@@ -83,10 +83,10 @@ async def with_table(store: UsageStore, settings: Settings) -> AsyncIterator[Usa
     """Yield a store whose usage table is built."""
     tables = UsageTables(settings.data_dir, store.sparql, build_keys(settings, HOOKS))
     try:
-        await tables.start(store.generation, store.dataset_clause)
+        await tables.start(store.generation, store.default_graphs)
         await tables.wait()
         assert not tables.failed(store.generation)
-        yield UsageStore(store.sparql, store.derived, store.generation, store.dataset_clause, tables)
+        yield UsageStore(store.sparql, store.derived, store.generation, store.default_graphs, tables)
     finally:
         await tables.close()
 
@@ -94,7 +94,7 @@ async def with_table(store: UsageStore, settings: Settings) -> AsyncIterator[Usa
 @pytest.fixture(scope="module")
 async def plain(fuseki_url: str, ntriples: bytes, settings: Settings) -> AsyncIterator[UsageStore]:
     """Yield a store of the test ontology."""
-    async with loaded(fuseki_url, settings, {None: ntriples}, "") as found:
+    async with loaded(fuseki_url, settings, {None: ntriples}, ()) as found:
         yield found
 
 
@@ -113,7 +113,7 @@ def entity_iris(settings: Settings, store: UsageStore) -> list[str]:
 
 async def streamed(store: UsageStore, iri: str) -> tuple[int, list]:
     """Return an entity's count and usages in the tab's order, as they're read before the table is ready."""
-    plain = UsageStore(store.sparql, store.derived, store.generation, store.dataset_clause)
+    plain = UsageStore(store.sparql, store.derived, store.generation, store.default_graphs)
     usages = await read_usages(plain, iri)
     ordered = await store.derived.read(store.generation, lambda c: sorted_usages(c, usages))
     return await count_usages(plain, iri), ordered
@@ -197,7 +197,7 @@ async def test_imports(fuseki_url: str, ntriples: bytes, settings: Settings) -> 
     named = "".join(line for line, move in zip(lines, moved, strict=True) if move).encode()
     rest = "".join(line for line, move in zip(lines, moved, strict=True) if not move).encode()
     graphs = {None: rest, "http://example.org/imported": named}
-    async with loaded(fuseki_url, settings, graphs, UNION_FROM) as split, with_table(split, settings) as tabled:
+    async with loaded(fuseki_url, settings, graphs, UNION_GRAPHS) as split, with_table(split, settings) as tabled:
         await assert_table_matches(tabled, [f"{NS}{name}" for name in ("Animal", "remark", "Dog", "note", "age")])
 
 
@@ -219,7 +219,7 @@ async def test_anonymous_individuals(
     )
     monkeypatch.setattr(browl.usage_tab, "PAGE_USAGES", 1)
     async with (
-        loaded(fuseki_url, settings, {None: triples.encode()}, "") as found,
+        loaded(fuseki_url, settings, {None: triples.encode()}, ()) as found,
         with_table(found, settings) as tabled,
     ):
         await assert_table_matches(tabled, [f"{NS}A", f"{NS}remark"])
@@ -257,7 +257,7 @@ async def test_several_values(jvm: None, fuseki_url: str, settings: Settings, mo
     )
     monkeypatch.setattr(browl.usage_tab, "PAGE_USAGES", 1)
     async with (
-        loaded(fuseki_url, settings, {None: triples.encode()}, "") as found,
+        loaded(fuseki_url, settings, {None: triples.encode()}, ()) as found,
         with_table(found, settings) as tabled,
     ):
         await assert_table_matches(tabled, [f"{NS}A", f"{NS}note"])
@@ -295,7 +295,7 @@ async def test_subjects_ordered(fuseki_url: str, settings: Settings) -> None:
         f"<{NS}X> {RDF_TYPE} {OWL_CLASS} .\n<{NS}X> {RDF_TYPE} <{OWL}ObjectProperty> .\n<{NS}X> {subclass} {a} .\n"
         f"<{NS}Y> {RDF_TYPE} {OWL_CLASS} .\n<{NS}Y> {subclass} {a} .\n"
     )
-    async with loaded(fuseki_url, settings, {None: triples.encode()}, "") as found:
+    async with loaded(fuseki_url, settings, {None: triples.encode()}, ()) as found:
         path = browl.usage_tables.derived.derived_path(settings.data_dir, found.generation)
         with closing(sqlite3.connect(path)) as connection, connection:  # before any read, as reads are immutable
             pun = [number for (number,) in connection.execute("SELECT id FROM entity WHERE iri = ?", (f"{NS}X",))]
@@ -389,7 +389,7 @@ REACHED: defaultdict[int, asyncio.Event] = defaultdict(asyncio.Event)
 """Per generation, set once its stubbed build has reached its gate (`reached`)."""
 
 
-async def gated_fill(sparql: object, dataset: str, clause: str, db: object, progress: Progress) -> None:
+async def gated_fill(sparql: object, dataset: str, graphs: tuple[str, ...], db: object, progress: Progress) -> None:
     """Stand in for `fill_usage_table`: wait for the generation's gate, or fail if it has none."""
     generation = int(dataset.removeprefix("gen-"))
     if generation not in GATES:
@@ -681,7 +681,7 @@ async def test_count_is_scanned(plain: UsageStore, settings: Settings, tmp_path:
     (tmp_path / "derived" / source.name).symlink_to(source)
     progress = Progress()
     async with on_thread(build_file(tmp_path, plain.generation, "k"), "test") as db:
-        await fill_usage_table(plain.sparql, plain.dataset, plain.dataset_clause, db, progress)
+        await fill_usage_table(plain.sparql, plain.dataset, plain.default_graphs, db, progress)
     assert progress.scanned > 0
     assert progress.triples == progress.scanned
     assert progress.scanned_at is not None and progress.scanned_at >= progress.started
@@ -966,7 +966,9 @@ async def test_cancel_interrupts_build(tables: UsageTables, tmp_path: Path, monk
 
     running = threading.Event()
 
-    async def long_sql(sparql: object, dataset: str, clause: str, db: DerivedWriter, progress: Progress) -> None:
+    async def long_sql(
+        sparql: object, dataset: str, graphs: tuple[str, ...], db: DerivedWriter, progress: Progress
+    ) -> None:
         await db.run(lambda connection: run_signalling(connection, LONG, running))
 
     monkeypatch.setattr(browl.usage_tables, "fill_usage_table", long_sql)

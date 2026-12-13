@@ -3,7 +3,7 @@
 # the entity, but for its annotation assertions (by entity-annotations.rq's test), or one of the blank-node roots
 # entity-axioms.rq finds (the same path); and those of the symmetric axioms other entities state with it as the object
 # (entity-symmetric.rq). DESCRIBE adds each node's closure, so a blank owl:annotatedTarget comes with its class
-# expression. `$entity` stands for the entity's IRI, and browl.axioms adds the dataset clause before WHERE.
+# expression. `$entity` stands for the entity's IRI, filled in by browl.axioms.
 DESCRIBE ?node
 WHERE {
   {

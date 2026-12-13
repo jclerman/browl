@@ -34,7 +34,6 @@ from typing import Any
 import httpx2
 import jpype
 import pytest
-import rdflib.plugins.sparql
 from fastapi import FastAPI
 from playwright.sync_api import Browser, BrowserType, CDPSession, Page, Playwright, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
@@ -105,18 +104,6 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> Generator[None]:
     yield
     if stress.SHUFFLE_SEED is not None:
         items[:] = stress.shuffle(items, lambda item: item.nodeid.split("::")[0], stress.SHUFFLE_SEED)
-
-
-@pytest.fixture(autouse=True, scope="session")
-def no_graph_loading() -> Iterator[None]:
-    """Keep rdflib from downloading the graphs a query's dataset clause names, for the stand-in Fuseki's queries.
-
-    `helpers.empty_answer` runs them on rdflib, which by default fetches each graph in a `FROM` clause, such as
-    `browl.fuseki.UNION_FROM`'s, that the dataset doesn't hold.
-    """
-    with pytest.MonkeyPatch.context() as monkeypatch:
-        monkeypatch.setattr(rdflib.plugins.sparql, "SPARQL_LOAD_GRAPHS", False)
-        yield
 
 
 @pytest.fixture(autouse=True)

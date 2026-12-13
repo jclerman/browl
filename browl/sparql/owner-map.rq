@@ -5,8 +5,8 @@
 # of a declared object or data property's assertion; a type is tested before its subject is, in one IF, so TDB2 decodes
 # only the subjects of the few triples left. A blank node's label is its store's (Jena's afn:bnode), which holds across
 # queries. A node found in several ways gives its rows several times. Each row is a node's triple (?predicate, and
-# ?object or the blank ?blank) or a triple from an IRI ?parent to it. The prologue (browl.precache.core.PREFIXES) and
-# the dataset clause are added when it's run.
+# ?object or the blank ?blank) or a triple from an IRI ?parent to it. The prologue (browl.precache.core.PREFIXES)
+# is added when it's run.
 SELECT ?node ?predicate ?object ?blank ?parent
 WHERE {
   {

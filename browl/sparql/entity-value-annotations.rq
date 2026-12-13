@@ -4,8 +4,7 @@
 # One row per annotation: the node it's on; that node's source, property and target, which say what it annotates; and
 # the annotation's property and value. browl.annotations matches the reified axioms to the entity's annotations, and
 # drops repeats (no DISTINCT, which can slow Fuseki), blank values, cycles and nesting past
-# browl.nesting.MAX_ANNOTATION_DEPTH. `$entity` stands for the entity's IRI, and browl.annotations adds the dataset
-# clause before WHERE and a LIMIT.
+# browl.nesting.MAX_ANNOTATION_DEPTH. `$entity` stands for the entity's IRI, and browl.annotations adds a LIMIT.
 SELECT ?node ?source ?about ?target ?annotationProperty ?value
 WHERE {
   ?axiom owl:annotatedSource $entity ;

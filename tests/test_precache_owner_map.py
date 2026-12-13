@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from browl.fuseki import UNION_FROM
+from browl.fuseki import UNION_GRAPHS
 from browl.jobtypes import ImportResult, StageError
 from browl.precache import owner_map as owner_map_module
 from browl.precache.core import Hook
@@ -67,9 +67,10 @@ async def test_owner_map(settings: Settings) -> None:
     DisjointClasses isn't stored.
     """
     queries: list[str] = []
-    async with fuseki(queries=queries) as http:
+    graphs: list[tuple[str, ...]] = []
+    async with fuseki(queries=queries, graphs=graphs) as http:
         await pre_caching_stage(job(settings, 1, [ImportResult(f"{EX}i", triples=1)]), http, hooks=HOOKS_USED)
-    assert "?node ?predicate" in queries[-1] and UNION_FROM in queries[-1]  # the imports' blank nodes too
+    assert "?node ?predicate" in queries[-1] and graphs[-1] == UNION_GRAPHS  # the imports' blank nodes too
     roots, refs, blank = tables(settings, 1)
     assert roots == [
         (1, "triple", "r", None, f"{EX}x", f"{RDFS}subClassOf"),

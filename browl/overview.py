@@ -175,11 +175,11 @@ async def read_overview(request: Request, state: JobState, iri: str, *, individu
     Raises:
         NotCurrentError: No generation is ready, or its derived database isn't current (`browl.pages.read_derived`).
     """
-    generation, clause = ready_store(state)
+    generation, graphs = ready_store(state)
     dataset = dataset_name(generation)
     async with task_group() as group:
-        annotations_task = group.create_task(read_annotations(request, dataset, iri, clause))
-        axioms_task = group.create_task(_read_axioms(request, generation, iri, clause))
+        annotations_task = group.create_task(read_annotations(request, dataset, iri, graphs))
+        axioms_task = group.create_task(_read_axioms(request, generation, iri, graphs))
     annotations = annotations_task.result()
     read_axioms = axioms_task.result()
     axioms = read_axioms.axioms
@@ -206,8 +206,8 @@ async def read_annotations_panel(
     Raises:
         NotCurrentError: No generation is ready, or its derived database isn't current.
     """
-    generation, clause = ready_store(state)
-    annotations = await read_annotations(request, dataset_name(generation), iri, clause)
+    generation, graphs = ready_store(state)
+    annotations = await read_annotations(request, dataset_name(generation), iri, graphs)
     settings: Settings = request.app.state.settings
     prefix, root = links_root(request)
     mentioned = annotation_iris(annotations.pairs)
@@ -231,8 +231,8 @@ async def read_axioms_panel(
     Raises:
         NotCurrentError: No generation is ready, or its derived database isn't current.
     """
-    generation, clause = ready_store(state)
-    read = await _read_axioms(request, generation, iri, clause)
+    generation, graphs = ready_store(state)
+    read = await _read_axioms(request, generation, iri, graphs)
     prefix, root = links_root(request)
     mentioned = [each for axiom in read.axioms or () for each in axiom.iris()]
 
@@ -273,7 +273,7 @@ def _frame(
     return links, groups, more
 
 
-async def read_annotations(request: Request, dataset: str, iri: str, clause: str) -> ReadAnnotations:
+async def read_annotations(request: Request, dataset: str, iri: str, graphs: tuple[str, ...]) -> ReadAnnotations:
     """Return an entity's annotations (`browl.annotations.fetch_annotations`), with their axiom annotations.
 
     The two queries run at the same time. The annotations are None if they can't be shown: too many, or the query
@@ -281,10 +281,10 @@ async def read_annotations(request: Request, dataset: str, iri: str, clause: str
     them, which is logged too.
     """
     async with task_group() as group:
-        pairs_task = group.create_task(_read_pairs(request, dataset, iri, clause))
+        pairs_task = group.create_task(_read_pairs(request, dataset, iri, graphs))
         annotations_task = group.create_task(
             caught(
-                fetch_value_annotations(request.app.state.sparql, dataset, iri, clause),
+                fetch_value_annotations(request.app.state.sparql, dataset, iri, graphs),
                 TooManyAxiomAnnotationsError,
                 SparqlError,
                 RDFSyntaxError,
@@ -308,11 +308,11 @@ async def read_annotations(request: Request, dataset: str, iri: str, clause: str
 
 
 async def _read_pairs(
-    request: Request, dataset: str, iri: str, clause: str
+    request: Request, dataset: str, iri: str, graphs: tuple[str, ...]
 ) -> tuple[list[tuple[IRI, AnnotationValue]] | None, bool]:
     """Return an entity's annotations, or None, and whether they're too many, if they can't be shown."""
     try:
-        return await fetch_annotations(request.app.state.sparql, dataset, iri, clause), False
+        return await fetch_annotations(request.app.state.sparql, dataset, iri, graphs), False
     except TooManyAnnotationsError as error:
         logger.warning("Not showing the annotations of %s: %s", logged_iri(iri), error)
         return None, True
@@ -342,7 +342,7 @@ def annotations_panel(read: ReadAnnotations, links: Mapping[str, EntityLink], se
     return AnnotationsPanel(groups=groups, annotations_left_out=read.annotations_left_out)
 
 
-async def _read_axioms(request: Request, generation: int, iri: str, clause: str) -> ReadAxioms:
+async def _read_axioms(request: Request, generation: int, iri: str, graphs: tuple[str, ...]) -> ReadAxioms:
     """Return an entity's axioms, rendered in a render worker, whether they're too many, and why not annotated.
 
     The axioms are None if they can't be shown: too many, or reading or rendering them failed, which is logged. If the
@@ -354,7 +354,7 @@ async def _read_axioms(request: Request, generation: int, iri: str, clause: str)
     key = FailureKey(generation, iri, Panel.OVERVIEW)
     try:
         fragment = await fetch_fragment(
-            request.app.state.sparql, dataset_name(generation), iri, clause, max_bytes=settings.render_max_bytes
+            request.app.state.sparql, dataset_name(generation), iri, graphs, max_bytes=settings.render_max_bytes
         )
         left_out = fragment.annotations_left_out
         try:

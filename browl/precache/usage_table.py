@@ -310,7 +310,7 @@ class _Scan:
 async def fill_usage_table(
     sparql: FusekiClient,
     dataset: str,
-    dataset_clause: str,
+    default_graphs: tuple[str, ...],
     db: DerivedWriter,
     progress: Progress,
 ) -> None:
@@ -322,7 +322,7 @@ async def fill_usage_table(
     Args:
         sparql: The Fuseki client.
         dataset: The generation's dataset.
-        dataset_clause: The dataset clause that makes queries see the imports, as the owner map's does.
+        default_graphs: The default graphs that make queries see the imports, as the owner map's do.
         db: Writes to the usage table's file, on its thread.
         progress: Updated as the build goes.
 
@@ -330,14 +330,14 @@ async def fill_usage_table(
         SparqlError: A query failed or returned an incomplete result.
     """
     skipped = await db.run(_skipped_types)
-    count = PREFIXES + filled_query(_COUNT, dataset_clause, {_NO_TYPES: _not_in(skipped)})
+    count = PREFIXES + filled_query(_COUNT, {_NO_TYPES: _not_in(skipped)})
     async with task_group() as group:
         started = group.create_task(db.run(_start))
-        counted = group.create_task(sparql.select(dataset, count))
+        counted = group.create_task(sparql.select(dataset, count, default_graphs=default_graphs))
     scan = started.result()
     progress.triples = _count(counted.result().rows)
-    scan_query = _SCAN.replace(_NO_TYPES, _not_in(skipped))
-    async with sparql.bulk_select(dataset, scan_query, PREFIXES, dataset_clause) as stream:
+    scan_query = filled_query(_SCAN, {_NO_TYPES: _not_in(skipped)})
+    async with sparql.bulk_select(dataset, scan_query, PREFIXES, default_graphs=default_graphs) as stream:
         columns = [stream.variables.index(name) for name in ("subject", "predicate", "object")]
         ordered = columns == [0, 1, 2]
         s, p, o = columns

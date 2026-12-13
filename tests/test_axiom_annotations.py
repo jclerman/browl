@@ -314,8 +314,8 @@ async def test_panels_own_annotations(fuseki_url: str, dataset: str, monkeypatch
 
 
 def fragment_query(template: str) -> str:
-    """Return a fragment query (`browl.axioms`) for `NS`A, as `fetch_fragment` sends it with no dataset clause."""
-    return filled_query(template, "", {"$entity": f"<{NS}A>"})
+    """Return a fragment query (`browl.axioms`) for `NS`A, as `fetch_fragment` sends it."""
+    return filled_query(template, {"$entity": f"<{NS}A>"})
 
 
 type Answer = str | httpx2.Response
