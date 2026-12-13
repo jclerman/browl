@@ -8,7 +8,7 @@ script (`static/hash.js`) fetches for the entity named by the URL's fragment, wh
 Entity pages have tabs (`browl.tabs`): the Overview tab (`browl.overview`), and the Usage tab (`browl.usage_tab`), paged
 by `page=…`, whose label's count a third route serves, `usage-count?iri=…`, once the page has rendered; and on a class
 page with members, the Individuals tab (`browl.individuals`), paged alike. The ontology's own page is the home page
-(`browl.home`), without tabs.
+(`browl.home`), without tabs; the site's root `/` redirects to it, unless an entity's URL is `/`.
 """
 
 import dataclasses
@@ -52,6 +52,7 @@ from browl.pages import (
     TREES,
     app_path,
     cut_name,
+    home_href,
     href,
     is_under,
     link_root,
@@ -428,12 +429,15 @@ async def _individual_types(request: Request, state: JobState, individual: Entit
     return None
 
 
-def _hash_script(request: Request, prefix: str, path: str, prefix_only: bool) -> dict[str, str]:
-    """Return the hash-IRI script's attributes: its lookup route, the URL's path, and whether no entity has it."""
+def _hash_script(
+    request: Request, prefix: str, path: str, prefix_only: bool, home: str | None = None
+) -> dict[str, str]:
+    """Return the hash-IRI script's attributes: its lookup route, the URL's path, if no entity has it, and any home."""
     return {
         "lookup": href(request, f"/{prefix}/{HASH_PATH}"),
         "path": path,
         "prefix_only": "true" if prefix_only else "false",
+        "home": home or "",
     }
 
 
@@ -513,7 +517,13 @@ async def entity_page(request: Request) -> Response:
     if found.entities:
         hash_path = path if found.hash_prefix else None
         return await _page(request, state, prefix, found, query, _TabUrls(path), hash_path)
+    # `/` with no entity of its own goes to the home page (#259).
+    root_target = home_href(request) if path == "/" and not query.panel else None
     if found.hash_prefix and not query.panel:
-        context = {"hash_script": _hash_script(request, prefix, path, prefix_only=True)}
+        context = {"hash_script": _hash_script(request, prefix, path, prefix_only=True, home=root_target)}
         return templates.TemplateResponse(request, "hash.html", context)
+    if root_target is not None:
+        # Temporary and not stored, as the next load can move the home page. Not a RedirectResponse, which would
+        # percent-encode characters such as `|` that stored URLs keep.
+        return Response(status_code=302, headers={"Location": root_target, "Cache-Control": "no-store"})
     return not_found(request)

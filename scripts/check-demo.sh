@@ -39,6 +39,8 @@ set -x
 "${browl[@]}" demo --no-browser --port "$port"
 
 grep -q '"Companion Animals Ontology"' <<<"$(curl -fsS "$base/_browl/api/v1/ontology")"
+# The site's root redirects to the demo ontology's home page (#259).
+test "$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "$base/")" = "302 $base/example.org/pets"
 # Authentication is off: the upload page answers, rather than redirecting to sign-in.
 test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/_browl/admin/upload")" = 200
 test "$(docker compose -p "$project" port app 8000)" = "127.0.0.1:$port"

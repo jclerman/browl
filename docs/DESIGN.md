@@ -396,7 +396,15 @@ fragment). A request is resolved by looking up the path (`browl.derived.entities
 | one entity (non-hash) | That entity's page. An IRI declared with several types (punning) has a row for each, but is one entity here. |
 | several IRIs | Disambiguation page. _(Q1a)_ Mostly the `http` and `https` forms of an IRI (U-15); also IRIs whose hosts differ only in case, or that differ only in a default port or an empty path, and a native IRI whose URL is a proxied one's (`BASE_URL`/`example.org/x` and `http://example.org/x`). It links each IRI by its `iri?iri=…` URL. |
 | a hash prefix only | A small page with a script that reads the fragment and loads that entity, or shows "not found" when there is no fragment or no such entity. HTTP status 200, since the server can't see the fragment. _(Q2a)_ The script (`static/hash.js`) fetches the page from `hash?path=…&fragment=…` ([2.13](#213-url-space-for-the-services-own-pages)), passing on the URL's query (e.g. the tab), and shows its main content and title in place of its own page's. It runs again on `hashchange`, since a link between two hash entities under one path changes only the fragment. _(P-13)_ |
-| nothing | HTTP 404. |
+| nothing | HTTP 404; but the site's root, `/`, redirects to the home page (below). |
+
+**The site's root** _(#259)_: `/` is an entity URL like any other, so an entity whose URL it is (such as an ontology
+IRI equal to `BASE_URL`) is served there. Otherwise it redirects to the home page (the navigation bar's ontology link,
+`browl.pages.home_href`), as the root is the first URL anyone tries. The redirect is a 302 with `Cache-Control:
+no-store`, as the next load can move the home page. If only hash entities share `/`, the hash page is served, and its
+script goes to the home page when the URL has no fragment (`data-home`). `/` is gated like other paths
+([2.13](#213-url-space-for-the-services-own-pages)); an ontology without an IRI has no home page, so `/` is a 404 (P-54,
+[#260](https://github.com/jclerman/browl/issues/260)).
 
 The catch-all route (`browl.lookup`) comes after every other route, and doesn't match paths under the reserved prefix
 (percent-decoded, as the router decodes them). It looks the path up as the request sent it (the raw path, less any

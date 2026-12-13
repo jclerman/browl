@@ -324,6 +324,89 @@ def test_reserved_routes_come_first(client: TestClient) -> None:
     assert "hashchange" in response.text
 
 
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_root_redirects_home(client: TestClient, method: str) -> None:
+    """Check that the site's root, which no entity has, redirects temporarily to the home page, uncached (#259)."""
+    response = client.request(method, "/", follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["Location"] == "/onto"
+    assert response.headers["Cache-Control"] == "no-store"
+    assert "<h1><bdi>The &lt;Onto&gt;</bdi></h1>" in client.get("/").text
+
+
+@pytest.mark.parametrize(
+    ("ontology", "root_path", "location"),
+    [
+        ("http://other.org/vocab#O", "", "/other.org/vocab#O"),
+        ("http://other.org/a|b", "", "/other.org/a|b"),
+        (ONTOLOGY, "/site", "/site/onto"),
+    ],
+    ids=["fragment", "unencoded", "root-path"],
+)
+def test_root_redirect_target(ontology: str, root_path: str, location: str) -> None:
+    """Check that the root redirects to the header's home link: with its fragment, as stored, within the root path."""
+    app = make_app()
+    with TestClient(app, root_path=root_path) as client:
+        run(client, app, [], ontology=ontology)
+        response = client.get(f"{root_path}/", follow_redirects=False)
+        assert (response.status_code, response.headers["Location"]) == (302, location)
+
+
+def test_root_redirect_follows_load() -> None:
+    """Check that the root's redirect moves when a later load has another ontology IRI."""
+    app = make_app()
+    with TestClient(app) as client:
+        for ontology, location in [(ONTOLOGY, "/onto"), ("http://other.org/vocab", "/other.org/vocab")]:
+            run(client, app, [], ontology=ontology)
+            assert client.get("/", follow_redirects=False).headers["Location"] == location
+
+
+def test_root_panel_not_redirected() -> None:
+    """Check that a panel request to the root, which no entity has, is "not found", not redirected to a whole page."""
+    app = make_app()
+    with TestClient(app) as client:
+        run(client, app, [])
+        assert client.get("/", params={"panel": "1"}, follow_redirects=False).status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("entities", "ontology", "heading"),
+    [
+        ([("http://example.org/", EntityType.CLASS)], ONTOLOGY, f"{CODE}http://example.org/</code>"),
+        ([], "http://example.org/", "<h1><bdi>The &lt;Onto&gt;</bdi></h1>"),
+    ],
+    ids=["entity", "home"],
+)
+def test_root_entity_not_redirected(entities: list[tuple[str, EntityType]], ontology: str, heading: str) -> None:
+    """Check that an entity whose URL is the root, such as the ontology, is served there, with no redirect."""
+    app = make_app()
+    with TestClient(app) as client:
+        run(client, app, entities, ontology=ontology)
+        response = client.get("/", follow_redirects=False)
+        assert response.status_code == 200
+        assert heading in response.text
+        assert "data-home" not in response.text
+
+
+@pytest.mark.parametrize("root_path", ["", "/site"])
+def test_root_hash_prefix(root_path: str) -> None:
+    """Check that a root only hash entities share serves the hash script, which goes home without a fragment."""
+    app = make_app()
+    with TestClient(app, root_path=root_path) as client:
+        run(client, app, [("http://example.org/#A", EntityType.CLASS)])
+        response = client.get(f"{root_path}/", follow_redirects=False)
+        assert response.status_code == 200
+        assert f'data-path="/" data-prefix-only="true" data-home="{root_path}/onto"' in response.text
+
+
+def test_root_without_home_page() -> None:
+    """Check that the root is "not found" when the ontology has no IRI, so no home page (#260)."""
+    app = make_app()
+    with TestClient(app) as client:
+        run(client, app, ontology=None)
+        assert client.get("/", follow_redirects=False).status_code == 404
+
+
 def test_under_root_path(app: FastAPI) -> None:
     """Check that paths are looked up, and links made, within the app's root path, whether or not the path has it."""
     with TestClient(app, root_path="/site") as client:
@@ -359,6 +442,7 @@ def test_hash_script_contract(client: TestClient) -> None:
     for name, attribute in [("lookup", "data-lookup"), ("path", "data-path"), ("prefixOnly", "data-prefix-only")]:
         assert f"script.dataset.{name}" in script
         assert f'{attribute}="' in page
+    assert "script.dataset.home" in script  # data-home is checked by test_root_hash_prefix
     response = client.get("/_browl/hash", params={"path": "/other.org/vocab", "fragment": "C"})
     assert (response.text.count("<main"), response.text.count("<title>")) == (1, 1)
 
