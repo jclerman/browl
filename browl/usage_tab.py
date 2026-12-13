@@ -40,7 +40,17 @@ from browl.pages import link_root, read_derived
 from browl.precache.core import PREFIXES, logged_iri, sparql_file
 from browl.precache.owner_map import is_mapped
 from browl.precache.usage_table import SubjectGroup
-from browl.rdf import IRI, RDF, BlankNode, Literal, RDFSyntaxError, literal_digest, ntriples_iris, ntriples_term
+from browl.rdf import (
+    IRI,
+    RDF,
+    BlankNode,
+    Literal,
+    RDFSyntaxError,
+    literal_digest,
+    ntriples_iris,
+    ntriples_term,
+    ntriples_terms,
+)
 from browl.render import FailureKey, Panel, Renderer, RenderError, UsagePageKey
 from browl.tasks import caught, task_group
 from browl.usage_tables import TableNotReadyError
@@ -177,9 +187,9 @@ def usage_label(count: int | None) -> str:
 
 
 def _store(request: Request, state: JobState) -> UsageStore:
-    generation, clause = ready_store(state)
+    generation, graphs = ready_store(state)
     app = request.app.state
-    return UsageStore(app.sparql, app.derived, generation, clause, getattr(app, "usage_tables", None))
+    return UsageStore(app.sparql, app.derived, generation, graphs, getattr(app, "usage_tables", None))
 
 
 async def read_count(request: Request, state: JobState, iri: str) -> int | None:
@@ -604,7 +614,10 @@ async def fetch_usage_fragments(store: UsageStore, iri: str, usages: Sequence[Us
         values = [f"<{each}>" for each in sorted(mentioned)]
         try:
             types = await store.sparql.construct(
-                store.dataset, _filled(store, _TYPES, _NO_IRIS, values), max_bytes=max_bytes
+                store.dataset,
+                _filled(_TYPES, _NO_IRIS, values),
+                max_bytes=max_bytes,
+                default_graphs=store.default_graphs,
             )
         except ResultTooLargeError as error:
             raise TooManyAxiomsError(f"the page's IRIs' types are too large: {error}") from error
@@ -672,18 +685,25 @@ def _without_individuals(ntriples: bytes) -> bytes:
     value, …), whose assertions are roots of their own (DESIGN.md §2.5), so they're dropped. An anonymous individual is
     a blank node none of whose triples is from OWL's RDF mapping, as for the owner map
     (`browl.precache.owner_map.is_mapped`).
+
+    Raises:
+        RDFSyntaxError: A line isn't a triple (`browl.rdf.ntriples_terms`).
     """
-    lines = ntriples.splitlines(keepends=True)
-    edges: dict[bytes, list[tuple[str, str]]] = {}
+    lines = ntriples.decode().split("\n")
+    subjects = []
+    edges: dict[str, list[tuple[str, str]]] = {}
     for line in lines:
-        parts = line.split(b" ", 2)
-        if len(parts) == 3 and parts[0].startswith(b"_:"):
-            item = parts[2].rstrip().removesuffix(b" .")  # an IRI's, as `<iri>`, or a blank node's, the types tested
-            edges.setdefault(parts[0], []).append((parts[1][1:-1].decode(), item.strip(b"<>").decode()))
+        subject = None
+        if line:
+            subject, predicate, object_ = ntriples_terms(line)
+            if subject.startswith("_:"):
+                # An IRI's or a blank node's, without `<>`, or a literal's syntax: the types tested are IRIs.
+                edges.setdefault(subject, []).append((predicate[1:-1], object_.strip("<>")))
+        subjects.append(subject)
     individuals = {node for node, each in edges.items() if not is_mapped(each)}
     if not individuals:
         return ntriples
-    return b"".join(line for line in lines if line.split(b" ", 1)[0] not in individuals)
+    return "\n".join(line for line, subject in zip(lines, subjects, strict=True) if subject not in individuals).encode()
 
 
 async def _construct(store: UsageStore, query: str, empty: str, rows: Sequence[str], max_bytes: int) -> bytes:
@@ -694,9 +714,11 @@ async def _construct(store: UsageStore, query: str, empty: str, rows: Sequence[s
     """
     if not rows:
         return b""
-    return await store.sparql.construct(store.dataset, _filled(store, query, empty, rows), max_bytes=max_bytes)
+    return await store.sparql.construct(
+        store.dataset, _filled(query, empty, rows), max_bytes=max_bytes, default_graphs=store.default_graphs
+    )
 
 
-def _filled(store: UsageStore, query: str, empty: str, rows: Iterable[str]) -> str:
-    """Return a query with its dataset clause, and rows in its empty `VALUES` block."""
-    return filled_query(query, store.dataset_clause, {empty: empty.replace("{ }", f"{{ {' '.join(rows)} }}")})
+def _filled(query: str, empty: str, rows: Iterable[str]) -> str:
+    """Return a query with rows in its empty `VALUES` block."""
+    return filled_query(query, {empty: empty.replace("{ }", f"{{ {' '.join(rows)} }}")})

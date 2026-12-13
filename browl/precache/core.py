@@ -13,8 +13,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from browl import derived
-from browl.fuseki import BulkSelectStream, FusekiClient, dataset_clause
+from browl.fuseki import BulkSelectStream, FusekiClient, dataset_graphs
 from browl.jobtypes import ImportResult
+from browl.rdf import IRI
 
 if TYPE_CHECKING:
     from browl.jobs import JobContext
@@ -99,9 +100,9 @@ class PreCacheContext:
     db: DerivedWriter
 
     @property
-    def dataset_clause(self) -> str:
-        """Return the dataset clause of a query that should see the imports (`browl.fuseki.dataset_clause`)."""
-        return dataset_clause(has_loaded_imports(self.job.imports))
+    def default_graphs(self) -> tuple[IRI, ...]:
+        """Return the default graphs of a query that should see the imports (`browl.fuseki.dataset_graphs`)."""
+        return dataset_graphs(has_loaded_imports(self.job.imports))
 
     def bulk_select(
         self, query: str, prologue: str = PREFIXES, imports: bool = True
@@ -109,16 +110,16 @@ class PreCacheContext:
         """Run a bulk SELECT query on the new store, checked to be complete (`FusekiClient.bulk_select`).
 
         Args:
-            query: The SELECT query, without prologue or dataset clause.
+            query: The SELECT query, without prologue.
             prologue: Its `PREFIX` declarations; `PREFIXES` by default.
             imports: Whether it sees the imports too, or only the ontology (the default graph).
         """
-        clause = self.dataset_clause if imports else ""
-        return self.sparql.bulk_select(self.dataset, query, prologue, clause)
+        graphs = self.default_graphs if imports else ()
+        return self.sparql.bulk_select(self.dataset, query, prologue, default_graphs=graphs)
 
 
 def has_loaded_imports(imports: Iterable[ImportResult]) -> bool:
-    """Return whether any import was loaded, so queries that should see the imports need `UNION_FROM`."""
+    """Return whether any import was loaded, so queries that should see the imports need `UNION_GRAPHS`."""
     return any(not result.dropped for result in imports)
 
 

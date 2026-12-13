@@ -17,6 +17,7 @@ from browl.rdf import (
     RDFSyntaxError,
     check_ntriples_triple,
     ntriples_iris,
+    ntriples_terms,
     parse_tsv_header,
     parse_tsv_row,
     parse_tsv_term,
@@ -51,7 +52,9 @@ from browl.rdf import (
 )
 def test_parse_tsv_term(cell: str, term: object) -> None:
     """Check that each kind of term in SPARQL TSV's Turtle syntax parses, including escapes and abbreviations."""
-    assert parse_tsv_term(cell) == term
+    parsed = parse_tsv_term(cell)
+    assert parsed == term
+    assert type(parsed) is type(term)
 
 
 def test_literal_default_datatype() -> None:
@@ -182,6 +185,25 @@ def test_check_ntriples_triple_rejects(line: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("line", "terms"),
+    [
+        ("<x:a> <x:p> <x:b> .", ("<x:a>", "<x:p>", "<x:b>")),
+        ('_:b0\t<x:p>  "a b . c"@en-GB--rtl\t. ', ("_:b0", "<x:p>", '"a b . c"@en-GB--rtl')),
+        ('<x:a> <x:p> "1"^^<x:int> .', ("<x:a>", "<x:p>", '"1"^^<x:int>')),
+    ],
+)
+def test_ntriples_terms(line: str, terms: tuple[str, str, str]) -> None:
+    """Check that a triple's terms come as written, whatever spaces or tabs separate them."""
+    assert ntriples_terms(line) == terms
+
+
+def test_ntriples_terms_rejects() -> None:
+    """Check that a line that isn't a triple is rejected, as `check_ntriples_triple` rejects it."""
+    with pytest.raises(RDFSyntaxError):
+        ntriples_terms("# Error 500: Server Error")
+
+
+@pytest.mark.parametrize(
     "value",
     ["", "example.org/a", "http://example.org/a b", "http://example.org/<a>", 'http://example.org/"a"', "1http://a"],
 )
@@ -223,6 +245,81 @@ def test_parse_tsv_term_checks_unescaped_values(cell: str) -> None:
     """Check that a term whose syntax is valid but whose unescaped value isn't, such as an IRI with a space, fails."""
     with pytest.raises(RDFSyntaxError, match="not a valid IRI"):
         parse_tsv_term(cell)
+
+
+IRI_CELLS = [
+    ("<http://example.org/a?b=c#d>", "http://example.org/a?b=c#d"),
+    ("<HTTP://EXAMPLE.ORG/A>", "HTTP://EXAMPLE.ORG/A"),
+    ("<Urn:X-a.b+c:d>", "Urn:X-a.b+c:d"),
+    ("<a:>", "a:"),
+    ("<a1:b>", "a1:b"),
+    ("<http://example.org/\\u0041\\U0001F600>", "http://example.org/A\U0001f600"),
+    ("<\\u0068ttp://example.org/>", "http://example.org/"),
+]
+"""IRI terms, escaped or not, with their values."""
+
+NOT_IRI_CELLS = [
+    "<a>",
+    "<#a>",
+    "</a>",
+    "<>",
+    "<a/b:c>",
+    "<#a:b>",
+    "<?a=b:c>",
+    "<:a>",
+    "<1a:b>",
+    "<1http://example.org/>",
+    "<-a:b>",
+    "<\\u0031a:b>",
+    "<\\u003Aa>",
+    "<a\\u0020b:c>",
+    "<http://example.org/\\u0020>",
+    "<http://example.org/\\u003C>",
+    "<http://example.org/\\u003E>",
+    "<http://example.org/\\u0022>",
+    "<http://example.org/\\u007B>",
+    "<http://example.org/\\u007C>",
+    "<http://example.org/\\u005C>",
+]
+"""IRI terms that match the term's syntax but aren't absolute IRIs: relative, or with escapes of characters IRIs don't
+allow."""
+
+
+@pytest.mark.parametrize(("cell", "value"), IRI_CELLS)
+def test_parse_tsv_term_iri(cell: str, value: str) -> None:
+    """Check that an absolute IRI, escaped or not, parses as an `IRI` of its unescaped value."""
+    parsed = parse_tsv_term(cell)
+    assert type(parsed) is IRI
+    assert parsed == value
+
+
+@pytest.mark.parametrize("cell", NOT_IRI_CELLS)
+def test_parse_tsv_term_rejects_iri(cell: str) -> None:
+    """Check that a relative IRI, or one whose escapes stand for characters IRIs don't allow, is rejected."""
+    with pytest.raises(RDFSyntaxError, match="not a valid IRI"):
+        parse_tsv_term(cell)
+
+
+@pytest.mark.parametrize(("cell", "value"), IRI_CELLS)
+def test_ntriples_iri(cell: str, value: str) -> None:
+    """Check that N-Triples accept the IRIs TSV cells do, in each position, as `IRI`s of their values."""
+    line = f"{cell} {cell} {cell} ."
+    check_ntriples_triple(line)
+    (found,) = ntriples_iris(line.encode())
+    assert type(found) is IRI
+    assert found == value
+
+
+@pytest.mark.parametrize("position", range(3))
+@pytest.mark.parametrize("cell", NOT_IRI_CELLS)
+def test_ntriples_rejects_iri(cell: str, position: int) -> None:
+    """Check that N-Triples reject, as subject, predicate or object, the IRIs TSV cells reject."""
+    terms = ["<x:s>", "<x:p>", "<x:o>"]
+    terms[position] = cell
+    line = f"{' '.join(terms)} ."
+    for check in (check_ntriples_triple, lambda line: ntriples_iris(line.encode())):
+        with pytest.raises(RDFSyntaxError, match="not a valid IRI"):
+            check(line)
 
 
 class Holder(BaseModel):

@@ -19,7 +19,16 @@ from dataclasses import dataclass
 
 import httpx2
 
-from browl.rdf import XSD, Literal, RDFSyntaxError, Term, check_ntriples_triple, parse_tsv_header, parse_tsv_row
+from browl.rdf import (
+    IRI,
+    XSD,
+    Literal,
+    RDFSyntaxError,
+    Term,
+    check_ntriples_triple,
+    parse_tsv_header,
+    parse_tsv_row,
+)
 
 QUERY_TIMEOUT_S = 30.0
 """Time limit for a whole buffered query (`select`, `construct`): ample for a page's queries (2–4 ms each, S-4)."""
@@ -40,9 +49,10 @@ ADMIN_TIMEOUT_S = 120.0
 PING_TIMEOUT_S = 2.0
 """Time limit for the whole of a ping (`ping`)."""
 
-UNION_FROM = "FROM <urn:x-arq:DefaultGraph> FROM <urn:x-arq:UnionGraph>"
-"""The dataset clause of a query that sees the ontology and its imports: the default graph merged with every named
-graph, as a set, so a triple both state counts once (DESIGN.md §2.4)."""
+UNION_GRAPHS = (IRI("urn:x-arq:DefaultGraph"), IRI("urn:x-arq:UnionGraph"))
+"""The default graphs of a query that sees the ontology and its imports, sent as the SPARQL Protocol's
+`default-graph-uri`: the default graph merged with every named graph, as a set, so a triple both state counts once
+(DESIGN.md §2.4)."""
 
 END_VARIABLE = "browl_end"
 """The variable that marks a bulk result's last row (`FusekiClient.bulk_select`); bulk queries mustn't use it."""
@@ -55,7 +65,6 @@ _HTTP_TIMEOUT = httpx2.Timeout(QUERY_TIMEOUT_S, read=STREAM_READ_TIMEOUT_S)
 # protocol's under "/$/".
 _DATASET = re.compile(r"[A-Za-z0-9_-]+")
 _END = Literal("true", f"{XSD}boolean")  # the value of `END_VARIABLE` in a bulk result's last row
-_WHERE = "\nWHERE {"  # where `filled_query` puts the dataset clause
 
 
 class SparqlError(Exception):
@@ -159,20 +168,22 @@ class BulkSelectStream:
             raise SparqlError(f"the result is incomplete: it broke off after {rows:,} rows without its end marker")
 
 
-def dataset_clause(has_imports: bool) -> str:
-    """Return the dataset clause for queries that should see the imports: `UNION_FROM` if there are any, else ""."""
-    return UNION_FROM if has_imports else ""
+def dataset_graphs(has_imports: bool) -> tuple[IRI, ...]:
+    """Return the default graphs for queries that should see the imports: `UNION_GRAPHS` if there are any, else none.
+
+    No default graph named means the dataset's own, which holds the ontology without its imports.
+    """
+    return UNION_GRAPHS if has_imports else ()
 
 
-def filled_query(query: str, dataset_clause: str, parts: dict[str, str]) -> str:
-    """Return a query with its dataset clause before `WHERE`, and each of its placeholders replaced.
+def filled_query(query: str, parts: dict[str, str]) -> str:
+    """Return a query with each of its placeholders replaced.
 
     The query files are valid SPARQL as they are, as `tests/test_sparql.py` checks: a placeholder is a variable, such
-    as `$entity`, or an empty `VALUES` block.
+    as `$entity`, or an empty `VALUES` block. The dataset a query sees isn't in its text, but sent with it
+    (`FusekiClient.select`'s `default_graphs`).
     """
-    if _WHERE not in query:
-        raise ValueError(f"no {_WHERE.strip()!r} at the start of a line in the query")
-    filled = query.replace(_WHERE, f"\n{dataset_clause}{_WHERE}", 1)
+    filled = query
     for placeholder, value in parts.items():
         if placeholder not in filled:
             raise ValueError(f"no {placeholder} in the query")
@@ -261,7 +272,13 @@ class FusekiClient:
         self._http = http
 
     async def select(
-        self, dataset: str, query: str, timeout_s: float = QUERY_TIMEOUT_S, max_chars: int | None = None
+        self,
+        dataset: str,
+        query: str,
+        timeout_s: float = QUERY_TIMEOUT_S,
+        max_chars: int | None = None,
+        *,
+        default_graphs: tuple[IRI, ...] = (),
     ) -> SelectResult:
         """Run a SELECT query on a dataset, returning its whole result.
 
@@ -270,19 +287,32 @@ class FusekiClient:
             query: The query.
             timeout_s: The longest the whole query may take.
             max_chars: The most characters its result's lines may hold in all; no limit if None.
+            default_graphs: The graphs it sees as its default graph, merged (e.g. `dataset_graphs`); the dataset's own
+                default graph if none.
 
         Raises:
             SparqlError: The query failed, or its result is malformed.
             SparqlTimeoutError: The query took longer than `timeout_s`.
             ResultTooLargeError: The result is longer than `max_chars`.
         """
-        async with _time_limit(timeout_s), self.select_stream(dataset, query, max_chars) as stream:
+        async with (
+            _time_limit(timeout_s),
+            self.select_stream(dataset, query, max_chars, default_graphs=default_graphs) as stream,
+        ):
             return SelectResult(stream.variables, [row async for row in stream])
 
     async def construct(
-        self, dataset: str, query: str, timeout_s: float = QUERY_TIMEOUT_S, max_bytes: int = CONSTRUCT_MAX_BYTES
+        self,
+        dataset: str,
+        query: str,
+        timeout_s: float = QUERY_TIMEOUT_S,
+        max_bytes: int = CONSTRUCT_MAX_BYTES,
+        *,
+        default_graphs: tuple[IRI, ...] = (),
     ) -> bytes:
         """Run a DESCRIBE or CONSTRUCT query on a dataset, returning its result as checked N-Triples.
+
+        `default_graphs` are as `select`'s.
 
         Raises:
             SparqlError: The query failed, or its result isn't N-Triples.
@@ -291,7 +321,10 @@ class FusekiClient:
         """
         lines = []
         size = 0
-        async with _time_limit(timeout_s), self.construct_stream(dataset, query) as stream:
+        async with (
+            _time_limit(timeout_s),
+            self.construct_stream(dataset, query, default_graphs=default_graphs) as stream,
+        ):
             async for line in stream:
                 encoded = line.encode()
                 size += len(encoded) + 1
@@ -303,7 +336,7 @@ class FusekiClient:
 
     @asynccontextmanager
     async def select_stream(
-        self, dataset: str, query: str, max_chars: int | None = None
+        self, dataset: str, query: str, max_chars: int | None = None, *, default_graphs: tuple[IRI, ...] = ()
     ) -> AsyncIterator[SelectStream]:
         """Run a SELECT query on a dataset, reading its result as it arrives, for results too large to hold.
 
@@ -313,13 +346,14 @@ class FusekiClient:
             dataset: The dataset's name.
             query: The query.
             max_chars: The most characters its result's lines may hold in all; no limit if None.
+            default_graphs: As `select`'s.
 
         Raises:
             SparqlError: The query failed, or its result is malformed (also while iterating).
             SparqlTimeoutError: Fuseki sent no data for `STREAM_READ_TIMEOUT_S` (also while iterating).
             ResultTooLargeError: The result is longer than `max_chars` (also while iterating).
         """
-        async with self._query(dataset, query, TSV) as lines:
+        async with self._query(dataset, query, TSV, default_graphs) as lines:
             batches = lines if max_chars is None else _capped(lines, max_chars)
             first = await anext(batches, None)
             if first is None:
@@ -333,7 +367,7 @@ class FusekiClient:
 
     @asynccontextmanager
     async def bulk_select(
-        self, dataset: str, query: str, prologue: str = "", dataset_clause: str = ""
+        self, dataset: str, query: str, prologue: str = "", *, default_graphs: tuple[IRI, ...] = ()
     ) -> AsyncIterator[BulkSelectStream]:
         """Run a SELECT query on a dataset, reading its result as it arrives, and check that the result is whole.
 
@@ -341,16 +375,16 @@ class FusekiClient:
         appended, and still parse. The query becomes a subquery, followed by a marker row, which `BulkSelectStream`
         checks comes last (why that works and costs nothing: DESIGN.md §2.14, the truncated-result row):
 
-            {prologue} SELECT * {dataset_clause} WHERE { { {query} } UNION { BIND(true AS ?browl_end) } }
+            {prologue} SELECT * WHERE { { {query} } UNION { BIND(true AS ?browl_end) } }
 
         Each wait for data has a time limit (`STREAM_READ_TIMEOUT_S`), but the whole query has none.
 
         Args:
             dataset: The dataset's name.
-            query: A SELECT query without a prologue or dataset clause, which can't be in a subquery. Its solutions
-                come in no particular order, and its columns in Fuseki's (`BulkSelectStream.variables`).
+            query: A SELECT query without a prologue, which can't be in a subquery. Its solutions come in no
+                particular order, and its columns in Fuseki's (`BulkSelectStream.variables`).
             prologue: The query's `PREFIX` and `BASE` declarations.
-            dataset_clause: Its `FROM` clauses (e.g. `dataset_clause`).
+            default_graphs: As `select`'s.
 
         Raises:
             ValueError: The query uses `END_VARIABLE`, or the dataset's name isn't letters, digits, '_' and '-'.
@@ -359,16 +393,17 @@ class FusekiClient:
         """
         if END_VARIABLE in query:
             raise ValueError(f"a bulk query mustn't use the variable {END_VARIABLE}")
-        wrapped = (
-            f"{prologue}\nSELECT * {dataset_clause}\n"
-            f"WHERE {{\n{{\n{query}\n}}\nUNION\n{{ BIND(true AS ?{END_VARIABLE}) }}\n}}\n"
-        )
-        async with self.select_stream(dataset, wrapped) as stream:
+        wrapped = f"{prologue}\nSELECT *\nWHERE {{\n{{\n{query}\n}}\nUNION\n{{ BIND(true AS ?{END_VARIABLE}) }}\n}}\n"
+        async with self.select_stream(dataset, wrapped, default_graphs=default_graphs) as stream:
             yield BulkSelectStream(stream)
 
     @asynccontextmanager
-    async def construct_stream(self, dataset: str, query: str) -> AsyncIterator[AsyncIterator[str]]:
+    async def construct_stream(
+        self, dataset: str, query: str, *, default_graphs: tuple[IRI, ...] = ()
+    ) -> AsyncIterator[AsyncIterator[str]]:
         """Run a DESCRIBE or CONSTRUCT query on a dataset, yielding its N-Triples lines, each checked, as they arrive.
+
+        `default_graphs` are as `select`'s.
 
         Each wait for data has a time limit (`STREAM_READ_TIMEOUT_S`), but the whole query has none.
 
@@ -386,20 +421,32 @@ class FusekiClient:
                         raise SparqlError(f"malformed N-Triples result: {error}") from error
                     yield line
 
-        async with self._query(dataset, query, NTRIPLES) as batches:
+        async with self._query(dataset, query, NTRIPLES, default_graphs) as batches:
             yield checked(batches)
 
     @asynccontextmanager
-    async def _query(self, dataset: str, query: str, accept: str) -> AsyncIterator[AsyncIterator[list[str]]]:
+    async def _query(
+        self, dataset: str, query: str, accept: str, default_graphs: tuple[IRI, ...]
+    ) -> AsyncIterator[AsyncIterator[list[str]]]:
         """Send a query and yield the response's lines in batches, once its status and content type are checked.
+
+        The default graphs go as SPARQL Protocol parameters, not `FROM` clauses, so the query's text isn't edited.
 
         Raises:
             ValueError: The dataset's name isn't letters, digits, '_' and '-'.
+            TypeError: `default_graphs` isn't a tuple of `IRI`s.
         """
         if not _DATASET.fullmatch(dataset):
             raise ValueError(f"not a dataset name: {dataset!r}")
+        # A string would be sent a character at a time, or not at all if empty, so a wrong argument fails here.
+        if not isinstance(default_graphs, tuple) or not all(isinstance(graph, IRI) for graph in default_graphs):
+            raise TypeError(f"default graphs must be a tuple of IRIs, not {default_graphs!r}")
         request = self._http.build_request(
-            "POST", f"/{dataset}/sparql", data={"query": query}, headers={"Accept": accept}, timeout=_HTTP_TIMEOUT
+            "POST",
+            f"/{dataset}/sparql",
+            data={"query": query, "default-graph-uri": list(default_graphs)},
+            headers={"Accept": accept},
+            timeout=_HTTP_TIMEOUT,
         )
         try:
             response = await self._http.send(request, stream=True)

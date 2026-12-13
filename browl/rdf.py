@@ -28,27 +28,50 @@ DIRECTIONS = frozenset({"ltr", "rtl"})
 # Patterns from the Turtle and N-Triples grammars (https://www.w3.org/TR/turtle/#sec-grammar-grammar). The pieces
 # first; then the term classes' checks of values, and the parsers' checks of terms' syntax in TSV and N-Triples.
 _IRI_CHAR = r"[^\x00-\x20<>\"{}|^`\\]"
+_SCHEME = r"[A-Za-z][A-Za-z0-9+.\-]*+:"  # an absolute IRI's scheme, with its colon
 _BLANK_NODE_LABEL = r"[\w](?:[\w.\-\u00b7\u0300-\u036f\u203f\u2040]*[\w\-\u00b7\u0300-\u036f\u203f\u2040])?"
 _LANGUAGE_TAG = r"[a-zA-Z]+(?:-[a-zA-Z0-9]+)*"
 _UCHAR = r"\\u[0-9A-Fa-f]{4}|\\U[0-9A-Fa-f]{8}"
 # Runs of plain characters are matched possessively (`++`, `*+`): they never need to give characters back, and a long
 # IRI or string is then matched in runs instead of a character at a time, with no backtracking when it fails.
-_IRI = rf"<((?:{_IRI_CHAR}++|{_UCHAR})*+)>"
-_BLANK_NODE = rf"_:({_BLANK_NODE_LABEL})"
-_STRING = rf"\"((?:[^\"\\\n\r]++|\\[tbnrf\"'\\]|{_UCHAR})*+)\""
-_LANGUAGE = rf"@({_LANGUAGE_TAG})(?:--(ltr|rtl))?"  # RDF 1.2 adds a base direction
-_LITERAL = rf"{_STRING}(?:{_LANGUAGE}|\^\^{_IRI})?"
+_STRING = rf"(?:[^\"\\\n\r]++|\\[tbnrf\"'\\]|{_UCHAR})*+"  # between the quotes
+
+
+# The terms' patterns are built by functions, so that each copy of one in a pattern has groups of its own names, and
+# code reads groups by name: Python's `re` doesn't allow a name twice in a pattern.
+def _iri_pattern(name: str) -> str:
+    """Return the pattern of an IRI term, whose escaped value is group `name`."""
+    return rf"<(?P<{name}>(?:{_IRI_CHAR}++|{_UCHAR})*+)>"
+
+
+def _blank_node_pattern(name: str) -> str:
+    """Return the pattern of a blank node, whose label is group `name`."""
+    return rf"_:(?P<{name}>{_BLANK_NODE_LABEL})"
+
+
+def _literal_pattern(prefix: str) -> str:
+    """Return the pattern of a literal, whose parts are groups named `prefix` then `value`, `language`, … (`_literal`).
+
+    RDF 1.2 adds a base direction after the language tag.
+    """
+    return (
+        rf"\"(?P<{prefix}value>{_STRING})\""
+        rf"(?:@(?P<{prefix}language>{_LANGUAGE_TAG})(?:--(?P<{prefix}direction>ltr|rtl))?"
+        rf"|\^\^{_iri_pattern(f'{prefix}datatype')})?"
+    )
+
 
 PREFIX_NAME = re.compile(r"([A-Za-z_][A-Za-z0-9._-]*)?")
 """A CURIE prefix name browl accepts, in configuration or from an ontology: ASCII, and empty for the default prefix."""
 
-_IRI_VALUE = re.compile(rf"[A-Za-z][A-Za-z0-9+.\-]*+:{_IRI_CHAR}*+")
+_IRI_VALUE = re.compile(rf"{_SCHEME}{_IRI_CHAR}*+")
 _BLANK_NODE_VALUE = re.compile(_BLANK_NODE_LABEL)
 _LOWERCASE_LANGUAGE_TAG = re.compile(r"[a-z]+(?:-[a-z0-9]+)*")
 
-_IRI_TERM = re.compile(_IRI)
-_BLANK_NODE_TERM = re.compile(_BLANK_NODE)
-_LITERAL_TERM = re.compile(_LITERAL)
+_IRI_TERM = re.compile(_iri_pattern("iri"))
+_IRI_SCHEME = re.compile(_SCHEME)
+_BLANK_NODE_TERM = re.compile(_blank_node_pattern("label"))
+_LITERAL_TERM = re.compile(_literal_pattern(""))
 # Turtle's abbreviated literals, which SPARQL TSV may use.
 _ABBREVIATED = {
     f"{XSD}integer": re.compile(r"[+-]?[0-9]+"),
@@ -64,9 +87,12 @@ XSD_LEXICAL_FORMS = {
     f"{XSD}boolean": re.compile(r"true|false|1|0"),
 }
 """XSD 1.1's lexical forms for the datatypes OWLAPI 4's Manchester renderer writes unquoted (`browl.axioms`)."""
-_NT_SUBJECT = rf"(?:{_IRI}|{_BLANK_NODE})"
-_NT_OBJECT = rf"(?:{_IRI}|{_BLANK_NODE}|{_LITERAL})"
-_NT_TRIPLE = re.compile(rf"[ \t]*{_NT_SUBJECT}[ \t]*{_IRI}[ \t]*{_NT_OBJECT}[ \t]*\.[ \t]*")
+_NT_SUBJECT = rf"(?P<subject>{_iri_pattern('subject_iri')}|{_blank_node_pattern('subject_label')})"
+_NT_PREDICATE = rf"(?P<predicate>{_iri_pattern('predicate_iri')})"
+_NT_OBJECT = (
+    rf"(?P<object>{_iri_pattern('object_iri')}|{_blank_node_pattern('object_label')}|{_literal_pattern('object_')})"
+)
+_NT_TRIPLE = re.compile(rf"[ \t]*{_NT_SUBJECT}[ \t]*{_NT_PREDICATE}[ \t]*{_NT_OBJECT}[ \t]*\.[ \t]*")
 
 _ESCAPE = re.compile(r"\\(?:([tbnrf\"'\\])|u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8}))")
 _ESCAPED_CHARS = {"t": "\t", "b": "\b", "n": "\n", "r": "\r", "f": "\f", '"': '"', "'": "'", "\\": "\\"}
@@ -100,6 +126,11 @@ class _CheckedStr(str):
         if not cls._pattern.fullmatch(value):
             raise RDFSyntaxError(f"not a valid {cls.__name__}: {value[:200]!r}")
         return super().__new__(cls, value)
+
+    @classmethod
+    def _trusted(cls, value: str) -> Self:
+        """Make one without the check, from a value already known to match the pattern."""
+        return str.__new__(cls, value)
 
     @classmethod
     def __get_pydantic_core_schema__(cls, source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
@@ -196,12 +227,26 @@ def _unescape(text: str) -> str:
     return _ESCAPE.sub(replace, text)
 
 
-def _literal(value: str, language: str | None, direction: str | None, datatype: str | None) -> Literal:
-    """Make a literal from the escaped parts of its Turtle or N-Triples syntax."""
+def _literal(match: re.Match[str], prefix: str = "") -> Literal:
+    """Make a literal from the escaped parts of its Turtle or N-Triples syntax (`_literal_pattern(prefix)`'s groups)."""
+    value, language, direction, datatype = (
+        match[f"{prefix}{part}"] for part in ("value", "language", "direction", "datatype")
+    )
     if language is not None:  # with or without a direction
         string_type = RDF_LANG_STRING if direction is None else RDF_DIR_LANG_STRING
         return Literal(_unescape(value), string_type, language.lower(), direction)
     return Literal(_unescape(value), XSD_STRING if datatype is None else _unescape(datatype))
+
+
+def _iri(value: str) -> IRI:
+    """Make an IRI from an IRI term's escaped value, once the term's pattern has matched it.
+
+    Without escapes, the match already shows that IRIs allow every character, so only the scheme is left to check. An
+    escape can stand for any character, so then the unescaped value is checked.
+    """
+    if "\\" not in value and _IRI_SCHEME.match(value):
+        return IRI._trusted(value)
+    return IRI(_unescape(value))
 
 
 def parse_tsv_term(text: str) -> Term | None:
@@ -215,13 +260,13 @@ def parse_tsv_term(text: str) -> Term | None:
     match text[0]:
         case "<":
             if match := _IRI_TERM.fullmatch(text):
-                return IRI(_unescape(match.group(1)))
+                return _iri(match["iri"])
         case "_":
             if match := _BLANK_NODE_TERM.fullmatch(text):
-                return BlankNode(match.group(1))
+                return BlankNode._trusted(match["label"])  # matched by BlankNode's own pattern
         case '"':
             if match := _LITERAL_TERM.fullmatch(text):
-                return _literal(*match.groups())
+                return _literal(match)
         case _:
             for datatype, pattern in _ABBREVIATED.items():
                 if pattern.fullmatch(text):
@@ -255,7 +300,19 @@ def parse_tsv_row(line: str, width: int) -> tuple[Term | None, ...]:
     cells = line.split("\t") if line or width else []  # a query with no variables has empty rows
     if len(cells) != width:
         raise RDFSyntaxError(f"expected {width} cells, got {len(cells)}: {line[:200]!r}")
-    return tuple(parse_tsv_term(cell) for cell in cells)
+    return tuple(map(parse_tsv_term, cells))
+
+
+def _triple_match(line: str) -> re.Match[str]:
+    """Return a line's match as an N-Triples triple (`_NT_TRIPLE`).
+
+    Raises:
+        RDFSyntaxError: The line isn't a triple.
+    """
+    match = _NT_TRIPLE.fullmatch(line)
+    if match is None:
+        raise RDFSyntaxError(f"not an N-Triples triple: {line[:200]!r}")
+    return match
 
 
 def _ntriples_triple(line: str) -> tuple[list[IRI], re.Match[str]]:
@@ -264,11 +321,9 @@ def _ntriples_triple(line: str) -> tuple[list[IRI], re.Match[str]]:
     Raises:
         RDFSyntaxError: The line isn't a triple, or an IRI isn't valid.
     """
-    match = _NT_TRIPLE.fullmatch(line)
-    if match is None:
-        raise RDFSyntaxError(f"not an N-Triples triple: {line[:200]!r}")
-    subject, _, predicate, object_iri = match.groups()[:4]
-    return [IRI(_unescape(iri)) for iri in (subject, predicate, object_iri) if iri is not None], match
+    match = _triple_match(line)
+    iris = match.group("subject_iri", "predicate_iri", "object_iri")
+    return [_iri(value) for value in iris if value is not None], match
 
 
 def check_ntriples_triple(line: str) -> None:
@@ -281,9 +336,20 @@ def check_ntriples_triple(line: str) -> None:
         RDFSyntaxError: The line isn't a triple, or a term's value isn't valid (e.g. a relative IRI).
     """
     _, match = _ntriples_triple(line)
-    value, language, direction, datatype = match.groups()[5:]
-    if value is not None:
-        _literal(value, language, direction, datatype)
+    if match["object_value"] is not None:
+        _literal(match, "object_")
+
+
+def ntriples_terms(line: str) -> tuple[str, str, str]:
+    """Return an N-Triples triple's subject, predicate and object, each in N-Triples syntax as the line writes it.
+
+    The terms' syntax is checked, as `check_ntriples_triple` checks it, but not their values, which aren't unescaped.
+
+    Raises:
+        RDFSyntaxError: The line isn't a triple.
+    """
+    subject, predicate, object_ = _triple_match(line).group("subject", "predicate", "object")
+    return subject, predicate, object_
 
 
 def ntriples_term(term: IRI | Literal) -> str:

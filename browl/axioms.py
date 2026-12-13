@@ -32,7 +32,7 @@ from browl.nesting import MAX_ANNOTATION_DEPTH, MAX_DEPTH, annotation_sources
 from browl.owl import EntityKind
 from browl.owlapi import FragmentError, ntriples_ontology
 from browl.precache.core import PREFIXES, logged_iri, sparql_file
-from browl.rdf import IRI, OWL, RDF, RDFSyntaxError, ntriples_iris
+from browl.rdf import IRI, OWL, RDF, RDFSyntaxError, ntriples_iris, ntriples_terms
 from browl.tasks import caught, task_group
 
 logger = logging.getLogger(__name__)
@@ -55,10 +55,9 @@ _SYMMETRIC = PREFIXES + sparql_file("entity-symmetric.rq")
 _TYPES = PREFIXES + sparql_file("entity-types.rq")
 _ENTITY = "$entity"
 _NO_IRIS = "VALUES ?iri { }"
-_ANNOTATED_SOURCE = f"<{OWL}annotatedSource>".encode()
+_ANNOTATED_SOURCE = f"<{OWL}annotatedSource>"
 _NOT_ANNOTATIONS = frozenset(
-    f"<{iri}>".encode()
-    for iri in (f"{RDF}type", f"{OWL}annotatedSource", f"{OWL}annotatedProperty", f"{OWL}annotatedTarget")
+    f"<{iri}>" for iri in (f"{RDF}type", f"{OWL}annotatedSource", f"{OWL}annotatedProperty", f"{OWL}annotatedTarget")
 )
 """The predicates of an annotation node's triples that aren't its annotations."""
 
@@ -96,7 +95,7 @@ class Fragment:
 
 
 async def fetch_fragment(
-    sparql: FusekiClient, dataset: str, iri: str, dataset_clause: str = "", *, max_bytes: int
+    sparql: FusekiClient, dataset: str, iri: str, default_graphs: tuple[IRI, ...] = (), *, max_bytes: int
 ) -> Fragment:
     """Return the triples from which the OWLAPI can parse an entity's axioms, with their annotations (DESIGN.md §2.8).
 
@@ -111,7 +110,7 @@ async def fetch_fragment(
         sparql: The Fuseki client.
         dataset: The dataset that serves the ontology.
         iri: The entity's IRI.
-        dataset_clause: The dataset clause that makes the queries see the imports (`browl.fuseki.dataset_clause`).
+        default_graphs: The default graphs that make the queries see the imports (`browl.fuseki.dataset_graphs`).
         max_bytes: The most bytes the triples may come to: a render worker's input limit (`RENDER_MAX_BYTES`).
 
     Raises:
@@ -123,7 +122,9 @@ async def fetch_fragment(
     entity = {_ENTITY: f"<{IRI(iri)}>"}
 
     async def construct(query: str) -> bytes:
-        return await sparql.construct(dataset, filled_query(query, dataset_clause, entity), max_bytes=max_bytes)
+        return await sparql.construct(
+            dataset, filled_query(query, entity), max_bytes=max_bytes, default_graphs=default_graphs
+        )
 
     try:
         async with task_group() as group:
@@ -154,9 +155,11 @@ async def fetch_fragment(
             annotation_triples, mentioned = checked
     if mentioned:
         values = f"VALUES ?iri {{ {' '.join(f'<{each}>' for each in sorted(mentioned))} }}"
-        types_query = filled_query(_TYPES, dataset_clause, {_NO_IRIS: values})
+        types_query = filled_query(_TYPES, {_NO_IRIS: values})
         try:
-            triples += await sparql.construct(dataset, types_query, max_bytes=max_bytes - len(triples))
+            triples += await sparql.construct(
+                dataset, types_query, max_bytes=max_bytes - len(triples), default_graphs=default_graphs
+            )
         except ResultTooLargeError as error:
             raise TooManyAxiomsError(f"the fragment is too large with its IRIs' types: {error}") from error
         if len(triples) + len(annotation_triples) > max_bytes:  # the types of the annotations' IRIs took it past
@@ -189,38 +192,40 @@ def pruned_annotations(ntriples: bytes) -> tuple[bytes, int]:
     """Return N-Triples without the annotation nodes `annotation_sources` leaves out, nor the sources they don't keep.
 
     The OWLAPI's parser overflows its stack on a cycle of `owl:Annotation`s, and nests as deep as they go, so a
-    fragment is pruned before it's parsed. The N-Triples are Fuseki's: one triple a line, its terms separated by one
-    space.
+    fragment is pruned before it's parsed. The N-Triples are Fuseki's, one triple a line (`browl.rdf.ntriples_terms`).
 
     Returns:
         The N-Triples, and how many annotations the nodes kept hold: their triples but their type and
         `owl:annotated*` links (`MAX_FRAGMENT_ANNOTATIONS`).
+
+    Raises:
+        RDFSyntaxError: A line isn't a triple.
     """
-    if _ANNOTATED_SOURCE not in ntriples:
+    if _ANNOTATED_SOURCE.encode() not in ntriples:
         return ntriples, 0
-    lines = ntriples.split(b"\n")
-    sources: dict[bytes, list[bytes]] = {}
-    counts: Counter[bytes] = Counter()
-    for line in lines:
-        parts = line.split(b" ", 3)
-        if len(parts) == 4:
-            if parts[1] == _ANNOTATED_SOURCE:
-                sources.setdefault(parts[0], []).append(parts[2])
-            elif parts[1] not in _NOT_ANNOTATIONS:
-                counts[parts[0]] += 1
-    kept = annotation_sources(sources, key=bytes.decode)
+    lines = ntriples.decode().split("\n")
+    triples = [ntriples_terms(line) if line else None for line in lines]
+    sources: dict[str, list[str]] = {}
+    counts: Counter[str] = Counter()
+    for triple in triples:
+        if triple is not None:
+            subject, predicate, object_ = triple
+            if predicate == _ANNOTATED_SOURCE:
+                sources.setdefault(subject, []).append(object_)
+            elif predicate not in _NOT_ANNOTATIONS:
+                counts[subject] += 1
+    kept = annotation_sources(sources)
     count = sum(counts[node] for node in kept)
     if len(kept) == len(sources) and all(len(each) == 1 for each in sources.values()):
         return ntriples, count
     pruned = []
-    for line in lines:
-        parts = line.split(b" ", 3)
-        if parts[0] in sources and (
-            parts[0] not in kept or (len(parts) == 4 and parts[1] == _ANNOTATED_SOURCE and parts[2] != kept[parts[0]])
-        ):
-            continue
+    for line, triple in zip(lines, triples, strict=True):
+        if triple is not None and triple[0] in sources:
+            subject, predicate, object_ = triple
+            if subject not in kept or (predicate == _ANNOTATED_SOURCE and object_ != kept[subject]):
+                continue
         pruned.append(line)
-    return b"\n".join(pruned), count
+    return "\n".join(pruned).encode(), count
 
 
 def fragment_iris(*fragments: bytes, what: str = "the fragment") -> set[str]:

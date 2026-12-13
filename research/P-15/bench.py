@@ -6,7 +6,7 @@ For a random sample of the store's classes and properties (and any IRIs given), 
 (`browl.axioms.fetch_fragment`), then parses and renders it (`browl.axioms.entity_axioms`): once to warm up, then
 again, timed. With `--ontology`, the OWLAPI also loads the whole ontology from that file, the sample is drawn from it,
 and each entity's axioms rendered from its fragment are compared with those rendered from the whole ontology.
-`--union` adds the dataset clause that pages use when the ontology has imports (`browl.fuseki.UNION_FROM`).
+`--union` sends the default graphs that pages use when the ontology has imports (`browl.fuseki.UNION_GRAPHS`).
 """
 
 import argparse
@@ -22,7 +22,7 @@ import httpx2
 import jpype
 
 from browl import axioms, owl, owlapi
-from browl.fuseki import UNION_FROM, FusekiClient
+from browl.fuseki import UNION_GRAPHS, FusekiClient
 
 ROBOT_JAR = Path(__file__).parents[2] / ".cache" / "robot.jar"
 TYPES = ("Class", "ObjectProperty", "DatatypeProperty", "AnnotationProperty")
@@ -65,10 +65,10 @@ async def sample_store(sparql: FusekiClient, dataset: str, sample: int) -> list[
     return iris
 
 
-async def page(sparql: FusekiClient, dataset: str, iri: str, clause: str) -> tuple[float, float, Any, int]:
+async def page(sparql: FusekiClient, dataset: str, iri: str, graphs: tuple[str, ...]) -> tuple[float, float, Any, int]:
     """Fetch, parse and render one entity's axioms; return the times in ms, the axioms and the fragment's size."""
     start = time.perf_counter()
-    fragment = await axioms.fetch_fragment(sparql, dataset, iri, clause)
+    fragment = await axioms.fetch_fragment(sparql, dataset, iri, graphs)
     fetched = time.perf_counter()
     rendered = await owlapi.run_java(axioms.entity_axioms, fragment.ntriples, iri)
     return (fetched - start) * 1000, (time.perf_counter() - fetched) * 1000, rendered, len(fragment.ntriples)
@@ -85,7 +85,7 @@ async def main() -> None:
     parser.add_argument("--heap", default="8g")
     args = parser.parse_args()
     owlapi.start_jvm(ROBOT_JAR, args.heap)
-    clause = UNION_FROM if args.union else ""
+    graphs = UNION_GRAPHS if args.union else ()
     async with httpx2.AsyncClient(base_url=args.url, timeout=600) as http:
         sparql = FusekiClient(http)
         expected: dict[str, list[owl.Axiom]] = {}
@@ -94,10 +94,10 @@ async def main() -> None:
         else:
             iris = [*await sample_store(sparql, args.dataset, args.sample), *args.iri]
         for iri in iris:  # warm up
-            await page(sparql, args.dataset, iri, clause)
+            await page(sparql, args.dataset, iri, graphs)
         fetch, render, totals, slowest, same, differ = [], [], [], [], 0, []
         for iri in iris:
-            fetch_ms, render_ms, rendered, size = await page(sparql, args.dataset, iri, clause)
+            fetch_ms, render_ms, rendered, size = await page(sparql, args.dataset, iri, graphs)
             fetch.append(fetch_ms)
             render.append(render_ms)
             totals.append(fetch_ms + render_ms)

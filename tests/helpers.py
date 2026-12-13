@@ -30,12 +30,15 @@ import uvicorn
 from fastapi import FastAPI, testclient
 from rdflib import Dataset
 from rdflib.plugins.sparql import prepareQuery
+from rdflib.plugins.sparql.algebra import traverse
+from rdflib.plugins.sparql.parserutils import CompValue
 from rdflib.plugins.sparql.sparql import Query
+from rdflib.term import Identifier, Variable
 
 from browl import auth, derived, render_worker, search
 from browl.app import create_app
 from browl.derived import DerivedReader
-from browl.fuseki import END_VARIABLE, NTRIPLES, TSV, FusekiClient, filled_query
+from browl.fuseki import END_VARIABLE, NTRIPLES, TSV, FusekiClient
 from browl.imports import OWL_IMPORTS
 from browl.jobs import JobContext, StageFunction
 from browl.jobtypes import ImportResult, Reasoner
@@ -47,7 +50,7 @@ from browl.precache.core import Hook
 from browl.precache.entities import Reserved, fill_hash_prefix, fill_type_count, insert_entities
 from browl.precache.keys import build_keys
 from browl.precache.stage import HOOKS, pre_cache
-from browl.rdf import RDF, RDFS
+from browl.rdf import IRI, RDF, RDFS
 from browl.render import Renderer
 from browl.sandbox import Runner
 from browl.settings import Settings
@@ -515,23 +518,31 @@ def answer(query: str) -> str:
 def fills(template: str, placeholder: str, query: str) -> bool:
     """Return whether a query is a template with a placeholder filled, as `browl.fuseki.filled_query` fills it.
 
-    It compares the query with the template's text around the placeholder, with no dataset clause.
+    It compares the query with the template's text around the placeholder.
     """
-    before, after = filled_query(template, "", {}).split(placeholder)
+    before, after = template.split(placeholder)
     return query.startswith(before) and query.endswith(after)
 
 
-def fuseki(*bodies: str, queries: list[str] | None = None) -> httpx2.AsyncClient:
+def fuseki(
+    *bodies: str, queries: list[str] | None = None, graphs: list[tuple[str, ...]] | None = None
+) -> httpx2.AsyncClient:
     """Return an HTTP client whose stubbed Fuseki answers the queries with these TSV bodies in turn, recording them.
 
-    Without bodies, each query gets its `answer`; the last body answers the rest of the queries.
+    Without bodies, each query gets its `answer`; the last body answers the rest of the queries. `queries` records each
+    query's text; `graphs`, the default graphs each was sent with (`default-graph-uri`). A query that names its dataset
+    in its text fails (`_check_no_dataset`).
     """
     answers = list(bodies)
 
     async def handler(request: httpx2.Request) -> httpx2.Response:
-        query = urllib.parse.parse_qs(request.content.decode())["query"][0]
+        form = urllib.parse.parse_qs(request.content.decode())
+        query = form["query"][0]
+        _check_no_dataset(query)
         if queries is not None:
             queries.append(query)
+        if graphs is not None:
+            graphs.append(tuple(form.get("default-graph-uri", ())))
         if not answers:
             body = answer(query)
         else:
@@ -571,13 +582,14 @@ def empty_fuseki(request: httpx2.Request) -> httpx2.Response:
 def empty_answer(query: str) -> tuple[str, str]:
     """Return a query's content type and result on a dataset with no data, as Fuseki sends them, run on rdflib.
 
-    A SELECT query's result is TSV, its terms in N-Triples form; a CONSTRUCT or DESCRIBE query's is N-Triples. rdflib
-    mustn't download the graphs a dataset clause names (`conftest.no_graph_loading`).
+    A SELECT query's result is TSV, its terms in N-Triples form; a CONSTRUCT or DESCRIBE query's is N-Triples. The
+    default graphs sent with it don't matter, as there's no data.
 
     Raises:
         StandInError: rdflib can't parse or run the query, or it's of another kind. The error is also recorded, as
             `empty_fuseki`'s are.
     """
+    _check_no_dataset(query)
     try:
         result = _EMPTY_DATASET.query(_prepared(query))
         if result.type == "SELECT":
@@ -591,10 +603,56 @@ def empty_answer(query: str) -> tuple[str, str]:
     raise _stand_in_error(f"empty_answer doesn't answer {result.type} queries: {query}")
 
 
+def dataset_clause(query: str) -> list[CompValue]:
+    """Return a query's dataset clause, its `FROM` and `FROM NAMED`, as rdflib parses it; empty if it has none."""
+    return list(_prepared(query).algebra["datasetClause"] or [])
+
+
+def algebra_nodes(query: str, name: str) -> list[CompValue]:
+    """Return the nodes of a query's algebra, as rdflib builds it, that have a name, such as `values` or `Slice`."""
+    found: list[CompValue] = []
+
+    def visit(node: object) -> None:
+        if isinstance(node, CompValue) and node.name == name:
+            found.append(node)
+
+    traverse(_prepared(query).algebra, visitPre=visit)
+    return found
+
+
+def limit_of(query: str) -> int | None:
+    """Return a query's `LIMIT`, from the `Slice` at its algebra's top; None if it has none."""
+    top = _prepared(query).algebra.p
+    return top.length if top.name == "Slice" else None
+
+
+def values_of(query: str, variable: str) -> list[Identifier]:
+    """Return the values a query's `VALUES` blocks give a variable, in order, from its algebra."""
+    key = Variable(variable)
+    return [row[key] for node in algebra_nodes(query, "values") for row in node.res if key in row]
+
+
 @functools.cache
 def _prepared(query: str) -> Query:
     """Return a query as rdflib parses it, once per text, as tests send the same queries often."""
     return prepareQuery(query)
+
+
+def _check_no_dataset(query: str) -> None:
+    """Check that a query sent to a stand-in Fuseki doesn't name its dataset in its text.
+
+    browl sends a query's dataset as protocol parameters (`browl.fuseki.FusekiClient.select`).
+
+    Raises:
+        StandInError: The query names its dataset, or rdflib can't prepare it. The error is also recorded, as
+            `empty_fuseki`'s are.
+    """
+    try:
+        clause = dataset_clause(query)
+    except Exception as error:
+        raise _stand_in_error(f"rdflib couldn't run a query, as it couldn't prepare it ({error!r}): {query}") from error
+    if clause:
+        raise _stand_in_error(f"a query names its dataset in its text, {clause}: {query}")
 
 
 def _stand_in_error(message: str) -> StandInError:
@@ -781,7 +839,7 @@ async def new_dataset(http: httpx2.AsyncClient, tries: int = 5) -> int:
 
 @asynccontextmanager
 async def loaded(
-    fuseki_url: str, settings: Settings, graphs: dict[str | None, bytes], dataset_clause: str
+    fuseki_url: str, settings: Settings, graphs: dict[str | None, bytes], default_graphs: tuple[IRI, ...]
 ) -> AsyncIterator[UsageStore]:
     """Yield a store of N-Triples by graph (None: the default): an in-memory Fuseki dataset, and its derived database.
 
@@ -799,7 +857,7 @@ async def loaded(
             await pre_cache(JobContext(generation, settings, Reasoner.NONE, imports=imports), http)
             reader = DerivedReader(settings.data_dir, build_keys(settings, HOOKS))
             try:
-                yield UsageStore(FusekiClient(http), reader, generation, dataset_clause)
+                yield UsageStore(FusekiClient(http), reader, generation, default_graphs)
             finally:
                 reader.close()
         finally:

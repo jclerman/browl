@@ -134,6 +134,20 @@ def test_pruned() -> None:
     assert pruned_annotations(well_formed)[0] is well_formed
 
 
+def test_pruned_parses_triples() -> None:
+    """Check that pruning reads each triple's terms as N-Triples does, so tabs between them don't hide a cycle.
+
+    A literal's non-ASCII characters, and U+2028, which Python's `str.splitlines` takes for a line break, come through.
+    """
+    label = f'<{NS}A>\t<{RDFS}label>\t"caf\u00e9\u2028x"\t.'
+    tabbed = (CYCLE.replace(" ", "\t") + f"{label}\n").encode()
+    pruned, count = pruned_annotations(tabbed)
+    assert f"_:n1\t<{OWL}annotatedSource>\t_:n2\t." not in pruned.decode()
+    assert f"\n{label}\n" in pruned.decode()
+    assert len(pruned.splitlines()) == len(tabbed.splitlines()) - 1
+    assert count == 3
+
+
 def many_annotations(count: int) -> str:
     """Return `AXIOM`'s reification with `count` `:note`s in all, as an uploaded ontology could hold."""
     return AXIOM + "".join(f'_:ax <{NOTE}> "{i}" .\n' for i in range(1, count))
@@ -314,8 +328,8 @@ async def test_panels_own_annotations(fuseki_url: str, dataset: str, monkeypatch
 
 
 def fragment_query(template: str) -> str:
-    """Return a fragment query (`browl.axioms`) for `NS`A, as `fetch_fragment` sends it with no dataset clause."""
-    return filled_query(template, "", {"$entity": f"<{NS}A>"})
+    """Return a fragment query (`browl.axioms`) for `NS`A, as `fetch_fragment` sends it."""
+    return filled_query(template, {"$entity": f"<{NS}A>"})
 
 
 type Answer = str | httpx2.Response

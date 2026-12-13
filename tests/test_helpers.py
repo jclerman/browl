@@ -11,7 +11,7 @@ import pytest
 
 from browl import render_worker
 from browl.axioms import Fragment, fetch_fragment
-from browl.fuseki import UNION_FROM, FusekiAdmin, FusekiClient, SelectResult, filled_query, ping
+from browl.fuseki import UNION_GRAPHS, FusekiAdmin, FusekiClient, SelectResult, filled_query, ping
 from browl.loading import count_fuseki, dataset_name
 from browl.precache.core import PREFIXES, sparql_file
 from browl.rdf import XSD, Literal
@@ -252,7 +252,9 @@ def select(query: str) -> Callable[[httpx2.AsyncClient], Awaitable[SelectResult]
 
 async def bulk(http: httpx2.AsyncClient) -> tuple[list[str], list[tuple[object, ...]]]:
     """Return the entities pre-caching hook's bulk query's variables, sorted, and its rows, from the stand-in."""
-    async with FusekiClient(http).bulk_select("ds", sparql_file("entity-list.rq"), PREFIXES, UNION_FROM) as stream:
+    async with FusekiClient(http).bulk_select(
+        "ds", sparql_file("entity-list.rq"), PREFIXES, default_graphs=UNION_GRAPHS
+    ) as stream:
         return sorted(stream.variables), [row async for row in stream]
 
 
@@ -262,14 +264,14 @@ async def bulk(http: httpx2.AsyncClient) -> tuple[list[str], list[tuple[object, 
         (select("SELECT ?s ?p WHERE { ?s ?p ?o }"), SelectResult(("s", "p"), [])),
         (select(COMMENTED), SelectResult(("s", "p"), [])),
         (select("SELECT (COUNT (*) AS ?n) WHERE { ?s ?p ?o }"), SelectResult(("n",), [(ZERO,)])),
-        (  # COUNT subqueries under a SELECT without one, and a dataset clause, whose graphs rdflib mustn't load
-            select(filled_query(PREFIXES + sparql_file("usage-count.rq"), UNION_FROM, {"$entity": f"<{helpers.EX}a>"})),
+        (  # COUNT subqueries under a SELECT without one
+            select(filled_query(PREFIXES + sparql_file("usage-count.rq"), {"$entity": f"<{helpers.EX}a>"})),
             SelectResult(("object", "predicate", "self"), [(ZERO, ZERO, ZERO)]),
         ),
         (lambda http: count_fuseki(FusekiClient(http), "ds"), {}),  # a COUNT with GROUP BY: no rows
         (bulk, (["entity", "type"], [])),
         (  # DESCRIBE and CONSTRUCT queries
-            lambda http: fetch_fragment(FusekiClient(http), "ds", f"{helpers.EX}a", UNION_FROM, max_bytes=2**20),
+            lambda http: fetch_fragment(FusekiClient(http), "ds", f"{helpers.EX}a", UNION_GRAPHS, max_bytes=2**20),
             Fragment(b""),
         ),
         (ping, True),
@@ -307,13 +309,47 @@ async def test_empty_fuseki(call: Callable[[httpx2.AsyncClient], Awaitable[objec
             "rdflib couldn't run a query",
         ),
         (select("ASK { ?s ?p ?o }"), "empty_answer doesn't answer ASK queries"),
+        (select("SELECT ?s FROM <x:g> WHERE { ?s ?p ?o }"), "a query names its dataset in its text"),
     ],
-    ids=["unknown-path", "unparsable", "empty-values", "ask"],
+    ids=["unknown-path", "unparsable", "empty-values", "ask", "dataset"],
 )
 async def test_empty_fuseki_fails(call: Callable[[httpx2.AsyncClient], Awaitable[object]], message: str) -> None:
     """Check that the stand-in Fuseki raises, and records, what it can't answer, so the test fails (#255)."""
     async with stand_in() as http:
         with pytest.raises(StandInError, match=message) as raised:
             await call(http)
+    assert [str(raised.value)] == helpers.STAND_IN_FAILURES
+    helpers.STAND_IN_FAILURES.clear()  # else `stand_in_answered` fails the test
+
+
+@pytest.mark.parametrize(
+    ("query", "graphs"),
+    [
+        ("SELECT ?s FROM <x:g> WHERE { ?s ?p ?o }", [("default", "x:g")]),
+        ("SELECT ?s FROM NAMED <x:g> WHERE { GRAPH ?g { ?s ?p ?o } }", [("named", "x:g")]),
+        ("SELECT * FROM <x:g> FROM NAMED <x:h> WHERE { ?s ?p ?o }", [("default", "x:g"), ("named", "x:h")]),
+        ("CONSTRUCT { ?s ?p ?o } FROM <x:g> WHERE { ?s ?p ?o }", [("default", "x:g")]),
+        ("CONSTRUCT FROM NAMED <x:g> WHERE { ?s ?p ?o }", [("named", "x:g")]),
+        ("DESCRIBE <x:a> FROM <x:g>", [("default", "x:g")]),
+        ("DESCRIBE ?s FROM NAMED <x:g> WHERE { ?s ?p ?o }", [("named", "x:g")]),
+        ("SELECT ?s WHERE { ?s ?p ?o }", []),
+        ("CONSTRUCT WHERE { ?s ?p ?o }", []),
+        ("DESCRIBE <x:a>", []),
+        (COMMENTED.replace("# Select", "# FROM <x:g>: select"), []),
+    ],
+)
+def test_dataset_clause(query: str, graphs: list[tuple[str, str]]) -> None:
+    """Check that a query's `FROM` and `FROM NAMED` clauses are found, in SELECT, CONSTRUCT and DESCRIBE queries."""
+    clauses = helpers.dataset_clause(query)
+    found = [(kind, str(clause[kind])) for clause in clauses for kind in ("default", "named") if kind in clause]
+    assert found == graphs
+
+
+async def test_fuseki_refuses_dataset() -> None:
+    """Check that the stubbed Fuseki fails a query that names its dataset in its text, and records it."""
+    async with helpers.fuseki("?s\n") as http:
+        with pytest.raises(StandInError, match="a query names its dataset in its text") as raised:
+            await select("SELECT ?s FROM <x:g> WHERE { ?s ?p ?o }")(http)
+        assert await select("SELECT ?s WHERE { ?s ?p ?o }")(http) == SelectResult(("s",), [])
     assert [str(raised.value)] == helpers.STAND_IN_FAILURES
     helpers.STAND_IN_FAILURES.clear()  # else `stand_in_answered` fails the test

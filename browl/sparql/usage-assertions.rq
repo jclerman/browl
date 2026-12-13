@@ -4,7 +4,7 @@
 # other assertions (browl.usage_tab; DESIGN.md §2.8). Its object is an IRI or a blank node, or a literal, by the first
 # hex digits of its digest (browl.rdf.literal_digest, browl.precache.owner_map.DIGEST_CHARS), so a long value isn't
 # written into the query. A class expression's closure is fetched apart (usage-closures.rq). browl.usage_tab fills in
-# the rows, an UNDEF object for a literal and an UNDEF digest for any other, and adds the dataset clause before WHERE.
+# the rows, an UNDEF object for a literal and an UNDEF digest for any other.
 CONSTRUCT { ?subject ?predicate ?value . ?node ?annotation ?term }
 WHERE {
   VALUES (?subject ?predicate ?object ?digest) { }

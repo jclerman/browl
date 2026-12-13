@@ -9,7 +9,7 @@ import httpx2
 import numpy as np
 import pytest
 
-from browl.fuseki import UNION_FROM
+from browl.fuseki import UNION_GRAPHS
 from browl.jobs import JobContext
 from browl.jobtypes import ImportResult, Reasoner, StageError
 from browl.loading import dataset_name
@@ -235,11 +235,10 @@ async def test_hierarchies(data_dir: Path) -> None:
         ("b", SUB_PROPERTY, "a"),
         ("b", SUB_CLASS, "a"),  # not a class edge
     ]
-    queries: list[str] = []
-    async with fuseki(HEADER + END, entity_result(*classes, *properties), edge_result(*edges), queries=queries) as http:
+    graphs: list[tuple[str, ...]] = []
+    async with fuseki(HEADER + END, entity_result(*classes, *properties), edge_result(*edges), graphs=graphs) as http:
         await pre_caching_stage(job(settings, 1, [ImportResult(f"{EX}i", triples=1)]), http, hooks=HOOKS_USED)
-    [edges_query] = [query for query in queries if "?relation" in query]
-    assert UNION_FROM in edges_query  # the imports' edges too
+    assert graphs == [(), UNION_GRAPHS, UNION_GRAPHS]  # the header; the entities and edges, the imports' too
     found_edges, groups, counts = tables(settings, 1)
     top, left, right, bottom, same, alias, child, free = ex(
         "Top", "Left", "Right", "Bottom", "Same", "Alias", "Child", "Free"

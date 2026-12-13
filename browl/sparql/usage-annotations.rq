@@ -4,8 +4,7 @@
 # (browl.rdf.literal_digest); or any blank node, as a reified axiom's blank target can be a copy of the usage's.
 # The axioms they reify are matched to the page's (browl.usage_axioms.usage_axioms), so any other is dropped. DESCRIBE
 # adds each node's closure, so a blank owl:annotatedTarget comes with its class expression. browl.usage_tab fills in
-# the rows, an UNDEF object for a literal or a blank node, and an UNDEF digest but for a literal, and adds the dataset
-# clause before WHERE.
+# the rows, an UNDEF object for a literal or a blank node, and an UNDEF digest but for a literal.
 DESCRIBE ?node
 WHERE {
   VALUES (?subject ?predicate ?object ?digest) { }

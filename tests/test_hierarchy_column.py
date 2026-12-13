@@ -18,11 +18,11 @@ import browl.hierarchy
 import browl.hierarchy_column
 import browl.lookup
 from browl.derived import EntityType
-from browl.fuseki import UNION_FROM, FusekiClient, SelectResult, SparqlError, SparqlTimeoutError
+from browl.fuseki import UNION_GRAPHS, FusekiClient, SelectResult, SparqlError, SparqlTimeoutError
 from browl.hierarchy import CHILD_PAGE
 from browl.hierarchy_column import MAX_COLUMN_DEPTH, MORE_TYPES, NO_NAMED_TYPE, IndividualTypes, fetch_types
 from browl.rdf import IRI, OWL, RDF, Literal
-from tests.helpers import TestClient, connect, derived_stage, fuseki_dataset, make_app, make_settings
+from tests.helpers import TestClient, connect, derived_stage, fuseki_dataset, limit_of, make_app, make_settings
 from tests.test_trees import (
     CLASS_EDGES,
     CLASSES,
@@ -783,13 +783,13 @@ async def test_fetch_types(
 
 @pytest.mark.anyio
 async def test_fetch_types_union(fuseki_url: str) -> None:
-    """Check that with the imports' dataset clause, a type stated in two graphs is read and counted once."""
+    """Check that with the imports' default graphs, a type stated in two graphs is read and counted once."""
     a_type, b_type = (f"<{ex('ind')}> <{RDF}type> <{ex(name)}> .\n" for name in "AB")
     graphs = {None: a_type, "http://example.org/import": a_type + b_type, "http://example.org/other": a_type}
     triples: dict[str | None, bytes] = {graph: text.encode() for graph, text in graphs.items()}
     with fuseki_dataset(fuseki_url, triples) as dataset:
         async with httpx2.AsyncClient(base_url=fuseki_url) as http:
-            types = await fetch_types(FusekiClient(http), dataset, ex("ind"), UNION_FROM)
+            types = await fetch_types(FusekiClient(http), dataset, ex("ind"), UNION_GRAPHS)
     assert types == IndividualTypes((ex("A"), ex("B")), False)
 
 
@@ -799,7 +799,7 @@ async def test_fetch_types_malformed(found: Literal | None) -> None:
     """Check that a row of the types query with no type is an error."""
 
     class Sparql:
-        async def select(self, *args: object) -> SelectResult:
+        async def select(self, *args: object, **kwargs: object) -> SelectResult:
             return SelectResult(("type",), [(IRI(ex("A")),), (found,)])
 
     with pytest.raises(SparqlError, match="no type"):
@@ -813,10 +813,10 @@ async def test_fetch_types_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     queries: list[str] = []
 
     class Sparql:
-        async def select(self, dataset: str, query: str) -> SelectResult:
+        async def select(self, dataset: str, query: str, default_graphs: tuple[IRI, ...] = ()) -> SelectResult:
             queries.append(query)
             return SelectResult(("type",), [(IRI(ex(name)),) for name in "CAB"])
 
     types = await fetch_types(Sparql(), "dataset", ex("ind"))  # type: ignore[arg-type]
     assert types == IndividualTypes((ex("A"), ex("B")), True)
-    assert queries[0].rstrip().endswith("LIMIT 3")
+    assert limit_of(queries[0]) == 3

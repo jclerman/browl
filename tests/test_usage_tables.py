@@ -19,7 +19,7 @@ import browl.precache.usage_table
 import browl.usage_tab
 import browl.usage_tables
 import browl.usages
-from browl.fuseki import UNION_FROM, FusekiClient, SparqlError
+from browl.fuseki import UNION_GRAPHS, FusekiClient, SparqlError
 from browl.jobs import JobLock, JobState
 from browl.precache.core import DerivedWriter
 from browl.precache.keys import build_keys
@@ -83,10 +83,10 @@ async def with_table(store: UsageStore, settings: Settings) -> AsyncIterator[Usa
     """Yield a store whose usage table is built."""
     tables = UsageTables(settings.data_dir, store.sparql, build_keys(settings, HOOKS))
     try:
-        await tables.start(store.generation, store.dataset_clause)
+        await tables.start(store.generation, store.default_graphs)
         await tables.wait()
         assert not tables.failed(store.generation)
-        yield UsageStore(store.sparql, store.derived, store.generation, store.dataset_clause, tables)
+        yield UsageStore(store.sparql, store.derived, store.generation, store.default_graphs, tables)
     finally:
         await tables.close()
 
@@ -94,7 +94,7 @@ async def with_table(store: UsageStore, settings: Settings) -> AsyncIterator[Usa
 @pytest.fixture(scope="module")
 async def plain(fuseki_url: str, ntriples: bytes, settings: Settings) -> AsyncIterator[UsageStore]:
     """Yield a store of the test ontology."""
-    async with loaded(fuseki_url, settings, {None: ntriples}, "") as found:
+    async with loaded(fuseki_url, settings, {None: ntriples}, ()) as found:
         yield found
 
 
@@ -113,7 +113,7 @@ def entity_iris(settings: Settings, store: UsageStore) -> list[str]:
 
 async def streamed(store: UsageStore, iri: str) -> tuple[int, list]:
     """Return an entity's count and usages in the tab's order, as they're read before the table is ready."""
-    plain = UsageStore(store.sparql, store.derived, store.generation, store.dataset_clause)
+    plain = UsageStore(store.sparql, store.derived, store.generation, store.default_graphs)
     usages = await read_usages(plain, iri)
     ordered = await store.derived.read(store.generation, lambda c: sorted_usages(c, usages))
     return await count_usages(plain, iri), ordered
@@ -197,7 +197,7 @@ async def test_imports(fuseki_url: str, ntriples: bytes, settings: Settings) -> 
     named = "".join(line for line, move in zip(lines, moved, strict=True) if move).encode()
     rest = "".join(line for line, move in zip(lines, moved, strict=True) if not move).encode()
     graphs = {None: rest, "http://example.org/imported": named}
-    async with loaded(fuseki_url, settings, graphs, UNION_FROM) as split, with_table(split, settings) as tabled:
+    async with loaded(fuseki_url, settings, graphs, UNION_GRAPHS) as split, with_table(split, settings) as tabled:
         await assert_table_matches(tabled, [f"{NS}{name}" for name in ("Animal", "remark", "Dog", "note", "age")])
 
 
@@ -219,7 +219,7 @@ async def test_anonymous_individuals(
     )
     monkeypatch.setattr(browl.usage_tab, "PAGE_USAGES", 1)
     async with (
-        loaded(fuseki_url, settings, {None: triples.encode()}, "") as found,
+        loaded(fuseki_url, settings, {None: triples.encode()}, ()) as found,
         with_table(found, settings) as tabled,
     ):
         await assert_table_matches(tabled, [f"{NS}A", f"{NS}remark"])
@@ -257,7 +257,7 @@ async def test_several_values(jvm: None, fuseki_url: str, settings: Settings, mo
     )
     monkeypatch.setattr(browl.usage_tab, "PAGE_USAGES", 1)
     async with (
-        loaded(fuseki_url, settings, {None: triples.encode()}, "") as found,
+        loaded(fuseki_url, settings, {None: triples.encode()}, ()) as found,
         with_table(found, settings) as tabled,
     ):
         await assert_table_matches(tabled, [f"{NS}A", f"{NS}note"])
@@ -295,7 +295,7 @@ async def test_subjects_ordered(fuseki_url: str, settings: Settings) -> None:
         f"<{NS}X> {RDF_TYPE} {OWL_CLASS} .\n<{NS}X> {RDF_TYPE} <{OWL}ObjectProperty> .\n<{NS}X> {subclass} {a} .\n"
         f"<{NS}Y> {RDF_TYPE} {OWL_CLASS} .\n<{NS}Y> {subclass} {a} .\n"
     )
-    async with loaded(fuseki_url, settings, {None: triples.encode()}, "") as found:
+    async with loaded(fuseki_url, settings, {None: triples.encode()}, ()) as found:
         path = browl.usage_tables.derived.derived_path(settings.data_dir, found.generation)
         with closing(sqlite3.connect(path)) as connection, connection:  # before any read, as reads are immutable
             pun = [number for (number,) in connection.execute("SELECT id FROM entity WHERE iri = ?", (f"{NS}X",))]
@@ -389,7 +389,7 @@ REACHED: defaultdict[int, asyncio.Event] = defaultdict(asyncio.Event)
 """Per generation, set once its stubbed build has reached its gate (`reached`)."""
 
 
-async def gated_fill(sparql: object, dataset: str, clause: str, db: object, progress: Progress) -> None:
+async def gated_fill(sparql: object, dataset: str, graphs: tuple[IRI, ...], db: object, progress: Progress) -> None:
     """Stand in for `fill_usage_table`: wait for the generation's gate, or fail if it has none."""
     generation = int(dataset.removeprefix("gen-"))
     if generation not in GATES:
@@ -437,7 +437,7 @@ async def test_build_and_read(tables: UsageTables, tmp_path: Path) -> None:
     """Check that a build's file is read only once it's complete, and current for its generation and key only."""
     derived_file(tmp_path, 1)
     GATES[1] = asyncio.Event()
-    await tables.start(1, "")
+    await tables.start(1, ())
     await reached(1)
     assert tables.building(1)
     with pytest.raises(TableNotReadyError):
@@ -450,7 +450,7 @@ async def test_build_and_read(tables: UsageTables, tmp_path: Path) -> None:
     assert is_current(tmp_path, 1, tables.key)
     assert not is_current(tmp_path, 1, "other")
     assert not is_current(tmp_path, 2, tables.key)
-    await tables.start(1, "")  # current: nothing to build
+    await tables.start(1, ())  # current: nothing to build
     assert not tables.building(1)
     await tables.close()
 
@@ -460,16 +460,16 @@ async def test_newer_cancels_older(tables: UsageTables, tmp_path: Path) -> None:
     for generation in (1, 2):
         derived_file(tmp_path, generation)
         GATES[generation] = asyncio.Event()
-    await tables.start(1, "")
+    await tables.start(1, ())
     await reached(1)
     assert (tmp_path / "usages" / "1.sqlite3.tmp").exists()
-    await tables.start(2, "")
+    await tables.start(2, ())
     assert not tables.building(1)
     await reached(2)
     assert tables.building(2)
     assert not (tmp_path / "usages" / "1.sqlite3.tmp").exists()
     build = tables._build
-    await tables.start(2, "")  # already building: nothing changes
+    await tables.start(2, ())  # already building: nothing changes
     assert tables._build is build and build is not None and not build.task.done()
     GATES[2].set()
     await tables.wait()
@@ -485,7 +485,7 @@ async def test_restart_builds_again(tables: UsageTables, tmp_path: Path, setting
         (tmp_path / "usages" / name).write_text("left")
     GATES[3] = asyncio.Event()
     GATES[3].set()
-    await tables.start(3, "")
+    await tables.start(3, ())
     await tables.wait()
     assert sorted(path.name for path in (tmp_path / "usages").iterdir()) == ["3.sqlite3", "build.lock"]
     assert is_current(tmp_path, 3, tables.key)
@@ -494,14 +494,14 @@ async def test_restart_builds_again(tables: UsageTables, tmp_path: Path, setting
 async def test_failure(tables: UsageTables, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """Check that a failed build is logged and recorded, leaves no files, and is tried again only on a new start."""
     derived_file(tmp_path, 4)
-    await tables.start(4, "")
+    await tables.start(4, ())
     await tables.wait()
     assert tables.failed(4)
     assert "The usage table build of generation 4 failed" in caplog.text
     assert sorted(path.name for path in (tmp_path / "usages").iterdir()) == ["build.lock"]
     GATES[4] = asyncio.Event()
     GATES[4].set()
-    await tables.start(4, "")
+    await tables.start(4, ())
     assert not tables.failed(4)
     await tables.wait()
     assert is_current(tmp_path, 4, tables.key)
@@ -511,7 +511,7 @@ async def test_close_cancels(tables: UsageTables, tmp_path: Path) -> None:
     """Check that closing the tables cancels a running build, which leaves no files."""
     derived_file(tmp_path, 5)
     GATES[5] = asyncio.Event()
-    await tables.start(5, "")
+    await tables.start(5, ())
     await reached(5)
     await tables.close()
     assert not tables.building(5)
@@ -528,7 +528,7 @@ async def test_lock_waits(tables: UsageTables, tmp_path: Path, monkeypatch: pyte
     tries = record_tries(monkeypatch)
     GATES[6] = asyncio.Event()
     GATES[6].set()
-    await tables.start(6, "")
+    await tables.start(6, ())
     await until(lambda: len(tries) >= 2, "the build to try the lock twice")
     assert not any(tries) and not REACHED[6].is_set()
     assert tables.building(6)
@@ -542,7 +542,7 @@ async def test_remaining(tables: UsageTables, tmp_path: Path) -> None:
     derived_file(tmp_path, 7)
     GATES[7] = asyncio.Event()
     assert tables.remaining_s(7) is None
-    await tables.start(7, "")
+    await tables.start(7, ())
     await reached(7)
     build = tables._build
     assert build is not None
@@ -681,7 +681,7 @@ async def test_count_is_scanned(plain: UsageStore, settings: Settings, tmp_path:
     (tmp_path / "derived" / source.name).symlink_to(source)
     progress = Progress()
     async with on_thread(build_file(tmp_path, plain.generation, "k"), "test") as db:
-        await fill_usage_table(plain.sparql, plain.dataset, plain.dataset_clause, db, progress)
+        await fill_usage_table(plain.sparql, plain.dataset, plain.default_graphs, db, progress)
     assert progress.scanned > 0
     assert progress.triples == progress.scanned
     assert progress.scanned_at is not None and progress.scanned_at >= progress.started
@@ -712,7 +712,7 @@ async def test_derived_rebuilt(tables: UsageTables, tmp_path: Path) -> None:
     stamp = derived_stamp(tmp_path, 1)
     GATES[1] = asyncio.Event()
     GATES[1].set()
-    await tables.start(1, "")
+    await tables.start(1, ())
     await tables.wait()
     with closing(connect(tmp_path, 1, tables.key)) as connection:
         assert connection.execute("SELECT derived FROM meta").fetchone() == (stamp,)
@@ -771,7 +771,7 @@ async def test_built_elsewhere_meanwhile(tables: UsageTables, tmp_path: Path, mo
     other = JobLock(tmp_path / "usages" / "build.lock")
     assert other.acquire()
     tries = record_tries(monkeypatch)
-    await tables.start(8, "")  # no gate: it would fail if it built
+    await tables.start(8, ())  # no gate: it would fail if it built
     await until(lambda: tries, "the build to try the lock")
     assert tries and not any(tries)
     with build_file(tmp_path, 8, tables.key):
@@ -787,14 +787,14 @@ async def test_older_start_ignored(tables: UsageTables, tmp_path: Path) -> None:
     for generation in (1, 2):
         derived_file(tmp_path, generation)
         GATES[generation] = asyncio.Event()
-    await tables.start(2, "")
+    await tables.start(2, ())
     build = tables._build
-    await tables.start(1, "")
+    await tables.start(1, ())
     assert tables._build is build and build is not None and not build.task.done()
     assert not tables.building(1)
     GATES[2].set()
     await tables.wait()
-    await tables.start(1, "")  # the newer one's built: still nothing
+    await tables.start(1, ())  # the newer one's built: still nothing
     assert tables._build is build and not tables.building(1)
     assert is_current(tmp_path, 2, tables.key)
 
@@ -806,7 +806,7 @@ async def test_stale_key_builds_again(tables: UsageTables, tmp_path: Path) -> No
         pass
     GATES[1] = asyncio.Event()
     GATES[1].set()
-    await tables.start(1, "")
+    await tables.start(1, ())
     assert tables.building(1)
     await tables.wait()
     assert is_current(tmp_path, 1, tables.key)
@@ -816,7 +816,7 @@ async def test_lock_held_throughout(tables: UsageTables, tmp_path: Path) -> None
     """Check that a build holds the build lock until it ends."""
     derived_file(tmp_path, 1)
     GATES[1] = asyncio.Event()
-    await tables.start(1, "")
+    await tables.start(1, ())
     await reached(1)
     other = browl.usage_tables.JobLock(tmp_path / "usages" / "build.lock")
     assert not other.acquire()
@@ -831,7 +831,7 @@ async def test_start_after_close(tables: UsageTables, tmp_path: Path) -> None:
     derived_file(tmp_path, 1)
     GATES[1] = asyncio.Event()
     await tables.close()
-    await tables.start(1, "")
+    await tables.start(1, ())
     assert tables._build is None
     assert not (tmp_path / "usages").exists()
 
@@ -841,7 +841,7 @@ async def test_overlapping_starts(tables: UsageTables, tmp_path: Path) -> None:
     for generation in (1, 2):
         derived_file(tmp_path, generation)
         GATES[generation] = asyncio.Event()
-    await asyncio.gather(tables.start(1, ""), tables.start(2, ""))
+    await asyncio.gather(tables.start(1, ()), tables.start(2, ()))
     await reached(2)
     running = [task.get_name() for task in asyncio.all_tasks() if task.get_name().startswith("usage table")]
     assert running == ["usage table 2"]
@@ -869,7 +869,7 @@ async def test_cancel_while_taking_lock(tables: UsageTables, tmp_path: Path, mon
     # moving the take onto a thread, where a cancel during it would leave the lock held once the thread takes it:
     # hence the wait for the take to end, which is already over unless it's on a thread.
     monkeypatch.setattr(browl.usage_tables, "JobLock", SlowLock)
-    await tables.start(1, "")
+    await tables.start(1, ())
     await until(lambda: locks, "the build to start taking the lock")
     await tables.cancel()
     await until(taken.is_set, "the build's take of the lock to end")
@@ -893,7 +893,7 @@ async def test_cancel_cancellable(tables: UsageTables, tmp_path: Path, monkeypat
             raise
 
     monkeypatch.setattr(browl.usage_tables, "fill_usage_table", slow_end)
-    await tables.start(1, "")
+    await tables.start(1, ())
     assert tables._build is not None
     build = tables._build.task
     await until(filling.is_set, "the build to fill")
@@ -945,9 +945,9 @@ async def test_cancel_waits_for_thread(
 
     monkeypatch.setattr(browl.usage_tables, blocking, slow)
     monkeypatch.setattr(browl.usage_tables.JobLock, "release", checked_release)
-    await tables.start(1, "")
+    await tables.start(1, ())
     await until(entered.is_set, "the build's call in a thread to start")  # so the build is awaiting it
-    newer = asyncio.create_task(tables.start(2, ""))  # cancels generation 1's build
+    newer = asyncio.create_task(tables.start(2, ()))  # cancels generation 1's build
     done, _ = await asyncio.wait({newer}, timeout=0.2)
     assert not done  # it waits for the thread, so no newer build runs alongside it
     release.set()
@@ -966,11 +966,13 @@ async def test_cancel_interrupts_build(tables: UsageTables, tmp_path: Path, monk
 
     running = threading.Event()
 
-    async def long_sql(sparql: object, dataset: str, clause: str, db: DerivedWriter, progress: Progress) -> None:
+    async def long_sql(
+        sparql: object, dataset: str, graphs: tuple[IRI, ...], db: DerivedWriter, progress: Progress
+    ) -> None:
         await db.run(lambda connection: run_signalling(connection, LONG, running))
 
     monkeypatch.setattr(browl.usage_tables, "fill_usage_table", long_sql)
-    await tables.start(1, "")
+    await tables.start(1, ())
     await until(running.is_set, "the statement to run")
     async with asyncio.timeout(2):
         await tables.cancel()

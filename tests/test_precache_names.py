@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx2
 import pytest
 
-from browl.fuseki import UNION_FROM
+from browl.fuseki import UNION_GRAPHS
 from browl.jobs import JobContext
 from browl.jobtypes import ImportResult, Reasoner
 from browl.loading import dataset_name, read_upload_prefixes
@@ -42,6 +42,7 @@ from tests.helpers import (
     job,
     make_settings,
     new_dataset,
+    values_of,
 )
 
 pytestmark = pytest.mark.anyio
@@ -104,11 +105,13 @@ async def test_display_names(data_dir: Path) -> None:
         ("http://example.org/undeclared", LABEL, LABEL, '"left out"'),
     ]
     queries: list[str] = []
-    async with fuseki(ONTOLOGY_RESULT, entity_result(*classes), name_result(*values), queries=queries) as http:
+    graphs: list[tuple[str, ...]] = []
+    bodies = ONTOLOGY_RESULT, entity_result(*classes), name_result(*values)
+    async with fuseki(*bodies, queries=queries, graphs=graphs) as http:
         await pre_caching_stage(job(settings, 1, [ImportResult(f"{EX}i", triples=1)]), http, hooks=HOOKS_USED)
     query = queries[2]
-    assert UNION_FROM in query  # the imports' values too
-    assert f"VALUES ?name {{ <http://www.w3.org/2000/01/rdf-schema#label> {PREF_LABEL} }}" in query
+    assert graphs[2] == UNION_GRAPHS  # the imports' values too
+    assert [value.n3() for value in values_of(query, "name")] == [LABEL, PREF_LABEL]
     assert "?property rdfs:subPropertyOf* ?name" in query
     found = entity_names(settings, 1)
     assert {iri: name for (iri, _), (name, _) in found.items()} == {

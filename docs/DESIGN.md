@@ -341,6 +341,7 @@ and without `SANDBOX_SOCKET`, ROBOT and the OFN lister run beside it, unsandboxe
 | Configuration | pydantic-settings | Defaults in code; environment variables override. _(Q13)_ |
 | Ontology store | Apache Jena Fuseki with TDB2, in its own container | Queried with SPARQL over HTTP. Jena 6 needs Java 21. _(S-4)_ |
 | SPARQL client | HTTPX2 (async) | Pydantic's maintained continuation of HTTPX, which Starlette's test client also prefers. Plain SPARQL protocol; results read as TSV, fragments as N-Triples. |
+| Parsing results and RDF text | browl's own strict parsers (`browl.rdf`); rdflib in tests only | SPARQL TSV results and N-Triples are parsed as they stream, every cell and line checked, so error text Fuseki appends can't pass (2.14); fragments are pruned with the same N-Triples parser (2.8). rdflib's TSV parser doesn't stream and is slow, and its N-Triples parser accepts comments. pyoxigraph was tried for TSV and not adopted (#265; below the table). Two regex scans stay: `browl.imports`'s `_NT_IMPORT` matches only the lines a byte search finds in ROBOT's multi-GB output, cheaper than any full parse; `browl.prefixes`'s `_TURTLE_DIRECTIVE` reads directives from a file's truncated head, which a full parser rejects. Queries are filled from `.rq` templates (`browl.fuseki.filled_query`), their dataset sent as protocol parameters (2.4), so browl never edits query text otherwise; rdflib can't reliably turn algebra back into query text, and checks the templates in tests. |
 | Manchester rendering | browl's own, in Python, from a typed tree of the axioms the OWLAPI parses (`browl.owl`) | The OWLAPI, from the classes bundled in `robot.jar`, parses per-page fragments; see [2.8](#28-entity-pages). _(post-log; P-15b)_ |
 | Python ↔ Java bridge | JPype | One JVM per process, started at app startup. _(post-log)_ |
 | Derived store and search (v1) | SQLite (Python standard library), queried in a thread pool | FTS5 later for any-word search. _(Q8, Q11)_ |
@@ -348,6 +349,18 @@ and without `SANDBOX_SOCKET`, ROBOT and the OFN lister run beside it, unsandboxe
 | Authentication | Authlib (OpenID Connect with Google), Starlette signed-cookie sessions | |
 | Deployment | Docker Compose: `app`, `fuseki` and `sandbox` services, named volumes (2.12) | The app image includes Java 21, `robot.jar` and Jena's command-line tools (for the TDB2 loader). _(S-4)_ Each release's images, the app's (also the sandbox's) and Fuseki's, are published to GHCR for amd64 and arm64 (`.github/workflows/release.yml`, #239). The packaged compose file runs them; the repo's builds them (2.12, #240). |
 | Browser tests (development only) | Playwright for Python (pytest-playwright), headless Chromium, and WebKit (`make test-webkit`) | Runs the pages' scripts (`static/hash.js`, htmx) and no-JS fallbacks, from pytest; Playwright brings its own driver, so no Node or JS test runner. _(P-34)_ |
+
+pyoxigraph 0.5.14 parsed TSV faster than browl's parser but couldn't replace it (#265). Its TSV parser trims whitespace
+around cells and accepts doubles with no digits before the exponent (`E1`,
+[oxigraph#2109](https://github.com/oxigraph/oxigraph/issues/2109)); its IRI (RFC 3987) and language tag (BCP 47) checks
+are stricter than Jena's, which returns IRIs such as `<http://e.org/a#b#c>`, so browl's parser had to stay as a fallback
+anyway; it raised `MemoryError` on long non-ASCII lines, allocating a 16 MiB byte buffer per line; and its N-Triples
+parser accepts comments. Instead, `parse_tsv_term` stopped checking each IRI twice: without escapes, the term's pattern
+already allows only IRI characters, so only the scheme is checked. On 500,000 rows, browl's parser went from 2.13 s to
+1.74 s, against pyoxigraph's 1.28–1.45 s (2.83 s, 2.48 s and 1.89 s with every row kept in memory), about half the gap.
+Against `main`, which lacks other changes of #265 too, pre-caching Uberon took 4% less time (medians of three, 16.7 s
+against 17.4 s) and building its usage table 11% less (7.5 s against 8.4 s). The pyoxigraph version, with its fallback,
+took 16.6 s and 7.6 s in an earlier run of the same benchmark, no clear difference.
 
 ### 2.3 IRI → URL mapping
 
@@ -687,8 +700,12 @@ without a reasoner, as revised in P-8's review (the OWLAPI lists OFN imports; RO
    graph, named by the IRI it's imported by. Each triple's source stays known, e.g. to mark imported entities; merging
    into one file first (ROBOT `merge`) would lose that.
 5. When the ontology has imports, queries that should see them name a dataset that merges every graph
-   (`browl.fuseki.UNION_FROM`): `FROM <urn:x-arq:DefaultGraph> FROM <urn:x-arq:UnionGraph>`. The merge is a set, so a
-   triple that the ontology and an import both state counts once. Without imports, queries have no `FROM` clause.
+   (`browl.fuseki.UNION_GRAPHS`): the default graphs `urn:x-arq:DefaultGraph` and `urn:x-arq:UnionGraph`, sent as the
+   SPARQL Protocol's `default-graph-uri` parameters rather than `FROM` clauses, so the query's text isn't edited (#265).
+   The merge is a set, so a triple that the ontology and an import both state counts once. Without imports, queries
+   name no default graph, so they see the store's own. Fuseki 6.2.0 gives the same results either way, on TDB2 and in
+   memory, for SELECT, CONSTRUCT, DESCRIBE and a bulk query's wrapper (2.14); `tests/test_loading.py` and
+   `tests/test_precache.py` check it against a real Fuseki.
 
 The job state keeps every import, whether it was loaded (with its triple count) or dropped (with why), and who imports
 it. The status page lists them, and says in red how many were dropped; the ontology's home page warns the same way
@@ -721,7 +738,7 @@ past the listing reaches no network and nothing secret; the job fails, naming it
 container, Fuseki with a 2 GB heap): TDB2 indexes named graphs separately, so a named graph costs about 2.2× in store
 size and load time (5.2 GB and 358 s, against 2.4 GB and 165 s in the default graph); page queries ran at the same speed
 on both. Keeping only the imports in named graphs means an ontology without imports pays nothing. Adding Uberon as an
-import (11 s; the store grew to 3.2 GB), the `FROM` merge cost about 1 ms per page at one client (median 4.0 against
+import (11 s; the store grew to 3.2 GB), the merge cost about 1 ms per page at one client (median 4.0 against
 2.8 ms) and nothing measurable at 16 (682 against 641 pages a second). An explicit `{ … } UNION { GRAPH ?g { … } }`
 was no faster, and returns a triple once per graph that states it. Fuseki's alternative, `tdb2:unionDefaultGraph`,
 would put every triple in a named graph and hide the default graph.
@@ -741,7 +758,7 @@ about 2× headroom. 512 MB was too tight (constant collection; median page time 
 92 ms), and at 256 MB the dictionary query ran out of memory. Page throughput didn't differ measurably between 1, 2 and
 4 GB; runs varied more with how much of the store the OS had cached. TDB2's store is memory-mapped, so memory not given
 to the heap caches the store. Raise the heap for ontologies larger than NCBITaxon or with large imports, whose bulk
-queries go through the `FROM` merge (not measured). On `OutOfMemoryError` Fuseki exits and Compose restarts it; without
+queries go through the imports' merge (not measured). On `OutOfMemoryError` Fuseki exits and Compose restarts it; without
 that, it hung after one and answered nothing.
 
 **Fuseki's container memory** is the heap plus about 0.5 GiB: plan 1.5 GiB for it at the default heap
@@ -834,13 +851,13 @@ It also hashes the values of the `Settings` fields the hook declares (`@hook("ba
 - **Outside the keys:** the stage itself (`browl.precache.stage`): which hooks run and in what order, the dataset they
   query, and the build's thread and swap. It imports the loader and the job runner, so keying it would rebuild every
   file on edits that can't change what's stored. Code that decides what's stored belongs in a keyed module instead,
-  e.g. the choice of dataset clause (`PreCacheContext.dataset_clause`, in `browl.precache.core`). Adding or removing a
+  e.g. the choice of default graphs (`PreCacheContext.default_graphs`, in `browl.precache.core`). Adding or removing a
   hook changes the components, so it rebuilds; reordering hooks, and edits to `browl.precache.keys`, are left to review.
 
 **Pre-caching hooks** (P-9). The stage reads the ontology's header (below), starts the file with its `meta` row, then
 runs the hooks in `browl.precache.stage.HOOKS` in order (each in a module of its own), so a hook may read tables an
 earlier one filled: P-10 (entities), P-11 (names), P-12 (hierarchies), P-19 (search), and P-27 (the blank-node owner
-map). Each gets the Fuseki client, the generation's dataset, the dataset clause that merges in the imports if any were
+map). Each gets the Fuseki client, the generation's dataset, the default graphs that merge in the imports if any were
 loaded, and a writer. A SQLite connection must stay on one thread while the queries stream on the event loop, so the
 build runs on a single-thread executor that owns the connection, and hooks hand it rows in batches
 (`browl.precache.core.batched`). So a hook's work never blocks the event loop, but its Python work holds the GIL,
@@ -1762,7 +1779,7 @@ axioms of each.
      since the first query drops a blank node linked from elsewhere _(P-47)_;
    - the named types of every IRI they mention, so the OWLAPI parses each as the kind of entity it is.
 
-   Each query sees the imports when the ontology has any (`browl.fuseki.UNION_FROM`, 2.4).
+   Each query sees the imports when the ontology has any (`browl.fuseki.UNION_GRAPHS`, 2.4).
 2. The OWLAPI parses that fragment as a small ontology. The axioms rendered from it are identical to those rendered
    from the whole ontology for every entity of a test ontology holding every kind of OWL 2 axiom, and for 598 of 598
    Uberon entities (300 random classes, its 292 object and data properties, and six heavily used entities) and 305 of
@@ -2809,7 +2826,7 @@ Settled in P-33:
 | Risk | Mitigation |
 | --- | --- |
 | Fuseki needs too much memory while serving the largest ontologies | Measured by P-3 and S-6: NCBITaxon needs about 500 MiB of heap; the default is 1 GB, and the container needs the heap plus about 0.5 GiB once Fuseki's output buffers are pooled through a `jetty.xml` (2.4). |
-| A Fuseki response that fails partway returns a truncated result with HTTP 200 | Seen in P-3 and S-6: once Fuseki has sent the status, it appends the error as plain text and ends the response normally. It sends it as soon as a SPARQL JSON or TSV result is cut short (the writer flushes what it has), and once any other response outgrows the 2 MB output buffer (2.4). So browl treats any status other than 2xx as a failed query, and never discards the HTTP client's error for a body that ends early (Fuseki exiting or restarting mid-response drops the connection before the last chunk). It parses every Fuseki response strictly, as SPARQL JSON results or N-Triples, and parses each TSV cell as an RDF term, so the appended error text can't pass as a one-column row. N-Triples results may hold only triples, since Jena writes no comments or blank lines and the appended text can start with `#`, which N-Triples reads as a comment (P-4); a parse error is a failed query, never a short result. Every bulk query (P-9) goes through `FusekiClient.bulk_select`, which also catches a result that breaks off cleanly at a row boundary, or an error with no text appended: it runs the query as `{ { query } } UNION { BIND(true AS ?browl_end) }`, and fails a result whose last row isn't that end marker, or that binds `browl_end` on any other row; bulk queries mustn't use the variable. ARQ evaluates a `UNION`'s branches in order, streaming the first's rows before the second's, so the marker comes last: on Fuseki 6.2.0, in memory and on TDB2, after a result of over 20,000 rows, and after ordered, distinct and grouped ones. It costs nothing, unlike a second query that counts the rows, which would double each bulk query's time. The loading stage already checks that Fuseki serves as many triples as the store holds (P-8). |
+| A Fuseki response that fails partway returns a truncated result with HTTP 200 | Seen in P-3 and S-6: once Fuseki has sent the status, it appends the error as plain text and ends the response normally. It sends it as soon as a SPARQL JSON or TSV result is cut short (the writer flushes what it has), and once any other response outgrows the 2 MB output buffer (2.4). So browl treats any status other than 2xx as a failed query, and never discards the HTTP client's error for a body that ends early (Fuseki exiting or restarting mid-response drops the connection before the last chunk). It parses every Fuseki response strictly, as SPARQL TSV results or N-Triples (`browl.rdf`; why its own parsers: 2.2), and parses each TSV cell as an RDF term, so the appended error text can't pass as a one-column row. N-Triples results may hold only triples, since Jena writes no comments or blank lines and the appended text can start with `#`, which N-Triples reads as a comment (P-4); a parse error is a failed query, never a short result. Every bulk query (P-9) goes through `FusekiClient.bulk_select`, which also catches a result that breaks off cleanly at a row boundary, or an error with no text appended: it runs the query as `{ { query } } UNION { BIND(true AS ?browl_end) }`, and fails a result whose last row isn't that end marker, or that binds `browl_end` on any other row; bulk queries mustn't use the variable. ARQ evaluates a `UNION`'s branches in order, streaming the first's rows before the second's, so the marker comes last: on Fuseki 6.2.0, in memory and on TDB2, after a result of over 20,000 rows, and after ordered, distinct and grouped ones. It costs nothing, unlike a second query that counts the rows, which would double each bulk query's time. The loading stage already checks that Fuseki serves as many triples as the store holds (P-8). |
 | Fuseki pauses for full garbage collections under page load | Resolved by S-6: the `System.gc()` calls P-3 saw came from Fuseki 6.2.0 allocating an unpooled 5 MB direct output buffer per response (Jena GH-4084). Fuseki's `jetty.xml` pools a 2 MB buffer instead, which removed them; pages went from 302 to 528 a second at 1 client, and from 573 to 769 at 16 (2.4). |
 | JPype quirks: thread safety of concurrent OWLAPI calls; Python–Java call overhead | Resolved by S-1: concurrent calls were safe but gave no extra throughput, so OWLAPI calls run on one thread (2.1). Call overhead is small ([S-1 findings](../research/S-1/README.md)). P-4 found three more, each handled: the JVM must start on the main thread, its signal handlers bypassed Uvicorn's graceful shutdown (`-Xrs`), and the OWLAPI fetched a fragment's `owl:imports` from their IRIs, web or `file:`, so the bridge refuses every document load but the fragment's own (2.1). |
 | An upload's `owl:imports` make ROBOT read local files (`file:`) or send requests from the app container (`http:`), and its errors can quote what it read | Found in P-7's review; narrowed by P-8: browl lists every import, fetches only `http` and `https` from public addresses, and gives ROBOT a catalog covering every import (2.4). Tested with a `file:` import and one at a local address. P-8's review showed that a crafted file can get an import past the listing; P-30 runs ROBOT and the OFN lister in a sandbox with no network and nothing secret, so such an import fails the job (2.4, [load flow](LOAD-FLOW.md)), checked in CI. P-22 protects the upload. |
@@ -3010,7 +3027,7 @@ checked 2026-11-16) tests for `OWLObjectCardinalityRestriction`, which covers `m
 ([2.4](#24-load-pipeline)), so what was asserted is lost to the store; P-7 keeps the upload on disk beside it, so the
 split needs no change to reasoning. The reasoned output isn't a superset of the upload: reasoning removes redundant
 and shortcut subclass axioms, so the asserted axioms come from the upload. Following §2.4's store layout (ontology in
-the default graph, imports in named graphs, queries merging every graph with `FROM`), the asserted ontology would stay
+the default graph, imports in named graphs, queries merging every graph), the asserted ontology would stay
 in the default graph and only the inferred axioms would go in a named graph of their own. Queries already merge every
 graph, so they see both unchanged. An axiom is inferred if its triples are in that graph and not in the default graph.
 Inferences are usually far fewer than asserted axioms, so the extra load time and store size that a named graph costs
@@ -3020,8 +3037,8 @@ explanation API) and cached.
 Deferred with U-39 and U-40 (decided after P-8): until then, a load with reasoning serves the reasoned ontology alone,
 and nothing is marked inferred. The split should cost little rework. The loading stage already loads files into graphs
 by name and checks every graph's count, so it gains one more file and graph, plus computing the inferred triples (the
-reasoned output's triples that aren't the upload's). Two things would change elsewhere: the `FROM` merge would apply
-whenever the store has any named graph, not only imports (`browl.fuseki.dataset_clause`), and whatever marks imported
+reasoned output's triples that aren't the upload's). Two things would change elsewhere: the merge would apply
+whenever the store has any named graph, not only imports (`browl.fuseki.dataset_graphs`), and whatever marks imported
 entities by graph must skip the inferred graph. One behavior to settle then: the merged view would bring back the
 shortcut `rdfs:subClassOf` links that reasoning removes, since they're asserted, so trees (P-12) would need to drop
 them again.

@@ -22,7 +22,8 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   - **No hand-written parsers** for SPARQL or other structured languages, in code or tests, and never regexes: use
     rdflib (`prepareQuery`/`parseQuery`, whose algebra gives a query's structure) or another dedicated parser.
     Building queries from `.rq` templates is fine, and so is a test fake comparing a query with the exact one it
-    expects. The regex parsers of Fuseki's results in `browl/rdf.py` predate this rule; #265 tracks replacing them.
+    expects. The regex parsers of Fuseki's results in `browl/rdf.py` predate this rule; [`DESIGN.md`](DESIGN.md) §2.2
+    says why they, and two regex scans of RDF text, stay.
 - **Module constants** go together at the top of the module, after the imports and the logger: public ones first,
   then private ones, each with a docstring or a short comment. Bring an existing module into line when you next change
   its constants.

@@ -100,7 +100,9 @@ class ColumnTree:
     note: str | None = None
 
 
-async def fetch_types(sparql: FusekiClient, dataset: str, iri: str, dataset_clause: str = "") -> IndividualTypes:
+async def fetch_types(
+    sparql: FusekiClient, dataset: str, iri: str, default_graphs: tuple[IRI, ...] = ()
+) -> IndividualTypes:
     """Return an individual's named types (`sparql/individual-types.rq`), for its tree.
 
     Raises:
@@ -108,8 +110,8 @@ async def fetch_types(sparql: FusekiClient, dataset: str, iri: str, dataset_clau
         RDFSyntaxError: The IRI isn't valid.
     """
     limit = MAX_ANCESTORS + 1  # one past, to know there are more; no ORDER BY, which would sort them all
-    query = filled_query(_TYPES, dataset_clause, {_ENTITY: f"<{IRI(iri)}>"}) + f"LIMIT {limit}\n"
-    result = await sparql.select(dataset, query)
+    query = filled_query(_TYPES, {_ENTITY: f"<{IRI(iri)}>"}) + f"LIMIT {limit}\n"
+    result = await sparql.select(dataset, query, default_graphs=default_graphs)
     column = result.variables.index("type")
     found: set[IRI] = set()  # each once: the imports' merge can repeat one
     for row in result.rows:

@@ -78,7 +78,7 @@ async def overview(sparql: FusekiClient, dataset: str, iri: str, annotated: bool
 
 async def _values(sparql: FusekiClient, dataset: str, iri: str) -> tuple[int, int]:
     """Fetch the values' axiom annotations as the page does; return the query's rows and characters."""
-    query = axioms.filled_query(annotations._VALUE_ANNOTATIONS, "", {"$entity": f"<{iri}>"})
+    query = axioms.filled_query(annotations._VALUE_ANNOTATIONS, {"$entity": f"<{iri}>"})
     try:
         result = await sparql.select(dataset, f"{query}LIMIT {annotations.MAX_AXIOM_ANNOTATIONS + 1}\n")
     except SparqlError:

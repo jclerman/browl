@@ -35,7 +35,7 @@ from browl import (
 )
 from browl.admins import AdminStore
 from browl.derived import DerivedReader, NotCurrentError
-from browl.fuseki import FusekiClient, dataset_clause, ping
+from browl.fuseki import FusekiClient, dataset_graphs, ping
 from browl.jobs import STATE_DB, JobContext, JobRunner, JobState, Stage, StageFunction
 from browl.pages import API_PATH, STATIC_DIR, PageFrame, SiteGate, derived_not_current
 from browl.prctl import forbid_inspection
@@ -87,11 +87,11 @@ async def _start_usage_table(tables: UsageTables, state: JobState, settings: Set
     if state.running:
         return  # a job's, or a rebuild's, end starts it
     try:
-        generation, clause = ready_store(state)
+        generation, graphs = ready_store(state)
     except NotCurrentError:
         return
     if await asyncio.to_thread(derived.is_current, settings.data_dir, generation, keys):
-        await tables.start(generation, clause)
+        await tables.start(generation, graphs)
 
 
 async def _remove_orphan_tokens(tokens: api_tokens.TokenStore, settings: Settings) -> None:
@@ -188,7 +188,7 @@ def create_app(
             async def on_ready(context: JobContext) -> None:
                 if build_tables:  # first, as it cancels an older generation's build, which reads its derived file
                     try:
-                        await tables.start(context.generation, dataset_clause(has_loaded_imports(context.imports)))
+                        await tables.start(context.generation, dataset_graphs(has_loaded_imports(context.imports)))
                     except Exception:
                         logger.exception("Couldn't start the usage table build of generation %d", context.generation)
                 await precache_stage.remove_previous(context)

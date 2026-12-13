@@ -14,13 +14,14 @@ import browl.imports
 import browl.loading
 from browl import derived
 from browl.derived import read_meta
-from browl.fuseki import UNION_FROM, FusekiAdmin, FusekiAdminError, FusekiClient, SparqlError, dataset_clause
+from browl.fuseki import UNION_GRAPHS, FusekiAdmin, FusekiAdminError, FusekiClient, SparqlError, dataset_graphs
 from browl.jobs import JobContext, Site, Stage
 from browl.jobtypes import ImportResult, StageError
 from browl.loading import LoaderProgress, count_store, dataset_name, loading_stage, store_path
 from browl.precache.keys import build_keys
 from browl.precache.stage import HOOKS
 from browl.process import Completed
+from browl.rdf import IRI
 from browl.settings import Settings
 from tests.conftest import DATA, find_robot_jar
 from tests.helpers import StaticServer, TestClient, fresh_generation, make_app, make_settings, turtle
@@ -28,7 +29,7 @@ from tests.helpers import StaticServer, TestClient, fresh_generation, make_app, 
 pytestmark = pytest.mark.anyio
 
 EX = "http://example.org/"
-COUNT = "SELECT (COUNT(*) AS ?n) {} WHERE {{ ?s ?p ?o }}"
+COUNT = "SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?o }"
 
 
 @pytest.fixture
@@ -72,9 +73,9 @@ def job(
     return context
 
 
-async def count(http: httpx2.AsyncClient, dataset: str, dataset_clause: str = "") -> int:
-    """Return how many triples a query with the dataset clause sees."""
-    result = await FusekiClient(http).select(dataset, COUNT.format(dataset_clause))
+async def count(http: httpx2.AsyncClient, dataset: str, default_graphs: tuple[IRI, ...] = ()) -> int:
+    """Return how many triples a query with these default graphs sees."""
+    result = await FusekiClient(http).select(dataset, COUNT, default_graphs=default_graphs)
     return int(result.rows[0][0].value)  # type: ignore[union-attr]
 
 
@@ -87,7 +88,7 @@ async def browl_datasets(http: httpx2.AsyncClient) -> list[str]:
 async def test_load_and_replace(settings: Settings, http: httpx2.AsyncClient, gzipped: bool) -> None:
     """Check a first load and its replacement, and the graphs: the ontology's, and each import's, gzipped or not.
 
-    The `FROM` clause merges them as a set; the replacement removes the previous dataset and its store.
+    `UNION_GRAPHS` merges them as a set; the replacement removes the previous dataset and its store.
     """
     ontology = f"@prefix ex: <{EX}> .\n<{EX}a> <{EX}p> <{EX}b> .\n<{EX}b> <{EX}p> <{EX}c> .\n"
     imported = f"<{EX}a> <{EX}p> <{EX}b> .\n<{EX}x> <{EX}p> <{EX}y> .\n"  # one triple the ontology also states
@@ -114,9 +115,9 @@ async def test_load_and_replace(settings: Settings, http: httpx2.AsyncClient, gz
     ]
     assert await browl_datasets(http) == [dataset_name(old)]
     assert await count(http, dataset_name(old)) == 2
-    assert await count(http, dataset_name(old), dataset_clause(True)) == 3
-    assert dataset_clause(False) == ""
-    assert UNION_FROM in dataset_clause(True)
+    assert await count(http, dataset_name(old), dataset_graphs(True)) == 3
+    assert dataset_graphs(False) == ()
+    assert dataset_graphs(True) == UNION_GRAPHS
 
     second = job(settings, new, f"<{EX}z> <{EX}p> <{EX}z> .\n")
     await loading_stage(second, http)
@@ -414,7 +415,7 @@ def test_app_loads_and_restarts(
 
         async def served() -> int:
             async with httpx2.AsyncClient(base_url=fuseki_url) as http:
-                return await count(http, dataset_name(generation), UNION_FROM)
+                return await count(http, dataset_name(generation), UNION_GRAPHS)
 
         assert client.portal.call(served) == 3 + 2 + 2
 

@@ -66,7 +66,7 @@ async def stored_counts(
     fuseki_url: str, settings: Settings, ntriples: bytes, imports: Mapping[str, bytes] | None = None
 ) -> Counter[AxiomKind]:
     """Return the axiom counts the pre-caching stage stores for an ontology's N-Triples, with its imports' by graph."""
-    async with loaded(fuseki_url, settings, {None: ntriples, **(imports or {})}, "") as store:
+    async with loaded(fuseki_url, settings, {None: ntriples, **(imports or {})}, ()) as store:
         with closing(connect(settings, store.generation)) as connection:
             return Counter(read_axiom_counts(connection))
 

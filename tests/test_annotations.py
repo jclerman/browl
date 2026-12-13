@@ -24,7 +24,7 @@ from browl.annotations import (
     group_annotations,
 )
 from browl.derived import EntityType
-from browl.fuseki import UNION_FROM, FusekiClient, SparqlError
+from browl.fuseki import UNION_GRAPHS, FusekiClient, SparqlError
 from browl.jobs import Stage
 from browl.links import EntityLink
 from browl.pages import MAX_IRI_CHARS, MAX_LANGUAGE_CHARS, MAX_LITERAL_CHARS, templates
@@ -106,8 +106,8 @@ def literal(lexical: str, language: str | None = None) -> LiteralValue:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(("clause", "imported"), [("", True), (UNION_FROM, False)], ids=["own", "with-imports"])
-async def test_fetch(fuseki_url: str, dataset: str, clause: str, imported: bool) -> None:
+@pytest.mark.parametrize(("graphs", "imported"), [((), True), (UNION_GRAPHS, False)], ids=["own", "with-imports"])
+async def test_fetch(fuseki_url: str, dataset: str, graphs: tuple[IRI, ...], imported: bool) -> None:
     """Check which triples are annotations.
 
     Each built-in annotation property's are, and a property's declared both an annotation and an object property; not
@@ -115,7 +115,7 @@ async def test_fetch(fuseki_url: str, dataset: str, clause: str, imported: bool)
     characteristic, such as `owl:TransitiveProperty`) or (with the imports) in an import.
     """
     async with httpx2.AsyncClient(base_url=fuseki_url) as http:
-        pairs = await fetch_annotations(FusekiClient(http), dataset, A, clause)
+        pairs = await fetch_annotations(FusekiClient(http), dataset, A, graphs)
     properties = {property_ for property_, _ in pairs}
     expected = {
         f"{RDFS}label",

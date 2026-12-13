@@ -420,9 +420,9 @@ async def _individual_types(request: Request, state: JobState, individual: Entit
 
     The column then has no tree for them.
     """
-    generation, clause = ready_store(state)
+    generation, graphs = ready_store(state)
     try:
-        return await fetch_types(request.app.state.sparql, dataset_name(generation), individual.iri, clause)
+        return await fetch_types(request.app.state.sparql, dataset_name(generation), individual.iri, graphs)
     except SparqlTimeoutError as error:  # not a fault in browl: no traceback
         logger.error("Couldn't read the types of %s for its hierarchy column: %s", logged_iri(individual.iri), error)
     except (SparqlError, RDFSyntaxError):
