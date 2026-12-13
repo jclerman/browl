@@ -24,7 +24,7 @@ import pytest
 from pydantic import Secret, SecretBytes, SecretStr
 
 import browl
-from browl import derived
+from browl import derived, urls
 from browl.derived import Meta
 from browl.fuseki import FusekiClient
 from browl.jobs import JobContext
@@ -585,6 +585,16 @@ def test_entities_reads_its_query(settings: Settings) -> None:
     """Check that the entity list is a file the entities hook's key covers."""
     [entities] = [hook for hook in HOOKS if hook.name == "entities"]
     assert "entity-list.rq" in closure(entities.module).files
+
+
+def test_entities_key_covers_urls() -> None:
+    """Check that the entities hook's key covers `browl.urls`, so a change to the URL form rebuilds sites' entity URLs.
+
+    An upgrade that changes which characters are escaped would otherwise leave existing sites with URLs in the old form,
+    which lookup no longer finds (#229).
+    """
+    [entities] = [hook for hook in HOOKS if hook.name == "entities"]
+    assert urls.__name__ in closure(entities.module).modules
 
 
 async def test_uncovered_reports(package: tuple[str, Path], settings: Settings) -> None:

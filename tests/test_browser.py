@@ -69,6 +69,8 @@ pytestmark = pytest.mark.usefixtures("data_dir")
 EX = "http://example.org"
 SPECIAL = f"{EX}/vocab#f{{g}}"
 """A hash IRI whose fragment has characters RFC 3987 forbids, which Turtle can't hold."""
+SPECIAL_PATH = f"{EX}/a|b^c"
+"""An IRI whose path has characters RFC 3987 forbids, which only some browsers escape (#229)."""
 
 TITLE = "Routing tests"
 """The ontology's title, its home page's heading."""
@@ -80,11 +82,11 @@ NO_JS = pytest.mark.browser_context_args(java_script_enabled=False)
 
 
 def routing_entities() -> tuple[str, list[tuple[str, EntityType]]]:
-    """Return `tests/data/routing.ttl`'s ontology IRI and classes, and `SPECIAL`."""
+    """Return `tests/data/routing.ttl`'s ontology IRI and classes, `SPECIAL` and `SPECIAL_PATH`."""
     graph = rdflib.Graph().parse(DATA / "routing.ttl")
     ontology = str(next(graph.subjects(RDF.type, OWL.Ontology)))
     classes = sorted(str(iri) for iri in graph.subjects(RDF.type, OWL.Class))
-    return ontology, [(iri, EntityType.CLASS) for iri in [*classes, SPECIAL]]
+    return ontology, [(iri, EntityType.CLASS) for iri in [*classes, SPECIAL, SPECIAL_PATH]]
 
 
 def run_job(server: LiveServer) -> None:
@@ -316,13 +318,50 @@ def test_fetch_error(page: Page, server: LiveServer) -> None:
     expect(page).to_have_title("Error")
 
 
-def test_iri_redirect_special_fragment(page: Page, server: LiveServer, request: pytest.FixtureRequest) -> None:
-    """Check that the fallback route's redirect for a hash IRI with `{` `}` in its fragment lands on the entity."""
-    if in_webkit(page):
-        reason = "WebKit escapes `{` `}` in a redirect's fragment, which the lookup doesn't match (#229)"
-        request.applymarker(pytest.mark.xfail(reason=reason, raises=AssertionError, strict=True))
-    page.goto(f"{server.url}/_browl/iri?iri={urllib.parse.quote(SPECIAL, safe='')}")
+@pytest.mark.parametrize(
+    "path",
+    [f"/_browl/iri?iri={urllib.parse.quote(SPECIAL, safe='')}", "/example.org/vocab#f{g}"],
+    ids=["redirect", "typed"],
+)
+def test_special_fragment_found(page: Page, server: LiveServer, path: str) -> None:
+    """Check that a hash IRI with `{` `}` in its fragment is found, from the fallback route's redirect or a typed URL.
+
+    The redirect's fragment is escaped, as stored; a typed one is raw in both Chromium and WebKit, and the hash route
+    escapes it the same way (#229).
+    """
+    page.goto(f"{server.url}{path}")
     expect(page.locator("main h1")).to_have_text(SPECIAL)
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/example.org/a|b^c", "/example.org/a%7Cb%5Ec", f"/_browl/iri?iri={urllib.parse.quote(SPECIAL_PATH, safe='')}"],
+    ids=["typed", "escaped", "redirect"],
+)
+def test_special_path_found(page: Page, server: LiveServer, path: str) -> None:
+    """Check that an IRI with `|` `^` in its path is found, typed raw or escaped, or from the fallback route's redirect.
+
+    Browsers differ in which of them they escape, and the lookup escapes the rest (#229).
+    """
+    page.goto(f"{server.url}{path}")
+    expect(page.locator("main h1")).to_have_text(SPECIAL_PATH)
+
+
+def test_special_path_link(page: Page, server: LiveServer) -> None:
+    """Check that a link to an IRI with `|` `^` raw in its path finds it, whichever the browser escapes (#229)."""
+    page.goto(f"{server.url}/example.org/onto")
+    page.evaluate(
+        """href => {
+            const link = document.createElement("a");
+            link.href = href;
+            link.id = "special-path";
+            link.textContent = "special";
+            document.body.append(link);
+        }""",
+        "/example.org/a|b^c",
+    )
+    page.locator("#special-path").click()
+    expect(page.locator("main h1")).to_have_text(SPECIAL_PATH)
 
 
 # htmx on the admin status (P-5, A-5)
