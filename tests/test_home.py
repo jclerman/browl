@@ -10,7 +10,6 @@ from collections.abc import Callable, Iterator
 import httpx2
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 import browl.home
 import browl.overview
@@ -21,7 +20,7 @@ from browl.jobs import JobContext, JobState, Stage, StageFunction
 from browl.jobtypes import ImportResult, Reasoner
 from browl.pages import MAX_IRI_CHARS, MAX_LITERAL_CHARS
 from browl.rdf import IRI, OWL, RDF, RDFS
-from tests.helpers import connect, derived_stage, fuseki_dataset, make_app, no_value_annotations
+from tests.helpers import TestClient, connect, derived_stage, fuseki_dataset, make_app, no_value_annotations
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 

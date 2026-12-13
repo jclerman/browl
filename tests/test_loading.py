@@ -8,7 +8,6 @@ from pathlib import Path
 
 import httpx2
 import pytest
-from fastapi.testclient import TestClient
 
 import browl.fuseki
 import browl.imports
@@ -24,7 +23,7 @@ from browl.precache.stage import HOOKS
 from browl.process import Completed
 from browl.settings import Settings
 from tests.conftest import DATA, find_robot_jar
-from tests.helpers import StaticServer, fresh_generation, make_app, make_settings, turtle
+from tests.helpers import StaticServer, TestClient, fresh_generation, make_app, make_settings, turtle
 
 pytestmark = pytest.mark.anyio
 

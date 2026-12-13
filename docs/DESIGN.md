@@ -116,7 +116,7 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 
 | Requirement | Priority |
 | --- | --- |
-| **O-1** · The service starts with one command (`make up`). It runs as three containers: the app, Fuseki, and the sandbox that runs ROBOT (P-30). Each release's images are published (GHCR), so it can also run without building them (#239), from the compose file packaged with browl, which runs the images of its own version (#240). _(S-4; was a single container)_ | v1 |
+| **O-1** · The service starts with one command (`make up`). It runs as three containers: the app, Fuseki, and the sandbox that runs ROBOT (P-30). Each release's images are published (GHCR), so it can also run without building them (#239), from the compose file packaged with browl, which runs the images of its own version (#240), with the `browl` command (`browl up`, `browl demo`; #241). _(S-4; was a single container)_ | v1 |
 | **O-2** · `BASE_URL` (where the service is served) is set per deployment. IRIs under it get their native paths. _(Q1c)_ | v1 |
 | **O-3** · The reserved prefix for the service's own pages is configurable, defaults to `_browl`, and must start with `_`. _(Q1d)_ | v1 |
 | **O-4** · The ordered list of name annotation properties (default: `rdfs:label` first) is configurable and is used for both display names and search. _(Q18a)_ | v1 |
@@ -2476,7 +2476,13 @@ record, in case a page is ever cached in a bad state (2.13).
   `MAX_TOKENS` (100). Its last use is recorded to within a minute (`LAST_USED_STEP`), so a busy client writes the
   database at most once a minute. _(P-33)_
 - `AUTH_DISABLED=true` turns authentication off for development. It logs a prominent warning at startup and is never the
-  default. _(Q16)_
+  default. _(Q16)_ `browl demo` (#241) sets it too, which O-7 allows: the demo enables it explicitly, in a Compose
+  project of its own with none of a deployment's settings, and listens on `127.0.0.1` only (2.12). Anyone who can reach
+  that port, other users of the computer included, is an admin; the demo is for trying browl, not serving an ontology.
+  With authentication off, the API, which then needs no token, sends no CORS headers, so another site's page can't
+  read it, and the app answers only to `BASE_URL`'s host, `localhost`, `127.0.0.1` and `[::1]`
+  (`TrustedHostMiddleware`, outermost), so a site whose domain re-resolves to this machine (DNS rebinding) can't
+  reach it as same-origin.
 
 How it works (P-22, `browl.auth`):
 
@@ -2577,14 +2583,26 @@ sdist; #240), which runs the published images (#239) tagged `BROWL_IMAGE_TAG`, e
 package writes it over the file's placeholder, `0.0.0` (poetry-dynamic-versioning's substitution). Only releases have
 published images. The repo's `docker-compose.yml`, for development, includes that file with `docker/build.yml`, which
 builds each service from source instead, under Compose's own image names (`browl-app`, …), as CI's and the release
-workflow's Bake builds do. Either way the app's `.env` is the project directory's. In a clone, `--env-file` doesn't stop
-Compose reading that `.env` to interpolate the included file: the named file's values win, and `.env` fills in the rest.
-Compose reads a few variables of its own from `.env`, not browl settings: `BROWL_PORT`, the app's host port;
-`FUSEKI_HEAP` and `FUSEKI_MEM_LIMIT` (2.4); and `SANDBOX_MEM_LIMIT`, the sandbox's memory limit, none by default, which
-must hold `REASONER_MAX_HEAP` plus about 0.5 GiB. Upgrading a stack from before P-30 leaves its earlier uploads on the
-`data` volume, hidden under the `jobs` mount; with the stack stopped (`docker compose stop`, as removing the mount point
-breaks a running app's mount), remove them with `docker run --rm -v browl_data:/old browl-app rm -rf /old/uploads` (for
-the Compose project `browl`).
+workflow's Bake builds do. Either way the app's `.env` is the project directory's, or the file `BROWL_ENV_FILE` names.
+In a clone, `--env-file` doesn't stop Compose reading that `.env` to interpolate the included file: the named file's
+values win, and `.env` fills in the rest. Compose reads a few variables of its own from `.env`, not browl settings:
+`BROWL_PORT`, the app's host port; `FUSEKI_HEAP` and `FUSEKI_MEM_LIMIT` (2.4); and `SANDBOX_MEM_LIMIT`, the sandbox's
+memory limit, none by default, which must hold `REASONER_MAX_HEAP` plus about 0.5 GiB. Upgrading a stack from before
+P-30 leaves its earlier uploads on the `data` volume, hidden under the `jobs` mount; with the stack stopped (`docker
+compose stop`, as removing the mount point breaks a running app's mount), remove them with `docker run --rm -v
+browl_data:/old browl-app rm -rf /old/uploads` (for the Compose project `browl`).
+
+The `browl` command (`browl/cli.py`, #241; `[project.scripts]`) runs the packaged file, so a pip or pipx install of
+browl needs nothing but Docker. It imports none of the app, only click, the standard library, `browl.jobtypes` and
+`browl.routes` (the paths it uses, from which the app's routes take theirs), so it needs none of the app's dependencies
+(#257). Before
+starting anything it checks for Docker, a recent enough Compose and a running daemon, and that the images are a
+release's, so they're published. A deployment is the current directory, with its `.env` (or `--env-file`'s, which the
+app reads through `BROWL_ENV_FILE`) and `docker-compose.override.yml`, if any. `browl demo` is a separate stack
+(`browl/deploy/demo.yml`), in a Compose project of its own, so its volumes are apart from a deployment's: on localhost
+only, with authentication off (2.11) and none of a deployment's settings, and nothing restarts with Docker, so the
+auth-off demo doesn't outlive a reboot. The commands and their options are in `browl/cli.py` and the operator manual
+(`docs/manual/operator.md`).
 
 ### 2.13 URL space for the service's own pages
 
@@ -2601,7 +2619,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | `static/…` | CSS, htmx, hash-IRI script, page-tabs, tree and search-box scripts |
 | `admin/…` | Upload, status, admin list, sign-in and sign-out |
 | `admin/sign-in?next=…`, `admin/oidc-callback`, `admin/sign-out` | Sign-in with Google, Google's redirect back, and sign-out (a POST): the admin routes anyone may use ([2.11](#211-authentication-and-admins), P-22) |
-| `admin/upload` | The upload form (A-2, A-3) and the load job's status. The form is parsed as it streams in, the file written straight to the jobs volume, never held whole in memory or spooled to a temporary file; its reasoner field must come before its file. The job is claimed only once the file's name has been checked and its first 8 KiB found to look like the syntax the name says, so a malformed request or a mislabelled, OWL/XML or non-gzip compressed file leaves the served ontology alone; a gzipped file's start is decompressed for the check (P-29a). A post a browser sent from another site's page (by `Sec-Fetch-Site`) is refused, against CSRF (P-6). While a job runs, the form is disabled, and a post (e.g. from a page loaded earlier) is refused with 409. With JS, `static/upload.js` sends the form from the page (an `XMLHttpRequest`, for its upload progress; htmx's swaps don't fit a response that's a redirect or a whole refusal page): under the form, a progress bar and the bytes sent of the file's size, and the Upload button disabled from the click until the response, so a large upload can't be sent twice (a second post would be refused, and the browser would abandon the first). The response's redirect is then followed, as by the plain form; a refused upload's page takes the place of the page's content, polling while a job runs. The status doesn't poll while the form is sent, so a poll can't find a refused upload's job ended and load the page afresh, losing the refusal. Without JS (U-17), the plain form posts (P-31) |
+| `admin/upload` | The upload form (A-2, A-3) and the load job's status. The form is parsed as it streams in, the file written straight to the jobs volume, never held whole in memory or spooled to a temporary file; its reasoner field must come before its file. The job is claimed only once the file's name has been checked and its first 8 KiB found to look like the syntax the name says, so a malformed request or a mislabelled, OWL/XML or non-gzip compressed file leaves the served ontology alone; a gzipped file's start is decompressed for the check (P-29a). A post a browser sent from another site's page (by `Sec-Fetch-Site`) is refused, against CSRF (P-6). While a job runs, the form is disabled, and a post (e.g. from a page loaded earlier) is refused with 409. With JS, `static/upload.js` sends the form from the page (an `XMLHttpRequest`, for its upload progress; htmx's swaps don't fit a response that's a redirect or a whole refusal page): under the form, a progress bar and the bytes sent of the file's size, and the Upload button disabled from the click until the response, so a large upload can't be sent twice (a second post would be refused, and the browser would abandon the first). The response's redirect is then followed, as by the plain form; a refused upload's page takes the place of the page's content, polling while a job runs. The status doesn't poll while the form is sent, so a poll can't find a refused upload's job ended and load the page afresh, losing the refusal. Without JS (U-17), the plain form posts (P-31). A client that accepts JSON and not HTML, such as the `browl` command (#241), gets a refused upload's reason as JSON, `{"detail": …}`, with the same status |
 | `admin/status` | The load job's outcome (running, ready or failed), start time and elapsed time. A stepper: a box per stage, each the same width, colored by its state (done, running, not started, failed, or skipped, as reasoning is without a reasoner), with an icon, the state's label, a tooltip saying what the stage does (`browl.job_view.STAGE_LABELS`), the reasoner's name under reasoning's, and how long the stage took, or the current one's time so far (P-31). Below it, a details panel for the running stage: its label and time so far, what it's doing (`detail`, and the IRI it's on, `detail_iri`), and a progress bar when it can tell how far it has got (P-31). Then the failure's reason, the uploaded file (name, syntax, size), the triple count and the imports, collapsed unless one was dropped (A-5, A-6); and once the job has ended, "After publishing": a panel for each background build still running, such as the usage table's (P-27c), with its time so far and progress, or a line saying it failed (P-31). An HTML fragment for htmx requests (`HX-Request`), which polls itself while a job runs (a poll that finds the job ended gets `HX-Redirect` to a fresh GET of the page it's on, the upload page if `HX-Current-URL` has its path, else the status page; `static/job-status.js` then stops the polls, as a later poll's redirect would abort the fresh page's navigation, #203), and while a background build runs, with `?background`, which gets no redirect; else a page, which polls the same way, or refreshes itself while a job runs if JS is off (P-5) |
 | `admin/tokens` | _(P-33)_ The admin's own API tokens ([2.11](#211-authentication-and-admins)): a form to create one, which the response shows once, and a list of them, with when each was created and last used, each with Revoke (a POST to `admin/tokens/revoke`, which asks first, as Remove on the admins page does). With `AUTH_DISABLED`, no one owns a token, so none is made |
 | `admin/docs`, `admin/openapi.json` | FastAPI's API docs (Swagger UI only, no ReDoc), as admin routes, so admin sign-in covers them; moved from FastAPI's default root paths, where they would shadow ontology entities. Swagger UI loads its assets from a CDN at an exact pinned version: an accepted exception to the no-CDN rule ([2.2](#22-libraries-and-components)), for admin pages and the public API docs, `api/v1/docs`, only, checked by Subresource Integrity (P-5, P-33) |
@@ -2683,7 +2701,8 @@ Settled in P-33:
   ([2.11](#211-authentication-and-admins)). Later, an "api-access" permission on a role of its own (name TBD) replaces
   that check. Without either, 401 with a JSON body.
 - **CORS.** `api/v1/` responses send `Access-Control-Allow-Origin: *` without credentials, so a page on another site
-  can call the public routes, and the others with a token; a session cookie is never sent cross-origin.
+  can call the public routes, and the others with a token; a session cookie is never sent cross-origin. With
+  `AUTH_DISABLED`, when no route needs a token, they send no CORS headers, and preflights aren't approved (2.11).
 - **Errors and availability.** Errors are JSON (FastAPI's `{"detail": …}`): an unknown IRI is 404, a bad parameter
   400, and an unexpected error 500, without its details, with the CORS header too (`browl.api.server_error`, which
   Starlette calls outside the middleware). Failing to record a token's last use is logged, not an error. While no

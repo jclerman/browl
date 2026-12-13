@@ -1,6 +1,6 @@
-# A small demo ontology for the manual's screenshots (scripts/manual_screenshots.py): a title, labels, synonyms,
-# definitions with a source, a deprecated class, a property hierarchy, defined classes for the reasoner, axioms
-# nested deeply enough to break across lines, and individuals.
+# A small demo ontology, which `browl demo` loads and the manual's screenshots show (scripts/manual_screenshots.py): a
+# title, labels, synonyms, definitions with a source, a deprecated class, a property hierarchy, defined classes for the
+# reasoner, axioms nested deeply enough to break across lines, and individuals.
 @prefix : <https://example.org/pets/> .
 @prefix pets: <https://example.org/pets/> .
 @prefix dcterms: <http://purl.org/dc/terms/> .

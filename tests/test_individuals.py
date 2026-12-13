@@ -7,7 +7,6 @@ from contextlib import closing
 
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from playwright.sync_api import Locator, Page, expect
 
 import browl.individuals
@@ -16,7 +15,7 @@ from browl.derived import ALL_INDIVIDUALS, EntityType
 from browl.individuals import MAX_MEMBER_TYPES, PAGE_MEMBERS, read_member_page
 from browl.jobs import Stage
 from browl.usage_tab import UsageTab
-from tests.helpers import LiveServer, connect, derived_stage, make_app
+from tests.helpers import LiveServer, TestClient, connect, derived_stage, make_app
 from tests.test_browser import PHONE_FONTS, PHONE_WIDTHS, assert_fits_phone, expect_beside, settled
 from tests.test_lookup import HASH_SCRIPT
 

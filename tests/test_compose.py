@@ -29,14 +29,7 @@ VERSION = "9.8.7"
 WHEEL = f"browl-{VERSION}-py3-none-any.whl"
 SDIST = f"browl-{VERSION}.tar.gz"
 PRINT_PACKAGED_FILE = 'from importlib.resources import files; print(files("browl") / "deploy" / "docker-compose.yml")'
-"""The operator manual's command to print an installed browl's packaged compose file."""
-
-
-@pytest.fixture(scope="session")
-def compose() -> None:
-    """Skip the test (fail it in CI) if `docker compose`, which `config` needs without a daemon, is missing."""
-    if shutil.which("docker") is None or subprocess.run(["docker", "compose", "version"], check=False).returncode:
-        skip_or_fail("no `docker compose`")
+"""Prints an installed browl's packaged compose file, the one the `browl` command runs (`browl.cli.COMPOSE_FILE`)."""
 
 
 @pytest.fixture(scope="session")
@@ -52,14 +45,17 @@ def environment(**env: str) -> dict[str, str]:
     return kept | env
 
 
-def config(project: Path, file: Path | None = None, **env: str) -> dict[str, Any]:
-    """Return the config `docker compose config` resolves for `file`, with `project` as its project directory.
+def config(project: Path, *files: Path, name: str | None = None, **env: str) -> dict[str, Any]:
+    """Return the config `docker compose config` resolves for `files`, run in `project`.
 
-    With no `file`, Compose finds its default file in `project`. Its variables come from `project`'s `.env`, if any,
-    and `env`.
+    `project` is the project directory, as for `browl up`, and with no `files`, Compose finds its default file there.
+    The variables come from its `.env`, if any, and `env`. With `name` (`-p`), as for `browl demo`, the project
+    directory is the first file's instead.
     """
-    files = ["-f", str(file), "--project-directory", str(project)] if file else []
-    command = ["docker", "compose", *files, "config", "--format", "json"]
+    options = ["-p", name] if name else ["--project-directory", str(project)] if files else []
+    for file in files:
+        options += ["-f", str(file)]
+    command = ["docker", "compose", *options, "config", "--format", "json"]
     result = subprocess.run(command, check=False, capture_output=True, text=True, env=environment(**env), cwd=project)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
@@ -205,10 +201,10 @@ def test_check_wheel_refuses_another_version(built: Path) -> None:
 
 
 def test_installed_package_runs_its_release(compose: None, built: Path, tmp_path: Path) -> None:
-    """The operator manual's commands: the installed wheel's file, run from a directory with a `.env`, runs its release.
+    """The installed wheel's packaged file, run from a directory with a `.env`, runs its release.
 
-    The manual's command prints the packaged file of a (non-editable) install; with `--project-directory`, that
-    directory's `.env` sets the app's settings.
+    The file is in the (non-editable) install, and with `--project-directory`, as `browl up` runs it, that directory's
+    `.env` sets the app's settings.
     """
     venv = tmp_path / "venv"
     run(tmp_path, sys.executable, "-m", "venv", "--without-pip", str(venv))
@@ -270,9 +266,10 @@ def test_development_file_bakes_the_images(buildx: None, tmp_path: Path) -> None
 
 
 def test_sandbox_is_defined_once(compose: None, tmp_path: Path) -> None:
-    """Only the packaged file defines the sandbox beyond its image or build: a security boundary that mustn't drift.
+    """Only the packaged file defines the sandbox beyond its image, build or restart policy: a security boundary.
 
     The compose files are the tracked YAML files with top-level `services`, read as written, without interpolation.
+    The demo's (`browl/deploy/demo.yml`) changes only the restart policy, which doesn't touch it.
     """
     tracked = subprocess.run(
         ["git", "ls-files", "*.yml", "*.yaml"], cwd=ROOT, check=True, capture_output=True, text=True
@@ -285,6 +282,6 @@ def test_sandbox_is_defined_once(compose: None, tmp_path: Path) -> None:
         command = ["docker", "compose", "-f", str(ROOT / name), "config", *options]
         result = subprocess.run(command, check=False, capture_output=True, text=True, env=environment(), cwd=tmp_path)
         assert result.returncode == 0, result.stderr
-        if json.loads(result.stdout)["services"].get("sandbox", {}).keys() - {"image", "build"}:
+        if json.loads(result.stdout)["services"].get("sandbox", {}).keys() - {"image", "build", "restart"}:
             defining.add(name)
     assert defining == {PACKAGED_NAME}

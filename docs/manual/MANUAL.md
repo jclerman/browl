@@ -29,6 +29,6 @@ can of course be all three.
 
 ## About the screenshots
 
-The screenshots show a small demo ontology, [`screenshots/pets.ttl`](screenshots/pets.ttl), loaded with ELK.
-[`scripts/manual_screenshots.py`](../../scripts/manual_screenshots.py) retakes them; retake them when the pages they
-show change.
+The screenshots show a small demo ontology, [`pets.ttl`](../../browl/deploy/pets.ttl), loaded with ELK, as `browl demo`
+loads it. [`scripts/manual_screenshots.py`](../../scripts/manual_screenshots.py) retakes them; retake them when the
+pages they show change.

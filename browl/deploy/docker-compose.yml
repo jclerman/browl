@@ -1,6 +1,7 @@
 # browl's services (DESIGN.md §2.1, O-1), from the published images; the repo's docker-compose.yml builds them from
 # source. The images' tag is BROWL_IMAGE_TAG, else the package's version, which building browl writes over the 0.0.0
-# (pyproject.toml's substitution). Settings (§2.12) come from the project directory's .env; see .env.example.
+# (pyproject.toml's substitution). Settings (§2.12) come from the project directory's .env, or the file BROWL_ENV_FILE
+# names, as `browl --env-file` sets it; see .env.example. `browl` (browl/cli.py) runs this file.
 name: browl
 
 # The sandbox's socket, on the `sandbox` volume.
@@ -17,7 +18,7 @@ services:
   app:
     image: &app-image ghcr.io/jclerman/browl:${BROWL_IMAGE_TAG:-0.0.0}
     env_file:
-      - path: .env
+      - path: ${BROWL_ENV_FILE:-.env}
         required: false
     environment:
       SANDBOX_SOCKET: *sandbox-socket

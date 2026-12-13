@@ -36,6 +36,7 @@ ALLOWED_BROWL = frozenset(
         "browl.prctl",  # by browl.render_worker, to die with the web process (`die_with_parent`)
         "browl.rdf",
         "browl.render_worker",
+        "browl.routes",  # by browl.settings, for RESERVED_PREFIX's default (standard library only)
         "browl.settings",  # by browl.names
         "browl.tasks",
         "browl.usage_axioms",
@@ -88,7 +89,8 @@ class Unused(Renderer):
         raise AssertionError("rendered")
 
 settings = Settings.model_validate({"BASE_URL": "http://example.org/", "AUTH_DISABLED": True, "DATA_DIR": sys.argv[1]})
-with TestClient(create_app(settings, renderer=Unused(), stages={}, usage_tables=False)) as client:
+app = create_app(settings, renderer=Unused(), stages={}, usage_tables=False)
+with TestClient(app, base_url="http://example.org") as client:
     client.get("/_browl/health")
 print(jpype.isJVMStarted())
 """

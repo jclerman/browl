@@ -11,7 +11,6 @@ from pathlib import Path
 
 import httpx2
 import pytest
-from fastapi.testclient import TestClient
 from pydantic import TypeAdapter, ValidationError
 
 import browl.annotations
@@ -30,7 +29,7 @@ from browl.jobs import Stage
 from browl.links import EntityLink
 from browl.pages import MAX_IRI_CHARS, MAX_LANGUAGE_CHARS, MAX_LITERAL_CHARS, templates
 from browl.rdf import IRI, OWL, RDF, RDFS, XSD
-from tests.helpers import derived_stage, fuseki_dataset, make_app, no_axioms, no_value_annotations
+from tests.helpers import TestClient, derived_stage, fuseki_dataset, make_app, no_axioms, no_value_annotations
 
 NS = "http://example.org/ann#"
 SKOS = "http://www.w3.org/2004/02/skos/core#"

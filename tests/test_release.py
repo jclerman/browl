@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from browl import cli
 from tests.conftest import skip_or_fail
 from tests.test_version import ROOT, commit, copy_scripts, isolate_git, run, tag
 
@@ -53,6 +54,7 @@ def test_grammar_matches_pyproject() -> None:
     pattern = re.compile(pyproject["tool"]["poetry-dynamic-versioning"]["pattern"])
     matches = {name: pattern.search(name) for name in TAGS}
     assert {name: bool(match) for name, match in matches.items()} == TAGS
+    assert {name: bool(cli.RELEASE.fullmatch(name)) for name in TAGS} == TAGS
     assert grep_grammar("RELEASE_TAG", list(TAGS)) == [name for name, accepted in TAGS.items() if accepted]
     assert grep_grammar("FINAL_TAG", list(TAGS)) == [
         name for name, match in matches.items() if match and match["stage"] is None

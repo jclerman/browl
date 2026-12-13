@@ -4,10 +4,9 @@ import re
 from html.parser import HTMLParser
 
 import pytest
-from fastapi.testclient import TestClient
 
 from browl.swagger_ui import SWAGGER_UI_INTEGRITY, SWAGGER_UI_URL, SWAGGER_UI_VERSION
-from tests.helpers import make_app
+from tests.helpers import TestClient, make_app
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 

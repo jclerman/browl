@@ -13,7 +13,6 @@ from typing import Any
 import httpx2
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 import browl.hierarchy
 import browl.hierarchy_column
@@ -23,7 +22,7 @@ from browl.fuseki import UNION_FROM, FusekiClient, SelectResult, SparqlError, Sp
 from browl.hierarchy import CHILD_PAGE
 from browl.hierarchy_column import MAX_COLUMN_DEPTH, MORE_TYPES, NO_NAMED_TYPE, IndividualTypes, fetch_types
 from browl.rdf import IRI, OWL, RDF, Literal
-from tests.helpers import connect, derived_stage, fuseki_dataset, make_app, make_settings
+from tests.helpers import TestClient, connect, derived_stage, fuseki_dataset, make_app, make_settings
 from tests.test_trees import (
     CLASS_EDGES,
     CLASSES,

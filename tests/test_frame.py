@@ -10,7 +10,6 @@ from time import monotonic
 
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 import browl.pages
 from browl.derived import EntityType, NotCurrentError
@@ -23,7 +22,7 @@ from browl.pages import (
     STATIC_DIR,
     TREES,
 )
-from tests.helpers import AUTH_ON, LOADED_AT, derived_stage, make_app
+from tests.helpers import AUTH_ON, LOADED_AT, TestClient, derived_stage, make_app
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 

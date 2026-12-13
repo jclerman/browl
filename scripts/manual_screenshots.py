@@ -1,8 +1,8 @@
 """Take the manual's screenshots (docs/manual/screenshots/) from a running browl, signed in as a seed admin.
 
-Uploads the demo ontology, `docs/manual/screenshots/pets.ttl`, with ELK, then captures the pages the manual shows, and
-creates two API tokens to show the API tokens page. Run it against a throwaway stack, never one serving a real
-ontology, since it replaces the ontology and signs in without Google:
+Uploads the demo ontology, `browl/deploy/pets.ttl` (`browl demo`'s), with ELK, then captures the pages the manual
+shows, and creates two API tokens to show the API tokens page. Run it against a throwaway stack, never one serving a
+real ontology, since it replaces the ontology and signs in without Google:
 
     BROWL_PORT=127.0.0.1:8765 docker compose -p browl-manual -f docker-compose.yml -f override.yml up -d --build --wait
     BROWL_SESSION_KEY="$(docker compose -p browl-manual exec -T app cat /data/session.key)" \
@@ -34,7 +34,7 @@ from browl.auth import SESSION_COOKIE
 logger = logging.getLogger(__name__)
 
 SCREENSHOTS = Path(__file__).resolve().parent.parent / "docs" / "manual" / "screenshots"
-ONTOLOGY = SCREENSHOTS / "pets.ttl"
+ONTOLOGY = Path(__file__).resolve().parent.parent / "browl" / "deploy" / "pets.ttl"
 NAMESPACE = "https://example.org/pets/"
 VIEWPORT: ViewportSize = {"width": 1280, "height": 800}
 LOAD_TIMEOUT_MS = 180_000

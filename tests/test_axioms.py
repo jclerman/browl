@@ -9,7 +9,6 @@ from typing import Any, NamedTuple
 import httpx2
 import jpype
 import pytest
-from fastapi.testclient import TestClient
 from pydantic import TypeAdapter
 
 import browl.lookup
@@ -20,7 +19,7 @@ from browl.fuseki import CONSTRUCT_MAX_BYTES, UNION_FROM, FusekiClient
 from browl.jobs import Stage
 from browl.owl import TokenKind
 from browl.rdf import OWL, RDF, RDFS, XSD, XSD_LEXICAL_FORMS
-from tests.helpers import boxed, derived_stage, fuseki_dataset, make_app
+from tests.helpers import TestClient, boxed, derived_stage, fuseki_dataset, make_app
 
 pytestmark = pytest.mark.usefixtures("jvm")
 

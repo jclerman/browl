@@ -9,14 +9,13 @@ from typing import NamedTuple
 
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from browl import search, search_page
 from browl.derived import EntityType, NotCurrentError
 from browl.pages import MAX_NAME_CHARS
 from browl.search import MAX_QUERY_CHARS, SearchQuery, SearchResults
 from browl.search_page import COUNT_TO, LAST_PAGE, PAGE_SIZE, Marked, _split, marked_length, value_offset
-from tests.helpers import derived_stage, make_app
+from tests.helpers import TestClient, derived_stage, make_app
 from tests.test_trees import loaded
 
 pytestmark = pytest.mark.usefixtures("data_dir")
