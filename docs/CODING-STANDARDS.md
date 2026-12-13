@@ -19,6 +19,10 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   [`CONTRIBUTING.md`](../CONTRIBUTING.md) lists the tools.
 - **Reuse before writing.** Use the standard library or a well-maintained package where one does the job. Write your
   own only for a good reason (e.g. performance, quality, trustworthiness), and say why in the PR.
+  - **No hand-written parsers** for SPARQL or other structured languages, in code or tests, and never regexes: use
+    rdflib (`prepareQuery`/`parseQuery`, whose algebra gives a query's structure) or another dedicated parser.
+    Building queries from `.rq` templates is fine, and so is a test fake comparing a query with the exact one it
+    expects. The regex parsers of Fuseki's results in `browl/rdf.py` predate this rule; #265 tracks replacing them.
 - **Module constants** go together at the top of the module, after the imports and the logger: public ones first,
   then private ones, each with a docstring or a short comment. Bring an existing module into line when you next change
   its constants.
@@ -60,9 +64,16 @@ instructions specific to coding agents. Requirements and architecture are in [`D
 - Tests that need Java and `robot.jar` use the `java` fixture, e.g. to run ROBOT or the OFN conversion in a child
   process; tests that call the OWLAPI in the test process use `jvm`, which also starts the JVM. Tests that need Fuseki
   use the `fuseki_url` fixture: a Fuseki at `BROWL_TEST_FUSEKI_URL`, or one the tests start from `docker/fuseki` with
-  Docker (built by the tests, unless `BROWL_TEST_FUSEKI_IMAGE` names an image already built, as CI does). `make test`
+  Docker (built by the tests, unless `BROWL_TEST_FUSEKI_IMAGE` names an image already built, as CI does). Other apps
+  from `make_app` get `empty_fuseki`, a healthy Fuseki with no data. It runs queries on rdflib. A test fails if it sends
+  `empty_fuseki` a request it can't answer, or looks up the host `fuseki` (`tests/fuseki_guard.py`, #255). `make test`
   downloads the pinned `robot.jar` once (`make robot-jar`), and on macOS the tests find Java 21 when `JAVA_HOME` is
   unset. Locally, these tests are skipped when their needs are missing; in CI they fail instead, so CI runs every test.
+- **HTTP mocking:** to fake an HTTP service, give its client an `httpx2.MockTransport`, as `make_app`'s
+  `fuseki_transport` and `oidc_transport` take one. Use pytest-httpx2 (respx for `httpx2`) only for a client that can
+  neither take a transport nor be tested against a local server; browl has none yet. Don't mock `fetch_client`
+  (`browl/imports.py`): its address checks sit below the layer pytest-httpx2 patches, so test it against local servers,
+  as `tests/test_imports.py` does. Why: [#255's review](https://github.com/jclerman/browl/issues/255#issuecomment-7665289559).
 - Test what only a browser shows (scripts such as `static/hash.js`, htmx, `<noscript>` fallbacks) with Playwright
   (pytest-playwright): have such tests use the `page` fixture and the `live_server` fixture, which serves an app on a
   free local port, since a browser can't reach the `TestClient`. Hold or stub responses with `page.route`, so tests of

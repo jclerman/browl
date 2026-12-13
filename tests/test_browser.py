@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
 import rdflib
 from fastapi import FastAPI, Response
@@ -1058,7 +1059,6 @@ def box(locator: Locator) -> FloatRect:
 
 PANEL = re.compile(r"[?&]panel=1(&|$)")
 OVERVIEW_TEXT = "Logical axioms"
-USAGE_TEXT = "The usages can't be shown just now."  # the tests' app has no Fuseki
 
 
 def tab(page: Page, name: str) -> Locator:
@@ -1071,11 +1071,20 @@ def one_page_toggle(page: Page) -> Locator:
     return page.get_by_label("Scroll as one page")
 
 
+def expect_usage_none(page: Page) -> None:
+    """Check that the tab panel shows the Usage panel's "None.", as from the tests' empty Fuseki (`empty_fuseki`).
+
+    It looks in the Usage panel's content (`section.usage`), since the Overview can say "None." too.
+    """
+    expect(page.get_by_role("tabpanel").locator("section.usage")).to_contain_text("None.")
+
+
 def expect_selected(page: Page, name: str) -> None:
-    """Check that a tab is the selected one, and labels the tab panel."""
+    """Check that a tab, by part of its name ("Usage"), is the selected one, and labels the tab panel."""
+    selected = tab(page, name).get_attribute("id") or ""
     for other in page.get_by_role("tablist").get_by_role("tab").all():
-        expect(other).to_have_attribute("aria-selected", "true" if other.inner_text() == name else "false")
-    expect(page.get_by_role("tabpanel")).to_have_attribute("aria-labelledby", tab(page, name).get_attribute("id") or "")
+        expect(other).to_have_attribute("aria-selected", "true" if other.get_attribute("id") == selected else "false")
+    expect(page.get_by_role("tabpanel")).to_have_attribute("aria-labelledby", selected)
 
 
 @NO_JS
@@ -1086,7 +1095,7 @@ def test_tabs_without_javascript(page: Page, server: LiveServer) -> None:
     tab(page, "Usage").click()
     expect(page).to_have_url(f"{server.url}/example.org/plain?tab=usage")
     expect_selected(page, "Usage")
-    expect(page.get_by_role("tabpanel")).to_contain_text(USAGE_TEXT)
+    expect_usage_none(page)
     tab(page, "Overview").click()
     expect(page).to_have_url(f"{server.url}/example.org/plain")
     expect(page.get_by_role("tabpanel")).to_contain_text(OVERVIEW_TEXT)
@@ -1100,7 +1109,7 @@ def test_tab_swaps_panel(page: Page, server: LiveServer) -> None:
     with page.expect_request(PANEL) as request:
         tab(page, "Usage").click()
     assert query_of(request.value.url) == {"tab": ["usage"], "panel": ["1"]}
-    expect(page.get_by_role("tabpanel")).to_contain_text(USAGE_TEXT)
+    expect_usage_none(page)
     expect_selected(page, "Usage")
     expect(page).to_have_url(f"{server.url}/example.org/plain?tab=usage")
     assert marked(page)
@@ -1205,7 +1214,7 @@ def test_usage_label_fills_in(page: Page, server: LiveServer) -> None:
     expect(page.get_by_role("tabpanel")).to_contain_text(OVERVIEW_TEXT)
     with page.expect_request(PANEL):
         tab(page, "Usage").click()
-    expect(page.get_by_role("tabpanel")).to_contain_text(USAGE_TEXT)
+    expect_usage_none(page)
     expect(tab(page, "Usage")).to_have_attribute("aria-selected", "true")
     expect(tab(page, "Usage")).to_have_text("Usage (7)")
     expect(page).to_have_url(f"{server.url}/example.org/plain?tab=usage")
@@ -1288,7 +1297,7 @@ def test_tab_panel_failure_loads_page(page: Page, server: LiveServer, failure: s
     tab(page, "Usage").click()
     expect(page).to_have_url(f"{server.url}/example.org/plain?tab=usage")
     expect_selected(page, "Usage")
-    expect(page.get_by_role("tabpanel")).to_contain_text(USAGE_TEXT)
+    expect_usage_none(page)
 
 
 def test_hash_entity_tabs(page: Page, server: LiveServer) -> None:
@@ -1307,7 +1316,7 @@ def test_hash_entity_tabs(page: Page, server: LiveServer) -> None:
         "tab": ["usage"],
         "panel": ["1"],
     }
-    expect(page.get_by_role("tabpanel")).to_contain_text(USAGE_TEXT)
+    expect_usage_none(page)
     expect(page).to_have_url(f"{server.url}/example.org/vocab?tab=usage#Gamma")
     page.reload()
     expect(page.locator("main h1")).to_have_text(f"{EX}/vocab#Gamma")
@@ -1357,7 +1366,7 @@ def test_tabs_under_policy(page: Page, server: LiveServer) -> None:
     watch_policy(page)
     page.goto(f"{server.url}/example.org/plain")
     tab(page, "Usage").click()
-    expect(page.get_by_role("tabpanel")).to_contain_text(USAGE_TEXT)
+    expect_usage_none(page)
     assert violations(page) == []
 
 
@@ -1420,7 +1429,7 @@ UNBROKEN = "y" * 300
 
 @pytest.fixture
 def annotated(server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> LiveServer:
-    """Return the server, every entity's Overview showing the same annotations, and no axioms (it has no Fuseki).
+    """Return the server, every entity's Overview showing the same annotations, and no axioms (no Fuseki data).
 
     The groups, in order: `rdfs:label` (two values), `LONG_PROPERTY` (an unbroken literal), `rdfs:comment` (a long
     value), `rdfs:seeAlso` (a short and a long web IRI).
@@ -2635,7 +2644,7 @@ def test_other_tab_fills_frame(page: Page, varied: LiveServer) -> None:
     panel = page.get_by_role("tabpanel")
     overview = box(panel)
     tab(page, "Usage").click()
-    expect(panel).to_contain_text(USAGE_TEXT)
+    expect_usage_none(page)
     assert box(panel) == overview
     panel.evaluate("(each) => each.insertAdjacentHTML('beforeend', '<p>line</p>'.repeat(200))")
     assert overflows(panel)
@@ -2819,16 +2828,20 @@ def test_usage_tab_narrow(page: Page, paged: LiveServer) -> None:
     assert_fits(page)
 
 
-def test_usage_label_fills_in_on_usage_tab(page: Page, server: LiveServer) -> None:
+def test_usage_label_fills_in_on_usage_tab(page: Page, live_server: Callable[[FastAPI], LiveServer]) -> None:
     """Check that the label of a Usage tab served without its count fills in, the tab staying selected.
 
-    The label's fetch is its own, not the selected tab's, which isn't fetched again.
+    The tab is served without its count when the count fails, as here, where Fuseki fails every query. The label's
+    fetch is its own, not the selected tab's, which isn't fetched again.
     """
+    failing = httpx2.MockTransport(lambda request: httpx2.Response(503, text="Service Unavailable"))
+    server = live_server(make_app(failing, BASE_URL="http://localhost:8000/", **AUTH_ON))
+    run_job(server)
     page.route(
         re.compile(r"/_browl/usage-count\?"), lambda route: route.fulfill(body="Usage (7)", content_type="text/html")
     )
     page.goto(f"{server.url}/example.org/plain?tab=usage")
-    expect(page.get_by_role("tabpanel")).to_contain_text(USAGE_TEXT)
+    expect(page.get_by_role("tabpanel")).to_contain_text("The usages can't be shown just now.")
     expect(tab(page, "Usage (7)")).to_be_visible()
     expect_selected(page, "Usage (7)")
     expect(page).to_have_url(f"{server.url}/example.org/plain?tab=usage")

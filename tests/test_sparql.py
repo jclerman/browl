@@ -142,7 +142,6 @@ def test_shortcuts_need_some_restriction(filler: str, deleted: bool) -> None:
     assert ((URIRef("http://example.org/s/X"), namespace.RDFS.subClassOf, shared) in graph) is not deleted
 
 
-@pytest.mark.filterwarnings("ignore:Dataset.*is deprecated:DeprecationWarning")  # rdflib's query code calls them
 def test_count_triples() -> None:
     """Check that the triple count gives the default graph's on a row with no graph, and each named graph's."""
     a, p, b, c, g = (URIRef(f"http://example.org/{name}") for name in "apbcg")

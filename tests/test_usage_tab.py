@@ -52,6 +52,7 @@ from tests.helpers import (
     TestClient,
     boxed,
     connect,
+    fills,
     fuseki_dataset,
     loaded,
     make_app,
@@ -703,12 +704,12 @@ def limit_store(types: str, annotations: str = "") -> UsageStore:
 
     def fuseki(request: httpx2.Request) -> httpx2.Response:
         query = httpx2.QueryParams(request.content.decode())["query"]
-        if "?iri rdf:type ?type" in query:
+        if fills(browl.usage_tab._TYPES, browl.usage_tab._NO_IRIS, query):
             text = types
-        elif "owl:annotatedSource ?subject" in query:
+        elif fills(browl.usage_tab._ANNOTATIONS, browl.usage_tab._NO_ANNOTATED, query):
             text = annotations
         else:
-            text = ""
+            raise AssertionError(f"fetch_usage_fragments sent another query: {query}")
         return httpx2.Response(200, text=text, headers={"Content-Type": "application/n-triples"})
 
     client = httpx2.AsyncClient(transport=httpx2.MockTransport(fuseki), base_url="http://fuseki")

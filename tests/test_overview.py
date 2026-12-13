@@ -21,7 +21,7 @@ from browl.annotations import AnnotationGroup, IRIValue
 from browl.axioms import Fragment, fetch_fragment
 from browl.derived import EntityType
 from browl.frames import frame_groups
-from browl.fuseki import CONSTRUCT_MAX_BYTES, UNION_FROM, FusekiClient, SparqlError
+from browl.fuseki import CONSTRUCT_MAX_BYTES, UNION_FROM, FusekiClient, SparqlError, filled_query
 from browl.jobs import JobState, Stage
 from browl.jobtypes import ImportResult
 from browl.links import EntityLink
@@ -456,10 +456,11 @@ def test_dataset_clause(
 async def test_failed_query_cancels_other() -> None:
     """Check that when one of the fragment's two first queries fails, the other is cancelled, and the error raised."""
     started, cancelled = asyncio.Event(), asyncio.Event()
+    symmetric = filled_query(browl.axioms._SYMMETRIC, "", {"$entity": f"<{IRI}>"})
 
     async def fuseki(request: httpx2.Request) -> httpx2.Response:
         query = urllib.parse.parse_qs((await request.aread()).decode())["query"][0]
-        if "VALUES ?predicate" in query:  # entity-symmetric.rq: hangs
+        if query == symmetric:  # hangs; the others fail
             started.set()
             try:
                 await asyncio.sleep(60)

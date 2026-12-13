@@ -34,6 +34,7 @@ from typing import Any
 import httpx2
 import jpype
 import pytest
+import rdflib.plugins.sparql
 from fastapi import FastAPI
 from playwright.sync_api import Browser, BrowserType, CDPSession, Page, Playwright, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
@@ -41,7 +42,7 @@ from playwright.sync_api import Error as PlaywrightError
 from browl import render_worker
 from browl.settings import Settings
 from tests import stress
-from tests.helpers import LiveServer, StaticServer, new_test_dataset
+from tests.helpers import STAND_IN_FAILURES, LiveServer, StaticServer, new_test_dataset
 
 ROOT = Path(__file__).parent.parent
 DATA = Path(__file__).parent / "data"
@@ -57,8 +58,8 @@ MACOS_JAVA_HOME = "/usr/libexec/java_home"
 FIXTURE_MARKS = {"java": "java", "fuseki_url": "fuseki", "browser": "browser"}
 """The mark each of these fixtures gives the tests that use it."""
 
-# `pytester` for the tests that run pytest on tests of their own.
-pytest_plugins = ["pytester", "tests.leaks"]
+# `pytester` for the tests that run pytest on tests of their own; `tests.fuseki_guard` refuses lookups of `fuseki`.
+pytest_plugins = ["pytester", "tests.leaks", "tests.fuseki_guard"]
 
 
 STRAY_MARKS = pytest.StashKey[str]()
@@ -104,6 +105,27 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> Generator[None]:
     yield
     if stress.SHUFFLE_SEED is not None:
         items[:] = stress.shuffle(items, lambda item: item.nodeid.split("::")[0], stress.SHUFFLE_SEED)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def no_graph_loading() -> Iterator[None]:
+    """Keep rdflib from downloading the graphs a query's dataset clause names, for the stand-in Fuseki's queries.
+
+    `helpers.empty_answer` runs them on rdflib, which by default fetches each graph in a `FROM` clause, such as
+    `browl.fuseki.UNION_FROM`'s, that the dataset doesn't hold.
+    """
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(rdflib.plugins.sparql, "SPARQL_LOAD_GRAPHS", False)
+        yield
+
+
+@pytest.fixture(autouse=True)
+def stand_in_answered() -> Iterator[None]:
+    """Fail a test whose stand-in Fuseki (`helpers.empty_fuseki`) couldn't answer a request, even if the app went on."""
+    STAND_IN_FAILURES.clear()
+    yield
+    if STAND_IN_FAILURES:
+        pytest.fail(f"{STAND_IN_FAILURES[0]} ({len(STAND_IN_FAILURES)} unanswered requests in all)", pytrace=False)
 
 
 def pytest_report_header() -> list[str]:

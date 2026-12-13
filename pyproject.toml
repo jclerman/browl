@@ -137,6 +137,10 @@ verbosity_assertions = 2
 filterwarnings = [
     # pytest-base-url, which pytest-playwright uses, defines a session fixture as a method.
     "ignore:Session-scoped fixtures defined as instance methods:pytest.PytestRemovedIn10Warning",
+    # rdflib's own query code calls its deprecated Dataset methods, as the stand-in Fuseki runs queries on it
+    # (`tests/helpers.py`, `empty_answer`): https://github.com/RDFLib/rdflib/issues/3475. Remove this once a release
+    # includes its fix, https://github.com/RDFLib/rdflib/pull/3477.
+    "ignore:Dataset.*is deprecated:DeprecationWarning",
     # Fail the run if a test leaves a SQLite connection open (#200); wrap each in `closing`. On Python 3.13+, collecting
     # an unclosed connection warns. The first filter makes that warning an exception; raised during collection, pytest
     # reports it as unraisable, and the second filter makes that report an error. Collection may come in a later test,

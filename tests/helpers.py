@@ -4,6 +4,7 @@ import asyncio
 import base64
 import concurrent.futures
 import contextlib
+import functools
 import http.server
 import itertools
 import json
@@ -27,11 +28,14 @@ import jpype
 import pytest
 import uvicorn
 from fastapi import FastAPI, testclient
+from rdflib import Dataset
+from rdflib.plugins.sparql import prepareQuery
+from rdflib.plugins.sparql.sparql import Query
 
 from browl import auth, derived, render_worker, search
 from browl.app import create_app
 from browl.derived import DerivedReader
-from browl.fuseki import END_VARIABLE, TSV, FusekiClient
+from browl.fuseki import END_VARIABLE, NTRIPLES, TSV, FusekiClient, filled_query
 from browl.imports import OWL_IMPORTS
 from browl.jobs import JobContext, StageFunction
 from browl.jobtypes import ImportResult, Reasoner
@@ -50,6 +54,7 @@ from browl.settings import Settings
 from browl.urls import URLMapper
 from browl.usages import UsageStore
 from tests import stress
+from tests.fuseki_guard import DEFAULT_FUSEKI_HOST
 
 AUTH_ON = {
     "AUTH_DISABLED": False,
@@ -61,6 +66,9 @@ AUTH_ON = {
 
 TEST_URL = "http://example.org"
 """`make_settings`'s `BASE_URL`, without the path: where `TestClient` sends its requests."""
+STAND_IN_FAILURES: list[str] = []
+"""The requests the stand-in Fuseki couldn't answer (`empty_fuseki`), which `conftest.stand_in_answered` fails for."""
+_EMPTY_DATASET = Dataset()
 
 
 class TestClient(testclient.TestClient):
@@ -74,12 +82,31 @@ class TestClient(testclient.TestClient):
         super().__init__(app, base_url=base_url, **kwargs)
 
 
+def empty_reply(request: render_worker.Request) -> render_worker.Reply | None:
+    """Return the reply to a request with no triples, as from `empty_fuseki`, without the JVM; else None.
+
+    It's the reply `browl.render_worker.handle` gives, which `test_helpers.test_empty_reply` checks.
+    """
+    match request:
+        case render_worker.OverviewRequest(ntriples=""):
+            return render_worker.OverviewReply(axioms=[])
+        case render_worker.UsageRequest(subject="", general="", annotations="", assertions="", subjects=subjects):
+            return render_worker.UsageReply(by_subject={subject: [] for subject in subjects}, general=[])
+    return None
+
+
 class LocalRenderer(Renderer):
-    """Renders in the test process, whose JVM the `jvm` fixture starts, as a render worker would, its reply as JSON."""
+    """Renders in the test process, whose JVM the `jvm` fixture starts, as a render worker would, its reply as JSON.
+
+    Without the JVM, a request with no triples, as from `empty_fuseki`, gets `empty_reply`.
+    """
 
     async def call(self, request: bytes) -> render_worker.Reply:
         """Render a request here (`browl.render_worker.handle`), and return its reply, through JSON as a worker's."""
-        reply = render_worker.handle(render_worker.REQUEST.validate_json(request))
+        parsed = render_worker.REQUEST.validate_json(request)
+        if not jpype.isJVMStarted() and (empty := empty_reply(parsed)) is not None:
+            return empty
+        reply = render_worker.handle(parsed)
         return render_worker.REPLY.validate_json(render_worker.REPLY.dump_json(reply))
 
 
@@ -98,11 +125,15 @@ def make_app(
 ) -> FastAPI:
     """Return an app with `make_settings(**overrides)` and the transports given, rendering in the test process.
 
-    Its renderer is a `LocalRenderer`. Its load jobs run no background stages, unless `real_stages`, when they run the
-    app's own; it builds no usage tables unless `usage_tables`.
+    Without a `fuseki_transport` or a `FUSEKI_URL` override, an app whose `FUSEKI_URL` is at `DEFAULT_FUSEKI_HOST`
+    gets `empty_fuseki`'s (`tests.fuseki_guard`). Its renderer is a `LocalRenderer`. Its load jobs run no background
+    stages, unless `real_stages`, when they run the app's own; it builds no usage tables unless `usage_tables`.
     """
+    settings = make_settings(**overrides)
+    if fuseki_transport is None and "FUSEKI_URL" not in overrides and settings.fuseki_url.host == DEFAULT_FUSEKI_HOST:
+        fuseki_transport = httpx2.MockTransport(empty_fuseki)
     return create_app(
-        make_settings(**overrides),
+        settings,
         fuseki_transport=fuseki_transport,
         oidc_transport=oidc_transport,
         renderer=LocalRenderer(),
@@ -457,43 +488,37 @@ SCAN_RESULT = (
 """The usage table's scan (`usage-scan.rq`): x SubClassOf A, x's label, and a blank subject's triple naming A."""
 
 
-AXIOM_COUNT_QUERIES = {
-    "SELECT ?predicate ?class (COUNT(*) AS ?count)": ("?predicate", "?class", "?count"),
-    "SELECT ?kind (COUNT(*) AS ?count)": ("?kind", "?count"),
-    "SELECT ?s (COUNT(*) AS ?count)": ("?s", "?count"),
-    "SELECT ?property ?type": ("?property", "?type"),
+CANNED_ANSWERS = {
+    frozenset({"subject", "predicate", "object", END_VARIABLE}): SCAN_RESULT,
+    frozenset({"triples"}): "?triples\n3\n",
+    frozenset({"entity", "type", END_VARIABLE}): ENTITY_RESULT,
+    frozenset({"node", "predicate", "object", "blank", "parent", END_VARIABLE}): OWNER_MAP_RESULT,
+    frozenset({"entity", "name", "property", "value", END_VARIABLE}): NAME_RESULT,
+    frozenset({"entity", "property", "value", END_VARIABLE}): VALUES_RESULT,
+    frozenset({"sub", "property", END_VARIABLE}): SUB_RESULT,
+    frozenset({"child", "relation", "parent", END_VARIABLE}): EDGE_RESULT,
+    frozenset({"individual", "class", END_VARIABLE}): MEMBER_RESULT,
+    frozenset({"ontology", "property", "value", END_VARIABLE}): ONTOLOGY_RESULT,
 }
-"""The axiom counts' queries' SELECT clauses, and their columns."""
+"""`answer`'s canned results, by the variables of the query they answer (a bulk query's with `END_VARIABLE`)."""
 
 
 def answer(query: str) -> str:
-    """Return a stubbed Fuseki's answer to a query, by its variables.
+    """Return a stubbed Fuseki's answer to a query: the canned result for its variables, as rdflib reads them.
 
-    The entities', names', annotation values', sub-properties', edges', owner map's, usage scan's, else the header's.
+    A query with none (`CANNED_ANSWERS`), such as the axiom counts', gets its result on no data (`empty_answer`).
     """
-    if "?subject ?predicate ?object" in query:
-        return SCAN_RESULT
-    if "?triples" in query:
-        return "?triples\n3\n"
-    if "?entity ?type" in query:
-        return ENTITY_RESULT
-    if "?node ?predicate" in query:
-        return OWNER_MAP_RESULT
-    if "?entity ?name" in query:
-        return NAME_RESULT
-    if "?entity ?property ?value" in query:
-        return VALUES_RESULT
-    if "?sub ?property" in query:
-        return SUB_RESULT
-    if "?child ?relation" in query:
-        return EDGE_RESULT
-    if "?individual ?class" in query:
-        return MEMBER_RESULT
-    # The axiom counts' queries (browl.precache.axiom_counts), by their SELECT clause: none.
-    for select, names in AXIOM_COUNT_QUERIES.items():
-        if select in query:
-            return "\t".join([*names, f"?{END_VARIABLE}"]) + "\n" + "\t" * len(names) + "true\n"
-    return ONTOLOGY_RESULT
+    variables = frozenset(str(variable) for variable in _prepared(query).algebra.get("PV", ()))
+    return CANNED_ANSWERS.get(variables) or empty_answer(query)[1]
+
+
+def fills(template: str, placeholder: str, query: str) -> bool:
+    """Return whether a query is a template with a placeholder filled, as `browl.fuseki.filled_query` fills it.
+
+    It compares the query with the template's text around the placeholder, with no dataset clause.
+    """
+    before, after = filled_query(template, "", {}).split(placeholder)
+    return query.startswith(before) and query.endswith(after)
 
 
 def fuseki(*bodies: str, queries: list[str] | None = None) -> httpx2.AsyncClient:
@@ -514,6 +539,68 @@ def fuseki(*bodies: str, queries: list[str] | None = None) -> httpx2.AsyncClient
         return httpx2.Response(200, headers={"Content-Type": TSV}, content=body)
 
     return httpx2.AsyncClient(base_url="http://fuseki:3030", transport=httpx2.MockTransport(handler))
+
+
+class StandInError(Exception):
+    """`empty_fuseki` got a request it can't answer as Fuseki would."""
+
+
+def empty_fuseki(request: httpx2.Request) -> httpx2.Response:
+    """Answer as a healthy Fuseki with no data: `make_app`'s stand-in when a test gives no Fuseki of its own.
+
+    A query gets its result on no data (`empty_answer`); the ping succeeds; the admin protocol has no datasets, and
+    adding or removing one succeeds.
+
+    Raises:
+        StandInError: It can't answer the request: another path, or a query rdflib can't run. The error is also recorded
+            (`STAND_IN_FAILURES`), so the test fails even if the app takes it in its stride.
+    """
+    path = request.url.path
+    if request.method == "POST" and path.endswith("/sparql"):
+        content_type, body = empty_answer(urllib.parse.parse_qs(request.content.decode())["query"][0])
+        return httpx2.Response(200, headers={"Content-Type": content_type}, text=body)
+    if path == "/$/ping":
+        return httpx2.Response(200)
+    if path == "/$/datasets" and request.method == "GET":
+        return httpx2.Response(200, json={"datasets": []})
+    if path.startswith("/$/datasets") and request.method in ("POST", "DELETE"):
+        return httpx2.Response(200)
+    raise _stand_in_error(f"empty_fuseki has no answer to {request.method} {path}")
+
+
+def empty_answer(query: str) -> tuple[str, str]:
+    """Return a query's content type and result on a dataset with no data, as Fuseki sends them, run on rdflib.
+
+    A SELECT query's result is TSV, its terms in N-Triples form; a CONSTRUCT or DESCRIBE query's is N-Triples. rdflib
+    mustn't download the graphs a dataset clause names (`conftest.no_graph_loading`).
+
+    Raises:
+        StandInError: rdflib can't parse or run the query, or it's of another kind. The error is also recorded, as
+            `empty_fuseki`'s are.
+    """
+    try:
+        result = _EMPTY_DATASET.query(_prepared(query))
+        if result.type == "SELECT":
+            lines = ["\t".join(f"?{variable}" for variable in result.vars or ())]
+            lines += ["\t".join("" if term is None else term.n3() for term in row) for row in result]
+            return TSV, "".join(f"{line}\n" for line in lines)
+        if result.type in ("CONSTRUCT", "DESCRIBE"):
+            return NTRIPLES, result.serialize(format="nt").decode()
+    except Exception as error:
+        raise _stand_in_error(f"rdflib couldn't run a query ({error!r}): {query}") from error
+    raise _stand_in_error(f"empty_answer doesn't answer {result.type} queries: {query}")
+
+
+@functools.cache
+def _prepared(query: str) -> Query:
+    """Return a query as rdflib parses it, once per text, as tests send the same queries often."""
+    return prepareQuery(query)
+
+
+def _stand_in_error(message: str) -> StandInError:
+    """Return an error for the stand-in Fuseki to raise, and record it (`STAND_IN_FAILURES`)."""
+    STAND_IN_FAILURES.append(message)
+    return StandInError(message)
 
 
 def job(settings: Settings, generation: int, imports: list[ImportResult] | None = None) -> JobContext:
