@@ -76,7 +76,7 @@ from browl.tabs import (
     with_query,
 )
 from browl.tasks import task_group
-from browl.urls import FALLBACK_PATH, fallback_path
+from browl.urls import FALLBACK_PATH, fallback_path, uri_fragment, uri_path
 from browl.usage_tab import (
     POLL_S,
     USAGE_LABEL,
@@ -202,16 +202,17 @@ def request_path(request: Request) -> str:
     """Return a request's path from the app's root, in URI form, as the `entity` table stores paths.
 
     That's the raw path (`raw_path`, which Uvicorn and Starlette's test client always send), not Starlette's
-    percent-decoded one, less the root path. Uvicorn prepends the root path to the raw path, as to the decoded one, and
-    a client may send it too; it's removed only when the raw path decodes to the whole decoded path, so a raw path a
-    server didn't prepend it to is kept whole.
+    percent-decoded one, less the root path, with any characters a browser may or may not have escaped (such as `|`)
+    escaped (`uri_path`, #229). Uvicorn prepends the root path to the raw path, as to the decoded one, and a client may
+    send it too; it's removed only when the raw path decodes to the whole decoded path, so a raw path a server didn't
+    prepend it to is kept whole.
     """
     scope = request.scope
     root = link_root(scope)
     text = scope["raw_path"].decode("latin-1")
     if root and text.startswith(root) and urllib.parse.unquote(text) == scope["path"]:
         text = text[len(root) :]
-    return text
+    return uri_path(text.encode("latin-1"))
 
 
 @dataclass(frozen=True)
@@ -460,8 +461,7 @@ async def entity_by_iri(request: Request, iri: str = "") -> Response:
     if entity.path == fallback_path(prefix, iri) or len(own) < len(found.entities):
         own_found = dataclasses.replace(found, entities=own)
         return await _page(request, state, prefix, own_found, query, _TabUrls(fallback_path(prefix, iri)))
-    # Not a RedirectResponse, which would percent-encode characters such as `|` that stored URLs keep. A known tab is
-    # kept.
+    # Not a RedirectResponse, which escapes its URL: stored URLs are in URI form already. A known tab is kept.
     known = query.tab in {tab.slug for tab in _tabs(found.members)}
     params = [(TAB_PARAM, query.tab)] if known and query.tab is not None else []
     if query.tab in PAGED_TABS:
@@ -488,11 +488,13 @@ async def hash_entity(request: Request, path: str = "", fragment: str = "") -> R
     """Serve the page for a hash URL, given its path and fragment in URI form, for the hash-IRI script (U-13).
 
     The script shows the page's main content in place of its own page's. Other query parameters, such as the tab, are
-    the hash URL's own.
+    the hash URL's own. The path and fragment are put in the form the `entity` table stores (`uri_path`,
+    `uri_fragment`), as browsers escape different characters in a fragment (#229).
     """
     query = read_tab_query(request)
     if not path or not fragment or query is None:
         return not_found(request)
+    path, fragment = uri_path(path), uri_fragment(fragment)
     state = await request.app.state.jobs.current()
     found = await read_derived(request, lambda connection: _find(connection, path, fragment), state)
     if not found.entities:
@@ -523,7 +525,7 @@ async def entity_page(request: Request) -> Response:
         context = {"hash_script": _hash_script(request, prefix, path, prefix_only=True, home=root_target)}
         return templates.TemplateResponse(request, "hash.html", context)
     if root_target is not None:
-        # Temporary and not stored, as the next load can move the home page. Not a RedirectResponse, which would
-        # percent-encode characters such as `|` that stored URLs keep.
+        # Temporary and not stored, as the next load can move the home page. Not a RedirectResponse, which escapes its
+        # URL: stored URLs are in URI form already.
         return Response(status_code=302, headers={"Location": root_target, "Cache-Control": "no-store"})
     return not_found(request)

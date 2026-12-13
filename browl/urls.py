@@ -1,8 +1,9 @@
 """The IRI → URL mapping (DESIGN.md §2.3): the path and fragment of each entity's page on the site.
 
 Paths are relative to `BASE_URL`, and in URI form, as a link's `href` or a request's raw path has them: an IRI's
-non-ASCII characters, and the ASCII ones a browser would escape, are percent-encoded as UTF-8 (RFC 3987 §3.1), and its
-existing percent-escapes are kept as they are.
+non-ASCII characters, and the ASCII ones any browser would escape, are percent-encoded as UTF-8 (RFC 3987 §3.1), and its
+existing percent-escapes are kept as they are. Requests' paths and fragments are put in the same form before they're
+looked up (`uri_path`, `uri_fragment`).
 """
 
 import functools
@@ -24,11 +25,13 @@ _IRI = re.compile(
     re.DOTALL,
 )
 
-# The printable ASCII characters a browser escapes in a URL's path (WHATWG URL, path percent-encode set; and `\`, which
-# a browser would read as `/`) and in its fragment (fragment percent-encode set). Everything else in printable ASCII
-# stays as it is, `%` included; control and non-ASCII characters are escaped.
-_ESCAPED_IN_PATH = ' "#<>?`{}\\'
-_ESCAPED_IN_FRAGMENT = ' "<>`'
+# The printable ASCII characters any browser escapes in a URL's path (WHATWG URL, path percent-encode set; `^` and `|`,
+# which Chromium and WebKit escape too; and `\`, which a browser would read as `/`) and in its fragment (fragment
+# percent-encode set; and `\ ^ { | }`, which WebKit escapes in a redirect's), so a URL in this form is what browsers
+# send (#229). Everything else in printable ASCII stays as it is, `%` included; control and non-ASCII characters are
+# escaped.
+_ESCAPED_IN_PATH = ' "#<>?^`{|}\\'
+_ESCAPED_IN_FRAGMENT = ' "<>\\^`{|}'
 _ALWAYS_SAFE = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-~"  # never escaped by `quote`
 _PATH_SAFE = "".join(chr(c) for c in range(0x21, 0x7F) if chr(c) not in _ESCAPED_IN_PATH + _ALWAYS_SAFE)
 _FRAGMENT_SAFE = "".join(chr(c) for c in range(0x21, 0x7F) if chr(c) not in _ESCAPED_IN_FRAGMENT + _ALWAYS_SAFE)
@@ -67,7 +70,7 @@ class URLMapper:
         self.reserved_prefix = reserved_prefix
         self._host = base_url.host
         self._port = None if base_url.port == _DEFAULT_PORTS[base_url.scheme] else base_url.port
-        self._path = base_url.path.rstrip("/") if base_url.path else ""
+        self._path = uri_path(base_url.path).rstrip("/") if base_url.path else ""
 
     def __call__(self, iri: str) -> EntityURL:
         """Return an IRI's URL on the site (DESIGN.md §2.3), by the first rule that applies.
@@ -101,7 +104,7 @@ class URLMapper:
             return self._fallback(iri)
         path = match["path"]
         if not _PATH_AS_IS.fullmatch(path):  # most paths need no escaping, and this is quicker to check
-            path = _to_uri(path, _PATH_SAFE)
+            path = uri_path(path)
         path = path or "/"
         if host == self._host and port == self._port and (path == self._path or path.startswith(self._path + "/")):
             url_path = path[len(self._path) :] or "/"
@@ -118,7 +121,7 @@ class URLMapper:
             return self._fallback(iri)
         if urllib.parse.unquote(url_path).split("/", 2)[1] == self.reserved_prefix:
             return self._fallback(iri, reserved=True)
-        return EntityURL(url_path, None if fragment is None else _to_uri(fragment, _FRAGMENT_SAFE))
+        return EntityURL(url_path, None if fragment is None else uri_fragment(fragment))
 
     def _fallback(self, iri: str, reserved: bool = False) -> EntityURL:
         return EntityURL(fallback_path(self.reserved_prefix, iri), None, reserved)
@@ -160,6 +163,16 @@ def _normalize_host(host: str) -> str | None:
         return None
 
 
-def _to_uri(text: str, safe: str) -> str:
-    """Return part of an IRI in URI form: control, non-ASCII and other characters not in `safe` percent-encoded."""
-    return urllib.parse.quote(text, safe=safe)
+def uri_path(path: str | bytes) -> str:
+    """Return a URL path in the URI form entity URLs are stored in (DESIGN.md §2.3), as a browser would send it.
+
+    Control and non-ASCII characters, as UTF-8 if given as text, and the printable ASCII ones any browser escapes, are
+    percent-encoded; existing percent-escapes are kept as they are. So it serves both an IRI's path and a request's raw
+    path, whichever characters the browser escaped (#229).
+    """
+    return urllib.parse.quote(path, safe=_PATH_SAFE)
+
+
+def uri_fragment(fragment: str | bytes) -> str:
+    """Return a URL fragment in the URI form entity URLs are stored in, as `uri_path` does a path (DESIGN.md §2.3)."""
+    return urllib.parse.quote(fragment, safe=_FRAGMENT_SAFE)

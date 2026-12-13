@@ -227,22 +227,89 @@ def test_fallback_route_shared_hash_url(client: TestClient, iri: str) -> None:
         ("http://other.org/y", "/other.org/y"),
         ("http://other.org/vocab#C", "/other.org/vocab#C"),
         (ONTOLOGY, "/onto"),
-        ("http://other.org/a|b", "/other.org/a|b"),
-        ("http://other.org/vocab#f{g}", "/other.org/vocab#f{g}"),
+        ("http://other.org/a|b", "/other.org/a%7Cb"),
+        ("http://other.org/vocab#f{g}", "/other.org/vocab#f%7Bg%7D"),
     ],
 )
 def test_fallback_route_redirects(client: TestClient, iri: str, location: str) -> None:
-    """Check that the fallback route redirects an entity that has a URL of its own there, as stored, unescaped."""
+    """Check that the fallback route redirects an entity that has a URL of its own there, as stored, in URI form."""
     response = client.get(iri_link(iri), follow_redirects=False)
     assert response.status_code == 302
     assert response.headers["Location"] == location
 
 
-def test_unescaped_path(client: TestClient) -> None:
-    """Check that a path with a character stored unescaped, as the fallback route redirects to it, is served."""
-    response = client.get("/other.org/a|b")
+@pytest.mark.parametrize("path", ["/other.org/a|b", "/other.org/a%7Cb"], ids=["raw", "escaped"])
+def test_unescaped_path(client: TestClient, path: str) -> None:
+    """Check that a path with a character some browsers escape and others don't is served either way (#229)."""
+    response = client.get(path)
     assert response.status_code == 200
     assert f"{CODE}http://other.org/a|b</code>" in response.text
+
+
+SPECIAL_ENTITIES = [
+    ("http://other.org/p|q^r", EntityType.CLASS),
+    ("http://other.org/s|t", EntityType.CLASS),
+    ("http://other.org/s%7Ct", EntityType.CLASS),
+    ("http://other.org/vocab#u{v|w}^x\\y", EntityType.CLASS),
+]
+"""IRIs with characters only some browsers escape (#229): in a path, shared by an IRI with them escaped, and in a
+fragment."""
+
+
+@pytest.fixture
+def special_client(app: FastAPI) -> Iterator[TestClient]:
+    """Yield a test client for the app, with the ontology and `SPECIAL_ENTITIES` loaded."""
+    with TestClient(app) as test_client:
+        run(test_client, app, SPECIAL_ENTITIES)
+        yield test_client
+
+
+@pytest.mark.parametrize("path", ["/other.org/p|q^r", "/other.org/p%7Cq%5Er", "/other.org/p%7Cq^r"])
+def test_special_path(special_client: TestClient, path: str) -> None:
+    """Check that a path with `|` and `^` is served whether a browser escaped them, both or one (#229)."""
+    response = special_client.get(path)
+    assert response.status_code == 200
+    assert f"{CODE}http://other.org/p|q^r</code>" in response.text
+
+
+@pytest.mark.parametrize("path", ["/other.org/s|t", "/other.org/s%7Ct"], ids=["raw", "escaped"])
+def test_special_path_shared(special_client: TestClient, path: str) -> None:
+    """Check that IRIs with `|` and with `%7C` share a URL, which serves the disambiguation page linking both (#229).
+
+    A request's existing `%7C` isn't escaped again, as `%257C`.
+    """
+    response = special_client.get(path)
+    assert response.status_code == 200
+    assert "<h1>Choose an entity</h1>" in response.text
+    for iri in ["http://other.org/s|t", "http://other.org/s%7Ct"]:
+        assert f'href="{html.escape(iri_link(iri))}"' in response.text
+    assert special_client.get("/other.org/s%257Ct").status_code == 404
+
+
+@pytest.mark.parametrize("iri", ["http://other.org/s|t", "http://other.org/s%7Ct"])
+def test_special_path_shared_fallback(special_client: TestClient, iri: str) -> None:
+    """Check that the fallback route serves each IRI that shares a URL with `|` and `%7C`, rather than redirecting."""
+    response = special_client.get(iri_link(iri), follow_redirects=False)
+    assert response.status_code == 200
+    assert f"{CODE}{iri}</code>" in response.text
+
+
+@pytest.mark.parametrize(
+    "fragment",
+    ["u{v|w}^x\\y", "u%7Bv%7Cw%7D%5Ex%5Cy", "u%7Bv|w}^x%5Cy"],
+    ids=["raw", "escaped", "mixed"],
+)
+def test_special_fragment(special_client: TestClient, fragment: str) -> None:
+    r"""Check that the hash route finds a fragment with `{ } | ^ \` whether a browser escaped them or not (#229)."""
+    response = special_client.get("/_browl/hash", params={"path": "/other.org/vocab", "fragment": fragment})
+    assert response.status_code == 200
+    assert entity_heading("http://other.org/vocab#u{v|w}^x\\y") in response.text
+
+
+def test_special_fragment_redirect(special_client: TestClient) -> None:
+    r"""Check that the fallback route redirects a hash IRI with `{ } | ^ \` to its fragment escaped, as stored."""
+    response = special_client.get(iri_link("http://other.org/vocab#u{v|w}^x\\y"), follow_redirects=False)
+    assert (response.status_code, response.headers["Location"]) == (302, "/other.org/vocab#u%7Bv%7Cw%7D%5Ex%5Cy")
 
 
 @pytest.mark.parametrize("path", ["/_browl/iri", iri_link("http://other.org/nothing")])
@@ -338,10 +405,10 @@ def test_root_redirects_home(client: TestClient, method: str) -> None:
     ("ontology", "root_path", "location"),
     [
         ("http://other.org/vocab#O", "", "/other.org/vocab#O"),
-        ("http://other.org/a|b", "", "/other.org/a|b"),
+        ("http://other.org/a|b", "", "/other.org/a%7Cb"),
         (ONTOLOGY, "/site", "/site/onto"),
     ],
-    ids=["fragment", "unencoded", "root-path"],
+    ids=["fragment", "escaped", "root-path"],
 )
 def test_root_redirect_target(ontology: str, root_path: str, location: str) -> None:
     """Check that the root redirects to the header's home link: with its fragment, as stored, within the root path."""

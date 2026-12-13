@@ -316,12 +316,18 @@ def test_fetch_error(page: Page, server: LiveServer) -> None:
     expect(page).to_have_title("Error")
 
 
-def test_iri_redirect_special_fragment(page: Page, server: LiveServer, request: pytest.FixtureRequest) -> None:
-    """Check that the fallback route's redirect for a hash IRI with `{` `}` in its fragment lands on the entity."""
-    if in_webkit(page):
-        reason = "WebKit escapes `{` `}` in a redirect's fragment, which the lookup doesn't match (#229)"
-        request.applymarker(pytest.mark.xfail(reason=reason, raises=AssertionError, strict=True))
-    page.goto(f"{server.url}/_browl/iri?iri={urllib.parse.quote(SPECIAL, safe='')}")
+@pytest.mark.parametrize(
+    "path",
+    [f"/_browl/iri?iri={urllib.parse.quote(SPECIAL, safe='')}", "/example.org/vocab#f{g}"],
+    ids=["redirect", "typed"],
+)
+def test_iri_redirect_special_fragment(page: Page, server: LiveServer, path: str) -> None:
+    """Check that a hash IRI with `{` `}` in its fragment is found, from the fallback route's redirect or a typed URL.
+
+    The redirect's fragment is escaped, as stored; a typed one is raw in both Chromium and WebKit, and the hash route
+    escapes it the same way (#229).
+    """
+    page.goto(f"{server.url}{path}")
     expect(page.locator("main h1")).to_have_text(SPECIAL)
 
 
