@@ -238,22 +238,18 @@ def test_fallback_route_redirects(client: TestClient, iri: str, location: str) -
     assert response.headers["Location"] == location
 
 
-@pytest.mark.parametrize("path", ["/other.org/a|b", "/other.org/a%7Cb"], ids=["raw", "escaped"])
-def test_unescaped_path(client: TestClient, path: str) -> None:
-    """Check that a path with a character some browsers escape and others don't is served either way (#229)."""
-    response = client.get(path)
-    assert response.status_code == 200
-    assert f"{CODE}http://other.org/a|b</code>" in response.text
-
-
+SHARED_PATH_IRIS = ["http://other.org/s|t", "http://other.org/s%7Ct", "http://other.org/s%7ct"]
+"""IRIs whose paths differ only in `|`'s being escaped, and in the escape's case, so share a URL."""
+SHARED_FRAGMENT_IRIS = ["http://other.org/vocab#a|b", "http://other.org/vocab#a%7Cb"]
+"""IRIs whose fragments differ only in `|`'s being escaped, so share a URL."""
 SPECIAL_ENTITIES = [
     ("http://other.org/p|q^r", EntityType.CLASS),
-    ("http://other.org/s|t", EntityType.CLASS),
-    ("http://other.org/s%7Ct", EntityType.CLASS),
     ("http://other.org/vocab#u{v|w}^x\\y", EntityType.CLASS),
+    ("http://other.org/v|w#x", EntityType.CLASS),
+    *[(iri, EntityType.CLASS) for iri in SHARED_PATH_IRIS + SHARED_FRAGMENT_IRIS],
 ]
-"""IRIs with characters only some browsers escape (#229): in a path, shared by an IRI with them escaped, and in a
-fragment."""
+"""IRIs with characters only some browsers escape (#229): in a path, in a fragment, in a hash IRI's path, and IRIs that
+share a URL with them escaped."""
 
 
 @pytest.fixture
@@ -264,31 +260,38 @@ def special_client(app: FastAPI) -> Iterator[TestClient]:
         yield test_client
 
 
-@pytest.mark.parametrize("path", ["/other.org/p|q^r", "/other.org/p%7Cq%5Er", "/other.org/p%7Cq^r"])
+@pytest.mark.parametrize(
+    "path",
+    ["/other.org/p|q^r", "/other.org/p%7Cq%5Er", "/other.org/p%7Cq^r", "/other.org/p%7cq%5er"],
+    ids=["raw", "escaped", "mixed", "lowercase"],
+)
 def test_special_path(special_client: TestClient, path: str) -> None:
-    """Check that a path with `|` and `^` is served whether a browser escaped them, both or one (#229)."""
+    """Check that a path with `|` and `^` is served whether a browser escaped both, one or neither (#229)."""
     response = special_client.get(path)
     assert response.status_code == 200
     assert f"{CODE}http://other.org/p|q^r</code>" in response.text
 
 
-@pytest.mark.parametrize("path", ["/other.org/s|t", "/other.org/s%7Ct"], ids=["raw", "escaped"])
+@pytest.mark.parametrize(
+    "path", ["/other.org/s|t", "/other.org/s%7Ct", "/other.org/s%7ct"], ids=["raw", "escaped", "lowercase"]
+)
 def test_special_path_shared(special_client: TestClient, path: str) -> None:
-    """Check that IRIs with `|` and with `%7C` share a URL, which serves the disambiguation page linking both (#229).
-
-    A request's existing `%7C` isn't escaped again, as `%257C`.
-    """
+    """Check that IRIs with `|`, `%7C` and `%7c` share a URL, which serves a disambiguation page linking each (#229)."""
     response = special_client.get(path)
     assert response.status_code == 200
     assert "<h1>Choose an entity</h1>" in response.text
-    for iri in ["http://other.org/s|t", "http://other.org/s%7Ct"]:
+    for iri in SHARED_PATH_IRIS:
         assert f'href="{html.escape(iri_link(iri))}"' in response.text
+
+
+def test_special_path_not_escaped_twice(special_client: TestClient) -> None:
+    """Check that a request's existing `%7C` isn't escaped again, so `%257C` isn't the URL of an IRI with `|` (#229)."""
     assert special_client.get("/other.org/s%257Ct").status_code == 404
 
 
-@pytest.mark.parametrize("iri", ["http://other.org/s|t", "http://other.org/s%7Ct"])
-def test_special_path_shared_fallback(special_client: TestClient, iri: str) -> None:
-    """Check that the fallback route serves each IRI that shares a URL with `|` and `%7C`, rather than redirecting."""
+@pytest.mark.parametrize("iri", SHARED_PATH_IRIS + SHARED_FRAGMENT_IRIS)
+def test_special_shared_fallback(special_client: TestClient, iri: str) -> None:
+    """Check that the fallback route serves each IRI that shares a URL with `|` escaped, rather than redirecting."""
     response = special_client.get(iri_link(iri), follow_redirects=False)
     assert response.status_code == 200
     assert f"{CODE}{iri}</code>" in response.text
@@ -304,6 +307,24 @@ def test_special_fragment(special_client: TestClient, fragment: str) -> None:
     response = special_client.get("/_browl/hash", params={"path": "/other.org/vocab", "fragment": fragment})
     assert response.status_code == 200
     assert entity_heading("http://other.org/vocab#u{v|w}^x\\y") in response.text
+
+
+@pytest.mark.parametrize("fragment", ["a|b", "a%7Cb", "a%7cb"], ids=["raw", "escaped", "lowercase"])
+def test_special_fragment_shared(special_client: TestClient, fragment: str) -> None:
+    """Check that hash IRIs with `|` and `%7C` in their fragments share a URL, a disambiguation page's (#229)."""
+    response = special_client.get("/_browl/hash", params={"path": "/other.org/vocab", "fragment": fragment})
+    assert response.status_code == 200
+    assert "<h1>Choose an entity</h1>" in response.text
+    for iri in SHARED_FRAGMENT_IRIS:
+        assert f'href="{html.escape(iri_link(iri))}"' in response.text
+
+
+@pytest.mark.parametrize("path", ["/other.org/v|w", "/other.org/v%7Cw", "/other.org/v%7cw"])
+def test_special_hash_path(special_client: TestClient, path: str) -> None:
+    """Check that the hash route finds a hash IRI with `|` in its path whether a browser escaped it or not (#229)."""
+    response = special_client.get("/_browl/hash", params={"path": path, "fragment": "x"})
+    assert response.status_code == 200
+    assert entity_heading("http://other.org/v|w#x") in response.text
 
 
 def test_special_fragment_redirect(special_client: TestClient) -> None:
@@ -480,10 +501,14 @@ def test_under_root_path(app: FastAPI) -> None:
         run(client, app)
         assert f"{CODE}http://other.org/y</code>" in client.get("/site/other.org/y").text
         assert f"{CODE}http://other.org/café</code>" in client.get("/site/other.org/caf%C3%A9").text
+        for path in ("/site/other.org/a|b", "/site/other.org/a%7cb"):
+            assert f"{CODE}http://other.org/a|b</code>" in client.get(path).text
         choose = client.get("/site/other.org/x").text
         assert f'href="{iri_link("http://other.org/x", "/site")}"' in choose
         redirect = client.get(iri_link("http://other.org/y", "/site"), follow_redirects=False)
         assert redirect.headers["Location"] == "/site/other.org/y"
+        redirect = client.get(iri_link("http://other.org/a|b", "/site"), follow_redirects=False)
+        assert redirect.headers["Location"] == "/site/other.org/a%7Cb"
         assert 'data-lookup="/site/_browl/hash"' in client.get("/site/onto").text
 
 
@@ -494,6 +519,9 @@ def test_under_root_path(app: FastAPI) -> None:
         ("/site/other.org/caf\u00e9", b"/other.org/caf%C3%A9", "/other.org/caf%C3%A9"),
         ("/site/site/x", b"/site/site/x", "/site/x"),
         ("/site/site/x", b"/site/x", "/site/x"),
+        ("/site/other.org/a|b", b"/site/other.org/a|b", "/other.org/a%7Cb"),  # in stored form (#229)
+        ("/site/other.org/a|b", b"/site/other.org/a%7cb", "/other.org/a%7Cb"),
+        ("/site/other.org/a|b", b"/other.org/a|b", "/other.org/a%7Cb"),
     ],
 )
 def test_request_path_root_path(path: str, raw_path: bytes, expected: str) -> None:

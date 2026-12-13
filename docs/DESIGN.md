@@ -373,15 +373,14 @@ dropped, a non-ASCII host in its ASCII "punycode" form, non-ASCII path character
 compares as plain strings, can contain Unicode. So each IRI is mapped to its URL form first (RFC 3987 §3.1), then
 compared with `BASE_URL`: scheme and host case-insensitively, the path exactly. The IRI's host is normalized by the same
 WHATWG host parsing Pydantic gave `BASE_URL`'s; its path and fragment are percent-encoded as UTF-8 where they have
-non-ASCII characters, or ASCII ones any browser escapes, keeping existing percent-escapes as they are. Those are space,
-`"`, `<`, `>`, `` ` ``, `\`, `^`, `{`, `|` and `}` in both, which is more than the WHATWG URL standard's sets: Chromium
-also escapes `^` and `|` in a path, WebKit `^` in a path and `\ ^ { | }` in a redirect's fragment, and a browser reads
-`\` in a path as `/` ([#229](https://github.com/jclerman/browl/issues/229)). `BASE_URL`'s path is put in that form too.
-Paths and fragments are stored in that URI form, as a link's `href` and a request's raw path have them, from any
-browser. The IRIs themselves are kept as they are, so an IRI with `%7C` and one with `|` share a URL (below); RFC 3987
-allows none of these characters raw, but Turtle and OFN uploads can have them. A change to this form, as in an upgrade,
-rebuilds an existing site's derived database when the app starts, since `browl.urls` is in the code the entities hook's
-build key covers ([2.4](#24-load-pipeline), App restart).
+non-ASCII characters, or ASCII ones any browser escapes, keeping existing percent-escapes with their hex digits
+uppercased (RFC 3986 §6.2.2.1, so `%7c` is `%7C`). Those ASCII characters are space, `"`, `<`, `>`, `` ` ``, `\`, `^`,
+`{`, `|` and `}` in both, which is more than the WHATWG URL standard's sets: Chromium also escapes `^` and `|` in a
+path; WebKit escapes `^` in a path, `|` in one after a redirect, and `\ ^ { | }` in a redirect's fragment; and a browser
+reads `\` in a path as `/` ([#229](https://github.com/jclerman/browl/issues/229)). `BASE_URL`'s path is put in that
+form too. Paths and fragments are stored in that URI form, which browsers send unchanged, as a link's `href` has it.
+The IRIs themselves are kept as they are, so IRIs with `%7C`, `%7c` and `|` share a URL (below); RFC 3987 allows none
+of these characters raw, but Turtle and OFN uploads can have them.
 
 For a hash IRI, the rules apply to the part before `#`, and the fragment is kept on the URL:
 `http://example.org/onto#Foo` → `/example.org/onto#Foo`. A fallback URL carries the whole IRI, fragment included, in its
@@ -400,7 +399,7 @@ fragment). A request is resolved by looking up the path (`browl.derived.entities
 | --- | --- |
 | the ontology IRI | Home page. If hash entities share this path, the page also includes the hash script below. |
 | one entity (non-hash) | That entity's page. An IRI declared with several types (punning) has a row for each, but is one entity here. |
-| several IRIs | Disambiguation page. _(Q1a)_ Mostly the `http` and `https` forms of an IRI (U-15); also IRIs whose hosts differ only in case, or that differ only in a default port or an empty path, a native IRI whose URL is a proxied one's (`BASE_URL`/`example.org/x` and `http://example.org/x`), and IRIs that differ only in a character's being percent-escaped (`…/a\|b` and `…/a%7Cb`, [#229](https://github.com/jclerman/browl/issues/229)). It links each IRI by its `iri?iri=…` URL. |
+| several IRIs | Disambiguation page. _(Q1a)_ Mostly the `http` and `https` forms of an IRI (U-15); also IRIs whose hosts differ only in case, or that differ only in a default port or an empty path, a native IRI whose URL is a proxied one's (`BASE_URL`/`example.org/x` and `http://example.org/x`), and IRIs that differ only in a character's being percent-escaped, or in an escape's case (`…/a\|b`, `…/a%7Cb` and `…/a%7cb`, [#229](https://github.com/jclerman/browl/issues/229)). It links each IRI by its `iri?iri=…` URL. |
 | a hash prefix only | A small page with a script that reads the fragment and loads that entity, or shows "not found" when there is no fragment or no such entity. HTTP status 200, since the server can't see the fragment. _(Q2a)_ The script (`static/hash.js`) fetches the page from `hash?path=…&fragment=…` ([2.13](#213-url-space-for-the-services-own-pages)), passing on the URL's query (e.g. the tab), and shows its main content and title in place of its own page's. It runs again on `hashchange`, since a link between two hash entities under one path changes only the fragment. _(P-13)_ |
 | nothing | HTTP 404; but the site's root, `/`, redirects to the home page (below). |
 
@@ -416,8 +415,8 @@ The catch-all route (`browl.lookup`) comes after every other route, and doesn't 
 (percent-decoded, as the router decodes them). It looks the path up as the request sent it (the raw path, less any
 root path), in URI form as the table stores it, not as the router percent-decodes it. Browsers differ in which
 characters they escape, so the path is first put in the stored form (`browl.urls.uri_path`): the characters above are
-escaped where raw, and existing percent-escapes kept, not escaped again. The hash route does the same with the path and
-fragment the script sends (`uri_fragment`), which are as the browser has them. _(#229)_ `iri?iri=…`
+escaped where raw, and existing percent-escapes uppercased, not escaped again. The hash route does the same with the
+path and fragment the script sends (`uri_fragment`). _(#229)_ `iri?iri=…`
 serves an entity whose URL is a fallback URL or shared by several IRIs; any other entity it redirects (302) to its own
 URL, so each page has one URL. _(P-13)_
 

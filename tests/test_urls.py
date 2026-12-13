@@ -35,6 +35,7 @@ def fallback(iri: str, prefix: str = PREFIX, reserved: bool = False) -> EntityUR
         ("http://example.com:/onto/Foo", ("/onto/Foo", None)),  # an empty port
         ("https://example.com:443/onto/Foo", ("/onto/Foo", None)),
         ("http://example.com/onto/a%2Fb", ("/onto/a%2Fb", None)),  # percent-escapes are kept
+        ("http://example.com/a%2fb#c%7cd", ("/a%2Fb", "c%7Cd")),  # with their hex digits uppercased
         ("http://example.com/Rés#Ünï", ("/R%C3%A9s", "%C3%9Cn%C3%AF")),  # non-ASCII path and fragment, in URI form
         ("http://example.com/a b{c}", ("/a%20b%7Bc%7D", None)),  # ASCII a browser escapes in a path is escaped
         ("http://example.com/a|b^c", ("/a%7Cb%5Ec", None)),  # and what only some browsers escape (#229)
@@ -72,6 +73,7 @@ def test_native_http_and_https() -> None:
         ("http://xn--bcher-kva.example/", "http://bücher.example/x", "/x"),
         ("http://example.com/Rés/", "http://example.com/Rés/x", "/x"),  # a non-ASCII path, percent-encoded alike
         ("http://example.com/R%C3%A9s/", "http://example.com/Rés/x", "/x"),
+        ("http://example.com/R%C3%A9s/", "http://example.com/R%c3%a9s/x", "/x"),  # escapes' hex in either case
     ],
 )
 def test_native_base(base: str, iri: str, path: str) -> None:
@@ -85,7 +87,6 @@ def test_native_base(base: str, iri: str, path: str) -> None:
         ("http://example.com/browl/", "http://example.com/browlish/x"),  # not under the path
         ("http://example.com/browl/", "http://example.com/BROWL/x"),  # the path is compared exactly
         ("http://example.com/Rés/", "http://example.com/r%C3%A9s/x"),
-        ("http://example.com/R%C3%A9s/", "http://example.com/R%c3%a9s/x"),
         ("http://localhost:8000/", "http://localhost/x"),  # another port
         ("http://example.com/", "http://www.example.com/x"),  # another host
         ("http://example.com/", "http://example.com.org/x"),
@@ -220,8 +221,12 @@ def test_reserved_prefix_configured() -> None:
     ("raw", "expected"),
     [
         ("/a|b^c", "/a%7Cb%5Ec"),  # escaped where raw
-        ("/a%7Cb%5ec", "/a%7Cb%5ec"),  # existing escapes kept, not escaped again
+        ("/a%7Cb%5Ec", "/a%7Cb%5Ec"),  # existing escapes kept, not escaped again
+        ("/a%7cb%5ec", "/a%7Cb%5Ec"),  # with their hex digits uppercased
         ("/a%7Cb^c", "/a%7Cb%5Ec"),  # mixed
+        ("/a%zz|b", "/a%zz%7Cb"),  # a `%` not followed by two hex digits is kept
+        ("/100%", "/100%"),
+        ("/a%c|b", "/a%c%7Cb"),
         ("/a{b}\\c d", "/a%7Bb%7D%5Cc%20d"),
         ("/a:b@c!$&'()*+,;=d", "/a:b@c!$&'()*+,;=d"),  # what no browser escapes
         (b"/R%C3%A9s", "/R%C3%A9s"),
@@ -239,7 +244,11 @@ def test_uri_path(raw: str | bytes, expected: str) -> None:
         ("f{g|h}^i\\j", "f%7Bg%7Ch%7D%5Ei%5Cj"),
         ("f%7Bg%7Ch%7D%5Ei%5Cj", "f%7Bg%7Ch%7D%5Ei%5Cj"),  # existing escapes kept, not escaped again
         ("f%7Bg|h}^i%5Cj", "f%7Bg%7Ch%7D%5Ei%5Cj"),
+        ("f%7bg%7ch", "f%7Bg%7Ch"),  # existing escapes' hex digits uppercased
         ("a#b?c/d", "a#b?c/d"),  # what a browser leaves as it is in a fragment
+        ("50%", "50%"),  # a `%` not followed by two hex digits is kept
+        ("a%zz{", "a%zz%7B"),
+        ("Ünï", "%C3%9Cn%C3%AF"),  # non-ASCII, as UTF-8
     ],
 )
 def test_uri_fragment(raw: str, expected: str) -> None:

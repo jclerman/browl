@@ -202,10 +202,10 @@ def request_path(request: Request) -> str:
     """Return a request's path from the app's root, in URI form, as the `entity` table stores paths.
 
     That's the raw path (`raw_path`, which Uvicorn and Starlette's test client always send), not Starlette's
-    percent-decoded one, less the root path, with any characters a browser may or may not have escaped (such as `|`)
-    escaped (`uri_path`, #229). Uvicorn prepends the root path to the raw path, as to the decoded one, and a client may
-    send it too; it's removed only when the raw path decodes to the whole decoded path, so a raw path a server didn't
-    prepend it to is kept whole.
+    percent-decoded one, less the root path. Uvicorn prepends the root path to the raw path, as to the decoded one, and
+    a client may send it too; it's removed only when the raw path decodes to the whole decoded path, so a raw path a
+    server didn't prepend it to is kept whole. The rest is then put in the stored form (`uri_path`), as browsers differ
+    in what they escape (#229).
     """
     scope = request.scope
     root = link_root(scope)
@@ -489,7 +489,7 @@ async def hash_entity(request: Request, path: str = "", fragment: str = "") -> R
 
     The script shows the page's main content in place of its own page's. Other query parameters, such as the tab, are
     the hash URL's own. The path and fragment are put in the form the `entity` table stores (`uri_path`,
-    `uri_fragment`), as browsers escape different characters in a fragment (#229).
+    `uri_fragment`), as browsers differ in what they escape (#229).
     """
     query = read_tab_query(request)
     if not path or not fragment or query is None:
