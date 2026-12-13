@@ -1766,6 +1766,49 @@ files = [
 windows-terminal = ["colorama (>=0.4.6)"]
 
 [[package]]
+name = "pyoxigraph"
+version = "0.5.14"
+description = "Python bindings of Oxigraph, a SPARQL database and RDF toolkit"
+optional = false
+python-versions = ">=3.9"
+groups = ["main"]
+files = [
+    {file = "pyoxigraph-0.5.14-cp311-cp311-manylinux_2_28_aarch64.whl", hash = "sha256:768c74113c64e5d0cc9213a120f241053c25204bbeb6e9d9952ae323b486a440"},
+    {file = "pyoxigraph-0.5.14-cp311-cp311-manylinux_2_28_x86_64.whl", hash = "sha256:d36392ecdf55d2c67f4ac74da539fd0da899dfa5dc042593b8f3293877d2e036"},
+    {file = "pyoxigraph-0.5.14-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:a755ddb47e54b5e1865764546b563334bc515d330214db8dbff39716a18f5893"},
+    {file = "pyoxigraph-0.5.14-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:c021113cf40bcda7a547166d6de0cc30181ccb6f4b804a23b0963ce260be4bb7"},
+    {file = "pyoxigraph-0.5.14-cp313-cp313-manylinux_2_28_aarch64.whl", hash = "sha256:dd181fa5b1dca55c83302c68afd1a2453020119d3c71bf1b98153b767ddc0644"},
+    {file = "pyoxigraph-0.5.14-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:28055a09ebdbb0b65af8c52dbf89d472cfae15336d6254004f1c4f839bb27bdb"},
+    {file = "pyoxigraph-0.5.14-cp314-cp314-manylinux_2_28_aarch64.whl", hash = "sha256:ec555722af68002800234d442d225e98895be22474d2cd194243e69a40bade1f"},
+    {file = "pyoxigraph-0.5.14-cp314-cp314-manylinux_2_28_x86_64.whl", hash = "sha256:73a9c3fa85c873adb93863092799f102ef379d5fc1f93b868ab3a179c78ae554"},
+    {file = "pyoxigraph-0.5.14-cp314-cp314t-manylinux_2_28_aarch64.whl", hash = "sha256:320250efccd47ca9e7783d5020e1179d126fb4ebe024de4382a6d9d6ad8de084"},
+    {file = "pyoxigraph-0.5.14-cp314-cp314t-manylinux_2_28_x86_64.whl", hash = "sha256:a05b006b977a2e2de897cfbe19c7de4308733598171c57362c8a83155a8c0fa5"},
+    {file = "pyoxigraph-0.5.14-cp315-abi3.abi3t-macosx_10_14_x86_64.whl", hash = "sha256:706bcb7e589c564d3d523cdc99cee4852ac79d0bac3626177cdede7a10800b2c"},
+    {file = "pyoxigraph-0.5.14-cp315-abi3.abi3t-macosx_11_0_arm64.whl", hash = "sha256:808ce48539953e5be6cd136d011e1a60e9269ffabc3f77878b0a120638f860e9"},
+    {file = "pyoxigraph-0.5.14-cp315-abi3.abi3t-manylinux_2_28_aarch64.whl", hash = "sha256:d89ad2b219369a030cff16b2195238e182c8021b2255090f54c8af499e159298"},
+    {file = "pyoxigraph-0.5.14-cp315-abi3.abi3t-manylinux_2_28_x86_64.whl", hash = "sha256:3424e1f1f1ccff90df4ad5cf8ad845c0bf3a486d073ad538deb8a7a33eb03f6f"},
+    {file = "pyoxigraph-0.5.14-cp315-abi3.abi3t-musllinux_1_2_aarch64.whl", hash = "sha256:cc218780aa6b741a6687395a5fac165d2e8f6b990a2dab94c154be0f7456c28e"},
+    {file = "pyoxigraph-0.5.14-cp315-abi3.abi3t-musllinux_1_2_x86_64.whl", hash = "sha256:6c428b1f89ff72d75655f19ed263123a9831e4eae0493ddcbf18a743d6da946f"},
+    {file = "pyoxigraph-0.5.14-cp315-abi3.abi3t-win_amd64.whl", hash = "sha256:85c0794a5fac22ec3a802e5b75b173a83fa622820d2fe90d80e36971bc4c2871"},
+    {file = "pyoxigraph-0.5.14-cp315-abi3.abi3t-win_arm64.whl", hash = "sha256:5d3e039fb95a20976e15cf7891681add011a92b717e8498ea98a1e8dcc84ed2b"},
+    {file = "pyoxigraph-0.5.14-cp315-cp315-manylinux_2_28_aarch64.whl", hash = "sha256:da6bbf469d3fb6304350a72f81e330d94b66b7fca657f22938b5bd7b6776a89c"},
+    {file = "pyoxigraph-0.5.14-cp315-cp315-manylinux_2_28_x86_64.whl", hash = "sha256:2544c12729ba2610f8f8aa07d5dd4db2eba58f9ea8ba925c175eb9751766b7f1"},
+    {file = "pyoxigraph-0.5.14-cp315-cp315t-manylinux_2_28_aarch64.whl", hash = "sha256:177b73c64049e7fbb4157e0711b105caba90c075a70ea03bb7eb753cac311e3d"},
+    {file = "pyoxigraph-0.5.14-cp315-cp315t-manylinux_2_28_x86_64.whl", hash = "sha256:21a23a92e313c50389754176da7874aac2bc84de7747296c4b1f68f5da9e6766"},
+    {file = "pyoxigraph-0.5.14-cp39-abi3-macosx_10_14_x86_64.whl", hash = "sha256:2d1b05161eaf583246ef2bc59584b2c56ef1961528a6d14995d1bc1b70549160"},
+    {file = "pyoxigraph-0.5.14-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:e266376d7423261cf486f4553d582bcfcbc10389bae75fb336b7b0a727289fa3"},
+    {file = "pyoxigraph-0.5.14-cp39-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:01d43d740a0513d949420afba7b0834239ef19a391727dc42fca2e3e7a955d2d"},
+    {file = "pyoxigraph-0.5.14-cp39-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:c10563d6d6ce373ba28ef44c7449eef3f64ddb7a8cfb8fba4186002ff8e6bf24"},
+    {file = "pyoxigraph-0.5.14-cp39-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:8348240ecc55545fecfb7002ad3b0b00ba72c60133090c045e3695c340132e55"},
+    {file = "pyoxigraph-0.5.14-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:c03c2436183464a6159ad589d6e95a282c362120fe8579fc09dfcf755e485ba4"},
+    {file = "pyoxigraph-0.5.14-cp39-abi3-win_amd64.whl", hash = "sha256:5a4b0eb4b44f125557ee4d946efe0900c4949d5ed672e6a149cdc960b50df776"},
+    {file = "pyoxigraph-0.5.14-cp39-abi3-win_arm64.whl", hash = "sha256:15b5f0080707a4c8dc1dcac43af43c64bd1d5b086d76ffb8cc9e484acc5ff2b4"},
+    {file = "pyoxigraph-0.5.14-pp311-pypy311_pp73-manylinux_2_28_aarch64.whl", hash = "sha256:fd19a7ebb3055e56bb512b604efd71d2dd940d394d9f0cb40f6e54d7c568e04b"},
+    {file = "pyoxigraph-0.5.14-pp311-pypy311_pp73-manylinux_2_28_x86_64.whl", hash = "sha256:de8912e8dfa1e66fde1c552ad26a12c47c44a1a1a2b9b000a745048ef8f66c2b"},
+    {file = "pyoxigraph-0.5.14.tar.gz", hash = "sha256:2c7e9ae1c8112965897791af10f2d1e8492498d1c0f954307e109824e26240de"},
+]
+
+[[package]]
 name = "pyparsing"
 version = "3.3.3"
 description = "pyparsing - Classes and methods to define and execute parsing grammars"
@@ -2435,4 +2478,4 @@ python-discovery = ">=1.6.1"
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12"
-content-hash = "8112c5477405a6c1bd883b2494912741b9b16bbe1d3af6e88e60ad0ddbf240e9"
+content-hash = "53d7b71367910d1194153b2ff7af964201a1c3803512262df8017f21d9a355e5"

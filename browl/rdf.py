@@ -2,12 +2,14 @@
 
 Parsing is strict so that a truncated response can't pass as a short result: when a query fails after Fuseki has sent
 HTTP 200, it appends the error as plain text and ends the response normally (DESIGN.md §2.14). That text doesn't parse
-as RDF terms or N-Triples.
+as RDF terms or N-Triples. TSV rows are parsed with pyoxigraph, falling back to browl's own parser; N-Triples only
+with browl's, since pyoxigraph's accepts comments (DESIGN.md §2.2).
 """
 
 import hashlib
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, ClassVar, Self
 
@@ -103,6 +105,11 @@ class _CheckedStr(str):
         if not cls._pattern.fullmatch(value):
             raise RDFSyntaxError(f"not a valid {cls.__name__}: {value[:200]!r}")
         return super().__new__(cls, value)
+
+    @classmethod
+    def _trusted(cls, value: str) -> Self:
+        """Make one without the check, from a value that a check at least as strict has passed."""
+        return str.__new__(cls, value)
 
     @classmethod
     def __get_pydantic_core_schema__(cls, source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
@@ -259,6 +266,64 @@ def parse_tsv_row(line: str, width: int) -> tuple[Term | None, ...]:
     if len(cells) != width:
         raise RDFSyntaxError(f"expected {width} cells, got {len(cells)}: {line[:200]!r}")
     return tuple(parse_tsv_term(cell) for cell in cells)
+
+
+def parse_tsv_rows(variables: tuple[str, ...], lines: list[str]) -> Iterator[tuple[Term | None, ...]]:
+    """Parse rows of a SPARQL TSV result whose header line names `variables`, yielding each.
+
+    pyoxigraph parses them, about twice as fast as `parse_tsv_row`. But it checks IRIs (RFC 3987) and language tags
+    (BCP 47) more strictly than Jena, which loads, with a warning, and returns ones such as `<http://e.org/a#b#c>` and
+    `"x"@en-1`. So when it rejects the rows, `parse_tsv_row` parses them again, accepting what Turtle's grammar does,
+    and they're malformed only if that fails too; the rows before the one it fails at are yielded first.
+
+    Raises:
+        RDFSyntaxError: A row has the wrong number of cells, or a cell isn't a term (while iterating).
+    """
+    if not lines:
+        return
+    # Imported here rather than at the top of the module, against the usual rule: render workers import this module
+    # but never parse SELECT results, and importing pyoxigraph would add about 4 MB to each of them. It's imported once
+    # per batch, not per term, so the conversion below is a closure rather than a module-level function.
+    import pyoxigraph
+
+    def from_oxigraph(term: object) -> Term | None:
+        """Return a term that pyoxigraph parsed as one of browl's, unbound as None.
+
+        Its IRIs aren't checked again, since RFC 3987 allows no IRI that `IRI` rejects; blank nodes' labels are, since
+        pyoxigraph allows a few characters that `BlankNode` doesn't, and so are literals, by `Literal`.
+
+        Raises:
+            RDFSyntaxError: The term isn't one of browl's (e.g. an RDF 1.2 triple term), or its value isn't valid.
+        """
+        if term is None:
+            return None
+        if isinstance(term, pyoxigraph.NamedNode):
+            return IRI._trusted(term.value)
+        if isinstance(term, pyoxigraph.BlankNode):
+            return BlankNode(term.value)
+        if isinstance(term, pyoxigraph.Literal):
+            language = term.language
+            if language is None:
+                return Literal(term.value, term.datatype.value)
+            if term.direction is None:
+                return Literal(term.value, RDF_LANG_STRING, language)
+            return Literal(term.value, RDF_DIR_LANG_STRING, language, str(term.direction))
+        raise RDFSyntaxError(f"not an RDF term: {str(term)[:200]!r}")
+
+    header = "\t".join(f"?{variable}" for variable in variables)
+    try:
+        solutions = pyoxigraph.parse_query_results(
+            f"{header}\n" + "\n".join(lines) + "\n", pyoxigraph.QueryResultsFormat.TSV
+        )
+        if isinstance(solutions, pyoxigraph.QuerySolutions):
+            rows = [tuple(map(from_oxigraph, solution)) for solution in solutions]
+            if len(rows) == len(lines):
+                yield from rows
+                return
+    except (SyntaxError, RDFSyntaxError):
+        pass
+    for line in lines:
+        yield parse_tsv_row(line, len(variables))
 
 
 def _ntriples_triple(line: str) -> tuple[list[IRI], re.Match[str]]:

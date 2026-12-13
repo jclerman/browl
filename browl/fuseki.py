@@ -19,7 +19,7 @@ from dataclasses import dataclass
 
 import httpx2
 
-from browl.rdf import XSD, Literal, RDFSyntaxError, Term, check_ntriples_triple, parse_tsv_header, parse_tsv_row
+from browl.rdf import XSD, Literal, RDFSyntaxError, Term, check_ntriples_triple, parse_tsv_header, parse_tsv_rows
 
 QUERY_TIMEOUT_S = 30.0
 """Time limit for a whole buffered query (`select`, `construct`): ample for a page's queries (2–4 ms each, S-4)."""
@@ -101,14 +101,12 @@ class SelectStream:
         Raises:
             SparqlError: The rest of the result fails or doesn't parse.
         """
-        width = len(self.variables)
         async for batch in self._batches:
-            for line in batch:
-                try:
-                    row = parse_tsv_row(line, width)
-                except RDFSyntaxError as error:
-                    raise SparqlError(f"malformed SELECT result: {error}") from error
-                yield row
+            try:
+                for row in parse_tsv_rows(self.variables, batch):
+                    yield row
+            except RDFSyntaxError as error:
+                raise SparqlError(f"malformed SELECT result: {error}") from error
 
 
 class BulkSelectStream:

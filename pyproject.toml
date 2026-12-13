@@ -104,6 +104,7 @@ itsdangerous = "^2.2.0"
 joserfc = "^1.8.0"
 docstring-parser = "^0.18.0"
 click = "^8.5.1"
+pyoxigraph = "^0.5.14"
 
 [tool.poetry.group.dev.dependencies]
 mypy = "^2.4.1"
