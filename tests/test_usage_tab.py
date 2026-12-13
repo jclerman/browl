@@ -1468,14 +1468,18 @@ async def test_missing_value(store: UsageStore, caplog: pytest.LogCaptureFixture
 
 @pytest.mark.parametrize("separator", [" ", "\t"], ids=["spaces", "tabs"])
 def test_without_individuals(separator: str) -> None:
-    """Check that an anonymous individual's triples are dropped, and a class expression's kept, however spaced."""
+    """Check that an anonymous individual's triples are dropped, and a class expression's kept, however spaced.
+
+    A literal's non-ASCII characters, and U+2028, which Python's `str.splitlines` takes for a line break, come through.
+    """
     owl = "http://www.w3.org/2002/07/owl#"
     lines = [
         f"<{NS}A> <{owl}equivalentClass> _:r .",
         f"_:r <{RDF}type> <{owl}Restriction> .",
+        f'_:r <{NS}note> "caf\u00e9\u2028x" .',
         f"_:r <{owl}hasValue> _:i .",
-        f'_:i <{NS}name> "an individual" .',
+        f'_:i <{NS}name> "caf\u00e9\u2028y" .',
     ]
     ntriples = "".join(f"{line.replace(' ', separator)}\n" for line in lines).encode()
-    kept = "".join(f"{line.replace(' ', separator)}\n" for line in lines[:3]).encode()
+    kept = "".join(f"{line.replace(' ', separator)}\n" for line in lines[:4]).encode()
     assert browl.usage_tab._without_individuals(ntriples) == kept

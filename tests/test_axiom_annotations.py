@@ -135,10 +135,15 @@ def test_pruned() -> None:
 
 
 def test_pruned_parses_triples() -> None:
-    """Check that pruning reads each triple's terms as N-Triples does, so tabs between them don't hide a cycle."""
-    tabbed = CYCLE.replace(" ", "\t").encode()
+    """Check that pruning reads each triple's terms as N-Triples does, so tabs between them don't hide a cycle.
+
+    A literal's non-ASCII characters, and U+2028, which Python's `str.splitlines` takes for a line break, come through.
+    """
+    label = f'<{NS}A>\t<{RDFS}label>\t"caf\u00e9\u2028x"\t.'
+    tabbed = (CYCLE.replace(" ", "\t") + f"{label}\n").encode()
     pruned, count = pruned_annotations(tabbed)
     assert f"_:n1\t<{OWL}annotatedSource>\t_:n2\t." not in pruned.decode()
+    assert f"\n{label}\n" in pruned.decode()
     assert len(pruned.splitlines()) == len(tabbed.splitlines()) - 1
     assert count == 3
 

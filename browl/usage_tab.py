@@ -689,11 +689,10 @@ def _without_individuals(ntriples: bytes) -> bytes:
     Raises:
         RDFSyntaxError: A line isn't a triple (`browl.rdf.ntriples_terms`).
     """
-    # Split alike: a UTF-8 character's bytes are never a line feed's.
-    lines = ntriples.split(b"\n")
+    lines = ntriples.decode().split("\n")
     subjects = []
     edges: dict[str, list[tuple[str, str]]] = {}
-    for line in ntriples.decode().split("\n"):
+    for line in lines:
         subject = None
         if line:
             subject, predicate, object_ = ntriples_terms(line)
@@ -704,7 +703,7 @@ def _without_individuals(ntriples: bytes) -> bytes:
     individuals = {node for node, each in edges.items() if not is_mapped(each)}
     if not individuals:
         return ntriples
-    return b"\n".join(line for line, subject in zip(lines, subjects, strict=True) if subject not in individuals)
+    return "\n".join(line for line, subject in zip(lines, subjects, strict=True) if subject not in individuals).encode()
 
 
 async def _construct(store: UsageStore, query: str, empty: str, rows: Sequence[str], max_bytes: int) -> bytes:

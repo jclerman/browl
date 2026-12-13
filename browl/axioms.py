@@ -203,9 +203,8 @@ def pruned_annotations(ntriples: bytes) -> tuple[bytes, int]:
     """
     if _ANNOTATED_SOURCE.encode() not in ntriples:
         return ntriples, 0
-    # Split alike: a UTF-8 character's bytes are never a line feed's.
-    lines = ntriples.split(b"\n")
-    triples = [ntriples_terms(line) if line else None for line in ntriples.decode().split("\n")]
+    lines = ntriples.decode().split("\n")
+    triples = [ntriples_terms(line) if line else None for line in lines]
     sources: dict[str, list[str]] = {}
     counts: Counter[str] = Counter()
     for triple in triples:
@@ -226,7 +225,7 @@ def pruned_annotations(ntriples: bytes) -> tuple[bytes, int]:
             if subject not in kept or (predicate == _ANNOTATED_SOURCE and object_ != kept[subject]):
                 continue
         pruned.append(line)
-    return b"\n".join(pruned), count
+    return "\n".join(pruned).encode(), count
 
 
 def fragment_iris(*fragments: bytes, what: str = "the fragment") -> set[str]:
