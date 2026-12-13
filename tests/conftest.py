@@ -34,6 +34,7 @@ from typing import Any
 import httpx2
 import jpype
 import pytest
+import rdflib.plugins.sparql
 from fastapi import FastAPI
 from playwright.sync_api import Browser, BrowserType, CDPSession, Page, Playwright, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
@@ -41,7 +42,7 @@ from playwright.sync_api import Error as PlaywrightError
 from browl import render_worker
 from browl.settings import Settings
 from tests import stress
-from tests.helpers import DEFAULT_FUSEKI_HOST, LiveServer, StaticServer, new_test_dataset
+from tests.helpers import DEFAULT_FUSEKI_HOST, STAND_IN_FAILURES, LiveServer, StaticServer, new_test_dataset
 
 ROOT = Path(__file__).parent.parent
 DATA = Path(__file__).parent / "data"
@@ -153,6 +154,27 @@ def no_fuseki_lookups() -> Iterator[None]:
     yield
     if FUSEKI_LOOKUPS:
         pytest.fail(f"{FUSEKI_LOOKUPS[0]} ({len(FUSEKI_LOOKUPS)} lookups in all)", pytrace=False)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def no_graph_loading() -> Iterator[None]:
+    """Keep rdflib from downloading the graphs a query's dataset clause names, for the stand-in Fuseki's queries.
+
+    `helpers.empty_answer` runs them on rdflib, which by default fetches each graph in a `FROM` clause, such as
+    `browl.fuseki.UNION_FROM`'s, that the dataset doesn't hold.
+    """
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(rdflib.plugins.sparql, "SPARQL_LOAD_GRAPHS", False)
+        yield
+
+
+@pytest.fixture(autouse=True)
+def stand_in_answered() -> Iterator[None]:
+    """Fail a test whose stand-in Fuseki (`helpers.empty_fuseki`) couldn't answer a request, even if the app went on."""
+    STAND_IN_FAILURES.clear()
+    yield
+    if STAND_IN_FAILURES:
+        pytest.fail(f"{STAND_IN_FAILURES[0]} ({len(STAND_IN_FAILURES)} unanswered requests in all)", pytrace=False)
 
 
 def pytest_report_header() -> list[str]:

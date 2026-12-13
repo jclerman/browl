@@ -3,16 +3,28 @@
 import asyncio
 import itertools
 import threading
+from collections.abc import Awaitable, Callable
 
 import httpx2
 import pytest
 
 from browl import render_worker
-from browl.loading import dataset_name
+from browl.axioms import Fragment, fetch_fragment
+from browl.fuseki import UNION_FROM, FusekiAdmin, FusekiClient, SelectResult, filled_query, ping
+from browl.loading import count_fuseki, dataset_name
+from browl.precache.core import PREFIXES, sparql_file
+from browl.rdf import XSD, Literal
 from tests import helpers
-from tests.helpers import fresh_generation, new_dataset, new_test_dataset, serial, until, until_sync
+from tests.helpers import StandInError, fresh_generation, new_dataset, new_test_dataset, serial, until, until_sync
 
 pytestmark = pytest.mark.anyio
+
+ZERO = Literal("0", f"{XSD}integer")
+COMMENTED = """# Select the rows where it holds: unlike COUNT(*), there's no GROUP BY.
+SELECT ?s ?p
+WHERE { ?s ?p ?o }
+"""
+"""A query whose comment mentions SELECT and COUNT(, which a parser of the text might take for the query's."""
 
 
 @pytest.mark.parametrize(
@@ -185,3 +197,82 @@ def test_until_sync_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_empty_reply(jvm: None, request_: render_worker.Request) -> None:
     """Check that `empty_reply`, which `LocalRenderer` gives without the JVM, is the reply the OWLAPI gives (#255)."""
     assert helpers.empty_reply(request_) == render_worker.handle(request_)
+
+
+def stand_in() -> httpx2.AsyncClient:
+    """Return an HTTP client for the stand-in Fuseki, `empty_fuseki`."""
+    return httpx2.AsyncClient(base_url="http://fuseki:3030", transport=httpx2.MockTransport(helpers.empty_fuseki))
+
+
+def select(query: str) -> Callable[[httpx2.AsyncClient], Awaitable[SelectResult]]:
+    """Return a call that runs a SELECT query on the stand-in."""
+    return lambda http: FusekiClient(http).select("ds", query)
+
+
+async def bulk(http: httpx2.AsyncClient) -> tuple[list[str], list[tuple[object, ...]]]:
+    """Return the entities pre-caching hook's bulk query's variables, sorted, and its rows, from the stand-in."""
+    async with FusekiClient(http).bulk_select("ds", sparql_file("entity-list.rq"), PREFIXES, UNION_FROM) as stream:
+        return sorted(stream.variables), [row async for row in stream]
+
+
+@pytest.mark.parametrize(
+    ("call", "expected"),
+    [
+        (select("SELECT ?s ?p WHERE { ?s ?p ?o }"), SelectResult(("s", "p"), [])),
+        (select(COMMENTED), SelectResult(("s", "p"), [])),
+        (select("SELECT (COUNT (*) AS ?n) WHERE { ?s ?p ?o }"), SelectResult(("n",), [(ZERO,)])),
+        (  # COUNT subqueries under a SELECT without one, and a dataset clause, whose graphs rdflib mustn't load
+            select(filled_query(PREFIXES + sparql_file("usage-count.rq"), UNION_FROM, {"$entity": f"<{helpers.EX}a>"})),
+            SelectResult(("object", "predicate", "self"), [(ZERO, ZERO, ZERO)]),
+        ),
+        (lambda http: count_fuseki(FusekiClient(http), "ds"), {}),  # a COUNT with GROUP BY: no rows
+        (bulk, (["entity", "type"], [])),
+        (  # DESCRIBE and CONSTRUCT queries
+            lambda http: fetch_fragment(FusekiClient(http), "ds", f"{helpers.EX}a", UNION_FROM, max_bytes=2**20),
+            Fragment(b""),
+        ),
+        (ping, True),
+        (lambda http: FusekiAdmin(http).datasets(), []),
+        (lambda http: FusekiAdmin(http).add("ds"), None),
+        (lambda http: FusekiAdmin(http).remove("ds"), None),
+    ],
+    ids=[
+        "select",
+        "commented",
+        "count",
+        "count-subqueries",
+        "group-by",
+        "bulk",
+        "fragment",
+        "ping",
+        "admin-get",
+        "admin-post",
+        "admin-delete",
+    ],
+)
+async def test_empty_fuseki(call: Callable[[httpx2.AsyncClient], Awaitable[object]], expected: object) -> None:
+    """Check that the stand-in Fuseki answers as Fuseki with no data would, to browl's own clients (#255)."""
+    async with stand_in() as http:
+        assert await call(http) == expected
+
+
+@pytest.mark.parametrize(
+    ("call", "message"),
+    [
+        (lambda http: http.get("/ds/data"), "empty_fuseki has no answer to GET /ds/data"),
+        (select("SELECT WHERE"), "rdflib couldn't run a query"),
+        (  # rdflib fails on an empty VALUES block, which browl never sends
+            lambda http: FusekiClient(http).construct("ds", "CONSTRUCT { ?s ?p ?o } WHERE { VALUES (?s ?p ?o) { } }"),
+            "rdflib couldn't run a query",
+        ),
+        (select("ASK { ?s ?p ?o }"), "empty_answer doesn't answer ASK queries"),
+    ],
+    ids=["unknown-path", "unparsable", "empty-values", "ask"],
+)
+async def test_empty_fuseki_fails(call: Callable[[httpx2.AsyncClient], Awaitable[object]], message: str) -> None:
+    """Check that the stand-in Fuseki raises, and records, what it can't answer, so the test fails (#255)."""
+    async with stand_in() as http:
+        with pytest.raises(StandInError, match=message) as raised:
+            await call(http)
+    assert [str(raised.value)] == helpers.STAND_IN_FAILURES
+    helpers.STAND_IN_FAILURES.clear()  # else `stand_in_answered` fails the test

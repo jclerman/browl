@@ -4,11 +4,11 @@ import asyncio
 import base64
 import concurrent.futures
 import contextlib
+import functools
 import http.server
 import itertools
 import json
 import os
-import re
 import signal
 import sqlite3
 import subprocess
@@ -28,6 +28,9 @@ import jpype
 import pytest
 import uvicorn
 from fastapi import FastAPI, testclient
+from rdflib import Dataset
+from rdflib.plugins.sparql import prepareQuery
+from rdflib.plugins.sparql.sparql import Query
 
 from browl import auth, derived, render_worker, search
 from browl.app import create_app
@@ -64,12 +67,9 @@ TEST_URL = "http://example.org"
 """`make_settings`'s `BASE_URL`, without the path: where `TestClient` sends its requests."""
 DEFAULT_FUSEKI_HOST = "fuseki"
 """The host of the settings' default `FUSEKI_URL`, which only Docker Compose's network has."""
-_PROJECTION = re.compile(
-    r"\bSELECT\s+(?:DISTINCT\s+|REDUCED\s+)?(.*?)\s*(?:\bFROM\b|\bWHERE\b|\{)", re.IGNORECASE | re.DOTALL
-)
-"""A SELECT clause, to its dataset clause or WHERE: its projection is group 1."""
-_INNERMOST_PARENS = re.compile(r"\(([^()]*)\)")
-_AS_VARIABLE = re.compile(r"\bAS\s+(\?\w+)\s*$", re.IGNORECASE)
+STAND_IN_FAILURES: list[str] = []
+"""The requests the stand-in Fuseki couldn't answer (`empty_fuseki`), which `conftest.stand_in_answered` fails for."""
+_EMPTY_DATASET = Dataset()
 
 
 class TestClient(testclient.TestClient):
@@ -489,19 +489,11 @@ SCAN_RESULT = (
 """The usage table's scan (`usage-scan.rq`): x SubClassOf A, x's label, and a blank subject's triple naming A."""
 
 
-AXIOM_COUNT_QUERIES = {
-    "SELECT ?predicate ?class (COUNT(*) AS ?count)": ("?predicate", "?class", "?count"),
-    "SELECT ?kind (COUNT(*) AS ?count)": ("?kind", "?count"),
-    "SELECT ?s (COUNT(*) AS ?count)": ("?s", "?count"),
-    "SELECT ?property ?type": ("?property", "?type"),
-}
-"""The axiom counts' queries' SELECT clauses, and their columns."""
-
-
 def answer(query: str) -> str:
     """Return a stubbed Fuseki's answer to a query, by its variables.
 
-    The entities', names', annotation values', sub-properties', edges', owner map's, usage scan's, else the header's.
+    The usage scan's, triple count's, entities', owner map's, names', annotation values', sub-properties', edges',
+    members' and header's; any other query, such as the axiom counts', gets its result on no data (`empty_answer`).
     """
     if "?subject ?predicate ?object" in query:
         return SCAN_RESULT
@@ -521,11 +513,9 @@ def answer(query: str) -> str:
         return EDGE_RESULT
     if "?individual ?class" in query:
         return MEMBER_RESULT
-    # The axiom counts' queries (browl.precache.axiom_counts), by their SELECT clause: none.
-    for select, names in AXIOM_COUNT_QUERIES.items():
-        if select in query:
-            return "\t".join([*names, f"?{END_VARIABLE}"]) + "\n" + "\t" * len(names) + "true\n"
-    return ONTOLOGY_RESULT
+    if "?ontology ?property" in query:
+        return ONTOLOGY_RESULT
+    return empty_answer(query)[1]
 
 
 def fuseki(*bodies: str, queries: list[str] | None = None) -> httpx2.AsyncClient:
@@ -548,47 +538,66 @@ def fuseki(*bodies: str, queries: list[str] | None = None) -> httpx2.AsyncClient
     return httpx2.AsyncClient(base_url="http://fuseki:3030", transport=httpx2.MockTransport(handler))
 
 
+class StandInError(Exception):
+    """`empty_fuseki` got a request it can't answer as Fuseki would."""
+
+
 def empty_fuseki(request: httpx2.Request) -> httpx2.Response:
     """Answer as a healthy Fuseki with no data: `make_app`'s stand-in when a test gives no Fuseki of its own.
 
-    A SELECT query gets a result without rows, but a bulk one's end marker row (`FusekiClient.bulk_select`); a DESCRIBE
-    or CONSTRUCT query gets no triples; the ping succeeds; the admin protocol has no datasets, and adding or removing
-    one succeeds. Anything else is a 404, so a test that sends it notices.
+    A query gets its result on no data (`empty_answer`); the ping succeeds; the admin protocol has no datasets, and
+    adding or removing one succeeds.
+
+    Raises:
+        StandInError: It can't answer the request: another path, or a query rdflib can't run. The error is also recorded
+            (`STAND_IN_FAILURES`), so the test fails even if the app takes it in its stride.
     """
     path = request.url.path
     if request.method == "POST" and path.endswith("/sparql"):
-        if request.headers.get("Accept") == NTRIPLES:
-            return httpx2.Response(200, headers={"Content-Type": NTRIPLES})
-        query = urllib.parse.parse_qs(request.content.decode())["query"][0]
-        return httpx2.Response(200, headers={"Content-Type": TSV}, text=empty_select(query))
+        content_type, body = empty_answer(urllib.parse.parse_qs(request.content.decode())["query"][0])
+        return httpx2.Response(200, headers={"Content-Type": content_type}, text=body)
     if path == "/$/ping":
         return httpx2.Response(200)
     if path == "/$/datasets" and request.method == "GET":
         return httpx2.Response(200, json={"datasets": []})
     if path.startswith("/$/datasets") and request.method in ("POST", "DELETE"):
         return httpx2.Response(200)
-    return httpx2.Response(404, text=f"empty_fuseki has no answer to {request.method} {path}")
+    raise _stand_in_error(f"empty_fuseki has no answer to {request.method} {path}")
 
 
-def empty_select(query: str) -> str:
-    """Return a SELECT query's result as TSV, as an empty dataset gives it: its variables, and no rows.
+def empty_answer(query: str) -> tuple[str, str]:
+    """Return a query's content type and result on a dataset with no data, as Fuseki sends them, run on rdflib.
 
-    But a COUNT without GROUP BY, which has one solution, counts 0 in each column, and a bulk query has its end marker
-    row; its `SELECT *` has the variables of the SELECT inside it, and `END_VARIABLE`.
+    A SELECT query's result is TSV, its terms in N-Triples form; a CONSTRUCT or DESCRIBE query's is N-Triples. rdflib
+    mustn't download the graphs a dataset clause names (`conftest.no_graph_loading`).
+
+    Raises:
+        StandInError: rdflib can't parse or run the query, or it's of another kind. The error is also recorded, as
+            `empty_fuseki`'s are.
     """
-    variables: list[str] = []
-    for projection in _PROJECTION.findall(query):
-        if projection != "*":
-            while _INNERMOST_PARENS.search(projection):  # an expression's `(... AS ?v)` projects ?v alone
-                projection = _INNERMOST_PARENS.sub(lambda m: f" {' '.join(_AS_VARIABLE.findall(m[1]))} ", projection)
-            variables = re.findall(r"\?\w+", projection)
-            break
-    counted = "COUNT(" in query.upper() and "GROUP BY" not in query.upper()
-    rows = "\t".join("0" for _ in variables) + "\n" if counted else ""
-    if f"?{END_VARIABLE}" in query:
-        end = "\t" * len(variables) + "true\n"
-        return "\t".join([*variables, f"?{END_VARIABLE}"]) + "\n" + rows.replace("\n", "\t\n") + end
-    return "\t".join(variables) + "\n" + rows
+    try:
+        result = _EMPTY_DATASET.query(_prepared(query))
+        if result.type == "SELECT":
+            lines = ["\t".join(f"?{variable}" for variable in result.vars or ())]
+            lines += ["\t".join("" if term is None else term.n3() for term in row) for row in result]
+            return TSV, "".join(f"{line}\n" for line in lines)
+        if result.type in ("CONSTRUCT", "DESCRIBE"):
+            return NTRIPLES, result.serialize(format="nt").decode()
+    except Exception as error:
+        raise _stand_in_error(f"rdflib couldn't run a query ({error!r}): {query}") from error
+    raise _stand_in_error(f"empty_answer doesn't answer {result.type} queries: {query}")
+
+
+@functools.cache
+def _prepared(query: str) -> Query:
+    """Return a query as rdflib parses it, once per text, as tests send the same queries often."""
+    return prepareQuery(query)
+
+
+def _stand_in_error(message: str) -> StandInError:
+    """Return an error for the stand-in Fuseki to raise, and record it (`STAND_IN_FAILURES`)."""
+    STAND_IN_FAILURES.append(message)
+    return StandInError(message)
 
 
 def job(settings: Settings, generation: int, imports: list[ImportResult] | None = None) -> JobContext:
