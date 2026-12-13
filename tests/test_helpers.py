@@ -302,7 +302,7 @@ async def test_empty_fuseki(call: Callable[[httpx2.AsyncClient], Awaitable[objec
     [
         (lambda http: http.get("/ds/data"), "empty_fuseki has no answer to GET /ds/data"),
         (select("SELECT WHERE"), "rdflib couldn't run a query"),
-        (  # rdflib fails on an empty VALUES block, which browl never sends
+        (  # rdflib fails on an empty VALUES block, which browl never sends (https://github.com/RDFLib/rdflib/pull/3695)
             lambda http: FusekiClient(http).construct("ds", "CONSTRUCT { ?s ?p ?o } WHERE { VALUES (?s ?p ?o) { } }"),
             "rdflib couldn't run a query",
         ),
