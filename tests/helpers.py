@@ -51,7 +51,7 @@ from browl.precache.core import Hook
 from browl.precache.entities import Reserved, fill_hash_prefix, fill_type_count, insert_entities
 from browl.precache.keys import build_keys
 from browl.precache.stage import HOOKS, pre_cache
-from browl.rdf import RDF, RDFS
+from browl.rdf import IRI, RDF, RDFS
 from browl.render import Renderer
 from browl.sandbox import Runner
 from browl.settings import Settings
@@ -836,7 +836,7 @@ async def new_dataset(http: httpx2.AsyncClient, tries: int = 5) -> int:
 
 @asynccontextmanager
 async def loaded(
-    fuseki_url: str, settings: Settings, graphs: dict[str | None, bytes], default_graphs: tuple[str, ...]
+    fuseki_url: str, settings: Settings, graphs: dict[str | None, bytes], default_graphs: tuple[IRI, ...]
 ) -> AsyncIterator[UsageStore]:
     """Yield a store of N-Triples by graph (None: the default): an in-memory Fuseki dataset, and its derived database.
 

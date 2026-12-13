@@ -21,6 +21,7 @@ from browl.loading import LoaderProgress, count_store, dataset_name, loading_sta
 from browl.precache.keys import build_keys
 from browl.precache.stage import HOOKS
 from browl.process import Completed
+from browl.rdf import IRI
 from browl.settings import Settings
 from tests.conftest import DATA, find_robot_jar
 from tests.helpers import StaticServer, TestClient, fresh_generation, make_app, make_settings, turtle
@@ -72,7 +73,7 @@ def job(
     return context
 
 
-async def count(http: httpx2.AsyncClient, dataset: str, default_graphs: tuple[str, ...] = ()) -> int:
+async def count(http: httpx2.AsyncClient, dataset: str, default_graphs: tuple[IRI, ...] = ()) -> int:
     """Return how many triples a query with these default graphs sees."""
     result = await FusekiClient(http).select(dataset, COUNT, default_graphs=default_graphs)
     return int(result.rows[0][0].value)  # type: ignore[union-attr]

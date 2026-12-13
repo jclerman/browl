@@ -95,7 +95,7 @@ class Fragment:
 
 
 async def fetch_fragment(
-    sparql: FusekiClient, dataset: str, iri: str, default_graphs: tuple[str, ...] = (), *, max_bytes: int
+    sparql: FusekiClient, dataset: str, iri: str, default_graphs: tuple[IRI, ...] = (), *, max_bytes: int
 ) -> Fragment:
     """Return the triples from which the OWLAPI can parse an entity's axioms, with their annotations (DESIGN.md §2.8).
 

@@ -19,7 +19,16 @@ from dataclasses import dataclass
 
 import httpx2
 
-from browl.rdf import XSD, Literal, RDFSyntaxError, Term, check_ntriples_triple, parse_tsv_header, parse_tsv_row
+from browl.rdf import (
+    IRI,
+    XSD,
+    Literal,
+    RDFSyntaxError,
+    Term,
+    check_ntriples_triple,
+    parse_tsv_header,
+    parse_tsv_row,
+)
 
 QUERY_TIMEOUT_S = 30.0
 """Time limit for a whole buffered query (`select`, `construct`): ample for a page's queries (2–4 ms each, S-4)."""
@@ -40,7 +49,7 @@ ADMIN_TIMEOUT_S = 120.0
 PING_TIMEOUT_S = 2.0
 """Time limit for the whole of a ping (`ping`)."""
 
-UNION_GRAPHS = ("urn:x-arq:DefaultGraph", "urn:x-arq:UnionGraph")
+UNION_GRAPHS = (IRI("urn:x-arq:DefaultGraph"), IRI("urn:x-arq:UnionGraph"))
 """The default graphs of a query that sees the ontology and its imports, sent as the SPARQL Protocol's
 `default-graph-uri`: the default graph merged with every named graph, as a set, so a triple both state counts once
 (DESIGN.md §2.4)."""
@@ -159,7 +168,7 @@ class BulkSelectStream:
             raise SparqlError(f"the result is incomplete: it broke off after {rows:,} rows without its end marker")
 
 
-def dataset_graphs(has_imports: bool) -> tuple[str, ...]:
+def dataset_graphs(has_imports: bool) -> tuple[IRI, ...]:
     """Return the default graphs for queries that should see the imports: `UNION_GRAPHS` if there are any, else none.
 
     No default graph named means the dataset's own, which holds the ontology without its imports.
@@ -269,7 +278,7 @@ class FusekiClient:
         timeout_s: float = QUERY_TIMEOUT_S,
         max_chars: int | None = None,
         *,
-        default_graphs: tuple[str, ...] = (),
+        default_graphs: tuple[IRI, ...] = (),
     ) -> SelectResult:
         """Run a SELECT query on a dataset, returning its whole result.
 
@@ -299,7 +308,7 @@ class FusekiClient:
         timeout_s: float = QUERY_TIMEOUT_S,
         max_bytes: int = CONSTRUCT_MAX_BYTES,
         *,
-        default_graphs: tuple[str, ...] = (),
+        default_graphs: tuple[IRI, ...] = (),
     ) -> bytes:
         """Run a DESCRIBE or CONSTRUCT query on a dataset, returning its result as checked N-Triples.
 
@@ -312,7 +321,10 @@ class FusekiClient:
         """
         lines = []
         size = 0
-        async with _time_limit(timeout_s), self.construct_stream(dataset, query, default_graphs) as stream:
+        async with (
+            _time_limit(timeout_s),
+            self.construct_stream(dataset, query, default_graphs=default_graphs) as stream,
+        ):
             async for line in stream:
                 encoded = line.encode()
                 size += len(encoded) + 1
@@ -324,7 +336,7 @@ class FusekiClient:
 
     @asynccontextmanager
     async def select_stream(
-        self, dataset: str, query: str, max_chars: int | None = None, *, default_graphs: tuple[str, ...] = ()
+        self, dataset: str, query: str, max_chars: int | None = None, *, default_graphs: tuple[IRI, ...] = ()
     ) -> AsyncIterator[SelectStream]:
         """Run a SELECT query on a dataset, reading its result as it arrives, for results too large to hold.
 
@@ -355,7 +367,7 @@ class FusekiClient:
 
     @asynccontextmanager
     async def bulk_select(
-        self, dataset: str, query: str, prologue: str = "", *, default_graphs: tuple[str, ...] = ()
+        self, dataset: str, query: str, prologue: str = "", *, default_graphs: tuple[IRI, ...] = ()
     ) -> AsyncIterator[BulkSelectStream]:
         """Run a SELECT query on a dataset, reading its result as it arrives, and check that the result is whole.
 
@@ -387,7 +399,7 @@ class FusekiClient:
 
     @asynccontextmanager
     async def construct_stream(
-        self, dataset: str, query: str, default_graphs: tuple[str, ...] = ()
+        self, dataset: str, query: str, *, default_graphs: tuple[IRI, ...] = ()
     ) -> AsyncIterator[AsyncIterator[str]]:
         """Run a DESCRIBE or CONSTRUCT query on a dataset, yielding its N-Triples lines, each checked, as they arrive.
 
@@ -414,7 +426,7 @@ class FusekiClient:
 
     @asynccontextmanager
     async def _query(
-        self, dataset: str, query: str, accept: str, default_graphs: tuple[str, ...]
+        self, dataset: str, query: str, accept: str, default_graphs: tuple[IRI, ...]
     ) -> AsyncIterator[AsyncIterator[list[str]]]:
         """Send a query and yield the response's lines in batches, once its status and content type are checked.
 
@@ -422,9 +434,13 @@ class FusekiClient:
 
         Raises:
             ValueError: The dataset's name isn't letters, digits, '_' and '-'.
+            TypeError: `default_graphs` isn't a tuple of `IRI`s.
         """
         if not _DATASET.fullmatch(dataset):
             raise ValueError(f"not a dataset name: {dataset!r}")
+        # A string would be sent a character at a time, or not at all if empty, so a wrong argument fails here.
+        if not isinstance(default_graphs, tuple) or not all(isinstance(graph, IRI) for graph in default_graphs):
+            raise TypeError(f"default graphs must be a tuple of IRIs, not {default_graphs!r}")
         request = self._http.build_request(
             "POST",
             f"/{dataset}/sparql",

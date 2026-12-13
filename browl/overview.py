@@ -273,7 +273,7 @@ def _frame(
     return links, groups, more
 
 
-async def read_annotations(request: Request, dataset: str, iri: str, graphs: tuple[str, ...]) -> ReadAnnotations:
+async def read_annotations(request: Request, dataset: str, iri: str, graphs: tuple[IRI, ...]) -> ReadAnnotations:
     """Return an entity's annotations (`browl.annotations.fetch_annotations`), with their axiom annotations.
 
     The two queries run at the same time. The annotations are None if they can't be shown: too many, or the query
@@ -308,7 +308,7 @@ async def read_annotations(request: Request, dataset: str, iri: str, graphs: tup
 
 
 async def _read_pairs(
-    request: Request, dataset: str, iri: str, graphs: tuple[str, ...]
+    request: Request, dataset: str, iri: str, graphs: tuple[IRI, ...]
 ) -> tuple[list[tuple[IRI, AnnotationValue]] | None, bool]:
     """Return an entity's annotations, or None, and whether they're too many, if they can't be shown."""
     try:
@@ -342,7 +342,7 @@ def annotations_panel(read: ReadAnnotations, links: Mapping[str, EntityLink], se
     return AnnotationsPanel(groups=groups, annotations_left_out=read.annotations_left_out)
 
 
-async def _read_axioms(request: Request, generation: int, iri: str, graphs: tuple[str, ...]) -> ReadAxioms:
+async def _read_axioms(request: Request, generation: int, iri: str, graphs: tuple[IRI, ...]) -> ReadAxioms:
     """Return an entity's axioms, rendered in a render worker, whether they're too many, and why not annotated.
 
     The axioms are None if they can't be shown: too many, or reading or rendering them failed, which is logged. If the

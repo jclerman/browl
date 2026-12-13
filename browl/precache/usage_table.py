@@ -310,7 +310,7 @@ class _Scan:
 async def fill_usage_table(
     sparql: FusekiClient,
     dataset: str,
-    default_graphs: tuple[str, ...],
+    default_graphs: tuple[IRI, ...],
     db: DerivedWriter,
     progress: Progress,
 ) -> None:

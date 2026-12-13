@@ -18,7 +18,7 @@ from browl.derived import EntityType
 from browl.fuseki import CONSTRUCT_MAX_BYTES, UNION_GRAPHS, FusekiClient
 from browl.jobs import Stage
 from browl.owl import TokenKind
-from browl.rdf import OWL, RDF, RDFS, XSD, XSD_LEXICAL_FORMS
+from browl.rdf import IRI, OWL, RDF, RDFS, XSD, XSD_LEXICAL_FORMS
 from tests.helpers import TestClient, boxed, derived_stage, fuseki_dataset, make_app
 
 pytestmark = pytest.mark.usefixtures("jvm")
@@ -801,7 +801,7 @@ async def test_fragment_matches_whole(
     rendered: tuple[list[owl.Axiom], dict[str, list[owl.Axiom]]],
     request: pytest.FixtureRequest,
     fixture: str,
-    graphs: tuple[str, ...],
+    graphs: tuple[IRI, ...],
 ) -> None:
     """Check that, for every entity, the axioms rendered from its fragment are those from the whole ontology.
 

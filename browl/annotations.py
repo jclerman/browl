@@ -102,7 +102,7 @@ class AnnotationGroup(BaseModel):
 
 
 async def fetch_annotations(
-    sparql: FusekiClient, dataset: str, iri: str, default_graphs: tuple[str, ...] = ()
+    sparql: FusekiClient, dataset: str, iri: str, default_graphs: tuple[IRI, ...] = ()
 ) -> list[tuple[IRI, AnnotationValue]]:
     """Return an entity's annotations, as (property, value) pairs, in no particular order.
 
@@ -152,7 +152,7 @@ def _value(term: IRI | rdf.Literal) -> AnnotationValue:
 
 
 async def fetch_value_annotations(
-    sparql: FusekiClient, dataset: str, iri: str, default_graphs: tuple[str, ...] = ()
+    sparql: FusekiClient, dataset: str, iri: str, default_graphs: tuple[IRI, ...] = ()
 ) -> ValueAnnotations:
     """Return the axiom annotations on an entity's annotations (`value_annotations`), in no particular order.
 

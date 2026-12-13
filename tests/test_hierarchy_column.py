@@ -813,7 +813,7 @@ async def test_fetch_types_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     queries: list[str] = []
 
     class Sparql:
-        async def select(self, dataset: str, query: str, default_graphs: tuple[str, ...] = ()) -> SelectResult:
+        async def select(self, dataset: str, query: str, default_graphs: tuple[IRI, ...] = ()) -> SelectResult:
             queries.append(query)
             return SelectResult(("type",), [(IRI(ex(name)),) for name in "CAB"])
 

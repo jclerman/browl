@@ -107,7 +107,7 @@ def literal(lexical: str, language: str | None = None) -> LiteralValue:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(("graphs", "imported"), [((), True), (UNION_GRAPHS, False)], ids=["own", "with-imports"])
-async def test_fetch(fuseki_url: str, dataset: str, graphs: tuple[str, ...], imported: bool) -> None:
+async def test_fetch(fuseki_url: str, dataset: str, graphs: tuple[IRI, ...], imported: bool) -> None:
     """Check which triples are annotations.
 
     Each built-in annotation property's are, and a property's declared both an annotation and an object property; not

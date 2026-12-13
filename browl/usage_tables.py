@@ -27,6 +27,7 @@ from browl.loading import dataset_name
 from browl.precache.keys import usage_table_key
 from browl.precache.stage import on_thread
 from browl.precache.usage_table import DERIVED, SCHEMA, Progress, fill_usage_table
+from browl.rdf import IRI
 from browl.tasks import to_thread_shielded
 
 logger = logging.getLogger(__name__)
@@ -262,7 +263,7 @@ class UsageTables:
         self._closing = False
         self._reader: _Reader | None = None  # the newest generation read
 
-    async def start(self, generation: int, default_graphs: tuple[str, ...]) -> None:
+    async def start(self, generation: int, default_graphs: tuple[IRI, ...]) -> None:
         """Build a generation's table in the background, unless it's current or building; cancel an older one's build.
 
         Nothing changes once a newer generation's build has started, unless it was cancelled, or once closed.
@@ -371,7 +372,7 @@ class UsageTables:
         with closing(connect(self.data_dir, generation, self.key)) as connection:
             return function(connection)
 
-    async def _run(self, generation: int, default_graphs: tuple[str, ...], progress: Progress) -> None:
+    async def _run(self, generation: int, default_graphs: tuple[IRI, ...], progress: Progress) -> None:
         """Build a generation's table, once this process holds the build lock; log a failure."""
         lock = JobLock(self.data_dir / USAGES_DIR / _LOCK)
         try:

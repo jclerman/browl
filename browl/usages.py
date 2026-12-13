@@ -157,7 +157,7 @@ class UsageStore:
     sparql: FusekiClient
     derived: DerivedReader
     generation: int
-    default_graphs: tuple[str, ...]
+    default_graphs: tuple[IRI, ...]
     tables: UsageTables | None = None
 
     @property
@@ -175,7 +175,7 @@ class UsageStore:
         return filled if limit is None else f"{filled}LIMIT {limit}\n"
 
 
-def ready_store(state: JobState) -> tuple[int, tuple[str, ...]]:
+def ready_store(state: JobState) -> tuple[int, tuple[IRI, ...]]:
     """Return a job state's ready generation, and the default graphs that make its queries see its imports.
 
     Raises:

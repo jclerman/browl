@@ -568,7 +568,7 @@ async def test_usage_table_key_covers_build(settings: Settings) -> None:
         progress, sparql, dataset = Progress(), FusekiClient(http), dataset_name(1)
         async with on_thread(build_file(settings.data_dir, 1, "key"), "usage-table") as db:
             with tracing() as trace:
-                await fill_usage_table(sparql, dataset, "", db, progress)
+                await fill_usage_table(sparql, dataset, (), db, progress)
     assert progress.triples == 3
     assert str(Path(usage_table.__file__).resolve()) in {str(Path(name).resolve()) for name in trace.code}
     assert uncovered("usage table", usage_table.__name__, frozenset(), trace, recording) == []

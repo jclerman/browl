@@ -201,7 +201,7 @@ def usage_table(client: TestClient) -> Iterator[None]:
     state.usage_tables, state.usage_counts = tables, browl.usages.UsageCounts()
     assert client.portal is not None
     try:
-        client.portal.call(tables.start, generation, "")
+        client.portal.call(tables.start, generation, ())
         client.portal.call(tables.wait)
         assert not tables.failed(generation)
         yield

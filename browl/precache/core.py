@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from browl import derived
 from browl.fuseki import BulkSelectStream, FusekiClient, dataset_graphs
 from browl.jobtypes import ImportResult
+from browl.rdf import IRI
 
 if TYPE_CHECKING:
     from browl.jobs import JobContext
@@ -99,7 +100,7 @@ class PreCacheContext:
     db: DerivedWriter
 
     @property
-    def default_graphs(self) -> tuple[str, ...]:
+    def default_graphs(self) -> tuple[IRI, ...]:
         """Return the default graphs of a query that should see the imports (`browl.fuseki.dataset_graphs`)."""
         return dataset_graphs(has_loaded_imports(self.job.imports))
 

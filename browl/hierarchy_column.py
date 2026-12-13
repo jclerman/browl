@@ -101,7 +101,7 @@ class ColumnTree:
 
 
 async def fetch_types(
-    sparql: FusekiClient, dataset: str, iri: str, default_graphs: tuple[str, ...] = ()
+    sparql: FusekiClient, dataset: str, iri: str, default_graphs: tuple[IRI, ...] = ()
 ) -> IndividualTypes:
     """Return an individual's named types (`sparql/individual-types.rq`), for its tree.
 

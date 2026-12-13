@@ -35,7 +35,7 @@ from browl.precache.owner_map import owner_map
 from browl.precache.search import search
 from browl.precache.values import annotation_values
 from browl.progress_text import format_duration
-from browl.rdf import Term
+from browl.rdf import IRI, Term
 from browl.tasks import wait_to_end
 
 logger = logging.getLogger(__name__)
@@ -223,7 +223,7 @@ class _CountingClient(FusekiClient):
 
     @asynccontextmanager
     async def bulk_select(
-        self, dataset: str, query: str, prologue: str = "", *, default_graphs: tuple[str, ...] = ()
+        self, dataset: str, query: str, prologue: str = "", *, default_graphs: tuple[IRI, ...] = ()
     ) -> AsyncIterator[BulkSelectStream]:
         """Run a bulk SELECT query, counting its rows (`FusekiClient.bulk_select`)."""
         self.streams += 1

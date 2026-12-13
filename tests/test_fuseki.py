@@ -80,7 +80,7 @@ async def test_select_request() -> None:
 
 @pytest.mark.parametrize("graphs", [(), UNION_GRAPHS], ids=["none", "union"])
 @pytest.mark.parametrize("method", ["select", "construct"])
-async def test_default_graphs(method: str, graphs: tuple[str, ...]) -> None:
+async def test_default_graphs(method: str, graphs: tuple[IRI, ...]) -> None:
     """Check that a query's default graphs are sent as the protocol's `default-graph-uri`, in order, its text as is."""
     forms: list[dict[str, list[str]]] = []
     content_type, body = (TSV, "?s\n") if method == "select" else (NTRIPLES, "")
@@ -93,6 +93,21 @@ async def test_default_graphs(method: str, graphs: tuple[str, ...]) -> None:
     await getattr(stub(handler), method)("ds", query, default_graphs=graphs)
     expected = {"query": [query]} | ({"default-graph-uri": list(graphs)} if graphs else {})
     assert forms == [expected]
+
+
+@pytest.mark.parametrize("graphs", ["", "x:g", ("x:g",), (IRI("x:g"), "x:h")])
+@pytest.mark.parametrize("method", ["select", "construct"])
+async def test_default_graphs_type(method: str, graphs: object) -> None:
+    """Check that default graphs other than a tuple of `IRI`s fail before a query is sent, not as other graphs.
+
+    A string would otherwise be sent a character at a time, or, if empty, as no graph at all.
+    """
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        raise AssertionError("a query was sent")
+
+    with pytest.raises(TypeError, match="tuple of IRIs"):
+        await getattr(stub(handler), method)("ds", "SELECT ?s WHERE { ?s ?p ?o }", default_graphs=graphs)
 
 
 async def test_select() -> None:
@@ -351,7 +366,7 @@ async def test_bulk_select_request() -> None:
 
     client = stub(handler)
     async with client.bulk_select(
-        "ds", "SELECT ?s { ?s ?p ?o }", "PREFIX : <x:>", default_graphs=("x:g", "x:h")
+        "ds", "SELECT ?s { ?s ?p ?o }", "PREFIX : <x:>", default_graphs=(IRI("x:g"), IRI("x:h"))
     ) as stream:
         assert [row async for row in stream] == []
     [form] = forms
