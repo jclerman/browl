@@ -1,12 +1,14 @@
 // The hash-IRI script (DESIGN.md §2.3, U-13). The server never sees a URL's fragment, so this fetches the fragment's
 // entity from `hash?path=…&fragment=…`, with the page's own query, and swaps the result's <main> content and title
-// into this page, again on every fragment change.
+// into this page, again on every fragment change. At the site's root with no entity of its own, a URL without a fragment
+// goes to the home page (`data-home`), as the server redirects `/` when no hash entity shares it.
 (() => {
   "use strict";
   const script = document.currentScript;
   const lookup = script.dataset.lookup;
   const path = script.dataset.path;
   const prefixOnly = script.dataset.prefixOnly === "true";
+  const home = script.dataset.home;
   const main = document.querySelector("main");
   const served = Array.from(main.childNodes, (node) => node.cloneNode(true));
   const servedTitle = document.title;
@@ -19,6 +21,10 @@
     controller = new AbortController();
     const signal = controller.signal;
     const fragment = location.hash.slice(1);
+    if (!fragment && home) {
+      location.replace(home);
+      return;
+    }
     if (!fragment && !prefixOnly) {
       if (shown) {
         if (location.search !== servedSearch) {

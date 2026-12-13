@@ -20,6 +20,8 @@ many classes and properties of each kind it has, how many axioms and triples, it
 site uses, and its imports. An import that couldn't be loaded is listed in
 red, with the reason, as its entities are missing from the site.
 
+The site's root, `/`, goes to the home page, unless one of the ontology's entities has that URL.
+
 ![The home page of a small demo ontology, the Companion Animals Ontology: its IRI, version, reasoner, entity and axiom counts, annotations, prefixes and imports](screenshots/home.png)
 
 ## The navigation bar

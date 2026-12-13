@@ -8,7 +8,7 @@ script (`static/hash.js`) fetches for the entity named by the URL's fragment, wh
 Entity pages have tabs (`browl.tabs`): the Overview tab (`browl.overview`), and the Usage tab (`browl.usage_tab`), paged
 by `page=…`, whose label's count a third route serves, `usage-count?iri=…`, once the page has rendered; and on a class
 page with members, the Individuals tab (`browl.individuals`), paged alike. The ontology's own page is the home page
-(`browl.home`), without tabs.
+(`browl.home`), without tabs; the site's root `/` redirects to it, unless an entity's URL is `/`.
 """
 
 import dataclasses
@@ -50,6 +50,7 @@ from browl.pages import (
     INDIVIDUALS_LABEL,
     PANEL_HEADERS,
     TREES,
+    OntologyLink,
     app_path,
     cut_name,
     href,
@@ -428,13 +429,26 @@ async def _individual_types(request: Request, state: JobState, individual: Entit
     return None
 
 
-def _hash_script(request: Request, prefix: str, path: str, prefix_only: bool) -> dict[str, str]:
-    """Return the hash-IRI script's attributes: its lookup route, the URL's path, and whether no entity has it."""
-    return {
+def _hash_script(
+    request: Request, prefix: str, path: str, prefix_only: bool, home: str | None = None
+) -> dict[str, str]:
+    """Return the hash-IRI script's attributes: its lookup route, the URL's path, and whether no entity has it.
+
+    `home`, the home page's link, is given for the site's root with no entity of its own: the script goes
+    there when the URL has no fragment, as the server redirects `/` when no hash entity shares it.
+    """
+    script = {
         "lookup": href(request, f"/{prefix}/{HASH_PATH}"),
         "path": path,
         "prefix_only": "true" if prefix_only else "false",
     }
+    return script if home is None else script | {"home": home}
+
+
+def _home_link(request: Request) -> str | None:
+    """Return the home page's link, with its fragment if any; None if the ontology has no page (`OntologyLink`)."""
+    link: OntologyLink = request.state.ontology_link
+    return None if link.path is None else href(request, link.path, link.fragment)
 
 
 @reserved_router.api_route(f"/{FALLBACK_PATH}", methods=["GET", "HEAD"], include_in_schema=False)
@@ -502,7 +516,10 @@ async def hash_entity(request: Request, path: str = "", fragment: str = "") -> R
 
 @catch_all_router.api_route("/{_:path}", methods=["GET", "HEAD"], include_in_schema=False)
 async def entity_page(request: Request) -> Response:
-    """Serve the page an entity URL's path leads to (DESIGN.md §2.3, Lookup); never one under the reserved prefix."""
+    """Serve the page an entity URL's path leads to (DESIGN.md §2.3, Lookup); never one under the reserved prefix.
+
+    The site's root `/`, if no entity has it, redirects to the home page (`_home_link`).
+    """
     prefix: str = request.app.state.settings.reserved_prefix
     path = request_path(request)
     query = read_tab_query(request)
@@ -513,7 +530,13 @@ async def entity_page(request: Request) -> Response:
     if found.entities:
         hash_path = path if found.hash_prefix else None
         return await _page(request, state, prefix, found, query, _TabUrls(path), hash_path)
+    # The site's root, which no entity has, goes to the home page (#259); the home page at `/` is an entity there.
+    root_target = _home_link(request) if path == "/" else None
     if found.hash_prefix and not query.panel:
-        context = {"hash_script": _hash_script(request, prefix, path, prefix_only=True)}
+        context = {"hash_script": _hash_script(request, prefix, path, prefix_only=True, home=root_target)}
         return templates.TemplateResponse(request, "hash.html", context)
+    if root_target is not None:
+        # Temporary and not stored, as the next load can move the home page. Not a RedirectResponse, which would
+        # percent-encode characters such as `|` that stored URLs keep.
+        return Response(status_code=302, headers={"Location": root_target, "Cache-Control": "no-store"})
     return not_found(request)

@@ -324,6 +324,71 @@ def test_reserved_routes_come_first(client: TestClient) -> None:
     assert "hashchange" in response.text
 
 
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_root_redirects_home(client: TestClient, method: str) -> None:
+    """Check that the site's root, which no entity has, redirects temporarily to the home page, uncached (#259)."""
+    response = client.request(method, "/", follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["Location"] == "/onto"
+    assert response.headers["Cache-Control"] == "no-store"
+    assert "<h1><bdi>The &lt;Onto&gt;</bdi></h1>" in client.get("/").text
+
+
+def test_root_redirects_home_with_fragment() -> None:
+    """Check that the root redirects to a hash IRI's home page with its fragment, as the header's link has it."""
+    app = make_app()
+    with TestClient(app) as client:
+        run(client, app, [], ontology="http://other.org/vocab#O")
+        response = client.get("/", follow_redirects=False)
+        assert (response.status_code, response.headers["Location"]) == (302, "/other.org/vocab#O")
+
+
+def test_root_redirects_home_under_root_path(app: FastAPI) -> None:
+    """Check that the root redirects to the home page within the app's root path."""
+    with TestClient(app, root_path="/site") as client:
+        run(client, app)
+        response = client.get("/site/", follow_redirects=False)
+        assert (response.status_code, response.headers["Location"]) == (302, "/site/onto")
+
+
+@pytest.mark.parametrize(
+    ("entities", "ontology", "heading"),
+    [
+        ([("http://example.org/", EntityType.CLASS)], ONTOLOGY, f"{CODE}http://example.org/</code>"),
+        ([], "http://example.org/", "<h1><bdi>The &lt;Onto&gt;</bdi></h1>"),
+    ],
+    ids=["entity", "home"],
+)
+def test_root_entity_not_redirected(entities: list[tuple[str, EntityType]], ontology: str, heading: str) -> None:
+    """Check that an entity whose URL is the root, such as the ontology, is served there, with no redirect."""
+    app = make_app()
+    with TestClient(app) as client:
+        run(client, app, entities, ontology=ontology)
+        response = client.get("/", follow_redirects=False)
+        assert response.status_code == 200
+        assert heading in response.text
+        assert "data-home" not in response.text
+
+
+def test_root_hash_prefix() -> None:
+    """Check that a root only hash entities share serves the hash script, which goes home without a fragment."""
+    app = make_app()
+    with TestClient(app) as client:
+        run(client, app, [("http://example.org/#A", EntityType.CLASS)])
+        response = client.get("/", follow_redirects=False)
+        assert response.status_code == 200
+        assert 'data-path="/" data-prefix-only="true" data-home="/onto"' in response.text
+        assert "script.dataset.home" in (STATIC_DIR / "hash.js").read_text()
+
+
+def test_root_without_home_page() -> None:
+    """Check that the root is "not found" when the ontology has no IRI, so no home page (#260)."""
+    app = make_app()
+    with TestClient(app) as client:
+        run(client, app, ontology=None)
+        assert client.get("/", follow_redirects=False).status_code == 404
+
+
 def test_under_root_path(app: FastAPI) -> None:
     """Check that paths are looked up, and links made, within the app's root path, whether or not the path has it."""
     with TestClient(app, root_path="/site") as client:
