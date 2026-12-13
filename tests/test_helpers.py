@@ -4,6 +4,7 @@ import asyncio
 import itertools
 import threading
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 
 import httpx2
 import pytest
@@ -197,6 +198,24 @@ def test_until_sync_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_empty_reply(jvm: None, request_: render_worker.Request) -> None:
     """Check that `empty_reply`, which `LocalRenderer` gives without the JVM, is the reply the OWLAPI gives (#255)."""
     assert helpers.empty_reply(request_) == render_worker.handle(request_)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "stand_in"),
+    [({}, True), ({"FUSEKI_URL": "http://fuseki:3030"}, False), ({"FUSEKI_URL": "http://localhost:3030"}, False)],
+    ids=["default", "explicit-default-host", "other-host"],
+)
+def test_make_app_stand_in(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, overrides: dict[str, str], stand_in: bool
+) -> None:
+    """Check that `make_app` gives the stand-in Fuseki only for the default `FUSEKI_URL`, not one given explicitly.
+
+    A test inside the Compose network gives its own Fuseki at the default host (`fuseki_url`).
+    """
+    transports = []
+    monkeypatch.setattr(helpers, "create_app", lambda settings, **kwargs: transports.append(kwargs["fuseki_transport"]))
+    helpers.make_app(**overrides)
+    assert isinstance(transports[0], httpx2.MockTransport) is stand_in
 
 
 def stand_in() -> httpx2.AsyncClient:

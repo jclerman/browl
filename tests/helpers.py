@@ -54,6 +54,7 @@ from browl.settings import Settings
 from browl.urls import URLMapper
 from browl.usages import UsageStore
 from tests import stress
+from tests.fuseki_guard import DEFAULT_FUSEKI_HOST
 
 AUTH_ON = {
     "AUTH_DISABLED": False,
@@ -65,8 +66,6 @@ AUTH_ON = {
 
 TEST_URL = "http://example.org"
 """`make_settings`'s `BASE_URL`, without the path: where `TestClient` sends its requests."""
-DEFAULT_FUSEKI_HOST = "fuseki"
-"""The host of the settings' default `FUSEKI_URL`, which only Docker Compose's network has."""
 STAND_IN_FAILURES: list[str] = []
 """The requests the stand-in Fuseki couldn't answer (`empty_fuseki`), which `conftest.stand_in_answered` fails for."""
 _EMPTY_DATASET = Dataset()
@@ -126,12 +125,12 @@ def make_app(
 ) -> FastAPI:
     """Return an app with `make_settings(**overrides)` and the transports given, rendering in the test process.
 
-    Without a `fuseki_transport`, an app whose `FUSEKI_URL` is the default host's gets `empty_fuseki`'s, so no test
-    looks up a host that isn't there (#255). Its renderer is a `LocalRenderer`. Its load jobs run no background stages,
-    unless `real_stages`, when they run the app's own; it builds no usage tables unless `usage_tables`.
+    Without a `fuseki_transport` or a `FUSEKI_URL` override, an app whose `FUSEKI_URL` is at `DEFAULT_FUSEKI_HOST`
+    gets `empty_fuseki`'s (`tests.fuseki_guard`). Its renderer is a `LocalRenderer`. Its load jobs run no background
+    stages, unless `real_stages`, when they run the app's own; it builds no usage tables unless `usage_tables`.
     """
     settings = make_settings(**overrides)
-    if fuseki_transport is None and settings.fuseki_url.host == DEFAULT_FUSEKI_HOST:
+    if fuseki_transport is None and "FUSEKI_URL" not in overrides and settings.fuseki_url.host == DEFAULT_FUSEKI_HOST:
         fuseki_transport = httpx2.MockTransport(empty_fuseki)
     return create_app(
         settings,
