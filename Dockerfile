@@ -38,8 +38,9 @@ RUN poetry install --only main --no-root
 # reports, plus jdk.crypto.ec and jdk.zipfs, loaded only as services; after changing them, run the whole suite against
 # the image, since a missing module shows only when its classes load:
 #   jdeps --multi-release 21 --ignore-missing-deps --print-module-deps robot.jar "$JENA_HOME"/lib/*.jar
-# The runtime is in no package that scanners see, so it records the Debian package's version (a label's value can't
-# come from a command). Its trust store is OpenJDK's bundled cacerts, not Debian's ca-certificates-java; Java makes no
+# The runtime is in no Debian package; Docker Scout still finds it, as upstream OpenJDK, from its `release` file. The
+# Debian package's exact version is recorded beside it for reference (a label's value can't come from a command). Its
+# trust store is OpenJDK's bundled cacerts, not Debian's ca-certificates-java; Java makes no
 # TLS connections in browl today. `--strip-debug` needs objcopy (binutils); the CDS archive lets JVMs share the JDK's
 # class metadata.
 FROM base AS java
