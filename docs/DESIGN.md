@@ -399,12 +399,10 @@ fragment). A request is resolved by looking up the path (`browl.derived.entities
 | nothing | HTTP 404; but the site's root, `/`, redirects to the home page (below). |
 
 **The site's root** _(#259)_: `/` is an entity URL like any other, so an entity whose URL it is (such as an ontology
-IRI equal to `BASE_URL`) is served there. Otherwise it redirects to the home page, at the link the navigation bar's
-ontology name has (`browl.pages.read_ontology_link`, with any fragment), as most ontologies' home pages are elsewhere
-(`/example.org/pets`), and the root is the first URL anyone tries. The redirect is a 302 with `Cache-Control: no-store`,
-not a 301, which browsers keep: the next load can move the home page. If only hash entities share `/`, the hash page is
-served, and its script goes to the home page when the URL has no fragment (`data-home`). While a load runs, or with no
-ontology served, `/` gets the "loading" or "not available" page, as every gated path does
+IRI equal to `BASE_URL`) is served there. Otherwise it redirects to the home page (the navigation bar's ontology link,
+`browl.pages.home_href`), as the root is the first URL anyone tries. The redirect is a 302 with `Cache-Control:
+no-store`, as the next load can move the home page. If only hash entities share `/`, the hash page is served, and its
+script goes to the home page when the URL has no fragment (`data-home`). `/` is gated like other paths
 ([2.13](#213-url-space-for-the-services-own-pages)); an ontology without an IRI has no home page, so `/` is a 404 (P-54,
 [#260](https://github.com/jclerman/browl/issues/260)).
 

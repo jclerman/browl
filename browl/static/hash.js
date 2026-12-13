@@ -21,7 +21,7 @@
     controller = new AbortController();
     const signal = controller.signal;
     const fragment = location.hash.slice(1);
-    if (!fragment && home) {
+    if (!fragment && home && new URL(home, location.href).origin === location.origin) {
       location.replace(home);
       return;
     }

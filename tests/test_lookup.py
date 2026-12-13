@@ -334,21 +334,39 @@ def test_root_redirects_home(client: TestClient, method: str) -> None:
     assert "<h1><bdi>The &lt;Onto&gt;</bdi></h1>" in client.get("/").text
 
 
-def test_root_redirects_home_with_fragment() -> None:
-    """Check that the root redirects to a hash IRI's home page with its fragment, as the header's link has it."""
+@pytest.mark.parametrize(
+    ("ontology", "root_path", "location"),
+    [
+        ("http://other.org/vocab#O", "", "/other.org/vocab#O"),
+        ("http://other.org/a|b", "", "/other.org/a|b"),
+        (ONTOLOGY, "/site", "/site/onto"),
+    ],
+    ids=["fragment", "unencoded", "root-path"],
+)
+def test_root_redirect_target(ontology: str, root_path: str, location: str) -> None:
+    """Check that the root redirects to the header's home link: with its fragment, as stored, within the root path."""
+    app = make_app()
+    with TestClient(app, root_path=root_path) as client:
+        run(client, app, [], ontology=ontology)
+        response = client.get(f"{root_path}/", follow_redirects=False)
+        assert (response.status_code, response.headers["Location"]) == (302, location)
+
+
+def test_root_redirect_follows_load() -> None:
+    """Check that the root's redirect moves when a later load has another ontology IRI."""
     app = make_app()
     with TestClient(app) as client:
-        run(client, app, [], ontology="http://other.org/vocab#O")
-        response = client.get("/", follow_redirects=False)
-        assert (response.status_code, response.headers["Location"]) == (302, "/other.org/vocab#O")
+        for ontology, location in [(ONTOLOGY, "/onto"), ("http://other.org/vocab", "/other.org/vocab")]:
+            run(client, app, [], ontology=ontology)
+            assert client.get("/", follow_redirects=False).headers["Location"] == location
 
 
-def test_root_redirects_home_under_root_path(app: FastAPI) -> None:
-    """Check that the root redirects to the home page within the app's root path."""
-    with TestClient(app, root_path="/site") as client:
-        run(client, app)
-        response = client.get("/site/", follow_redirects=False)
-        assert (response.status_code, response.headers["Location"]) == (302, "/site/onto")
+def test_root_panel_not_redirected() -> None:
+    """Check that a panel request to the root, which no entity has, is "not found", not redirected to a whole page."""
+    app = make_app()
+    with TestClient(app) as client:
+        run(client, app, [])
+        assert client.get("/", params={"panel": "1"}, follow_redirects=False).status_code == 404
 
 
 @pytest.mark.parametrize(
@@ -370,15 +388,15 @@ def test_root_entity_not_redirected(entities: list[tuple[str, EntityType]], onto
         assert "data-home" not in response.text
 
 
-def test_root_hash_prefix() -> None:
+@pytest.mark.parametrize("root_path", ["", "/site"])
+def test_root_hash_prefix(root_path: str) -> None:
     """Check that a root only hash entities share serves the hash script, which goes home without a fragment."""
     app = make_app()
-    with TestClient(app) as client:
+    with TestClient(app, root_path=root_path) as client:
         run(client, app, [("http://example.org/#A", EntityType.CLASS)])
-        response = client.get("/", follow_redirects=False)
+        response = client.get(f"{root_path}/", follow_redirects=False)
         assert response.status_code == 200
-        assert 'data-path="/" data-prefix-only="true" data-home="/onto"' in response.text
-        assert "script.dataset.home" in (STATIC_DIR / "hash.js").read_text()
+        assert f'data-path="/" data-prefix-only="true" data-home="{root_path}/onto"' in response.text
 
 
 def test_root_without_home_page() -> None:
@@ -424,6 +442,7 @@ def test_hash_script_contract(client: TestClient) -> None:
     for name, attribute in [("lookup", "data-lookup"), ("path", "data-path"), ("prefixOnly", "data-prefix-only")]:
         assert f"script.dataset.{name}" in script
         assert f'{attribute}="' in page
+    assert "script.dataset.home" in script  # data-home is checked by test_root_hash_prefix
     response = client.get("/_browl/hash", params={"path": "/other.org/vocab", "fragment": "C"})
     assert (response.text.count("<main"), response.text.count("<title>")) == (1, 1)
 

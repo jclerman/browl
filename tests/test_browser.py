@@ -202,11 +202,14 @@ def test_root_goes_home(page: Page, server: LiveServer) -> None:
     expect(page.locator("main h1")).to_have_text(TITLE)
 
 
-@pytest.mark.parametrize(("fragment", "path", "heading"), [("", "/onto", TITLE), ("#A", "/#A", f"{EX}/#A")])
+@pytest.mark.parametrize(("fragment", "landing", "heading"), [("", "/onto", TITLE), ("#A", "/#A", f"{EX}/#A")])
 def test_root_hash_prefix(
-    page: Page, live_server: Callable[[FastAPI], LiveServer], fragment: str, path: str, heading: str
+    page: Page, live_server: Callable[[FastAPI], LiveServer], fragment: str, landing: str, heading: str
 ) -> None:
-    """Check that a root only hash entities share shows a fragment's entity, and goes home without a fragment."""
+    """Check that a root only hash entities share shows a fragment's entity, and goes home without a fragment.
+
+    From a fragment's entity, emptying the fragment goes home too.
+    """
     server = live_server(make_app(BASE_URL=f"{EX}/"))
     server.app.state.jobs.register(
         Stage.PRE_CACHING, derived_stage([(f"{EX}/#A", EntityType.CLASS)], f"{EX}/onto", title=TITLE)
@@ -215,7 +218,11 @@ def test_root_hash_prefix(
     server.call(server.app.state.jobs.wait())
     page.goto(f"{server.url}/{fragment}")
     expect(page.locator("main h1")).to_have_text(heading)
-    expect(page).to_have_url(f"{server.url}{path}")
+    expect(page).to_have_url(f"{server.url}{landing}")
+    if fragment:
+        page.evaluate("location.hash = ''")
+        expect(page).to_have_url(f"{server.url}/onto")
+        expect(page.locator("main h1")).to_have_text(TITLE)
 
 
 def test_entity_and_hash_prefix(page: Page, server: LiveServer) -> None:

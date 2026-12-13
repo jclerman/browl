@@ -26,7 +26,7 @@ from starlette.applications import Starlette
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from browl.admins import AdminStore
-from browl.pages import NO_LINK, OntologyLink, app_path, href, is_htmx, is_under_any, route_href, same_origin, templates
+from browl.pages import app_path, home_href, href, is_htmx, is_under_any, route_href, same_origin, templates
 from browl.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -389,9 +389,5 @@ async def sign_out(request: Request) -> RedirectResponse:
             await asyncio.to_thread(store.sign_out, email, datetime.now(UTC))
         except sqlite3.Error:
             logger.exception("Couldn't record a sign-out in %s; other sessions stay signed in", store.path)
-    link: OntologyLink = getattr(request.state, "ontology_link", NO_LINK)
-    if link.path is not None:
-        target = href(request, link.path, link.fragment)
-    else:
-        target = route_href(request, "search_page")
+    target = home_href(request) or route_href(request, "search_page")
     return RedirectResponse(target, status.HTTP_303_SEE_OTHER)

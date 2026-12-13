@@ -270,6 +270,15 @@ def tree_href(request: Request, tree: TreePage) -> str:
     return href(request, tree_path(request.app.state.settings.reserved_prefix, tree))
 
 
+def home_href(request: Request) -> str | None:
+    """Return the home page's link, with its fragment if any (`request.state.ontology_link`).
+
+    None if the ontology has no page, and also while its link can't be read (`PageFrame`).
+    """
+    link: OntologyLink = getattr(request.state, "ontology_link", NO_LINK)
+    return None if link.path is None else href(request, link.path, link.fragment)
+
+
 def frame_context(request: Request) -> dict[str, object]:
     """Return what the base template's frame needs: the navigation bar's links, the title's end, and the user's role.
 
@@ -290,7 +299,7 @@ def frame_context(request: Request) -> dict[str, object]:
     return {
         "frame": {
             "name": link.name,
-            "home": None if link.path is None else href(request, link.path, link.fragment),
+            "home": home_href(request),
             "browse": browse,
             "current_browse": next((label for _, label, is_current in browse if is_current), None),
             "search": href(request, f"{reserved}/{SEARCH_PATH}"),
