@@ -8,6 +8,7 @@ import http.server
 import itertools
 import json
 import os
+import re
 import signal
 import sqlite3
 import subprocess
@@ -31,7 +32,7 @@ from fastapi import FastAPI, testclient
 from browl import auth, derived, render_worker, search
 from browl.app import create_app
 from browl.derived import DerivedReader
-from browl.fuseki import END_VARIABLE, TSV, FusekiClient
+from browl.fuseki import END_VARIABLE, NTRIPLES, TSV, FusekiClient
 from browl.imports import OWL_IMPORTS
 from browl.jobs import JobContext, StageFunction
 from browl.jobtypes import ImportResult, Reasoner
@@ -61,6 +62,14 @@ AUTH_ON = {
 
 TEST_URL = "http://example.org"
 """`make_settings`'s `BASE_URL`, without the path: where `TestClient` sends its requests."""
+DEFAULT_FUSEKI_HOST = "fuseki"
+"""The host of the settings' default `FUSEKI_URL`, which only Docker Compose's network has."""
+_PROJECTION = re.compile(
+    r"\bSELECT\s+(?:DISTINCT\s+|REDUCED\s+)?(.*?)\s*(?:\bFROM\b|\bWHERE\b|\{)", re.IGNORECASE | re.DOTALL
+)
+"""A SELECT clause, to its dataset clause or WHERE: its projection is group 1."""
+_INNERMOST_PARENS = re.compile(r"\(([^()]*)\)")
+_AS_VARIABLE = re.compile(r"\bAS\s+(\?\w+)\s*$", re.IGNORECASE)
 
 
 class TestClient(testclient.TestClient):
@@ -75,11 +84,21 @@ class TestClient(testclient.TestClient):
 
 
 class LocalRenderer(Renderer):
-    """Renders in the test process, whose JVM the `jvm` fixture starts, as a render worker would, its reply as JSON."""
+    """Renders in the test process, whose JVM the `jvm` fixture starts, as a render worker would, its reply as JSON.
+
+    Without the JVM, a request with no triples, as from `empty_fuseki`, gets no axioms, as the OWLAPI would give.
+    """
 
     async def call(self, request: bytes) -> render_worker.Reply:
         """Render a request here (`browl.render_worker.handle`), and return its reply, through JSON as a worker's."""
-        reply = render_worker.handle(render_worker.REQUEST.validate_json(request))
+        parsed = render_worker.REQUEST.validate_json(request)
+        if not jpype.isJVMStarted():
+            match parsed:
+                case render_worker.OverviewRequest(ntriples=""):
+                    return render_worker.OverviewReply(axioms=[])
+                case render_worker.UsageRequest(subject="", general="", annotations="", assertions=""):
+                    return render_worker.UsageReply(by_subject={}, general=[])
+        reply = render_worker.handle(parsed)
         return render_worker.REPLY.validate_json(render_worker.REPLY.dump_json(reply))
 
 
@@ -98,11 +117,15 @@ def make_app(
 ) -> FastAPI:
     """Return an app with `make_settings(**overrides)` and the transports given, rendering in the test process.
 
-    Its renderer is a `LocalRenderer`. Its load jobs run no background stages, unless `real_stages`, when they run the
-    app's own; it builds no usage tables unless `usage_tables`.
+    Without a `fuseki_transport`, an app whose `FUSEKI_URL` is the default host's gets `empty_fuseki`'s, so no test
+    looks up a host that isn't there (#255). Its renderer is a `LocalRenderer`. Its load jobs run no background stages,
+    unless `real_stages`, when they run the app's own; it builds no usage tables unless `usage_tables`.
     """
+    settings = make_settings(**overrides)
+    if fuseki_transport is None and settings.fuseki_url.host == DEFAULT_FUSEKI_HOST:
+        fuseki_transport = httpx2.MockTransport(empty_fuseki)
     return create_app(
-        make_settings(**overrides),
+        settings,
         fuseki_transport=fuseki_transport,
         oidc_transport=oidc_transport,
         renderer=LocalRenderer(),
@@ -514,6 +537,49 @@ def fuseki(*bodies: str, queries: list[str] | None = None) -> httpx2.AsyncClient
         return httpx2.Response(200, headers={"Content-Type": TSV}, content=body)
 
     return httpx2.AsyncClient(base_url="http://fuseki:3030", transport=httpx2.MockTransport(handler))
+
+
+def empty_fuseki(request: httpx2.Request) -> httpx2.Response:
+    """Answer as a healthy Fuseki with no data: `make_app`'s stand-in when a test gives no Fuseki of its own.
+
+    A SELECT query gets a result without rows, but a bulk one's end marker row (`FusekiClient.bulk_select`); a DESCRIBE
+    or CONSTRUCT query gets no triples; the ping succeeds; the admin protocol has no datasets, and adding or removing
+    one succeeds. Anything else is a 404, so a test that sends it notices.
+    """
+    path = request.url.path
+    if request.method == "POST" and path.endswith("/sparql"):
+        if request.headers.get("Accept") == NTRIPLES:
+            return httpx2.Response(200, headers={"Content-Type": NTRIPLES})
+        query = urllib.parse.parse_qs(request.content.decode())["query"][0]
+        return httpx2.Response(200, headers={"Content-Type": TSV}, text=empty_select(query))
+    if path == "/$/ping":
+        return httpx2.Response(200)
+    if path == "/$/datasets" and request.method == "GET":
+        return httpx2.Response(200, json={"datasets": []})
+    if path.startswith("/$/datasets") and request.method in ("POST", "DELETE"):
+        return httpx2.Response(200)
+    return httpx2.Response(404, text=f"empty_fuseki has no answer to {request.method} {path}")
+
+
+def empty_select(query: str) -> str:
+    """Return a SELECT query's result as TSV, as an empty dataset gives it: its variables, and no rows.
+
+    But a COUNT without GROUP BY, which has one solution, counts 0 in each column, and a bulk query has its end marker
+    row; its `SELECT *` has the variables of the SELECT inside it, and `END_VARIABLE`.
+    """
+    variables: list[str] = []
+    for projection in _PROJECTION.findall(query):
+        if projection != "*":
+            while _INNERMOST_PARENS.search(projection):  # an expression's `(... AS ?v)` projects ?v alone
+                projection = _INNERMOST_PARENS.sub(lambda m: f" {' '.join(_AS_VARIABLE.findall(m[1]))} ", projection)
+            variables = re.findall(r"\?\w+", projection)
+            break
+    counted = "COUNT(" in query.upper() and "GROUP BY" not in query.upper()
+    rows = "\t".join("0" for _ in variables) + "\n" if counted else ""
+    if f"?{END_VARIABLE}" in query:
+        end = "\t" * len(variables) + "true\n"
+        return "\t".join([*variables, f"?{END_VARIABLE}"]) + "\n" + rows.replace("\n", "\t\n") + end
+    return "\t".join(variables) + "\n" + rows
 
 
 def job(settings: Settings, generation: int, imports: list[ImportResult] | None = None) -> JobContext:

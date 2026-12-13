@@ -41,7 +41,7 @@ from playwright.sync_api import Error as PlaywrightError
 from browl import render_worker
 from browl.settings import Settings
 from tests import stress
-from tests.helpers import LiveServer, StaticServer, new_test_dataset
+from tests.helpers import DEFAULT_FUSEKI_HOST, LiveServer, StaticServer, new_test_dataset
 
 ROOT = Path(__file__).parent.parent
 DATA = Path(__file__).parent / "data"
@@ -65,6 +65,8 @@ STRAY_MARKS = pytest.StashKey[str]()
 """Why a test fails: it has a mark of `FIXTURE_MARKS` without the fixture that gives it, or misuses `chromium_only`."""
 CALL_REPORT = pytest.StashKey[pytest.TestReport]()
 """The report of a test's call (`pytest_runtest_makereport`)."""
+FUSEKI_LOOKUPS: list[str] = []
+"""What looked up `DEFAULT_FUSEKI_HOST` during the current test (`no_fuseki_lookups`)."""
 
 
 @pytest.hookimpl(wrapper=True)
@@ -104,6 +106,53 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> Generator[None]:
     yield
     if stress.SHUFFLE_SEED is not None:
         items[:] = stress.shuffle(items, lambda item: item.nodeid.split("::")[0], stress.SHUFFLE_SEED)
+
+
+class FusekiLookupError(socket.gaierror):
+    """A test looked up `DEFAULT_FUSEKI_HOST`, which only Docker Compose's network has (`pytest_configure`)."""
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Refuse lookups of `DEFAULT_FUSEKI_HOST`, which `no_fuseki_lookups` fails the test for, in every process.
+
+    An app with the default `FUSEKI_URL` and no stand-in for Fuseki looked it up for each query, and one slow answer
+    from the resolver failed a test in CI (#255); `make_app` gives it `helpers.empty_fuseki`. The sync and async HTTP
+    clients both resolve through `socket.getaddrinfo` (asyncio's in a thread), passing the host as `str` or `bytes`.
+    """
+    real_getaddrinfo, real_gethostbyname = socket.getaddrinfo, socket.gethostbyname
+
+    def refuse(host: object) -> None:
+        if host in (DEFAULT_FUSEKI_HOST, DEFAULT_FUSEKI_HOST.encode()):
+            message = (
+                f"a test looked up the host {DEFAULT_FUSEKI_HOST!r}, the default FUSEKI_URL's: give the app a "
+                "Fuseki of the tests' (`fuseki_url`) or a transport (`make_app`'s default is `empty_fuseki`)"
+            )
+            FUSEKI_LOOKUPS.append(message)
+            raise FusekiLookupError(socket.EAI_NONAME, message)
+
+    def getaddrinfo(host: Any, *args: Any, **kwargs: Any) -> Any:
+        refuse(host)
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    def gethostbyname(host: str) -> str:
+        refuse(host)
+        return real_gethostbyname(host)
+
+    socket.getaddrinfo, socket.gethostbyname = getaddrinfo, gethostbyname
+
+    def restore() -> None:
+        socket.getaddrinfo, socket.gethostbyname = real_getaddrinfo, real_gethostbyname
+
+    config.add_cleanup(restore)
+
+
+@pytest.fixture(autouse=True)
+def no_fuseki_lookups() -> Iterator[None]:
+    """Fail a test that looked up `DEFAULT_FUSEKI_HOST`, even if the app took the failure in its stride."""
+    FUSEKI_LOOKUPS.clear()
+    yield
+    if FUSEKI_LOOKUPS:
+        pytest.fail(f"{FUSEKI_LOOKUPS[0]} ({len(FUSEKI_LOOKUPS)} lookups in all)", pytrace=False)
 
 
 def pytest_report_header() -> list[str]:

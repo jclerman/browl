@@ -60,7 +60,9 @@ instructions specific to coding agents. Requirements and architecture are in [`D
 - Tests that need Java and `robot.jar` use the `java` fixture, e.g. to run ROBOT or the OFN conversion in a child
   process; tests that call the OWLAPI in the test process use `jvm`, which also starts the JVM. Tests that need Fuseki
   use the `fuseki_url` fixture: a Fuseki at `BROWL_TEST_FUSEKI_URL`, or one the tests start from `docker/fuseki` with
-  Docker (built by the tests, unless `BROWL_TEST_FUSEKI_IMAGE` names an image already built, as CI does). `make test`
+  Docker (built by the tests, unless `BROWL_TEST_FUSEKI_IMAGE` names an image already built, as CI does). An app from
+  `make_app` with neither that nor a transport of the test's gets `empty_fuseki`, a Fuseki with no data, and a test
+  that looks up the default `FUSEKI_URL`'s host, `fuseki`, fails (#255). `make test`
   downloads the pinned `robot.jar` once (`make robot-jar`), and on macOS the tests find Java 21 when `JAVA_HOME` is
   unset. Locally, these tests are skipped when their needs are missing; in CI they fail instead, so CI runs every test.
 - Test what only a browser shows (scripts such as `static/hash.js`, htmx, `<noscript>` fallbacks) with Playwright
