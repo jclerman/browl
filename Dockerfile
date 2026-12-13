@@ -33,6 +33,23 @@ COPY pyproject.toml poetry.lock ./
 # Also installs the versioning plugin (pyproject.toml) for `poetry build`.
 RUN poetry install --only main --no-root
 
+# Java 21 (Jena 6 needs it) from Debian, which backports its security fixes, cut down by jlink to the modules ROBOT,
+# the OWLAPI and Jena use: about 90 MB instead of the JRE package's 200 (#266). `--strip-debug` needs objcopy
+# (binutils). The list is pinned, not derived here, since jdeps misses modules loaded only as services or by
+# reflection (jdk.crypto.ec, jdk.zipfs), which have to be added by hand anyway. To regenerate it, with Java 21's jdeps:
+#   jdeps --multi-release 21 --ignore-missing-deps --print-module-deps robot.jar "$JENA_HOME"/lib/*.jar
+# then add jdk.crypto.ec and jdk.zipfs, and run the whole suite against the image, including a load with each reasoner
+# and the sandbox, since a missing module shows only when its classes load.
+FROM base AS java
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends binutils openjdk-21-jdk-headless \
+    && rm -rf /var/lib/apt/lists/*
+RUN modules="java.base java.compiler java.desktop java.naming java.net.http java.rmi java.scripting \
+        java.security.jgss java.security.sasl java.sql java.xml.crypto jdk.management jdk.unsupported \
+        jdk.crypto.ec jdk.zipfs" \
+    && jlink --strip-debug --no-header-files --no-man-pages --output /opt/java \
+        --add-modules "$(echo $modules | tr ' ' ',')"
+
 FROM python-deps AS wheel
 COPY README.md LICENSE ./
 COPY browl ./browl
@@ -42,12 +59,10 @@ ARG BROWL_VERSION=0.0.0+unknown
 RUN POETRY_DYNAMIC_VERSIONING_BYPASS=${BROWL_VERSION} poetry build --format wheel
 
 FROM base
-# Java 21 (Jena 6 needs it) from Debian, which backports its security fixes; curl is for the container health check;
-# Jena's bulk loader for large ontologies (tdb2.xloader) needs jq.
+# curl is for the container health check; Jena's bulk loader for large ontologies (tdb2.xloader) needs jq.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl jq openjdk-21-jre-headless \
-    && rm -rf /var/lib/apt/lists/* \
-    && ln -s "$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")" /usr/lib/jvm/java-21
+    && apt-get install -y --no-install-recommends curl jq \
+    && rm -rf /var/lib/apt/lists/*
 # One UID for the app, Fuseki and the sandbox: the app's loader writes the TDB2 stores that Fuseki then opens and
 # deletes, and only the app's user can use the sandbox's socket. Mount points are made here, so a new named volume
 # mounted on one is owned by browl.
@@ -55,6 +70,7 @@ RUN useradd --uid 10001 --user-group --create-home browl \
     && mkdir -p /data/uploads /fuseki /sandbox \
     && chown browl:browl /data /data/uploads /fuseki /sandbox
 
+COPY --from=java /opt/java /opt/java
 COPY --from=downloads /robot.jar /opt/robot/robot.jar
 COPY --from=downloads /jena /opt/jena
 COPY --from=python-deps /app/.venv /app/.venv
@@ -62,10 +78,10 @@ COPY --from=python-deps /app/.venv /app/.venv
 RUN --mount=type=bind,from=wheel,source=/app/dist,target=/tmp/dist \
     /app/.venv/bin/pip install --no-cache-dir --no-deps /tmp/dist/*.whl
 
-# JAVA_HOME is the link made above, since Debian names the JVM's directory after its own architecture names.
+# JPype finds the JVM through JAVA_HOME; ROBOT, Jena's scripts and the sandbox run `java` from it or the PATH.
 # ROBOT_JAR and JENA_HOME match the settings' defaults; set here as well so the image says where its tools are.
-ENV JAVA_HOME=/usr/lib/jvm/java-21 \
-    PATH=/app/.venv/bin:${PATH} \
+ENV JAVA_HOME=/opt/java \
+    PATH=/app/.venv/bin:/opt/java/bin:${PATH} \
     PYTHONUNBUFFERED=1 \
     ROBOT_JAR=/opt/robot/robot.jar \
     JENA_HOME=/opt/jena
