@@ -1,8 +1,9 @@
-"""A graph's weakly and strongly connected components, in NumPy, for grouping a hierarchy's nodes (DESIGN.md §2.5).
+"""A graph's weakly and strongly connected components, for grouping a hierarchy's nodes (DESIGN.md §2.5).
 
-These replace SciPy's `connected_components`, the only part of SciPy browl used, to keep SciPy out of the app's image
-(#266). Each returns, for each node, the lowest node number in its component, as `group_nodes` needs.
+In NumPy rather than SciPy, to keep SciPy out of the app's image (#266).
 """
+
+from array import array
 
 import numpy as np
 import numpy.typing as npt
@@ -15,7 +16,7 @@ Labels = npt.NDArray[np.int64]
 
 _STALL = 100
 """Trimming rounds stop, for frontier peeling, once a round removes under 1 in this many of the edges left: on a deep
-chain each round removes only its ends, so rounds alone would take as many rounds as the chain is long."""
+chain each round removes only its ends, and a round costs far more than a level of peeling."""
 
 
 def weakly_connected(count: int, edges: Edges) -> Labels:
@@ -56,8 +57,8 @@ def strongly_connected(count: int, edges: Edges) -> Labels:
     """Find a graph's strongly connected components.
 
     Nodes on no cycle are removed first, since in a hierarchy that's nearly all of them: cheap rounds remove those with
-    no in-edges or no out-edges until a round stalls (`_STALL`), then frontier peeling removes the rest of them in
-    linear time. Tarjan's algorithm then finds the components of what's left.
+    no in-edges or no out-edges until a round stalls (`_STALL`), then frontier peeling removes the rest of them, in one
+    cheap step per level of depth. Tarjan's algorithm then finds the components of what's left.
 
     Args:
         count: How many nodes there are, numbered from 0.
@@ -71,28 +72,41 @@ def strongly_connected(count: int, edges: Edges) -> Labels:
     """
     remaining = edges[edges[:, 0] != edges[:, 1]]
     while len(remaining):
-        has_in = np.zeros(count, bool)
-        has_in[remaining[:, 1]] = True
-        has_out = np.zeros(count, bool)
-        has_out[remaining[:, 0]] = True
-        inside = has_in & has_out
-        kept = remaining[inside[remaining[:, 0]] & inside[remaining[:, 1]]]
-        removed = len(remaining) - len(kept)
+        kept = _trim(count, remaining)
+        stalled = (len(remaining) - len(kept)) * _STALL < len(kept)
         remaining = kept
-        if removed * _STALL < len(remaining):
-            alive = np.zeros(count, bool)
-            alive[remaining.ravel()] = True
-            _peel(count, remaining, alive)  # what no cycle reaches
-            _peel(count, remaining[:, ::-1], alive)  # what reaches no cycle
-            remaining = remaining[alive[remaining[:, 0]] & alive[remaining[:, 1]]]
+        if stalled:
             break
     labels = np.arange(count, dtype=np.int64)
     if not len(remaining):
         return labels
+    alive = np.zeros(count, bool)
+    alive[remaining.ravel()] = True
+    _peel(remaining, alive)  # what no cycle reaches
+    remaining = remaining[alive[remaining[:, 0]] & alive[remaining[:, 1]]]
+    _peel(remaining[:, ::-1], alive)  # what reaches no cycle
+    remaining = remaining[alive[remaining[:, 0]] & alive[remaining[:, 1]]]
+    if not len(remaining):
+        return labels
     nodes = np.unique(remaining)
     offsets, targets = _csr(len(nodes), np.searchsorted(nodes, remaining))
-    labels[nodes] = nodes[_tarjan(offsets.tolist(), targets.tolist())]
+    labels[nodes] = nodes[np.frombuffer(_tarjan(memoryview(offsets), memoryview(targets)), np.int64)]
     return labels
+
+
+def _trim(count: int, edges: Edges) -> Edges:
+    """Return the edges left once the nodes with no in-edges or no out-edges are removed: one trimming round.
+
+    Args:
+        count: How many nodes there are, numbered from 0.
+        edges: The edges.
+    """
+    has_in = np.zeros(count, bool)
+    has_in[edges[:, 1]] = True
+    has_out = np.zeros(count, bool)
+    has_out[edges[:, 0]] = True
+    inside = has_in & has_out
+    return edges[inside[edges[:, 0]] & inside[edges[:, 1]]]
 
 
 def _csr(count: int, edges: Edges) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64]]:
@@ -110,15 +124,14 @@ def _csr(count: int, edges: Edges) -> tuple[npt.NDArray[np.int64], npt.NDArray[n
     return offsets, edges[np.argsort(edges[:, 0], kind="stable"), 1]
 
 
-def _peel(count: int, edges: Edges, alive: npt.NDArray[np.bool]) -> None:
+def _peel(edges: Edges, alive: npt.NDArray[np.bool]) -> None:
     """Clear `alive` for the nodes no cycle reaches, by Kahn's algorithm from the sources, a frontier at a time.
 
     Args:
-        count: How many nodes there are, numbered from 0.
-        edges: The edges.
-        alive: Which nodes are still in the graph; edges with an end not alive are ignored. Updated in place.
+        edges: The edges, between nodes still alive.
+        alive: Which nodes are still in the graph, by node number. Updated in place.
     """
-    edges = edges[alive[edges[:, 0]] & alive[edges[:, 1]]]
+    count = len(alive)
     in_degree = np.bincount(edges[:, 1], minlength=count)
     offsets, heads = _csr(count, edges)
     frontier = np.flatnonzero(alive & (in_degree == 0))
@@ -137,24 +150,27 @@ def _peel(count: int, edges: Edges, alive: npt.NDArray[np.bool]) -> None:
         frontier = reached[alive[reached] & (in_degree[reached] == 0)]
 
 
-def _tarjan(offsets: list[int], targets: list[int]) -> list[int]:
-    """Find a graph's strongly connected components by Tarjan's algorithm, iteratively, over plain lists.
+def _tarjan(offsets: memoryview, targets: memoryview) -> array[int]:
+    """Find a graph's strongly connected components by Tarjan's algorithm, iteratively.
 
-    Lists, not arrays, since it visits one node at a time, where NumPy's per-call cost dominates.
+    In plain Python, since it visits one node at a time, where NumPy's per-call cost dominates; over typed arrays, not
+    lists, which would take about four times the memory.
 
     Args:
-        offsets: The graph's compressed sparse row offsets (`_csr`).
-        targets: Its targets.
+        offsets: The graph's compressed sparse row offsets (`_csr`), as 64-bit integers.
+        targets: Its targets, likewise.
 
     Returns:
-        Each node's component's lowest number.
+        Each node's component's lowest number, as 64-bit integers.
     """
     count = len(offsets) - 1
-    order = [-1] * count  # each node's visiting order, once visited
-    low = [0] * count  # the lowest order reachable from each node's subtree, through the stack
-    on_stack = [False] * count
-    stack: list[int] = []
-    lowest = [-1] * count
+    order = array("q", [-1]) * count  # each node's visiting order, once visited
+    low = array("q", bytes(8 * count))  # the lowest order reachable from each node's subtree, through the stack
+    on_stack = bytearray(count)
+    stack = array("q")
+    lowest = array("q", bytes(8 * count))
+    path = array("q")  # the depth-first path
+    nexts = array("q")  # the next edge of each node on the path, as a position in `targets`
     visited = 0
     for root in range(count):
         if order[root] != -1:
@@ -163,33 +179,36 @@ def _tarjan(offsets: list[int], targets: list[int]) -> list[int]:
         visited += 1
         stack.append(root)
         on_stack[root] = True
-        path = [(root, offsets[root])]  # the depth-first path, with each node's next edge
+        path.append(root)
+        nexts.append(offsets[root])
         while path:
-            node, position = path[-1]
+            node = path[-1]
+            position = nexts[-1]
             if position < offsets[node + 1]:
-                path[-1] = (node, position + 1)
+                nexts[-1] = position + 1
                 target = targets[position]
                 if order[target] == -1:
                     order[target] = low[target] = visited
                     visited += 1
                     stack.append(target)
                     on_stack[target] = True
-                    path.append((target, offsets[target]))
+                    path.append(target)
+                    nexts.append(offsets[target])
                 elif on_stack[target] and order[target] < low[node]:
                     low[node] = order[target]
                 continue
             path.pop()
-            if path and low[node] < low[path[-1][0]]:
-                low[path[-1][0]] = low[node]
-            if low[node] == order[node]:
-                members = []
-                while True:
-                    member = stack.pop()
-                    on_stack[member] = False
-                    members.append(member)
-                    if member == node:
-                        break
+            nexts.pop()
+            if path and low[node] < low[path[-1]]:
+                low[path[-1]] = low[node]
+            if low[node] == order[node]:  # the node and those above it on the stack are a component
+                start = len(stack) - 1
+                while stack[start] != node:
+                    start -= 1
+                members = stack[start:]
+                del stack[start:]
                 first = min(members)
                 for member in members:
                     lowest[member] = first
+                    on_stack[member] = False
     return lowest
