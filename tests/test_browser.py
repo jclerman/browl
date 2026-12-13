@@ -1059,9 +1059,6 @@ def box(locator: Locator) -> FloatRect:
 
 PANEL = re.compile(r"[?&]panel=1(&|$)")
 OVERVIEW_TEXT = "Logical axioms"
-USAGE_TEXT = "None."  # the tests' app has an empty Fuseki (`helpers.empty_fuseki`)
-USAGE_PANEL = "section.usage"
-"""The Usage panel's content, which tells it apart from the Overview, which can say "None." too."""
 
 
 def tab(page: Page, name: str) -> Locator:
@@ -1074,8 +1071,16 @@ def one_page_toggle(page: Page) -> Locator:
     return page.get_by_label("Scroll as one page")
 
 
+def expect_usage_none(page: Page) -> None:
+    """Check that the tab panel shows the Usage panel's "None.", as from the tests' empty Fuseki (`empty_fuseki`).
+
+    It looks in the Usage panel's content (`section.usage`), since the Overview can say "None." too.
+    """
+    expect(page.get_by_role("tabpanel").locator("section.usage")).to_contain_text("None.")
+
+
 def expect_selected(page: Page, name: str) -> None:
-    """Check that a tab, by its name without a count ("Usage (0)"), is the selected one, and labels the tab panel."""
+    """Check that a tab, by part of its name ("Usage"), is the selected one, and labels the tab panel."""
     selected = tab(page, name).get_attribute("id") or ""
     for other in page.get_by_role("tablist").get_by_role("tab").all():
         expect(other).to_have_attribute("aria-selected", "true" if other.get_attribute("id") == selected else "false")
@@ -1090,7 +1095,7 @@ def test_tabs_without_javascript(page: Page, server: LiveServer) -> None:
     tab(page, "Usage").click()
     expect(page).to_have_url(f"{server.url}/example.org/plain?tab=usage")
     expect_selected(page, "Usage")
-    expect(page.get_by_role("tabpanel").locator(USAGE_PANEL)).to_contain_text(USAGE_TEXT)
+    expect_usage_none(page)
     tab(page, "Overview").click()
     expect(page).to_have_url(f"{server.url}/example.org/plain")
     expect(page.get_by_role("tabpanel")).to_contain_text(OVERVIEW_TEXT)
@@ -1104,7 +1109,7 @@ def test_tab_swaps_panel(page: Page, server: LiveServer) -> None:
     with page.expect_request(PANEL) as request:
         tab(page, "Usage").click()
     assert query_of(request.value.url) == {"tab": ["usage"], "panel": ["1"]}
-    expect(page.get_by_role("tabpanel").locator(USAGE_PANEL)).to_contain_text(USAGE_TEXT)
+    expect_usage_none(page)
     expect_selected(page, "Usage")
     expect(page).to_have_url(f"{server.url}/example.org/plain?tab=usage")
     assert marked(page)
@@ -1209,7 +1214,7 @@ def test_usage_label_fills_in(page: Page, server: LiveServer) -> None:
     expect(page.get_by_role("tabpanel")).to_contain_text(OVERVIEW_TEXT)
     with page.expect_request(PANEL):
         tab(page, "Usage").click()
-    expect(page.get_by_role("tabpanel").locator(USAGE_PANEL)).to_contain_text(USAGE_TEXT)
+    expect_usage_none(page)
     expect(tab(page, "Usage")).to_have_attribute("aria-selected", "true")
     expect(tab(page, "Usage")).to_have_text("Usage (7)")
     expect(page).to_have_url(f"{server.url}/example.org/plain?tab=usage")
@@ -1292,7 +1297,7 @@ def test_tab_panel_failure_loads_page(page: Page, server: LiveServer, failure: s
     tab(page, "Usage").click()
     expect(page).to_have_url(f"{server.url}/example.org/plain?tab=usage")
     expect_selected(page, "Usage")
-    expect(page.get_by_role("tabpanel").locator(USAGE_PANEL)).to_contain_text(USAGE_TEXT)
+    expect_usage_none(page)
 
 
 def test_hash_entity_tabs(page: Page, server: LiveServer) -> None:
@@ -1311,7 +1316,7 @@ def test_hash_entity_tabs(page: Page, server: LiveServer) -> None:
         "tab": ["usage"],
         "panel": ["1"],
     }
-    expect(page.get_by_role("tabpanel").locator(USAGE_PANEL)).to_contain_text(USAGE_TEXT)
+    expect_usage_none(page)
     expect(page).to_have_url(f"{server.url}/example.org/vocab?tab=usage#Gamma")
     page.reload()
     expect(page.locator("main h1")).to_have_text(f"{EX}/vocab#Gamma")
@@ -1361,7 +1366,7 @@ def test_tabs_under_policy(page: Page, server: LiveServer) -> None:
     watch_policy(page)
     page.goto(f"{server.url}/example.org/plain")
     tab(page, "Usage").click()
-    expect(page.get_by_role("tabpanel").locator(USAGE_PANEL)).to_contain_text(USAGE_TEXT)
+    expect_usage_none(page)
     assert violations(page) == []
 
 
@@ -2639,7 +2644,7 @@ def test_other_tab_fills_frame(page: Page, varied: LiveServer) -> None:
     panel = page.get_by_role("tabpanel")
     overview = box(panel)
     tab(page, "Usage").click()
-    expect(panel.locator(USAGE_PANEL)).to_contain_text(USAGE_TEXT)
+    expect_usage_none(page)
     assert box(panel) == overview
     panel.evaluate("(each) => each.insertAdjacentHTML('beforeend', '<p>line</p>'.repeat(200))")
     assert overflows(panel)

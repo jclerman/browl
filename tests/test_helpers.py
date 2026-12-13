@@ -200,6 +200,28 @@ def test_empty_reply(jvm: None, request_: render_worker.Request) -> None:
     assert helpers.empty_reply(request_) == render_worker.handle(request_)
 
 
+TRIPLE = f"<{helpers.EX}A> <{helpers.EX}p> <{helpers.EX}B> .\n"
+"""A triple, which makes a render request one that `empty_reply` leaves to the OWLAPI."""
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        render_worker.OverviewRequest(ntriples=TRIPLE, iri=f"{helpers.EX}A"),
+        *(
+            render_worker.UsageRequest(
+                **{"subject": "", "general": "", field: TRIPLE}, iri=f"{helpers.EX}A", subjects={}
+            )
+            for field in ("subject", "general", "annotations", "assertions")
+        ),
+    ],
+    ids=["overview", "usage-subject", "usage-general", "usage-annotations", "usage-assertions"],
+)
+def test_empty_reply_with_triples(request_: render_worker.Request) -> None:
+    """Check that `empty_reply` gives no reply to a request with triples, which only the OWLAPI can render."""
+    assert helpers.empty_reply(request_) is None
+
+
 @pytest.mark.parametrize(
     ("overrides", "stand_in"),
     [({}, True), ({"FUSEKI_URL": "http://fuseki:3030"}, False), ({"FUSEKI_URL": "http://localhost:3030"}, False)],
