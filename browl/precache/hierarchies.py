@@ -10,11 +10,10 @@ from typing import NamedTuple
 import numpy as np
 import numpy.typing as npt
 from pyroaring import BitMap
-from scipy.sparse import coo_array
-from scipy.sparse.csgraph import connected_components
 
 from browl.derived import EntityType
 from browl.jobtypes import StageError
+from browl.precache.components import strongly_connected, weakly_connected
 from browl.precache.core import PreCacheContext, batched, hook, logged_iri
 from browl.rdf import OWL, RDFS, Term
 
@@ -284,12 +283,7 @@ def _lowest(count: int, edges: Edges, directed: bool) -> npt.NDArray[np.int64]:
     Returns:
         Each node's component's lowest number, by node number: the node's own number if it's alone.
     """
-    if not len(edges):
-        return np.arange(count)
-    graph = coo_array((np.ones(len(edges), np.int8), (edges[:, 0], edges[:, 1])), shape=(count, count)).tocsr()
-    _, labels = connected_components(graph, directed=directed, connection="strong")
-    _, first = np.unique(labels, return_index=True)  # the lowest number with each label
-    return first[labels].astype(np.int64)
+    return strongly_connected(count, edges) if directed else weakly_connected(count, edges)
 
 
 def _distinct(count: int, edges: Edges) -> Edges:

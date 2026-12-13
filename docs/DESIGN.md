@@ -1027,9 +1027,13 @@ this; choosing a reasoner at upload (A-3) avoids it.
 - **Nodes:** classes linked by `owl:equivalentClass` form one group (a weakly connected component of the equivalences),
   shown as one node (U-9); so do the members of a cycle of edges, which OWL makes equivalent, with a warning that names
   a few of them. The cycles are found once the equivalences are merged, as strongly connected components, and merging
-  them leaves none. Both use SciPy's `connected_components`, on the edges as NumPy arrays. A group's representative is
-  its first IRI, and stands for it in `edge` and `counts`; `equiv_group` holds only groups of more than one entity,
-  since most have one. `owl:equivalentProperty` isn't grouped yet.
+  them leaves none. Both run in NumPy on the edges as arrays (`browl.precache.components`), not SciPy, which would add
+  about 120 MB to the app's image for this one use (#266): the groups by union-find, hooking each edge's higher root
+  under its lower one; the cycles by first removing the nodes on no cycle (rounds that remove nodes without in- or
+  out-edges, then, once a round removes under 1% of the edges, as on a deep chain, frontier peeling), then Tarjan's
+  algorithm on what's left, which in real ontologies is small. A group's representative is its first IRI, and stands
+  for it in `edge` and `counts`; `equiv_group` holds only groups of more than one entity, since most have one.
+  `owl:equivalentProperty` isn't grouped yet.
 
 **Distinct descendant counts.** These need a transitive closure, not a sum over edges. _(Q19a)_ They are computed
 (`count_descendants`) in a bottom-up pass in topological order, merging descendant sets. Each set is a
