@@ -83,21 +83,30 @@ class TestClient(testclient.TestClient):
         super().__init__(app, base_url=base_url, **kwargs)
 
 
+def empty_reply(request: render_worker.Request) -> render_worker.Reply | None:
+    """Return the reply to a request with no triples, as from `empty_fuseki`, without the JVM; else None.
+
+    It's the reply `browl.render_worker.handle` gives, which `test_helpers.test_empty_reply` checks.
+    """
+    match request:
+        case render_worker.OverviewRequest(ntriples=""):
+            return render_worker.OverviewReply(axioms=[])
+        case render_worker.UsageRequest(subject="", general="", annotations="", assertions="", subjects=subjects):
+            return render_worker.UsageReply(by_subject={subject: [] for subject in subjects}, general=[])
+    return None
+
+
 class LocalRenderer(Renderer):
     """Renders in the test process, whose JVM the `jvm` fixture starts, as a render worker would, its reply as JSON.
 
-    Without the JVM, a request with no triples, as from `empty_fuseki`, gets no axioms, as the OWLAPI would give.
+    Without the JVM, a request with no triples, as from `empty_fuseki`, gets `empty_reply`.
     """
 
     async def call(self, request: bytes) -> render_worker.Reply:
         """Render a request here (`browl.render_worker.handle`), and return its reply, through JSON as a worker's."""
         parsed = render_worker.REQUEST.validate_json(request)
-        if not jpype.isJVMStarted():
-            match parsed:
-                case render_worker.OverviewRequest(ntriples=""):
-                    return render_worker.OverviewReply(axioms=[])
-                case render_worker.UsageRequest(subject="", general="", annotations="", assertions=""):
-                    return render_worker.UsageReply(by_subject={}, general=[])
+        if not jpype.isJVMStarted() and (empty := empty_reply(parsed)) is not None:
+            return empty
         reply = render_worker.handle(parsed)
         return render_worker.REPLY.validate_json(render_worker.REPLY.dump_json(reply))
 

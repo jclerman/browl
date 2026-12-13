@@ -7,6 +7,7 @@ import threading
 import httpx2
 import pytest
 
+from browl import render_worker
 from browl.loading import dataset_name
 from tests import helpers
 from tests.helpers import fresh_generation, new_dataset, new_test_dataset, serial, until, until_sync
@@ -170,3 +171,17 @@ def test_until_sync_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(helpers, "WAIT_S", 0.02)
     with pytest.raises(AssertionError, match="timed out waiting for nothing"):
         until_sync(lambda: False, "nothing")
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        render_worker.OverviewRequest(ntriples="", iri=f"{helpers.EX}A"),
+        render_worker.UsageRequest(subject="", general="", iri=f"{helpers.EX}A", subjects={}),
+        render_worker.UsageRequest(subject="", general="", iri=f"{helpers.EX}A", subjects={f"{helpers.EX}B": 1}),
+    ],
+    ids=["overview", "usage", "usage-with-subjects"],
+)
+def test_empty_reply(jvm: None, request_: render_worker.Request) -> None:
+    """Check that `empty_reply`, which `LocalRenderer` gives without the JVM, is the reply the OWLAPI gives (#255)."""
+    assert helpers.empty_reply(request_) == render_worker.handle(request_)
