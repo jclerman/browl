@@ -752,7 +752,8 @@ async def test_limit_annotations_after_types(caplog: pytest.LogCaptureFixture) -
 def test_checked_together() -> None:
     """Check that a page's fragments, each within the limit, are too large together."""
     with pytest.raises(browl.axioms.TooManyAxiomsError, match="the page's fragments come to 60 bytes, more than 40"):
-        browl.usage_tab._checked(b"x" * 30, b"y" * 30, b"", b"", b"", 40)
+        triple = f"<x:{'a' * 11}> <x:p> <x:o> .\n".encode()  # 30 bytes
+        browl.usage_tab._checked(triple, triple, b"", b"", b"", 40)
 
 
 ANNOTATIONS_TOO_MANY = "These usages' annotations are too many to show here."
@@ -1463,3 +1464,18 @@ async def test_missing_value(store: UsageStore, caplog: pytest.LogCaptureFixture
     ).groups
     assert group.axioms == []
     assert f"No value 5 of {NS}remark for {NS}Cat" in caplog.text
+
+
+@pytest.mark.parametrize("separator", [" ", "\t"], ids=["spaces", "tabs"])
+def test_without_individuals(separator: str) -> None:
+    """Check that an anonymous individual's triples are dropped, and a class expression's kept, however spaced."""
+    owl = "http://www.w3.org/2002/07/owl#"
+    lines = [
+        f"<{NS}A> <{owl}equivalentClass> _:r .",
+        f"_:r <{RDF}type> <{owl}Restriction> .",
+        f"_:r <{owl}hasValue> _:i .",
+        f'_:i <{NS}name> "an individual" .',
+    ]
+    ntriples = "".join(f"{line.replace(' ', separator)}\n" for line in lines).encode()
+    kept = "".join(f"{line.replace(' ', separator)}\n" for line in lines[:3]).encode()
+    assert browl.usage_tab._without_individuals(ntriples) == kept

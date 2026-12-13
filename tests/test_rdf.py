@@ -17,6 +17,7 @@ from browl.rdf import (
     RDFSyntaxError,
     check_ntriples_triple,
     ntriples_iris,
+    ntriples_terms,
     parse_tsv_header,
     parse_tsv_row,
     parse_tsv_term,
@@ -179,6 +180,25 @@ def test_check_ntriples_triple_rejects(line: str) -> None:
     """
     with pytest.raises(RDFSyntaxError):
         check_ntriples_triple(line)
+
+
+@pytest.mark.parametrize(
+    ("line", "terms"),
+    [
+        ("<x:a> <x:p> <x:b> .", ("<x:a>", "<x:p>", "<x:b>")),
+        ('_:b0\t<x:p>  "a b . c"@en-GB--rtl\t. ', ("_:b0", "<x:p>", '"a b . c"@en-GB--rtl')),
+        ('<x:a> <x:p> "1"^^<x:int> .', ("<x:a>", "<x:p>", '"1"^^<x:int>')),
+    ],
+)
+def test_ntriples_terms(line: str, terms: tuple[str, str, str]) -> None:
+    """Check that a triple's terms come as written, whatever spaces or tabs separate them."""
+    assert ntriples_terms(line) == terms
+
+
+def test_ntriples_terms_rejects() -> None:
+    """Check that a line that isn't a triple is rejected, as `check_ntriples_triple` rejects it."""
+    with pytest.raises(RDFSyntaxError):
+        ntriples_terms("# Error 500: Server Error")
 
 
 @pytest.mark.parametrize(

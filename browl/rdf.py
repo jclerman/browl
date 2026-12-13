@@ -64,9 +64,12 @@ XSD_LEXICAL_FORMS = {
     f"{XSD}boolean": re.compile(r"true|false|1|0"),
 }
 """XSD 1.1's lexical forms for the datatypes OWLAPI 4's Manchester renderer writes unquoted (`browl.axioms`)."""
-_NT_SUBJECT = rf"(?:{_IRI}|{_BLANK_NODE})"
-_NT_OBJECT = rf"(?:{_IRI}|{_BLANK_NODE}|{_LITERAL})"
-_NT_TRIPLE = re.compile(rf"[ \t]*{_NT_SUBJECT}[ \t]*{_IRI}[ \t]*{_NT_OBJECT}[ \t]*\.[ \t]*")
+_NT_SUBJECT = rf"({_IRI}|{_BLANK_NODE})"
+_NT_PREDICATE = rf"({_IRI})"
+_NT_OBJECT = rf"({_IRI}|{_BLANK_NODE}|{_LITERAL})"
+# Groups: the subject (its IRI, its blank node's label), the predicate (its IRI), and the object (its IRI, its blank
+# node's label, its literal's lexical form, language tag, direction and datatype).
+_NT_TRIPLE = re.compile(rf"[ \t]*{_NT_SUBJECT}[ \t]*{_NT_PREDICATE}[ \t]*{_NT_OBJECT}[ \t]*\.[ \t]*")
 
 _ESCAPE = re.compile(r"\\(?:([tbnrf\"'\\])|u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8}))")
 _ESCAPED_CHARS = {"t": "\t", "b": "\b", "n": "\n", "r": "\r", "f": "\f", '"': '"', "'": "'", "\\": "\\"}
@@ -267,7 +270,7 @@ def _ntriples_triple(line: str) -> tuple[list[IRI], re.Match[str]]:
     match = _NT_TRIPLE.fullmatch(line)
     if match is None:
         raise RDFSyntaxError(f"not an N-Triples triple: {line[:200]!r}")
-    subject, _, predicate, object_iri = match.groups()[:4]
+    subject, predicate, object_iri = match.group(2, 5, 7)
     return [IRI(_unescape(iri)) for iri in (subject, predicate, object_iri) if iri is not None], match
 
 
@@ -281,9 +284,24 @@ def check_ntriples_triple(line: str) -> None:
         RDFSyntaxError: The line isn't a triple, or a term's value isn't valid (e.g. a relative IRI).
     """
     _, match = _ntriples_triple(line)
-    value, language, direction, datatype = match.groups()[5:]
+    value, language, direction, datatype = match.group(9, 10, 11, 12)
     if value is not None:
         _literal(value, language, direction, datatype)
+
+
+def ntriples_terms(line: str) -> tuple[str, str, str]:
+    """Return an N-Triples triple's subject, predicate and object, each in N-Triples syntax as the line writes it.
+
+    The terms' syntax is checked, as `check_ntriples_triple` checks it, but not their values, which aren't unescaped.
+
+    Raises:
+        RDFSyntaxError: The line isn't a triple.
+    """
+    match = _NT_TRIPLE.fullmatch(line)
+    if match is None:
+        raise RDFSyntaxError(f"not an N-Triples triple: {line[:200]!r}")
+    subject, predicate, object_ = match.group(1, 4, 6)
+    return subject, predicate, object_
 
 
 def ntriples_term(term: IRI | Literal) -> str:

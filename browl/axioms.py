@@ -32,7 +32,7 @@ from browl.nesting import MAX_ANNOTATION_DEPTH, MAX_DEPTH, annotation_sources
 from browl.owl import EntityKind
 from browl.owlapi import FragmentError, ntriples_ontology
 from browl.precache.core import PREFIXES, logged_iri, sparql_file
-from browl.rdf import IRI, OWL, RDF, RDFSyntaxError, ntriples_iris
+from browl.rdf import IRI, OWL, RDF, RDFSyntaxError, ntriples_iris, ntriples_terms
 from browl.tasks import caught, task_group
 
 logger = logging.getLogger(__name__)
@@ -55,10 +55,9 @@ _SYMMETRIC = PREFIXES + sparql_file("entity-symmetric.rq")
 _TYPES = PREFIXES + sparql_file("entity-types.rq")
 _ENTITY = "$entity"
 _NO_IRIS = "VALUES ?iri { }"
-_ANNOTATED_SOURCE = f"<{OWL}annotatedSource>".encode()
+_ANNOTATED_SOURCE = f"<{OWL}annotatedSource>"
 _NOT_ANNOTATIONS = frozenset(
-    f"<{iri}>".encode()
-    for iri in (f"{RDF}type", f"{OWL}annotatedSource", f"{OWL}annotatedProperty", f"{OWL}annotatedTarget")
+    f"<{iri}>" for iri in (f"{RDF}type", f"{OWL}annotatedSource", f"{OWL}annotatedProperty", f"{OWL}annotatedTarget")
 )
 """The predicates of an annotation node's triples that aren't its annotations."""
 
@@ -193,36 +192,39 @@ def pruned_annotations(ntriples: bytes) -> tuple[bytes, int]:
     """Return N-Triples without the annotation nodes `annotation_sources` leaves out, nor the sources they don't keep.
 
     The OWLAPI's parser overflows its stack on a cycle of `owl:Annotation`s, and nests as deep as they go, so a
-    fragment is pruned before it's parsed. The N-Triples are Fuseki's: one triple a line, its terms separated by one
-    space.
+    fragment is pruned before it's parsed. The N-Triples are Fuseki's, one triple a line (`browl.rdf.ntriples_terms`).
 
     Returns:
         The N-Triples, and how many annotations the nodes kept hold: their triples but their type and
         `owl:annotated*` links (`MAX_FRAGMENT_ANNOTATIONS`).
+
+    Raises:
+        RDFSyntaxError: A line isn't a triple.
     """
-    if _ANNOTATED_SOURCE not in ntriples:
+    if _ANNOTATED_SOURCE.encode() not in ntriples:
         return ntriples, 0
+    # Split alike: a UTF-8 character's bytes are never a line feed's.
     lines = ntriples.split(b"\n")
-    sources: dict[bytes, list[bytes]] = {}
-    counts: Counter[bytes] = Counter()
-    for line in lines:
-        parts = line.split(b" ", 3)
-        if len(parts) == 4:
-            if parts[1] == _ANNOTATED_SOURCE:
-                sources.setdefault(parts[0], []).append(parts[2])
-            elif parts[1] not in _NOT_ANNOTATIONS:
-                counts[parts[0]] += 1
-    kept = annotation_sources(sources, key=bytes.decode)
+    triples = [ntriples_terms(line) if line else None for line in ntriples.decode().split("\n")]
+    sources: dict[str, list[str]] = {}
+    counts: Counter[str] = Counter()
+    for triple in triples:
+        if triple is not None:
+            subject, predicate, object_ = triple
+            if predicate == _ANNOTATED_SOURCE:
+                sources.setdefault(subject, []).append(object_)
+            elif predicate not in _NOT_ANNOTATIONS:
+                counts[subject] += 1
+    kept = annotation_sources(sources)
     count = sum(counts[node] for node in kept)
     if len(kept) == len(sources) and all(len(each) == 1 for each in sources.values()):
         return ntriples, count
     pruned = []
-    for line in lines:
-        parts = line.split(b" ", 3)
-        if parts[0] in sources and (
-            parts[0] not in kept or (len(parts) == 4 and parts[1] == _ANNOTATED_SOURCE and parts[2] != kept[parts[0]])
-        ):
-            continue
+    for line, triple in zip(lines, triples, strict=True):
+        if triple is not None and triple[0] in sources:
+            subject, predicate, object_ = triple
+            if subject not in kept or (predicate == _ANNOTATED_SOURCE and object_ != kept[subject]):
+                continue
         pruned.append(line)
     return b"\n".join(pruned), count
 
