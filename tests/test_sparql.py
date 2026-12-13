@@ -12,6 +12,7 @@ from rdflib import Dataset, Graph, Literal, URIRef, namespace
 from rdflib.graph import DATASET_DEFAULT_GRAPH_ID
 from rdflib.paths import Path as PropertyPath
 from rdflib.plugins.sparql import prepareQuery, prepareUpdate
+from rdflib.plugins.sparql.algebra import traverse
 from rdflib.plugins.sparql.parser import parseQuery, parseUpdate
 from rdflib.term import Variable
 
@@ -212,11 +213,15 @@ def test_filled_templates(template: str, parts: dict[str, str]) -> None:
     a variable, which mustn't be left in the query, or an empty `VALUES` block or `NOT IN` list.
     """
     filled = fuseki.filled_query(template, parts)
-    prepareQuery(filled)
+    algebra = prepareQuery(filled).algebra
     assert dataset_clause(filled) == []
     variables: set[Variable] = set()
-    for node in algebra_nodes(filled, "BGP"):
-        variables.update(term for triple in node.triples for term in triple if isinstance(term, Variable))
+
+    def visit(node: object) -> None:  # anywhere in the algebra: triples, FILTERs, BINDs, …
+        if isinstance(node, Variable):
+            variables.add(node)
+
+    traverse(algebra, visitPre=visit)
     placeholders = {Variable(each.removeprefix("$")) for each in parts if each.startswith("$")}
     assert not variables & placeholders
     assert all(node.res for node in algebra_nodes(filled, "values"))

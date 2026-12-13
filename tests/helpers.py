@@ -31,7 +31,6 @@ from fastapi import FastAPI, testclient
 from rdflib import Dataset
 from rdflib.plugins.sparql import prepareQuery
 from rdflib.plugins.sparql.algebra import traverse
-from rdflib.plugins.sparql.parser import parseQuery
 from rdflib.plugins.sparql.parserutils import CompValue
 from rdflib.plugins.sparql.sparql import Query
 from rdflib.term import Identifier, Variable
@@ -531,15 +530,15 @@ def fuseki(
     """Return an HTTP client whose stubbed Fuseki answers the queries with these TSV bodies in turn, recording them.
 
     Without bodies, each query gets its `answer`; the last body answers the rest of the queries. `queries` records each
-    query's text; `graphs`, the default graphs each was sent with (`default-graph-uri`).
+    query's text; `graphs`, the default graphs each was sent with (`default-graph-uri`). A query that names its dataset
+    in its text fails (`_check_no_dataset`).
     """
     answers = list(bodies)
 
     async def handler(request: httpx2.Request) -> httpx2.Response:
         form = urllib.parse.parse_qs(request.content.decode())
         query = form["query"][0]
-        if clause := dataset_clause(query):
-            raise AssertionError(f"a query names its dataset in its text, {clause}: {query}")
+        _check_no_dataset(query)
         if queries is not None:
             queries.append(query)
         if graphs is not None:
@@ -590,12 +589,7 @@ def empty_answer(query: str) -> tuple[str, str]:
         StandInError: rdflib can't parse or run the query, or it's of another kind. The error is also recorded, as
             `empty_fuseki`'s are.
     """
-    try:
-        clause = dataset_clause(query)
-    except Exception as error:
-        raise _stand_in_error(f"rdflib couldn't run a query, as it doesn't parse ({error!r}): {query}") from error
-    if clause:  # browl sends a query's dataset as protocol parameters (`browl.fuseki.FusekiClient.select`)
-        raise _stand_in_error(f"a query names its dataset in its text, {clause}: {query}")
+    _check_no_dataset(query)
     try:
         result = _EMPTY_DATASET.query(_prepared(query))
         if result.type == "SELECT":
@@ -611,9 +605,7 @@ def empty_answer(query: str) -> tuple[str, str]:
 
 def dataset_clause(query: str) -> list[CompValue]:
     """Return a query's dataset clause, its `FROM` and `FROM NAMED`, as rdflib parses it; empty if it has none."""
-    body = _parsed(query)[1]
-    # Not `body.get`: rdflib's `CompValue.get` returns the key itself for a missing key.
-    return list(body["datasetClause"]) if "datasetClause" in body else []
+    return list(_prepared(query).algebra["datasetClause"] or [])
 
 
 def algebra_nodes(query: str, name: str) -> list[CompValue]:
@@ -646,10 +638,21 @@ def _prepared(query: str) -> Query:
     return prepareQuery(query)
 
 
-@functools.cache
-def _parsed(query: str) -> Any:
-    """Return a query's parse tree, its prologue and its query, as rdflib's parser gives them, once per text."""
-    return parseQuery(query)
+def _check_no_dataset(query: str) -> None:
+    """Check that a query sent to a stand-in Fuseki doesn't name its dataset in its text.
+
+    browl sends a query's dataset as protocol parameters (`browl.fuseki.FusekiClient.select`).
+
+    Raises:
+        StandInError: The query names its dataset, or rdflib can't prepare it. The error is also recorded, as
+            `empty_fuseki`'s are.
+    """
+    try:
+        clause = dataset_clause(query)
+    except Exception as error:
+        raise _stand_in_error(f"rdflib couldn't run a query, as it couldn't prepare it ({error!r}): {query}") from error
+    if clause:
+        raise _stand_in_error(f"a query names its dataset in its text, {clause}: {query}")
 
 
 def _stand_in_error(message: str) -> StandInError:
