@@ -28,13 +28,13 @@ from browl.annotations import (
 )
 from browl.axioms import LeftOut, fetch_fragment, pruned_annotations
 from browl.derived import EntityType
-from browl.fuseki import CONSTRUCT_MAX_BYTES, FusekiClient
+from browl.fuseki import CONSTRUCT_MAX_BYTES, FusekiClient, filled_query
 from browl.jobs import Stage
 from browl.links import EntityLink
 from browl.nesting import annotation_sources
 from browl.pages import templates
 from browl.rdf import IRI, OWL, RDF, RDFS, XSD, BlankNode, Literal
-from tests.helpers import TestClient, boxed, derived_stage, fuseki_dataset, make_app, ontology_ntriples
+from tests.helpers import TestClient, boxed, derived_stage, fills, fuseki_dataset, make_app, ontology_ntriples
 
 NS = "http://example.org/axioms#"
 NOTE, REMARK, COMMENT = (IRI(f"{NS}{name}") for name in ("note", "remark", "comment"))
@@ -313,15 +313,36 @@ async def test_panels_own_annotations(fuseki_url: str, dataset: str, monkeypatch
     assert b'"a source"' not in fragment.ntriples and b'"en fran' not in fragment.ntriples
 
 
-def fuseki_stub(answers: dict[str, httpx2.Response]) -> FusekiClient:
-    """Return a client of a stubbed Fuseki that answers a query holding a key's text with its response."""
+def fragment_query(template: str) -> str:
+    """Return a fragment query (`browl.axioms`) for `NS`A, as `fetch_fragment` sends it with no dataset clause."""
+    return filled_query(template, "", {"$entity": f"<{NS}A>"})
+
+
+type Answer = str | httpx2.Response
+"""A stubbed Fuseki's answer to a query: N-Triples, or a response."""
+
+
+def fuseki_stub(own: Answer = "", symmetric: Answer = "", annotations: Answer = "", types: Answer = "") -> FusekiClient:
+    """Return a client of a stubbed Fuseki that answers each of `fetch_fragment`'s queries for `NS`A with its answer.
+
+    It knows a query by its exact text, and the types query, whose `VALUES` block lists the IRIs found, by the rest
+    (`fills`). Another query fails the test.
+    """
+    answers = {
+        fragment_query(axioms._AXIOMS): own,
+        fragment_query(axioms._SYMMETRIC): symmetric,
+        fragment_query(axioms._AXIOM_ANNOTATIONS): annotations,
+    }
 
     def fuseki(request: httpx2.Request) -> httpx2.Response:
         query = httpx2.QueryParams(request.content.decode())["query"]
-        for text, response in answers.items():
-            if text in query:
-                return response
-        return ntriples("")
+        if query in answers:
+            answer = answers[query]
+        elif fills(axioms._TYPES, axioms._NO_IRIS, query):
+            answer = types
+        else:
+            raise AssertionError(f"fetch_fragment sent another query: {query}")
+        return ntriples(answer) if isinstance(answer, str) else answer
 
     return FusekiClient(httpx2.AsyncClient(transport=httpx2.MockTransport(fuseki), base_url="http://fuseki"))
 
@@ -334,8 +355,6 @@ def ntriples(text: str) -> httpx2.Response:
 OWN = f"<{NS}A> <{RDFS}subClassOf> <{NS}B> .\n"
 ANNOTATION = f"_:ax <{OWL}annotatedSource> <{NS}A> .\n_:ax <{NOTE}> <{NS}C> .\n_:ax <{NOTE}> <{NS}D> .\n"
 """An axiom's annotation that mentions two more IRIs than `OWN`, and its note."""
-ANNOTATIONS_QUERY = "owl:annotatedSource* ?axiom"
-TYPES_QUERY = "VALUES ?iri"
 
 
 @pytest.mark.anyio
@@ -349,9 +368,7 @@ async def test_fragment_caps(
 ) -> None:
     """Check that annotations that would take the fragment past its caps are left out, and the axioms still fetched."""
     monkeypatch.setattr(axioms, "MAX_FRAGMENT_IRIS", max_iris)
-    sparql = fuseki_stub(
-        {ANNOTATIONS_QUERY: ntriples(ANNOTATION), TYPES_QUERY: ntriples(""), "DESCRIBE": ntriples(OWN)}
-    )
+    sparql = fuseki_stub(own=OWN, annotations=ANNOTATION)
     fragment = await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=max_bytes)
     assert fragment.annotations_left_out == left_out
     assert (f"<{NOTE}>".encode() in fragment.ntriples) == (left_out is None)
@@ -365,9 +382,7 @@ async def test_fragment_too_many_annotations(caplog: pytest.LogCaptureFixture) -
     """
     assert axioms.MAX_FRAGMENT_ANNOTATIONS < 3_000
     annotations = many_annotations(3_000)
-    sparql = fuseki_stub(
-        {ANNOTATIONS_QUERY: ntriples(annotations), TYPES_QUERY: ntriples(""), "DESCRIBE": ntriples(OWN)}
-    )
+    sparql = fuseki_stub(own=OWN, annotations=annotations)
     fragment = await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=CONSTRUCT_MAX_BYTES)
     assert fragment == axioms.Fragment(OWN.encode(), annotations_left_out=LeftOut.TOO_MANY)
     assert "without their annotations, which are too many" in caplog.text
@@ -376,9 +391,7 @@ async def test_fragment_too_many_annotations(caplog: pytest.LogCaptureFixture) -
 @pytest.mark.anyio
 async def test_fragment_result_too_large(caplog: pytest.LogCaptureFixture) -> None:
     """Check that annotations whose query's result is past a render's input limit are too many."""
-    sparql = fuseki_stub(
-        {ANNOTATIONS_QUERY: ntriples(ANNOTATION), TYPES_QUERY: ntriples(""), "DESCRIBE": ntriples(OWN)}
-    )
+    sparql = fuseki_stub(own=OWN, annotations=ANNOTATION)
     fragment = await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=len(OWN))
     assert fragment == axioms.Fragment(OWN.encode(), annotations_left_out=LeftOut.TOO_MANY)
     assert "without their annotations, which are too many" in caplog.text
@@ -388,9 +401,7 @@ async def test_fragment_result_too_large(caplog: pytest.LogCaptureFixture) -> No
 async def test_fragment_types_too_large(caplog: pytest.LogCaptureFixture) -> None:
     """Check that annotations are left out if the types of the IRIs they mention take the fragment past the limit."""
     types = f"<{NS}C> <{RDF}type> <{OWL}Class> .\n"
-    sparql = fuseki_stub(
-        {ANNOTATIONS_QUERY: ntriples(ANNOTATION), TYPES_QUERY: ntriples(types), "DESCRIBE": ntriples(OWN)}
-    )
+    sparql = fuseki_stub(own=OWN, annotations=ANNOTATION, types=types)
     within = len(OWN) + len(ANNOTATION) + len(types)
     fragment = await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=within)
     assert fragment.annotations_left_out is None
@@ -404,7 +415,7 @@ async def test_fragment_types_too_large(caplog: pytest.LogCaptureFixture) -> Non
 async def test_fragment_too_large(too_large: str) -> None:
     """Check that a fragment past a render's input limit without its annotations has too many axioms to show."""
     types = f"<{NS}B> <{RDF}type> <{OWL}Class> .\n"
-    sparql = fuseki_stub({ANNOTATIONS_QUERY: ntriples(""), TYPES_QUERY: ntriples(types), "DESCRIBE": ntriples(OWN)})
+    sparql = fuseki_stub(own=OWN, types=types)
     limit = len(OWN) - 1 if too_large == "axioms" else len(OWN) + len(types) - 1
     with pytest.raises(axioms.TooManyAxiomsError, match="too large"):
         await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=limit)
@@ -414,7 +425,7 @@ async def test_fragment_too_large(too_large: str) -> None:
 async def test_fragment_together_too_large() -> None:
     """Check that the entity's own triples and the symmetric axioms, each within the limit, are too many together."""
     symmetric = f"<{NS}B> <{OWL}disjointWith> <{NS}A> .\n"
-    sparql = fuseki_stub({"owl:propertyDisjointWith owl:inverseOf": ntriples(symmetric), "DESCRIBE": ntriples(OWN)})
+    sparql = fuseki_stub(own=OWN, symmetric=symmetric)
     limit = len(OWN) + len(symmetric) - 1
     with pytest.raises(axioms.TooManyAxiomsError, match=f"comes to {limit + 1:,} bytes, more than {limit:,}"):
         await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=limit)
@@ -439,9 +450,7 @@ async def test_fragment_scans_off_loop(monkeypatch: pytest.MonkeyPatch) -> None:
 
     for name in ("pruned_annotations", "ntriples_iris"):
         monkeypatch.setattr(axioms, name, recorded(getattr(axioms, name)))
-    sparql = fuseki_stub(
-        {ANNOTATIONS_QUERY: ntriples(ANNOTATION), TYPES_QUERY: ntriples(""), "DESCRIBE": ntriples(OWN)}
-    )
+    sparql = fuseki_stub(own=OWN, annotations=ANNOTATION)
     fragment = await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=CONSTRUCT_MAX_BYTES)
     assert fragment.annotations
     assert on_loop and not any(on_loop)
@@ -451,14 +460,14 @@ async def test_fragment_scans_off_loop(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_fragment_query_fails(caplog: pytest.LogCaptureFixture) -> None:
     """Check that a failed annotations query leaves them out, logged; one that fails with the axioms isn't logged."""
     failed = httpx2.Response(500, text="Error 500")
-    sparql = fuseki_stub({ANNOTATIONS_QUERY: failed, "DESCRIBE": ntriples(OWN)})
+    sparql = fuseki_stub(own=OWN, annotations=failed)
     with caplog.at_level(logging.ERROR, logger="browl.axioms"):
         fragment = await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=CONSTRUCT_MAX_BYTES)
     assert fragment.annotations_left_out == LeftOut.FAILED
     assert "without their annotations, which couldn't be read" in caplog.text
     caplog.clear()
     with pytest.raises(axioms.SparqlError):
-        await fetch_fragment(fuseki_stub({"": failed}), "ds", f"{NS}A", max_bytes=CONSTRUCT_MAX_BYTES)
+        await fetch_fragment(fuseki_stub(failed, failed, failed, failed), "ds", f"{NS}A", max_bytes=CONSTRUCT_MAX_BYTES)
     assert "without their annotations" not in caplog.text
 
 

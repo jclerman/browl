@@ -35,7 +35,7 @@ from rdflib.plugins.sparql.sparql import Query
 from browl import auth, derived, render_worker, search
 from browl.app import create_app
 from browl.derived import DerivedReader
-from browl.fuseki import END_VARIABLE, NTRIPLES, TSV, FusekiClient
+from browl.fuseki import END_VARIABLE, NTRIPLES, TSV, FusekiClient, filled_query
 from browl.imports import OWL_IMPORTS
 from browl.jobs import JobContext, StageFunction
 from browl.jobtypes import ImportResult, Reasoner
@@ -488,33 +488,37 @@ SCAN_RESULT = (
 """The usage table's scan (`usage-scan.rq`): x SubClassOf A, x's label, and a blank subject's triple naming A."""
 
 
-def answer(query: str) -> str:
-    """Return a stubbed Fuseki's answer to a query, by its variables.
+CANNED_ANSWERS = {
+    frozenset({"subject", "predicate", "object", END_VARIABLE}): SCAN_RESULT,
+    frozenset({"triples"}): "?triples\n3\n",
+    frozenset({"entity", "type", END_VARIABLE}): ENTITY_RESULT,
+    frozenset({"node", "predicate", "object", "blank", "parent", END_VARIABLE}): OWNER_MAP_RESULT,
+    frozenset({"entity", "name", "property", "value", END_VARIABLE}): NAME_RESULT,
+    frozenset({"entity", "property", "value", END_VARIABLE}): VALUES_RESULT,
+    frozenset({"sub", "property", END_VARIABLE}): SUB_RESULT,
+    frozenset({"child", "relation", "parent", END_VARIABLE}): EDGE_RESULT,
+    frozenset({"individual", "class", END_VARIABLE}): MEMBER_RESULT,
+    frozenset({"ontology", "property", "value", END_VARIABLE}): ONTOLOGY_RESULT,
+}
+"""`answer`'s canned results, by the variables of the query they answer (a bulk query's with `END_VARIABLE`)."""
 
-    The usage scan's, triple count's, entities', owner map's, names', annotation values', sub-properties', edges',
-    members' and header's; any other query, such as the axiom counts', gets its result on no data (`empty_answer`).
+
+def answer(query: str) -> str:
+    """Return a stubbed Fuseki's answer to a query: the canned result for its variables, as rdflib reads them.
+
+    A query with none (`CANNED_ANSWERS`), such as the axiom counts', gets its result on no data (`empty_answer`).
     """
-    if "?subject ?predicate ?object" in query:
-        return SCAN_RESULT
-    if "?triples" in query:
-        return "?triples\n3\n"
-    if "?entity ?type" in query:
-        return ENTITY_RESULT
-    if "?node ?predicate" in query:
-        return OWNER_MAP_RESULT
-    if "?entity ?name" in query:
-        return NAME_RESULT
-    if "?entity ?property ?value" in query:
-        return VALUES_RESULT
-    if "?sub ?property" in query:
-        return SUB_RESULT
-    if "?child ?relation" in query:
-        return EDGE_RESULT
-    if "?individual ?class" in query:
-        return MEMBER_RESULT
-    if "?ontology ?property" in query:
-        return ONTOLOGY_RESULT
-    return empty_answer(query)[1]
+    variables = frozenset(str(variable) for variable in _prepared(query).algebra.get("PV", ()))
+    return CANNED_ANSWERS.get(variables) or empty_answer(query)[1]
+
+
+def fills(template: str, placeholder: str, query: str) -> bool:
+    """Return whether a query is a template with a placeholder filled, as `browl.fuseki.filled_query` fills it.
+
+    It compares the query with the template's text around the placeholder, with no dataset clause.
+    """
+    before, after = filled_query(template, "", {}).split(placeholder)
+    return query.startswith(before) and query.endswith(after)
 
 
 def fuseki(*bodies: str, queries: list[str] | None = None) -> httpx2.AsyncClient:
