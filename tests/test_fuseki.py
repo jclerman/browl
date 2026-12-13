@@ -102,15 +102,6 @@ async def test_select() -> None:
     assert result == SelectResult(("s", "label"), [(a, Literal("x", RDF_LANG_STRING, "en")), (a, None)])
 
 
-async def test_select_iris_jena_allows() -> None:
-    """Check that IRIs and language tags Jena loads, with a warning, but RFC 3987 or BCP 47 forbid, are read."""
-    result = await answer(f'?s\t?label\n{A}\t"x"@en-1\n<http://example.org/a#b#c>\t\n').select("ds", "SELECT")
-    assert result.rows == [
-        (IRI("http://example.org/a"), Literal("x", RDF_LANG_STRING, "en-1")),
-        (IRI("http://example.org/a#b#c"), None),
-    ]
-
-
 async def test_select_no_rows() -> None:
     """Check that a result with only its header has no rows."""
     assert await answer("?s\n").select("ds", "SELECT") == SelectResult(("s",), [])

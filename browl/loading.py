@@ -29,7 +29,7 @@ from browl.jobtypes import StageError
 from browl.prefixes import read_prefixes
 from browl.process import Completed, run_process
 from browl.progress_text import count_of
-from browl.rdf import Literal, RDFSyntaxError, Term, parse_tsv_header, parse_tsv_rows
+from browl.rdf import Literal, RDFSyntaxError, Term, parse_tsv_header, parse_tsv_row
 from browl.settings import Settings
 from browl.upload import STORED_SUFFIXES, Syntax, check_job_file, stored_suffix, upload_path
 
@@ -167,7 +167,8 @@ async def _query_store(settings: Settings, store: Path, query: str) -> list[tupl
         raise StageError("tdb2.tdbquery printed no result")
     header, *lines = text.splitlines()
     try:
-        return list(parse_tsv_rows(parse_tsv_header(header), lines))
+        width = len(parse_tsv_header(header))
+        return [parse_tsv_row(line, width) for line in lines]
     except RDFSyntaxError as error:
         raise StageError(f"tdb2.tdbquery's result is malformed: {error}") from error
 
