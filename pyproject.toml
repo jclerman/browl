@@ -98,7 +98,6 @@ jinja2 = "^3.1.6"
 python-multipart = ">=0.0.34,<0.1"
 pyroaring = "^1.2.0"
 numpy = "^2.5.5"
-scipy = "^1.18.1"
 authlib = "^1.9.10"
 itsdangerous = "^2.2.0"
 joserfc = "^1.8.0"
@@ -115,6 +114,7 @@ pytest-repeat = "^0.9.4"
 pytest-sugar = "^1.1.1"
 pytest-xdist = "^3.8.0"
 rdflib = "^7.6.0"
+scipy = "^1.18.1"
 scipy-stubs = "^1.18.1.1"
 types-authlib = "^1.9.10.20261123"
 
@@ -210,6 +210,8 @@ allowed-confusables = ["–"]
 "research/**" = ["D", "T20"]
 # Deployment checks, run in a container, report by printing.
 "docker/**" = ["T20"]
+# The query benchmark reports its timings by printing.
+"scripts/benchmark_queries.py" = ["T20"]
 
 [tool.ruff.lint.pydocstyle]
 # Which docstring style D enforces (Google style, per AGENTS.md).

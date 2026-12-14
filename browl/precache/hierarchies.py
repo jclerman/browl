@@ -10,11 +10,10 @@ from typing import NamedTuple
 import numpy as np
 import numpy.typing as npt
 from pyroaring import BitMap
-from scipy.sparse import coo_array
-from scipy.sparse.csgraph import connected_components
 
 from browl.derived import EntityType
 from browl.jobtypes import StageError
+from browl.precache.components import Edges, strongly_connected, weakly_connected
 from browl.precache.core import PreCacheContext, batched, hook, logged_iri
 from browl.rdf import OWL, RDFS, Term
 
@@ -66,9 +65,6 @@ LOGGED_CYCLES = 3
 
 LOGGED_MEMBERS = 5
 """The most members of each cycle the cycle warning lists."""
-
-Edges = npt.NDArray[np.int64]
-"""Edges between node numbers, as an array of shape (n, 2): a row is (child, parent)."""
 
 
 @hook()
@@ -260,9 +256,9 @@ def group_nodes(count: int, edges: Iterable[tuple[int, int]], equivalent: Iterab
         Each entity's representative, the edges between representatives, and the groups that merge cycles.
     """
     edge_array = np.asarray(edges, np.int64).reshape(-1, 2)
-    representative = _lowest(count, np.asarray(equivalent, np.int64).reshape(-1, 2), directed=False)
+    representative = weakly_connected(count, np.asarray(equivalent, np.int64).reshape(-1, 2))
     merged = _distinct(count, representative[edge_array])
-    found = _lowest(count, merged, directed=True)
+    found = strongly_connected(count, merged)
     in_cycles = np.unique(found[found != np.arange(count)])  # the representatives of the cycles' groups
     if not len(in_cycles):
         return Nodes(representative, merged, [])
@@ -271,25 +267,6 @@ def group_nodes(count: int, edges: Iterable[tuple[int, int]], equivalent: Iterab
     members = members[np.argsort(representative[members], kind="stable")]
     _, starts = np.unique(representative[members], return_index=True)
     return Nodes(representative, _distinct(count, representative[edge_array]), np.split(members, starts[1:]))
-
-
-def _lowest(count: int, edges: Edges, directed: bool) -> npt.NDArray[np.int64]:
-    """Find a graph's connected components: weakly connected if not directed, else strongly.
-
-    Args:
-        count: How many nodes there are, numbered from 0.
-        edges: The edges.
-        directed: Whether to find strongly connected components rather than weakly connected ones.
-
-    Returns:
-        Each node's component's lowest number, by node number: the node's own number if it's alone.
-    """
-    if not len(edges):
-        return np.arange(count)
-    graph = coo_array((np.ones(len(edges), np.int8), (edges[:, 0], edges[:, 1])), shape=(count, count)).tocsr()
-    _, labels = connected_components(graph, directed=directed, connection="strong")
-    _, first = np.unique(labels, return_index=True)  # the lowest number with each label
-    return first[labels].astype(np.int64)
 
 
 def _distinct(count: int, edges: Edges) -> Edges:

@@ -347,7 +347,7 @@ and without `SANDBOX_SOCKET`, ROBOT and the OFN lister run beside it, unsandboxe
 | Derived store and search (v1) | SQLite (Python standard library), queried in a thread pool | FTS5 later for any-word search. _(Q8, Q11)_ |
 | Reasoning | ROBOT (Java), as a subprocess | ELK and HermiT. |
 | Authentication | Authlib (OpenID Connect with Google), Starlette signed-cookie sessions | |
-| Deployment | Docker Compose: `app`, `fuseki` and `sandbox` services, named volumes (2.12) | The app image includes Java 21, `robot.jar` and Jena's command-line tools (for the TDB2 loader). _(S-4)_ Each release's images, the app's (also the sandbox's) and Fuseki's, are published to GHCR for amd64 and arm64 (`.github/workflows/release.yml`, #239). The packaged compose file runs them; the repo's builds them (2.12, #240). |
+| Deployment | Docker Compose: `app`, `fuseki` and `sandbox` services, named volumes (2.12) | The app image includes Java 21 (Debian's, cut down by `jlink` to the modules ROBOT, the OWLAPI and Jena use, #266), `robot.jar` and Jena's command-line tools (for the TDB2 loader). _(S-4)_ The cut-down runtime belongs to no Debian package; Docker Scout identifies it as upstream OpenJDK, with its version, from its `release` file, and the image records the Debian package it came from, for reference, in `/opt/java/DEBIAN-PACKAGE`. Each release's images, the app's (also the sandbox's) and Fuseki's, are published to GHCR for amd64 and arm64 (`.github/workflows/release.yml`, #239). The packaged compose file runs them; the repo's builds them (2.12, #240). |
 | Browser tests (development only) | Playwright for Python (pytest-playwright), headless Chromium, and WebKit (`make test-webkit`) | Runs the pages' scripts (`static/hash.js`, htmx) and no-JS fallbacks, from pytest; Playwright brings its own driver, so no Node or JS test runner. _(P-34)_ |
 
 pyoxigraph 0.5.14 parsed TSV faster than browl's parser but couldn't replace it (#265). Its TSV parser trims whitespace
@@ -1027,9 +1027,11 @@ this; choosing a reasoner at upload (A-3) avoids it.
 - **Nodes:** classes linked by `owl:equivalentClass` form one group (a weakly connected component of the equivalences),
   shown as one node (U-9); so do the members of a cycle of edges, which OWL makes equivalent, with a warning that names
   a few of them. The cycles are found once the equivalences are merged, as strongly connected components, and merging
-  them leaves none. Both use SciPy's `connected_components`, on the edges as NumPy arrays. A group's representative is
-  its first IRI, and stands for it in `edge` and `counts`; `equiv_group` holds only groups of more than one entity,
-  since most have one. `owl:equivalentProperty` isn't grouped yet.
+  them leaves none. Both run in NumPy (`browl.precache.components`), not SciPy, which would add about 120 MB to the
+  app's image for this one use (#266): the groups by union-find, the cycles by Tarjan's algorithm once the nodes on no
+  cycle, nearly all of a hierarchy's, are pruned. A group's representative is its first IRI, and stands
+  for it in `edge` and `counts`; `equiv_group` holds only groups of more than one entity, since most have one.
+  `owl:equivalentProperty` isn't grouped yet.
 
 **Distinct descendant counts.** These need a transitive closure, not a sum over edges. _(Q19a)_ They are computed
 (`count_descendants`) in a bottom-up pass in topological order, merging descendant sets. Each set is a

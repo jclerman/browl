@@ -2,8 +2,8 @@
 
 Run in the app's container: `docker compose exec -T app python - < docker/sandbox-check.py`.
 
-- ROBOT reasons over an ontology with no imports, and the OFN lister converts a small document; the app reads both
-  outputs from the jobs volume.
+- ROBOT reasons over an ontology with no imports, with each reasoner, and the OFN lister converts a small document;
+  the app reads the outputs from the jobs volume.
 - ROBOT reasons over an ontology with an empty catalog, once for each of two imports: an `http:` URL that this script
   serves from the app's container, by IP address, so it isn't DNS that stops it; and a `file:` IRI of the job database,
   which only the app's container has. Each is tried as the load job runs ROBOT (`run_robot`), and again without the JVM
@@ -70,7 +70,9 @@ class Handler(BaseHTTPRequestHandler):
         """Log nothing."""
 
 
-async def reason(settings: Settings, directory: Path, iri: str | None, *, proxy: bool = True) -> str | None:
+async def reason(
+    settings: Settings, directory: Path, iri: str | None, *, proxy: bool = True, reasoner: Reasoner = Reasoner.ELK
+) -> str | None:
     """Reason over an ontology importing the IRI, if any; return why ROBOT failed, or None if it succeeded.
 
     Args:
@@ -78,12 +80,13 @@ async def reason(settings: Settings, directory: Path, iri: str | None, *, proxy:
         directory: Where to write the ontology, catalog and output.
         iri: What the ontology imports.
         proxy: Whether ROBOT gets the JVM options that refuse its HTTP requests.
+        reasoner: The reasoner.
     """
     source = directory / "ontology.ttl"
     source.write_text(ONTOLOGY.format(imports=f"; owl:imports <{iri}> " if iri else ""))
     catalog = directory / "catalog.xml"
     write_catalog(catalog, {})
-    args = reason_args(Reasoner.ELK, source, directory / "reasoned.ttl", settings, catalog)
+    args = reason_args(reasoner, source, directory / "reasoned.ttl", settings, catalog)
     try:
         with mock.patch.object(
             browl.robot, "NO_NETWORK_JAVA_OPTIONS", browl.robot.NO_NETWORK_JAVA_OPTIONS if proxy else ()
@@ -97,11 +100,16 @@ async def reason(settings: Settings, directory: Path, iri: str | None, *, proxy:
 async def tools_work(settings: Settings, directory: Path) -> int:
     """Check that ROBOT and the OFN lister succeed, writing what the app then reads; return how many failed."""
     failures = 0
-    reason_ = await reason(settings, directory, None)
     output = directory / "reasoned.ttl"
-    ok = reason_ is None and "urn:browl:sandbox-check#A" in output.read_text()
-    failures += not ok
-    print(f"{'ok' if ok else 'FAIL'}: reasoning over an ontology with no imports", *([reason_] if reason_ else []))
+    for reasoner in (Reasoner.ELK, Reasoner.HERMIT):  # each loads classes the other doesn't
+        output.unlink(missing_ok=True)
+        reason_ = await reason(settings, directory, None, reasoner=reasoner)
+        ok = reason_ is None and "urn:browl:sandbox-check#A" in output.read_text()
+        failures += not ok
+        print(
+            f"{'ok' if ok else 'FAIL'}: reasoning over an ontology with no imports, with {reasoner}",
+            *([reason_] if reason_ else []),
+        )
     source = directory / "ontology.ofn"
     source.write_text(OFN)
     try:
