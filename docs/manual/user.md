@@ -52,9 +52,10 @@ top:
 - Its **name**, chosen from its labels by the site's ranking of name properties and languages, and its kind (class,
   object property, …). The same name is used wherever the entity is linked. An entity without a label, such as a
   built-in annotation property like `rdfs:comment`, is named by its CURIE, else its IRI. A built-in one the ontology
-  labels shows its CURIE after the label, as in "Definition (rdfs:label)", wherever it's named. An annotation property
-  that's used but not declared in the files you uploaded, as OWL 2 DL requires, is marked "undeclared" beside its kind,
-  and beside its name in the annotation-property tree, even after a reasoner ran; OWL 2's built-in ones never are.
+  labels shows its CURIE after the label in the annotation-property tree and hierarchy column, as in "Definition
+  (rdfs:label)". An annotation property that's used but not declared in the files you uploaded, as OWL 2 DL requires,
+  is marked "undeclared" beside its kind, and beside its name in the annotation-property tree, even after a reasoner
+  ran; OWL 2's built-in ones never are.
 - Its **IRI**, in a section that unfolds, and its **CURIE** (a short form such as `UBERON:0000955`) when it has one.
 
 Below, in tabs:

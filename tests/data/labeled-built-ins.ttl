@@ -1,6 +1,6 @@
 # Built-in annotation properties given names of their own (U-55), for tests/test_precache_names.py's upload test: none
-# is declared; pages, trees, panels and the JSON API should show "Note (rdfs:comment)" and "Name (rdfs:label)", and
-# rdfs:seeAlso, unlabeled, as "rdfs:seeAlso" alone.
+# is declared; the annotation-property tree should show "Note (rdfs:comment)" and "Name (rdfs:label)", and rdfs:seeAlso,
+# unlabeled, as "rdfs:seeAlso" alone; pages, panels and the JSON API, the names alone.
 @prefix : <http://example.org/labeled-built-ins#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .

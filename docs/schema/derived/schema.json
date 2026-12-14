@@ -167,7 +167,7 @@
           "name": "display_name",
           "type": "TEXT",
           "nullable": true,
-          "comment": "Its display name (DESIGN.md 2.7): its best name value, else its CURIE, else its IRI; for the ontology, its title (meta.title) if it has one. A built-in annotation property's name value is followed by its CURIE, as in \"Definition (rdfs:label)\"."
+          "comment": "Its display name (DESIGN.md 2.7): its best name value, else its CURIE, else its IRI; for the ontology, its title (meta.title) if it has one."
         },
         {
           "name": "curie",

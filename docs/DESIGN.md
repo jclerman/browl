@@ -1301,10 +1301,8 @@ ranking. _(Q18, Q18a)_ For each entity, the display name is the first value foun
 
 A blank value (only spaces, tabs and line breaks) is skipped, as its links would have no text.
 
-The ontology's display name is its title (2.5, The ontology's IRI) if it has one. A built-in annotation property's
-name value is followed by its CURIE, as in "Definition (rdfs:label)", so a label the ontology gives it can't pass for
-another property's (P-51, [2.8](#28-entity-pages)). It is computed during pre-caching, so link text costs nothing at
-render time.
+The ontology's display name is its title (2.5, The ontology's IRI) if it has one. It is computed during pre-caching,
+so link text costs nothing at render time.
 
 **Name properties** are given as IRIs or CURIEs. A CURIE is expanded with the built-in prefixes and `EXTRA_PREFIXES`,
 not the ontology's own, so a setting means the same whatever is loaded; one that's still not an IRI is left out, with a
@@ -1631,8 +1629,10 @@ the entity list; the others are added by the entities hook (`browl.annotation_pr
   Specification §5.8.1), so a used one is shown and counted like a declared one, and an unused one gets no page. A
   built-in is used if it's a predicate, at either end of an `rdfs:subPropertyOf` triple, or has a domain or range.
   Most ontologies give them no label, so their display name is their CURIE (`rdfs:comment`). One the ontology labels
-  is shown with its CURIE after the label, "Definition (rdfs:label)", wherever its display name is (page header and
-  title, tree, annotations panel, search page, JSON API), so the label can't pass for another property's.
+  is shown in the annotation-property tree and hierarchy column with its CURIE after the label, "Definition
+  (rdfs:label)", added as they're rendered (`TreeNode.curies`), so the label can't pass for another property's in a
+  list of properties. Elsewhere (page header and title, annotations panel, Usage tab, search page, JSON API) the
+  label is shown alone; the page header gives the CURIE on its own line.
 - **Undeclared others**, which OWL 2 DL requires to be declared, are marked `undeclared` in `entity`: their page header
   and their name in the tree say "undeclared", the JSON API has `"undeclared": true`, the home page's counts leave
   them out, and loading logs a warning naming them (the first 10, as the reserved-prefix warning does). In the tree, a

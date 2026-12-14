@@ -4,8 +4,6 @@ import functools
 import sqlite3
 from collections.abc import Sequence
 
-from browl.annotation_properties import BUILT_IN
-from browl.derived import EntityType
 from browl.names import BLANK, LAST_CHAR, curie_prefixes, name_property_iris, normalize, rank_tables
 from browl.precache.core import PreCacheContext, batched, hook
 from browl.rdf import Literal, Term
@@ -102,9 +100,7 @@ def _set_display_names(properties: Sequence[str], ranking: Sequence[str], connec
 
     Values rank by property position, then language (`browl.names.language_rank`), then direct before entailed, then
     shorter, then lexical order (by code point); a blank value (`browl.names.BLANK`) is skipped, as it would leave
-    links without text. The ontology's display name is its title (`meta.title`) if it has one. A built-in annotation
-    property's name is followed by its CURIE, if they differ, as in "Definition (rdfs:label)", so a label the ontology
-    gives it can't pass for another property's (U-55).
+    links without text. The ontology's display name is its title (`meta.title`) if it has one.
     """
     with rank_tables(connection, properties, ranking):
         connection.execute(
@@ -122,9 +118,3 @@ def _set_display_names(properties: Sequence[str], ranking: Sequence[str], connec
         " WHERE type = 'ontology' AND (SELECT title FROM meta) IS NOT NULL"
     )
     connection.execute("UPDATE entity SET display_name = coalesce(curie, iri) WHERE display_name IS NULL")
-    connection.execute(
-        "UPDATE entity SET display_name = display_name || ' (' || curie || ')'"
-        f" WHERE type = ? AND iri IN ({', '.join('?' * len(BUILT_IN))})"
-        " AND curie IS NOT NULL AND display_name IS NOT curie",
-        (EntityType.ANNOTATION_PROPERTY, *BUILT_IN),
-    )

@@ -8,15 +8,20 @@
 {{ "{:,}".format(node.descendants) }} {{ "descendant" if node.descendants == 1 else "descendants" }}
 {%- endmacro %}
 
+{# A name in a node's label, followed by its CURIE if the node gives one (`TreeNode.curies`, U-55). #}
+{% macro node_name(node, link) -%}
+<bdi>{{ link.name }}</bdi>{% if link.iri in node.curies %} ({{ node.curies[link.iri] }}){% endif %}
+{%- endmacro %}
+
 {# A node's name, and an equivalence group's other members' (U-9). The link is to the representative's page, which
    links to the others. A named individual's leads with a diamond, so it can't be taken for a class. Each undeclared
    annotation property's name is marked so (U-55). #}
 {% macro node_label(node) -%}
 {%- if node.individual %}<span class="tree-icon-individual" aria-hidden="true">◆</span>{% endif -%}
-<bdi>{{ node.link.name }}</bdi>
+{{ node_name(node, node.link) }}
 {%- if node.undeclared %} {{ undeclared_badge() }}{% endif %}
 {%- if node.individual %}<span class="visually-hidden"> (named individual)</span>{% endif -%}
-{%- for other in node.equivalents %} ≡ <bdi>{{ other.name }}</bdi>
+{%- for other in node.equivalents %} ≡ {{ node_name(node, other) }}
   {%- if other.iri in node.undeclared_equivalents %} {{ undeclared_badge() }}{% endif %}{% endfor %}
 {%- if node.more_equivalents %} ≡ … <small>(+{{ "{:,}".format(node.more_equivalents) }})</small>{% endif %}
 {%- endmacro %}
@@ -36,7 +41,7 @@
   {%- if shown.toggle is not none -%}
   <a class="tree-toggle" href="{{ shown.toggle }}" rel="nofollow" hx-get="{{ shown.load }}" hx-target="next ul" hx-swap="innerHTML"
      hx-sync="this:drop"><span class="visually-hidden">{{ "Close" if is_open else "Open" }}
-     <bdi>{{ node.link.name }}</bdi></span></a>
+     {{ node_name(node, node.link) }}</span></a>
   {%- else %}<span class="tree-leaf"></span>{% endif -%}
   <a role="treeitem" id="{{ shown.id }}" href="{{ node.link.href }}"
      {%- if shown.current %} class="tree-current" aria-current="page"{% endif %}

@@ -13,6 +13,7 @@ from itertools import batched
 
 from pydantic import BaseModel, ConfigDict
 
+from browl.annotation_properties import BUILT_IN
 from browl.derived import EntityType
 from browl.links import LOOKUP_BATCH, EntityLink, read_entity_links
 
@@ -54,6 +55,8 @@ class TreeNode(BaseModel):
         undeclared: Whether its representative is an undeclared annotation property (U-55), marked so.
         undeclared_equivalents: The IRIs of the `equivalents` that are undeclared annotation properties, each marked
             so: a declared member doesn't make its equivalents declared.
+        curies: The CURIEs its label shows after names, by IRI: a built-in annotation property's, if the ontology
+            names it otherwise, so its label can't pass for another property's (U-55). Only trees show them.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -67,6 +70,7 @@ class TreeNode(BaseModel):
     individual: bool = False
     undeclared: bool = False
     undeclared_equivalents: frozenset[str] = frozenset()
+    curies: dict[str, str] = {}
 
 
 class ChildPage(BaseModel):
@@ -169,7 +173,7 @@ def read_nodes(
         f" WHERE c.hierarchy = ? AND c.node IN (SELECT value FROM json_each(?)) ORDER BY {_ORDER}",
         (hierarchy, json.dumps(list(dict.fromkeys(nodes)))),
     ).fetchall()
-    return _nodes(connection, rows, prefix, root, group_names)
+    return _nodes(connection, hierarchy, rows, prefix, root, group_names)
 
 
 def count_roots(connection: sqlite3.Connection, hierarchy: EntityType) -> int:
@@ -208,11 +212,13 @@ def read_children(
         f"SELECT {columns} FROM {source} {counts} WHERE {where} ORDER BY {_ORDER} LIMIT ? OFFSET ?",
         (*params, limit, offset),
     ).fetchall()
-    return ChildPage(nodes=_nodes(connection, rows, prefix, root, group_names), offset=offset, total=total)
+    nodes = _nodes(connection, hierarchy, rows, prefix, root, group_names)
+    return ChildPage(nodes=nodes, offset=offset, total=total)
 
 
 def _nodes(
     connection: sqlite3.Connection,
+    hierarchy: EntityType,
     rows: list[tuple[int, str, int, int, int]],
     prefix: str,
     root: str,
@@ -222,6 +228,7 @@ def _nodes(
     groups = _group_members(connection, [row[0] for row in rows], group_names)
     iris = [row[1] for row in rows] + [iri for members, _ in groups.values() for iri, _ in members]
     links = read_entity_links(connection, iris, prefix, root)
+    curies = _built_in_curies(connection, iris) if hierarchy == EntityType.ANNOTATION_PROPERTY else {}
     nodes = []
     for node, iri, children, descendants, undeclared in rows:
         members, more = groups.get(node, ([], 0))
@@ -236,9 +243,24 @@ def _nodes(
                 descendants=descendants,
                 undeclared=bool(undeclared),
                 undeclared_equivalents=frozenset(member for member, flagged in members if flagged),
+                curies={each: curies[each] for each in (iri, *(member for member, _ in members)) if each in curies},
             )
         )
     return nodes
+
+
+def _built_in_curies(connection: sqlite3.Connection, iris: Iterable[str]) -> dict[str, str]:
+    """Return the CURIEs of the built-in annotation properties among some IRIs, by IRI, but those that are names."""
+    built_ins = set(BUILT_IN).intersection(iris)
+    if not built_ins:
+        return {}
+    rows = connection.execute(
+        "SELECT iri, curie FROM entity"
+        f" WHERE type = ? AND iri IN ({', '.join('?' * len(built_ins))})"
+        " AND curie IS NOT NULL AND display_name IS NOT curie",
+        (EntityType.ANNOTATION_PROPERTY, *built_ins),
+    )
+    return dict(rows)
 
 
 def _group_members(
