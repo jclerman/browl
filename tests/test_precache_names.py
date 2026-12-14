@@ -25,13 +25,11 @@ from tests.helpers import (
     DC_TITLE,
     DCTERMS_TITLE,
     END,
-    ENTITY_END,
-    ENTITY_HEADER,
+    ENTITIES_QUERIES,
     HEADER,
     LABEL,
     NAME_END,
     NAME_HEADER,
-    NO_USED,
     ONTOLOGY_RESULT,
     OWL,
     SUB_END,
@@ -39,6 +37,8 @@ from tests.helpers import (
     VALUES_END,
     VALUES_HEADER,
     connect,
+    entities_results,
+    entity_result,
     fuseki,
     job,
     make_settings,
@@ -73,11 +73,6 @@ def name_values(settings: Settings, generation: int) -> list[tuple[object, ...]]
         )
 
 
-def entity_result(*entities: tuple[str, str]) -> str:
-    """Return the entity list's result for these (IRI, OWL class name) pairs."""
-    return ENTITY_HEADER + "".join(f"<{iri}>\t<{OWL}{kind}>\t\n" for iri, kind in entities) + ENTITY_END
-
-
 def name_result(*values: tuple[str, str, str, str]) -> str:
     """Return the name values query's result for these (entity IRI, name property, property, literal) rows."""
     return NAME_HEADER + "".join(f"<{e}>\t{n}\t{p}\t{v}\t\n" for e, n, p, v in values) + NAME_END
@@ -107,11 +102,11 @@ async def test_display_names(data_dir: Path) -> None:
     ]
     queries: list[str] = []
     graphs: list[tuple[str, ...]] = []
-    bodies = ONTOLOGY_RESULT, entity_result(*classes), *NO_USED, name_result(*values)
+    bodies = ONTOLOGY_RESULT, *entities_results(entity_result(*classes)), name_result(*values)
     async with fuseki(*bodies, queries=queries, graphs=graphs) as http:
         await pre_caching_stage(job(settings, 1, [ImportResult(f"{EX}i", triples=1)]), http, hooks=HOOKS_USED)
-    query = queries[5]
-    assert graphs[5] == UNION_GRAPHS  # the imports' values too
+    query = queries[1 + ENTITIES_QUERIES]
+    assert graphs[1 + ENTITIES_QUERIES] == UNION_GRAPHS  # the imports' values too
     assert [value.n3() for value in values_of(query, "name")] == [LABEL, PREF_LABEL]
     assert "?property rdfs:subPropertyOf* ?name" in query
     found = entity_names(settings, 1)
@@ -140,7 +135,9 @@ async def test_name_values_deduplicated(data_dir: Path) -> None:
         (f"{EX}A", LABEL, sub, '"ÅNGSTRÖM"'),
         (f"{EX}A", LABEL, other, '"ÅNGSTRÖM"'),
     ]
-    async with fuseki(HEADER + END, entity_result((f"{EX}A", "Class")), *NO_USED, name_result(*values)) as http:
+    async with fuseki(
+        HEADER + END, *entities_results(entity_result((f"{EX}A", "Class"))), name_result(*values)
+    ) as http:
         await pre_caching_stage(job(settings, 1), http, hooks=HOOKS_USED)
     label = "http://www.w3.org/2000/01/rdf-schema#label"
     assert name_values(settings, 1) == sorted(
@@ -169,7 +166,9 @@ async def test_curies(data_dir: Path) -> None:
         f"@prefix zz: <{SKOS}> .\n"  # declared, for a built-in prefix's namespace
     )
     context.prefixes = read_upload_prefixes(settings.data_dir, 1)  # as the loading stage does
-    async with fuseki(HEADER + END, entity_result(*((iri, "Class") for iri in iris)), *NO_USED, name_result()) as http:
+    async with fuseki(
+        HEADER + END, *entities_results(entity_result(*((iri, "Class") for iri in iris))), name_result()
+    ) as http:
         await pre_caching_stage(context, http, hooks=HOOKS_USED)
     assert context.prefixes == {
         "ab": f"{EX}a/b/",
@@ -215,8 +214,7 @@ async def test_property_curies(data_dir: Path) -> None:
     entity_rows = entity_result((f"{EX}d#thing", "Class"), (declared, "AnnotationProperty"))
     bodies = (
         HEADER + END,
-        entity_rows,
-        *NO_USED,
+        *entities_results(entity_rows),
         name_result(),
         VALUES_HEADER + rows + VALUES_END,
         SUB_HEADER + SUB_END,
@@ -238,9 +236,9 @@ async def test_no_valid_name_property(data_dir: Path) -> None:
     """Check that without a name property that's an IRI, no name values are queried, and names fall back."""
     settings = make_settings(NAME_PROPERTIES=["not an IRI"])
     queries: list[str] = []
-    async with fuseki(HEADER + END, entity_result((f"{EX}A", "Class")), *NO_USED, queries=queries) as http:
+    async with fuseki(HEADER + END, *entities_results(entity_result((f"{EX}A", "Class"))), queries=queries) as http:
         await pre_caching_stage(job(settings, 1), http, hooks=HOOKS_USED)
-    assert len(queries) == 5
+    assert len(queries) == 1 + ENTITIES_QUERIES
     assert entity_names(settings, 1) == {(f"{EX}A", "class"): (f"{EX}A", None)}
 
 
@@ -331,6 +329,6 @@ async def test_blank_title_skipped(data_dir: Path) -> None:
     """Check that a blank title isn't the ontology's display name: the next title property's is (C1)."""
     settings = make_settings()
     header = f'{HEADER}<{EX}onto>\t{DCTERMS_TITLE}\t" "@en\t\n<{EX}onto>\t{DC_TITLE}\t"Onto"\t\n{END}'
-    async with fuseki(header, entity_result(), *NO_USED, name_result()) as http:
+    async with fuseki(header, *entities_results(entity_result()), name_result()) as http:
         await pre_caching_stage(job(settings, 1), http, hooks=HOOKS_USED)
     assert entity_names(settings, 1)[(f"{EX}onto", "ontology")] == ("Onto", None)

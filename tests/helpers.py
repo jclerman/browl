@@ -16,7 +16,7 @@ import threading
 import time
 import urllib.parse
 from collections import Counter, defaultdict
-from collections.abc import AsyncIterator, Callable, Collection, Coroutine, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Coroutine, Iterable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -38,7 +38,7 @@ from rdflib.term import Identifier, Variable
 from browl import auth, derived, render_worker, search
 from browl.app import create_app
 from browl.derived import DerivedReader
-from browl.fuseki import END_VARIABLE, NTRIPLES, TSV, FusekiClient
+from browl.fuseki import END_VARIABLE, NTRIPLES, TSV, UNION_GRAPHS, FusekiClient
 from browl.imports import OWL_IMPORTS
 from browl.jobs import JobContext, StageFunction
 from browl.jobtypes import ImportResult, Reasoner
@@ -447,12 +447,55 @@ LOADED_AT = datetime(2026, 11, 17, tzinfo=UTC)
 ENTITY_HEADER = f"?entity\t?type\t?{END_VARIABLE}\n"
 ENTITY_END = "\t\ttrue\n"
 ENTITY_RESULT = f"{ENTITY_HEADER}<{EX}onto#A>\t<{OWL}Class>\t\n{ENTITY_END}"
-PREDICATE_HEADER = f"?property\t?{END_VARIABLE}\n"
-PROPERTY_TYPE_HEADER = f"?property\t?type\t?{END_VARIABLE}\n"
-SUB_PROPERTY_HEADER = f"?sub\t?super\t?{END_VARIABLE}\n"
-NO_USED = (f"{PREDICATE_HEADER}\ttrue\n", f"{PROPERTY_TYPE_HEADER}\t\ttrue\n", f"{SUB_PROPERTY_HEADER}\t\ttrue\n")
-"""The entities hook's results for the used annotation properties (`browl.precache.entities.used_annotation_properties`)
-when none are used: no predicates, property types or sub-properties."""
+
+
+def entity_result(*entities: tuple[str, str]) -> str:
+    """Return the entity list's result for these (IRI, OWL class name) pairs."""
+    return ENTITY_HEADER + "".join(f"<{iri}>\t<{OWL}{kind}>\t\n" for iri, kind in entities) + ENTITY_END
+
+
+def entities_results(
+    entity_list: str,
+    *,
+    kinds: Iterable[tuple[str, str]] = (),
+    sub_properties: Iterable[tuple[str, str]] = (),
+    predicates: Iterable[str] = (),
+    structural: Iterable[str] | None = None,
+) -> tuple[str, ...]:
+    """Return the entities hook's query results after the header's, in the order it sends the queries, as TSV.
+
+    They're the entity list's, then the used annotation properties' (`browl.precache.entities.used_annotation_
+    properties`): each property's kinds, as (IRI, kind IRI); the sub-property pairs; the predicates; and, if given, the
+    candidates with structural evidence, which the hook asks about only if it has candidates. With only the entity list
+    given, no annotation property is used.
+    """
+    results = (
+        entity_list,
+        f"?property\t?kind\t?{END_VARIABLE}\n"
+        + "".join(f"<{iri}>\t<{kind}>\t\n" for iri, kind in kinds)
+        + "\t\ttrue\n",
+        f"?sub\t?super\t?{END_VARIABLE}\n"
+        + "".join(f"<{sub}>\t<{sup}>\t\n" for sub, sup in sub_properties)
+        + "\t\ttrue\n",
+        f"?property\t?{END_VARIABLE}\n" + "".join(f"<{iri}>\t\n" for iri in predicates) + "\ttrue\n",
+    )
+    if structural is None:
+        return results
+    return (*results, f"?property\t?{END_VARIABLE}\n" + "".join(f"<{iri}>\t\n" for iri in structural) + "\ttrue\n")
+
+
+ENTITIES_QUERIES = 4
+"""How many queries the entities hook sends after the header's, when no property's kind needs structural evidence."""
+
+
+def entities_graphs(imports: bool) -> list[tuple[str, ...]]:
+    """Return the default graphs of the entities hook's queries (`ENTITIES_QUERIES`), with loaded imports or without.
+
+    The predicates are read from each graph apart, with no default graph named (`browl.precache.entities.GRAPHS_
+    PREDICATES`); the rest from the ontology and its imports.
+    """
+    union: tuple[str, ...] = UNION_GRAPHS if imports else ()
+    return [union, union, union, ()]
 
 
 NAME_HEADER = f"?entity\t?name\t?property\t?value\t?{END_VARIABLE}\n"

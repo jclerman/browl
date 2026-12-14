@@ -1,16 +1,33 @@
 """The entities pre-caching hook (P-10): the `entity`, `hash_prefix` and `type_count` tables."""
 
 import functools
+import heapq
+import itertools
 import logging
 import sqlite3
-from collections import defaultdict
-from collections.abc import Collection, Iterable
+from collections.abc import AsyncIterator, Iterable
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 
-from browl.annotation_properties import BUILT_IN, TESTED_TYPES, is_annotation_property
+from browl.annotation_properties import (
+    BUILT_IN,
+    DOMAIN,
+    FACT_KINDS,
+    RANGE,
+    PropertyFacts,
+    annotation_properties,
+    candidates,
+)
 from browl.derived import EntityType
-from browl.precache.core import PreCacheContext, batched, has_loaded_imports, hook, logged_iri, sparql_file
+from browl.precache.core import (
+    BATCH_ROWS,
+    PreCacheContext,
+    batched,
+    has_loaded_imports,
+    hook,
+    logged_iri,
+    sparql_file,
+)
 from browl.rdf import OWL, Term
 from browl.urls import URLMapper
 
@@ -27,6 +44,30 @@ ENTITY_TYPES = {
 """The entity types the entity list (`entity-list.rq`) has, by their OWL classes; the ontology itself comes from the
 header (`entities`)."""
 
+PROPERTY_FACTS = f"""SELECT ?property ?kind
+WHERE {{
+  {{
+    VALUES ?kind {{ {" ".join(f"<{iri}>" for iri in sorted(FACT_KINDS - {DOMAIN, RANGE}))} }}
+    ?property rdf:type ?kind
+  }}
+  UNION
+  {{
+    VALUES ?kind {{ rdfs:domain rdfs:range }}
+    ?property ?kind ?object
+  }}
+  FILTER isIRI(?property)
+}}
+GROUP BY ?property ?kind"""
+"""Each property's declared types and characteristics, and whether it has a domain or range, each once
+(`browl.annotation_properties.PropertyFacts.kinds`)."""
+
+SUB_PROPERTIES = """SELECT ?sub ?super
+WHERE {
+  ?sub rdfs:subPropertyOf ?super .
+  FILTER (isIRI(?sub) && isIRI(?super))
+}"""
+"""Every sub-property triple between IRIs."""
+
 PREDICATES = """SELECT ?property
 WHERE { ?s ?property ?o }
 GROUP BY ?property"""
@@ -36,23 +77,32 @@ that counts them, while a `FILTER` on each triple would cost five times as much 
 GRAPHS_PREDICATES = """SELECT ?property
 WHERE { { ?s ?property ?o } UNION { GRAPH ?g { ?s ?property ?o } } }
 GROUP BY ?property"""
-"""Every predicate of the ontology's and its imports' triples, once per graph: run with no default graph named, so
-Fuseki needn't merge the graphs as a set, which takes 12 times as long (research/P-51)."""
+"""Every predicate of the ontology's and its imports' triples, once each: run with no default graph named, so Fuseki
+needn't merge the graphs as a set, which takes 12 times as long (research/P-51)."""
 
-PROPERTY_TYPES = f"""SELECT ?property ?type
-WHERE {{
-  VALUES ?type {{ {" ".join(f"<{iri}>" for iri in sorted(TESTED_TYPES))} }}
-  ?property rdf:type ?type .
-  FILTER isIRI(?property)
-}}"""
-"""The types of properties that the annotation-property test reads (`browl.annotation_properties.TESTED_TYPES`)."""
-
-SUB_PROPERTIES = """SELECT ?sub ?super
+STRUCTURAL = """SELECT ?property
 WHERE {
-  ?sub rdfs:subPropertyOf ?super .
-  FILTER (isIRI(?sub) && isIRI(?super))
-}"""
-"""Every sub-property triple between IRIs."""
+  VALUES ?property { $properties }
+  {
+    ?restriction owl:onProperty ?property ;
+      owl:someValuesFrom|owl:allValuesFrom|owl:hasValue|owl:hasSelf ?filler .
+  }
+  UNION { ?property owl:inverseOf ?other }
+  UNION { ?other owl:inverseOf ?property }
+  UNION { ?property owl:propertyChainAxiom ?chain }
+  UNION { ?owner (owl:propertyChainAxiom|owl:hasKey)/rdf:rest*/rdf:first ?property }
+  UNION { ?all rdf:type owl:AllDisjointProperties ; owl:members/rdf:rest*/rdf:first ?property }
+  UNION { ?assertion owl:assertionProperty ?property }
+  UNION { ?atom <http://www.w3.org/2003/11/swrl#propertyPredicate> ?property }
+}
+GROUP BY ?property"""
+"""Which of some properties (`$properties`) have structural evidence of being object or data properties, as the OWLAPI
+reads it (`browl.annotation_properties`): in a value restriction (not a cardinality one, which the OWLAPI can't parse on
+an undeclared property), an inverse, a property chain, a key, an `owl:AllDisjointProperties`, a negative property
+assertion or a SWRL atom. Each once."""
+
+STRUCTURAL_BATCH = 500
+"""How many properties one `STRUCTURAL` query asks about."""
 
 _LOGGED_IRIS = 10  # the most IRIs a warning lists
 
@@ -64,9 +114,9 @@ async def entities(context: PreCacheContext) -> None:
     The entities are the ontology itself, whose IRI the `meta` row holds, every declared class, property and named
     individual, from one bulk query (`entity-list.rq`), and every annotation property the ontology or its imports use
     but don't declare (`used_annotation_properties`; U-55). All but the built-in ones are marked `undeclared`, a
-    warning lists them, and `type_count` leaves them out. The URLs are computed on the database's thread, off the event
-    loop. IRIs whose native or proxied URL would be under the reserved prefix get the fallback URL, and a warning lists
-    them (O-3).
+    warning lists them, and `type_count` leaves them out. The URLs are computed on the
+    database's thread, off the event loop. IRIs whose native or proxied URL would be under the reserved prefix get the
+    fallback URL, and a warning lists them (O-3).
     `display_name` and `curie` are left NULL, for the names hook (`browl.precache.names`).
     """
     settings = context.job.settings
@@ -83,13 +133,14 @@ async def entities(context: PreCacheContext) -> None:
             await context.db.run(functools.partial(_insert_listed, batch, columns, mapper, reserved))
     await context.db.create_indexes("entity")
     used = await used_annotation_properties(context)
-    added = await context.db.run(functools.partial(_insert_undeclared, used, mapper, reserved))
-    undeclared = sorted(iri for iri in added if iri not in BUILT_IN)
+    for chunk in itertools.batched(sorted(used), BATCH_ROWS):
+        await context.db.run(functools.partial(_insert_used, chunk, mapper, reserved))
+    undeclared = {iri for iri in used if iri not in BUILT_IN}
     if undeclared:
         logger.warning(
             "%d annotation properties are used but not declared, as OWL 2 DL requires: %r%s",
             len(undeclared),
-            [logged_iri(iri) for iri in undeclared[:_LOGGED_IRIS]],
+            [logged_iri(iri) for iri in heapq.nsmallest(_LOGGED_IRIS, undeclared)],
             " …" if len(undeclared) > _LOGGED_IRIS else "",
         )
     await context.db.run(fill_hash_prefix)
@@ -146,58 +197,49 @@ def insert_entities(
             reserved.count += 1
             if len(reserved.iris) < _LOGGED_IRIS:
                 reserved.iris.append(logged_iri(iri))
-        flag = bool(undeclared) and iri in undeclared
-        values.append((iri, kind, url.path, url.fragment, flag))  # an EntityType is stored as TEXT, as a str is
+        values.append((iri, kind, url.path, url.fragment, iri in undeclared))  # an EntityType is stored as a str is
     connection.executemany("INSERT INTO entity (iri, type, path, fragment, undeclared) VALUES (?, ?, ?, ?, ?)", values)
 
 
 async def used_annotation_properties(context: PreCacheContext) -> set[str]:
-    """Return the annotation properties the ontology or its imports use, declared or not (DESIGN.md §2.8).
+    """Return the annotation properties the ontology or its imports use but don't declare, built-ins too (U-55).
 
-    A property is used if it passes the annotation-property test (`browl.annotation_properties`) and is the predicate
-    of a triple, whatever its subject, or if it's either end of a sub-property triple whose ends both pass it, as the
-    OWLAPI makes both annotation properties.
+    The facts come from three queries, and a fourth for the undeclared properties'
+    structural evidence, if there are any (`browl.annotation_properties`). The scan's predicates are kept only if they
+    may be annotation properties, so an ontology that uses many declared ones holds none of them.
     """
-    query = GRAPHS_PREDICATES if has_loaded_imports(context.job.imports) else PREDICATES
-    predicates: set[str] = set()
-    async with context.bulk_select(query, imports=False) as stream:
-        column = stream.variables.index("property")
+    facts = PropertyFacts()
+    async for property_, kind in _rows(context, PROPERTY_FACTS, ("property", "kind")):
+        facts.kinds.setdefault(property_, set()).add(kind)
+    async for sub, super_ in _rows(context, SUB_PROPERTIES, ("sub", "super")):
+        facts.sub_properties.add((sub, super_))
+    has_imports = has_loaded_imports(context.job.imports)
+    scan = GRAPHS_PREDICATES if has_imports else PREDICATES
+    async for (property_,) in _rows(context, scan, ("property",), imports=False):
+        if facts.may_be_used(property_):
+            facts.used.add(property_)
+    for batch in itertools.batched(sorted(candidates(facts)), STRUCTURAL_BATCH):
+        query = STRUCTURAL.replace("$properties", " ".join(f"<{iri}>" for iri in batch))
+        async for (property_,) in _rows(context, query, ("property",)):
+            facts.structural.add(property_)
+    return annotation_properties(facts)
+
+
+async def _rows(
+    context: PreCacheContext, query: str, names: tuple[str, ...], imports: bool = True
+) -> AsyncIterator[tuple[str, ...]]:
+    """Yield a bulk query's rows, as the strings of the named variables' terms."""
+    async with context.bulk_select(query, imports=imports) as stream:
+        columns = [stream.variables.index(name) for name in names]
         async for row in stream:
-            predicates.add(str(row[column]))
-    types: defaultdict[str, set[str]] = defaultdict(set)
-    async with context.bulk_select(PROPERTY_TYPES) as stream:
-        property_, type_ = (stream.variables.index(name) for name in ("property", "type"))
-        async for row in stream:
-            types[str(row[property_])].add(str(row[type_]))
-    pairs: list[tuple[str, str]] = []
-    async with context.bulk_select(SUB_PROPERTIES) as stream:
-        sub, super_ = (stream.variables.index(name) for name in ("sub", "super"))
-        async for row in stream:
-            pairs.append((str(row[sub]), str(row[super_])))
-
-    def passes(iri: str) -> bool:
-        return is_annotation_property(iri, types.get(iri, set()))
-
-    used = {iri for iri in predicates if passes(iri)}
-    used.update(iri for pair in pairs if all(map(passes, pair)) for iri in pair)
-    return used
+            yield tuple(str(row[column]) for column in columns)
 
 
-def _insert_undeclared(
-    used: Collection[str], mapper: URLMapper, reserved: Reserved, connection: sqlite3.Connection
-) -> list[str]:
-    """Insert the used annotation properties not declared as such, each marked `undeclared` unless it's a built-in one.
-
-    Returns:
-        Their IRIs, sorted.
-    """
-    declared = "SELECT 1 FROM entity WHERE iri = ? AND type = ?"
-    added = sorted(
-        iri for iri in used if connection.execute(declared, (iri, EntityType.ANNOTATION_PROPERTY)).fetchone() is None
-    )
-    rows = [(iri, EntityType.ANNOTATION_PROPERTY) for iri in added]
-    insert_entities(rows, mapper, reserved, connection, {iri for iri in added if iri not in BUILT_IN})
-    return added
+def _insert_used(batch: Iterable[str], mapper: URLMapper, reserved: Reserved, connection: sqlite3.Connection) -> None:
+    """Insert used annotation properties not declared as such, each marked `undeclared` unless it's a built-in one."""
+    iris = list(batch)
+    rows = [(iri, EntityType.ANNOTATION_PROPERTY) for iri in iris]
+    insert_entities(rows, mapper, reserved, connection, {iri for iri in iris if iri not in BUILT_IN})
 
 
 def fill_hash_prefix(connection: sqlite3.Connection) -> None:
