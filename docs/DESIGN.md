@@ -1605,8 +1605,9 @@ entities hook ([`research/P-51`](../research/P-51/README.md)):
 - **Undeclared others**, which OWL 2 DL requires to be declared, are marked `undeclared` in `entity`: their page header
   and their row in the tree say "undeclared", the JSON API has `"undeclared": true`, the home page's counts leave
   them out, and loading logs a warning naming them (the first 10, as the reserved-prefix warning does).
-- **Links:** the annotations panel's property names, the Usage tab and the search page's property list link to their
-  pages, as they do to any entity's.
+- **Links:** the annotations panel's property names and the Usage tab link to their pages, as they do to any
+  entity's, and the JSON API lists them. The search page's property list is a set of checkboxes, not links; its labels
+  are the properties' display names, so a built-in shows as its CURIE.
 - **Search** finds a built-in only by a label the ontology gives it; finding one by CURIE or IRI is
   [#244](https://github.com/jclerman/browl/issues/244).
 - **Usage tab:** a heavily used built-in's is large (NCBITaxon's `rdfs:label` is on 3.03 M classes), and it's shown
