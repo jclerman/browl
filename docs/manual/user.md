@@ -129,6 +129,12 @@ Type in the search box for suggestions; choose one to go to its page, or press E
 - Exact matches come first, then matches of the whole value, then matches of a later word; within each, the site's
   preferred name properties and languages rank first, then shorter values.
 - By default, search covers the entities' names, IDs and synonyms.
+- An entity's CURIE (`GO:0008150`, `rdfs:comment`) or full IRI finds it first, and the start of a CURIE (`GO:0008`,
+  `rdfs:com`) suggests the entities whose CURIEs start with it. A CURIE can use any prefix the site knows (the
+  ontology's, the built-in ones such as `rdfs` and `obo`, and any the site adds); its prefix may be typed in another
+  case (`go:0008150`) if that matches only one prefix, but the rest must be exact. Pressing Enter on an entity's
+  CURIE or IRI opens its page; if the IRI names several entities (e.g. a class that is also an individual), the full
+  results list it first.
 
 The **Advanced search** page lists every result, with filters:
 

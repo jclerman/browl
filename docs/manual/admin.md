@@ -144,7 +144,8 @@ every model, at `/_browl/api/v1/docs`, which anyone may open. An entity is named
 `/_browl/api/v1/entity?iri=…`, and a paged route takes `page` and `page_size` and answers with `page`, `page_size`,
 `total`, `total_exact` and `items`. Usage (`/_browl/api/v1/entity/usage?iri=…`) is paged by subject: each item is one
 subject's axioms that use the entity, with how many usages it has. Search (`/_browl/api/v1/search?q=…`) finds only exact
-matches unless asked for `match=all`, and says which property each result matched through.
+matches unless asked for `match=all`, and says which property each result matched through, or that it matched by its
+CURIE or IRI (`matched_by`).
 
 ![The JSON API's docs: its title and description, the Authorize button, the public routes info and ontology, then the Ontology routes, with the entity route open to show its iri parameter and a Try it out button](screenshots/api-docs.png)
 
