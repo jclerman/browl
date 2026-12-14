@@ -99,6 +99,10 @@ def normalize(text: str) -> str:
 
     Search's queries are normalized with it too, so a query matches a value whatever its accents and case.
     """
+    if text.isascii():
+        # The same, as NFKD leaves ASCII as it is and folds its case as lower() does, but 20 times faster: it saves
+        # 2.4 s of NCBITaxon's 3.0 M CURIEs' local parts (research/P-52).
+        return text.lower().lstrip()
     # Unicode's compatibility caseless matching (D146) normalizes again after folding, as folding can leave a string
     # unnormalized (U+0345, a combining mark, folds to a letter that may need reordering against the marks around it).
     folded = unicodedata.normalize("NFKD", unicodedata.normalize("NFKD", text).casefold())

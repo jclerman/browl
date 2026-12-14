@@ -81,6 +81,13 @@ relations:
     def: search_value.property references search_property.id
     cardinality: zero_or_more
     parentCardinality: exactly_one
+  - table: search_local_part
+    columns: [entity]
+    parentTable: entity
+    parentColumns: [id]
+    def: search_local_part.entity references entity.id
+    cardinality: zero_or_one
+    parentCardinality: exactly_one
   - table: common_value
     columns: [property]
     parentTable: search_property
@@ -214,7 +221,10 @@ comments:
       display_name: >-
         Its display name (DESIGN.md 2.7): its best name value, else its CURIE, else its IRI; for the ontology, its
         title (meta.title) if it has one.
-      curie: Its CURIE, from the longest namespace in the prefix table that covers it; NULL if none does.
+      curie: >-
+        Its CURIE, from the longest namespace in the prefix table that covers it; NULL if none does. The names hook
+        sets it, then creates the entity_type_curie index, through which search finds entities by CURIE, exact or by
+        its start, per type (U-21).
       undeclared: >-
         1 if it's an annotation property the ontology or its imports use but don't declare, though OWL 2 DL requires
         it to, else 0: not declared in the files as uploaded, before a reasoner declares every entity. A built-in one,
@@ -331,6 +341,19 @@ comments:
       language_rank: The languages' rank (search_value.language_rank).
       word: 0 for whole values' rows, 1 for word rows (search_value.word).
       max_length: The lane's longest search_value.length, so at most KEY_CHARS.
+  - table: search_local_part
+    tableComment: >-
+      The local parts of the entities' CURIEs (entity.curie, after the prefix's colon), normalized as search_value's
+      keys are, so a query matches a CURIE's local part as a word, as it does a value's later word ("comm" finds
+      rdfs:comment): stored in key order, so a query seeks its matches of one type in order, and never sorts them
+      (browl.search.SqliteSearch). Filled by the search hook, once the names hook has set the CURIEs.
+    columnComments:
+      type: The entity's type (entity.type), so a type filter seeks only its own rows.
+      normalized: >-
+        The key: the CURIE's local part normalized for search (browl.names.normalize), its first
+        browl.search.MAX_QUERY_CHARS characters, as no query compares more. A local part that normalizes to nothing
+        gets no row.
+      entity: The entity (entity.id).
   - table: common_value
     tableComment: >-
       The common name-like values (browl.search.COMMON_SHARE): each on more than that share of the ontology's entities,

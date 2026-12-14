@@ -31,8 +31,9 @@ async def names(context: PreCacheContext) -> None:
     """
     settings = context.job.settings
     prefixes = curie_prefixes(context.job.prefixes, settings.extra_prefixes)
-    await context.db.run(functools.partial(_store_prefixes, prefixes))
-    await context.db.run(functools.partial(_set_curies, prefixes))
+    await context.db.run(functools.partial(store_prefixes, prefixes))
+    await context.db.run(functools.partial(set_curies, prefixes))
+    await context.db.create_indexes("entity.curie")
 
     properties = name_property_iris(settings)
     await context.db.run(_create_staging)
@@ -47,11 +48,12 @@ async def names(context: PreCacheContext) -> None:
     await context.db.run(functools.partial(_set_display_names, properties, settings.language_ranking))
 
 
-def _store_prefixes(prefixes: Sequence[tuple[str, str]], connection: sqlite3.Connection) -> None:
+def store_prefixes(prefixes: Sequence[tuple[str, str]], connection: sqlite3.Connection) -> None:
+    """Store the CURIE prefixes, as (name, namespace), in `prefix`."""
     connection.executemany("INSERT INTO prefix (prefix, namespace) VALUES (?, ?)", sorted(prefixes))
 
 
-def _set_curies(prefixes: Sequence[tuple[str, str]], connection: sqlite3.Connection) -> None:
+def set_curies(prefixes: Sequence[tuple[str, str]], connection: sqlite3.Connection) -> None:
     """Set each entity's CURIE, by the first prefix, in the order given, whose namespace is a proper prefix of its IRI.
 
     The order is `browl.names.curie_prefixes`, as `browl.names.curie`, for IRIs that aren't entities, takes it too. Each

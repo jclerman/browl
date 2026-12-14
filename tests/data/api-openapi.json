@@ -2735,6 +2735,16 @@
         "title": "LiteralValue",
         "type": "object"
       },
+      "MatchedBy": {
+        "description": "What a search result matched by.",
+        "enum": [
+          "value",
+          "curie",
+          "iri"
+        ],
+        "title": "MatchedBy",
+        "type": "string"
+      },
       "Meta": {
         "description": "What the derived database was built from: the ontology's header, and the load that read it.\n\nThe IRIs, title and version info are the upload's, unchecked: a page may link an IRI only if it's `http` or `https`, since autoescaping doesn't stop a `javascript:` IRI in an `href`, and so should an API client.",
         "properties": {
@@ -4068,10 +4078,10 @@
         "type": "object"
       },
       "SearchResult": {
-        "description": "An entity a search found, with its best-matching value.",
+        "description": "An entity a search found, with its best-matching value, or the CURIE or IRI it matched by.",
         "properties": {
           "exact": {
-            "description": "Whether the value is the whole query, once normalized, rather than a prefix match.",
+            "description": "Whether the value is the whole query, once normalized, rather than a prefix match; for a CURIE or IRI, whether it's the query, without surrounding whitespace, rather than a CURIE it starts, or a word of one.",
             "title": "Exact",
             "type": "boolean"
           },
@@ -4104,14 +4114,25 @@
             "description": "The value's language tag; None if it has none.",
             "title": "Language"
           },
+          "matched_by": {
+            "$ref": "#/components/schemas/MatchedBy",
+            "description": "What it matched by. One whose IRI or CURIE is the query comes first."
+          },
           "name": {
             "description": "Its name.",
             "title": "Name",
             "type": "string"
           },
           "property": {
-            "$ref": "#/components/schemas/PropertyRef",
-            "description": "The property the value is asserted with."
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PropertyRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The property the value is asserted with; None for a match by CURIE or IRI."
           },
           "types": {
             "description": "Its types that the query's `type=` allows.",
@@ -4122,7 +4143,7 @@
             "type": "array"
           },
           "value": {
-            "description": "The value matched, as written.",
+            "description": "The value matched, as written; for a match by CURIE, the CURIE, with its prefix as the site maps it; for a match by IRI, the IRI.",
             "title": "Value",
             "type": "string"
           }
@@ -4135,6 +4156,7 @@
           "value",
           "language",
           "property",
+          "matched_by",
           "exact"
         ],
         "title": "SearchResult",
@@ -5379,7 +5401,7 @@
     },
     "/_browl/api/v1/search": {
       "get": {
-        "description": "Return a page of search results, best first, each with the value and property it matched through.\n\nThe total counts at most `MAX_COUNT` results, and paging stops `MAX_OFFSET` results deep.",
+        "description": "Return a page of search results, best first, each with the value and property it matched through.\n\nAn entity whose IRI or CURIE the query is comes first. With `match=all`, the entities whose CURIEs start with it\nfollow the exact matches; after the value matches come those whose CURIE's local part starts with it, then, for a\nquery without a colon, those whose CURIE's prefix does.\n\nThe total counts at most `MAX_COUNT` results, and paging stops `MAX_OFFSET` results deep.",
         "operationId": "search__browl_api_v1_search_get",
         "parameters": [
           {

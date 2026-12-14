@@ -173,7 +173,7 @@
           "name": "curie",
           "type": "TEXT",
           "nullable": true,
-          "comment": "Its CURIE, from the longest namespace in the prefix table that covers it; NULL if none does."
+          "comment": "Its CURIE, from the longest namespace in the prefix table that covers it; NULL if none does. The names hook sets it, then creates the entity_type_curie index, through which search finds entities by CURIE, exact or by its start, per type (U-21)."
         },
         {
           "name": "undeclared",
@@ -184,6 +184,15 @@
         }
       ],
       "indexes": [
+        {
+          "name": "entity_type_curie",
+          "def": "CREATE INDEX entity_type_curie ON entity (type, curie)",
+          "table": "entity",
+          "columns": [
+            "type",
+            "curie"
+          ]
+        },
         {
           "name": "entity_path",
           "def": "CREATE INDEX entity_path ON entity (path, fragment)",
@@ -824,6 +833,84 @@
         }
       ],
       "def": "CREATE TABLE search_lane (\n    type TEXT NOT NULL,\n    property INTEGER NOT NULL,\n    language_rank INTEGER NOT NULL,\n    word INTEGER NOT NULL,\n    max_length INTEGER NOT NULL,\n    PRIMARY KEY (type, property, language_rank, word)\n) WITHOUT ROWID"
+    },
+    {
+      "name": "search_local_part",
+      "type": "table",
+      "comment": "The local parts of the entities' CURIEs (entity.curie, after the prefix's colon), normalized as search_value's keys are, so a query matches a CURIE's local part as a word, as it does a value's later word (\"comm\" finds rdfs:comment): stored in key order, so a query seeks its matches of one type in order, and never sorts them (browl.search.SqliteSearch). Filled by the search hook, once the names hook has set the CURIEs.",
+      "columns": [
+        {
+          "name": "type",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The entity's type (entity.type), so a type filter seeks only its own rows."
+        },
+        {
+          "name": "normalized",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The key: the CURIE's local part normalized for search (browl.names.normalize), its first browl.search.MAX_QUERY_CHARS characters, as no query compares more. A local part that normalizes to nothing gets no row."
+        },
+        {
+          "name": "entity",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "The entity (entity.id)."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "sqlite_autoindex_search_local_part_1",
+          "def": "PRIMARY KEY (type, normalized, entity)",
+          "table": "search_local_part",
+          "columns": [
+            "type",
+            "normalized",
+            "entity"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "type",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (type)",
+          "table": "search_local_part",
+          "columns": [
+            "type"
+          ]
+        },
+        {
+          "name": "normalized",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (normalized)",
+          "table": "search_local_part",
+          "columns": [
+            "normalized"
+          ]
+        },
+        {
+          "name": "entity",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (entity)",
+          "table": "search_local_part",
+          "columns": [
+            "entity"
+          ]
+        },
+        {
+          "name": "sqlite_autoindex_search_local_part_1",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (type, normalized, entity)",
+          "table": "search_local_part",
+          "columns": [
+            "type",
+            "normalized",
+            "entity"
+          ]
+        }
+      ],
+      "def": "CREATE TABLE search_local_part (\n    type TEXT NOT NULL,\n    normalized TEXT NOT NULL,\n    entity INTEGER NOT NULL,\n    PRIMARY KEY (type, normalized, entity)\n) WITHOUT ROWID"
     },
     {
       "name": "common_value",
@@ -1657,6 +1744,20 @@
       ],
       "parent_cardinality": "exactly_one",
       "def": "search_value.property references search_property.id",
+      "virtual": true
+    },
+    {
+      "table": "search_local_part",
+      "columns": [
+        "entity"
+      ],
+      "cardinality": "zero_or_one",
+      "parent_table": "entity",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "search_local_part.entity references entity.id",
       "virtual": true
     },
     {

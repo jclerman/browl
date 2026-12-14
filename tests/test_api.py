@@ -32,6 +32,7 @@ from browl.annotations import IRIValue, LiteralValue
 from browl.api import MAX_PAGE
 from browl.api_models import NAMED_UNIONS, AxiomCountKind, LeftOut, Section, SectionKind, named_unions
 from browl.api_models import EntityType as ApiEntityType
+from browl.api_models import MatchedBy as ApiMatchedBy
 from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest, is_token, new_token
 from browl.auth import SESSION_COOKIE
 from browl.derived import EntityType
@@ -41,7 +42,7 @@ from browl.overview import ReadAxioms
 from browl.pages import CONTENT_SECURITY_POLICY, RETRY_AFTER_S
 from browl.rdf import IRI, RDFS
 from browl.render import FailureKey, Panel
-from browl.search import MAX_OFFSET, CommonValue, SearchQuery, SearchResults
+from browl.search import MAX_OFFSET, CommonValue, MatchedBy, SearchQuery, SearchResults
 from browl.swagger_ui import SWAGGER_UI_URL
 from browl.usage_tab import PAGE_USAGES, POLL_S, PageNotFoundError, UsageGroup, UsageTab
 from tests.helpers import AUTH_ON, TestClient, derived_stage, make_app, no_value_annotations, session_cookie
@@ -76,6 +77,7 @@ API_ENUMS: dict[type[StrEnum], type[StrEnum]] = {
     Section: browl.frames.Section,
     LeftOut: browl.axioms.LeftOut,
     AxiomCountKind: derived.AxiomKind,
+    ApiMatchedBy: MatchedBy,
 }
 """Each API enum (`browl.api_models`), with the enum whose values it spells (`kebab`), member for member."""
 
@@ -1350,6 +1352,7 @@ def test_search_exact_by_default(client: TestClient) -> None:
         "value": "Heart",
         "language": "en",
         "property": {"iri": LABEL, "name": "rdfs:label"},  # as the web search labels it
+        "matched_by": "value",
         "exact": True,
     }
 
@@ -1497,3 +1500,29 @@ def test_clear_caches_database_error(secured: TestClient, monkeypatch: pytest.Mo
     response = secured.delete(f"{API}/caches", headers={"Authorization": f"Bearer {new_token()}"})
     assert response.status_code == 500
     assert response.json()["detail"] == "Couldn't check the request's access."
+
+
+def test_search_by_curie(data_dir: Path) -> None:
+    """Check that search finds an entity by its CURIE first, saying so, without a property; by its start with `all`."""
+    app = make_app(EXTRA_PREFIXES={"ex": EX})
+    stage = derived_stage(ENTITIES, ex("onto"), "Onto", names=NAMES, annotation_values=VALUES, curies=True)
+    with TestClient(app) as client:
+        app.state.jobs.register(Stage.PRE_CACHING, stage)
+        client.portal.call(app.state.jobs.start)
+        client.portal.call(app.state.jobs.wait)
+        [result] = get(client, "search", q="ex:Top")["items"]
+        assert result | {"name": None} == {
+            "iri": ex("Top"),
+            "name": None,
+            "href": "/Top",
+            "types": ["class"],
+            "value": "ex:Top",
+            "language": None,
+            "property": None,
+            "matched_by": "curie",
+            "exact": True,
+        }
+        assert get(client, "search", q=ex("Top"))["items"][0]["matched_by"] == "iri"
+        assert get(client, "search", q="ex:To")["items"] == []
+        completed = get(client, "search", q="ex:To", match="all")["items"]
+        assert [(item["value"], item["exact"]) for item in completed][:1] == [("ex:Top", False)]

@@ -50,7 +50,7 @@ def time_steps(times: dict[str, float]) -> None:
     """Time each of the names hook's database steps, and the batches staged, summed, into `times`."""
     from browl.precache import names as module
 
-    for name in ["_set_curies", "_stage", "_store_name_values", "_set_display_names"]:
+    for name in ["set_curies", "_stage", "_store_name_values", "_set_display_names"]:
         step = getattr(module, name)
 
         def wrapper(*args, _step=step, _name=name):

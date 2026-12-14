@@ -88,6 +88,12 @@ def test_normalize(text: str, expected: str) -> None:
     assert normalize(text) == expected
 
 
+@pytest.mark.parametrize("text", ["", "  ", "abc ", "A\tB\n", "\x00\x1f\x7f", " \t" + "".join(map(chr, range(128)))])
+def test_normalize_ascii(text: str) -> None:
+    """ASCII text, which `normalize` takes a short cut for, is normalized as it is followed by a non-ASCII character."""
+    assert normalize(text) + "e" == normalize(text + "é")
+
+
 def test_name_property_iris(data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
     """Name properties are expanded with the built-in and configured prefixes; repeats and non-IRIs are left out."""
     settings = make_settings(

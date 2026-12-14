@@ -127,6 +127,12 @@ CREATE TABLE search_lane (
     max_length INTEGER NOT NULL,
     PRIMARY KEY (type, property, language_rank, word)
 ) WITHOUT ROWID;
+CREATE TABLE search_local_part (
+    type TEXT NOT NULL,
+    normalized TEXT NOT NULL,
+    entity INTEGER NOT NULL,
+    PRIMARY KEY (type, normalized, entity)
+) WITHOUT ROWID;
 CREATE TABLE common_value (
     property INTEGER NOT NULL,
     value TEXT NOT NULL,
@@ -199,21 +205,25 @@ must keep their names, since `connect` reads them from a file built by any browl
 
 INDEXES: dict[str, tuple[str, ...]] = {
     "entity": (
-        "CREATE UNIQUE INDEX entity_iri_type ON entity (iri, type)",
-        "CREATE INDEX entity_path ON entity (path, fragment)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS entity_iri_type ON entity (iri, type)",
+        "CREATE INDEX IF NOT EXISTS entity_path ON entity (path, fragment)",
     ),
+    # Search by CURIE, exact or by prefix, per type (`browl.search`, U-21). Created by the names hook once it has set
+    # the CURIEs, after `entity`'s other indexes: on NCBITaxon, setting them with the index in place took 13 s longer
+    # than building it afterwards (research/P-52).
+    "entity.curie": ("CREATE INDEX IF NOT EXISTS entity_type_curie ON entity (type, curie)",),
     # An individual's types, in name order (`type_index`), for the members' lines (`browl.individuals`).
-    "member": ("CREATE INDEX member_individual ON member (individual, type_index)",),
-    "name_value": ("CREATE INDEX name_value_entity ON name_value (entity)",),
-    "annotation_value": ("CREATE INDEX annotation_value_entity ON annotation_value (entity)",),
-    "search_property": ("CREATE UNIQUE INDEX search_property_iri ON search_property (iri)",),
-    "edge": ("CREATE INDEX edge_child ON edge (hierarchy, child)",),
-    "equiv_group": ("CREATE INDEX equiv_group_representative ON equiv_group (representative)",),
+    "member": ("CREATE INDEX IF NOT EXISTS member_individual ON member (individual, type_index)",),
+    "name_value": ("CREATE INDEX IF NOT EXISTS name_value_entity ON name_value (entity)",),
+    "annotation_value": ("CREATE INDEX IF NOT EXISTS annotation_value_entity ON annotation_value (entity)",),
+    "search_property": ("CREATE UNIQUE INDEX IF NOT EXISTS search_property_iri ON search_property (iri)",),
+    "edge": ("CREATE INDEX IF NOT EXISTS edge_child ON edge (hierarchy, child)",),
+    "equiv_group": ("CREATE INDEX IF NOT EXISTS equiv_group_representative ON equiv_group (representative)",),
     # The home page's order (`browl.home`), so it reads the first prefixes rather than sorting them all per view.
-    "prefix": ("CREATE INDEX prefix_name ON prefix (prefix COLLATE NOCASE, prefix)",),
+    "prefix": ("CREATE INDEX IF NOT EXISTS prefix_name ON prefix (prefix COLLATE NOCASE, prefix)",),
 }
 """Each table's secondary indexes, created once the table is filled, which is faster than keeping them up to date
-(`create_indexes`)."""
+(`create_indexes`); and, as `table.column`, those on a column a later hook fills, which that hook creates."""
 
 
 @validated_dataclass(frozen=True)
@@ -432,8 +442,8 @@ def build(data_dir: Path, meta: Meta, keys: Mapping[str, str]) -> Iterator[sqlit
             yield connection
             if connection.in_transaction:
                 connection.execute("COMMIT")
-            for table in INDEXES:
-                create_indexes(connection, table)
+            for group in INDEXES:
+                create_indexes(connection, group)
             connection.executescript("PRAGMA analysis_limit = 1000; ANALYZE;")
         _fsync(temp)
         os.replace(temp, path)
@@ -444,20 +454,22 @@ def build(data_dir: Path, meta: Meta, keys: Mapping[str, str]) -> Iterator[sqlit
     logger.info("Built the derived database for generation %d", meta.generation)
 
 
-def create_indexes(connection: sqlite3.Connection, table: str) -> None:
-    """Create a table's secondary indexes (`INDEXES`), unless they have been; do nothing for a table that has none.
+def create_indexes(connection: sqlite3.Connection, group: str) -> None:
+    """Create a group of secondary indexes (`INDEXES`), those not created yet; do nothing for a table that has none.
+
+    Args:
+        connection: The database being built.
+        group: A table's name, or `table.column` (`INDEXES`).
 
     Raises:
-        ValueError: The database has no such table.
+        ValueError: There's no such group, and the database has no such table.
     """
-    if connection.execute("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", (table,)).fetchone() is None:
-        raise ValueError(f"the derived database has no table {table!r}")
-    # An index of browl's has SQL; one SQLite made for a constraint has none.
-    query = "SELECT 1 FROM sqlite_schema WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL"
-    if connection.execute(query, (table,)).fetchone() is not None:
-        return
-    for statement in INDEXES.get(table, ()):
-        connection.execute(statement)
+    if group not in INDEXES:
+        query = "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?"
+        if connection.execute(query, (group,)).fetchone() is None:
+            raise ValueError(f"the derived database has no table {group!r}")
+    for statement in INDEXES.get(group, ()):
+        connection.execute(statement)  # IF NOT EXISTS: the build creates any not yet created at its end
 
 
 def _fsync(path: Path) -> None:
