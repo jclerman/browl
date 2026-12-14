@@ -130,6 +130,12 @@
           "type": "TEXT",
           "nullable": true,
           "comment": "The IRI the running stage is working on, e.g. the import being fetched (P-31), kept apart from detail because only the admin status shows it, as the \"loading\" page is public; NULL if none, and once the stage ends."
+        },
+        {
+          "name": "declared_annotation_properties",
+          "type": "TEXT",
+          "nullable": true,
+          "comment": "The IRIs the upload and its imports declare annotation properties, as uploaded, before a reasoner declares every entity, as a JSON list, for the entities pre-caching hook to mark the others undeclared (P-51); NULL until the imports stage has listed them, or if they're more than 10,000."
         }
       ],
       "constraints": [
@@ -152,7 +158,7 @@
           ]
         }
       ],
-      "def": "CREATE TABLE job (\n        id INTEGER PRIMARY KEY CHECK (id = 1),\n        generation INTEGER NOT NULL,\n        stage TEXT NOT NULL,\n        started_at TEXT NOT NULL,\n        finished_at TEXT,\n        failed_stage TEXT,\n        reason TEXT,\n        ready_generation INTEGER\n    , reasoner TEXT NOT NULL DEFAULT 'none', upload_name TEXT, upload_syntax TEXT, upload_bytes INTEGER, imports TEXT NOT NULL DEFAULT '[]', triples INTEGER, prefixes TEXT NOT NULL DEFAULT '{}', stage_started_at TEXT, stage_seconds TEXT NOT NULL DEFAULT '{}', detail TEXT, fraction REAL, detail_iri TEXT)"
+      "def": "CREATE TABLE job (\n        id INTEGER PRIMARY KEY CHECK (id = 1),\n        generation INTEGER NOT NULL,\n        stage TEXT NOT NULL,\n        started_at TEXT NOT NULL,\n        finished_at TEXT,\n        failed_stage TEXT,\n        reason TEXT,\n        ready_generation INTEGER\n    , reasoner TEXT NOT NULL DEFAULT 'none', upload_name TEXT, upload_syntax TEXT, upload_bytes INTEGER, imports TEXT NOT NULL DEFAULT '[]', triples INTEGER, prefixes TEXT NOT NULL DEFAULT '{}', stage_started_at TEXT, stage_seconds TEXT NOT NULL DEFAULT '{}', detail TEXT, fraction REAL, detail_iri TEXT, declared_annotation_properties TEXT)"
     },
     {
       "name": "admin",

@@ -180,7 +180,7 @@
           "type": "INTEGER",
           "nullable": false,
           "default": "0",
-          "comment": "1 if it's an annotation property the ontology or its imports use but don't declare, though OWL 2 DL requires it to, else 0. A built-in one, such as rdfs:label, needs no declaration, so it's always 0."
+          "comment": "1 if it's an annotation property the ontology or its imports use but don't declare, though OWL 2 DL requires it to, else 0: not declared in the files as uploaded, before a reasoner declares every entity. A built-in one, such as rdfs:label, needs no declaration, so it's always 0."
         }
       ],
       "indexes": [
