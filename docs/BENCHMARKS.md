@@ -11,12 +11,12 @@ NCBITaxon, among the largest in common use. For what a deployment needs, see the
 | Classes | 47,948 | 3,025,030 |
 | Triples | 665,711 | 24,029,133 |
 | File | 52 MB, RDF/XML | 1.6 GB, Turtle |
-| Load, upload to serving | 20 s | 9 min 11 s |
+| Load, upload to serving | 20 s | 8 min 20 s |
 | … reading (and fetching imports) | 1.6 s | 25 s |
 | … building the triple store | 5.2 s | 78 s |
-| … pre-caching: names, hierarchy counts, search index | 12 s | 7 min 21 s |
-| Usage tabs' table, built after serving starts | Seconds | About 4 min |
-| Memory, idle after the load | 1.6 GiB: app 850 MiB, Fuseki 710 MiB, sandbox 43 MiB | 2.8 GiB: app 1.45 GiB, Fuseki 1.36 GiB, sandbox 14 MiB |
+| … pre-caching: names, hierarchy counts, search index | 12 s | 6 min 29 s |
+| Usage tabs' table, built after serving starts | Seconds | 3 min 49 s |
+| Memory, idle after the load | 1.6 GiB: app 850 MiB, Fuseki 710 MiB, sandbox 43 MiB | 2.3 GiB: app 860 MiB, Fuseki 1.49 GiB, sandbox 6 MiB |
 | Memory, after the queries below | 1.6 GiB: app 890 MiB, Fuseki 730 MiB, sandbox 43 MiB | 4.4 GiB: app 1.6 GiB, Fuseki 2.8 GiB, sandbox 14 MiB |
 | Disk: triple store, derived data, Usage table | Not measured | 3.7 GB, 2.8 GB, 0.6 GB |
 | Autocomplete, 421 queries: p50 / p95 / max | 15 / 17 / 41 ms | 7 / 17 / 45 ms |
@@ -31,9 +31,15 @@ entity pages are those whose data it reads from disk.
 
 - **When and what:** 10–11 December 2026, browl 0.1.0 (with the render-worker pool of #233), default settings (three
   render workers, `FUSEKI_HEAP` 1g), no reasoner.
+- **NCBITaxon, measured again:** 13 December 2026, with #268 (a Java runtime trimmed by `jlink`, and graph components
+  in NumPy) on top of #269, after the image's rebuild re-ran pre-caching. Its load time, pre-caching, Usage table,
+  idle memory and disk are from that run (they were 9 min 11 s, 7 min 21 s, about 4 min, 2.8 GiB, and the same disk);
+  its reading and store-building times are from the original load, which those changes don't affect. Its query
+  latencies and its memory after the queries are still 0.1.0's.
 - **Host:** a MacBook Pro (Apple M3 Pro), with Docker Desktop 29.9's VM given 12 CPUs and 7.65 GiB of memory, running
   the Docker Compose stack.
-- **Loads:** the stage times are the load job's own, as the admin Status page shows them.
+- **Loads:** the stage times are the load job's own, as the admin Status page shows them. The Usage table's time runs
+  from the end of pre-caching to its file's last write.
 - **Memory:** `docker stats --no-stream`, once the load and the Usage table's build had finished, then again
   after the queries.
 - **Queries:** one client, in sequence, over HTTP to the app's port, timing each whole response:
