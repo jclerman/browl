@@ -291,6 +291,7 @@ async def entity(request: Request, iri: IRIParam) -> EntityHeader:
             name=entity_name(first),
             href=links[iri].href,
             types=[api_value(EntityType, entity.type) for entity in entities],
+            undeclared=any(entity.undeclared for entity in entities),
             equivalents=linked(sorted(equivalents, key=lambda each: links[each].name.casefold()), links),
             more_equivalents=more,
         )

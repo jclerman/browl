@@ -16,7 +16,7 @@ import threading
 import time
 import urllib.parse
 from collections import Counter, defaultdict
-from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Coroutine, Iterable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -38,7 +38,7 @@ from rdflib.term import Identifier, Variable
 from browl import auth, derived, render_worker, search
 from browl.app import create_app
 from browl.derived import DerivedReader
-from browl.fuseki import END_VARIABLE, NTRIPLES, TSV, FusekiClient
+from browl.fuseki import END_VARIABLE, NTRIPLES, TSV, UNION_GRAPHS, FusekiClient
 from browl.imports import OWL_IMPORTS
 from browl.jobs import JobContext, StageFunction
 from browl.jobtypes import ImportResult, Reasoner
@@ -449,6 +449,55 @@ ENTITY_END = "\t\ttrue\n"
 ENTITY_RESULT = f"{ENTITY_HEADER}<{EX}onto#A>\t<{OWL}Class>\t\n{ENTITY_END}"
 
 
+def entity_result(*entities: tuple[str, str]) -> str:
+    """Return the entity list's result for these (IRI, OWL class name) pairs."""
+    return ENTITY_HEADER + "".join(f"<{iri}>\t<{OWL}{kind}>\t\n" for iri, kind in entities) + ENTITY_END
+
+
+def entities_results(
+    entity_list: str,
+    *,
+    kinds: Iterable[tuple[str, str]] = (),
+    sub_properties: Iterable[tuple[str, str]] = (),
+    predicates: Iterable[str] = (),
+    structural: Iterable[str] | None = None,
+) -> tuple[str, ...]:
+    """Return the entities hook's query results after the header's, in the order it sends the queries, as TSV.
+
+    They're the entity list's, then the used annotation properties' (`browl.precache.entities.used_annotation_
+    properties`): each property's kinds, as (IRI, kind IRI); the sub-property pairs; the predicates; and, if given, the
+    candidates with structural evidence, which the hook asks about only if it has candidates. With only the entity list
+    given, no annotation property is used.
+    """
+    results = (
+        entity_list,
+        f"?property\t?kind\t?{END_VARIABLE}\n"
+        + "".join(f"<{iri}>\t<{kind}>\t\n" for iri, kind in kinds)
+        + "\t\ttrue\n",
+        f"?sub\t?super\t?{END_VARIABLE}\n"
+        + "".join(f"<{sub}>\t<{sup}>\t\n" for sub, sup in sub_properties)
+        + "\t\ttrue\n",
+        f"?property\t?{END_VARIABLE}\n" + "".join(f"<{iri}>\t\n" for iri in predicates) + "\ttrue\n",
+    )
+    if structural is None:
+        return results
+    return (*results, f"?property\t?{END_VARIABLE}\n" + "".join(f"<{iri}>\t\n" for iri in structural) + "\ttrue\n")
+
+
+ENTITIES_QUERIES = 4
+"""How many queries the entities hook sends after the header's, when no property's kind needs structural evidence."""
+
+
+def entities_graphs(imports: bool) -> list[tuple[str, ...]]:
+    """Return the default graphs of the entities hook's queries (`ENTITIES_QUERIES`), with loaded imports or without.
+
+    The predicates are read from each graph apart, with no default graph named (`browl.precache.entities.GRAPHS_
+    PREDICATES`); the rest from the ontology and its imports.
+    """
+    union: tuple[str, ...] = UNION_GRAPHS if imports else ()
+    return [union, union, union, ()]
+
+
 NAME_HEADER = f"?entity\t?name\t?property\t?value\t?{END_VARIABLE}\n"
 NAME_END = "\t\t\t\ttrue\n"
 NAME_RESULT = f'{NAME_HEADER}<{EX}onto#A>\t{LABEL}\t{LABEL}\t"A"@en\t\n{NAME_END}'
@@ -695,6 +744,7 @@ def derived_stage(
     annotation_values: Sequence[tuple[str, str, str, str | None]] = (),
     sub_properties: Sequence[tuple[str, str]] = (),
     types: Sequence[tuple[str, str]] = (),
+    undeclared: Collection[str] = (),
 ) -> StageFunction:
     """Return a load job stage that builds the job's derived database with these entities, and the ontology if given.
 
@@ -706,7 +756,8 @@ def derived_stage(
     `sub_properties` the sub-property query's rows, (sub-property, property), from which the annotation values hook
     fills its tables (`browl.precache.values`) and the search hook its index (`browl.search`). `types` gives the
     members hook's types query's rows, (individual IRI, class IRI), from which it fills `member`
-    (`browl.precache.members`), always with every named individual under the stand-in.
+    (`browl.precache.members`), always with every named individual under the stand-in. `undeclared` gives the IRIs
+    of annotation properties used but not declared (`entity.undeclared`).
     """
 
     def build(context: JobContext) -> None:
@@ -715,7 +766,7 @@ def derived_stage(
         meta = derived.Meta(context.generation, context.reasoner, LOADED_AT, ontology_iri=ontology_iri, title=title)
         rows = [*([(ontology_iri, derived.EntityType.ONTOLOGY)] if ontology_iri else []), *entities]
         with derived.build(settings.data_dir, meta, build_keys(settings, HOOKS)) as connection:
-            insert_entities(rows, mapper, Reserved(), connection)
+            insert_entities(rows, mapper, Reserved(), connection, set(undeclared))
             fill_hash_prefix(connection)
             fill_type_count(connection)
             set_names(connection, names or {})

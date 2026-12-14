@@ -36,6 +36,7 @@ from browl.jobs import STATE_DB, JobContext, JobState, JobStore, Stage
 from browl.jobtypes import ImportResult, Reasoner, StageError
 from browl.pages import templates
 from browl.process import Completed
+from browl.rdf import OWL, RDF
 from browl.robot import reasoning_stage
 from browl.settings import Settings
 from browl.upload import Syntax
@@ -111,6 +112,26 @@ def test_import_lines_skip_long_line(monkeypatch: pytest.MonkeyPatch) -> None:
     assert list(found) == [f"{EX}after"]
 
 
+def test_import_lines_declarations(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that the scan collects annotation properties' declarations too, and none past `MAX_DECLARED`."""
+    declares = f"<{RDF}type> <{OWL}AnnotationProperty> ."
+    lines = [
+        f"<{EX}a> {declares}",
+        f"_:b {declares}",
+        f"<{EX}b> <{RDF}type> <{OWL}ObjectProperty> .",
+        f"<{EX}c> {declares}",
+    ]
+    data = ("\n".join(lines) + "\n").encode()
+    collect = _ImportLines({})
+    for start in range(0, len(data), 7):
+        collect(data[start : start + 7])
+    assert collect.declared == {f"{EX}a", f"{EX}c"}
+    monkeypatch.setattr(browl.imports, "MAX_DECLARED", 1)
+    collect = _ImportLines({})
+    collect(data)
+    assert collect.declared is None
+
+
 async def test_rdf_imports(settings: Settings, tmp_path: Path) -> None:
     """Check that `riot` lists the imports of Turtle and RDF/XML, with relative IRIs resolved."""
     ttl = tmp_path / "o.ttl"
@@ -118,6 +139,7 @@ async def test_rdf_imports(settings: Settings, tmp_path: Path) -> None:
     listing = await list_rdf_imports(ttl, Syntax.TURTLE, settings)
     assert listing.imports == [f"{EX}a", (tmp_path / "rel.owl").as_uri()]
     assert listing.names == {f"{EX}o"}
+    assert listing.declared == frozenset()
     rdf = tmp_path / "o.rdf"
     rdf.write_text(
         '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:owl="http://www.w3.org/2002/07/owl#">'
@@ -531,7 +553,8 @@ async def test_redirect_checked(
 async def test_stage(site: StaticServer, settings: Settings, data_dir: Path) -> None:
     """Check that imports are fetched recursively, the unfetchable dropped, and every one is in the catalog."""
     a, b = site.url + "/a.ttl", site.url + "/b.rdf"
-    site.page("/a.ttl", turtle(a, b, "file:///etc/passwd", a))
+    declares = "a <http://www.w3.org/2002/07/owl#AnnotationProperty> ."
+    site.page("/a.ttl", turtle(a, b, "file:///etc/passwd", a, extra=f"<{EX}imported> {declares}"))
     site.page(
         "/b.rdf",
         '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:owl="http://www.w3.org/2002/07/owl#">'
@@ -539,7 +562,7 @@ async def test_stage(site: StaticServer, settings: Settings, data_dir: Path) -> 
         "application/rdf+xml",
     )
     missing = site.url + "/missing.ttl"
-    upload = store_upload(data_dir, turtle(f"{EX}o", a, missing))
+    upload = store_upload(data_dir, turtle(f"{EX}o", a, missing, extra=f"<{EX}note> {declares}"))
     reports: list[tuple[str, str | None]] = []
     context = JobContext(
         1, settings, upload=upload, on_progress=lambda detail, fraction, iri: reports.append((detail, iri))
@@ -569,6 +592,7 @@ async def test_stage(site: StaticServer, settings: Settings, data_dir: Path) -> 
     assert context.import_files == {a: imports_dir / "1.ttl", b: imports_dir / "3.rdf"}
     assert context.triple_counts.keys() == {upload, imports_dir / "1.ttl", imports_dir / "3.rdf"}
     assert context.triple_counts[imports_dir / "3.rdf"] == 2  # its ontology, and its import
+    assert context.declared_annotation_properties == {f"{EX}note", f"{EX}imported"}  # the upload's and an import's
     assert context.catalog == upload.parent / "catalog.xml"
     entries = catalog_map(context.catalog)
     assert entries[a] == (imports_dir / "1.ttl").resolve().as_uri()
@@ -740,7 +764,6 @@ async def test_ofn_upload_resolves_no_import(
 
 
 SUBCLASS = "http://www.w3.org/2000/01/rdf-schema#subClassOf"
-OWL = "http://www.w3.org/2002/07/owl#"
 
 
 @pytest.mark.parametrize("gzipped", [False, True], ids=["plain", "gzipped"])

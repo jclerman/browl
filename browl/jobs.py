@@ -159,13 +159,18 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX api_token_owner ON api_token (owner);
     """,
+    # Version 11 (P-51): the IRIs the job's files declare annotation properties, as uploaded, as a JSON list; NULL if
+    # not recorded.
+    """
+    ALTER TABLE job ADD COLUMN declared_annotation_properties TEXT;
+    """,
 ]
 """The persistent database's schema migrations: entry n migrates from version n to n + 1."""
 
 _COLUMNS = (
     "generation, stage, started_at, finished_at, failed_stage, reason, ready_generation, reasoner,"
     " upload_name, upload_syntax, upload_bytes, imports, triples, prefixes, stage_started_at, stage_seconds, detail,"
-    " fraction, detail_iri"
+    " fraction, detail_iri, declared_annotation_properties"
 )
 """The job table's columns but its id, in `JobState`'s order."""
 
@@ -229,6 +234,8 @@ class JobState:
         fraction: How far it has got, from 0 to 1; None if it can't tell.
         detail_iri: The IRI it's working on, e.g. the import being fetched, which only the admin status shows, as the
             "loading" page is public; None if none.
+        declared_annotation_properties: The IRIs the upload and its imports declare annotation properties, as
+            uploaded, once the imports stage has listed them (`JobContext.declared_annotation_properties`).
     """
 
     generation: int | None = None
@@ -250,6 +257,7 @@ class JobState:
     detail: str | None = None
     fraction: float | None = None
     detail_iri: str | None = None
+    declared_annotation_properties: frozenset[str] | None = None
 
     @property
     def dropped_imports(self) -> list[ImportResult]:
@@ -421,6 +429,7 @@ class JobStore:
             detail,
             fraction,
             detail_iri,
+            declared,
         ) = row
         return JobState(
             generation=generation,
@@ -442,6 +451,7 @@ class JobStore:
             detail=detail,
             fraction=fraction,
             detail_iri=detail_iri,
+            declared_annotation_properties=None if declared is None else frozenset(json.loads(declared)),
         )
 
     @staticmethod
@@ -470,6 +480,9 @@ class JobStore:
                 state.detail,
                 state.fraction,
                 state.detail_iri,
+                None
+                if state.declared_annotation_properties is None
+                else json.dumps(sorted(state.declared_annotation_properties)),
             ),
         )
 
@@ -528,6 +541,9 @@ class JobContext:
             stage.
         started_at: When the job started.
         triple_counts: How many triples an RDF file holds, by its path, where the imports stage counted them.
+        declared_annotation_properties: The IRIs the upload and its imports declare annotation properties, as uploaded,
+            before a reasoning run declares every entity, listed by the imports stage; None if it hasn't run, or they're
+            too many (`browl.ofn.MAX_DECLARED`). The entities hook marks the others undeclared (U-55).
         on_progress: Records the running stage's progress (`report`); the job runner sets it.
     """
 
@@ -545,6 +561,7 @@ class JobContext:
     prefixes: dict[str, str] = field(default_factory=dict)
     started_at: datetime = field(default_factory=_now)
     triple_counts: dict[Path, int] = field(default_factory=dict)
+    declared_annotation_properties: frozenset[str] | None = None
     on_progress: Callable[[str, float | None, str | None], None] | None = field(default=None, repr=False)
 
     def report(self, detail: str, fraction: float | None = None, iri: str | None = None) -> None:
@@ -804,6 +821,7 @@ class JobRunner:
             imports=list(state.imports),
             triples=state.triples,
             prefixes=dict(state.prefixes),
+            declared_annotation_properties=state.declared_annotation_properties,
             started_at=state.started_at,
             on_progress=self._report,
         )
@@ -1027,9 +1045,13 @@ class JobRunner:
             self._record_end(self._state.failed(INTERRUPTED_BY_SHUTDOWN if self._closing else STOPPED_UNRECORDED))
 
     def _with_results(self, context: JobContext) -> JobState:
-        """Return the state with what the stages have found so far: the imports, the triples loaded and the prefixes."""
+        """Return the state with what the stages have found so far: imports, triples, prefixes and declarations."""
         return replace(
-            self._state, imports=tuple(context.imports), triples=context.triples, prefixes=dict(context.prefixes)
+            self._state,
+            imports=tuple(context.imports),
+            triples=context.triples,
+            prefixes=dict(context.prefixes),
+            declared_annotation_properties=context.declared_annotation_properties,
         )
 
     async def _run(self, context: JobContext, stages: Mapping[Stage, StageFunction] | None = None) -> None:

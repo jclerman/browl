@@ -1449,6 +1449,7 @@ def annotated(server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> LiveServer
         return pairs
 
     monkeypatch.setattr(browl.overview, "fetch_annotations", fetched)
+    monkeypatch.setattr(browl.overview, "annotation_properties_kept", lambda connection, read: read)  # no rows
     monkeypatch.setattr(browl.overview, "fetch_value_annotations", no_value_annotations)
     monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
     return server
@@ -1643,6 +1644,7 @@ def test_label_columns_alike(page: Page, server: LiveServer, monkeypatch: pytest
         return ReadAxioms([owl.SubClassOf(sub=entity, super=other)])
 
     monkeypatch.setattr(browl.overview, "fetch_annotations", fetched)
+    monkeypatch.setattr(browl.overview, "annotation_properties_kept", lambda connection, read: read)  # a pun, no row
     monkeypatch.setattr(browl.overview, "fetch_value_annotations", no_value_annotations)
     monkeypatch.setattr(browl.overview, "_read_axioms", read_axioms)
     page.goto(f"{server.url}/example.org/thing")

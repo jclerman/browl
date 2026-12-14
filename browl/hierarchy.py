@@ -13,6 +13,7 @@ from itertools import batched
 
 from pydantic import BaseModel, ConfigDict
 
+from browl.annotation_properties import BUILT_IN
 from browl.derived import EntityType
 from browl.links import LOOKUP_BATCH, EntityLink, read_entity_links
 
@@ -51,6 +52,11 @@ class TreeNode(BaseModel):
         descendants: How many distinct descendants it has (U-8).
         individual: Whether it's a named individual beneath its types, in its hierarchy column (P-47), not a class;
             its label leads with a diamond.
+        undeclared: Whether its representative is an undeclared annotation property (U-55), marked so.
+        undeclared_equivalents: The IRIs of the `equivalents` that are undeclared annotation properties, each marked
+            so: a declared member doesn't make its equivalents declared.
+        curies: The CURIEs its label shows after names, by IRI: a built-in annotation property's, if the ontology
+            names it otherwise, so its label can't pass for another property's (U-55). Only trees show them.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -62,6 +68,9 @@ class TreeNode(BaseModel):
     children: int
     descendants: int
     individual: bool = False
+    undeclared: bool = False
+    undeclared_equivalents: frozenset[str] = frozenset()
+    curies: dict[str, str] = {}
 
 
 class ChildPage(BaseModel):
@@ -159,11 +168,12 @@ def read_nodes(
             all, as the JSON API gives them (DESIGN.md §2.13).
     """
     rows = connection.execute(
-        "SELECT c.node, e.iri, c.children, c.descendants FROM counts AS c JOIN entity AS e ON e.id = c.node"
+        "SELECT c.node, e.iri, c.children, c.descendants, e.undeclared"
+        " FROM counts AS c JOIN entity AS e ON e.id = c.node"
         f" WHERE c.hierarchy = ? AND c.node IN (SELECT value FROM json_each(?)) ORDER BY {_ORDER}",
         (hierarchy, json.dumps(list(dict.fromkeys(nodes)))),
     ).fetchall()
-    return _nodes(connection, rows, prefix, root, group_names)
+    return _nodes(connection, hierarchy, rows, prefix, root, group_names)
 
 
 def count_roots(connection: sqlite3.Connection, hierarchy: EntityType) -> int:
@@ -196,30 +206,33 @@ def read_children(
     """
     total = count_roots(connection, hierarchy) if parent is None else parent.children
     source, where, params = _children(hierarchy, None if parent is None else parent.id)
-    columns = "c.node, e.iri, c.children, c.descendants"
+    columns = "c.node, e.iri, c.children, c.descendants, e.undeclared"
     counts = "JOIN counts AS c ON c.hierarchy = r.hierarchy AND c.node = e.id"
     rows = connection.execute(
         f"SELECT {columns} FROM {source} {counts} WHERE {where} ORDER BY {_ORDER} LIMIT ? OFFSET ?",
         (*params, limit, offset),
     ).fetchall()
-    return ChildPage(nodes=_nodes(connection, rows, prefix, root, group_names), offset=offset, total=total)
+    nodes = _nodes(connection, hierarchy, rows, prefix, root, group_names)
+    return ChildPage(nodes=nodes, offset=offset, total=total)
 
 
 def _nodes(
     connection: sqlite3.Connection,
-    rows: list[tuple[int, str, int, int]],
+    hierarchy: EntityType,
+    rows: list[tuple[int, str, int, int, int]],
     prefix: str,
     root: str,
     group_names: int | None,
 ) -> list[TreeNode]:
-    """Return the nodes for rows of (representative, its IRI, children, descendants), with their groups and links."""
+    """Return the nodes for rows of (representative, IRI, children, descendants, undeclared), with groups and links."""
     groups = _group_members(connection, [row[0] for row in rows], group_names)
-    iris = [row[1] for row in rows] + [iri for members, _ in groups.values() for iri in members]
+    iris = [row[1] for row in rows] + [iri for members, _ in groups.values() for iri, _ in members]
     links = read_entity_links(connection, iris, prefix, root)
+    curies = _built_in_curies(connection, iris) if hierarchy == EntityType.ANNOTATION_PROPERTY else {}
     nodes = []
-    for node, iri, children, descendants in rows:
+    for node, iri, children, descendants, undeclared in rows:
         members, more = groups.get(node, ([], 0))
-        equivalents = [links[member] for member in members]
+        equivalents = [links[member] for member, _ in members]
         nodes.append(
             TreeNode(
                 id=node,
@@ -228,14 +241,31 @@ def _nodes(
                 more_equivalents=more,
                 children=children,
                 descendants=descendants,
+                undeclared=bool(undeclared),
+                undeclared_equivalents=frozenset(member for member, flagged in members if flagged),
+                curies={each: curies[each] for each in (iri, *(member for member, _ in members)) if each in curies},
             )
         )
     return nodes
 
 
+def _built_in_curies(connection: sqlite3.Connection, iris: Iterable[str]) -> dict[str, str]:
+    """Return the CURIEs of the built-in annotation properties among some IRIs, by IRI, but those that are names."""
+    built_ins = set(BUILT_IN).intersection(iris)
+    if not built_ins:
+        return {}
+    rows = connection.execute(
+        "SELECT iri, curie FROM entity"
+        f" WHERE type = ? AND iri IN ({', '.join('?' * len(built_ins))})"
+        " AND curie IS NOT NULL AND display_name IS NOT curie",
+        (EntityType.ANNOTATION_PROPERTY, *built_ins),
+    )
+    return dict(rows)
+
+
 def _group_members(
     connection: sqlite3.Connection, nodes: list[int], names: int | None
-) -> dict[int, tuple[list[str], int]]:
+) -> dict[int, tuple[list[tuple[str, bool]], int]]:
     """Return the other members of each node's equivalence group that its label names, by name, and how many more.
 
     Args:
@@ -244,14 +274,14 @@ def _group_members(
         names: The most members a label names, its representative included; None for all.
 
     Returns:
-        For each node that's a group, by representative, the IRIs of its first `names - 1` other members, or all, and
-        how many others there are beyond them.
+        For each node that's a group, by representative, its first `names - 1` other members, or all, each as its IRI
+        and whether it's undeclared (`entity.undeclared`), and how many others there are beyond them.
     """
-    groups: dict[int, tuple[list[str], int]] = {}
+    groups: dict[int, tuple[list[tuple[str, bool]], int]] = {}
     capped = "" if names is None else " WHERE number < ?"
     for batch in batched(nodes, LOOKUP_BATCH):
         rows = connection.execute(
-            "SELECT representative, iri, size FROM (SELECT g.representative, e.iri,"
+            "SELECT representative, iri, undeclared, size FROM (SELECT g.representative, e.iri, e.undeclared,"
             f"  row_number() OVER (PARTITION BY g.representative ORDER BY {_ORDER}) AS number,"
             "  count(*) OVER (PARTITION BY g.representative) AS size"
             "  FROM equiv_group AS g JOIN entity AS e ON e.id = g.entity"
@@ -259,9 +289,9 @@ def _group_members(
             f"{capped} ORDER BY representative, number",
             batch if names is None else (*batch, names),
         )
-        for node, iri, size in rows:
+        for node, iri, undeclared, size in rows:
             members, _ = groups.setdefault(node, ([], 0))
-            members.append(iri)
+            members.append((iri, bool(undeclared)))
             groups[node] = (members, size - len(members))
     return groups
 

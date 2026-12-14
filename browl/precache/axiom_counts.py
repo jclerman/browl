@@ -1,19 +1,18 @@
 """The axiom-counts pre-caching hook (P-17): `axiom_count`, from the triples (DESIGN.md §2.8, The axiom count)."""
 
 import logging
+import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
 
-from browl.derived import AxiomKind
+from browl.annotation_properties import BUILT_IN, EXCLUDED_NAMESPACES
+from browl.derived import AxiomKind, EntityType
 from browl.fuseki import SparqlError
 from browl.precache.core import PreCacheContext, hook, sparql_file
-from browl.rdf import OWL, RDF, RDFS, XSD, Literal, Term
+from browl.rdf import OWL, RDF, RDFS, Literal, Term
 
 logger = logging.getLogger(__name__)
-
-SWRL = "http://www.w3.org/2003/11/swrl#"
-"""The SWRL vocabulary, which OWL's RDF mapping uses for rules."""
 
 DECLARATION_TYPES = frozenset(
     {f"{OWL}Class", f"{OWL}ObjectProperty", f"{OWL}DatatypeProperty", f"{OWL}AnnotationProperty"}
@@ -48,23 +47,13 @@ LOGICAL_PREDICATES = frozenset(
 """The vocabulary's predicates whose triple with an IRI subject is a logical axiom (or, for some subjects, another kind,
 which the adjustments move)."""
 
-BUILTIN_ANNOTATIONS = frozenset(
-    {f"{RDFS}{name}" for name in ("label", "comment", "seeAlso", "isDefinedBy")}
-    | {
-        f"{OWL}{name}"
-        for name in ("deprecated", "versionInfo", "priorVersion", "backwardCompatibleWith", "incompatibleWith")
-    }
-)
-"""OWL 2's built-in annotation properties, as `entity-annotations.rq` lists them."""
-
-VOCABULARIES = (RDF, RDFS, OWL, XSD, SWRL)
-"""The vocabularies whose terms, as a predicate or a class, make no axiom unless listed above."""
+VOCABULARIES = EXCLUDED_NAMESPACES
+"""The vocabularies whose terms, as a predicate or a class, make no axiom unless listed above, or a built-in annotation
+property."""
 
 DATATYPE_DEFINITION, SYMMETRIC, NODE = "datatype_definition", "symmetric", "node"
 """The kinds of `axiom-adjustments.rq`'s counts."""
 
-_LOGICAL_PROPERTIES = frozenset({f"{OWL}ObjectProperty", f"{OWL}DatatypeProperty"})
-_LOGICAL_PROPERTY_TYPES = _LOGICAL_PROPERTIES | CHARACTERISTICS
 _TYPE = f"{RDF}type"
 
 type Key = tuple[str, str | None]
@@ -73,7 +62,10 @@ type Key = tuple[str, str | None]
 
 @hook()
 async def axiom_counts(context: PreCacheContext) -> None:
-    """Fill `axiom_count`: how many of the ontology's own axioms there are of each kind (`browl.derived.AxiomKind`)."""
+    """Fill `axiom_count`: how many of the ontology's own axioms there are of each kind (`browl.derived.AxiomKind`).
+
+    The properties' kinds are those the entities hook stored (`property_kinds`), so it runs after that hook.
+    """
     triples = _typed_apart(await _grouped(context, sparql_file("axiom-triples.rq")))
     not_axioms = await _grouped(context, sparql_file("axiom-not-triples.rq"))
     adjustments: Counter[str] = Counter()
@@ -90,16 +82,23 @@ async def axiom_counts(context: PreCacheContext) -> None:
         subject, count = (stream.variables.index(name) for name in ("s", "count"))
         async for row in stream:
             property_axioms[str(row[subject])] = _number(row[count])
-    # The properties' types from the imports too, as the OWLAPI reads them.
-    types: defaultdict[str, set[str]] = defaultdict(set)
-    async with context.bulk_select(sparql_file("axiom-property-types.rq")) as stream:
-        property_, type_ = (stream.variables.index(name) for name in ("property", "type"))
-        async for row in stream:
-            types[str(row[property_])].add(str(row[type_]))
-    counts = count_axioms(triples, not_axioms, adjustments, property_axioms, types)
+    kinds = await context.db.run(property_kinds)
+    counts = count_axioms(triples, not_axioms, adjustments, property_axioms, kinds)
     rows = [(kind.value, counts[kind]) for kind in AxiomKind]
     await context.db.insert("INSERT INTO axiom_count (kind, count) VALUES (?, ?)", rows)
     logger.info("The ontology has %d axioms: %r", sum(counts.values()), {kind.value: counts[kind] for kind in counts})
+
+
+def property_kinds(connection: sqlite3.Connection) -> dict[str, set[EntityType]]:
+    """Return each property's kinds as `entity` holds them: object, data and annotation property, the used ones too."""
+    kinds: defaultdict[str, set[EntityType]] = defaultdict(set)
+    rows = connection.execute("SELECT iri, type FROM entity WHERE type IN (?, ?, ?)", tuple(_PROPERTY_TYPES))
+    for iri, type_ in rows:
+        kinds[iri].add(EntityType(type_))
+    return kinds
+
+
+_PROPERTY_TYPES = (EntityType.OBJECT_PROPERTY, EntityType.DATA_PROPERTY, EntityType.ANNOTATION_PROPERTY)
 
 
 def count_axioms(
@@ -107,7 +106,7 @@ def count_axioms(
     not_axioms: Mapping[Key, int],
     adjustments: Mapping[str, int],
     property_axioms: Mapping[str, int],
-    types: Mapping[str, AbstractSet[str]],
+    kinds: Mapping[str, AbstractSet[EntityType]],
 ) -> Counter[AxiomKind]:
     """Return the axioms of each kind, from the counts of the hook's queries.
 
@@ -116,19 +115,15 @@ def count_axioms(
         not_axioms: Those of them that aren't axioms whatever their predicate (`axiom-not-triples.rq`).
         adjustments: The corrections by kind (`axiom-adjustments.rq`).
         property_axioms: Each IRI's sub-property, domain and range triples (`axiom-property-axioms.rq`).
-        types: Each property's declared types and characteristics (`axiom-property-types.rq`).
+        kinds: Each property's kinds (`property_kinds`).
     """
     counts: Counter[AxiomKind] = Counter()
     for key, count in triples.items():
-        kind = _kind(*key, types)
+        kind = _kind(*key, kinds)
         if kind is not None:
             counts[kind] += count - not_axioms.get(key, 0)
-    # An annotation property's sub-property, domain and range axioms are annotation axioms.
-    moved = sum(
-        count
-        for iri, count in property_axioms.items()
-        if f"{OWL}AnnotationProperty" in (declared := types.get(iri, set())) and not declared & _LOGICAL_PROPERTIES
-    )
+    # An annotation property's sub-property, domain and range axioms are annotation axioms; a punned one's logical.
+    moved = sum(count for iri, count in property_axioms.items() if kinds.get(iri) == {EntityType.ANNOTATION_PROPERTY})
     defined = adjustments.get(DATATYPE_DEFINITION, 0)
     counts[AxiomKind.LOGICAL] += adjustments.get(NODE, 0) - adjustments.get(SYMMETRIC, 0) - moved - defined
     counts[AxiomKind.ANNOTATION] += moved
@@ -140,7 +135,7 @@ def count_axioms(
     return counts
 
 
-def _kind(predicate: str, class_: str | None, types: Mapping[str, AbstractSet[str]]) -> AxiomKind | None:
+def _kind(predicate: str, class_: str | None, kinds: Mapping[str, AbstractSet[EntityType]]) -> AxiomKind | None:
     """Return what kind of axiom a triple is, by its predicate and class; None if it isn't one."""
     if predicate == _TYPE:
         if class_ in DECLARATION_TYPES:
@@ -150,14 +145,13 @@ def _kind(predicate: str, class_: str | None, types: Mapping[str, AbstractSet[st
         return None if class_.startswith(VOCABULARIES) else AxiomKind.LOGICAL  # a class assertion
     if predicate in LOGICAL_PREDICATES:
         return AxiomKind.LOGICAL
-    if predicate in BUILTIN_ANNOTATIONS:
-        return AxiomKind.ANNOTATION
+    if EntityType.ANNOTATION_PROPERTY in kinds.get(predicate, ()):
+        return AxiomKind.ANNOTATION  # a built-in too, unless it's declared an object or data property
+    if predicate in BUILT_IN:
+        return AxiomKind.LOGICAL  # declared an object or data property: a property assertion, as the OWLAPI reads it
     if predicate.startswith(VOCABULARIES):
         return None
-    declared = types.get(predicate, set())
-    if f"{OWL}AnnotationProperty" in declared or not declared & _LOGICAL_PROPERTY_TYPES:
-        return AxiomKind.ANNOTATION
-    return AxiomKind.LOGICAL  # a property assertion
+    return AxiomKind.LOGICAL  # a property assertion, whether the property is declared or not
 
 
 def _typed_apart(counts: Mapping[Key, int]) -> dict[Key, int]:

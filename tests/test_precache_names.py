@@ -1,5 +1,6 @@
 """Tests for the names pre-caching hook (P-11): prefixes, name values, CURIEs and display names."""
 
+import re
 from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
@@ -8,7 +9,7 @@ import httpx2
 import pytest
 
 from browl.fuseki import UNION_GRAPHS
-from browl.jobs import JobContext
+from browl.jobs import JobContext, Stage
 from browl.jobtypes import ImportResult, Reasoner
 from browl.loading import dataset_name, read_upload_prefixes
 from browl.names import BUILTIN_PREFIXES
@@ -25,8 +26,7 @@ from tests.helpers import (
     DC_TITLE,
     DCTERMS_TITLE,
     END,
-    ENTITY_END,
-    ENTITY_HEADER,
+    ENTITIES_QUERIES,
     HEADER,
     LABEL,
     NAME_END,
@@ -37,18 +37,25 @@ from tests.helpers import (
     SUB_HEADER,
     VALUES_END,
     VALUES_HEADER,
+    TestClient,
     connect,
+    entities_results,
+    entity_result,
     fuseki,
+    iso,
     job,
+    make_app,
     make_settings,
     new_dataset,
     values_of,
 )
+from tests.test_lookup import entity_heading
 
 pytestmark = pytest.mark.anyio
 
 EX = "http://example.org/"
 SKOS = "http://www.w3.org/2004/02/skos/core#"
+RDFS = "http://www.w3.org/2000/01/rdf-schema#"
 PREF_LABEL = f"<{SKOS}prefLabel>"
 HOOKS_USED: Sequence[Hook] = (entities, names)
 
@@ -70,11 +77,6 @@ def name_values(settings: Settings, generation: int) -> list[tuple[object, ...]]
             ),
             key=repr,
         )
-
-
-def entity_result(*entities: tuple[str, str]) -> str:
-    """Return the entity list's result for these (IRI, OWL class name) pairs."""
-    return ENTITY_HEADER + "".join(f"<{iri}>\t<{OWL}{kind}>\t\n" for iri, kind in entities) + ENTITY_END
 
 
 def name_result(*values: tuple[str, str, str, str]) -> str:
@@ -106,11 +108,11 @@ async def test_display_names(data_dir: Path) -> None:
     ]
     queries: list[str] = []
     graphs: list[tuple[str, ...]] = []
-    bodies = ONTOLOGY_RESULT, entity_result(*classes), name_result(*values)
+    bodies = ONTOLOGY_RESULT, *entities_results(entity_result(*classes)), name_result(*values)
     async with fuseki(*bodies, queries=queries, graphs=graphs) as http:
         await pre_caching_stage(job(settings, 1, [ImportResult(f"{EX}i", triples=1)]), http, hooks=HOOKS_USED)
-    query = queries[2]
-    assert graphs[2] == UNION_GRAPHS  # the imports' values too
+    query = queries[1 + ENTITIES_QUERIES]
+    assert graphs[1 + ENTITIES_QUERIES] == UNION_GRAPHS  # the imports' values too
     assert [value.n3() for value in values_of(query, "name")] == [LABEL, PREF_LABEL]
     assert "?property rdfs:subPropertyOf* ?name" in query
     found = entity_names(settings, 1)
@@ -139,7 +141,9 @@ async def test_name_values_deduplicated(data_dir: Path) -> None:
         (f"{EX}A", LABEL, sub, '"ÅNGSTRÖM"'),
         (f"{EX}A", LABEL, other, '"ÅNGSTRÖM"'),
     ]
-    async with fuseki(HEADER + END, entity_result((f"{EX}A", "Class")), name_result(*values)) as http:
+    async with fuseki(
+        HEADER + END, *entities_results(entity_result((f"{EX}A", "Class"))), name_result(*values)
+    ) as http:
         await pre_caching_stage(job(settings, 1), http, hooks=HOOKS_USED)
     label = "http://www.w3.org/2000/01/rdf-schema#label"
     assert name_values(settings, 1) == sorted(
@@ -168,7 +172,9 @@ async def test_curies(data_dir: Path) -> None:
         f"@prefix zz: <{SKOS}> .\n"  # declared, for a built-in prefix's namespace
     )
     context.prefixes = read_upload_prefixes(settings.data_dir, 1)  # as the loading stage does
-    async with fuseki(HEADER + END, entity_result(*((iri, "Class") for iri in iris)), name_result()) as http:
+    async with fuseki(
+        HEADER + END, *entities_results(entity_result(*((iri, "Class") for iri in iris))), name_result()
+    ) as http:
         await pre_caching_stage(context, http, hooks=HOOKS_USED)
     assert context.prefixes == {
         "ab": f"{EX}a/b/",
@@ -212,7 +218,13 @@ async def test_property_curies(data_dir: Path) -> None:
     properties = [declared, f"{EX}d#p", f"{SKOS}p", f"{EX}z/p"]
     rows = "".join(f'<{EX}d#thing>\t<{p}>\t"v"\t\n' for p in properties)
     entity_rows = entity_result((f"{EX}d#thing", "Class"), (declared, "AnnotationProperty"))
-    bodies = (HEADER + END, entity_rows, name_result(), VALUES_HEADER + rows + VALUES_END, SUB_HEADER + SUB_END)
+    bodies = (
+        HEADER + END,
+        *entities_results(entity_rows),
+        name_result(),
+        VALUES_HEADER + rows + VALUES_END,
+        SUB_HEADER + SUB_END,
+    )
     async with fuseki(*bodies) as http:
         await pre_caching_stage(context, http, hooks=(entities, names, annotation_values))
     with closing(connect(settings, 1, (entities, names, annotation_values))) as connection:
@@ -230,9 +242,9 @@ async def test_no_valid_name_property(data_dir: Path) -> None:
     """Check that without a name property that's an IRI, no name values are queried, and names fall back."""
     settings = make_settings(NAME_PROPERTIES=["not an IRI"])
     queries: list[str] = []
-    async with fuseki(HEADER + END, entity_result((f"{EX}A", "Class")), queries=queries) as http:
+    async with fuseki(HEADER + END, *entities_results(entity_result((f"{EX}A", "Class"))), queries=queries) as http:
         await pre_caching_stage(job(settings, 1), http, hooks=HOOKS_USED)
-    assert len(queries) == 2
+    assert len(queries) == 1 + ENTITIES_QUERIES
     assert entity_names(settings, 1) == {(f"{EX}A", "class"): (f"{EX}A", None)}
 
 
@@ -314,6 +326,8 @@ async def test_names_on_real_fuseki(fuseki_url: str, data_dir: Path) -> None:
         (f"{ns}label3", "annotation_property"): ("ex:label3", "ex:label3"),
         (f"{ns}alias", "annotation_property"): ("ex:alias", "ex:alias"),
         (f"{EX}imported#C", "class"): ("imported", None),
+        (label, "annotation_property"): ("rdfs:label", "rdfs:label"),  # used, undeclared: named by their CURIEs
+        (pref, "annotation_property"): ("skos:prefLabel", "skos:prefLabel"),
     }
 
 
@@ -321,6 +335,54 @@ async def test_blank_title_skipped(data_dir: Path) -> None:
     """Check that a blank title isn't the ontology's display name: the next title property's is (C1)."""
     settings = make_settings()
     header = f'{HEADER}<{EX}onto>\t{DCTERMS_TITLE}\t" "@en\t\n<{EX}onto>\t{DC_TITLE}\t"Onto"\t\n{END}'
-    async with fuseki(header, entity_result(), name_result()) as http:
+    async with fuseki(header, *entities_results(entity_result()), name_result()) as http:
         await pre_caching_stage(job(settings, 1), http, hooks=HOOKS_USED)
     assert entity_names(settings, 1)[(f"{EX}onto", "ontology")] == ("Onto", None)
+
+
+def test_labeled_built_ins_uploaded(
+    jvm: None, data_dir: Path, fuseki_url: str, fuseki_base: Path, jena_home: Path
+) -> None:
+    """Check, through an upload, that built-ins the ontology labels show their CURIEs in trees, and only there (U-55).
+
+    `labeled-built-ins.ttl` labels `rdfs:comment` "Note" and `rdfs:label` "Name", leaves `rdfs:seeAlso` unlabeled, and
+    declares none of them: the annotation-property tree and the hierarchy column show "Note (rdfs:comment)" and "Name
+    (rdfs:label)", and `rdfs:seeAlso` once; their pages' headers, the Annotations panel and the JSON API show the names
+    alone, and the home page counts all three. The OWLAPI renders the pages' frames (`jvm`).
+    """
+    app = make_app(real_stages=True, FUSEKI_URL=fuseki_url, FUSEKI_BASE=str(fuseki_base), JENA_HOME=str(jena_home))
+    with TestClient(app) as client:
+        files = {"ontology": ("labeled-built-ins.ttl", (DATA / "labeled-built-ins.ttl").read_bytes())}
+        assert client.post("/_browl/admin/upload", data={"reasoner": "none"}, files=files).status_code == 200
+        assert client.portal is not None
+        client.portal.call(app.state.jobs.wait)
+        assert app.state.jobs.state.stage == Stage.READY
+
+        def built_in(fragment: str) -> str:
+            path = "/www.w3.org/2000/01/rdf-schema"
+            return client.get("/_browl/hash", params={"path": path, "fragment": fragment}).text
+
+        pages = {fragment: built_in(fragment) for fragment in ("comment", "label", "seeAlso")}
+        pet = client.get("/_browl/hash", params={"path": "/labeled-built-ins", "fragment": "Pet"}).text
+        home = client.get("/").text
+        tree = client.get("/_browl/tree/annotation-properties").text
+        api = client.get("/_browl/api/v1/entity", params={"iri": f"{RDFS}comment"}).json()
+    for fragment, name in [("comment", "Note"), ("label", "Name"), ("seeAlso", "rdfs:seeAlso")]:
+        assert entity_heading(name) in pages[fragment], fragment
+        assert f"<title>{iso(name)} · {iso('Labeled built-ins')}</title>" in pages[fragment], fragment
+    base = "/www.w3.org/2000/01/rdf-schema#"
+    panel = pet[pet.index('<h2 id="annotations-heading">') :].split("</section>")[0]
+    assert re.findall(r"<dt>(.*?)</dt>", panel) == [
+        f'<a href="{base}label"><bdi>Name</bdi></a>',
+        f'<a href="{base}comment"><bdi>Note</bdi></a>',
+        f'<a href="{base}seeAlso"><bdi>rdfs:seeAlso</bdi></a>',
+    ]
+    rows = re.findall(r'<a role="treeitem" id="t-\d+" (href="[^"]*")>(.*?)</a>', tree)
+    assert [f"<a {href}>{name}</a>" for href, name in rows] == [
+        f'<a href="{base}label"><bdi>Name</bdi> (rdfs:label)</a>',
+        f'<a href="{base}comment"><bdi>Note</bdi> (rdfs:comment)</a>',
+        f'<a href="{base}seeAlso"><bdi>rdfs:seeAlso</bdi></a>',
+    ]
+    assert re.findall(r'<a role="treeitem"[^>]*>(.*?)</a>', pages["comment"]) == ["<bdi>Note</bdi> (rdfs:comment)"]
+    assert '<dd><a href="/_browl/tree/annotation-properties">Annotation properties</a>: 3</dd>' in home
+    assert (api["name"], api["curie"], api["undeclared"]) == ("Note", "rdfs:comment", False)

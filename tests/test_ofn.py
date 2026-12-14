@@ -40,7 +40,8 @@ async def test_lists_what_the_owlapi_reads(java: None, site: StaticServer, setti
         f"Prefix(a:=<{url}/>)\n# Prefix(a:=<{EX}decoy/>)\nPrefix(é:=<{url}/uni/>)\n"
         f"Ontology(<{EX}o>\nImport(a:prefixdup)\nImport(é:unicode)\nImport(# c\n<{url}/comment>)\n"
         f"Import(rdfs:builtin)\nImport(<{url}/a/../dotdot>)\nImport(<{secret.as_uri()}>)\n"
-        f'Annotation(rdfs:comment "x")\nImport(<{url}/late>)\nDeclaration(Class(<{EX}A>))\n)\n',
+        f'Annotation(rdfs:comment "x")\nImport(<{url}/late>)\nDeclaration(Class(<{EX}A>))\n'
+        f'Declaration(AnnotationProperty(<{EX}note>))\nAnnotationAssertion(<{EX}undeclared> <{EX}A> "x")\n)\n',
         encoding="utf-8",
     )
     output = tmp_path / "o.ttl"
@@ -57,6 +58,7 @@ async def test_lists_what_the_owlapi_reads(java: None, site: StaticServer, setti
         ]
     )
     assert requested == []
+    assert found.declared == {f"{EX}note"}  # as written: the Turtle declares the undeclared one too
     text = output.read_text()
     assert f"<{EX}A>" in text or ":A" in text
     assert f"{url}/a/../dotdot" in text

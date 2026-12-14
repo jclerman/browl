@@ -15,7 +15,14 @@ from browl.jobs import JobState
 from browl.jobtypes import ImportResult
 from browl.links import EntityLink, read_entity_links
 from browl.loading import dataset_name
-from browl.overview import AnnotationsPanel, ReadAnnotations, annotation_iris, annotations_panel, read_annotations
+from browl.overview import (
+    AnnotationsPanel,
+    ReadAnnotations,
+    annotation_iris,
+    annotation_properties_kept,
+    annotations_panel,
+    read_annotations,
+)
 from browl.pages import link_root, read_derived
 from browl.settings import Settings
 from browl.usages import ready_store
@@ -90,15 +97,18 @@ async def read_home(request: Request, state: JobState, meta: Meta) -> Home:
 
     def read(
         connection: sqlite3.Connection,
-    ) -> tuple[dict[EntityType, int], dict[AxiomKind, int], tuple[dict[str, str], int], dict[str, EntityLink]]:
+    ) -> tuple[
+        dict[EntityType, int], dict[AxiomKind, int], tuple[dict[str, str], int], ReadAnnotations, dict[str, EntityLink]
+    ]:
         return (
             read_type_counts(connection),
             read_axiom_counts(connection),
             _read_prefixes(connection),
+            annotation_properties_kept(connection, annotations),
             read_entity_links(connection, mentioned, prefix, root),
         )
 
-    counts, axioms, (prefixes, prefix_count), links = await read_derived(request, read, state)
+    counts, axioms, (prefixes, prefix_count), kept, links = await read_derived(request, read, state)
     counts.pop(EntityType.ONTOLOGY, None)
     # The job state's counts and imports are the latest job's: the ready generation's unless another job has started
     # since the page read the state (`browl.usages.ready_store`), when they're left out rather than shown wrongly.
@@ -111,7 +121,7 @@ async def read_home(request: Request, state: JobState, meta: Meta) -> Home:
         prefix_count=prefix_count,
         triples=state.triples if current else None,
         imports=state.imports if current else None,
-        annotations=annotations_panel(annotations, links, settings),
+        annotations=annotations_panel(kept, links, settings),
         links=links,
     )
 

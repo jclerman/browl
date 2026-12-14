@@ -28,3 +28,9 @@
 {%- if iri is web_iri and iri | length <= MAX_IRI_CHARS %}<a href="{{ iri }}" rel="nofollow noreferrer"><code dir="ltr">{{ iri | bidi_encoded }}</code></a>
 {%- else %}<code dir="ltr">{{ iri | bidi_encoded | cut_text(MAX_IRI_CHARS) }}</code>{% endif -%}
 {%- endmacro %}
+
+{# The mark of an undeclared annotation property (U-55): by its type in its page's header, and by its name in a tree.
+   Small and muted (`browl.css`). #}
+{% macro undeclared_badge() -%}
+<span class="undeclared-badge" title="Used, but not declared, as OWL 2 DL requires">undeclared</span>
+{%- endmacro %}

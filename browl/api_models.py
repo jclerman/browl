@@ -341,6 +341,8 @@ class EntityHeader(LinkedEntity):
         name: Its display name, else its IRI, as its page shows it.
         href: Its page's root-relative link.
         types: Its types; a punned IRI has several.
+        undeclared: Whether it's an annotation property the ontology uses but doesn't declare, though OWL 2 DL
+            requires it to; never a built-in one, such as `rdfs:label`.
         equivalents: The other members of its class's equivalence group, by IRI, if it's in one: those its axioms
             state, and those the group implies.
         more_equivalents: Whether the group has more members than `browl.overview.MAX_EQUIVALENTS` (1,000), left out.
@@ -348,6 +350,7 @@ class EntityHeader(LinkedEntity):
 
     curie: str | None
     types: list[EntityType]
+    undeclared: bool = False
     equivalents: list[EntityLink]
     more_equivalents: bool = False
 
@@ -415,6 +418,10 @@ class HierarchyNode(LinkedEntity):
         more_equivalents: Whether its group has more other members than `equivalents` lists.
         children: How many immediate children it has.
         descendants: How many distinct descendants it has.
+        undeclared: Whether its representative is an annotation property the ontology uses but doesn't declare, though
+            OWL 2 DL requires it to.
+        undeclared_equivalents: The IRIs of the `equivalents` that are such annotation properties; a declared member
+            doesn't make the others declared.
     """
 
     equivalents: list[EntityLink]
@@ -422,6 +429,8 @@ class HierarchyNode(LinkedEntity):
     more_equivalents: bool = False
     children: int
     descendants: int
+    undeclared: bool = False
+    undeclared_equivalents: list[str] = []
 
 
 class Parents(Documented, BaseModel):
@@ -628,6 +637,8 @@ def hierarchy_node(node: TreeNode) -> HierarchyNode:
         more_equivalents=node.more_equivalents > 0,
         children=node.children,
         descendants=node.descendants,
+        undeclared=node.undeclared,
+        undeclared_equivalents=[link.iri for link in node.equivalents if link.iri in node.undeclared_equivalents],
     )
 
 

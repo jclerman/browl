@@ -26,6 +26,7 @@ from tests.helpers import (
     OWNER_MAP_END,
     OWNER_MAP_HEADER,
     connect,
+    entities_results,
     fuseki,
     job,
     make_settings,
@@ -123,7 +124,9 @@ async def test_owner_map_shared_and_own(settings: Settings) -> None:
         ('"g"', f"<{OWL}someValuesFrom>", A, "", ""),
         ('"g"', f"<{RDFS}subClassOf>", B, "", ""),
     )
-    async with fuseki(ONTOLOGY_RESULT, f"{ENTITY_HEADER}{entity_rows}{ENTITY_END}", owner_map_rows) as http:
+    async with fuseki(
+        ONTOLOGY_RESULT, *entities_results(f"{ENTITY_HEADER}{entity_rows}{ENTITY_END}"), owner_map_rows
+    ) as http:
         await pre_caching_stage(job(settings, 2), http, hooks=HOOKS_USED)
     roots, refs, blank = tables(settings, 2)
     a, b, p = (iri.strip("<>") for iri in (A, B, P))
@@ -187,7 +190,7 @@ async def test_owner_map_annotations_copies_and_puns(settings: Settings) -> None
         ('"c"', f"<{OWL}onProperty>", P, "", ""),
         ('"c"', f"<{OWL}someValuesFrom>", C, "", ""),
     )
-    async with fuseki(ONTOLOGY_RESULT, known, owner_map_rows) as http:
+    async with fuseki(ONTOLOGY_RESULT, *entities_results(known), owner_map_rows) as http:
         await pre_caching_stage(job(settings, 3), http, hooks=HOOKS_USED)
     roots, refs, blank = tables(settings, 3)
     a, b, c, p, n = (iri.strip("<>") for iri in (A, B, C, P, N))
@@ -210,7 +213,7 @@ async def test_owner_map_walk_budget(settings: Settings, monkeypatch: pytest.Mon
         ('"h"', f"<{RDFS}subClassOf>", A, "", ""),
         ('"s"', f"<{OWL}onProperty>", P, "", ""),
     )
-    async with fuseki(ONTOLOGY_RESULT, entity_result((A, "Class"), (B, "Class")), shared) as http:
+    async with fuseki(ONTOLOGY_RESULT, *entities_results(entity_result((A, "Class"), (B, "Class"))), shared) as http:
         with pytest.raises(StageError, match=r"share blank nodes too much, over 0 visits"):
             await pre_caching_stage(job(settings, 4), http, hooks=HOOKS_USED)
 
@@ -235,7 +238,7 @@ async def test_owner_map_walk_stops_at_anonymous_individuals(
         ]
     triples += [(f'"n{i}"', P, "", f'"n{(i + 1) % cycle}"', "") for i in range(cycle)]
     entity_rows = entity_result((A, "Class"), (P, "ObjectProperty"))
-    async with fuseki(ONTOLOGY_RESULT, entity_rows, rows(*triples)) as http:
+    async with fuseki(ONTOLOGY_RESULT, *entities_results(entity_rows), rows(*triples)) as http:
         await pre_caching_stage(job(settings, 9), http, hooks=HOOKS_USED)
     roots, refs, _ = tables(settings, 9)
     kinds = Counter(kind for _, kind, _, _, _, _ in roots)
@@ -254,7 +257,7 @@ async def test_owner_map_owl_annotations_on_anonymous_individuals(settings: Sett
         ('"x"', f"<{RDF}type>", A, "", ""),
         *(('"x"', f"<{OWL}{name}>", '"v"', "", "") for name in builtin),
     )
-    async with fuseki(ONTOLOGY_RESULT, entity_result((A, "Class")), owner_map_rows) as http:
+    async with fuseki(ONTOLOGY_RESULT, *entities_results(entity_result((A, "Class"))), owner_map_rows) as http:
         await pre_caching_stage(job(settings, 10), http, hooks=HOOKS_USED)
     roots, refs, _ = tables(settings, 10)
     assert [(kind, label, predicate) for _, kind, label, _, _, predicate in roots] == [("assertion", "x", f"{RDF}type")]
@@ -267,7 +270,9 @@ async def test_owner_map_anonymous_thing(settings: Settings) -> None:
         ('"x"', f"<{RDF}type>", f"<{OWL}Thing>", "", ""),
         ('"x"', P, B, "", ""),
     )
-    async with fuseki(ONTOLOGY_RESULT, entity_result((B, "Class"), (P, "ObjectProperty")), owner_map_rows) as http:
+    async with fuseki(
+        ONTOLOGY_RESULT, *entities_results(entity_result((B, "Class"), (P, "ObjectProperty"))), owner_map_rows
+    ) as http:
         await pre_caching_stage(job(settings, 11), http, hooks=HOOKS_USED)
     roots, refs, _ = tables(settings, 11)
     assert [(kind, label, predicate) for _, kind, label, _, _, predicate in roots] == [
@@ -298,7 +303,7 @@ async def test_owner_map_annotated_class_expression_assertion(settings: Settings
         *(('"f"', predicate, item, "", "") for predicate, item in restriction),
     )
     known = entity_result((B, "Class"), (C, "Class"), (P, "ObjectProperty"), (N, "AnnotationProperty"))
-    async with fuseki(ONTOLOGY_RESULT, known, owner_map_rows) as http:
+    async with fuseki(ONTOLOGY_RESULT, *entities_results(known), owner_map_rows) as http:
         await pre_caching_stage(job(settings, 12), http, hooks=HOOKS_USED)
     roots, refs, _ = tables(settings, 12)
     assert [(kind, label, predicate) for _, kind, label, _, _, predicate in roots] == [("assertion", "x", f"{RDF}type")]

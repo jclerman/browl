@@ -329,9 +329,17 @@ async def _page(
             return not_found(request)
     links = tab_links(tabs, tab, href(request, at.page), at.fragment, href(request, at.panel or at.page))
     entity = entities[0]
-    found_types = {each.type for each in entities}
-    types = [TYPE_LABELS[each] for each in EntityType if each in found_types]
-    context: dict[str, object] = {"entity": entity, "name": names[entity.iri], "types": types, "tab": tab}
+    undeclared = {each.type: each.undeclared and each.type == EntityType.ANNOTATION_PROPERTY for each in entities}
+    # Each type's label, and whether an undeclared annotation property's mark follows it (U-55); as text, its title.
+    types = [(TYPE_LABELS[each], undeclared[each]) for each in EntityType if each in undeclared]
+    type_title = " · ".join(f"{label} (undeclared)" if flagged else label for label, flagged in types)
+    context: dict[str, object] = {
+        "entity": entity,
+        "name": names[entity.iri],
+        "types": types,
+        "type_title": type_title,
+        "tab": tab,
+    }
     individual = next((each for each in entities if each.type == EntityType.NAMED_INDIVIDUAL), None)
     async with task_group() as group:
         # Its types are read while its tab is, for the page's column, not a panel's (below).

@@ -59,6 +59,10 @@ comments:
       detail_iri: >-
         The IRI the running stage is working on, e.g. the import being fetched (P-31), kept apart from detail because
         only the admin status shows it, as the "loading" page is public; NULL if none, and once the stage ends.
+      declared_annotation_properties: >-
+        The IRIs the upload and its imports declare annotation properties, as uploaded, before a reasoner declares
+        every entity, as a JSON list, for the entities pre-caching hook to mark the others undeclared (P-51); NULL
+        until the imports stage has listed them, or if they're more than 10,000.
   - table: admin
     tableComment: >-
       Admins added in the UI (DESIGN.md 2.11): a signed-in user whose verified email is here, or in SEED_ADMINS, is an

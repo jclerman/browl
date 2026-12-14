@@ -586,6 +586,24 @@ def test_valid_unquoted(datatype: str, lexical: str, shown: str) -> None:
     assert axiom.iris() == (f"{NS}i", f"{NS}p", f"{XSD}{datatype}")
 
 
+def test_with_declarations() -> None:
+    """Check that an entity's assertions of undeclared object and data properties are parsed as such, once declared.
+
+    Without the declarations the OWLAPI reads them as annotation assertions, which aren't the entity's axioms. Only
+    the entity's own triples' predicates are found, outside the vocabularies but for built-ins.
+    """
+    ntriples = (
+        f'<{NS}i> <{RDF}type> <{OWL}NamedIndividual> .\n<{NS}i> <{NS}p> <{NS}j> .\n<{NS}i> <{NS}d> "v" .\n'
+        f'<{NS}i> <{RDFS}label> "i" .\n<{NS}j> <{NS}q> <{NS}i> .\nnot a triple\n'
+    ).encode()
+    predicates = axioms.fragment_predicates(ntriples, f"{NS}i")
+    assert predicates == {f"{NS}p": True, f"{NS}d": False}
+    assert axioms.entity_axioms(ntriples.replace(b"not a triple\n", b""), f"{NS}i") == []
+    fragment = axioms.with_declarations(axioms.Fragment(ntriples.replace(b"not a triple\n", b"")), predicates)
+    found = sorted(axiom.manchester for axiom in axioms.entity_axioms(fragment.ntriples, f"{NS}i"))
+    assert found == [f'<{NS}i> <{NS}d> "v"', f"<{NS}i> <{NS}p> <{NS}j>"]
+
+
 def relative_iri() -> list[owl.AnyAxiom]:
     """Convert an axiom whose class has a relative IRI, which the OWLAPI's data factory allows, and one without."""
     factory = jpype.JClass("org.semanticweb.owlapi.apibinding.OWLManager").getOWLDataFactory()

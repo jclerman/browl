@@ -124,7 +124,9 @@ def owlapi_usages(ntriples: bytes, described: dict[str, bytes], subjects: bytes)
     """Return each entity's usages as the OWLAPI finds them, by IRI.
 
     That's its referencing axioms, and the annotation assertions, annotated axioms, and annotation properties' domains
-    and ranges with it as value, which the OWLAPI holds as IRIs, not entities; less its own:
+    and ranges with it as value, which the OWLAPI holds as IRIs, not entities; for an annotation property, the
+    ontology's annotations with it, which the OWLAPI holds apart from axioms, as assertions on the ontology's IRI; less
+    its own:
     those stated with it as subject (`described`, each IRI's `DESCRIBE`), and the axioms its Overview lists
     (`browl.axioms.entity_closure`) that have no single subject: those `subjects`, every IRI subject's `DESCRIBE`,
     doesn't give.
@@ -150,14 +152,24 @@ def owlapi_usages(ntriples: bytes, described: dict[str, bytes], subjects: bytes)
                 by_value.setdefault(str(getattr(axiom, ANNOTATION_DOMAIN_RANGE[kind])()), set()).add(normal(axiom))
             for iri in values(axiom.getAnnotations()):
                 by_value.setdefault(iri, set()).add(normal(axiom))
+        factory = ontology.getOWLOntologyManager().getOWLDataFactory()
+        ontology_iri = ontology.getOntologyID().getOntologyIRI().get()
+        by_property: dict[str, set[str]] = {}
+        for annotation in ontology.getAnnotations():
+            assertion = factory.getOWLAnnotationAssertionAxiom(
+                annotation.getProperty(), ontology_iri, annotation.getValue()
+            )
+            by_property.setdefault(str(annotation.getProperty().getIRI()), set()).add(normal(assertion))
         found = {}
         for iri, own in described.items():
-            referencing = set(by_value.get(iri, ()))
+            referencing = set(by_value.get(iri, ())) | by_property.get(iri, set())
             for entity in ontology.getEntitiesInSignature(create(iri)):
                 referencing.update(
                     normal(axiom)
                     for axiom in ontology.getReferencingAxioms(entity, excluded)
+                    # Another entity's annotated declaration is a usage of its annotations' properties (U-55).
                     if str(axiom.getAxiomType().getName()) != "Declaration"
+                    or (axiom.isAnnotated() and str(axiom.getEntity().getIRI()) != iri)
                 )
             overview = {normal(axiom) for axiom in axioms.entity_closure(ontology, iri)}
             found[iri] = referencing - parsed(own) - (overview & unowned)
@@ -478,6 +490,20 @@ async def test_undeclared_individual(fuseki_url: str, settings: Settings) -> Non
         undeclared = await read_usages(found, f"{NS}aaron")
         assert undeclared == [Usage(UsageSource.OBJECT, IRI(f"{NS}alice"), predicate=IRI(f"{NS}likes"))]
         assert await count_usages(found, f"{NS}aaron") == 2  # and _:x's assertion
+
+
+async def test_used_annotation_properties(fuseki_url: str, settings: Settings) -> None:
+    """Check that a used annotation property that isn't declared, built-in or not, is an entity with usages (U-55)."""
+    owl = "http://www.w3.org/2002/07/owl#"
+    heart, note = f"<{NS}Heart>", f"<{NS}note>"
+    triples = f'{heart} <{RDF}type> <{owl}Class> .\n{heart} <{RDFS}comment> "c" .\n{heart} {note} "n" .\n'
+    async with loaded(fuseki_url, settings, {None: triples.encode()}, ()) as found:
+        with closing(connect(settings, found.generation)) as connection:
+            for iri, undeclared in ((f"{RDFS}comment", False), (f"{NS}note", True)):
+                [entity] = entities_with_iri(connection, iri)
+                assert (entity.type, entity.undeclared) == ("annotation_property", undeclared), iri
+        for iri in (f"{RDFS}comment", f"{NS}note"):
+            assert await read_usages(found, iri) == [Usage(UsageSource.PREDICATE, IRI(f"{NS}Heart"))], iri
 
 
 async def test_query_fails(store: UsageStore) -> None:

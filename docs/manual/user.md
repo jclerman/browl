@@ -20,6 +20,11 @@ many classes and properties of each kind it has, how many axioms and triples, it
 site uses, and its imports. An import that couldn't be loaded is listed in
 red, with the reason, as its entities are missing from the site.
 
+The annotation-property count includes every declared annotation property, and each of OWL 2's built-in ones
+(`rdfs:label`, `rdfs:comment`, `owl:versionInfo`, …) that the ontology or its imports use, declared or not, since OWL 2
+doesn't require them to be declared. It leaves out other annotation properties that are used without being declared.
+They still have pages, marked "undeclared", as OWL 2 DL requires them to be declared.
+
 The site's root, `/`, goes to the home page, unless one of the ontology's entities has that URL.
 
 ![The home page of a small demo ontology, the Companion Animals Ontology: its IRI, version, reasoner, entity and axiom counts, annotations, prefixes and imports](screenshots/home.png)
@@ -39,10 +44,18 @@ On every page:
 
 ## Entity pages
 
-Every declared class, property and named individual has a page. At the top:
+Every declared class, property and named individual has a page, and so does every annotation property the ontology or
+its imports use, declared or not. An undeclared property gets the kind OWL tools such as Protégé would give it: one
+used in a restriction or with a range, for example, is an object or data property, not an annotation property. At the
+top:
 
 - Its **name**, chosen from its labels by the site's ranking of name properties and languages, and its kind (class,
-  object property, …). The same name is used wherever the entity is linked.
+  object property, …). The same name is used wherever the entity is linked. An entity without a label, such as a
+  built-in annotation property like `rdfs:comment`, is named by its CURIE, else its IRI. A built-in one the ontology
+  labels shows its CURIE after the label in the annotation-property tree and hierarchy column, as in "Definition
+  (rdfs:label)". An annotation property that's used but not declared in the files you uploaded, as OWL 2 DL requires,
+  is marked "undeclared" beside its kind, and beside its name in the annotation-property tree, even after a reasoner
+  ran; OWL 2's built-in ones never are.
 - Its **IRI**, in a section that unfolds, and its **CURIE** (a short form such as `UBERON:0000955`) when it has one.
 
 Below, in tabs:

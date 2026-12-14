@@ -2,7 +2,7 @@
 
 ## Description
 
-How many entities entity holds of each type, for the home page (U-1), so it needn't count them on every view. A punned IRI counts once for each of its types; a type with no entities has no row.
+How many entities entity holds of each type, for the home page (U-1), so it needn't count them on every view. A punned IRI counts once for each of its types; a type with no entities has no row. Undeclared annotation properties (entity.undeclared) aren't counted.
 
 <details>
 <summary><strong>Table Definition</strong></summary>

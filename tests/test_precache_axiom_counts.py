@@ -8,7 +8,7 @@ from contextlib import closing
 import jpype
 import pytest
 
-from browl.derived import AxiomKind, read_axiom_counts
+from browl.derived import AxiomKind, EntityType, read_axiom_counts
 from browl.fuseki import SparqlError
 from browl.precache.axiom_counts import _number, _typed_apart, count_axioms
 from browl.rdf import IRI, OWL, RDF, RDFS, Literal, Term
@@ -116,33 +116,35 @@ async def test_symmetric_and_header(fuseki_url: str, settings: Settings) -> None
     assert counts == Counter({AxiomKind.LOGICAL: 2, AxiomKind.DECLARATION: 2, AxiomKind.ANNOTATION: 1})
 
 
+ANNOTATION, OBJECT = EntityType.ANNOTATION_PROPERTY, EntityType.OBJECT_PROPERTY
+
+
 @pytest.mark.parametrize(
-    ("types", "kind"),
+    ("iri", "kinds", "kind"),
     [
-        (set(), AxiomKind.ANNOTATION),  # undeclared: an annotation property, as the OWLAPI reads one
-        ({f"{OWL}AnnotationProperty"}, AxiomKind.ANNOTATION),
-        ({f"{OWL}AnnotationProperty", f"{OWL}ObjectProperty"}, AxiomKind.ANNOTATION),
-        ({f"{OWL}ObjectProperty"}, AxiomKind.LOGICAL),
-        ({f"{OWL}TransitiveProperty"}, AxiomKind.LOGICAL),
+        (f"{EX}p", set(), AxiomKind.LOGICAL),  # undeclared and no annotation property: a property assertion
+        (f"{EX}p", {ANNOTATION}, AxiomKind.ANNOTATION),
+        (f"{EX}p", {ANNOTATION, OBJECT}, AxiomKind.ANNOTATION),
+        (f"{EX}p", {OBJECT}, AxiomKind.LOGICAL),
+        (f"{RDFS}comment", {ANNOTATION}, AxiomKind.ANNOTATION),
+        (f"{RDFS}comment", {EntityType.DATA_PROPERTY}, AxiomKind.LOGICAL),  # a built-in declared a data property
+        (f"{OWL}x", set(), None),
     ],
 )
-def test_property_assertion_kind(types: set[str], kind: AxiomKind) -> None:
-    """Check that a triple's predicate makes it an annotation assertion or a property assertion as its types say."""
-    counts = count_axioms({(f"{EX}p", None): 3}, {}, {}, {}, {f"{EX}p": types})
-    assert counts == Counter({kind: 3})
+def test_property_assertion_kind(iri: str, kinds: set[EntityType], kind: AxiomKind | None) -> None:
+    """Check that a triple's predicate makes it an annotation assertion or a property assertion as `entity` says."""
+    counts = count_axioms({(iri, None): 3}, {}, {}, {}, {iri: kinds})
+    assert counts == (Counter({kind: 3}) if kind else Counter())
 
 
 def test_adjustments() -> None:
     """Check the corrections: annotation property axioms and datatype definitions move; the others add or subtract."""
     triples = {(f"{RDFS}subPropertyOf", None): 5, (f"{OWL}equivalentClass", None): 4}
     adjustments = {"datatype_definition": 1, "symmetric": 1, "node": 3}
-    # An annotation property's axioms move; a punned one's, or an undeclared property's, stay logical.
+    # An annotation property's axioms move; a punned one's, or another property's, stay logical.
     property_axioms = {f"{EX}note": 2, f"{EX}punned": 1, f"{EX}undeclared": 1}
-    types = {
-        f"{EX}note": {f"{OWL}AnnotationProperty"},
-        f"{EX}punned": {f"{OWL}AnnotationProperty", f"{OWL}ObjectProperty"},
-    }
-    counts = count_axioms(triples, {}, adjustments, property_axioms, types)
+    kinds = {f"{EX}note": {ANNOTATION}, f"{EX}punned": {ANNOTATION, OBJECT}}
+    counts = count_axioms(triples, {}, adjustments, property_axioms, kinds)
     assert counts == Counter(
         {AxiomKind.LOGICAL: 9 - 2 - 1 - 1 + 3, AxiomKind.ANNOTATION: 2, AxiomKind.DATATYPE_DEFINITION: 1}
     )
@@ -179,7 +181,7 @@ def test_vocabulary_not_axioms() -> None:
         (f"{RDF}type", f"{OWL}Ontology"): 1,
         (f"{RDFS}comment", None): 2,
     }
-    counts = count_axioms(triples, {(f"{RDFS}comment", None): 1}, {}, {}, {})
+    counts = count_axioms(triples, {(f"{RDFS}comment", None): 1}, {}, {}, {f"{RDFS}comment": {ANNOTATION}})
     assert counts == Counter({AxiomKind.ANNOTATION: 1})
 
 

@@ -70,7 +70,7 @@ def schema_version(path: Path) -> int:
 def test_store_migrates_new_database(data_dir: Path) -> None:
     """Check that a new database is created at the latest schema version, with no job."""
     store = JobStore(data_dir / "sub" / STATE_DB)
-    assert schema_version(store.path) == len(browl.jobs.MIGRATIONS) == 10
+    assert schema_version(store.path) == len(browl.jobs.MIGRATIONS) == 11
     assert store.read() == JobState()
 
 
@@ -384,11 +384,12 @@ def test_store_migrates_version_8(data_dir: Path) -> None:
 
 
 async def test_stage_results_recorded(data_dir: Path) -> None:
-    """Check that the imports, triple counts and prefixes the stages set are stored, also when a stage fails."""
+    """Check that the imports, declarations, triple counts and prefixes the stages set are stored, also on failure."""
     imports = [ImportResult("http://a/", None, None, 3), ImportResult("file:/x", "http://a/", "not allowed")]
 
     async def listing(context: JobContext) -> None:
         context.imports = imports
+        context.declared_annotation_properties = frozenset({"http://a/note"})
 
     async def loading(context: JobContext) -> None:
         context.triples = 7
@@ -404,6 +405,7 @@ async def test_stage_results_recorded(data_dir: Path) -> None:
     stored = JobStore(data_dir / STATE_DB).read()
     assert (stored.failed_stage, stored.imports, stored.triples) == (Stage.PRE_CACHING, tuple(imports), 7)
     assert stored.prefixes == {"ex": "http://example.org/"}
+    assert stored.declared_annotation_properties == {"http://a/note"}
     assert stored.dropped_imports == [imports[1]]
     assert imports[1].dropped and not imports[0].dropped
 
@@ -996,6 +998,7 @@ READY = JobState(
     imports=(ImportResult("http://example.org/i", triples=2),),
     triples=5,
     prefixes={"ex": "http://example.org/"},
+    declared_annotation_properties=frozenset({"http://example.org/note"}),
 )
 """A job that reached ready, whose pre-caching a restart may re-run."""
 
@@ -1046,8 +1049,9 @@ async def test_rebuild(data_dir: Path) -> None:
         context.imports,
         context.triples,
         context.prefixes,
+        context.declared_annotation_properties,
         context.started_at,
-    ) == (3, Reasoner.ELK, list(READY.imports), 5, READY.prefixes, STARTED)
+    ) == (3, Reasoner.ELK, list(READY.imports), 5, READY.prefixes, READY.declared_annotation_properties, STARTED)
     for state in runner.state, JobStore(data_dir / STATE_DB).read():
         assert (state.generation, state.stage, state.started_at, state.ready_generation, state.site) == (
             3,

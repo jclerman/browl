@@ -1715,6 +1715,12 @@
             },
             "title": "Types",
             "type": "array"
+          },
+          "undeclared": {
+            "default": false,
+            "description": "Whether it's an annotation property the ontology uses but doesn't declare, though OWL 2 DL requires it to; never a built-in one, such as `rdfs:label`.",
+            "title": "Undeclared",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2206,6 +2212,21 @@
             "description": "Its representative's name.",
             "title": "Name",
             "type": "string"
+          },
+          "undeclared": {
+            "default": false,
+            "description": "Whether its representative is an annotation property the ontology uses but doesn't declare, though OWL 2 DL requires it to.",
+            "title": "Undeclared",
+            "type": "boolean"
+          },
+          "undeclared_equivalents": {
+            "default": [],
+            "description": "The IRIs of the `equivalents` that are such annotation properties; a declared member doesn't make the others declared.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Undeclared Equivalents",
+            "type": "array"
           }
         },
         "required": [

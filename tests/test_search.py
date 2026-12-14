@@ -40,6 +40,7 @@ from tests.helpers import (
     VALUES_END,
     VALUES_HEADER,
     connect,
+    entities_results,
     fuseki,
     job,
     make_settings,
@@ -78,7 +79,7 @@ async def build(settings: Settings, values: Sequence[Value], declared: Sequence[
     asserted = dict.fromkeys((entity, p, literal) for entity, _, p, literal in rows)
     subs = dict.fromkeys((p, n) for _, n, p, _ in rows if p != n)
     bodies = (name_result(*rows), values_result(*asserted), sub_result(*subs))
-    async with fuseki(ONTOLOGY_RESULT, entity_result(*found), *bodies) as http:
+    async with fuseki(ONTOLOGY_RESULT, *entities_results(entity_result(*found)), *bodies) as http:
         await pre_caching_stage(job(settings, 1), http, hooks=HOOKS_USED)
 
 

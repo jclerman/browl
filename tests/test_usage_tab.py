@@ -405,6 +405,15 @@ def test_annotations(client: TestClient) -> None:
     assert annotations_shown(panel(client, "Seed").text) == ["[rdfs:seeAlso: :Seed]"] * 3
 
 
+def test_annotation_property_linked(client: TestClient) -> None:
+    """Check that an axiom annotation's property links to its page, as `rdfs:seeAlso` does on Seed's tab.
+
+    It's a built-in one, used on Fruit's axioms, so the entities hook gives it a row (U-55).
+    """
+    seed = panel(client, "Seed").text
+    assert seed.count('<a href="/www.w3.org/2000/01/rdf-schema#seeAlso"') == 3
+
+
 def annotation_pairs(axiom: owl.AnyAxiom) -> list[tuple[str, str]]:
     """Return an axiom's annotations' properties and values: an IRI, or a literal's lexical form."""
     pairs = []

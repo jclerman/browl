@@ -816,6 +816,7 @@ def test_entity_hash_iri(client: TestClient) -> None:
         "name": "Hash",
         "href": "/vocab#H",
         "types": ["class"],
+        "undeclared": False,
         "equivalents": [],
         "more_equivalents": False,
     }
@@ -839,6 +840,30 @@ def test_entity_equivalents(client: TestClient) -> None:
     header = get(client, "entity", iri=ex("Same"))
     assert [each["iri"] for each in header["equivalents"]] == [ex("Alias"), ex("Alias2")]
     assert get(client, "entity", iri=ex("Top"))["curie"] == "ex:Top"
+
+
+def test_undeclared_annotation_properties(app: FastAPI) -> None:
+    """Check that an undeclared annotation property is marked so, in its header and as a node, and isn't counted.
+
+    A built-in one used, such as `rdfs:comment`, isn't marked, and is counted (U-55).
+    """
+    comment = f"{RDFS}comment"
+    entities = [(ex(name), ANNOTATION_PROPERTY) for name in ("note", "loose")] + [(comment, ANNOTATION_PROPERTY)]
+    names = {comment: ("rdfs:comment", "rdfs:comment")}
+    edges = [(ex("loose"), f"{RDFS}subPropertyOf", ex("note"))]
+    stage = derived_stage(entities, ex("onto"), "Onto", names=names, edges=edges, undeclared=[ex("loose")])
+    with TestClient(app) as client:
+        app.state.jobs.register(Stage.PRE_CACHING, stage)
+        client.portal.call(app.state.jobs.start)
+        client.portal.call(app.state.jobs.wait)
+        assert get(client, "entity", iri=ex("loose"))["undeclared"] is True
+        header = get(client, "entity", iri=comment)
+        assert (header["name"], header["curie"], header["undeclared"]) == ("rdfs:comment", "rdfs:comment", False)
+        [child] = get(client, "entity/children", iri=ex("note"))["items"]
+        assert (child["iri"], child["undeclared"]) == (ex("loose"), True)
+        roots = get(client, "tree/annotation-properties/roots")["items"]
+        assert [(root["iri"], root["undeclared"]) for root in roots] == [(ex("note"), False), (comment, False)]
+        assert get(client, "ontology")["entity_counts"] == {"annotation-property": 2}
 
 
 def test_more_equivalents(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
