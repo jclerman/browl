@@ -27,6 +27,7 @@ import jpype
 from pydantic import ValidationError
 
 from browl import owl
+from browl.annotation_properties import BUILT_IN, EXCLUDED_NAMESPACES
 from browl.fuseki import FusekiClient, ResultTooLargeError, SparqlError, filled_query
 from browl.nesting import MAX_ANNOTATION_DEPTH, MAX_DEPTH, annotation_sources
 from browl.owl import EntityKind
@@ -167,6 +168,43 @@ async def fetch_fragment(
     if left_out == LeftOut.TOO_MANY:
         logger.warning("Showing the axioms of %s without their annotations, which are too many", logged_iri(iri))
     return Fragment(triples, annotation_triples, left_out)
+
+
+def fragment_predicates(ntriples: bytes, iri: str) -> dict[str, bool]:
+    """Return the predicates of an entity's own triples in a fragment, outside the vocabularies but for built-ins.
+
+    Each comes with whether it has an object that isn't a literal: an IRI or blank node. They're the properties of the
+    entity's assertions that the OWLAPI may type only by their use (`with_declarations`). A line that isn't a triple
+    is left for the OWLAPI to report.
+    """
+    subject = f"<{iri}>"
+    found: dict[str, bool] = {}
+    for line in ntriples.decode("utf-8", "replace").splitlines():
+        if not line.startswith(subject):
+            continue
+        try:
+            found_subject, predicate, object_ = ntriples_terms(line)
+        except RDFSyntaxError:
+            continue
+        property_ = predicate[1:-1]
+        if found_subject != subject or property_ in BUILT_IN or property_.startswith(EXCLUDED_NAMESPACES):
+            continue
+        found[property_] = found.get(property_, False) or not object_.startswith('"')
+    return found
+
+
+def with_declarations(fragment: Fragment, logical: Mapping[str, bool]) -> Fragment:
+    """Return a fragment with declarations of the undeclared object and data properties it uses (`logical`).
+
+    The entities hook decided their kinds from the whole ontology (`browl.annotation_properties`), which the OWLAPI
+    doesn't see in a fragment: without a declaration it would read their assertions as annotations. Each is declared
+    an object property if any of its objects isn't a literal, else a data property.
+    """
+    if not logical:
+        return fragment
+    kinds = {True: f"{OWL}ObjectProperty", False: f"{OWL}DatatypeProperty"}
+    lines = "".join(f"<{iri}> <{RDF}type> <{kinds[objects]}> .\n" for iri, objects in sorted(logical.items()))
+    return dataclasses.replace(fragment, axioms=fragment.axioms + lines.encode())
 
 
 def _checked_annotations(

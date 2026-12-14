@@ -4,6 +4,7 @@ The entity's annotations (`browl.annotations`), with their axiom annotations, an
 concurrently; one derived-database lookup gives the links for both.
 """
 
+import asyncio
 import itertools
 import logging
 import sqlite3
@@ -26,8 +27,8 @@ from browl.annotations import (
     group_annotations,
     shown_annotations,
 )
-from browl.axioms import LeftOut, TooManyAxiomsError, fetch_fragment
-from browl.derived import EntityType
+from browl.axioms import LeftOut, TooManyAxiomsError, fetch_fragment, fragment_predicates, with_declarations
+from browl.derived import DerivedReader, EntityType
 from browl.frames import AxiomGroup, KindGroups, by_kind, frame_groups
 from browl.fuseki import SparqlError
 from browl.jobs import JobState
@@ -390,6 +391,11 @@ async def _read_axioms(request: Request, generation: int, iri: str, graphs: tupl
         fragment = await fetch_fragment(
             request.app.state.sparql, dataset_name(generation), iri, graphs, max_bytes=settings.render_max_bytes
         )
+        predicates = await asyncio.to_thread(fragment_predicates, fragment.axioms, iri)
+        if predicates:
+            reader: DerivedReader = request.app.state.derived
+            logical = await reader.read(generation, lambda connection: undeclared_logical(connection, predicates))
+            fragment = with_declarations(fragment, logical)
         left_out = fragment.annotations_left_out
         try:
             axioms = await renderer.entity_axioms(key, fragment.ntriples, iri)
@@ -411,6 +417,18 @@ async def _read_axioms(request: Request, generation: int, iri: str, graphs: tupl
         logger.exception("Couldn't show the axioms of %s", logged_iri(iri))
         return ReadAxioms(None)
     return ReadAxioms(axioms, annotations_left_out=left_out)
+
+
+def undeclared_logical(connection: sqlite3.Connection, predicates: Mapping[str, bool]) -> dict[str, bool]:
+    """Return the predicates (`browl.axioms.fragment_predicates`) with no row in `entity`: undeclared logical ones.
+
+    An undeclared property used as a predicate has an annotation-property row unless it's an object or data property.
+    """
+    listed: set[str] = set()
+    for batch in itertools.batched(list(predicates), LOOKUP_BATCH):
+        rows = connection.execute(f"SELECT iri FROM entity WHERE iri IN ({', '.join('?' * len(batch))})", batch)
+        listed.update(iri for (iri,) in rows)
+    return {iri: objects for iri, objects in predicates.items() if iri not in listed}
 
 
 def read_equivalents(connection: sqlite3.Connection, iri: str) -> tuple[list[IRI], bool]:
