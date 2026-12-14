@@ -203,10 +203,19 @@ input[type="file"]:hover::file-selector-button {
   background: color-mix(in srgb, var(--accent) 16%, var(--surface));
 }
 
-/* A form's main action: a secondary button with the accent's border and text, so it stands out without a fill. */
+/* A form's main action: the accent's border and text, on a faint tint of it, so it stands out without a fill. */
 .button.primary {
   border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
   color: var(--accent);
+}
+
+.button.primary:hover {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+
+.button.primary:active {
+  background: color-mix(in srgb, var(--accent) 20%, var(--surface));
 }
 
 /* One that removes something: secondary, in the danger color. */
