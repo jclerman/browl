@@ -476,6 +476,14 @@ async def search_page(request: Request) -> Response:
     if normalized:
         results = await backend.search(generation, query)
     root = link_root(request.scope)
+    named = named_hit(results.hits) if not asked.suggest and asked.page == 1 else None
+    if named is not None:  # read only its link, not the other hits'
+        iri = results.hits[named].iri
+        links = await read_derived(
+            request, lambda connection: read_entity_links(connection, [iri], prefix, root), state
+        )
+        if (location := links[iri].href) is not None:
+            return Response(status_code=303, headers={"Location": location})
 
     labels = {choice.iri: choice.label for choice in choices}
 
@@ -488,9 +496,6 @@ async def search_page(request: Request) -> Response:
         ]
 
     hits = await read_derived(request, read, state)
-    named = named_hit(results.hits) if not asked.suggest and asked.page == 1 else None
-    if named is not None and (location := hits[named].link.href) is not None:
-        return Response(status_code=303, headers={"Location": location})
     if asked.suggest:
         context = {"hits": hits, "blank": False, "all_results": href(request, with_query(page_path, _params(asked)))}
         return templates.TemplateResponse(request, "search_suggestions.html", context, headers=PANEL_HEADERS)

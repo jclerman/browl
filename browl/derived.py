@@ -208,9 +208,9 @@ INDEXES: dict[str, tuple[str, ...]] = {
         "CREATE UNIQUE INDEX IF NOT EXISTS entity_iri_type ON entity (iri, type)",
         "CREATE INDEX IF NOT EXISTS entity_path ON entity (path, fragment)",
     ),
-    # Search by CURIE, exact or by prefix, per type (`browl.search`, U-21), which P-40's tree URLs can use too. Created
-    # by the names hook once it has set the CURIEs, after `entity`'s other indexes: on NCBITaxon, setting them with the
-    # index in place took 13 s longer than building it afterwards (research/P-52).
+    # Search by CURIE, exact or by prefix, per type (`browl.search`, U-21). Created by the names hook once it has set
+    # the CURIEs, after `entity`'s other indexes: on NCBITaxon, setting them with the index in place took 13 s longer
+    # than building it afterwards (research/P-52).
     "entity.curie": ("CREATE INDEX IF NOT EXISTS entity_type_curie ON entity (type, curie)",),
     # An individual's types, in name order (`type_index`), for the members' lines (`browl.individuals`).
     "member": ("CREATE INDEX IF NOT EXISTS member_individual ON member (individual, type_index)",),

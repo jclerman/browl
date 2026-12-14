@@ -13,8 +13,17 @@ from fastapi import FastAPI
 from browl import search, search_page
 from browl.derived import EntityType, NotCurrentError
 from browl.pages import MAX_NAME_CHARS
-from browl.search import MAX_QUERY_CHARS, SearchQuery, SearchResults
-from browl.search_page import COUNT_TO, LAST_PAGE, PAGE_SIZE, Marked, _split, marked_length, value_offset
+from browl.search import MAX_QUERY_CHARS, MatchedBy, SearchHit, SearchQuery, SearchResults
+from browl.search_page import (
+    COUNT_TO,
+    LAST_PAGE,
+    PAGE_SIZE,
+    Marked,
+    _split,
+    marked_length,
+    named_hit,
+    value_offset,
+)
 from tests.helpers import TestClient, derived_stage, make_app
 from tests.test_trees import loaded
 
@@ -893,8 +902,15 @@ def test_results_say_how_ids_matched(id_client: TestClient) -> None:
         Hit("ex:heartwall", "heart wall", "Class", "/heartwall", "ex:heartwall", "CURIE"),
         Hit(None, "ex:heart notes", "Class", "/notes", "ex:notes", "rdfs:label"),
     ]
-    hits = results(id_client, [("q", ex("heart")), ("type", "named_individual")]).hits
-    assert hits == []
+    assert results(id_client, [("q", ex("pun"))]).hits == [
+        Hit(ex("pun"), "punned", "Class, Named individual", "/pun", "ex:pun", "IRI")
+    ]
+
+
+def test_suggestions_iri_first(id_client: TestClient) -> None:
+    """Check that the autocomplete lists the entity an IRI names, with the IRI as its matched value, marked."""
+    hits = suggest(id_client, ex("heart"))
+    assert (hits.hits, hits.marks) == ([Hit(ex("heart"), "heart muscle", "Class", "/heart")], [ex("heart")])
 
 
 GO_PAGE = "/purl.obolibrary.org/obo/GO_0008150"
@@ -925,3 +941,61 @@ def test_results_list_curie_words(id_client: TestClient) -> None:
     assert results(id_client, [("q", "0008")]).hits == [
         Hit("GO:0008150", "biological_process", "Class", GO_PAGE, "GO:0008150", "CURIE")
     ]
+
+
+def test_redirect_under_root_path() -> None:
+    """Check that a CURIE that names one entity opens its page under the app's root path."""
+    app = make_app(EXTRA_PREFIXES={"ex": EX, "GO": GO})
+    with loaded(app, id_stage(), root_path="/root") as client:
+        response = client.get(SEARCH, params={"q": "ex:heart"}, follow_redirects=False)
+        assert (response.status_code, response.headers["Location"]) == (303, "/root/heart")
+
+
+def test_redirect_reads_only_its_link(id_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that opening a named entity's page doesn't first read how the results page would show every hit."""
+    monkeypatch.setattr(search_page, "shown_hits", None)
+    response = id_client.get(SEARCH, params={"q": "ex:heart"}, follow_redirects=False)
+    assert (response.status_code, response.headers["Location"]) == (303, "/heart")
+
+
+@pytest.fixture
+def edge_client() -> Iterator[TestClient]:
+    """Yield a test client for an app with a hash IRI, an IRI outside the base URL, and a prefix for the ontology."""
+    app = make_app(EXTRA_PREFIXES={"ex": EX, "onto": ex("onto"), "oth": "http://other.org/"})
+    entities = [(ex("doc#part"), EntityType.CLASS), ("http://other.org/thing", EntityType.CLASS)]
+    stage = derived_stage([*entities, (ex("ontoHeart"), EntityType.CLASS)], ontology_iri=ex("onto"), curies=True)
+    with loaded(app, stage) as test_client:
+        yield test_client
+
+
+@pytest.mark.parametrize(("text", "location"), [("ex:doc#part", "/doc#part"), ("oth:thing", "/other.org/thing")])
+def test_redirect_to_hash_or_fallback(edge_client: TestClient, text: str, location: str) -> None:
+    """Check that a CURIE opens a hash IRI's page at its fragment, and a page outside the base URL at its path."""
+    response = edge_client.get(SEARCH, params={"q": text}, follow_redirects=False)
+    assert (response.status_code, response.headers["Location"]) == (303, location)
+
+
+def test_empty_local_part_lists(edge_client: TestClient) -> None:
+    """Check that a prefix and colon, the ontology's IRI, lists the prefix's CURIEs rather than open the ontology."""
+    assert results(edge_client, [("q", "onto:")]).hits == [
+        Hit("onto:Heart", ex("ontoHeart"), "Class", "/ontoHeart", "onto:Heart", "CURIE")
+    ]
+
+
+def id_hit(by: MatchedBy, exact: bool = True, iri: str = "urn:a") -> SearchHit:
+    """Return a hit of one type, by what it matched by."""
+    return SearchHit(iri, (EntityType.CLASS,), "x", None, None, exact, 0, by)
+
+
+@pytest.mark.parametrize(
+    ("hits", "named"),
+    [
+        ([id_hit(MatchedBy.CURIE), id_hit(MatchedBy.VALUE, iri="urn:b")], 0),  # a label that's the CURIE
+        ([id_hit(MatchedBy.VALUE), id_hit(MatchedBy.IRI, iri="urn:b")], 1),
+        ([id_hit(MatchedBy.IRI), id_hit(MatchedBy.CURIE, iri="urn:b")], None),  # an IRI that's another's CURIE
+        ([id_hit(MatchedBy.CURIE, exact=False)], None),
+    ],
+)
+def test_named_hit(hits: list[SearchHit], named: int | None) -> None:
+    """Check that the one entity named exactly by CURIE or IRI is found, whatever values match exactly, and only one."""
+    assert named_hit(hits) == named

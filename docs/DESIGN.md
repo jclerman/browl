@@ -810,7 +810,7 @@ are documented in [`SCHEMA.md`](SCHEMA.md):
 | `edge` | Parent → child per hierarchy (classes; each property type), between equivalence-group representatives | The edges query (subclass, sub-property and equivalent-class triples): 20–21 s on NCBITaxon, 3.02 M rows. The whole hook, which also groups, counts and inserts `equiv_group` and `counts`, takes about 42 s and 0.9 GB, and `edge`, `counts` and their index 164 MiB; on Uberon and HPO, 0.5 s ([P-12 findings](../research/P-12/README.md)) |
 | `annotation_value`, `search_property`, `sub_property` | Every string value of each annotation property, under the property it's asserted with; each property, name-like or prose, searched by default or not, with its value count; and each property's sub-properties, transitively ([2.6](#26-search), P-42) | The annotation values query and a sub-property path query: on NCBITaxon, 9.77 M values, about 2 minutes for the query ([P-42 findings](../research/P-42/README.md)), and 295 MiB, with a 114 MiB index by entity |
 | `search_value`, `search_lane`, `common_value` | The search index (P-19): each name-like value that isn't empty once normalized, keyed in the order search ranks values within a _lane_ (the values of one entity type, property, language, and whole value or word), and each lane with its longest value; and the values too common to list, counted by type ([2.6](#26-search)) | `annotation_value` and `entity`, in SQLite: on NCBITaxon, 107 s and 957 MiB for its 3.7 M values that aren't common (P-42), where its 3.03 M labels took 46 s and 828 MiB ([P-41 findings](../research/P-41/README.md)) |
-| `search_local_part` | The local parts of the entities' CURIEs, normalized, by type, so a query matches a CURIE's local part as a word ([2.6](#26-search), CURIEs and IRIs) | `entity.curie`, in SQLite, by the search hook: on NCBITaxon, 4.5 s and 104 MiB for 3.03 M CURIEs ([P-52 findings](../research/P-52/README.md)) |
+| `search_local_part` | The local parts of the entities' CURIEs, normalized, by type, so a query matches a CURIE's local part as a word ([2.6](#26-search), CURIEs and IRIs) | `entity.curie`, in SQLite, by the search hook: on NCBITaxon, 4.5 s and 104 MiB for 3.03 M CURIEs, 72 MiB as `NCBITaxon:…` ([P-52 findings](../research/P-52/README.md)) |
 | `equiv_group` | Entity → group representative, for groups of more than one | Union-find over `owl:equivalentClass` between named classes, and over cycles of edges (below) |
 | `counts` | Per node: immediate children, distinct descendants | `edge`, in Python (below) |
 | `root` | Each hierarchy's roots, which the tree pages start from (P-18) | `edge`, in Python: found on demand, they'd take a scan of `counts` and a lookup in `edge` per node, 1–2 s on NCBITaxon |
@@ -1234,21 +1234,25 @@ name properties' ([P-42 findings](../research/P-42/README.md)).
 query searches (they aren't values), but only of the types it allows; the JSON API's search does too
 ([P-52 findings](../research/P-52/README.md)).
 
-- **Exact:** the text, without surrounding whitespace, is looked up as an IRI in `entity`, and, if it's a CURIE with
-  one of the site's prefixes (`prefix`: the built-in ones, overridden by the ontology's, overridden by `EXTRA_PREFIXES`;
-  [2.7](#27-display-names)), as the IRI it expands to. So any prefix for a namespace works (`obo:GO_0008150` finds
-  `GO:0008150`), as do built-ins such as `rdfs:comment` (P-51). A CURIE's prefix is case-sensitive, but one typed in
-  another case is taken if only one prefix matches it, case ignored (`go:` for `GO:`; not `EX:` if the site has both
-  `ex` and `Ex`); the rest must match as it is. As for `NAME_PROPERTIES`, text whose rest starts with `//` is an IRI,
-  not a CURIE. The entity found comes before every value match, with "CURIE" or "IRI" in place of a property.
+- **Exact:** the text, without surrounding whitespace, is looked up as an IRI in `entity` if it has a colon, and, if
+  it's a CURIE with one of the site's prefixes (`prefix`: the built-in ones, overridden by the ontology's, overridden
+  by `EXTRA_PREFIXES`; [2.7](#27-display-names)), as the IRI it expands to. So any prefix for a namespace works
+  (`obo:GO_0008150` finds `GO:0008150`), as do built-ins such as `rdfs:comment` (P-51). A CURIE's prefix is
+  case-sensitive, but one typed in another case is taken if only one prefix matches it, case ignored (`go:` for `GO:`;
+  not `EX:` if the site has both `ex` and `Ex`); the rest must match as it is. Prefix names are compared in NFKC
+  (full-width `ｒｄｆ` is `rdf`). As for `NAME_PROPERTIES`, text whose rest starts with `//` is an IRI, not a CURIE. A
+  CURIE with no local part (`ex:`) names nothing, even if its namespace is an entity's IRI, such as the ontology's (2.7
+  needs a proper prefix), but it completes. The entity found comes before every value match, with "CURIE" or "IRI" in
+  place of a property.
 - **Partial:** a CURIE with a known prefix also completes: after the exact value matches come the entities whose CURIE
   (`entity.curie`, the one their pages show) starts with it, by CURIE, then the value prefix matches. Each type allowed
   is one seek of `entity_type_curie` (type, CURIE), merged, so `obo:`, which 3.03 M of NCBITaxon's CURIEs start with,
   reads only those it returns or counts. A CURIE by another prefix for the same namespace completes none (`obo:GO_0008`
   finds no `GO:` CURIEs). Ordered by CURIE, not shortest first, which would sort every match: `NCBITaxon:96` then
-  `NCBITaxon:960`; most ontologies' IDs are of one length.
-- **Prefix and local part as words** (P-52). For text without a colon, a CURIE's prefix and its local part (after the
-  colon) are two words, each of which the text can start; both kinds of match rank after every value match (Ranking,
+  `NCBITaxon:960`; most ontologies' IDs are of one length. Text that ends in whitespace completes no CURIE, as none
+  has whitespace.
+- **Prefix and local part as words** (P-52). A CURIE's local part (after the colon) is a word, which the text can
+  start; for text without a colon, so is its prefix. Both kinds of match rank after every value match (Ranking,
   rule 0), and neither is exact, so neither opens a page.
   - **The prefix:** text that starts the names of some of the site's prefixes (`r`, `rdf`) completes their CURIEs,
     each prefix's as a partial CURIE does (`rdf` completes `rdf:` and `rdfs:`), merged by CURIE. The prefixes are
@@ -1261,20 +1265,15 @@ query searches (they aren't values), but only of the types it allows; the JSON A
     `NCBITaxon:9606` with `EXTRA_PREFIXES` giving `NCBITaxon`. `search_local_part` (type, normalized local part,
     entity), filled by the search hook from `entity.curie`, holds them in key order, so each type allowed is one seek,
     merged, ordered by local part as completions are by CURIE.
-  - **Why after the values:** the prefix is the CURIE's start, which would rank with whole values by rule 2, but a few
-    letters start a prefix whose CURIEs are most of the ontology: `o` would list `obo:NCBITaxon_…` above every label
-    starting with "O", and `go` `GO:` CURIEs above "Golgi apparatus". A local part is a later word, so it ranks with
-    the word matches; as a CURIE isn't any property's value, its lane comes after every property's word lanes (rule 3
-    ranks lanes by property), and so after every value; then the prefix completions, as a match from the CURIE's start
-    that the visitor is least likely to mean. Text with a colon completes as a CURIE instead (Partial, above), and is
-    still matched against local parts, though few have a colon.
+  - **Why after the values:** a few letters start a prefix whose CURIEs are most of the ontology, so ranked with
+    whole values (rule 2), `o` would list `obo:NCBITaxon_…` above every label starting with "O". A local part is a
+    later word, but of no property, so it ranks after every property's word lanes (rule 3); the prefix completions,
+    least likely meant, come last.
 - **Going to the page:** the results page opens the entity's page instead when the text names exactly one entity
   (2.9, Search); a punned IRI, with several, is listed.
 - **Measured** on NCBITaxon: at most 3.6 ms at p50, and 14 ms for a cold first run, whether by CURIE, prefix, local
   part, IRI or none; the autocomplete's worst p95 is 11 ms (`9606`). `entity_type_curie` takes 104 MiB, built in
-  2.6 s once the CURIEs are set; `search_local_part` 104 MiB with `obo:NCBITaxon_…` CURIEs (72 MiB with
-  `NCBITaxon:…`), built in 4.5 s. Normalizing its 3.03 M local parts took 2.4 s of that until `browl.names.normalize`
-  took a short cut for ASCII text.
+  2.6 s once the CURIEs are set.
 
 **Ranking** _(Q9, Q10)_, in order:
 
@@ -2871,12 +2870,12 @@ Settled in P-33:
 - **Search.** `match=exact|all`, default `exact`: a result's value is the whole query (after normalization, so
   case-insensitively), on any searched property, so "chest" matches an entity whose synonym is "Chest", not one labeled
   "chest wall", or the query is the entity's CURIE or IRI (2.6, CURIEs and IRIs), which comes first; `all` adds prefix
-  matches, and CURIEs that start with the query, as the web search shows. The web search is unchanged. `type=` and `property=`
-  (repeated, at most `MAX_SEARCH_PROPERTIES`, 100, else 400) filter as in U-10, and with no `property=` the same
-  properties are searched as by the web search. Each result gives the entity, the value matched, the property it matched
-  through (IRI and display name, e.g. `rdfs:label`, exact synonym; none for a CURIE or IRI), what it matched by
-(`matched_by`: `value`, `curie` or `iri`) and whether the match is exact. No autocomplete
-  route.
+  matches, CURIEs that start with the query, and CURIEs whose local part or prefix does, as the web search shows. The
+  web search is unchanged. `type=` and `property=` (repeated, at most `MAX_SEARCH_PROPERTIES`, 100, else 400) filter
+  as in U-10, and with no `property=` the same properties are searched as by the web search. Each result gives the
+  entity, the value matched, the property it matched through (IRI and display name, e.g. `rdfs:label`, exact synonym;
+  none for a CURIE or IRI), what it matched by (`matched_by`: `value`, `curie` or `iri`) and whether the match is
+  exact. No autocomplete route.
 - **Access.** The routes marked API require an API token (`Authorization: Bearer …`) or an admin's session cookie
   (for Swagger UI's "Try it out" on the same site); for now a token is valid only while its owner is an admin
   ([2.11](#211-authentication-and-admins)). Later, an "api-access" permission on a role of its own (name TBD) replaces
@@ -3109,7 +3108,7 @@ go into this document.
 | P-43 | Sticky search filters: kept in the browser on request, used by the navigation bar's box, with a "Filtered" link to the search page, where they're shown and cleared (2.9) | U-48 | P-20 | Done | [#133](https://github.com/jclerman/browl/issues/133) |
 | P-44 | Admin search settings: name properties and their order, language ranking, properties left out, which are prose and which are searched by default, stored per ontology IRI over the environment's defaults; a settings page from the ontology's properties and languages; applied by pre-caching into a new file beside the served one (2.6, Proposed) | A-11, O-13 | P-22, P-42 | To do | [#134](https://github.com/jclerman/browl/issues/134) |
 | P-46 | Prose search: an FTS5 index of the prose properties' values, ranked by BM25, searched when chosen; the results page shows its hits apart from name matches, with the matched words marked (2.6, Proposed) | U-50 | P-42 | To do | [#140](https://github.com/jclerman/browl/issues/140) |
-| P-52 | Search by CURIE or IRI: an exact one finds its entity first, a partial CURIE completes, on by default; submitting one that names one entity opens its page; an index on `entity.curie` (shared with P-40), measured on NCBITaxon against N-2 (2.6; [P-52 findings](../research/P-52/README.md)) | U-21 | P-11, P-19, P-20 | Done | [#244](https://github.com/jclerman/browl/issues/244) |
+| P-52 | Search by CURIE or IRI: an exact one finds its entity first, a partial CURIE completes; submitting one that names one entity opens its page; an index on `entity.curie` (shared with P-40), measured on NCBITaxon against N-2 (2.6; [P-52 findings](../research/P-52/README.md)) | U-21 | P-11, P-19, P-20 | Done | [#244](https://github.com/jclerman/browl/issues/244) |
 | P-33 | JSON API over the pages' data: routes under `api/v1/` returning the models the pages render, and API tokens (2.8, 2.11, 2.13) | U-42 | P-16, P-17, P-18, P-19, P-27, P-38, P-47, P-48, P-49 | Done | [#76](https://github.com/jclerman/browl/issues/76) |
 | P-21 | Page cache keyed by generation | O-10, N-3 | P-16 | To do | [#40](https://github.com/jclerman/browl/issues/40) |
 | P-22 | Google sign-in, admin-route protection, dev no-auth mode (cancelling a job: P-36) | A-1, O-6, O-7 | P-6 | Done | [#17](https://github.com/jclerman/browl/issues/17) |

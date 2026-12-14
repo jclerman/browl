@@ -5401,7 +5401,7 @@
     },
     "/_browl/api/v1/search": {
       "get": {
-        "description": "Return a page of search results, best first, each with the value and property it matched through.\n\nAn entity whose IRI or CURIE the query is comes first; with `match=all`, the entities whose CURIEs start with it\nfollow the exact matches.\n\nThe total counts at most `MAX_COUNT` results, and paging stops `MAX_OFFSET` results deep.",
+        "description": "Return a page of search results, best first, each with the value and property it matched through.\n\nAn entity whose IRI or CURIE the query is comes first. With `match=all`, the entities whose CURIEs start with it\nfollow the exact matches; after the value matches come those whose CURIE's local part starts with it, then, for a\nquery without a colon, those whose CURIE's prefix does.\n\nThe total counts at most `MAX_COUNT` results, and paging stops `MAX_OFFSET` results deep.",
         "operationId": "search__browl_api_v1_search_get",
         "parameters": [
           {

@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from browl import search as search_module
 from browl.derived import SCHEMA, DerivedReader, EntityType
 from browl.names import name_property_iris
-from browl.precache.core import Hook
+from browl.precache.core import Hook, PreCacheContext, hook
 from browl.precache.entities import entities
 from browl.precache.keys import build_keys
 from browl.precache.names import names
@@ -1222,3 +1222,110 @@ async def test_completions_seek_the_index(data_dir: Path) -> None:
     assert [detail for *_, detail in plan] == [
         "SEARCH entity USING INDEX entity_type_curie (type=? AND curie>? AND curie<?)"
     ]
+
+
+async def test_empty_local_part_not_exact(data_dir: Path) -> None:
+    """Check that a CURIE with no local part names nothing, though its namespace is the ontology's IRI, but completes.
+
+    So `onto:` neither finds the ontology exactly nor opens its page (§2.7 needs a proper prefix).
+    """
+    settings = make_settings()
+    await build_ids(settings, [(f"{EX}ontoHeart", "Class")], prefixes={"onto": f"{EX}onto"})
+    assert id_hits(settings, "onto:") == [(f"{EX}ontoHeart", "onto:Heart", MatchedBy.CURIE, False)]
+    assert id_hits(settings, "onto:", exact=True) == []
+
+
+@pytest.mark.parametrize(("text", "found"), [("rdf ", []), ("rdfs:lab ", []), ("\uff52\uff44\uff46", ["rdfs:label"])])
+async def test_prefix_text_normalized(data_dir: Path, text: str, found: list[str]) -> None:
+    """Check that text ending in whitespace, a finished word, completes no CURIE, and that prefixes match in NFKC."""
+    settings = make_settings()
+    await build_ids(settings, [(f"{EX}heart", "Class")])
+    assert [value for _, value, by, _ in id_hits(settings, text) if by is MatchedBy.CURIE] == found
+
+
+async def test_prefix_counts_read_once(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a query matches the prefixes' names without counting them again, as they're counted per generation."""
+    settings = make_settings()
+    await build_ids(settings, [(f"{EX}heart", "Class")])
+    with closing(connect(settings, 1, HOOKS_USED)) as connection:
+        fixed = search_module._Fixed.read(connection)
+        monkeypatch.setattr(search_module, "Counter", None)
+        hits = search(connection, query(settings, "RDF"), fixed).hits  # matched with case ignored
+    assert [hit.value for hit in hits] == ["rdfs:label"]
+
+
+async def test_default_prefix(data_dir: Path) -> None:
+    """Check that a CURIE with the empty default prefix (`:heart`) finds its entity, and completes."""
+    settings = make_settings()
+    await build_ids(settings, [(f"{EX}heart", "Class"), (f"{EX}heartwall", "Class")], prefixes={"": EX})
+    assert id_hits(settings, ":heart") == [
+        (f"{EX}heart", ":heart", MatchedBy.CURIE, True),
+        (f"{EX}heartwall", ":heartwall", MatchedBy.CURIE, False),
+    ]
+
+
+async def test_prefix_precedence(data_dir: Path) -> None:
+    """Check that the ontology's prefixes override the built-in ones, and `EXTRA_PREFIXES` the ontology's."""
+    settings = make_settings(EXTRA_PREFIXES={"ex": f"{EX}other/"})
+    entities = [(f"{EX}heart", "Class"), (f"{EX}other/heart", "Class")]
+    await build_ids(settings, entities, prefixes={"ex": EX, "rdfs": EX})
+    assert id_hits(settings, "rdfs:heart", exact=True) == [(f"{EX}heart", "rdfs:heart", MatchedBy.CURIE, True)]
+    assert id_hits(settings, "ex:heart", exact=True) == [(f"{EX}other/heart", "ex:heart", MatchedBy.CURIE, True)]
+
+
+def entity_seeks(settings: Settings, text: str) -> int:
+    """Return how many times a query looks up an IRI in `entity`."""
+    statements: list[str] = []
+    with closing(connect(settings, 1, HOOKS_USED)) as connection:
+        connection.set_trace_callback(statements.append)
+        search(connection, query(settings, text))
+    return sum("FROM entity WHERE iri = " in statement for statement in statements)
+
+
+async def test_iri_needs_a_colon(data_dir: Path) -> None:
+    """Check that text without a colon isn't looked up as an IRI, as no IRI lacks one."""
+    settings = make_settings()
+    await build_hearts(settings)
+    assert entity_seeks(settings, "heart") == 0
+    assert entity_seeks(settings, "ex:heart") == 2  # as an IRI, and as the CURIE's
+
+
+async def test_long_local_part(data_dir: Path) -> None:
+    """Check that text longer than a local part's key, once normalized, matches no local part that shares the key."""
+    settings = make_settings()
+    local = "fi" * (MAX_QUERY_CHARS // 2) + "x"
+    await build_ids(settings, [(f"{EX}{local}", "Class")], prefixes={"ex": EX})
+    assert [value for _, value, _, _ in id_hits(settings, "fi" * 10)] == [f"ex:{local}"]
+    # Normalizing turns each ligature into two letters, so the text is a key's length and a letter more.
+    assert id_hits(settings, "ﬁ" * (MAX_QUERY_CHARS // 2) + "f") == []
+
+
+async def test_local_parts_seek_the_index(data_dir: Path) -> None:
+    """Check that matching local parts seeks `search_local_part`, joined to `entity` by id, rather than scanning."""
+    settings = make_settings()
+    await build_hearts(settings)
+    with closing(connect(settings, 1, HOOKS_USED)) as connection:
+        plan = connection.execute(f"EXPLAIN QUERY PLAN {search_module._LOCAL_PARTS}", ("class", "he", "hf")).fetchall()
+    assert [detail for *_, detail in plan] == [
+        "SEARCH l USING PRIMARY KEY (type=? AND normalized>? AND normalized<?)",
+        "SEARCH entity USING INTEGER PRIMARY KEY (rowid=?)",
+    ]
+
+
+async def test_curie_index_after_names(data_dir: Path) -> None:
+    """Check that `entity_type_curie` exists once the names hook has run, for the hooks after it to use."""
+    settings = make_settings()
+    seen: list[set[str]] = []
+
+    @hook()
+    async def after_names(context: PreCacheContext) -> None:
+        rows = await context.db.run(
+            lambda connection: connection.execute("SELECT name FROM sqlite_schema WHERE type = 'index'").fetchall()
+        )
+        seen.append({name for (name,) in rows})
+
+    context = job(settings, 1)
+    found = entities_results(entity_result((f"{EX}heart", "Class")), predicates=[RDFS_LABEL])
+    async with fuseki(ONTOLOGY_RESULT, *found, name_result()) as http:
+        await pre_caching_stage(context, http, hooks=(entities, names, after_names))
+    assert "entity_type_curie" in seen[0]

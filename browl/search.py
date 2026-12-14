@@ -6,6 +6,7 @@ Only this module knows the search engine (N-5): pre-caching calls `BACKEND.index
 import heapq
 import itertools
 import sqlite3
+import unicodedata
 from abc import ABC, abstractmethod
 from collections import Counter
 from collections.abc import Generator, Iterable, Iterator, Mapping, Sequence
@@ -108,8 +109,7 @@ class MatchedBy(StrEnum):
 
     Attributes:
         VALUE: An annotation value.
-        CURIE: The entity's CURIE: one that expands to its IRI, with the site's prefixes, or for a match of its
-            start, its prefix or its local part, the CURIE its pages show (`entity.curie`).
+        CURIE: The entity's CURIE, as the query gives it or as its pages show it (`entity.curie`).
         IRI: The entity's IRI.
     """
 
@@ -496,13 +496,13 @@ class _Match(NamedTuple):
 class _IdMatch(NamedTuple):
     """A match by an entity's CURIE or IRI: its IRI, the CURIE or IRI matched (`SearchHit.value`), and which.
 
-    `local` says whether it matched the CURIE's local part, rather than its start.
+    `word_start` is where the match starts in the normalized value (`SearchHit.word_start`), a local part's start.
     """
 
     iri: str
     value: str
     by: MatchedBy
-    local: bool = False
+    word_start: int = 0
 
 
 _MATCHES = (
@@ -523,7 +523,7 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
     comes before them all, and the entities whose CURIEs start with it come after the exact matches, by CURIE
     (`_curie`, `_exact_ids`, `_curie_completions`). After every value come the entities whose CURIE's local part
     starts with the text, as a later word (`_local_part_matches`), then, for text without a colon, those whose CURIE's
-    prefix does (`_prefix_completions`).
+    prefix does (`_prefix_completions`). Text that ends in whitespace, a finished word, completes no CURIE.
 
     Args:
         connection: A connection to the derived database.
@@ -541,6 +541,7 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
     kinds = [kind for kind in EntityType if query.types is None or kind in query.types]
     typed = query.text.strip()
     curie = _curie(typed, fixed.prefixes)
+    completes = not query.text[-1].isspace()  # a CURIE has no whitespace, so text that ends in it completes none
     wanted = max(query.offset + query.limit + 1, query.count_to)  # one more, to tell whether there are more
     best: dict[str, tuple[_Match | _IdMatch, bool]] = {}
 
@@ -582,11 +583,13 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
         (exact_matches, True),
     ]
     if not query.exact:
+        starts = [str(curie)] if curie and completes else []
+        prefixed = _prefix_completions(typed, fixed.prefixes) if completes else []
         sources += [
-            (_curie_completions(connection, [str(curie)] if curie else [], kinds), False),
+            (_curie_completions(connection, starts, kinds), False),
             (prefix_matches(), False),
-            (_local_part_matches(connection, text, kinds), False),
-            (_curie_completions(connection, _prefix_completions(typed, fixed.prefixes), kinds), False),
+            (_local_part_matches(connection, text, kinds, fixed.prefixes.local_starts), False),
+            (_curie_completions(connection, prefixed, kinds), False),
         ]
     for source, exact in sources:
         if take(source, exact):
@@ -604,8 +607,7 @@ def _hit(
 ) -> SearchHit:
     """Return a match as a hit, with its types; a word row's with its whole value (`_with_value`)."""
     if isinstance(match, _IdMatch):
-        start = len(normalize(match.value.partition(":")[0] + ":")) if match.local else 0
-        return SearchHit(match.iri, types, match.value, None, None, exact, start, match.by)
+        return SearchHit(match.iri, types, match.value, None, None, exact, match.word_start, match.by)
     if match.lane.word and len(match.value) == KEY_CHARS:
         match = _with_value(connection, match)
     return SearchHit(match.iri, types, match.value, match.lane.iri, match.language, exact, match.word_start)
@@ -623,78 +625,116 @@ class _Curie(NamedTuple):
         return f"{self.name}:{self.local}"
 
 
-def _curie(text: str, prefixes: Mapping[str, str]) -> _Curie | None:
+@dataclass(frozen=True)
+class _Prefixes:
+    """The site's CURIE prefixes (`prefix`), as search matches their names; built once per generation (`_Fixed`).
+
+    A name is matched in NFKC, as is the text, so `rdf` in full-width letters is `rdf`. Case counts, but a name the text
+    matches only with case ignored is taken if no other name differs from it only in case: `go` matches `GO`, unless
+    the site also has `Go`.
+
+    Attributes:
+        namespaces: Each prefix's name with its namespace.
+        names: Each name, with it in NFKC, and that case-folded, by name.
+        folds: How many names each case-folded name is that of.
+        local_starts: Each name with where a CURIE's local part starts in the CURIE normalized (`normalize`).
+    """
+
+    namespaces: dict[str, str]
+    names: tuple[tuple[str, str, str], ...]
+    folds: Counter[str]
+    local_starts: dict[str, int]
+
+    @classmethod
+    def of(cls, namespaces: dict[str, str]) -> "_Prefixes":
+        """Return the prefixes with these namespaces, by name."""
+        keys = {name: _nfkc(name) for name in namespaces}
+        names = tuple(sorted((name, key, key.casefold()) for name, key in keys.items()))
+        folds = Counter(folded for _, _, folded in names)
+        return cls(namespaces, names, folds, {name: len(normalize(f"{name}:")) for name in namespaces})
+
+    def matching(self, text: str, whole: bool) -> list[str]:
+        r"""Return the names that are the text, or with `whole` false, that start with it, sorted.
+
+        Examples:
+            >>> prefixes = _Prefixes.of(dict.fromkeys(["GO", "rdf", "rdfs", "ex", "Ex"], ""))
+            >>> prefixes.matching("rdf", whole=False), prefixes.matching("RDF", whole=False)
+            (['rdf', 'rdfs'], ['rdf', 'rdfs'])
+            >>> prefixes.matching("e", whole=False), prefixes.matching("EX", whole=False)
+            (['ex'], [])
+            >>> prefixes.matching("go", whole=True), prefixes.matching("g", whole=True)
+            (['GO'], [])
+            >>> prefixes.matching("\uff52\uff44\uff46", whole=True)  # full-width
+            ['rdf']
+        """
+        key = _nfkc(text)
+        folded = key.casefold()
+
+        def fits(name: str, start: str) -> bool:
+            return name == start if whole else name.startswith(start)
+
+        return [
+            name
+            for name, name_key, name_folded in self.names
+            if fits(name_key, key) or (fits(name_folded, folded) and self.folds[name_folded] == 1)
+        ]
+
+
+def _nfkc(text: str) -> str:
+    """Return text in NFKC, as prefix names are matched (`_Prefixes`)."""
+    return unicodedata.normalize("NFKC", text)
+
+
+def _curie(text: str, prefixes: _Prefixes) -> _Curie | None:
     """Return search text as a CURIE with one of the site's prefixes (§2.7); None if it isn't one.
 
-    A CURIE's prefix is case-sensitive, but one typed in another case is taken if it's the only prefix that matches it,
-    case ignored (`go:` for `GO:`, unless the site also has `Go:`). The rest must match as it is. As in
-    `browl.names.expand_curie`, text whose rest starts with `//` is an IRI, not a CURIE.
+    Its prefix is matched by `_Prefixes.matching`; the rest must match as it is. As in `browl.names.expand_curie`,
+    text whose rest starts with `//` is an IRI, not a CURIE.
 
     Args:
         text: The text, without surrounding whitespace.
-        prefixes: The site's prefixes, each name with its namespace (`prefix`).
+        prefixes: The site's prefixes.
 
     Examples:
-        >>> prefixes = {"GO": "http://purl.obolibrary.org/obo/GO_", "ex": "http://example.org/", "Ex": "http://e/"}
-        >>> str(_curie("go:0008150", prefixes)), _curie("EX:a", prefixes), _curie("http://example.org/a", prefixes)
+        >>> prefixes = _Prefixes.of({"GO": "http://purl.obolibrary.org/obo/GO_", "ex": "http://e.org/", "Ex": "e:"})
+        >>> str(_curie("go:0008150", prefixes)), _curie("EX:a", prefixes), _curie("http://e.org/a", prefixes)
         ('GO:0008150', None, None)
     """
     prefix, colon, local = text.partition(":")
     if not colon or local.startswith("//"):
         return None
-    names = _prefix_names(prefix, prefixes, whole=True)
+    names = prefixes.matching(prefix, whole=True)
     if len(names) != 1:
         return None
-    return _Curie(names[0], prefixes[names[0]], local)
+    return _Curie(names[0], prefixes.namespaces[names[0]], local)
 
 
-def _prefix_names(text: str, prefixes: Iterable[str], whole: bool) -> list[str]:
-    """Return the names of the site's prefixes that are the text, or with `whole` false, that start with it, sorted.
-
-    Case counts, but a prefix the text matches only with case ignored is taken if no other prefix differs from it only
-    in case (`_curie`): `go` matches `GO`, unless the site also has `Go`.
-
-    Examples:
-        >>> names = ["GO", "rdf", "rdfs", "ex", "Ex"]
-        >>> _prefix_names("rdf", names, whole=False), _prefix_names("RDF", names, whole=False)
-        (['rdf', 'rdfs'], ['rdf', 'rdfs'])
-        >>> _prefix_names("e", names, whole=False), _prefix_names("EX", names, whole=False)
-        (['ex'], [])
-        >>> _prefix_names("go", names, whole=True), _prefix_names("g", names, whole=True)
-        (['GO'], [])
-    """
-    names = list(prefixes)
-    folded = text.casefold()
-    folds = Counter(name.casefold() for name in names)
-
-    def fits(name: str, start: str) -> bool:
-        return name == start if whole else name.startswith(start)
-
-    return sorted(
-        name for name in names if fits(name, text) or (fits(name.casefold(), folded) and folds[name.casefold()] == 1)
-    )
-
-
-def _prefix_completions(text: str, prefixes: Iterable[str]) -> list[str]:
+def _prefix_completions(text: str, prefixes: _Prefixes) -> list[str]:
     """Return what the CURIEs that text without a colon completes start with: each prefix that starts with it, colon.
 
-    The prefixes are matched by `_prefix_names`. Text with a colon completes none this way, but as a CURIE (`_curie`).
+    The prefixes are matched by `_Prefixes.matching`. Text with a colon completes none this way, but as a CURIE
+    (`_curie`).
 
     Examples:
-        >>> _prefix_completions("rdf", ["rdf", "rdfs", "owl"]), _prefix_completions("rdf:", ["rdf"])
+        >>> prefixes = _Prefixes.of(dict.fromkeys(["rdf", "rdfs", "owl"], ""))
+        >>> _prefix_completions("rdf", prefixes), _prefix_completions("rdf:", prefixes)
         (['rdf:', 'rdfs:'], [])
     """
     if ":" in text:
         return []
-    return [f"{name}:" for name in _prefix_names(text, prefixes, whole=False)]
+    return [f"{name}:" for name in prefixes.matching(text, whole=False)]
 
 
 def _exact_ids(
     connection: sqlite3.Connection, text: str, curie: _Curie | None, kinds: Sequence[EntityType]
 ) -> Generator[_IdMatch]:
-    """Yield the entity whose IRI is the text, then the one the text names as a CURIE, if of the types allowed."""
-    candidates = [(text, text, MatchedBy.IRI)]
-    if curie is not None:
+    """Yield the entity whose IRI is the text, then the one the text names as a CURIE, if of the types allowed.
+
+    Text without a colon is no IRI. A CURIE with no local part (`ex:`) names no entity, as a CURIE needs a proper
+    prefix of the IRI (§2.7), though its namespace may be an entity's IRI, such as the ontology's.
+    """
+    candidates = [(text, text, MatchedBy.IRI)] if ":" in text else []
+    if curie is not None and curie.local:
         candidates.append((curie.namespace + curie.local, str(curie), MatchedBy.CURIE))
     for iri, value, by in candidates:
         found = connection.execute("SELECT type FROM entity WHERE iri = ?", (iri,)).fetchall()
@@ -702,48 +742,63 @@ def _exact_ids(
             yield _IdMatch(iri, value, by)
 
 
+_CURIE_STARTS = "SELECT curie, iri FROM entity WHERE type = ? AND curie >= ? AND curie < ? ORDER BY curie"
+"""The entities of a type whose CURIEs start with a key, by CURIE: a seek of the `entity_type_curie` index."""
+
+_LOCAL_PARTS = (
+    "SELECT l.normalized, entity.curie, entity.iri FROM search_local_part AS l JOIN entity ON entity.id = l.entity"
+    " WHERE l.type = ? AND l.normalized >= ? AND l.normalized < ? ORDER BY l.normalized, l.entity"
+)
+"""The entities of a type whose CURIE's local part, normalized, starts with a key, by local part: a seek of
+`search_local_part`."""
+
+
 def _curie_completions(
     connection: sqlite3.Connection, keys: Sequence[str], kinds: Sequence[EntityType]
 ) -> Generator[_IdMatch]:
     """Yield the entities of the types allowed whose CURIEs (`entity.curie`) start with any of the keys, by CURIE.
 
-    One seek of the `entity_type_curie` index per key and type, merged, so the matches are never sorted. A CURIE is
-    the one pages show, so a CURIE with another prefix for the same namespace completes none of them.
+    One seek per key and type, merged (`_merged`). A CURIE is the one pages show, so a CURIE with another prefix for
+    the same namespace completes none of them.
     """
-    with ExitStack() as cursors:
-        streams = []
-        for key in keys:
-            for kind in kinds:
-                cursor = connection.execute(
-                    "SELECT curie, iri FROM entity WHERE type = ? AND curie >= ? AND curie < ? ORDER BY curie",
-                    (kind, key, key + LAST_CHAR),
-                )
-                cursors.callback(cursor.close)
-                streams.append(cursor)
-        for value, iri in heapq.merge(*streams, key=lambda row: row[0]):
+    params = [(kind, key, key + LAST_CHAR) for key in keys for kind in kinds]
+    with closing(_merged(connection, _CURIE_STARTS, params)) as rows:
+        for value, iri in rows:
             yield _IdMatch(iri, value, MatchedBy.CURIE)
 
 
-def _local_part_matches(connection: sqlite3.Connection, text: str, kinds: Sequence[EntityType]) -> Generator[_IdMatch]:
+def _local_part_matches(
+    connection: sqlite3.Connection, text: str, kinds: Sequence[EntityType], starts: Mapping[str, int]
+) -> Generator[_IdMatch]:
     """Yield the entities of the types allowed whose CURIE's local part starts with normalized text, by local part.
 
-    One seek of `search_local_part` per type, merged, as `_curie_completions` does. Ties, the same local part under
-    different prefixes, keep the order of their entities' ids.
+    One seek per type, merged (`_merged`). Ties, the same local part under different prefixes, keep the order of their
+    entities' ids. A local part's key holds at most `MAX_QUERY_CHARS` characters, so longer text, which normalizing
+    can make, matches none, as it matches no value's word row.
+
+    Args:
+        connection: A connection to the derived database.
+        text: The text, normalized.
+        kinds: The types allowed.
+        starts: Each prefix's name with where its CURIEs' local parts start (`_Prefixes.local_starts`).
     """
-    key = text[:MAX_QUERY_CHARS]
+    with closing(_merged(connection, _LOCAL_PARTS, [(kind, text, text + LAST_CHAR) for kind in kinds])) as rows:
+        for _, curie, iri in rows:
+            yield _IdMatch(iri, curie, MatchedBy.CURIE, starts[curie.partition(":")[0]])
+
+
+def _merged(connection: sqlite3.Connection, sql: str, params: Iterable[Sequence[object]]) -> Generator[tuple[str, ...]]:
+    """Yield the rows of a query run with each set of parameters, merged by their first column, which each is sorted by.
+
+    Each cursor is read as its rows are needed, and closed when the generator is.
+    """
     with ExitStack() as cursors:
         streams = []
-        for kind in kinds:
-            cursor = connection.execute(
-                "SELECT l.normalized, entity.curie, entity.iri FROM search_local_part AS l"
-                " JOIN entity ON entity.id = l.entity"
-                " WHERE l.type = ? AND l.normalized >= ? AND l.normalized < ? ORDER BY l.normalized, l.entity",
-                (kind, key, key + LAST_CHAR),
-            )
+        for each in params:
+            cursor = connection.execute(sql, each)
             cursors.callback(cursor.close)
             streams.append(cursor)
-        for _, curie, iri in heapq.merge(*streams, key=lambda row: row[0]):
-            yield _IdMatch(iri, curie, MatchedBy.CURIE, local=True)
+        yield from heapq.merge(*streams, key=lambda row: row[0])
 
 
 def _with_value(connection: sqlite3.Connection, match: _Match) -> _Match:
@@ -772,14 +827,14 @@ class _Fixed:
         lanes: Every lane, as (type, property id, language rank, word, longest length) (`search_lane`).
         common: Every common value, as (property id, value, type, normalized value, entities, entities of the type)
             (`common_value`).
-        prefixes: The site's CURIE prefixes, each name with its namespace (`prefix`).
+        prefixes: The site's CURIE prefixes (`prefix`).
     """
 
     properties: tuple[tuple[int, SearchProperty], ...]
     subs: dict[int, tuple[int, ...]]
     lanes: tuple[tuple[str, int, int, int, int], ...]
     common: tuple[tuple[int, str, str, str, int, int], ...]
-    prefixes: dict[str, str]
+    prefixes: _Prefixes
 
     @classmethod
     def read(cls, connection: sqlite3.Connection) -> "_Fixed":
@@ -810,7 +865,7 @@ class _Fixed:
             {property_id: tuple(found) for property_id, found in subs.items()},
             tuple(connection.execute("SELECT type, property, language_rank, word, max_length FROM search_lane")),
             tuple(connection.execute("SELECT property, value, type, normalized, entities, of_type FROM common_value")),
-            dict(connection.execute("SELECT prefix, namespace FROM prefix")),
+            _Prefixes.of(dict(connection.execute("SELECT prefix, namespace FROM prefix"))),
         )
 
 

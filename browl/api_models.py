@@ -66,8 +66,7 @@ class MatchedBy(Documented, StrEnum):
 
     Attributes:
         VALUE: An annotation value.
-        CURIE: The entity's CURIE: one that expands to its IRI with the site's prefixes, or for a match of its start,
-            its prefix or its local part, the CURIE its page shows.
+        CURIE: The entity's CURIE, as the query gives it or as its page shows it.
         IRI: The entity's IRI.
     """
 
