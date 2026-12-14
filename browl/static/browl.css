@@ -203,15 +203,20 @@ input[type="file"]:hover::file-selector-button {
   background: color-mix(in srgb, var(--accent) 16%, var(--surface));
 }
 
+/* A form's main action: tinted with the accent, as the type badges are, rather than filled with it. */
 .button.primary {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: light-dark(#ffffff, #1a1c1e); /* 5.7:1, dark 6.8:1 */
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--surface));
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--accent);
 }
 
 .button.primary:hover {
-  border-color: color-mix(in srgb, var(--accent) 85%, var(--fg));
-  background: color-mix(in srgb, var(--accent) 85%, var(--fg));
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--surface));
+  background: color-mix(in srgb, var(--accent) 20%, var(--surface));
+}
+
+.button.primary:active {
+  background: color-mix(in srgb, var(--accent) 26%, var(--surface));
 }
 
 /* One that removes something: secondary, in the danger color. */
