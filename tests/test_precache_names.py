@@ -1,5 +1,6 @@
 """Tests for the names pre-caching hook (P-11): prefixes, name values, CURIEs and display names."""
 
+import re
 from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
@@ -8,7 +9,7 @@ import httpx2
 import pytest
 
 from browl.fuseki import UNION_GRAPHS
-from browl.jobs import JobContext
+from browl.jobs import JobContext, Stage
 from browl.jobtypes import ImportResult, Reasoner
 from browl.loading import dataset_name, read_upload_prefixes
 from browl.names import BUILTIN_PREFIXES
@@ -36,15 +37,19 @@ from tests.helpers import (
     SUB_HEADER,
     VALUES_END,
     VALUES_HEADER,
+    TestClient,
     connect,
     entities_results,
     entity_result,
     fuseki,
+    iso,
     job,
+    make_app,
     make_settings,
     new_dataset,
     values_of,
 )
+from tests.test_lookup import entity_heading
 
 pytestmark = pytest.mark.anyio
 
@@ -352,3 +357,50 @@ async def test_blank_title_skipped(data_dir: Path) -> None:
     async with fuseki(header, *entities_results(entity_result()), name_result()) as http:
         await pre_caching_stage(job(settings, 1), http, hooks=HOOKS_USED)
     assert entity_names(settings, 1)[(f"{EX}onto", "ontology")] == ("Onto", None)
+
+
+def test_labeled_built_ins_uploaded(
+    jvm: None, data_dir: Path, fuseki_url: str, fuseki_base: Path, jena_home: Path
+) -> None:
+    """Check, through an upload, that built-ins the ontology labels are shown by name and CURIE everywhere (U-55).
+
+    `labeled-built-ins.ttl` labels `rdfs:comment` "Note" and `rdfs:label` "Name", leaves `rdfs:seeAlso` unlabeled, and
+    declares none of them: their pages, the Annotations panel, the tree, the home page's count and the JSON API show
+    "Note (rdfs:comment)" and "Name (rdfs:label)", and `rdfs:seeAlso` once. `test_built_in_curie_shown` checks the
+    hook alone, on stand-in results; the OWLAPI renders the pages' frames (`jvm`).
+    """
+    app = make_app(real_stages=True, FUSEKI_URL=fuseki_url, FUSEKI_BASE=str(fuseki_base), JENA_HOME=str(jena_home))
+    with TestClient(app) as client:
+        files = {"ontology": ("labeled-built-ins.ttl", (DATA / "labeled-built-ins.ttl").read_bytes())}
+        assert client.post("/_browl/admin/upload", data={"reasoner": "none"}, files=files).status_code == 200
+        assert client.portal is not None
+        client.portal.call(app.state.jobs.wait)
+        assert app.state.jobs.state.stage == Stage.READY
+
+        def built_in(fragment: str) -> str:
+            path = "/www.w3.org/2000/01/rdf-schema"
+            return client.get("/_browl/hash", params={"path": path, "fragment": fragment}).text
+
+        pages = {fragment: built_in(fragment) for fragment in ("comment", "label", "seeAlso")}
+        pet = client.get("/_browl/hash", params={"path": "/labeled-built-ins", "fragment": "Pet"}).text
+        home = client.get("/").text
+        tree = client.get("/_browl/tree/annotation-properties").text
+        api = client.get("/_browl/api/v1/entity", params={"iri": f"{RDFS}comment"}).json()
+    for fragment, name in [
+        ("comment", "Note (rdfs:comment)"),
+        ("label", "Name (rdfs:label)"),
+        ("seeAlso", "rdfs:seeAlso"),
+    ]:
+        assert entity_heading(name) in pages[fragment], fragment
+        assert f"<title>{iso(name)} · {iso('Labeled built-ins')}</title>" in pages[fragment], fragment
+    links = [
+        '<a href="/www.w3.org/2000/01/rdf-schema#label"><bdi>Name (rdfs:label)</bdi></a>',
+        '<a href="/www.w3.org/2000/01/rdf-schema#comment"><bdi>Note (rdfs:comment)</bdi></a>',
+        '<a href="/www.w3.org/2000/01/rdf-schema#seeAlso"><bdi>rdfs:seeAlso</bdi></a>',
+    ]
+    panel = pet[pet.index('<h2 id="annotations-heading">') :].split("</section>")[0]
+    assert re.findall(r"<dt>(.*?)</dt>", panel) == links
+    rows = re.findall(r'<a role="treeitem" id="t-\d+" (href="[^"]*")>(<bdi>.*?</bdi>)</a>', tree)
+    assert [f"<a {href}>{name}</a>" for href, name in rows] == links
+    assert '<dd><a href="/_browl/tree/annotation-properties">Annotation properties</a>: 3</dd>' in home
+    assert (api["name"], api["curie"], api["undeclared"]) == ("Note (rdfs:comment)", "rdfs:comment", False)
