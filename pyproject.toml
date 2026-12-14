@@ -210,6 +210,8 @@ allowed-confusables = ["–"]
 "research/**" = ["D", "T20"]
 # Deployment checks, run in a container, report by printing.
 "docker/**" = ["T20"]
+# The query benchmark reports its timings by printing.
+"scripts/benchmark_queries.py" = ["T20"]
 
 [tool.ruff.lint.pydocstyle]
 # Which docstring style D enforces (Google style, per AGENTS.md).
