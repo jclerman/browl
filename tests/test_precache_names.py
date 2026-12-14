@@ -50,6 +50,7 @@ pytestmark = pytest.mark.anyio
 
 EX = "http://example.org/"
 SKOS = "http://www.w3.org/2004/02/skos/core#"
+RDFS = "http://www.w3.org/2000/01/rdf-schema#"
 PREF_LABEL = f"<{SKOS}prefLabel>"
 HOOKS_USED: Sequence[Hook] = (entities, names)
 
@@ -229,6 +230,25 @@ async def test_property_curies(data_dir: Path) -> None:
         f"{EX}d#p": "d:p",  # named, over the default prefix
         f"{SKOS}p": "yy:p",  # declared, over the built-in skos
         f"{EX}z/p": "zz:p",  # configured, over the declared a
+    }
+
+
+async def test_built_in_curie_shown(data_dir: Path) -> None:
+    """Check that a built-in annotation property's display name is followed by its CURIE, unless it's the CURIE (U-55).
+
+    Another property's label is its name alone.
+    """
+    settings = make_settings()
+    label, comment, note = f"{RDFS}label", f"{RDFS}comment", f"{EX}note"
+    listed = [(iri, "AnnotationProperty") for iri in (label, comment, note)]
+    values = [(label, LABEL, LABEL, '"Definition"'), (note, LABEL, LABEL, '"Note"')]
+    async with fuseki(HEADER + END, *entities_results(entity_result(*listed)), name_result(*values)) as http:
+        await pre_caching_stage(job(settings, 1), http, hooks=HOOKS_USED)
+    found = entity_names(settings, 1)
+    assert {iri: name for (iri, _), (name, _) in found.items() if iri != f"{EX}onto"} == {
+        label: "Definition (rdfs:label)",
+        comment: "rdfs:comment",
+        note: "Note",
     }
 
 
