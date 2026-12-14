@@ -995,6 +995,7 @@ code {
 
 .upload input[type="file"] {
   display: block;
+  width: fit-content; /* as a block, it would fill the line, and take clicks all along it */
   max-width: 100%; /* its button and "No file chosen" fit a phone at a raised font size */
   margin-top: var(--sp-1);
 }
