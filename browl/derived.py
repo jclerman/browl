@@ -316,8 +316,7 @@ class Entity:
         fragment: The fragment of a hash IRI's URL; None for any other.
         display_name: Its display name (DESIGN.md §2.7): its best name value, else its CURIE, else its IRI.
         curie: Its CURIE; None if no prefix covers it.
-        undeclared: Whether it's an annotation property the ontology uses but doesn't declare, though OWL 2 requires it
-            to (U-55); never a built-in one.
+        undeclared: Whether it's an undeclared annotation property (U-55).
     """
 
     id: int
