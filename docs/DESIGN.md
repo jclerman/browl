@@ -73,7 +73,7 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 | **U-50** · Prose properties (definitions, comments, notes) can be searched by full text: a value matches if it has every query word, in any order, and every quoted phrase, its words adjacent and in order; matches rank by relevance. They're searched when chosen on the full results page, which shows their hits apart from name matches. _(P-46)_ | v1 |
 | **U-18** · Named individuals have pages, found by search (with a "Named individual" type filter) and from a list of all individuals by name, which the navigation bar links. Each class page with members lists them, the named individuals with a type assertion naming it (asserted, or inferred where a reasoner ran), in an Individuals tab, with paging; its subclasses' members aren't listed. _(Q17; was Later; P-47, P-48)_ | v1 |
 | **U-35** · Axiom annotations (e.g. cross-references on a synonym or definition) are shown with the annotation value or axiom they annotate, on its line: on the Overview's panels and on every line of the Usage tab. _(was Later; P-49)_ | v1 |
-| **U-55** · Every annotation property the ontology or its imports use (in an annotation assertion, an axiom annotation or an annotation of the ontology itself, or as the super-property of such a property) is an entity, with a page, its Usage tab, and a place in the annotation-property list, whether or not it's declared. OWL 2's built-in annotation properties (`rdfs:label`, `rdfs:comment`, `owl:versionInfo`, …) need no declaration, so they're never flagged. Any other undeclared one, which OWL 2 DL requires to be declared, is marked undeclared on its page and in the list, and loading warns about it. Unused built-ins get no page. The home page's annotation-property count includes the used built-ins and leaves out the undeclared others. _(P-51)_ | v1 |
+| **U-55** · Every annotation property the ontology or its imports use (in an annotation assertion, an axiom annotation or an annotation of the ontology itself, or at either end of a sub-property axiom) is an entity, with a page, its Usage tab, and a place in the annotation-property list, whether or not it's declared. OWL 2's built-in annotation properties (`rdfs:label`, `rdfs:comment`, `owl:versionInfo`, …) need no declaration, so they're never flagged. Any other undeclared one, which OWL 2 DL requires to be declared, is marked undeclared on its page and in the list, and loading warns about it. Unused built-ins get no page. The home page's annotation-property count includes the used built-ins and leaves out the undeclared others. _(P-51)_ | v1 |
 | **U-21** · Search matches entities by their CURIE or IRI, on by default, in the autocomplete and on the results page: an exact CURIE (expanded with the site's prefixes, [2.7](#27-display-names)) or IRI finds its entity first, and a partial CURIE (`GO:0008`, `rdfs:com`) completes. _(Q12 had it optional and off by default; replaced, P-52)_ | v1 |
 | **U-49** · A visitor can choose the order in which properties rank search results, in place of the name properties' order. _(P-42 makes it possible)_ | Later |
 | **U-51** · A view of the individuals organized by their direct types, beside U-18's flat list. | Later |
@@ -1587,9 +1587,16 @@ is (below). Uberon's 67 individuals' pages take 14 ms at p50 and 58 ms at p95, t
 entity, declared or not, with a page at its IRI's URL ([2.3](#23-iri--url-mapping)), Overview and Usage tabs, and a
 place in the annotation-property tree. A property is used if it passes the annotations panel's annotation-property
 test (below) and is the predicate of a triple, whatever its subject: an entity's annotation assertion, an annotation
-on a reified axiom, or one on the ontology itself. An IRI that's the super-property (`rdfs:subPropertyOf`'s object)
-of a used or declared annotation property is used too, transitively. A declared one keeps its row from the entity
-list; the others are added by the entities hook.
+on a reified axiom, or one on the ontology itself. Both ends of an `rdfs:subPropertyOf` triple that pass the test
+are used too, even if neither is used otherwise, as the OWLAPI makes both annotation properties (a
+`SubAnnotationPropertyOf` axiom). A declared one keeps its row from the entity list; the others are added by the
+entities hook ([`research/P-51`](../research/P-51/README.md)):
+
+- **Finding them:** one scan, `SELECT ?property (COUNT(*) AS ?n) { ?s ?property ?o } GROUP BY ?property`, with the
+  test applied in Python to its rows, using a small query of the properties' types; and the `rdfs:subPropertyOf`
+  triples between IRIs. 4 s on NCBITaxon. With imports, the scan reads the default graph and each named graph
+  separately (`{ ?s ?p ?o } UNION { GRAPH ?g { ?s ?p ?o } }`, no default graph given), merging the rows in Python:
+  over `UNION_GRAPHS` it takes 48 s, 5 s this way.
 
 - **Built-ins** (`rdfs:label`, `rdfs:comment`, `owl:versionInfo`, …) need no declaration (OWL 2 Structural
   Specification §5.8.1), so a used one is shown and counted like a declared one, and an unused one gets no page.
@@ -1604,6 +1611,8 @@ list; the others are added by the entities hook.
   [#244](https://github.com/jclerman/browl/issues/244).
 - **Usage tab:** a heavily used built-in's is large (NCBITaxon's `rdfs:label` is on 3.03 M classes), and it's shown
   in full, like a declared property's.
+- **Found by the measurements:** HPO gains `owl:incompatibleWith` (2 triples), NCBITaxon `rdfs:label`, `rdfs:comment`,
+  `owl:deprecated` and `owl:versionInfo`, and Uberon nothing, once the test leaves out SWRL's vocabulary (below).
 
 **Overview tab:**
 
@@ -1628,11 +1637,11 @@ list; the others are added by the entities hook.
   name properties first, in their configured order, then the others alphabetically.
   - **Which triples** _(P-16a)_: one SPARQL query (`browl/sparql/entity-annotations.rq`), run alongside the axioms'
     fetch, reads the entity's triples whose predicate is one of OWL 2's built-in annotation properties (`rdfs:label`,
-    `rdfs:comment`, `rdfs:seeAlso`, `rdfs:isDefinedBy`, `owl:deprecated`, `owl:versionInfo`, …), or any property
-    outside the RDF, RDFS, OWL and XSD vocabularies that isn't declared an object or data property, nor by a
-    characteristic only they have (`owl:TransitiveProperty`, `owl:FunctionalProperty`, …): an undeclared one is read
-    as an annotation property, as the OWLAPI reads one. No `DISTINCT`, which can slow Fuseki: repeats, which only the
-    imports' merge could give, are dropped in Python. Like the axioms' queries, it sees the imports when the
+    `rdfs:comment`, `rdfs:seeAlso`, `rdfs:isDefinedBy`, `owl:deprecated`, `owl:versionInfo`, …), or any property outside
+    the RDF, RDFS, OWL, XSD and SWRL (`swrl:`, `swrlb:`) vocabularies that isn't declared an object or data property,
+    nor by a characteristic only they have (`owl:TransitiveProperty`, `owl:FunctionalProperty`, …): an undeclared one is
+    read as an annotation property, as the OWLAPI reads one. No `DISTINCT`, which can slow Fuseki: repeats, which only
+    the imports' merge could give, are dropped in Python. Like the axioms' queries, it sees the imports when the
     ontology has any. A blank value (an anonymous individual) is left out. Axiom annotations on the assertions (such as
     a definition's references) are read by a second query (Axiom annotations, below).
   - **Why not from the axioms' fragment:** the OWLAPI could list the annotation assertions of the fragment it parses,
