@@ -66,8 +66,8 @@ class MatchedBy(Documented, StrEnum):
 
     Attributes:
         VALUE: An annotation value.
-        CURIE: The entity's CURIE: one that expands to its IRI with the site's prefixes, or for a prefix match, the
-            CURIE its page shows.
+        CURIE: The entity's CURIE: one that expands to its IRI with the site's prefixes, or for a match of its start,
+            its prefix or its local part, the CURIE its page shows.
         IRI: The entity's IRI.
     """
 
@@ -558,7 +558,7 @@ class SearchResult(LinkedEntity):
         property: The property the value is asserted with; None for a match by CURIE or IRI.
         matched_by: What it matched by. One whose IRI or CURIE is the query comes first.
         exact: Whether the value is the whole query, once normalized, rather than a prefix match; for a CURIE or IRI,
-            whether it's the query, without surrounding whitespace, rather than a CURIE that starts with it.
+            whether it's the query, without surrounding whitespace, rather than a CURIE it starts, or a word of one.
     """
 
     types: list[EntityType]

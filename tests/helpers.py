@@ -760,7 +760,8 @@ def derived_stage(
     members hook's types query's rows, (individual IRI, class IRI), from which it fills `member`
     (`browl.precache.members`), always with every named individual under the stand-in. `undeclared` gives the IRIs
     of annotation properties used but not declared (`entity.undeclared`). With `curies`, the job's prefixes are
-    stored, and the CURIEs `names` doesn't give are set from them, as the names hook does (`browl.precache.names`).
+    stored, and the CURIEs `names` doesn't give are set from them, as the names hook does (`browl.precache.names`),
+    and their local parts indexed, as the search hook does (`browl.search.fill_local_parts`).
     """
 
     def build(context: JobContext) -> None:
@@ -777,6 +778,7 @@ def derived_stage(
                 prefixes = curie_prefixes(context.prefixes, settings.extra_prefixes)
                 precache_names.store_prefixes(prefixes, connection)
                 precache_names.set_curies(prefixes, connection)
+                search.fill_local_parts(connection)
             members.create_staging(connection)
             connection.executemany("INSERT INTO member_staging VALUES (?, ?)", types)
             members.fill_staged(connection)

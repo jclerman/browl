@@ -1071,12 +1071,133 @@ async def test_punned_iri_one_hit(data_dir: Path) -> None:
     assert find(settings, f"{EX}pun", types=frozenset({EntityType.DATA_PROPERTY})).hits == ()
 
 
-@pytest.mark.parametrize("text", ["heart", "zz:heart", "ex heart", "ex", "http://example.org/"])
+@pytest.mark.parametrize("text", ["zz:heart", "ex heart", "zz", "http://example.org/"])
 async def test_not_a_curie(data_dir: Path, text: str) -> None:
-    """Check that text that isn't an entity's CURIE or IRI, or the start of a CURIE, finds only values."""
+    """Check that text that isn't an entity's CURIE or IRI, nor starts a CURIE or its local part, finds only values."""
     settings = make_settings()
     await build_hearts(settings)
     assert all(by is MatchedBy.VALUE for _, _, by, _ in id_hits(settings, text))
+
+
+async def build_go(settings: Settings) -> None:
+    """Build two GO classes, one labeled, and a class whose label starts with the prefix's letters."""
+    entities = [(f"{GO}0008150", "Class"), (f"{GO}0009000", "Class"), (f"{EX}golgi", "Class")]
+    labels = [(f"{GO}0008150", '"biological_process"'), (f"{EX}golgi", '"Golgi apparatus"')]
+    await build_ids(settings, entities, labels)
+
+
+@pytest.mark.parametrize("text", ["G", "go", "GO", "Go"])
+async def test_prefix_start_completes(data_dir: Path, text: str) -> None:
+    """Check that text without a colon that starts a prefix's name completes its CURIEs, after every value.
+
+    A prefix that starts with the text only with case ignored is taken, as it's the only one of its name.
+    """
+    settings = make_settings(EXTRA_PREFIXES={"GO": GO})
+    await build_go(settings)
+    assert id_hits(settings, text) == [
+        (f"{EX}golgi", "Golgi apparatus", MatchedBy.VALUE, False),
+        (f"{GO}0008150", "GO:0008150", MatchedBy.CURIE, False),
+        (f"{GO}0009000", "GO:0009000", MatchedBy.CURIE, False),
+    ]
+    assert id_hits(settings, text, exact=True) == []
+    [*_, hit] = find(settings, text).hits
+    assert (hit.word_start, hit.property) == (0, None)
+
+
+@pytest.mark.parametrize("text", ["r", "rdf", "rdfs", "RDFS", "Rdf"])
+async def test_built_in_prefix_start_completes(data_dir: Path, text: str) -> None:
+    """Check that the start of a built-in prefix's name completes its CURIEs: `rdf` completes `rdfs:` ones too."""
+    settings = make_settings()
+    await build_ids(settings, [(f"{EX}heart", "Class")])
+    assert id_hits(settings, text) == [(RDFS_LABEL, "rdfs:label", MatchedBy.CURIE, False)]
+
+
+async def test_prefix_start_case_ambiguous(data_dir: Path) -> None:
+    """Check that a prefix the text starts only case ignored isn't taken if another differs from it only in case."""
+    settings = make_settings(EXTRA_PREFIXES={"Ex": "http://other.org/"})
+    await build_ids(settings, [(f"{EX}heart", "Class"), ("http://other.org/lung", "Class")], prefixes={"ex": EX})
+    classes = frozenset({EntityType.CLASS})
+    assert [value for _, value, _, _ in id_hits(settings, "e", types=classes)] == ["ex:heart"]
+    assert [value for _, value, _, _ in id_hits(settings, "E", types=classes)] == ["Ex:lung"]
+    assert id_hits(settings, "EX") == []
+
+
+def curie_seeks(settings: Settings, text: str) -> int:
+    """Return how many seeks of `entity_type_curie` a query makes."""
+    statements: list[str] = []
+    with closing(connect(settings, 1, HOOKS_USED)) as connection:
+        connection.set_trace_callback(statements.append)
+        search(connection, query(settings, text))
+    return sum("FROM entity WHERE type = " in statement and "curie >=" in statement for statement in statements)
+
+
+async def test_prefix_start_checked_first(data_dir: Path) -> None:
+    """Check that text that starts no prefix's name seeks no CURIEs, and that text that does seeks each such prefix."""
+    settings = make_settings(EXTRA_PREFIXES={"GO": GO})
+    await build_go(settings)
+    assert curie_seeks(settings, "zz") == 0
+    assert curie_seeks(settings, "rdf") == 2 * len(EntityType)  # rdf: and rdfs:
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [("0008", "GO:0008150"), ("0008150", "GO:0008150"), ("lab", "rdfs:label"), ("LABEL", "rdfs:label")],
+)
+async def test_local_part_matches(data_dir: Path, text: str, value: str) -> None:
+    """Check that the start of a CURIE's local part finds it, normalized as values are, as a later word."""
+    settings = make_settings(EXTRA_PREFIXES={"GO": GO})
+    await build_go(settings)
+    [hit] = find(settings, text).hits
+    assert (hit.value, hit.by, hit.exact, hit.property) == (value, MatchedBy.CURIE, False, None)
+    assert hit.word_start == len(value.partition(":")[0]) + 1
+    assert find(settings, text, exact=True).hits == ()
+
+
+async def test_local_part_type_filter(data_dir: Path) -> None:
+    """Check that a local part matches only entities of the types the query allows, by local part, then entity."""
+    settings = make_settings(EXTRA_PREFIXES={"GO": GO})
+    entities = [(f"{GO}0008152", "Class"), (f"{GO}0008150", "ObjectProperty"), (f"{GO}0009000", "Class")]
+    await build_ids(settings, entities)
+    assert [value for _, value, _, _ in id_hits(settings, "000")] == ["GO:0008150", "GO:0008152", "GO:0009000"]
+    classes = frozenset({EntityType.CLASS})
+    assert [value for _, value, _, _ in id_hits(settings, "000", types=classes)] == ["GO:0008152", "GO:0009000"]
+
+
+async def test_curie_matches_rank_after_values(data_dir: Path) -> None:
+    """Check the order: whole values, later words, CURIEs whose local part starts with the text, then whose prefix does.
+
+    An entity found by a value isn't listed again by its CURIE.
+    """
+    settings = make_settings()
+    entities = [(f"{EX}{name}", "Class") for name in ("heart", "exam", "notes", "extra")]
+    labels = [(f"{EX}exam", '"Exam"'), (f"{EX}notes", '"notes on ex"'), (f"{EX}extra", '"Additional"')]
+    await build_ids(settings, entities, labels, {"ex": EX})
+    assert id_hits(settings, "ex", types=frozenset({EntityType.CLASS})) == [
+        (f"{EX}exam", "Exam", MatchedBy.VALUE, False),
+        (f"{EX}notes", "notes on ex", MatchedBy.VALUE, False),
+        (f"{EX}extra", "ex:extra", MatchedBy.CURIE, False),
+        (f"{EX}heart", "ex:heart", MatchedBy.CURIE, False),
+    ]
+    paged = find(settings, "ex", limit=1, offset=2, count_to=10)
+    assert ([hit.iri for hit in paged.hits], paged.more, paged.count) == ([f"{EX}extra"], True, 5)  # and the ontology
+
+
+async def test_local_part_rows(data_dir: Path) -> None:
+    """Check `search_local_part`'s rows: each CURIE's local part normalized, by type; an IRI without one has none."""
+    settings = make_settings()
+    entities = [(f"{EX}Ärzte", "Class"), (f"{EX}Ärzte", "NamedIndividual"), ("urn:x:none", "Class")]
+    await build_ids(settings, entities, prefixes={"ex": EX})
+    with closing(connect(settings, 1, HOOKS_USED)) as connection:
+        rows = connection.execute(
+            "SELECT l.type, l.normalized, entity.iri FROM search_local_part AS l JOIN entity ON entity.id = l.entity"
+            " ORDER BY 1, 2"
+        ).fetchall()
+    assert rows == [
+        ("annotation_property", "label", RDFS_LABEL),
+        ("class", "arzte", f"{EX}Ärzte"),
+        ("named_individual", "arzte", f"{EX}Ärzte"),
+        ("ontology", "onto", f"{EX}onto"),
+    ]
 
 
 async def test_ids_whatever_the_properties(data_dir: Path) -> None:

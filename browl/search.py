@@ -7,6 +7,7 @@ import heapq
 import itertools
 import sqlite3
 from abc import ABC, abstractmethod
+from collections import Counter
 from collections.abc import Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
@@ -68,7 +69,8 @@ class SearchQuery:
 
     A word starts after a character that isn't a letter or digit (`word_starts`),
     within a value's first `MAX_QUERY_CHARS` normalized characters. The text also finds the entity it's the IRI or
-    CURIE of, and the entities whose CURIEs start with it (U-21, `MatchedBy`).
+    CURIE of, and the entities whose CURIEs start with it, or whose CURIE's local part does, as a word; text without a
+    colon also completes the CURIEs whose prefix starts with it (U-21, `MatchedBy`).
 
     Attributes:
         text: What the values, or their later words, start with; leading whitespace is ignored, and a query of only
@@ -106,8 +108,8 @@ class MatchedBy(StrEnum):
 
     Attributes:
         VALUE: An annotation value.
-        CURIE: The entity's CURIE: one that expands to its IRI, with the site's prefixes, or for a prefix match, the
-            CURIE its pages show (`entity.curie`).
+        CURIE: The entity's CURIE: one that expands to its IRI, with the site's prefixes, or for a match of its
+            start, its prefix or its local part, the CURIE its pages show (`entity.curie`).
         IRI: The entity's IRI.
     """
 
@@ -129,7 +131,7 @@ class SearchHit:
         language: That value's language tag, lowercased; None if it has none.
         exact: Whether the value is the whole query, rather than a prefix match.
         word_start: Where in the normalized value (`browl.names.normalize`) the match starts: 0 if the value starts with
-            the query, else the start of the later word that does (`word_starts`).
+            the query, else the start of the later word that does (`word_starts`), or of a CURIE's local part.
         by: What it matched by.
     """
 
@@ -257,9 +259,13 @@ class SqliteSearch(SearchBackend):
 
     @staticmethod
     async def index(context: "PreCacheContext") -> None:
-        """Fill `search_value` and `search_lane` from `annotation_value`'s name-like values (`fill_index`)."""
+        """Fill `search_value` and `search_lane` from `annotation_value`'s name-like values (`fill_index`).
+
+        Then `search_local_part`, from the CURIEs the names hook set (`fill_local_parts`).
+        """
         ranking = context.job.settings.language_ranking
         await context.db.run(lambda connection: fill_index(connection, ranking))
+        await context.db.run(fill_local_parts)
 
     async def search(self, generation: int, query: SearchQuery) -> SearchResults:
         """Return a page of a query's results in a generation (`search`)."""
@@ -351,6 +357,32 @@ def fill_index(connection: sqlite3.Connection, ranking: Sequence[str]) -> None:
             )
     finally:
         connection.execute("DROP TABLE search_key")
+
+
+def fill_local_parts(connection: sqlite3.Connection) -> None:
+    """Fill `search_local_part` from the entities' CURIEs (`entity.curie`): each local part, normalized, by type.
+
+    The local part is what follows the CURIE's first colon, as a prefix's name has none. Its key is normalized as a
+    value's (`browl.names.normalize`), at most `MAX_QUERY_CHARS` characters, as no query compares more; one that
+    normalizes to nothing gets no row. The rows are staged, then inserted in key order, as SQLite sorts them faster
+    than a `WITHOUT ROWID` table takes them out of order.
+    """
+    connection.execute(
+        "CREATE TEMP TABLE local_part_key (type TEXT NOT NULL, normalized TEXT NOT NULL, entity INTEGER NOT NULL)"
+    )
+    try:
+        rows = connection.execute("SELECT type, curie, id FROM entity WHERE curie IS NOT NULL")
+        connection.executemany(
+            "INSERT INTO local_part_key VALUES (?, ?, ?)",
+            (
+                (kind, key, entity)
+                for kind, curie, entity in rows
+                if (key := normalize(curie.partition(":")[2])[:MAX_QUERY_CHARS])
+            ),
+        )
+        connection.execute("INSERT INTO search_local_part SELECT * FROM local_part_key ORDER BY 1, 2, 3")
+    finally:
+        connection.execute("DROP TABLE local_part_key")
 
 
 def _fill_common(connection: sqlite3.Connection) -> None:
@@ -462,11 +494,15 @@ class _Match(NamedTuple):
 
 
 class _IdMatch(NamedTuple):
-    """A match by an entity's CURIE or IRI: its IRI, the CURIE or IRI matched (`SearchHit.value`), and which."""
+    """A match by an entity's CURIE or IRI: its IRI, the CURIE or IRI matched (`SearchHit.value`), and which.
+
+    `local` says whether it matched the CURIE's local part, rather than its start.
+    """
 
     iri: str
     value: str
     by: MatchedBy
+    local: bool = False
 
 
 _MATCHES = (
@@ -485,7 +521,9 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
     rank among themselves by their first `KEY_CHARS` characters. An IRI ranks by its best value; IRIs with the same
     best value keep an order that's arbitrary but the same for every query. An entity whose IRI or CURIE the text is
     comes before them all, and the entities whose CURIEs start with it come after the exact matches, by CURIE
-    (`_curie`, `_exact_ids`, `_curie_completions`).
+    (`_curie`, `_exact_ids`, `_curie_completions`). After every value come the entities whose CURIE's local part
+    starts with the text, as a later word (`_local_part_matches`), then, for text without a colon, those whose CURIE's
+    prefix does (`_prefix_completions`).
 
     Args:
         connection: A connection to the derived database.
@@ -522,27 +560,37 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
     tiers = [list(group) for _, group in itertools.groupby(lanes, key=_Lane.tier)]
     key_length = min(len(text), KEY_CHARS)
 
-    def matches(tier: list[_Lane], length: int) -> Iterator[_Match]:
+    def matches(tier: list[_Lane], length: int) -> Generator[_Match]:
         return _tier_matches(connection, tier, text[:KEY_CHARS], length)
 
     whole = [tier for tier in tiers if not tier[0].word]
     exact_matches = (match for tier in whole for match in matches(tier, key_length) if match.normalized == text)
-    completions = _curie_completions(connection, curie, kinds)
-    done = take(_exact_ids(connection, typed, curie, kinds), exact=True) or take(exact_matches, exact=True)
-    if not done and not query.exact and not take(completions, exact=False):
+
+    def prefix_matches() -> Generator[_Match]:
         for tier in tiers:
             # A word row whose key is the query itself isn't an exact match, as the value is longer.
             word = tier[0].word
             first = len(text) if word else len(text) + 1
-            lengths = range(min(first, KEY_CHARS), max(lane.max_length for lane in tier) + 1)
-            prefix_matches = (
-                match
-                for length in lengths
-                for match in matches(tier, length)
-                if match.normalized.startswith(text) and (word or match.normalized != text)
-            )
-            if take(prefix_matches, exact=False):
-                break
+            for length in range(min(first, KEY_CHARS), max(lane.max_length for lane in tier) + 1):
+                with closing(matches(tier, length)) as found:
+                    for match in found:
+                        if match.normalized.startswith(text) and (word or match.normalized != text):
+                            yield match
+
+    sources: list[tuple[Generator[_Match | _IdMatch], bool]] = [
+        (_exact_ids(connection, typed, curie, kinds), True),
+        (exact_matches, True),
+    ]
+    if not query.exact:
+        sources += [
+            (_curie_completions(connection, [str(curie)] if curie else [], kinds), False),
+            (prefix_matches(), False),
+            (_local_part_matches(connection, text, kinds), False),
+            (_curie_completions(connection, _prefix_completions(typed, fixed.prefixes), kinds), False),
+        ]
+    for source, exact in sources:
+        if take(source, exact):
+            break
     found = list(best.values())[query.offset : query.offset + query.limit]
     types = _types(connection, [match.iri for match, _ in found], query.types)
     hits = tuple(_hit(connection, match, exact, types[match.iri]) for match, exact in found)
@@ -556,7 +604,8 @@ def _hit(
 ) -> SearchHit:
     """Return a match as a hit, with its types; a word row's with its whole value (`_with_value`)."""
     if isinstance(match, _IdMatch):
-        return SearchHit(match.iri, types, match.value, None, None, exact, 0, match.by)
+        start = len(normalize(match.value.partition(":")[0] + ":")) if match.local else 0
+        return SearchHit(match.iri, types, match.value, None, None, exact, start, match.by)
     if match.lane.word and len(match.value) == KEY_CHARS:
         match = _with_value(connection, match)
     return SearchHit(match.iri, types, match.value, match.lane.iri, match.language, exact, match.word_start)
@@ -593,10 +642,51 @@ def _curie(text: str, prefixes: Mapping[str, str]) -> _Curie | None:
     prefix, colon, local = text.partition(":")
     if not colon or local.startswith("//"):
         return None
-    names = [prefix] if prefix in prefixes else [name for name in prefixes if name.casefold() == prefix.casefold()]
+    names = _prefix_names(prefix, prefixes, whole=True)
     if len(names) != 1:
         return None
     return _Curie(names[0], prefixes[names[0]], local)
+
+
+def _prefix_names(text: str, prefixes: Iterable[str], whole: bool) -> list[str]:
+    """Return the names of the site's prefixes that are the text, or with `whole` false, that start with it, sorted.
+
+    Case counts, but a prefix the text matches only with case ignored is taken if no other prefix differs from it only
+    in case (`_curie`): `go` matches `GO`, unless the site also has `Go`.
+
+    Examples:
+        >>> names = ["GO", "rdf", "rdfs", "ex", "Ex"]
+        >>> _prefix_names("rdf", names, whole=False), _prefix_names("RDF", names, whole=False)
+        (['rdf', 'rdfs'], ['rdf', 'rdfs'])
+        >>> _prefix_names("e", names, whole=False), _prefix_names("EX", names, whole=False)
+        (['ex'], [])
+        >>> _prefix_names("go", names, whole=True), _prefix_names("g", names, whole=True)
+        (['GO'], [])
+    """
+    names = list(prefixes)
+    folded = text.casefold()
+    folds = Counter(name.casefold() for name in names)
+
+    def fits(name: str, start: str) -> bool:
+        return name == start if whole else name.startswith(start)
+
+    return sorted(
+        name for name in names if fits(name, text) or (fits(name.casefold(), folded) and folds[name.casefold()] == 1)
+    )
+
+
+def _prefix_completions(text: str, prefixes: Iterable[str]) -> list[str]:
+    """Return what the CURIEs that text without a colon completes start with: each prefix that starts with it, colon.
+
+    The prefixes are matched by `_prefix_names`. Text with a colon completes none this way, but as a CURIE (`_curie`).
+
+    Examples:
+        >>> _prefix_completions("rdf", ["rdf", "rdfs", "owl"]), _prefix_completions("rdf:", ["rdf"])
+        (['rdf:', 'rdfs:'], [])
+    """
+    if ":" in text:
+        return []
+    return [f"{name}:" for name in _prefix_names(text, prefixes, whole=False)]
 
 
 def _exact_ids(
@@ -613,27 +703,47 @@ def _exact_ids(
 
 
 def _curie_completions(
-    connection: sqlite3.Connection, curie: _Curie | None, kinds: Sequence[EntityType]
+    connection: sqlite3.Connection, keys: Sequence[str], kinds: Sequence[EntityType]
 ) -> Generator[_IdMatch]:
-    """Yield the entities of the types allowed whose CURIEs (`entity.curie`) start with a CURIE's text, by CURIE.
+    """Yield the entities of the types allowed whose CURIEs (`entity.curie`) start with any of the keys, by CURIE.
 
-    One seek of the `entity_type_curie` index per type, merged, so the matches are never sorted. A CURIE is the one
-    pages show, so a CURIE with another prefix for the same namespace completes none of them.
+    One seek of the `entity_type_curie` index per key and type, merged, so the matches are never sorted. A CURIE is
+    the one pages show, so a CURIE with another prefix for the same namespace completes none of them.
     """
-    if curie is None:
-        return
-    key = str(curie)
+    with ExitStack() as cursors:
+        streams = []
+        for key in keys:
+            for kind in kinds:
+                cursor = connection.execute(
+                    "SELECT curie, iri FROM entity WHERE type = ? AND curie >= ? AND curie < ? ORDER BY curie",
+                    (kind, key, key + LAST_CHAR),
+                )
+                cursors.callback(cursor.close)
+                streams.append(cursor)
+        for value, iri in heapq.merge(*streams, key=lambda row: row[0]):
+            yield _IdMatch(iri, value, MatchedBy.CURIE)
+
+
+def _local_part_matches(connection: sqlite3.Connection, text: str, kinds: Sequence[EntityType]) -> Generator[_IdMatch]:
+    """Yield the entities of the types allowed whose CURIE's local part starts with normalized text, by local part.
+
+    One seek of `search_local_part` per type, merged, as `_curie_completions` does. Ties, the same local part under
+    different prefixes, keep the order of their entities' ids.
+    """
+    key = text[:MAX_QUERY_CHARS]
     with ExitStack() as cursors:
         streams = []
         for kind in kinds:
             cursor = connection.execute(
-                "SELECT curie, iri FROM entity WHERE type = ? AND curie >= ? AND curie < ? ORDER BY curie",
+                "SELECT l.normalized, entity.curie, entity.iri FROM search_local_part AS l"
+                " JOIN entity ON entity.id = l.entity"
+                " WHERE l.type = ? AND l.normalized >= ? AND l.normalized < ? ORDER BY l.normalized, l.entity",
                 (kind, key, key + LAST_CHAR),
             )
             cursors.callback(cursor.close)
             streams.append(cursor)
-        for value, iri in heapq.merge(*streams, key=lambda row: row[0]):
-            yield _IdMatch(iri, value, MatchedBy.CURIE)
+        for _, curie, iri in heapq.merge(*streams, key=lambda row: row[0]):
+            yield _IdMatch(iri, curie, MatchedBy.CURIE, local=True)
 
 
 def _with_value(connection: sqlite3.Connection, match: _Match) -> _Match:

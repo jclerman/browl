@@ -870,9 +870,19 @@ def test_punned_iri_listed(id_client: TestClient) -> None:
     assert (response.status_code, response.headers["Location"]) == (303, "/pun")
 
 
-@pytest.mark.parametrize("params", [[("q", "ex:heart"), ("suggest", "1")], [("q", "ex:hear")], [("q", "heart")]])
+@pytest.mark.parametrize(
+    "params",
+    [
+        [("q", "ex:heart"), ("suggest", "1")],
+        [("q", "ex:hear")],
+        [("q", "heart")],
+        [("q", "GO")],  # a prefix, without its colon
+        [("q", "0008150")],  # a whole local part
+        [("q", "heartwall")],
+    ],
+)
 def test_no_redirect(id_client: TestClient, params: list[tuple[str, str]]) -> None:
-    """Check that the autocomplete, a CURIE's start, and text that isn't a CURIE don't open an entity's page."""
+    """Check that the autocomplete, a CURIE's start, its prefix or local part, and other text don't open a page."""
     assert id_client.get(SEARCH, params=params, follow_redirects=False).status_code == 200
 
 
@@ -885,3 +895,33 @@ def test_results_say_how_ids_matched(id_client: TestClient) -> None:
     ]
     hits = results(id_client, [("q", ex("heart")), ("type", "named_individual")]).hits
     assert hits == []
+
+
+GO_PAGE = "/purl.obolibrary.org/obo/GO_0008150"
+
+
+@pytest.mark.parametrize(("text", "mark"), [("go", "GO"), ("G", "G"), ("0008", "0008"), ("GO:00", "GO:00")])
+def test_suggestions_complete_curie_words(id_client: TestClient, text: str, mark: str) -> None:
+    """Check that the autocomplete completes a CURIE from its prefix, without the colon, or its local part, marked."""
+    hits = suggest(id_client, text)
+    assert hits.hits == [Hit("GO:0008150", "biological_process", "Class", GO_PAGE)]
+    assert hits.marks == [mark]
+
+
+def test_suggestions_curie_words_after_values(id_client: TestClient) -> None:
+    """Check that a prefix's CURIEs, without the colon, follow the values the text starts, and local parts' do too."""
+    assert suggest(id_client, "ex").hits == [
+        Hit(None, "ex:heart notes", "Class", "/notes"),
+        Hit("ex:heart", "heart muscle", "Class", "/heart"),
+        Hit("ex:heartwall", "heart wall", "Class", "/heartwall"),
+        Hit("ex:pun", "punned", "Class, Named individual", "/pun"),
+    ]
+    hits = suggest(id_client, "heartw")
+    assert (hits.hits, hits.marks) == ([Hit("ex:heartwall", "heart wall", "Class", "/heartwall")], ["heartw"])
+
+
+def test_results_list_curie_words(id_client: TestClient) -> None:
+    """Check that the results page lists a local part's match by CURIE."""
+    assert results(id_client, [("q", "0008")]).hits == [
+        Hit("GO:0008150", "biological_process", "Class", GO_PAGE, "GO:0008150", "CURIE")
+    ]

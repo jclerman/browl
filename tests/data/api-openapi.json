@@ -4081,7 +4081,7 @@
         "description": "An entity a search found, with its best-matching value, or the CURIE or IRI it matched by.",
         "properties": {
           "exact": {
-            "description": "Whether the value is the whole query, once normalized, rather than a prefix match; for a CURIE or IRI, whether it's the query, without surrounding whitespace, rather than a CURIE that starts with it.",
+            "description": "Whether the value is the whole query, once normalized, rather than a prefix match; for a CURIE or IRI, whether it's the query, without surrounding whitespace, rather than a CURIE it starts, or a word of one.",
             "title": "Exact",
             "type": "boolean"
           },

@@ -122,6 +122,7 @@ COLUMNS = {
         ("language", "TEXT", 0, 0),
         ("word_start", "INTEGER", 1, 9),
     ],
+    "search_local_part": [("type", "TEXT", 1, 1), ("normalized", "TEXT", 1, 2), ("entity", "INTEGER", 1, 3)],
     "sub_property": [("property", "INTEGER", 1, 1), ("sub", "INTEGER", 1, 2)],
     "root": [("hierarchy", "TEXT", 1, 1), ("node", "INTEGER", 1, 2)],
     "usage_blank": [("entity", "INTEGER", 0, 1), ("object", "INTEGER", 1, 0), ("predicate", "INTEGER", 1, 0)],
