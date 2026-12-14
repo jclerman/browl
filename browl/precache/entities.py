@@ -135,9 +135,9 @@ async def entities(context: PreCacheContext) -> None:
             await context.db.run(functools.partial(_insert_listed, batch, columns, mapper, reserved))
     await context.db.create_indexes("entity")
     used, declared = await used_annotation_properties(context)
-    for chunk in itertools.batched(sorted(used), BATCH_ROWS):
-        await context.db.run(functools.partial(_insert_used, chunk, mapper, reserved))
     undeclared = {iri for iri in used if iri not in BUILT_IN}
+    for chunk in itertools.batched(sorted(used), BATCH_ROWS):
+        await context.db.run(functools.partial(_insert_used, chunk, undeclared, mapper, reserved))
     if (uploaded := context.job.declared_annotation_properties) is not None:
         marked = sorted(iri for iri in declared - uploaded if iri not in BUILT_IN)
         await context.db.run(functools.partial(_mark_undeclared, marked))
@@ -242,11 +242,15 @@ async def _rows(
             yield tuple(str(row[column]) for column in columns)
 
 
-def _insert_used(batch: Iterable[str], mapper: URLMapper, reserved: Reserved, connection: sqlite3.Connection) -> None:
-    """Insert used annotation properties not declared as such, each marked `undeclared` unless it's a built-in one."""
-    iris = list(batch)
-    rows = [(iri, EntityType.ANNOTATION_PROPERTY) for iri in iris]
-    insert_entities(rows, mapper, reserved, connection, {iri for iri in iris if iri not in BUILT_IN})
+def _insert_used(
+    batch: Iterable[str],
+    undeclared: AbstractSet[str],
+    mapper: URLMapper,
+    reserved: Reserved,
+    connection: sqlite3.Connection,
+) -> None:
+    """Insert used annotation properties not declared as such, those in `undeclared` marked so."""
+    insert_entities(((iri, EntityType.ANNOTATION_PROPERTY) for iri in batch), mapper, reserved, connection, undeclared)
 
 
 def _mark_undeclared(iris: Iterable[str], connection: sqlite3.Connection) -> None:
