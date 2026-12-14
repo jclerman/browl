@@ -881,7 +881,7 @@ def test_restart_rebuilds(settings: Settings, prepare: Callable[[Settings], obje
         assert (state.generation, state.stage, state.ready_generation, state.started_at) == (2, Stage.READY, 2, STARTED)
         assert client.get("/probe").json() == 2
     # The header's, then the hooks': none for search's, two for the annotation values (values, sub-properties)
-    hook_queries = {search: 0, entities: ENTITIES_QUERIES, annotation_values: 2, axiom_counts: 5}
+    hook_queries = {search: 0, entities: ENTITIES_QUERIES, annotation_values: 2, axiom_counts: 4}
     queries = 1 + sum(hook_queries.get(hook, 1) for hook in HOOKS)
     assert fuseki.requests == ["/$/ping", *[f"/{dataset_name(2)}/sparql"] * queries]
     assert derived_files(settings) == ["2.sqlite3"]

@@ -232,7 +232,6 @@ UNFILLED = {
     "axiom-adjustments.rq",
     "axiom-not-triples.rq",
     "axiom-property-axioms.rq",
-    "axiom-property-types.rq",
     "axiom-triples.rq",
     "count-triples.rq",
     "entity-list.rq",
