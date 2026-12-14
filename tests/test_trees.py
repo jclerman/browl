@@ -449,9 +449,31 @@ def test_undeclared_marked(app: FastAPI) -> None:
     entities = [(ex(name), EntityType.ANNOTATION_PROPERTY) for name in ("declared", "loose")]
     with loaded(app, derived_stage(entities, edges=[], undeclared=[ex("loose")])) as client:
         text = client.get("/_browl/tree/annotation-properties").text
-    badge = '<span class="undeclared-badge" title="Used, but not declared, as OWL 2 DL requires">undeclared</span>'
-    assert text.count(badge) == 1
-    assert re.search(rf'href="/loose">[^<]*<bdi>{re.escape(ex("loose"))}</bdi></a> {re.escape(badge)}', text)
+    assert text.count(BADGE) == 1
+    assert re.search(rf'href="/loose">[^<]*<bdi>{re.escape(ex("loose"))}</bdi> {re.escape(BADGE)}</a>', text)
+
+
+BADGE = '<span class="undeclared-badge" title="Used, but not declared, as OWL 2 DL requires">undeclared</span>'
+
+
+@pytest.mark.parametrize("undeclared", ["a", "b"], ids=["representative", "equivalent"])
+def test_undeclared_equivalent_marked(app: FastAPI, undeclared: str) -> None:
+    """Check that in a sub-property cycle's node each undeclared member's name is marked, not the whole node's.
+
+    The representative is `a`, the lowest IRI; a declared member doesn't make the other declared (U-55). The JSON API
+    lists the undeclared equivalents.
+    """
+    entities = [(ex(name), EntityType.ANNOTATION_PROPERTY) for name in ("a", "b")]
+    edges = [(ex("a"), SUB_PROPERTY, ex("b")), (ex("b"), SUB_PROPERTY, ex("a"))]
+    with loaded(app, derived_stage(entities, edges=edges, undeclared=[ex(undeclared)])) as client:
+        text = client.get("/_browl/tree/annotation-properties").text
+        [root] = client.get("/_browl/api/v1/tree/annotation-properties/roots").json()["items"]
+    a, b = (f"<bdi>{re.escape(ex(name))}</bdi>" for name in ("a", "b"))
+    marked = rf"{a} {re.escape(BADGE)} ≡ {b}" if undeclared == "a" else rf"{a} ≡ {b} {re.escape(BADGE)}"
+    assert text.count(BADGE) == 1
+    assert re.search(marked, text)
+    assert (root["iri"], root["undeclared"]) == (ex("a"), undeclared == "a")
+    assert root["undeclared_equivalents"] == ([ex("b")] if undeclared == "b" else [])
 
 
 def test_under_root_path(app: FastAPI) -> None:

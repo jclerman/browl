@@ -9,12 +9,15 @@
 {%- endmacro %}
 
 {# A node's name, and an equivalence group's other members' (U-9). The link is to the representative's page, which
-   links to the others. A named individual's leads with a diamond, so it can't be taken for a class. #}
+   links to the others. A named individual's leads with a diamond, so it can't be taken for a class. Each undeclared
+   annotation property's name is marked so (U-55). #}
 {% macro node_label(node) -%}
 {%- if node.individual %}<span class="tree-icon-individual" aria-hidden="true">◆</span>{% endif -%}
 <bdi>{{ node.link.name }}</bdi>
+{%- if node.undeclared %} {{ undeclared_badge() }}{% endif %}
 {%- if node.individual %}<span class="visually-hidden"> (named individual)</span>{% endif -%}
-{%- for other in node.equivalents %} ≡ <bdi>{{ other.name }}</bdi>{% endfor %}
+{%- for other in node.equivalents %} ≡ <bdi>{{ other.name }}</bdi>
+  {%- if other.iri in node.undeclared_equivalents %} {{ undeclared_badge() }}{% endif %}{% endfor %}
 {%- if node.more_equivalents %} ≡ … <small>(+{{ "{:,}".format(node.more_equivalents) }})</small>{% endif %}
 {%- endmacro %}
 
@@ -40,7 +43,6 @@
      {%- if node.children or is_open %} aria-expanded="{{ 'true' if is_open else 'false' }}" aria-owns="{{ shown.id }}-g"
      {%- endif %}
      {%- if node.children %} aria-describedby="{{ shown.id }}-n"{% endif %}>{{ node_label(node) }}</a>
-  {%- if node.undeclared %} {{ undeclared_badge() }}{% endif %}
   {%- if node.children %}
   <span class="tree-counts" id="{{ shown.id }}-n">{{ counts(node) }}</span>
   {%- endif -%}

@@ -2218,6 +2218,15 @@
             "description": "Whether its representative is an annotation property the ontology uses but doesn't declare, though OWL 2 DL requires it to.",
             "title": "Undeclared",
             "type": "boolean"
+          },
+          "undeclared_equivalents": {
+            "default": [],
+            "description": "The IRIs of the `equivalents` that are such annotation properties; a declared member doesn't make the others declared.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Undeclared Equivalents",
+            "type": "array"
           }
         },
         "required": [

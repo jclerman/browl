@@ -420,6 +420,8 @@ class HierarchyNode(LinkedEntity):
         descendants: How many distinct descendants it has.
         undeclared: Whether its representative is an annotation property the ontology uses but doesn't declare, though
             OWL 2 DL requires it to.
+        undeclared_equivalents: The IRIs of the `equivalents` that are such annotation properties; a declared member
+            doesn't make the others declared.
     """
 
     equivalents: list[EntityLink]
@@ -428,6 +430,7 @@ class HierarchyNode(LinkedEntity):
     children: int
     descendants: int
     undeclared: bool = False
+    undeclared_equivalents: list[str] = []
 
 
 class Parents(Documented, BaseModel):
@@ -635,6 +638,7 @@ def hierarchy_node(node: TreeNode) -> HierarchyNode:
         children=node.children,
         descendants=node.descendants,
         undeclared=node.undeclared,
+        undeclared_equivalents=[link.iri for link in node.equivalents if link.iri in node.undeclared_equivalents],
     )
 
 
