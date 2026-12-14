@@ -1340,6 +1340,35 @@ async def test_undeclared_warning(settings: Settings, caplog: pytest.LogCaptureF
     ]
 
 
+async def test_undeclared_before_reasoning(settings: Settings, caplog: pytest.LogCaptureFixture) -> None:
+    """Check that the annotation properties the files as uploaded don't declare are marked, though the store does.
+
+    After a reasoning run every entity is declared in the store (DESIGN.md §2.4), so the job's record decides; never a
+    built-in.
+    """
+    declared, inferred = f"{EX}declared", f"{EX}inferred"
+    listed = [
+        (declared, "AnnotationProperty"),
+        (inferred, "AnnotationProperty"),
+        (f"{RDFS}label", "AnnotationProperty"),
+    ]
+    kinds = [(iri, ANNOTATION_PROPERTY) for iri, _ in listed]
+    context = job(settings, 8)
+    context.reasoner = Reasoner.ELK
+    context.declared_annotation_properties = frozenset({declared})
+    caplog.set_level(logging.WARNING, logger="browl.precache")
+    async with fuseki(HEADER + END, *entities_results(entity_result(*listed), kinds=kinds)) as http:
+        await pre_caching_stage(context, http, hooks=[entities])
+    with closing(connect(settings, 8, [entities])) as connection:
+        rows = connection.execute("SELECT iri, undeclared FROM entity ORDER BY id").fetchall()
+        counts = derived.read_type_counts(connection)
+    assert rows == [(declared, 0), (inferred, 1), (f"{RDFS}label", 0)]
+    assert counts == {EntityType.ANNOTATION_PROPERTY: 2}
+    assert caplog.messages == [
+        f"1 annotation properties are used but not declared, as OWL 2 DL requires: {[inferred]!r}"
+    ]
+
+
 # The usage tables' builds (P-27c), which the app starts.
 
 

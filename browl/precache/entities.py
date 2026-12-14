@@ -10,6 +10,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 
 from browl.annotation_properties import (
+    ANNOTATION_PROPERTY,
     BUILT_IN,
     DOMAIN,
     FACT_KINDS,
@@ -113,8 +114,9 @@ async def entities(context: PreCacheContext) -> None:
 
     The entities are the ontology itself, whose IRI the `meta` row holds, every declared class, property and named
     individual, from one bulk query (`entity-list.rq`), and every annotation property the ontology or its imports use
-    but don't declare (`used_annotation_properties`; U-55). All but the built-in ones are marked `undeclared`, a
-    warning lists them, and `type_count` leaves them out. The URLs are computed on the
+    but don't declare (`used_annotation_properties`; U-55). The annotation properties not declared in the files as
+    uploaded (`browl.jobs.JobContext.declared_annotation_properties`), or else in the store, but for built-ins, are
+    marked `undeclared`, a warning lists them, and `type_count` leaves them out. The URLs are computed on the
     database's thread, off the event loop. IRIs whose native or proxied URL would be under the reserved prefix get the
     fallback URL, and a warning lists them (O-3).
     `display_name` and `curie` are left NULL, for the names hook (`browl.precache.names`).
@@ -132,10 +134,14 @@ async def entities(context: PreCacheContext) -> None:
         async for batch in batched(stream):
             await context.db.run(functools.partial(_insert_listed, batch, columns, mapper, reserved))
     await context.db.create_indexes("entity")
-    used = await used_annotation_properties(context)
+    used, declared = await used_annotation_properties(context)
     for chunk in itertools.batched(sorted(used), BATCH_ROWS):
         await context.db.run(functools.partial(_insert_used, chunk, mapper, reserved))
     undeclared = {iri for iri in used if iri not in BUILT_IN}
+    if (uploaded := context.job.declared_annotation_properties) is not None:
+        marked = sorted(iri for iri in declared - uploaded if iri not in BUILT_IN)
+        await context.db.run(functools.partial(_mark_undeclared, marked))
+        undeclared.update(marked)
     if undeclared:
         logger.warning(
             "%d annotation properties are used but not declared, as OWL 2 DL requires: %r%s",
@@ -201,10 +207,10 @@ def insert_entities(
     connection.executemany("INSERT INTO entity (iri, type, path, fragment, undeclared) VALUES (?, ?, ?, ?, ?)", values)
 
 
-async def used_annotation_properties(context: PreCacheContext) -> set[str]:
-    """Return the annotation properties the ontology or its imports use but don't declare, built-ins too (U-55).
+async def used_annotation_properties(context: PreCacheContext) -> tuple[set[str], set[str]]:
+    """Return the annotation properties the ontology or its imports use but don't declare (U-55), and those declared.
 
-    The facts come from three queries, and a fourth for the undeclared properties'
+    The used ones include built-ins. The facts come from three queries, and a fourth for the undeclared properties'
     structural evidence, if there are any (`browl.annotation_properties`). The scan's predicates are kept only if they
     may be annotation properties, so an ontology that uses many declared ones holds none of them.
     """
@@ -222,7 +228,8 @@ async def used_annotation_properties(context: PreCacheContext) -> set[str]:
         query = STRUCTURAL.replace("$properties", " ".join(f"<{iri}>" for iri in batch))
         async for (property_,) in _rows(context, query, ("property",)):
             facts.structural.add(property_)
-    return annotation_properties(facts)
+    declared = {iri for iri, kinds in facts.kinds.items() if ANNOTATION_PROPERTY in kinds}
+    return annotation_properties(facts), declared
 
 
 async def _rows(
@@ -240,6 +247,15 @@ def _insert_used(batch: Iterable[str], mapper: URLMapper, reserved: Reserved, co
     iris = list(batch)
     rows = [(iri, EntityType.ANNOTATION_PROPERTY) for iri in iris]
     insert_entities(rows, mapper, reserved, connection, {iri for iri in iris if iri not in BUILT_IN})
+
+
+def _mark_undeclared(iris: Iterable[str], connection: sqlite3.Connection) -> None:
+    """Mark annotation properties declared in the store undeclared: those the files as uploaded don't declare.
+
+    After a reasoning run every entity is declared in the store, so the files' declarations decide.
+    """
+    rows = [(iri, EntityType.ANNOTATION_PROPERTY) for iri in iris]
+    connection.executemany("UPDATE entity SET undeclared = 1 WHERE iri = ? AND type = ?", rows)
 
 
 def fill_hash_prefix(connection: sqlite3.Connection) -> None:

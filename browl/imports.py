@@ -37,9 +37,10 @@ import browl
 from browl.compressed import GZIP_MAGIC, Gunzip, GunzipError, GunzipLimitError, plain_path
 from browl.jobs import JobContext
 from browl.jobtypes import ImportResult, StageError
-from browl.ofn import Listing, convert_ofn
+from browl.ofn import MAX_DECLARED, Listing, convert_ofn
 from browl.pages import is_web_iri
 from browl.process import free_bytes, run_process
+from browl.rdf import OWL, RDF
 from browl.settings import Settings
 from browl.upload import (
     FREE_SPACE_MARGIN_BYTES,
@@ -109,6 +110,8 @@ TURTLE_GZIP_SUFFIXES = (".ttl.gz", ".nt.gz")
 _IRI = r"[^\s<>\"{}|^`\\]*"
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 _NT_IMPORT = re.compile(rf"^(?:<({_IRI})>|_:\S+) <{re.escape(OWL_IMPORTS)}> <({_IRI})> \.$")
+_DECLARES_ANNOTATION_PROPERTY = f"> <{RDF}type> <{OWL}AnnotationProperty> ."
+_NT_DECLARATION = re.compile(rf"^<({_IRI}){re.escape(_DECLARES_ANNOTATION_PROPERTY)}$")
 _NOT_XML = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 """A character XML 1.0 can't hold, even escaped, such as a control character."""
 
@@ -116,17 +119,23 @@ _NOT_XML = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 class _ImportLines:
     """Collect the `owl:imports` triples from N-Triples arriving in chunks, splitting only their lines out.
 
+    It collects the annotation properties' declarations too, which the same pass finds for free
+    (`browl.ofn.Listing.declared`).
+
     Attributes:
         importers: The IRIs that import something (at most `MAX_LISTED`): the document's own ontology.
+        declared: The IRIs declared annotation properties; None once there are more than `MAX_DECLARED`.
         triples: How many lines, so triples, have arrived.
     """
 
     _NEEDLE = f"<{OWL_IMPORTS}>".encode()
+    _DECLARATION_NEEDLE = _DECLARES_ANNOTATION_PROPERTY.encode()
 
     def __init__(self, found: dict[str, None], on_count: Callable[[int], None] | None = None) -> None:
         self._found = found
         self._on_count = on_count
         self.importers: set[str] = set()
+        self.declared: set[str] | None = set()
         self.triples = 0
         self._pending: list[bytes] = []  # the current line's start, until its end arrives
         self._pending_bytes = 0
@@ -158,6 +167,7 @@ class _ImportLines:
             self._pending, self._pending_bytes, self._skipping = [], 0, True
 
     def _scan(self, data: bytes) -> None:
+        self._scan_declarations(data)
         end = len(data)
         start = data.find(self._NEEDLE)
         while start >= 0:
@@ -170,6 +180,18 @@ class _ImportLines:
                 if len(self._found) > MAX_LISTED:  # enough to fail the load; keep no more
                     return
             start = data.find(self._NEEDLE, line_end, end)
+
+    def _scan_declarations(self, data: bytes) -> None:
+        start = data.find(self._DECLARATION_NEEDLE)
+        while start >= 0 and self.declared is not None:
+            line_start = data.rfind(b"\n", 0, start) + 1
+            line_end = data.find(b"\n", start)
+            if match := _NT_DECLARATION.match(data[line_start:line_end].decode("utf-8", "replace")):
+                self.declared.add(match[1])
+                if len(self.declared) > MAX_DECLARED:
+                    self.declared = None
+                    return
+            start = data.find(self._DECLARATION_NEEDLE, line_end)
 
 
 async def list_rdf_imports(
@@ -190,7 +212,8 @@ async def list_rdf_imports(
         raise StageError(reason)
     if not completed.ok:
         raise StageError(f"parse error: Jena couldn't read {path.name} as {SYNTAX_NAMES[syntax]}:\n{completed.output}")
-    return Listing(list(found), frozenset(lines.importers), lines.triples)
+    declared = None if lines.declared is None else frozenset(lines.declared)
+    return Listing(list(found), frozenset(lines.importers), lines.triples, declared)
 
 
 _EMBEDS_IPV4_LAST = tuple(
@@ -557,6 +580,7 @@ class _Closure:
         self.files: dict[str, _Document] = {}
         self.queue: deque[_Document] = deque()
         self.own: frozenset[str] = frozenset()  # the upload's own IRIs, which an import cycle may lead back to
+        self.declared: set[str] | None = set()  # the annotation properties the documents read declare, if not too many
         self.attempts = 0
         self.budget = settings.max_upload_bytes  # left for all imports together
         self.deadline = asyncio.get_running_loop().time() + FETCH_ALL_TIMEOUT_S
@@ -591,6 +615,7 @@ class _Closure:
                 continue
             if listing.triples is not None:
                 self.counts[document.path] = listing.triples
+            self._declare(listing.declared)
             if document.iri is None:
                 self.own = listing.names
             for iri in listing.imports:
@@ -598,6 +623,20 @@ class _Closure:
                     logger.info("Not fetching %s, imported by %s: it's the ontology's own IRI", iri, document.iri)
                 elif iri not in self.results:
                     await self._add(iri, document.iri)
+
+    def _declare(self, declared: frozenset[str] | None) -> None:
+        """Add a document's annotation-property declarations to the load's, unless they come to too many."""
+        if self.declared is None:
+            return
+        if declared is None or len(self.declared | declared) > MAX_DECLARED:
+            logger.warning(
+                "The files declare more than %d annotation properties; the store's declarations will say which are"
+                " undeclared",
+                MAX_DECLARED,
+            )
+            self.declared = None
+        else:
+            self.declared |= declared
 
     async def _add(self, iri: str, imported_by: str | None) -> None:
         """Fetch a newly listed import, or drop it if it can't be, or is past a limit."""
@@ -636,8 +675,9 @@ class _Closure:
 async def imports_stage(context: JobContext, allowed: AddressCheck | None = None) -> None:
     """Fetch the upload's imports, recursively, and write the catalog that maps every one of them to a local file.
 
-    Sets the context's `catalog`, `imports` and `import_files`, and `converted` for an OFN upload, and the triples in
-    each RDF file read (`JobContext.triple_counts`). An import that can't be fetched or read, or is past a limit, is
+    Sets the context's `catalog`, `imports` and `import_files`, and `converted` for an OFN upload, the triples in each
+    RDF file read (`JobContext.triple_counts`), and the annotation properties the files declare
+    (`JobContext.declared_annotation_properties`). An import that can't be fetched or read, or is past a limit, is
     dropped, and listed as such. Reports the document being fetched or read, and the count so far.
 
     Args:
@@ -664,6 +704,7 @@ async def imports_stage(context: JobContext, allowed: AddressCheck | None = None
     context.imports = list(closure.results.values())
     context.import_files = {iri: document.path for iri, document in closure.files.items()}
     context.triple_counts = closure.counts
+    context.declared_annotation_properties = None if closure.declared is None else frozenset(closure.declared)
 
 
 def _catalog_entries(directory: Path, results: dict[str, ImportResult], files: dict[str, _Document]) -> dict[str, Path]:

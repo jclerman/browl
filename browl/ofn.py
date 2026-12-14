@@ -33,11 +33,20 @@ class Listing:
         names: IRIs it's known by, which an import of it may name: an OFN document's ontology and version IRIs; an RDF
             document's ontologies that import something.
         triples: How many triples it holds, if the parser counted them, as `riot` does; else None.
+        declared: The IRIs it declares annotation properties, as written, before any reasoning or conversion adds
+            declarations (`browl.jobs.JobContext.declared_annotation_properties`); None if there are more than
+            `MAX_DECLARED`.
     """
 
     imports: list[str]
     names: frozenset[str] = frozenset()
     triples: int | None = None
+    declared: frozenset[str] | None = frozenset()
+
+
+MAX_DECLARED = 10_000
+"""The most annotation-property declarations recorded for one load's files: more, and the store's declarations decide
+which are undeclared, as a reasoning run declares every entity (`browl.precache.entities`)."""
 
 
 async def convert_ofn(source: Path, output: Path, settings: Settings) -> Listing:
@@ -87,7 +96,10 @@ async def convert_ofn(source: Path, output: Path, settings: Settings) -> Listing
         raise
     finally:
         await asyncio.to_thread(listed.unlink, missing_ok=True)
-    return Listing(found["imports"], frozenset(found["names"]))
+    declared = found["declared"]
+    return Listing(
+        found["imports"], frozenset(found["names"]), declared=None if declared is None else frozenset(declared)
+    )
 
 
 def _main(robot_jar: str, max_heap: str, source: str, output: str, listed: str) -> int:
@@ -134,7 +146,17 @@ def _main(robot_jar: str, max_heap: str, source: str, output: str, listed: str) 
     manager.saveOntology(ontology, turtle, target)
     ontology_id = ontology.getOntologyID()
     names = [str(iri.get()) for iri in (ontology_id.getOntologyIRI(), ontology_id.getVersionIRI()) if iri.isPresent()]
-    found = {"imports": [str(declaration.getIRI()) for declaration in declarations], "names": names}
+    annotation = jpype.JClass("org.semanticweb.owlapi.model.EntityType").ANNOTATION_PROPERTY
+    declared = [
+        str(axiom.getEntity().getIRI())
+        for axiom in ontology.getAxioms(jpype.JClass("org.semanticweb.owlapi.model.AxiomType").DECLARATION)
+        if axiom.getEntity().getEntityType() == annotation
+    ]
+    found = {
+        "imports": [str(declaration.getIRI()) for declaration in declarations],
+        "names": names,
+        "declared": declared if len(declared) <= MAX_DECLARED else None,
+    }
     Path(listed).write_text(json.dumps(found), encoding="utf-8")
     return 0
 
