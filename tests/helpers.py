@@ -16,7 +16,7 @@ import threading
 import time
 import urllib.parse
 from collections import Counter, defaultdict
-from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Coroutine, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -447,6 +447,12 @@ LOADED_AT = datetime(2026, 11, 17, tzinfo=UTC)
 ENTITY_HEADER = f"?entity\t?type\t?{END_VARIABLE}\n"
 ENTITY_END = "\t\ttrue\n"
 ENTITY_RESULT = f"{ENTITY_HEADER}<{EX}onto#A>\t<{OWL}Class>\t\n{ENTITY_END}"
+PREDICATE_HEADER = f"?property\t?{END_VARIABLE}\n"
+PROPERTY_TYPE_HEADER = f"?property\t?type\t?{END_VARIABLE}\n"
+SUB_PROPERTY_HEADER = f"?sub\t?super\t?{END_VARIABLE}\n"
+NO_USED = (f"{PREDICATE_HEADER}\ttrue\n", f"{PROPERTY_TYPE_HEADER}\t\ttrue\n", f"{SUB_PROPERTY_HEADER}\t\ttrue\n")
+"""The entities hook's results for the used annotation properties (`browl.precache.entities.used_annotation_properties`)
+when none are used: no predicates, property types or sub-properties."""
 
 
 NAME_HEADER = f"?entity\t?name\t?property\t?value\t?{END_VARIABLE}\n"
@@ -695,6 +701,7 @@ def derived_stage(
     annotation_values: Sequence[tuple[str, str, str, str | None]] = (),
     sub_properties: Sequence[tuple[str, str]] = (),
     types: Sequence[tuple[str, str]] = (),
+    undeclared: Collection[str] = (),
 ) -> StageFunction:
     """Return a load job stage that builds the job's derived database with these entities, and the ontology if given.
 
@@ -706,7 +713,8 @@ def derived_stage(
     `sub_properties` the sub-property query's rows, (sub-property, property), from which the annotation values hook
     fills its tables (`browl.precache.values`) and the search hook its index (`browl.search`). `types` gives the
     members hook's types query's rows, (individual IRI, class IRI), from which it fills `member`
-    (`browl.precache.members`), always with every named individual under the stand-in.
+    (`browl.precache.members`), always with every named individual under the stand-in. `undeclared` gives the IRIs
+    of annotation properties used but not declared (`entity.undeclared`).
     """
 
     def build(context: JobContext) -> None:
@@ -715,7 +723,7 @@ def derived_stage(
         meta = derived.Meta(context.generation, context.reasoner, LOADED_AT, ontology_iri=ontology_iri, title=title)
         rows = [*([(ontology_iri, derived.EntityType.ONTOLOGY)] if ontology_iri else []), *entities]
         with derived.build(settings.data_dir, meta, build_keys(settings, HOOKS)) as connection:
-            insert_entities(rows, mapper, Reserved(), connection)
+            insert_entities(rows, mapper, Reserved(), connection, set(undeclared))
             fill_hash_prefix(connection)
             fill_type_count(connection)
             set_names(connection, names or {})

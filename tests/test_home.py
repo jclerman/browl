@@ -304,6 +304,17 @@ def test_type_count(app: FastAPI, client: TestClient) -> None:
         }
 
 
+def test_undeclared_not_counted(annotations: list[str], app: FastAPI) -> None:
+    """Check that the home page counts a used built-in annotation property, but not an undeclared other one (U-55)."""
+    entities = [
+        *ENTITIES,
+        (f"{RDFS}label", EntityType.ANNOTATION_PROPERTY),
+        (f"{EX}loose", EntityType.ANNOTATION_PROPERTY),
+    ]
+    text = page(app, derived_stage(entities, ONTOLOGY, "The <Onto>", undeclared=[f"{EX}loose"]))
+    assert '<a href="/_browl/tree/annotation-properties">Annotation properties</a>: 2</dd>' in text
+
+
 def test_fuseki_unreachable() -> None:
     """Check that the home page still serves when Fuseki can't be reached."""
 

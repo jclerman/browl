@@ -131,13 +131,13 @@
     {
       "name": "entity",
       "type": "table",
-      "comment": "The ontology itself and every declared class, property and named individual, with the URL its IRI implies (DESIGN.md 2.3, browl.urls), filled by the entities pre-caching hook. An IRI declared with several types (punning) has a row for each. Several IRIs can share a URL, e.g. the http and https forms of one (U-15).",
+      "comment": "The ontology itself, every declared class, property and named individual, and every annotation property the ontology or its imports use, declared or not (U-55), with the URL its IRI implies (DESIGN.md 2.3, browl.urls), filled by the entities pre-caching hook. An IRI declared with several types (punning) has a row for each. Several IRIs can share a URL, e.g. the http and https forms of one (U-15).",
       "columns": [
         {
           "name": "id",
           "type": "INTEGER",
           "nullable": true,
-          "comment": "The entity's number, dense, in the order the entity list returned it; the other tables refer to it."
+          "comment": "The entity's number, dense, in the order the entity list returned it, then the used annotation properties not declared as such, by IRI; the other tables refer to it."
         },
         {
           "name": "iri",
@@ -174,6 +174,13 @@
           "type": "TEXT",
           "nullable": true,
           "comment": "Its CURIE, from the longest namespace in the prefix table that covers it; NULL if none does."
+        },
+        {
+          "name": "undeclared",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": "0",
+          "comment": "1 if it's an annotation property the ontology or its imports use but don't declare, though OWL 2 DL requires it to, else 0. A built-in one, such as rdfs:label, needs no declaration, so it's always 0."
         }
       ],
       "indexes": [
@@ -207,7 +214,7 @@
           ]
         }
       ],
-      "def": "CREATE TABLE entity (\n    id INTEGER PRIMARY KEY,\n    iri TEXT NOT NULL,\n    type TEXT NOT NULL,\n    path TEXT NOT NULL,\n    fragment TEXT,\n    display_name TEXT,\n    curie TEXT\n)"
+      "def": "CREATE TABLE entity (\n    id INTEGER PRIMARY KEY,\n    iri TEXT NOT NULL,\n    type TEXT NOT NULL,\n    path TEXT NOT NULL,\n    fragment TEXT,\n    display_name TEXT,\n    curie TEXT,\n    undeclared INTEGER NOT NULL DEFAULT 0\n)"
     },
     {
       "name": "member",
@@ -1441,7 +1448,7 @@
     {
       "name": "type_count",
       "type": "table",
-      "comment": "How many entities entity holds of each type, for the home page (U-1), so it needn't count them on every view. A punned IRI counts once for each of its types; a type with no entities has no row.",
+      "comment": "How many entities entity holds of each type, for the home page (U-1), so it needn't count them on every view. A punned IRI counts once for each of its types; a type with no entities has no row. Undeclared annotation properties (entity.undeclared) aren't counted.",
       "columns": [
         {
           "name": "type",

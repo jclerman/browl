@@ -58,6 +58,7 @@ erDiagram
   TEXT fragment
   TEXT display_name
   TEXT curie
+  INTEGER undeclared
 }
 "usage_root" {
   INTEGER id

@@ -49,6 +49,7 @@ from browl.precache.keys import build_keys
 from browl.precache.search import search
 from browl.precache.stage import HOOKS, build, pre_cache, pre_caching_stage, rebuild, remove_previous
 from browl.precache.values import annotation_values
+from browl.rdf import RDFS
 from browl.settings import Settings
 from tests.conftest import DATA
 from tests.helpers import (
@@ -61,9 +62,13 @@ from tests.helpers import (
     HEADER,
     LABEL,
     LOADED_AT,
+    NO_USED,
     ONTOLOGY,
     ONTOLOGY_RESULT,
     OWL,
+    PREDICATE_HEADER,
+    PROPERTY_TYPE_HEADER,
+    SUB_PROPERTY_HEADER,
     VERSION,
     VERSION_INFO,
     VERSION_IRI,
@@ -80,6 +85,9 @@ from tests.helpers import (
 )
 
 pytestmark = pytest.mark.anyio
+
+RDFS_PATH = "/www.w3.org/2000/01/rdf-schema"
+"""The path of RDFS's terms' pages."""
 
 
 @pytest.fixture
@@ -868,8 +876,9 @@ def test_restart_rebuilds(settings: Settings, prepare: Callable[[Settings], obje
         state = app.state.jobs.state
         assert (state.generation, state.stage, state.ready_generation, state.started_at) == (2, Stage.READY, 2, STARTED)
         assert client.get("/probe").json() == 2
-    # The header's, then the hooks': none for search's, two for the annotation values (values, sub-properties)
-    queries = 1 + sum({search: 0, annotation_values: 2, axiom_counts: 5}.get(hook, 1) for hook in HOOKS)
+    # The header's, then the hooks': none for search's, four for the entities (the list, then the used annotation
+    # properties' predicates, types and sub-properties), two for the annotation values (values, sub-properties)
+    queries = 1 + sum({search: 0, entities: 4, annotation_values: 2, axiom_counts: 5}.get(hook, 1) for hook in HOOKS)
     assert fuseki.requests == ["/$/ping", *[f"/{dataset_name(2)}/sparql"] * queries]
     assert derived_files(settings) == ["2.sqlite3"]
     with closing(connect(settings, 2)) as connection:
@@ -1048,9 +1057,11 @@ async def test_entities(settings: Settings, caplog: pytest.LogCaptureFixture) ->
     graphs: list[tuple[str, ...]] = []
     caplog.set_level(logging.WARNING, logger="browl.precache")
     ontology = f"{HEADER}<{base}/onto>\t\t\t\n{END}"
-    async with fuseki(ontology, f"{ENTITY_HEADER}{rows}{ENTITY_END}", graphs=graphs) as http:
+    async with fuseki(ontology, f"{ENTITY_HEADER}{rows}{ENTITY_END}", *NO_USED, graphs=graphs) as http:
         await pre_caching_stage(job(settings, 2, [ImportResult(f"{EX}i", triples=1)]), http, hooks=[entities])
-    assert graphs == [(), UNION_GRAPHS]  # the header from the ontology's own graph; the imports' entities too
+    # The header from the ontology's own graph; the imports' entities too; each graph's predicates apart, with no
+    # default graph named; the imports' property types and sub-properties.
+    assert graphs == [(), UNION_GRAPHS, (), UNION_GRAPHS, UNION_GRAPHS]
     assert entity_rows(settings, 2) == [
         (f"{base}/onto", "ontology", "/onto", None),
         (f"{base}/onto#A", "class", "/onto", "A"),
@@ -1081,7 +1092,7 @@ async def test_entities_without_ontology_iri(settings: Settings, caplog: pytest.
     """Check that an ontology without an IRI has no row, and that a warning lists only the first reserved IRIs."""
     rows = "".join(f"<http://example.org/_browl/{n}>\t<{OWL}Class>\t\n" for n in range(12))
     caplog.set_level(logging.WARNING, logger="browl.precache")
-    async with fuseki(HEADER + END, f"{ENTITY_HEADER}{rows}{ENTITY_END}") as http:
+    async with fuseki(HEADER + END, f"{ENTITY_HEADER}{rows}{ENTITY_END}", *NO_USED) as http:
         await pre_caching_stage(job(settings, 3), http, hooks=[entities])
     assert len(entity_rows(settings, 3)) == 12
     assert hash_prefixes(settings, 3) == []
@@ -1106,7 +1117,7 @@ async def test_entities_in_batches(
     iris = [f"{reserved}a", f"{EX}b", f"{EX}c", f"{reserved}d", f"{reserved}e"]
     rows = "".join(f"<{iri}>\t<{OWL}Class>\t\n" for iri in iris)
     caplog.set_level(logging.WARNING, logger="browl.precache")
-    async with fuseki(f"{HEADER}<{reserved}onto>\t\t\t\n{END}", f"{ENTITY_HEADER}{rows}{ENTITY_END}") as http:
+    async with fuseki(f"{HEADER}<{reserved}onto>\t\t\t\n{END}", f"{ENTITY_HEADER}{rows}{ENTITY_END}", *NO_USED) as http:
         await pre_caching_stage(job(settings, 4), http, hooks=[entities])
     assert sizes == [2, 2, 1]
     assert [row[0] for row in entity_rows(settings, 4)] == [f"{reserved}onto", *iris]
@@ -1120,7 +1131,7 @@ async def test_entities_warning_shortens_iris(settings: Settings, caplog: pytest
     """Check that the reserved-IRI warning shows only the start of a long IRI, so its line stays short."""
     long = f"http://example.org/_browl/{'x' * 10_000}"
     caplog.set_level(logging.WARNING, logger="browl.precache")
-    async with fuseki(HEADER + END, f"{ENTITY_HEADER}<{long}>\t<{OWL}Class>\t\n{ENTITY_END}") as http:
+    async with fuseki(HEADER + END, f"{ENTITY_HEADER}<{long}>\t<{OWL}Class>\t\n{ENTITY_END}", *NO_USED) as http:
         await pre_caching_stage(job(settings, 5), http, hooks=[entities])
     [message] = caplog.messages
     assert message.endswith(f"{[long[:300] + '…']!r}")
@@ -1128,8 +1139,9 @@ async def test_entities_warning_shortens_iris(settings: Settings, caplog: pytest
 
 
 async def test_entities_on_real_fuseki(fuseki_url: str, settings: Settings) -> None:
-    """Check the entities hook on a real Fuseki: the ontology, and its and its imports' declared entities.
+    """Check the entities hook on a real Fuseki: the ontology, declared entities, and used built-in annotation ones.
 
+    The declared entities are the ontology's and its imports'.
     Blank-node classes are left out. The ontology is under `BASE_URL`, so its URLs are native.
     """
     family = "http://example.org/family"
@@ -1164,9 +1176,136 @@ async def test_entities_on_real_fuseki(fuseki_url: str, settings: Settings) -> N
         (f"{family}#alice", "named_individual", "/family", "alice"),
         (f"{family}#hasChild", "object_property", "/family", "hasChild"),
         (f"{family}#rank", "annotation_property", "/family", "rank"),
+        ("http://www.w3.org/2000/01/rdf-schema#comment", "annotation_property", RDFS_PATH, "comment"),  # used built-ins
+        ("http://www.w3.org/2000/01/rdf-schema#label", "annotation_property", RDFS_PATH, "label"),
         ("https://example.org/family#Person", "class", "/family", "Person"),
     ]
-    assert hash_prefixes(settings, generation, HOOKS) == ["/family"]
+    assert hash_prefixes(settings, generation, HOOKS) == ["/family", RDFS_PATH]
+
+
+USED = """@prefix : <http://example.org/used#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix swrl: <http://www.w3.org/2003/11/swrl#> .
+
+<http://example.org/used> a owl:Ontology ;
+    owl:versionInfo "1" .
+rdfs:comment a owl:AnnotationProperty .
+:hasPart a owl:ObjectProperty .
+:A a owl:Class ;
+    rdfs:label "A" ;
+    rdfs:comment "an A" ;
+    :note "undeclared" ;
+    rdfs:subClassOf :B .
+:B a owl:Class .
+:x a owl:NamedIndividual ;
+    :hasPart :x .
+[] a owl:Axiom ;
+    owl:annotatedSource :A ;
+    owl:annotatedProperty rdfs:subClassOf ;
+    owl:annotatedTarget :B ;
+    owl:deprecated true .
+:sub rdfs:subPropertyOf :super .
+:part rdfs:subPropertyOf :hasPart .
+[] a swrl:Imp ;
+    swrl:body ( [ a swrl:ClassAtom ; swrl:classPredicate :A ; swrl:argument1 :x ] ) ;
+    swrl:head ( [ a swrl:ClassAtom ; swrl:classPredicate :B ; swrl:argument1 :x ] ) .
+"""
+"""An ontology that uses annotation properties every way the entities hook finds them, and some ways it doesn't.
+
+`owl:versionInfo` annotates the ontology, `owl:deprecated` an axiom, and `:note`, undeclared, an entity; `:sub` and
+`:super`, undeclared, are used only in their sub-property triple; `rdfs:comment` is declared; `rdfs:seeAlso` is never
+used. `:part` is a sub-property of an object property, so it's no annotation property, nor is `:hasPart`, nor are the
+SWRL rule's predicates.
+"""
+
+IMPORTED = '<http://example.org/used#A> <http://example.org/used#imported> "from an import" .\n'
+"""An undeclared annotation property's use in an import, or in the ontology itself."""
+
+
+@pytest.mark.parametrize("imported", [True, False], ids=["import", "no-import"])
+async def test_used_annotation_properties_on_real_fuseki(
+    fuseki_url: str, settings: Settings, caplog: pytest.LogCaptureFixture, imported: bool
+) -> None:
+    """Check that the entities hook adds the annotation properties the ontology or its imports use (U-55).
+
+    The used built-ins get no flag; the other undeclared ones are flagged, warned about, and not counted. A declared
+    built-in keeps its one row. With an import, each graph's predicates are read apart, then merged.
+    """
+    used = "http://example.org/used#"
+    graphs = {None: USED + ("" if imported else IMPORTED)} | ({f"{EX}imported": IMPORTED} if imported else {})
+    caplog.set_level(logging.WARNING, logger="browl.precache")
+    async with httpx2.AsyncClient(base_url=fuseki_url, timeout=60) as http:
+        generation = await new_dataset(http)
+        name = dataset_name(generation)
+        try:
+            for graph, content in graphs.items():
+                response = await http.post(
+                    f"/{name}/data",
+                    params={} if graph is None else {"graph": graph},
+                    content=content.encode(),
+                    headers={"Content-Type": "text/turtle"},
+                )
+                response.raise_for_status()
+            imports = [ImportResult(f"{EX}imported", triples=1)] if imported else []
+            await pre_caching_stage(job(settings, generation, imports), http)
+        finally:
+            await http.delete(f"/$/datasets/{name}")
+    with closing(connect(settings, generation)) as connection:
+        rows = connection.execute(
+            "SELECT iri, display_name, curie, undeclared FROM entity WHERE type = 'annotation_property' ORDER BY iri"
+        ).fetchall()
+        counts = derived.read_type_counts(connection)
+    assert rows == [
+        (f"{used}imported", f"{used}imported", None, 1),
+        (f"{used}note", f"{used}note", None, 1),
+        (f"{used}sub", f"{used}sub", None, 1),
+        (f"{used}super", f"{used}super", None, 1),
+        (f"{RDFS}comment", "rdfs:comment", "rdfs:comment", 0),
+        (f"{RDFS}label", "rdfs:label", "rdfs:label", 0),
+        (f"{OWL}deprecated", "owl:deprecated", "owl:deprecated", 0),
+        (f"{OWL}versionInfo", "owl:versionInfo", "owl:versionInfo", 0),
+    ]
+    assert counts[EntityType.ANNOTATION_PROPERTY] == 4
+    warnings = [message for message in caplog.messages if "not declared" in message]
+    undeclared = [f"{used}{local}" for local in ("imported", "note", "sub", "super")]
+    assert warnings == [f"4 annotation properties are used but not declared, as OWL 2 DL requires: {undeclared!r}"]
+
+
+async def test_used_annotation_properties(settings: Settings, caplog: pytest.LogCaptureFixture) -> None:
+    """Check which used properties the entities hook adds, by the annotation-property test, and its warning.
+
+    The warning lists only the first undeclared ones, by IRI, and never a built-in. A property used only at one end
+    of a sub-property triple whose other end fails the test isn't added.
+    """
+    undeclared = [f"{EX}p{n:02}" for n in range(12)]
+    predicates = [*undeclared, f"{RDFS}label", f"{RDFS}subClassOf", f"{EX}op", f"{EX}declared"]
+    types = [(f"{EX}op", f"{OWL}ObjectProperty"), (f"{EX}declared", f"{OWL}AnnotationProperty")]
+    subs = [(f"{EX}sub", f"{EX}op"), (f"{EX}a", f"{RDFS}comment")]
+    bodies = (
+        HEADER + END,
+        f"{ENTITY_HEADER}<{EX}declared>\t<{OWL}AnnotationProperty>\t\n{ENTITY_END}",
+        PREDICATE_HEADER + "".join(f"<{iri}>\t\n" for iri in predicates) + "\ttrue\n",
+        PROPERTY_TYPE_HEADER + "".join(f"<{iri}>\t<{type_}>\t\n" for iri, type_ in types) + "\t\ttrue\n",
+        SUB_PROPERTY_HEADER + "".join(f"<{sub}>\t<{super_}>\t\n" for sub, super_ in subs) + "\t\ttrue\n",
+    )
+    caplog.set_level(logging.WARNING, logger="browl.precache")
+    async with fuseki(*bodies) as http:
+        await pre_caching_stage(job(settings, 6), http, hooks=[entities])
+    with closing(connect(settings, 6, [entities])) as connection:
+        rows = connection.execute("SELECT iri, type, undeclared FROM entity ORDER BY id").fetchall()
+        counts = derived.read_type_counts(connection)
+    annotation = "annotation_property"
+    assert rows == [  # the declared one, then the others by IRI
+        (f"{EX}declared", annotation, 0),
+        *[(iri, annotation, 1) for iri in [f"{EX}a", *undeclared]],
+        (f"{RDFS}comment", annotation, 0),
+        (f"{RDFS}label", annotation, 0),
+    ]
+    assert counts == {EntityType.ANNOTATION_PROPERTY: 3}
+    [message] = caplog.messages
+    assert message.startswith(f"13 annotation properties are used but not declared, as OWL 2 DL requires: ['{EX}a', ")
+    assert message.endswith(f"'{EX}p08'] …") and "p09" not in message
 
 
 # The usage tables' builds (P-27c), which the app starts.

@@ -55,6 +55,7 @@ erDiagram
   TEXT fragment
   TEXT display_name
   TEXT curie
+  INTEGER undeclared
 }
 "search_property" {
   INTEGER id

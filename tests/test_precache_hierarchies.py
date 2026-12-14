@@ -26,6 +26,7 @@ from tests.helpers import (
     ENTITY_END,
     ENTITY_HEADER,
     HEADER,
+    NO_USED,
     OWL,
     connect,
     fuseki,
@@ -236,9 +237,12 @@ async def test_hierarchies(data_dir: Path) -> None:
         ("b", SUB_CLASS, "a"),  # not a class edge
     ]
     graphs: list[tuple[str, ...]] = []
-    async with fuseki(HEADER + END, entity_result(*classes, *properties), edge_result(*edges), graphs=graphs) as http:
+    async with fuseki(
+        HEADER + END, entity_result(*classes, *properties), *NO_USED, edge_result(*edges), graphs=graphs
+    ) as http:
         await pre_caching_stage(job(settings, 1, [ImportResult(f"{EX}i", triples=1)]), http, hooks=HOOKS_USED)
-    assert graphs == [(), UNION_GRAPHS, UNION_GRAPHS]  # the header; the entities and edges, the imports' too
+    assert graphs == [(), UNION_GRAPHS, (), UNION_GRAPHS, UNION_GRAPHS, UNION_GRAPHS]  # the header; the entities, the
+    # used annotation properties (each graph's predicates with no default graph named) and edges, the imports' too
     found_edges, groups, counts = tables(settings, 1)
     top, left, right, bottom, same, alias, child, free = ex(
         "Top", "Left", "Right", "Bottom", "Same", "Alias", "Child", "Free"
@@ -311,7 +315,7 @@ async def test_top_and_bottom_left_out(data_dir: Path, name: str) -> None:
         edges += [("C", EQUIVALENT, outside), ("D", EQUIVALENT, outside)]
         names += ["C", "D"]
     entity_list = entity_result((outside, kind), *((local, kind) for local in names))
-    async with fuseki(HEADER + END, entity_list, edge_result(*edges)) as http:
+    async with fuseki(HEADER + END, entity_list, *NO_USED, edge_result(*edges)) as http:
         await pre_caching_stage(job(settings, 1), http, hooks=HOOKS_USED)
     assert tables(settings, 1) == (set(), {}, {(hierarchy, iri): (0, 0) for iri in ex(*names)})
     assert roots(settings, 1) == {(hierarchy, iri) for iri in ex(*names)}
@@ -323,7 +327,7 @@ async def test_too_dense(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     settings = make_settings()
     classes = [(name, "Class") for name in ("A", "B", "C", "D")]
     edges = [("A", SUB_CLASS, "B"), ("B", SUB_CLASS, "C"), ("C", SUB_CLASS, "D")]
-    async with fuseki(HEADER + END, entity_result(*classes), edge_result(*edges)) as http:
+    async with fuseki(HEADER + END, entity_result(*classes), *NO_USED, edge_result(*edges)) as http:
         with pytest.raises(StageError, match=r"^The class hierarchy: counting distinct descendants would hold more"):
             await pre_caching_stage(job(settings, 1), http, hooks=HOOKS_USED)
 
@@ -333,7 +337,7 @@ async def test_cycle(data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
     settings = make_settings()
     classes = [(name, "Class") for name in ("A", "B", "C")]
     edges = [("A", SUB_CLASS, "B"), ("B", SUB_CLASS, "A"), ("C", SUB_CLASS, "B")]
-    async with fuseki(HEADER + END, entity_result(*classes), edge_result(*edges)) as http:
+    async with fuseki(HEADER + END, entity_result(*classes), *NO_USED, edge_result(*edges)) as http:
         await pre_caching_stage(job(settings, 1), http, hooks=HOOKS_USED)
     a, b, c = ex("A", "B", "C")
     assert tables(settings, 1) == ({("class", a, c)}, {a: a, b: a}, {("class", a): (1, 1), ("class", c): (0, 0)})
@@ -348,7 +352,7 @@ async def test_property_cycles(data_dir: Path, caplog: pytest.LogCaptureFixture)
     properties = [(name, "ObjectProperty") for name in names]
     rings = ["ab", "cdefgh", "ij", "kl"]  # each a cycle: a ⊑ b ⊑ a, and so on
     edges = [(ring[n], SUB_PROPERTY, ring[(n + 1) % len(ring)]) for ring in rings for n in range(len(ring))]
-    async with fuseki(HEADER + END, entity_result(*properties), edge_result(*edges)) as http:
+    async with fuseki(HEADER + END, entity_result(*properties), *NO_USED, edge_result(*edges)) as http:
         await pre_caching_stage(job(settings, 1), http, hooks=HOOKS_USED)
     iri = dict(zip(names, ex(*names), strict=True))
     groups = {iri[member]: iri[ring[0]] for ring in rings for member in ring}
@@ -368,7 +372,7 @@ async def test_punned_equivalent_classes(data_dir: Path) -> None:
     entities = [("P", "Class"), ("Q", "Class"), ("P", "ObjectProperty"), ("Q", "ObjectProperty")]
     entities.append(("R", "ObjectProperty"))
     edges = [("P", EQUIVALENT, "Q"), ("R", SUB_PROPERTY, "P")]
-    async with fuseki(HEADER + END, entity_result(*entities), edge_result(*edges)) as http:
+    async with fuseki(HEADER + END, entity_result(*entities), *NO_USED, edge_result(*edges)) as http:
         await pre_caching_stage(job(settings, 1), http, hooks=HOOKS_USED)
     p, q, r = ex("P", "Q", "R")
     counts = {("class", p): (0, 0), ("object_property", p): (1, 1), ("object_property", q): (0, 0)}

@@ -68,6 +68,7 @@ erDiagram
   TEXT fragment
   TEXT display_name
   TEXT curie
+  INTEGER undeclared
 }
 ```
 

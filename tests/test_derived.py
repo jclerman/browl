@@ -47,6 +47,7 @@ COLUMNS = {
         ("fragment", "TEXT", 0, 0),
         ("display_name", "TEXT", 0, 0),
         ("curie", "TEXT", 0, 0),
+        ("undeclared", "INTEGER", 1, 0),
     ],
     "equiv_group": [("entity", "INTEGER", 0, 1), ("representative", "INTEGER", 1, 0)],
     "hash_prefix": [("path", "TEXT", 1, 1)],
