@@ -1190,7 +1190,7 @@ code {
 .entity-header {
   display: grid;
   grid-area: header;
-  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  grid-template-columns: fit-content(40%) minmax(0, 1fr) auto;
   /* The name, the CURIE's line, then room for types that wrap below them. Fixed in the frame; in print, the opened IRI
      takes room. */
   grid-template-rows: auto minmax(var(--meta-row), auto) 1fr;
@@ -1374,9 +1374,11 @@ code {
 
 .one-page-toggle {
   display: none; /* where the frame applies, below */
+  grid-row: 2;
+  grid-column: 3;
+  align-self: center;
   align-items: center;
   gap: var(--sp-1);
-  padding: var(--sp-1) 0;
   color: var(--muted);
   font-size: var(--text-sm);
   cursor: pointer;
