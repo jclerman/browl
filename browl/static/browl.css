@@ -230,8 +230,15 @@ fieldset:disabled .button {
   cursor: not-allowed;
 }
 
+/* A file picker takes clicks on its button only: the browser gives the whole box, with "No file chosen" and room to
+   spare, a fixed width, and would open the picker anywhere in it. The keyboard reaches it as before. */
+input[type="file"] {
+  pointer-events: none;
+}
+
 input[type="file"]::file-selector-button {
   margin-inline-end: var(--sp-2);
+  pointer-events: auto;
 }
 
 input[type="text"],
@@ -995,7 +1002,6 @@ code {
 
 .upload input[type="file"] {
   display: block;
-  width: fit-content; /* as a block, it would fill the line, and take clicks all along it */
   max-width: 100%; /* its button and "No file chosen" fit a phone at a raised font size */
   margin-top: var(--sp-1);
 }
