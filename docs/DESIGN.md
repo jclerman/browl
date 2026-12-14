@@ -73,7 +73,7 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 | **U-50** · Prose properties (definitions, comments, notes) can be searched by full text: a value matches if it has every query word, in any order, and every quoted phrase, its words adjacent and in order; matches rank by relevance. They're searched when chosen on the full results page, which shows their hits apart from name matches. _(P-46)_ | v1 |
 | **U-18** · Named individuals have pages, found by search (with a "Named individual" type filter) and from a list of all individuals by name, which the navigation bar links. Each class page with members lists them, the named individuals with a type assertion naming it (asserted, or inferred where a reasoner ran), in an Individuals tab, with paging; its subclasses' members aren't listed. _(Q17; was Later; P-47, P-48)_ | v1 |
 | **U-35** · Axiom annotations (e.g. cross-references on a synonym or definition) are shown with the annotation value or axiom they annotate, on its line: on the Overview's panels and on every line of the Usage tab. _(was Later; P-49)_ | v1 |
-| **U-55** · Every annotation property the ontology or its imports use (in an annotation assertion or an axiom annotation) is an entity, with a page, its Usage tab, and a place in the annotation-property list, whether or not it's declared. OWL 2's built-in annotation properties (`rdfs:label`, `rdfs:comment`, `owl:versionInfo`, …) need no declaration, so they're never flagged. Any other undeclared one, which OWL 2 DL requires to be declared, is marked undeclared on its page and in the list, and loading warns about it. Unused built-ins get no page. _(P-51)_ | v1 |
+| **U-55** · Every annotation property the ontology or its imports use (in an annotation assertion, an axiom annotation or an annotation of the ontology itself, or as the super-property of such a property) is an entity, with a page, its Usage tab, and a place in the annotation-property list, whether or not it's declared. OWL 2's built-in annotation properties (`rdfs:label`, `rdfs:comment`, `owl:versionInfo`, …) need no declaration, so they're never flagged. Any other undeclared one, which OWL 2 DL requires to be declared, is marked undeclared on its page and in the list, and loading warns about it. Unused built-ins get no page. The home page's annotation-property count includes the used built-ins and leaves out the undeclared others. _(P-51)_ | v1 |
 | **U-21** · Search matches entities by their CURIE or IRI, on by default, in the autocomplete and on the results page: an exact CURIE (expanded with the site's prefixes, [2.7](#27-display-names)) or IRI finds its entity first, and a partial CURIE (`GO:0008`, `rdfs:com`) completes. _(Q12 had it optional and off by default; replaced, P-52)_ | v1 |
 | **U-49** · A visitor can choose the order in which properties rank search results, in place of the name properties' order. _(P-42 makes it possible)_ | Later |
 | **U-51** · A view of the individuals organized by their direct types, beside U-18's flat list. | Later |
@@ -366,7 +366,7 @@ took 16.6 s and 7.6 s in an earlier run of the same benchmark, no clear differen
 
 Settings: `BASE_URL` and `RESERVED_PREFIX` (default `_browl`). _(Q1, Q1c, Q1d)_
 
-For a declared entity IRI, in order (`browl.urls.URLMapper`, P-10):
+For an entity's IRI (a declared one's, or a used annotation property's, U-55), in order (`browl.urls.URLMapper`, P-10):
 
 1. **Native:** an `http` or `https` IRI with `BASE_URL`'s host and port, ignoring `http` vs `https`, whose path is under
    `BASE_URL`'s. URL = the IRI's path less `BASE_URL`'s, e.g. `http://example.com/onto/Foo` → `/onto/Foo`.
@@ -405,7 +405,7 @@ IRI's host can, though (`http://_browl/x`), so any native or proxied URL whose f
 router decodes it, is `RESERVED_PREFIX` gets the fallback instead, and the pre-caching stage logs a warning with how many
 there are and the first 10 (O-3).
 
-**Lookup:** pre-caching stores, for every declared entity, its URL path and fragment (`entity`, indexed by path and
+**Lookup:** pre-caching stores, for every entity, its URL path and fragment (`entity`, indexed by path and
 fragment). A request is resolved by looking up the path (`browl.derived.entities_at`):
 
 | The path matches… | Response |
@@ -801,7 +801,7 @@ are documented in [`SCHEMA.md`](SCHEMA.md):
 
 | Table | Holds | Filled from |
 | --- | --- | --- |
-| `entity` | The ontology and every declared class and property, and (P-47) every declared named individual: its IRI, type, URL path and fragment (2.3), display name and CURIE | The entity-list query (every declared class and property with its type, and from P-47 `owl:NamedIndividual`; the ontology's IRI comes from the header query): 22–29 s on NCBITaxon, 3.03 M rows. The whole hook, which computes each batch's URLs and inserts it before reading the next, takes 25–26 s, and the table and its indexes 530–650 MiB (P-10). Individuals cost what classes do; Uberon's 67 add 4 KiB, and the hook's time is unchanged (P-47) |
+| `entity` | The ontology and every declared class and property, (P-47) every declared named individual, and (P-51) every annotation property the ontology uses, declared or not ([2.8](#28-entity-pages)): its IRI, type, URL path and fragment (2.3), display name and CURIE, and whether it's an undeclared annotation property that OWL 2 requires to be declared (`undeclared`; never a built-in) | The entity-list query (every declared class and property with its type, and from P-47 `owl:NamedIndividual`; the ontology's IRI comes from the header query): 22–29 s on NCBITaxon, 3.03 M rows. The whole hook, which computes each batch's URLs and inserts it before reading the next, takes 25–26 s, and the table and its indexes 530–650 MiB (P-10). Individuals cost what classes do; Uberon's 67 add 4 KiB, and the hook's time is unchanged (P-47). The used annotation properties come from a further query (Annotation properties' pages, [2.8](#28-entity-pages)) _(P-51)_ |
 | `member` _(P-48)_ | Each class's members, numbered from 0 in the Individuals tab's order, so a class's count is its last position plus one; and every named individual, under the stand-in class id 0 (`ALL_INDIVIDUALS`), for the list page (U-18, [2.8](#28-entity-pages)). Each row has the individual's type count (`type_count`) and the class's place among its types by name (`type_index`; NULL for the stand-in's), and an index by individual and `type_index` lists its types in name order | One bulk query (`member-types.rq`) of the `rdf:type` triples whose subject is a named individual and object a declared class (asserted, or inferred where a reasoner ran), from the individuals, so it's quick whatever the ontology's size; kept where both are entities, each once, and the stand-in's rows from `entity`. The members hook runs after the names hook and numbers them in SQLite by casefolded display name (the Usage tab's `sort_name`, registered as a function), then IRI. The hook takes 0.02–0.03 s on Uberon (67 individuals, 49 typed) and HPO, and adds nothing measurable on NCBITaxon, which has none; `member` and its index are a page each ([`research/P-48`](../research/P-48/README.md)) |
 | `name_value` | Name-property values, for display names, one row per direct and per RDFS-entailed property | The name values query, through a property path (below): 41–48 s on NCBITaxon, 3.56 M rows. The whole hook, which also sets each entity's CURIE and display name, takes about 85 s ([P-11 findings](../research/P-11/README.md)) |
 | `edge` | Parent → child per hierarchy (classes; each property type), between equivalence-group representatives | The edges query (subclass, sub-property and equivalent-class triples): 20–21 s on NCBITaxon, 3.02 M rows. The whole hook, which also groups, counts and inserts `equiv_group` and `counts`, takes about 42 s and 0.9 GB, and `edge`, `counts` and their index 164 MiB; on Uberon and HPO, 0.5 s ([P-12 findings](../research/P-12/README.md)) |
@@ -812,7 +812,7 @@ are documented in [`SCHEMA.md`](SCHEMA.md):
 | `root` | Each hierarchy's roots, which the tree pages start from (P-18) | `edge`, in Python: found on demand, they'd take a scan of `counts` and a lookup in `edge` per node, 1–2 s on NCBITaxon |
 | `usage_root`, `usage_ref`, `usage_blank` | The blank-node owner map (P-27): each blank-node root that's a usage, with its kind, owner, predicate and store label; the entities each is a usage of; per entity, its triples with a blank subject | One bulk query over the blank nodes, found by their types and predicates (`owner-map.rq`, `browl.precache.owner_map`): 5–7 s on Uberon and HPO; on NCBITaxon 26 s, 2.69 M rows ([S-7 findings](../research/S-7/README.md)). The whole hook takes 9 s on Uberon, and 34–49 s on NCBITaxon, where it grows the process by 0.33 GB; NCBITaxon's tables are 78 MiB (P-27a) |
 | `hash_prefix` | Distinct URL paths that have hash entities under them | `entity` |
-| `type_count` | How many entities have each type, for the home page (U-1); a punned IRI counts once per type | `entity`, by one `GROUP BY` at the end of the entities hook (P-17): counted per view, it'd scan NCBITaxon's 3 M rows |
+| `type_count` | How many entities have each type, for the home page (U-1); a punned IRI counts once per type. Undeclared annotation properties other than built-ins aren't counted; used built-ins are (U-55) | `entity`, by one `GROUP BY` at the end of the entities hook (P-17): counted per view, it'd scan NCBITaxon's 3 M rows |
 | `axiom_count` | How many of the ontology's own axioms there are of each kind: logical, declaration, annotation, datatype definition, for the home page (U-1) | Four aggregate queries on the default graph, and one listing property types across the ontology and its imports (`browl.precache.axiom_counts`, P-17; [2.8](#28-entity-pages), The axiom count): 15 s on NCBITaxon |
 | `prefix` | CURIE prefix → namespace | The built-in ones, overridden by the ontology file's own, overridden by `EXTRA_PREFIXES` ([2.7](#27-display-names)) |
 | `meta` | Ontology IRI, version IRI, title, `owl:versionInfo`, reasoner used, load time (the job's start), generation number | The ontology header query (below) and the job |
@@ -1583,6 +1583,28 @@ not only count them ([2.5](#25-derived-data-pre-caching)). The page's data is ty
 is (below). Uberon's 67 individuals' pages take 14 ms at p50 and 58 ms at p95, their Usage tabs 16 and 84 ms
 ([`research/P-47`](../research/P-47/README.md)), within N-3.
 
+**Annotation properties' pages** _(P-51; U-55)_: every annotation property the ontology or its imports use is an
+entity, declared or not, with a page at its IRI's URL ([2.3](#23-iri--url-mapping)), Overview and Usage tabs, and a
+place in the annotation-property tree. A property is used if it passes the annotations panel's annotation-property
+test (below) and is the predicate of a triple, whatever its subject: an entity's annotation assertion, an annotation
+on a reified axiom, or one on the ontology itself. An IRI that's the super-property (`rdfs:subPropertyOf`'s object)
+of a used or declared annotation property is used too, transitively. A declared one keeps its row from the entity
+list; the others are added by the entities hook.
+
+- **Built-ins** (`rdfs:label`, `rdfs:comment`, `owl:versionInfo`, …) need no declaration (OWL 2 Structural
+  Specification §5.8.1), so a used one is shown and counted like a declared one, and an unused one gets no page.
+  Most ontologies give them no label, so their display name is their CURIE (`rdfs:comment`), as the annotations panel
+  shows them.
+- **Undeclared others**, which OWL 2 DL requires to be declared, are marked `undeclared` in `entity`: their page header
+  and their row in the tree say "undeclared", the JSON API has `"undeclared": true`, the home page's counts leave
+  them out, and loading logs a warning naming them (the first 10, as the reserved-prefix warning does).
+- **Links:** the annotations panel's property names, the Usage tab and the search page's property list link to their
+  pages, as they do to any entity's.
+- **Search** finds a built-in only by a label the ontology gives it; finding one by CURIE or IRI is
+  [#244](https://github.com/jclerman/browl/issues/244).
+- **Usage tab:** a heavily used built-in's is large (NCBITaxon's `rdfs:label` is on 3.03 M classes), and it's shown
+  in full, like a declared property's.
+
 **Overview tab:**
 
 ```text
@@ -1984,7 +2006,8 @@ as the whole language tag, so the Manchester rendering shows such a literal as w
   for the status page). It comes first, so it's seen before anything it affects.
 - **An Ontology panel:** the ontology IRI; the version IRI, else `owl:versionInfo`; the reasoner applied
   ("None" if none); the load time; the entities of each type, each linked to its tree page, from `type_count`
-  ([2.5](#25-derived-data-pre-caching)); the ontology's own axioms, in all and as logical axioms, declarations,
+  ([2.5](#25-derived-data-pre-caching)), which counts used built-in annotation properties but not undeclared
+  others (U-55); the ontology's own axioms, in all and as logical axioms, declarations,
   annotation axioms and any datatype definitions, from `axiom_count` (below); and the triples loaded, the ontology's
   own (the default graph) and its loaded imports' together, from the job state. An IRI is a link only if it's `http`
   or `https` and short enough to show whole, as an annotation's IRI value is (`links.html`'s `web_iri`): the upload's
