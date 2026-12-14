@@ -34,6 +34,7 @@ from browl.search import (
     MAX_QUERY_CHARS,
     SEARCH_LIMIT,
     CommonValue,
+    MatchedBy,
     SearchBackend,
     SearchHit,
     SearchProperty,
@@ -77,6 +78,9 @@ TYPE_PLURALS = {
     EntityType.NAMED_INDIVIDUAL: "named individuals",
 }
 """Each entity type's name for a count of them, as the results page's common values show it."""
+
+MATCHED_BY_LABELS = {MatchedBy.CURIE: "CURIE", MatchedBy.IRI: "IRI"}
+"""What the results page's Property column shows for a match by CURIE or IRI (U-21)."""
 
 router = APIRouter()
 """The search route, under the reserved prefix."""
@@ -383,6 +387,25 @@ def shown_common(common: Sequence[CommonValue], labels: Mapping[str, str]) -> li
     ]
 
 
+def _property_shown(hit: SearchHit, labels: Mapping[str, str]) -> str | None:
+    """Return what the results page's Property column shows for a hit: its property's label, or how else it matched."""
+    if hit.property is None:
+        return MATCHED_BY_LABELS[hit.by]
+    return labels.get(hit.property)
+
+
+def named_hit(hits: Sequence[SearchHit]) -> int | None:
+    """Return where among the hits is the one entity the query names exactly by CURIE or IRI, if there's one (U-21).
+
+    None if it names none, or more than one: a punned IRI, of more than one type the query allows, or an IRI that's
+    another's CURIE too.
+    """
+    named = [n for n, hit in enumerate(hits) if hit.exact and hit.by is not MatchedBy.VALUE]
+    if len(named) == 1 and len(hits[named[0]].types) == 1:
+        return named[0]
+    return None
+
+
 def _params(asked: SearchRequest) -> list[tuple[str, str]]:
     """Return a search URL's parameters for the same query and filters, without the page; without `q=` if it's empty."""
     params = [(QUERY_PARAM, asked.text)] if asked.text else []
@@ -412,7 +435,8 @@ def _pages(count: int | None) -> tuple[int, bool]:
 async def search_page(request: Request) -> Response:
     """Serve the full results page, or with `suggest=1`, the navigation bar's autocomplete fragment (DESIGN.md §2.13).
 
-    A blank query finds nothing: the fragment is then empty, and the page shows only its form.
+    A blank query finds nothing: the fragment is then empty, and the page shows only its form. A query that names one
+    entity exactly, by its CURIE or IRI, opens its page instead of the results page (`named_hit`).
     """
     settings: Settings = request.app.state.settings
     names = name_properties(settings)
@@ -460,10 +484,13 @@ async def search_page(request: Request) -> Response:
         if asked.suggest:
             return hits
         return [
-            replace(hit, property=labels.get(found.property)) for hit, found in zip(hits, results.hits, strict=True)
+            replace(hit, property=_property_shown(found, labels)) for hit, found in zip(hits, results.hits, strict=True)
         ]
 
     hits = await read_derived(request, read, state)
+    named = named_hit(results.hits) if not asked.suggest and asked.page == 1 else None
+    if named is not None and (location := hits[named].link.href) is not None:
+        return Response(status_code=303, headers={"Location": location})
     if asked.suggest:
         context = {"hits": hits, "blank": False, "all_results": href(request, with_query(page_path, _params(asked)))}
         return templates.TemplateResponse(request, "search_suggestions.html", context, headers=PANEL_HEADERS)

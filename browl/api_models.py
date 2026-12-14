@@ -61,6 +61,21 @@ class EntityType(Documented, StrEnum):
     NAMED_INDIVIDUAL = "named-individual"
 
 
+class MatchedBy(Documented, StrEnum):
+    """What a search result matched by (`browl.search.MatchedBy`).
+
+    Attributes:
+        VALUE: An annotation value.
+        CURIE: The entity's CURIE: one that expands to its IRI with the site's prefixes, or for a prefix match, the
+            CURIE its page shows.
+        IRI: The entity's IRI.
+    """
+
+    VALUE = "value"
+    CURIE = "curie"
+    IRI = "iri"
+
+
 class SectionKind(Documented, StrEnum):
     """The kind of entity an axiom section is for (`browl.owl.EntityKind`), as the API spells it.
 
@@ -530,23 +545,27 @@ class PropertyRef(Documented, BaseModel):
 
 
 class SearchResult(LinkedEntity):
-    """An entity a search found, with its best-matching value.
+    """An entity a search found, with its best-matching value, or the CURIE or IRI it matched by.
 
     Attributes:
         iri: Its IRI; a punned IRI is one result.
         name: Its name.
         href: Its page's root-relative link.
         types: Its types that the query's `type=` allows.
-        value: The value matched, as written.
+        value: The value matched, as written; for a match by CURIE, the CURIE, with its prefix as the site maps it;
+            for a match by IRI, the IRI.
         language: The value's language tag; None if it has none.
-        property: The property the value is asserted with.
-        exact: Whether the value is the whole query, once normalized, rather than a prefix match.
+        property: The property the value is asserted with; None for a match by CURIE or IRI.
+        matched_by: What it matched by. One whose IRI or CURIE is the query comes first.
+        exact: Whether the value is the whole query, once normalized, rather than a prefix match; for a CURIE or IRI,
+            whether it's the query, without surrounding whitespace, rather than a CURIE that starts with it.
     """
 
     types: list[EntityType]
     value: str
     language: str | None
-    property: PropertyRef
+    property: PropertyRef | None
+    matched_by: MatchedBy
     exact: bool
 
 

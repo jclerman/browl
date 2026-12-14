@@ -40,6 +40,7 @@ from browl.api_models import (
     Individual,
     IndividualTypes,
     Info,
+    MatchedBy,
     Ontology,
     Page,
     Parents,
@@ -567,6 +568,9 @@ async def search(
 ) -> SearchPage:
     """Return a page of search results, best first, each with the value and property it matched through.
 
+    An entity whose IRI or CURIE the query is comes first; with `match=all`, the entities whose CURIEs start with it
+    follow the exact matches.
+
     The total counts at most `MAX_COUNT` results, and paging stops `MAX_OFFSET` results deep.
     """
     offset = (page - 1) * page_size
@@ -615,7 +619,8 @@ async def search(
             types=[api_value(EntityType, each) for each in hit.types],
             value=hit.value,
             language=hit.language,
-            property=ref(hit.property),
+            property=None if hit.property is None else ref(hit.property),
+            matched_by=api_value(MatchedBy, hit.by),
             exact=hit.exact,
         )
         for hit in results.hits

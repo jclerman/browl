@@ -786,3 +786,102 @@ def test_page_filters_belong_to_the_bar(client: TestClient) -> None:
     assert inputs and all('form="site-search"' in tag for tag in inputs)
     assert '<input type="checkbox" id="slash-shortcut" autocomplete="off" checked>' in text
     assert '<button type="submit" form="site-search">Search</button>' in text
+
+
+GO = "http://purl.obolibrary.org/obo/GO_"
+
+
+def id_stage() -> object:
+    """Return a stage whose entities have CURIEs, by `EXTRA_PREFIXES` (`ex`, `GO`) and the built-in `rdfs`."""
+    entities = [
+        (ex("heart"), EntityType.CLASS),
+        (ex("heartwall"), EntityType.CLASS),
+        (ex("notes"), EntityType.CLASS),
+        (ex("pun"), EntityType.CLASS),
+        (ex("pun"), EntityType.NAMED_INDIVIDUAL),
+        (f"{GO}0008150", EntityType.CLASS),
+        (LABEL, EntityType.ANNOTATION_PROPERTY),
+    ]
+    labels = {
+        ex("heart"): "heart muscle",
+        ex("heartwall"): "heart wall",
+        ex("notes"): "ex:heart notes",
+        ex("pun"): "punned",
+        f"{GO}0008150": "biological_process",
+    }
+    values = [(iri, LABEL, label, "en") for iri, label in labels.items()]
+    names: dict[str, tuple[str | None, str | None]] = {iri: (label, None) for iri, label in labels.items()}
+    names[LABEL] = ("rdfs:label", None)  # its CURIE, as it has no label
+    return derived_stage(entities, names=names, annotation_values=values, curies=True)
+
+
+@pytest.fixture
+def id_client() -> Iterator[TestClient]:
+    """Yield a test client for an app with `id_stage` loaded."""
+    app = make_app(EXTRA_PREFIXES={"ex": EX, "GO": GO})
+    with loaded(app, id_stage()) as test_client:
+        yield test_client
+
+
+def test_suggestions_curie_first(id_client: TestClient) -> None:
+    """Check that the autocomplete lists the entity a CURIE names first, then CURIEs it starts, then values (U-21)."""
+    assert suggest(id_client, "ex:heart").hits == [
+        Hit("ex:heart", "heart muscle", "Class", "/heart"),
+        Hit("ex:heartwall", "heart wall", "Class", "/heartwall"),
+        Hit(None, "ex:heart notes", "Class", "/notes"),
+    ]
+    assert suggest(id_client, "ex:heart").marks == ["ex:heart", "ex:heart", "ex:heart"]
+    assert [(hit.name, hit.types) for hit in suggest(id_client, "rdfs:la").hits] == [
+        ("rdfs:label", "Annotation property")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "location"),
+    [
+        ("ex:heart", "/heart"),
+        ("  ex:heart ", "/heart"),
+        (ex("heart"), "/heart"),
+        (
+            "go:0008150",
+            "/purl.obolibrary.org/obo/GO_0008150",
+        ),  # one prefix matches, case ignored
+        ("obo:GO_0008150", "/purl.obolibrary.org/obo/GO_0008150"),  # the built-in prefix
+    ],
+)
+def test_exact_id_opens_page(id_client: TestClient, text: str, location: str) -> None:
+    """Check that submitting an entity's CURIE or IRI opens its page, rather than the results page (U-21)."""
+    response = id_client.get(SEARCH, params={"q": text}, follow_redirects=False)
+    assert (response.status_code, response.headers["Location"]) == (303, location)
+
+
+def test_built_in_curie_opens_page(id_client: TestClient) -> None:
+    """Check that a built-in annotation property's CURIE, under a built-in prefix, opens its page."""
+    response = id_client.get(SEARCH, params={"q": "rdfs:label"}, follow_redirects=False)
+    assert response.status_code == 303
+    assert id_client.get(response.headers["Location"]).status_code == 200
+
+
+def test_punned_iri_listed(id_client: TestClient) -> None:
+    """Check that a punned IRI's CURIE lists it first on the results page, unless a type filter leaves it one type."""
+    hits = results(id_client, [("q", "ex:pun")]).hits
+    assert hits == [Hit("ex:pun", "punned", "Class, Named individual", "/pun", "ex:pun", "CURIE")]
+    response = id_client.get(SEARCH, params=[("q", "ex:pun"), ("type", "class")], follow_redirects=False)
+    assert (response.status_code, response.headers["Location"]) == (303, "/pun")
+
+
+@pytest.mark.parametrize("params", [[("q", "ex:heart"), ("suggest", "1")], [("q", "ex:hear")], [("q", "heart")]])
+def test_no_redirect(id_client: TestClient, params: list[tuple[str, str]]) -> None:
+    """Check that the autocomplete, a CURIE's start, and text that isn't a CURIE don't open an entity's page."""
+    assert id_client.get(SEARCH, params=params, follow_redirects=False).status_code == 200
+
+
+def test_results_say_how_ids_matched(id_client: TestClient) -> None:
+    """Check that the results page's Property column says a hit matched by CURIE or IRI, and the CURIEs complete."""
+    assert results(id_client, [("q", "ex:hear")]).hits == [
+        Hit("ex:heart", "heart muscle", "Class", "/heart", "ex:heart", "CURIE"),
+        Hit("ex:heartwall", "heart wall", "Class", "/heartwall", "ex:heartwall", "CURIE"),
+        Hit(None, "ex:heart notes", "Class", "/notes", "ex:notes", "rdfs:label"),
+    ]
+    hits = results(id_client, [("q", ex("heart")), ("type", "named_individual")]).hits
+    assert hits == []

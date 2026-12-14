@@ -7,9 +7,10 @@ import heapq
 import itertools
 import sqlite3
 from abc import ABC, abstractmethod
-from collections.abc import Generator, Iterable, Iterator, Sequence
+from collections.abc import Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import TYPE_CHECKING, Annotated, NamedTuple
 
 from pydantic import AfterValidator, Field
@@ -66,7 +67,8 @@ class SearchQuery:
     """A search (U-10): values whose start or a word's matches the text (U-19), ignoring case and accents (U-11).
 
     A word starts after a character that isn't a letter or digit (`word_starts`),
-    within a value's first `MAX_QUERY_CHARS` normalized characters.
+    within a value's first `MAX_QUERY_CHARS` normalized characters. The text also finds the entity it's the IRI or
+    CURIE of, and the entities whose CURIEs start with it (U-21, `MatchedBy`).
 
     Attributes:
         text: What the values, or their later words, start with; leading whitespace is ignored, and a query of only
@@ -74,13 +76,14 @@ class SearchQuery:
         types: The entity types to find; None for all, and an empty set for none.
         properties: The properties (IRIs) whose values to search; None for those searched by default (names, IDs and
             synonyms, `SearchProperty.by_default`), and an empty set for none. A prose property's values aren't in
-            this index, so it finds nothing.
+            this index, so it finds nothing. CURIEs and IRIs are matched whatever it says.
         order: The properties to walk first, in this order (§2.6, rule 3); then those searched by default, then the
             rest, each by label (`SearchProperty.label`).
         entailed: Whether values entailed through a sub-property count too, or only direct ones: a chosen property's
             sub-properties' values, transitively, rank after its own (rule 5).
-        exact: Whether only exact matches count, a value that is the whole text once normalized, as the JSON API's
-            `match=exact` asks (DESIGN.md §2.13); else prefix matches follow them, as the web search shows.
+        exact: Whether only exact matches count, a value that is the whole text once normalized, or an entity's IRI
+            or CURIE, as the JSON API's `match=exact` asks (DESIGN.md §2.13); else prefix matches follow them, as the
+            web search shows.
         limit: How many results to return.
         offset: How many of the best results to skip, for paging.
         count_to: How many results to count, at most, for `SearchResults.count`; 0 to count none, so a query reads
@@ -98,6 +101,21 @@ class SearchQuery:
     count_to: Annotated[int, Field(ge=0, le=MAX_COUNT)] = 0
 
 
+class MatchedBy(StrEnum):
+    """What a search hit matched by (§2.6, CURIEs and IRIs).
+
+    Attributes:
+        VALUE: An annotation value.
+        CURIE: The entity's CURIE: one that expands to its IRI, with the site's prefixes, or for a prefix match, the
+            CURIE its pages show (`entity.curie`).
+        IRI: The entity's IRI.
+    """
+
+    VALUE = "value"
+    CURIE = "curie"
+    IRI = "iri"
+
+
 @dataclass(frozen=True)
 class SearchHit:
     """An IRI that matches, with its best-matching value (U-12).
@@ -105,21 +123,24 @@ class SearchHit:
     Attributes:
         iri: The IRI; a punned IRI is one hit.
         types: Its types that the query's filter allows, in `EntityType` order.
-        value: Its best-matching value, as written.
-        property: The IRI of the property that value is asserted with.
+        value: Its best-matching value, as written; for a match by CURIE, the CURIE, with the prefix as the site maps
+            it; for a match by IRI, the IRI.
+        property: The IRI of the property that value is asserted with; None for a match by CURIE or IRI.
         language: That value's language tag, lowercased; None if it has none.
         exact: Whether the value is the whole query, rather than a prefix match.
         word_start: Where in the normalized value (`browl.names.normalize`) the match starts: 0 if the value starts with
             the query, else the start of the later word that does (`word_starts`).
+        by: What it matched by.
     """
 
     iri: str
     types: tuple[EntityType, ...]
     value: str
-    property: str
+    property: str | None
     language: str | None
     exact: bool
     word_start: int
+    by: MatchedBy = MatchedBy.VALUE
 
 
 @dataclass(frozen=True)
@@ -440,6 +461,14 @@ class _Match(NamedTuple):
     lane: _Lane
 
 
+class _IdMatch(NamedTuple):
+    """A match by an entity's CURIE or IRI: its IRI, the CURIE or IRI matched (`SearchHit.value`), and which."""
+
+    iri: str
+    value: str
+    by: MatchedBy
+
+
 _MATCHES = (
     "SELECT s.normalized, s.normalized_rest, s.value, s.value_rest, entity.iri, s.entity, s.language, s.word_start"
     " FROM search_value AS s JOIN entity ON entity.id = s.entity"
@@ -454,7 +483,9 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
 
     Values rank by §2.6's rules, a word match as the normalized value from its word on. Values longer than `KEY_CHARS`
     rank among themselves by their first `KEY_CHARS` characters. An IRI ranks by its best value; IRIs with the same
-    best value keep an order that's arbitrary but the same for every query.
+    best value keep an order that's arbitrary but the same for every query. An entity whose IRI or CURIE the text is
+    comes before them all, and the entities whose CURIEs start with it come after the exact matches, by CURIE
+    (`_curie`, `_exact_ids`, `_curie_completions`).
 
     Args:
         connection: A connection to the derived database.
@@ -469,12 +500,13 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
         fixed = _Fixed.read(connection)
     lanes, places, iris = _lanes(fixed, query)
     common = _common(fixed, query, text, places, iris) if query.offset == 0 else ()
-    if not lanes:
-        return SearchResults((), more=False, common=common, count=empty_count)
+    kinds = [kind for kind in EntityType if query.types is None or kind in query.types]
+    typed = query.text.strip()
+    curie = _curie(typed, fixed.prefixes)
     wanted = max(query.offset + query.limit + 1, query.count_to)  # one more, to tell whether there are more
-    best: dict[str, tuple[_Match, bool]] = {}
+    best: dict[str, tuple[_Match | _IdMatch, bool]] = {}
 
-    def take(matches: Generator[_Match], exact: bool) -> bool:
+    def take(matches: Generator[_Match | _IdMatch], exact: bool) -> bool:
         """Keep each new IRI's first match; return whether there are enough.
 
         The matches are closed when it returns, so the cursors of a length left part-read are closed then.
@@ -495,7 +527,9 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
 
     whole = [tier for tier in tiers if not tier[0].word]
     exact_matches = (match for tier in whole for match in matches(tier, key_length) if match.normalized == text)
-    if not take(exact_matches, exact=True) and not query.exact:
+    completions = _curie_completions(connection, curie, kinds)
+    done = take(_exact_ids(connection, typed, curie, kinds), exact=True) or take(exact_matches, exact=True)
+    if not done and not query.exact and not take(completions, exact=False):
         for tier in tiers:
             # A word row whose key is the query itself isn't an exact match, as the value is longer.
             word = tier[0].word
@@ -509,18 +543,97 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
             )
             if take(prefix_matches, exact=False):
                 break
-    found = [
-        (_with_value(connection, match) if match.lane.word and len(match.value) == KEY_CHARS else match, exact)
-        for match, exact in list(best.values())[query.offset : query.offset + query.limit]
-    ]
+    found = list(best.values())[query.offset : query.offset + query.limit]
     types = _types(connection, [match.iri for match, _ in found], query.types)
-    hits = tuple(
-        SearchHit(match.iri, types[match.iri], match.value, match.lane.iri, match.language, exact, match.word_start)
-        for match, exact in found
-    )
+    hits = tuple(_hit(connection, match, exact, types[match.iri]) for match, exact in found)
     more = len(best) > query.offset + query.limit
     count = min(len(best), query.count_to) if query.count_to else None
     return SearchResults(hits, more=more, common=common, count=count)
+
+
+def _hit(
+    connection: sqlite3.Connection, match: _Match | _IdMatch, exact: bool, types: tuple[EntityType, ...]
+) -> SearchHit:
+    """Return a match as a hit, with its types; a word row's with its whole value (`_with_value`)."""
+    if isinstance(match, _IdMatch):
+        return SearchHit(match.iri, types, match.value, None, None, exact, 0, match.by)
+    if match.lane.word and len(match.value) == KEY_CHARS:
+        match = _with_value(connection, match)
+    return SearchHit(match.iri, types, match.value, match.lane.iri, match.language, exact, match.word_start)
+
+
+class _Curie(NamedTuple):
+    """Search text taken as a CURIE: its prefix's name, as the site maps it, the prefix's namespace, and the rest."""
+
+    name: str
+    namespace: str
+    local: str
+
+    def __str__(self) -> str:
+        """Return the CURIE, with the prefix's name as the site maps it."""
+        return f"{self.name}:{self.local}"
+
+
+def _curie(text: str, prefixes: Mapping[str, str]) -> _Curie | None:
+    """Return search text as a CURIE with one of the site's prefixes (§2.7); None if it isn't one.
+
+    A CURIE's prefix is case-sensitive, but one typed in another case is taken if it's the only prefix that matches it,
+    case ignored (`go:` for `GO:`, unless the site also has `Go:`). The rest must match as it is. As in
+    `browl.names.expand_curie`, text whose rest starts with `//` is an IRI, not a CURIE.
+
+    Args:
+        text: The text, without surrounding whitespace.
+        prefixes: The site's prefixes, each name with its namespace (`prefix`).
+
+    Examples:
+        >>> prefixes = {"GO": "http://purl.obolibrary.org/obo/GO_", "ex": "http://example.org/", "Ex": "http://e/"}
+        >>> str(_curie("go:0008150", prefixes)), _curie("EX:a", prefixes), _curie("http://example.org/a", prefixes)
+        ('GO:0008150', None, None)
+    """
+    prefix, colon, local = text.partition(":")
+    if not colon or local.startswith("//"):
+        return None
+    names = [prefix] if prefix in prefixes else [name for name in prefixes if name.casefold() == prefix.casefold()]
+    if len(names) != 1:
+        return None
+    return _Curie(names[0], prefixes[names[0]], local)
+
+
+def _exact_ids(
+    connection: sqlite3.Connection, text: str, curie: _Curie | None, kinds: Sequence[EntityType]
+) -> Generator[_IdMatch]:
+    """Yield the entity whose IRI is the text, then the one the text names as a CURIE, if of the types allowed."""
+    candidates = [(text, text, MatchedBy.IRI)]
+    if curie is not None:
+        candidates.append((curie.namespace + curie.local, str(curie), MatchedBy.CURIE))
+    for iri, value, by in candidates:
+        found = connection.execute("SELECT type FROM entity WHERE iri = ?", (iri,)).fetchall()
+        if any(kind in kinds for (kind,) in found):
+            yield _IdMatch(iri, value, by)
+
+
+def _curie_completions(
+    connection: sqlite3.Connection, curie: _Curie | None, kinds: Sequence[EntityType]
+) -> Generator[_IdMatch]:
+    """Yield the entities of the types allowed whose CURIEs (`entity.curie`) start with a CURIE's text, by CURIE.
+
+    One seek of the `entity_type_curie` index per type, merged, so the matches are never sorted. A CURIE is the one
+    pages show, so a CURIE with another prefix for the same namespace completes none of them.
+    """
+    if curie is None:
+        return
+    key = str(curie)
+    with ExitStack() as cursors:
+        streams = []
+        for kind in kinds:
+            cursor = connection.execute(
+                "SELECT curie, iri FROM entity WHERE type = ? AND curie >= ? AND curie < ? ORDER BY curie",
+                (kind, key, key + LAST_CHAR),
+            )
+            cursors.callback(cursor.close)
+            streams.append(cursor)
+        for value, iri in heapq.merge(*streams, key=lambda row: row[0]):
+            yield _IdMatch(iri, value, MatchedBy.CURIE)
 
 
 def _with_value(connection: sqlite3.Connection, match: _Match) -> _Match:
@@ -549,12 +662,14 @@ class _Fixed:
         lanes: Every lane, as (type, property id, language rank, word, longest length) (`search_lane`).
         common: Every common value, as (property id, value, type, normalized value, entities, entities of the type)
             (`common_value`).
+        prefixes: The site's CURIE prefixes, each name with its namespace (`prefix`).
     """
 
     properties: tuple[tuple[int, SearchProperty], ...]
     subs: dict[int, tuple[int, ...]]
     lanes: tuple[tuple[str, int, int, int, int], ...]
     common: tuple[tuple[int, str, str, str, int, int], ...]
+    prefixes: dict[str, str]
 
     @classmethod
     def read(cls, connection: sqlite3.Connection) -> "_Fixed":
@@ -585,6 +700,7 @@ class _Fixed:
             {property_id: tuple(found) for property_id, found in subs.items()},
             tuple(connection.execute("SELECT type, property, language_rank, word, max_length FROM search_lane")),
             tuple(connection.execute("SELECT property, value, type, normalized, entities, of_type FROM common_value")),
+            dict(connection.execute("SELECT prefix, namespace FROM prefix")),
         )
 
 
