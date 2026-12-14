@@ -51,6 +51,7 @@ class TreeNode(BaseModel):
         descendants: How many distinct descendants it has (U-8).
         individual: Whether it's a named individual beneath its types, in its hierarchy column (P-47), not a class;
             its label leads with a diamond.
+        undeclared: Whether its representative is an annotation property used but not declared (U-55), marked so.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -62,6 +63,7 @@ class TreeNode(BaseModel):
     children: int
     descendants: int
     individual: bool = False
+    undeclared: bool = False
 
 
 class ChildPage(BaseModel):
@@ -159,7 +161,8 @@ def read_nodes(
             all, as the JSON API gives them (DESIGN.md §2.13).
     """
     rows = connection.execute(
-        "SELECT c.node, e.iri, c.children, c.descendants FROM counts AS c JOIN entity AS e ON e.id = c.node"
+        "SELECT c.node, e.iri, c.children, c.descendants, e.undeclared"
+        " FROM counts AS c JOIN entity AS e ON e.id = c.node"
         f" WHERE c.hierarchy = ? AND c.node IN (SELECT value FROM json_each(?)) ORDER BY {_ORDER}",
         (hierarchy, json.dumps(list(dict.fromkeys(nodes)))),
     ).fetchall()
@@ -196,7 +199,7 @@ def read_children(
     """
     total = count_roots(connection, hierarchy) if parent is None else parent.children
     source, where, params = _children(hierarchy, None if parent is None else parent.id)
-    columns = "c.node, e.iri, c.children, c.descendants"
+    columns = "c.node, e.iri, c.children, c.descendants, e.undeclared"
     counts = "JOIN counts AS c ON c.hierarchy = r.hierarchy AND c.node = e.id"
     rows = connection.execute(
         f"SELECT {columns} FROM {source} {counts} WHERE {where} ORDER BY {_ORDER} LIMIT ? OFFSET ?",
@@ -207,17 +210,17 @@ def read_children(
 
 def _nodes(
     connection: sqlite3.Connection,
-    rows: list[tuple[int, str, int, int]],
+    rows: list[tuple[int, str, int, int, int]],
     prefix: str,
     root: str,
     group_names: int | None,
 ) -> list[TreeNode]:
-    """Return the nodes for rows of (representative, its IRI, children, descendants), with their groups and links."""
+    """Return the nodes for rows of (representative, IRI, children, descendants, undeclared), with groups and links."""
     groups = _group_members(connection, [row[0] for row in rows], group_names)
     iris = [row[1] for row in rows] + [iri for members, _ in groups.values() for iri in members]
     links = read_entity_links(connection, iris, prefix, root)
     nodes = []
-    for node, iri, children, descendants in rows:
+    for node, iri, children, descendants, undeclared in rows:
         members, more = groups.get(node, ([], 0))
         equivalents = [links[member] for member in members]
         nodes.append(
@@ -228,6 +231,7 @@ def _nodes(
                 more_equivalents=more,
                 children=children,
                 descendants=descendants,
+                undeclared=bool(undeclared),
             )
         )
     return nodes

@@ -1064,6 +1064,18 @@ code {
   text-transform: uppercase;
 }
 
+/* An undeclared annotation property's mark (U-55; `links.html`), by its type and on its row in a tree: outlined and
+   muted, so it's seen but doesn't lead. */
+.undeclared-badge {
+  padding: 0 0.45em;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
 /* The line under the name, from where the name starts. */
 .entity-meta {
   position: relative; /* holds the opened IRI box, which opens from the line's start */

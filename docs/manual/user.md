@@ -44,10 +44,14 @@ On every page:
 
 ## Entity pages
 
-Every declared class, property and named individual has a page. At the top:
+Every declared class, property and named individual has a page, and so does every annotation property the ontology or
+its imports use, declared or not. At the top:
 
 - Its **name**, chosen from its labels by the site's ranking of name properties and languages, and its kind (class,
-  object property, …). The same name is used wherever the entity is linked.
+  object property, …). The same name is used wherever the entity is linked. An entity without a label, such as a
+  built-in annotation property like `rdfs:comment`, is named by its CURIE, else its IRI. An annotation property that's
+  used but not declared, as OWL 2 DL requires, is marked "undeclared" beside its kind, and in the annotation-property
+  tree; OWL 2's built-in ones never are.
 - Its **IRI**, in a section that unfolds, and its **CURIE** (a short form such as `UBERON:0000955`) when it has one.
 
 Below, in tabs:

@@ -444,6 +444,16 @@ def test_data_property_tree(app: FastAPI) -> None:
         assert head.headers["content-type"].startswith("text/html")
 
 
+def test_undeclared_marked(app: FastAPI) -> None:
+    """Check that an undeclared annotation property's tree row is marked so (U-55), and a declared one's isn't."""
+    entities = [(ex(name), EntityType.ANNOTATION_PROPERTY) for name in ("declared", "loose")]
+    with loaded(app, derived_stage(entities, edges=[], undeclared=[ex("loose")])) as client:
+        text = client.get("/_browl/tree/annotation-properties").text
+    badge = '<span class="undeclared-badge" title="Used, but not declared, as OWL 2 DL requires">undeclared</span>'
+    assert text.count(badge) == 1
+    assert re.search(rf'href="/loose">[^<]*<bdi>{re.escape(ex("loose"))}</bdi></a> {re.escape(badge)}', text)
+
+
 def test_under_root_path(app: FastAPI) -> None:
     """Check that a tree's links, and its fragments', are within the app's root path."""
     with loaded(app, tree_stage(), "/site") as client:

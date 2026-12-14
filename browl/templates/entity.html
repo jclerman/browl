@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "hierarchy_column.html" import hierarchy_column %}
+{% from "links.html" import undeclared_badge %}
 {% from "tabs.html" import tab_list, tab_panel %}
 {# Hidden until `static/entity-page.js`, which labels it and copies `value` on a click, shows it. #}
 {% macro copy_button(value, label) -%}
@@ -16,10 +17,13 @@
 <div class="entity-page">
   {# The header: DESIGN.md §2.8; its copy buttons: `static/entity-page.js`. #}
   <div class="entity-header">
-    {% set type_text = types | join(" · ") %}
+    {# An undeclared annotation property's type is followed by its mark (U-55). #}
+    {% set type_text %}{% for type in types %}{% if not loop.first %} · {% endif %}{{ type }}
+      {%- if type == undeclared %} (undeclared){% endif %}{% endfor %}{% endset %}
     <p class="entity-type" title="{{ type_text }}">
       {%- for type in types %}{% if not loop.first %}<span class="visually-hidden"> · </span>{% endif -%}
-      <span class="type-badge">{{ type }}</span>{% endfor -%}
+      <span class="type-badge">{{ type }}</span>
+      {%- if type == undeclared %} {{ undeclared_badge() }}{% endif %}{% endfor -%}
     </p>
     <h1 title="{{ name | isolate }}" dir="auto">{{ name }}</h1>
     <div class="entity-meta">

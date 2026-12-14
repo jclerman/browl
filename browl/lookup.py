@@ -331,7 +331,15 @@ async def _page(
     entity = entities[0]
     found_types = {each.type for each in entities}
     types = [TYPE_LABELS[each] for each in EntityType if each in found_types]
-    context: dict[str, object] = {"entity": entity, "name": names[entity.iri], "types": types, "tab": tab}
+    # The type an undeclared annotation property's mark goes by (U-55); None if it's none.
+    undeclared = TYPE_LABELS[EntityType.ANNOTATION_PROPERTY] if any(each.undeclared for each in entities) else None
+    context: dict[str, object] = {
+        "entity": entity,
+        "name": names[entity.iri],
+        "types": types,
+        "undeclared": undeclared,
+        "tab": tab,
+    }
     individual = next((each for each in entities if each.type == EntityType.NAMED_INDIVIDUAL), None)
     async with task_group() as group:
         # Its types are read while its tab is, for the page's column, not a panel's (below).

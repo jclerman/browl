@@ -821,6 +821,39 @@ def test_entity_header_types_order(app: FastAPI) -> None:
     assert f'<p class="entity-type" title="{" · ".join(names)}">{badges}</p>' in text
 
 
+def test_entity_header_undeclared(app: FastAPI) -> None:
+    """Check that an undeclared annotation property's header marks it so, by its type (U-55), and a built-in's doesn't.
+
+    A built-in's name is its CURIE, as it has no label.
+    """
+    loose, comment = "http://other.org/loose", "http://www.w3.org/2000/01/rdf-schema#comment"
+    entities = [
+        (loose, EntityType.CLASS),
+        (loose, EntityType.ANNOTATION_PROPERTY),
+        (comment, EntityType.ANNOTATION_PROPERTY),
+    ]
+    names = {comment: ("rdfs:comment", "rdfs:comment")}
+    with TestClient(app) as client:
+        app.state.jobs.register(Stage.PRE_CACHING, derived_stage(entities, ONTOLOGY, names=names, undeclared=[loose]))
+        client.portal.call(app.state.jobs.start)
+        client.portal.call(app.state.jobs.wait)
+        text = client.get("/other.org/loose").text
+        built_in = client.get(
+            "/_browl/hash", params={"path": "/www.w3.org/2000/01/rdf-schema", "fragment": "comment"}
+        ).text
+    badge = '<span class="undeclared-badge" title="Used, but not declared, as OWL 2 DL requires">undeclared</span>'
+    assert (
+        '<p class="entity-type" title="Class · Annotation property (undeclared)"><span class="type-badge">Class</span>'
+        '<span class="visually-hidden"> · </span><span class="type-badge">Annotation property</span>'
+        f" {badge}</p>"
+    ) in text
+    assert (
+        '<p class="entity-type" title="Annotation property"><span class="type-badge">Annotation property</span></p>'
+    ) in built_in
+    assert entity_heading("rdfs:comment") in built_in
+    assert "undeclared-badge" not in built_in
+
+
 def test_entity_header_without_names(client: TestClient) -> None:
     """Check that an entity without a display name is named by its IRI, and that one without a CURIE shows none."""
     text = client.get("/other.org/y").text
