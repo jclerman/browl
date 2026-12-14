@@ -329,15 +329,15 @@ async def _page(
             return not_found(request)
     links = tab_links(tabs, tab, href(request, at.page), at.fragment, href(request, at.panel or at.page))
     entity = entities[0]
-    found_types = {each.type for each in entities}
-    types = [TYPE_LABELS[each] for each in EntityType if each in found_types]
-    # The type an undeclared annotation property's mark goes by (U-55); None if it's none.
-    undeclared = TYPE_LABELS[EntityType.ANNOTATION_PROPERTY] if any(each.undeclared for each in entities) else None
+    undeclared = {each.type: each.undeclared and each.type == EntityType.ANNOTATION_PROPERTY for each in entities}
+    # Each type's label, and whether an undeclared annotation property's mark follows it (U-55); as text, its title.
+    types = [(TYPE_LABELS[each], undeclared[each]) for each in EntityType if each in undeclared]
+    type_title = " · ".join(f"{label} (undeclared)" if flagged else label for label, flagged in types)
     context: dict[str, object] = {
         "entity": entity,
         "name": names[entity.iri],
         "types": types,
-        "undeclared": undeclared,
+        "type_title": type_title,
         "tab": tab,
     }
     individual = next((each for each in entities if each.type == EntityType.NAMED_INDIVIDUAL), None)
