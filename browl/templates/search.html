@@ -11,7 +11,7 @@
   <div class="search-form">
     <div role="group" aria-labelledby="filters-heading">
       <p id="filters-heading" class="note">Filters for the search box above. Press Enter in it, or:
-        <button type="submit" form="site-search">Search</button></p>
+        <button type="submit" form="site-search" class="button primary">Search</button></p>
       <div class="search-filters">
         <fieldset>
           <legend>Entity types <small>(none checked: all)</small></legend>
@@ -49,13 +49,13 @@
           filters:</span> <span id="saved-filters-note"></span></span>
         <a id="show-saved-filters" href="{{ action }}" hidden>Show</a>
         {# Its label while none are saved, which the script reads. #}
-        <button type="button" id="save-filters">Apply selected filters to all searches</button>
-        <button type="button" id="clear-filters" hidden>Clear</button>
+        <button type="button" id="save-filters" class="button">Apply selected filters to all searches</button>
+        <button type="button" id="clear-filters" class="button" hidden>Clear</button>
       </p>
     </div>
     {# Kept in this browser by `static/search.js`, so hidden until it runs. Not the form's: no `name` or `form=`. #}
     <fieldset class="search-settings" aria-label="Keyboard" hidden>
-      <label><input type="checkbox" id="slash-shortcut" autocomplete="off" checked> Press <kbd>/</kbd> to search</label>
+      <label class="switch"><input type="checkbox" id="slash-shortcut" autocomplete="off" checked> Press <kbd>/</kbd> to search</label>
     </fieldset>
   </div>
   {# On a wide window, its heading shares the page heading's row, and its body is a panel under it, beside the
