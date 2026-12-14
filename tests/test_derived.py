@@ -140,6 +140,7 @@ COLUMNS = {
 INDEXES = {
     "entity_iri_type",
     "entity_path",
+    "entity_type_curie",
     "member_individual",
     "name_value_entity",
     "annotation_value_entity",
@@ -277,7 +278,10 @@ def test_failed_index_leaves_no_file(tmp_path: Path) -> None:
 
 
 def test_create_indexes(tmp_path: Path) -> None:
-    """A build can create a table's indexes once it has filled it, and use them; the build creates the rest."""
+    """A build can create a table's indexes once it has filled it, and use them; the build creates the rest.
+
+    A column's indexes are created apart from the rest of its table's.
+    """
     with build(tmp_path, meta(1), KEYS) as connection:
         connection.execute("INSERT INTO entity (iri, type, path) VALUES ('http://example.org/a', 'class', '/a')")
         create_indexes(connection, "entity")
@@ -285,6 +289,8 @@ def test_create_indexes(tmp_path: Path) -> None:
         plan = connection.execute("EXPLAIN QUERY PLAN SELECT id FROM entity WHERE iri = 'x' AND type = 'class'")
         assert "entity_iri_type" in " ".join(row[-1] for row in plan)
         create_indexes(connection, "entity")  # once only
+        create_indexes(connection, "entity.curie")  # an index on a column a later hook fills
+        assert index_names(connection) == {"entity_iri_type", "entity_path", "entity_type_curie"}
         create_indexes(connection, "prefix")  # none
         with pytest.raises(ValueError, match="no table 'entities'"):
             create_indexes(connection, "entities")

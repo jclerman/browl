@@ -283,11 +283,11 @@ class _PhasedWriter(DerivedWriter):
             if outer:
                 self.phase = None
 
-    async def create_indexes(self, table: str) -> None:
+    async def create_indexes(self, group: str) -> None:
         """Create a table's secondary indexes (`DerivedWriter.create_indexes`)."""
         self.phase = INDEXING
         try:
-            await super().create_indexes(table)
+            await super().create_indexes(group)
         finally:
             self.phase = None
 

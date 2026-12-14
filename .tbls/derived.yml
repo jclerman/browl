@@ -214,7 +214,10 @@ comments:
       display_name: >-
         Its display name (DESIGN.md 2.7): its best name value, else its CURIE, else its IRI; for the ontology, its
         title (meta.title) if it has one.
-      curie: Its CURIE, from the longest namespace in the prefix table that covers it; NULL if none does.
+      curie: >-
+        Its CURIE, from the longest namespace in the prefix table that covers it; NULL if none does. The names hook
+        sets it, then creates the entity_type_curie index, through which search finds entities by CURIE, exact or by
+        its start, per type (U-21).
       undeclared: >-
         1 if it's an annotation property the ontology or its imports use but don't declare, though OWL 2 DL requires
         it to, else 0: not declared in the files as uploaded, before a reasoner declares every entity. A built-in one,

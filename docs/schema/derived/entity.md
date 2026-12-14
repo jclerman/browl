@@ -32,7 +32,7 @@ CREATE TABLE entity (
 | path         | TEXT    |         | false    |                                                                                                                                                                                                                                                                                               |         | Its URL's path from the site's root (BASE_URL), in URI form (non-ASCII percent-encoded as UTF-8). For a fallback URL, the path and query string, /{RESERVED_PREFIX}/iri?iri={the percent-encoded IRI}.                                                                                  |
 | fragment     | TEXT    |         | true     |                                                                                                                                                                                                                                                                                               |         | The fragment of a hash IRI's URL, in URI form; NULL for any other, and for every fallback URL.                                                                                                                                                                                          |
 | display_name | TEXT    |         | true     |                                                                                                                                                                                                                                                                                               |         | Its display name (DESIGN.md 2.7): its best name value, else its CURIE, else its IRI; for the ontology, its title (meta.title) if it has one.                                                                                                                                            |
-| curie        | TEXT    |         | true     |                                                                                                                                                                                                                                                                                               |         | Its CURIE, from the longest namespace in the prefix table that covers it; NULL if none does.                                                                                                                                                                                            |
+| curie        | TEXT    |         | true     |                                                                                                                                                                                                                                                                                               |         | Its CURIE, from the longest namespace in the prefix table that covers it; NULL if none does. The names hook sets it, then creates the entity_type_curie index, through which search finds entities by CURIE, exact or by its start, per type (U-21).                                    |
 | undeclared   | INTEGER | 0       | false    |                                                                                                                                                                                                                                                                                               |         | 1 if it's an annotation property the ontology or its imports use but don't declare, though OWL 2 DL requires it to, else 0: not declared in the files as uploaded, before a reasoner declares every entity. A built-in one, such as rdfs:label, needs no declaration, so it's always 0. |
 
 ## Constraints
@@ -43,10 +43,11 @@ CREATE TABLE entity (
 
 ## Indexes
 
-| Name            | Definition                                                |
-| --------------- | --------------------------------------------------------- |
-| entity_path     | CREATE INDEX entity_path ON entity (path, fragment)       |
-| entity_iri_type | CREATE UNIQUE INDEX entity_iri_type ON entity (iri, type) |
+| Name              | Definition                                                |
+| ----------------- | --------------------------------------------------------- |
+| entity_type_curie | CREATE INDEX entity_type_curie ON entity (type, curie)    |
+| entity_path       | CREATE INDEX entity_path ON entity (path, fragment)       |
+| entity_iri_type   | CREATE UNIQUE INDEX entity_iri_type ON entity (iri, type) |
 
 ## Relations
 

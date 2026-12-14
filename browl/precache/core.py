@@ -66,13 +66,16 @@ class DerivedWriter:
         """Call a function with the connection on its thread, returning its result."""
         return await asyncio.get_running_loop().run_in_executor(self._executor, function, self._connection)
 
-    async def create_indexes(self, table: str) -> None:
+    async def create_indexes(self, group: str) -> None:
         """Create a table's secondary indexes, once it's filled, so later hooks can use them (`derived.create_indexes`).
 
+        Args:
+            group: The table's name, or for an index on a column a later hook fills, `table.column`.
+
         Raises:
-            ValueError: The database has no such table.
+            ValueError: There's no such group, and the database has no such table.
         """
-        await self.run(lambda connection: derived.create_indexes(connection, table))
+        await self.run(lambda connection: derived.create_indexes(connection, group))
 
     async def insert(self, sql: str, rows: Iterable[Sequence[Any]]) -> None:
         """Run a statement once per row (`executemany`), on the connection's thread.

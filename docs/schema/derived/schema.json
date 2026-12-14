@@ -173,7 +173,7 @@
           "name": "curie",
           "type": "TEXT",
           "nullable": true,
-          "comment": "Its CURIE, from the longest namespace in the prefix table that covers it; NULL if none does."
+          "comment": "Its CURIE, from the longest namespace in the prefix table that covers it; NULL if none does. The names hook sets it, then creates the entity_type_curie index, through which search finds entities by CURIE, exact or by its start, per type (U-21)."
         },
         {
           "name": "undeclared",
@@ -184,6 +184,15 @@
         }
       ],
       "indexes": [
+        {
+          "name": "entity_type_curie",
+          "def": "CREATE INDEX entity_type_curie ON entity (type, curie)",
+          "table": "entity",
+          "columns": [
+            "type",
+            "curie"
+          ]
+        },
         {
           "name": "entity_path",
           "def": "CREATE INDEX entity_path ON entity (path, fragment)",
