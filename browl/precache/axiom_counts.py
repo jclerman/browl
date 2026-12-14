@@ -5,15 +5,13 @@ from collections import Counter, defaultdict
 from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
 
+from browl.annotation_properties import BUILT_IN, SWRL
 from browl.derived import AxiomKind
 from browl.fuseki import SparqlError
 from browl.precache.core import PreCacheContext, hook, sparql_file
 from browl.rdf import OWL, RDF, RDFS, XSD, Literal, Term
 
 logger = logging.getLogger(__name__)
-
-SWRL = "http://www.w3.org/2003/11/swrl#"
-"""The SWRL vocabulary, which OWL's RDF mapping uses for rules."""
 
 DECLARATION_TYPES = frozenset(
     {f"{OWL}Class", f"{OWL}ObjectProperty", f"{OWL}DatatypeProperty", f"{OWL}AnnotationProperty"}
@@ -48,13 +46,7 @@ LOGICAL_PREDICATES = frozenset(
 """The vocabulary's predicates whose triple with an IRI subject is a logical axiom (or, for some subjects, another kind,
 which the adjustments move)."""
 
-BUILTIN_ANNOTATIONS = frozenset(
-    {f"{RDFS}{name}" for name in ("label", "comment", "seeAlso", "isDefinedBy")}
-    | {
-        f"{OWL}{name}"
-        for name in ("deprecated", "versionInfo", "priorVersion", "backwardCompatibleWith", "incompatibleWith")
-    }
-)
+BUILTIN_ANNOTATIONS = frozenset(BUILT_IN)
 """OWL 2's built-in annotation properties, as `entity-annotations.rq` lists them."""
 
 VOCABULARIES = (RDF, RDFS, OWL, XSD, SWRL)

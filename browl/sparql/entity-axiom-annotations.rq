@@ -17,6 +17,8 @@ WHERE {
           && !STRSTARTS(STR(?property), "http://www.w3.org/2000/01/rdf-schema#")
           && !STRSTARTS(STR(?property), "http://www.w3.org/2002/07/owl#")
           && !STRSTARTS(STR(?property), "http://www.w3.org/2001/XMLSchema#")
+          && !STRSTARTS(STR(?property), "http://www.w3.org/2003/11/swrl#")
+          && !STRSTARTS(STR(?property), "http://www.w3.org/2003/11/swrlb#")
           && (EXISTS { ?property rdf:type owl:AnnotationProperty }
               || NOT EXISTS {
                 ?property rdf:type ?logical

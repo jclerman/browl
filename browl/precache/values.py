@@ -12,28 +12,16 @@ from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
+from browl.annotation_properties import BUILT_IN
 from browl.names import curie, curie_prefixes, name_property_iris
 from browl.precache.core import PreCacheContext, batched, hook
-from browl.rdf import OWL, RDFS, XSD_STRING, Literal, Term
+from browl.rdf import RDFS, XSD_STRING, Literal, Term
 
 IAO = "http://purl.obolibrary.org/obo/IAO_"
 SKOS = "http://www.w3.org/2004/02/skos/core#"
 OBO_IN_OWL = "http://www.geneontology.org/formats/oboInOwl#"
 DC = "http://purl.org/dc/elements/1.1/"
 DCTERMS = "http://purl.org/dc/terms/"
-
-BUILT_IN = (
-    f"{RDFS}label",
-    f"{RDFS}comment",
-    f"{RDFS}seeAlso",
-    f"{RDFS}isDefinedBy",
-    f"{OWL}deprecated",
-    f"{OWL}versionInfo",
-    f"{OWL}priorVersion",
-    f"{OWL}backwardCompatibleWith",
-    f"{OWL}incompatibleWith",
-)
-"""OWL 2's built-in annotation properties, which needn't be declared: NCBITaxon doesn't declare `rdfs:label`."""
 
 LABEL_PROPERTIES = (
     f"{RDFS}label",

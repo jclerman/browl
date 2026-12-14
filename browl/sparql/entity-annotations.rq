@@ -1,11 +1,12 @@
 # An entity's annotations: the values of its own triples whose predicate is an annotation property (DESIGN.md §2.8).
-# That's OWL 2's built-in annotation properties, and any other property outside the RDF, RDFS, OWL and XSD
+# That's OWL 2's built-in annotation properties, and any other property outside the RDF, RDFS, OWL, XSD and SWRL
 # vocabularies that isn't declared an object or data property, as the OWLAPI reads an undeclared one; a property
 # declared an annotation property too is one. A property declared only by a characteristic (owl:TransitiveProperty, …)
 # is an object or data property, not an annotation property. A blank value (an anonymous individual) is left out.
 # `$entity` stands for the entity's IRI, and browl.annotations adds a LIMIT.
 # No DISTINCT, which can slow Fuseki: browl.annotations drops repeats, which only the imports' merge could give. The
-# annotation-property test is also in entity-value-annotations.rq and entity-axiom-annotations.rq.
+# annotation-property test is also in entity-value-annotations.rq and entity-axiom-annotations.rq, and in Python in
+# browl.annotation_properties.
 SELECT ?property ?value
 WHERE {
   $entity ?property ?value
@@ -18,6 +19,8 @@ WHERE {
         && !STRSTARTS(STR(?property), "http://www.w3.org/2000/01/rdf-schema#")
         && !STRSTARTS(STR(?property), "http://www.w3.org/2002/07/owl#")
         && !STRSTARTS(STR(?property), "http://www.w3.org/2001/XMLSchema#")
+        && !STRSTARTS(STR(?property), "http://www.w3.org/2003/11/swrl#")
+        && !STRSTARTS(STR(?property), "http://www.w3.org/2003/11/swrlb#")
         && (EXISTS { ?property rdf:type owl:AnnotationProperty }
             || NOT EXISTS {
               ?property rdf:type ?logical
