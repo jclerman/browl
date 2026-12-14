@@ -340,16 +340,20 @@ ONTOLOGY_TRIPLES = f"""\
 
 
 def test_annotations_from_fuseki(fuseki_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that the ontology's annotations are its annotation triples, not its imports or version IRI."""
+    """Check that the ontology's annotations are its annotation triples, not its imports or version IRI.
+
+    `dcterms:title`, undeclared, is shown as the entities hook gives it a row; built-ins need none.
+    """
     with fuseki_dataset(fuseki_url, {None: ONTOLOGY_TRIPLES}) as dataset:
         monkeypatch.setattr(browl.home, "dataset_name", lambda generation: dataset)
         app = make_app(FUSEKI_URL=fuseki_url)
         with TestClient(app) as client:
-            ready(app, client)
+            title = "http://purl.org/dc/terms/title"
+            ready(app, client, derived_stage([*ENTITIES, (title, EntityType.ANNOTATION_PROPERTY)], ONTOLOGY, "x"))
             text = client.get("/onto").text
     panel = text[text.index('<h2 id="annotations-heading">') : text.index('<h2 id="imports-heading">')]
     assert re.findall(r"<dt>(.*?)</dt>", panel) == [
-        '<code dir="ltr">http://purl.org/dc/terms/title</code>',
+        '<a href="/purl.org/dc/terms/title"><bdi>http://purl.org/dc/terms/title</bdi></a>',
         '<code dir="ltr">owl:versionInfo</code>',
         '<code dir="ltr">rdfs:comment</code>',
     ]

@@ -258,11 +258,7 @@ def test_filled_query() -> None:
 
 
 SHARED = {
-    "the annotation-property test": [
-        "entity-annotations.rq",
-        "entity-value-annotations.rq",
-        "entity-axiom-annotations.rq",
-    ],
+    "the annotation-property pre-filter": ["entity-annotations.rq", "entity-value-annotations.rq"],
     "the root path": ["entity-axioms.rq", "entity-axiom-annotations.rq"],
 }
 """The blocks of query text that more than one file holds, between `# Begin <name>` and `# End <name>.` lines."""

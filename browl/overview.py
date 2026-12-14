@@ -4,6 +4,7 @@ The entity's annotations (`browl.annotations`), with their axiom annotations, an
 concurrently; one derived-database lookup gives the links for both.
 """
 
+import itertools
 import logging
 import sqlite3
 from collections.abc import Iterable, Mapping
@@ -12,6 +13,7 @@ from typing import NamedTuple
 from fastapi import Request
 from pydantic import BaseModel, ConfigDict
 
+from browl.annotation_properties import BUILT_IN
 from browl.annotations import (
     AnnotationGroup,
     AnnotationValue,
@@ -29,7 +31,7 @@ from browl.derived import EntityType
 from browl.frames import AxiomGroup, KindGroups, by_kind, frame_groups
 from browl.fuseki import SparqlError
 from browl.jobs import JobState
-from browl.links import EntityLink, read_entity_links
+from browl.links import LOOKUP_BATCH, EntityLink, read_entity_links
 from browl.loading import dataset_name
 from browl.names import name_property_iris
 from browl.owl import Annotation, AnyAxiom, prefixed_name
@@ -187,10 +189,13 @@ async def read_overview(request: Request, state: JobState, iri: str, *, individu
     settings: Settings = request.app.state.settings
     prefix, root = links_root(request)
 
-    def read_links(connection: sqlite3.Connection) -> tuple[dict[str, EntityLink], list[AxiomGroup] | None, bool]:
-        return _frame(connection, iri, axioms, mentioned, prefix, root, individual)
+    def read_links(
+        connection: sqlite3.Connection,
+    ) -> tuple[ReadAnnotations, tuple[dict[str, EntityLink], list[AxiomGroup] | None, bool]]:
+        kept = annotation_properties_kept(connection, annotations)
+        return kept, _frame(connection, iri, axioms, mentioned, prefix, root, individual)
 
-    links, axiom_groups, more_equivalents = await read_derived(request, read_links, state)
+    annotations, (links, axiom_groups, more_equivalents) = await read_derived(request, read_links, state)
     return Overview(
         annotations=annotations_panel(annotations, links, settings),
         axioms=_axioms_panel(read_axioms, axiom_groups, more_equivalents),
@@ -211,10 +216,14 @@ async def read_annotations_panel(
     settings: Settings = request.app.state.settings
     prefix, root = links_root(request)
     mentioned = annotation_iris(annotations.pairs)
-    links = await read_derived(
-        request, lambda connection: read_entity_links(connection, mentioned, prefix, root), state
-    )
-    return annotations_panel(annotations, links, settings), links
+
+    def read(connection: sqlite3.Connection) -> tuple[ReadAnnotations, dict[str, EntityLink]]:
+        return annotation_properties_kept(connection, annotations), read_entity_links(
+            connection, mentioned, prefix, root
+        )
+
+    kept, links = await read_derived(request, read, state)
+    return annotations_panel(kept, links, settings), links
 
 
 async def read_axioms_panel(
@@ -319,6 +328,31 @@ async def _read_pairs(
     except (SparqlError, RDFSyntaxError):
         logger.exception("Couldn't show the annotations of %s", logged_iri(iri))
         return None, False
+
+
+def annotation_properties_kept(connection: sqlite3.Connection, read: ReadAnnotations) -> ReadAnnotations:
+    """Return annotations as read, but only those whose property is an annotation property by the `entity` table.
+
+    That's one with an annotation-property row, or a built-in one with no row of another kind, which OWL 2 makes one
+    unless it's declared otherwise. The query's pre-filter (`sparql/entity-annotations.rq`) keeps a few others, such as
+    an undeclared property's that the entities hook found to be an object or data property
+    (`browl.annotation_properties`).
+    """
+    if not read.pairs:
+        return read
+    properties = list({property_ for property_, _ in read.pairs})
+    kinds: dict[str, set[str]] = {}
+    for batch in itertools.batched(properties, LOOKUP_BATCH):
+        rows = connection.execute(f"SELECT iri, type FROM entity WHERE iri IN ({', '.join('?' * len(batch))})", batch)
+        for iri, type_ in rows:
+            kinds.setdefault(iri, set()).add(type_)
+    kept = {
+        iri
+        for iri in properties
+        if EntityType.ANNOTATION_PROPERTY in (found := kinds.get(iri, set()))
+        or (iri in BUILT_IN and not found & {EntityType.OBJECT_PROPERTY, EntityType.DATA_PROPERTY})
+    }
+    return read._replace(pairs=[(property_, value) for property_, value in read.pairs if property_ in kept])
 
 
 def annotation_iris(annotations: Iterable[tuple[IRI, AnnotationValue]] | None) -> list[str]:

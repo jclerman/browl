@@ -27,6 +27,7 @@ from browl.derived import EntityType
 from browl.fuseki import UNION_GRAPHS, FusekiClient, SparqlError
 from browl.jobs import Stage
 from browl.links import EntityLink
+from browl.owl import prefixed_name
 from browl.pages import MAX_IRI_CHARS, MAX_LANGUAGE_CHARS, MAX_LITERAL_CHARS, templates
 from browl.rdf import IRI, OWL, RDF, RDFS, XSD
 from tests.helpers import TestClient, derived_stage, fuseki_dataset, make_app, no_axioms, no_value_annotations
@@ -78,18 +79,35 @@ TRIPLES = f"""\
 IMPORTED = f"<{NS}partOf> <{RDF}type> <{OWL}ObjectProperty> .\n".encode()
 """In an import's graph: a query that doesn't see the imports takes `partOf` for an undeclared annotation property."""
 
+BUILT_INS = [
+    *(f"{RDFS}{name}" for name in ("label", "comment", "seeAlso", "isDefinedBy")),
+    *(f"{OWL}{name}" for name in ("deprecated", "versionInfo", "priorVersion", "backwardCompatibleWith")),
+    f"{OWL}incompatibleWith",
+]
+"""The built-in annotation properties `TRIPLES` uses."""
+
 ENTITIES = [
     (A, EntityType.CLASS),
     (f"{NS}B", EntityType.CLASS),
     (f"{NS}definition", EntityType.ANNOTATION_PROPERTY),
     (f"{NS}related", EntityType.ANNOTATION_PROPERTY),
     (f"{NS}weight", EntityType.DATA_PROPERTY),
+    (f"{NS}both", EntityType.ANNOTATION_PROPERTY),
+    (f"{NS}both", EntityType.OBJECT_PROPERTY),
+    (f"{NS}objectOwn", EntityType.OBJECT_PROPERTY),
+    *((iri, EntityType.ANNOTATION_PROPERTY) for iri in BUILT_INS),
+    *((f"{NS}{name}", EntityType.ANNOTATION_PROPERTY) for name in ("arabic", "code", "seeAlsoPage")),
+    (f"{SKOS}prefLabel", EntityType.ANNOTATION_PROPERTY),
 ]
+"""The entities the entities hook finds in `TRIPLES`: the used annotation properties too, but not `partOf`, which the
+import declares an object property, nor `transitive`, which its characteristic makes one."""
+
 NAMES = {
     A: ("heart", None),
     f"{NS}B": ("Lung", None),
     f"{NS}definition": ("definition", None),
     f"{NS}related": ("related to", None),
+    **{iri: (prefixed, prefixed) for iri in BUILT_INS if (prefixed := prefixed_name(iri))},
 }
 
 
@@ -108,11 +126,12 @@ def literal(lexical: str, language: str | None = None) -> LiteralValue:
 @pytest.mark.anyio
 @pytest.mark.parametrize(("graphs", "imported"), [((), True), (UNION_GRAPHS, False)], ids=["own", "with-imports"])
 async def test_fetch(fuseki_url: str, dataset: str, graphs: tuple[IRI, ...], imported: bool) -> None:
-    """Check which triples are annotations.
+    """Check which triples pass the annotations query's pre-filter.
 
-    Each built-in annotation property's are, and a property's declared both an annotation and an object property; not
-    logical ones (`owl:sameAs`), blank values, or object properties', declared in the ontology (also only by a
-    characteristic, such as `owl:TransitiveProperty`) or (with the imports) in an import.
+    Each built-in annotation property's do, and a property's declared both an annotation and an object property, and
+    an undeclared one's, even one a characteristic (`owl:TransitiveProperty`) makes an object property, which
+    `browl.overview.annotation_properties_kept` drops; not logical ones (`owl:sameAs`), blank values, or declared
+    object or data properties', in the ontology or (with the imports) in an import.
     """
     async with httpx2.AsyncClient(base_url=fuseki_url) as http:
         pairs = await fetch_annotations(FusekiClient(http), dataset, A, graphs)
@@ -124,7 +143,7 @@ async def test_fetch(fuseki_url: str, dataset: str, graphs: tuple[IRI, ...], imp
         f"{OWL}deprecated",
         *(f"{RDFS}{name}" for name in ("seeAlso", "isDefinedBy")),
         *(f"{OWL}{name}" for name in ("versionInfo", "priorVersion", "backwardCompatibleWith", "incompatibleWith")),
-        *(f"{NS}{name}" for name in ("definition", "related", "seeAlsoPage", "code", "arabic", "both")),
+        *(f"{NS}{name}" for name in ("definition", "related", "seeAlsoPage", "code", "arabic", "both", "transitive")),
     }
     assert properties == expected | ({f"{NS}partOf"} if imported else set())
     assert (IRI(f"{NS}related"), IRIValue(iri=IRI(f"{NS}B"))) in pairs
@@ -133,7 +152,11 @@ async def test_fetch(fuseki_url: str, dataset: str, graphs: tuple[IRI, ...], imp
 
 
 def test_page(data_dir: Path, fuseki_url: str, dataset: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check the panel's HTML: name properties first, the rest by name; values one per line, escaped and linked."""
+    """Check the panel's HTML: name properties first, the rest by name; values one per line, escaped and linked.
+
+    Only annotation properties in `entity` are shown, each linked to its page, built-ins too; the query's pre-filter
+    keeps `transitive`'s and (as the job has no imports) `partOf`'s triples, which aren't.
+    """
     monkeypatch.setattr(browl.overview, "dataset_name", lambda generation: dataset)
     monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
     app = make_app(FUSEKI_URL=fuseki_url, NAME_PROPERTIES=["rdfs:label", "skos:prefLabel"])
@@ -144,25 +167,22 @@ def test_page(data_dir: Path, fuseki_url: str, dataset: str, monkeypatch: pytest
         page = client.get("/_browl/hash", params=PANEL).text
     terms = re.findall(r"<dt>(.*?)</dt>", page)
     code = '<code dir="ltr">{}</code>'.format
+
+    def link(iri: str, name: str | None = None) -> str:
+        path, _, fragment = iri.removeprefix("http://example.org").removeprefix("http:/").partition("#")
+        return f'<a href="{path}#{fragment}"><bdi>{name or iri}</bdi></a>'
+
     assert terms == [
-        code("rdfs:label"),
-        code(f"{SKOS}prefLabel"),  # not a standard vocabulary's
-        '<a href="/ann#definition"><bdi>definition</bdi></a>',
-        code(f"{NS}arabic"),
-        code(f"{NS}both"),
-        code(f"{NS}code"),
-        code(f"{NS}partOf"),  # the job has no imports, so the page doesn't see the import's declaration
-        code(f"{NS}seeAlsoPage"),
-        code("owl:backwardCompatibleWith"),
-        code("owl:deprecated"),
-        code("owl:incompatibleWith"),
-        code("owl:priorVersion"),
-        code("owl:versionInfo"),
-        code("rdfs:comment"),
-        code("rdfs:isDefinedBy"),
-        code("rdfs:seeAlso"),
-        '<a href="/ann#related"><bdi>related to</bdi></a>',
+        link(f"{RDFS}label", "rdfs:label"),
+        link(f"{SKOS}prefLabel"),
+        link(f"{NS}definition", "definition"),
+        *(link(f"{NS}{name}") for name in ("arabic", "both", "code", "seeAlsoPage")),
+        *(link(f"{OWL}{name}", f"owl:{name}") for name in ("backwardCompatibleWith", "deprecated", "incompatibleWith")),
+        *(link(f"{OWL}{name}", f"owl:{name}") for name in ("priorVersion", "versionInfo")),
+        *(link(f"{RDFS}{name}", f"rdfs:{name}") for name in ("comment", "isDefinedBy", "seeAlso")),
+        link(f"{NS}related", "related to"),
     ]
+    assert code(f"{NS}partOf") not in page
     values = re.findall(r"<dd>(.*?)</dd>", page)
     assert values[:4] == [
         '<bdi class="value" lang="en">Heart</bdi> <small class="lang">en</small>',
