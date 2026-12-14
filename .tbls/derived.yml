@@ -213,7 +213,8 @@ comments:
       fragment: The fragment of a hash IRI's URL, in URI form; NULL for any other, and for every fallback URL.
       display_name: >-
         Its display name (DESIGN.md 2.7): its best name value, else its CURIE, else its IRI; for the ontology, its
-        title (meta.title) if it has one.
+        title (meta.title) if it has one. A built-in annotation property's name value is followed by its CURIE, as in
+        "Definition (rdfs:label)".
       curie: Its CURIE, from the longest namespace in the prefix table that covers it; NULL if none does.
       undeclared: >-
         1 if it's an annotation property the ontology or its imports use but don't declare, though OWL 2 DL requires

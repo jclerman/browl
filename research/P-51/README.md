@@ -261,3 +261,19 @@ Milliseconds, p50 / max of 10 runs (5 while the table builds), app and client in
   at 7–8 ms at most, is far inside N-2's 100 ms.
 - Nothing regressed: the other hooks, the page and the autocomplete times are the same within their run-to-run
   spread.
+
+### After the review: kinds as the OWLAPI reads them
+
+The review of PR #272 replaced the annotation-property test with `browl.annotation_properties`, which reads each
+property's declared types, characteristics, domains and ranges (`PROPERTY_FACTS`) and the sub-property triples, keeps
+only the predicates that may be annotation properties as the scan streams, and asks for structural evidence
+(`STRUCTURAL`) only when there are undeclared candidates. It also collects the upload's annotation-property
+declarations in the imports stage's riot pass. Measured 2026-12-14, on the same Mac, the stores served as above:
+
+- **Entities hook alone** (`pre_cache` with only it; a scratch script, not in this directory), 2 runs on NCBITaxon:
+  30.4 s and 28.7 s, of which the used-annotation-property queries 4.8 s and 3.9 s, against 29.3 s and 4.3 s
+  before; 3 runs on HPO: 0.5 s, the queries 0.17 s (the first run 1.3 s and 0.30 s, cold). Same rows: NCBITaxon's
+  `rdfs:label`, `rdfs:comment`, `owl:deprecated` and `owl:versionInfo`, and HPO's `owl:incompatibleWith`. Neither has
+  undeclared candidates, so `STRUCTURAL` doesn't run.
+- **riot's import listing** of NCBITaxon's RDF/XML (24.0 M triples; `browl.imports.list_rdf_imports`), 2 runs each:
+  22.4 s and 22.5 s with the declarations collected, 27.6 s and 22.1 s without (the first run cold). It finds 32.
