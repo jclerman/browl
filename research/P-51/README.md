@@ -3,7 +3,8 @@
 Measurements behind P-51 ([#243](https://github.com/jclerman/browl/issues/243)): what it costs to find, at load time,
 every annotation property an ontology (with its imports) uses, declared or not, on HPO, Uberon and NCBITaxon; and how
 the OWLAPI, and so browl's Manchester rendering, reads undeclared annotation properties and sub-property axioms
-between them.
+between them; and what the implementation costs on NCBITaxon
+([Cost on NCBITaxon, before and after](#cost-on-ncbitaxon-before-and-after)).
 
 "Used" is as decided for P-51: (1) the predicate of any triple that passes the annotation-property test of
 `entity-annotations.rq`, whatever its subject (entity annotations, axiom annotations, the ontology's own); (2) the
@@ -139,3 +140,124 @@ More cases:
 - But the OWLAPI also makes both sides of an untyped `ex:a rdfs:subPropertyOf ex:b` annotation properties when
   neither is used (case 4), which "used" leaves out; and SWRL's vocabulary passes the test though it's no annotation
   property.
+
+## Cost on NCBITaxon, before and after
+
+What P-51's implementation costs: the pre-caching stage, the derived database and the usage table, and the Usage tab
+and API pages of `rdfs:label` (3.03 M usages, a page only after P-51) beside the largest declared property,
+`oboInOwl:hasDbXref` (3.08 M). Measured 2026-12-13.
+
+### Method
+
+- The Mac and Docker VM above. S-4's NCBITaxon, HPO and Uberon stores, cloned (`cp -c`) into a scratch directory and
+  each served as `/gen-1` by `FusekiServerPlainCmd` (read-only) from the `browl-fuseki` image, with the dev stack's
+  heap (`-Xmx1g -XX:MaxDirectMemorySize=128m`), one container per store:
+  `docker run -d -p 127.0.0.1:3041:3030 -v CLONE:/data -e JDK_JAVA_OPTIONS=… browl-fuseki java -cp
+  /opt/fuseki/fuseki-server.jar org.apache.jena.fuseki.main.cmds.FusekiServerPlainCmd --port 3030 --loc /data /gen-1`.
+- `before` is `main` at a20c361 (the branch's base), run with `PYTHONPATH` set to a worktree of it; `after` is the
+  branch at 206d338. Only one bench ran at a time.
+- `precache.py` builds the derived database with every hook (`pre_cache`), times each hook from the stage's progress
+  reports, as research/P-47/build.py does, and on `after` the entities hook's new queries
+  (`used_annotation_properties`); records `entity`'s rows, its table's and indexes' sizes and the file's; then builds
+  the usage table once, as research/P-27c/bench.py does, and records its time, size and rows.
+- `usage.py` runs the app in a test client, with its render workers, pre-caches through a load job, and times (10
+  runs after a warm-up, 5 while the table builds) each entity's page, its Usage tab's label (`usage-count`), the tab's
+  first, middle and last pages (`panel=1`), and the API's usages (`api/v1/entity/usage`, 25 subjects a page) at the
+  same three places: first while the usage table builds, then once it's ready. Both properties have hash URLs, so a
+  page is what the hash-IRI script fetches (`hash?path=…&fragment=…`). Then the autocomplete for six queries (N-2) and
+  two class pages (N-3). App and client share one process, so the client's time is included.
+
+```sh
+poetry run python research/P-51/precache.py http://127.0.0.1:3041 ncbitaxon after --runs 2
+PYTHONPATH=/path/to/main-worktree \
+  poetry run python research/P-51/precache.py http://127.0.0.1:3041 ncbitaxon before --runs 2
+JAVA_HOME=$(/usr/libexec/java_home -v 21) poetry run python research/P-51/usage.py http://127.0.0.1:3041 ncbitaxon after
+```
+
+### Pre-caching
+
+Medians of 2 runs on NCBITaxon, 3 on HPO and Uberon, in seconds:
+
+| | NCBITaxon before | NCBITaxon after | HPO before | HPO after | Uberon before | Uberon after |
+| --- | --- | --- | --- | --- | --- | --- |
+| Entities hook | 25.4 | 29.3 | 0.28 | 0.50 | 0.23 | 0.49 |
+| of which: used annotation properties | — | 4.3 | — | 0.22 | — | 0.24 |
+| Names | 68.7 | 63.7 | 0.49 | 0.47 | 0.40 | 0.39 |
+| Annotation values | 143.1 | 141.1 | 1.82 | 1.77 | 2.01 | 1.99 |
+| Search | 82.8 | 76.1 | 2.06 | 2.02 | 2.28 | 2.29 |
+| Hierarchies | 42.4 | 41.1 | 0.46 | 0.47 | 0.48 | 0.48 |
+| Owner map | 38.2 | 36.8 | 6.73 | 6.80 | 9.25 | 9.30 |
+| Axiom counts (and the build's end) | 11.2 | 10.8 | 0.83 | 0.76 | 0.98 | 0.98 |
+| **Whole stage** | **412.2** | **399.3** | **12.80** | **12.82** | **15.66** | **16.07** |
+
+- **The entities hook grows by its new queries alone:** 4.3 s on NCBITaxon (the predicate scan, as measured above),
+  0.2 s on HPO and Uberon.
+- **The other hooks are unchanged:** NCBITaxon's runs spread by up to 12 s (393–414 s), and `after` happened to be
+  the faster, so the whole stage measured 13 s less; the four rows added change no other hook's work measurably. The
+  app's load job, timed by `usage.py`, pre-cached in 389.7 s before and 389.0 s after.
+
+### Sizes
+
+| | NCBITaxon before | NCBITaxon after | HPO before | HPO after | Uberon before | Uberon after |
+| --- | --- | --- | --- | --- | --- | --- |
+| `entity` rows | 3,025,063 | 3,025,067 | 33,134 | 33,135 | 27,363 | 27,363 |
+| of which annotation properties | 32 | 36 | 125 | 126 | 264 | 264 |
+| `entity` table | 418.0 MiB | 420.8 MiB | 4.1 MiB | 4.1 MiB | 3.5 MiB | 3.5 MiB |
+| `entity` with its indexes | 680.9 MiB | 683.7 MiB | 6.5 MiB | 6.5 MiB | 5.6 MiB | 5.6 MiB |
+| Derived database file | 2,645 MiB | 2,648 MiB | 75.6 MiB | 75.6 MiB | 84.1 MiB | 84.2 MiB |
+| Usage table build | 243.6 s | 253.2 s | 5.4 s | 5.4 s | 7.0 s | 7.1 s |
+| of which: scan / writing | 167.2 / 76.4 s | 167.2 / 86.0 s | | | | |
+| Usages | 21,879,820 | 24,904,934 | 467,075 | 467,077 | 603,228 | 603,228 |
+| Usage table file | 608.4 MiB | 681.1 MiB | 14.5 MiB | 14.5 MiB | 18.3 MiB | 18.3 MiB |
+
+- **`entity` grows by 2.8 MiB on NCBITaxon,** not for its 4 rows but for the new `undeclared` column, about a byte
+  on each of its 3.03 M rows; the indexes are the same size (182.5 and 80.4 MiB). No used annotation property was
+  undeclared but a built-in, in any of the three: `undeclared` is empty.
+- **The usage table grows by `rdfs:label`'s usages:** 3,025,114 more on NCBITaxon (`rdfs:label` 3,025,059,
+  `owl:deprecated` 50, `rdfs:comment` 4, `owl:versionInfo` 1), 14% more usages, 72.6 MiB (12%) more file, and 9.6 s
+  more writing, as the scan reads the same triples (a label's predicate is now an entity's usage). In the app,
+  the table was ready 261.7 s after the job ended, against 241.5 s before. HPO gains `owl:incompatibleWith`'s 2
+  usages; Uberon nothing.
+
+### Usage tab and API on NCBITaxon
+
+Milliseconds, p50 / max of 10 runs (5 while the table builds), app and client in one process:
+
+| | `hasDbXref` before | `hasDbXref` after | `rdfs:label` after |
+| --- | --- | --- | --- |
+| Usages (subjects) | 3,075,835 (3,024,931) | 3,075,835 (3,024,931) | 3,025,059 (3,025,059) |
+| **While the table builds** | | | |
+| Page (header, Overview) | 30 / 40 | 31 / 34 | 19 / 26 |
+| `usage-count` | 1.3 / 1.9 | 2 / 2 | 2 / 2 |
+| Tab, page 1 ("being prepared") | 2 / 2 | 2 / 2 | 2 / 2 |
+| API, page 1 (503 with `Retry-After`) | 2 / 2 | 2 / 2 | 2 / 2 |
+| **Once the table is ready** | | | |
+| Page (header, Overview) | 25 / 374 | 19 / 103 | 16 / 209 |
+| `usage-count` | 0.8 / 1.2 | 0.8 / 0.9 | 1.6 / 2.6 |
+| Tab, page 1 | 37 / 62 | 31 / 115 | 39 / 49 |
+| Tab, middle page (30,759; 30,251) | 34 / 120 | 32 / 74 | 39 / 104 |
+| Tab, last page (61,517; 60,502) | 28 / 111 | 26 / 28 | 19 / 103 |
+| API, page 1 | 24 / 114 | 24 / 64 | 23 / 104 |
+| API, middle page (60,499; 60,502) | 24 / 106 | 23 / 66 | 23 / 69 |
+| API, last page (120,998; 121,003) | 19 / 111 | 18 / 104 | 19 / 92 |
+| **All the ready pages above, pooled: p50 / p95 / max** | 27 / 111 / 374 (70) | 24 / 94 / 209 (140, both properties) | |
+| Autocomplete, 6 queries: p50 / p95 / max | 3 / 7 / 7 | 3 / 6 / 8 | |
+| Class pages (NCBITaxon_9606, NCBITaxon_2): p50 / p95 / max | 23 / 107 / 110 | 22 / 100 / 108 | |
+
+- **`rdfs:label` pages like `hasDbXref`:** its tab and API pages, first, middle and last, take 19–39 ms at p50, as
+  `hasDbXref`'s do before and after, and as P-27c measured (26 ms at p50 for `hasDbXref`'s first page). Before the
+  table is ready, the label's count is read from the derived database in 2 ms, and the tab and API say the usages are
+  being prepared, as for any entity too large to stream; the table took 20 s longer to be ready.
+- **The maxima are one slow run in ten,** about 100 ms over the rest, spread over every kind of request before and
+  after alike (the class pages, unchanged by P-51, too): a pause in the shared process, not the page. The worst,
+  374 ms, was `hasDbXref`'s page on `main`; its other nine runs took 20–40 ms.
+- **The autocomplete is unchanged:** NCBITaxon's built-ins have no labels, so the search index gains nothing.
+
+### Verdict
+
+- **N-1–N-3 still hold.** P-51 adds 4.3 s to the entities hook on NCBITaxon (1% of a 400 s stage), 2.8 MiB to
+  `entity`, and 3.03 M usages, 73 MiB and about 10 s to the usage table. `rdfs:label`'s Usage tab and API pages take
+  19–39 ms at p50 and at most 209 ms, inside N-3's 300 ms, as the largest declared property's do; the autocomplete,
+  at 7–8 ms at most, is far inside N-2's 100 ms.
+- Nothing regressed: the other hooks, the page and the autocomplete times are the same within their run-to-run
+  spread.
