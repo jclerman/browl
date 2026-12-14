@@ -135,6 +135,11 @@ Type in the search box for suggestions; choose one to go to its page, or press E
   case (`go:0008150`) if that matches only one prefix, but the rest must be exact. Pressing Enter on an entity's
   CURIE or IRI opens its page; if the IRI names several entities (e.g. a class that is also an individual), the full
   results list it first.
+- A CURIE's prefix and the part after its colon also count as words: `GO` or `rdf` suggests the CURIEs with prefixes
+  starting with it (`GO:…`; `rdf:…` and `rdfs:…`), and `0008` or `comm` the CURIEs whose second part starts with it
+  (`GO:0008150`, `rdfs:comment`), case ignored (for a prefix, as above). These come after every name and value
+  match, so typing a few letters never crowds names out, and pressing Enter on them shows the results rather than
+  opening a page.
 
 The **Advanced search** page lists every result, with filters:
 

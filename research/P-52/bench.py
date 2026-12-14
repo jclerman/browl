@@ -21,7 +21,7 @@ from pathlib import Path
 from browl.derived import INDEXES, SCHEMA, EntityType
 from browl.names import curie_prefixes
 from browl.precache.names import set_curies
-from browl.search import SEARCH_LIMIT, SearchQuery, fill_index, search
+from browl.search import SEARCH_LIMIT, SearchQuery, fill_index, fill_local_parts, search
 from browl.search_page import COUNT_TO, PAGE_SIZE
 
 LABEL = "http://www.w3.org/2000/01/rdf-schema#label"
@@ -47,6 +47,14 @@ BUILT_IN_QUERIES: list[tuple[str, frozenset[EntityType] | None]] = [
     ("rdfs:", None),
     ("zz:9606", None),
     ("a", None),
+    ("o", None),
+    ("n", None),
+    ("9", None),
+    ("rdf", None),
+    ("rdfs", None),
+    ("comm", None),
+    ("ncbitaxon_", None),
+    ("NCBITaxon_9606", None),
     ("homo sapiens", None),
     ("x" * 40, None),
 ]
@@ -57,6 +65,11 @@ EXTRA_QUERIES: list[tuple[str, frozenset[EntityType] | None]] = [
     ("NCBITaxon:96", None),
     ("NCBITaxon:", None),
     ("NCBITaxon:1", ANNOTATION_PROPERTIES),
+    ("ncbi", None),
+    ("n", None),
+    ("9", None),
+    ("9606", None),
+    ("o", None),
 ]
 
 
@@ -120,8 +133,20 @@ def build(old: str, scratch: Path) -> sqlite3.Connection:
     fill_index(connection, ["en", "none"])
     connection.execute("COMMIT")
     print(f"labels: {count:,}, label index: {time.perf_counter() - start:.1f} s")
+    local_parts(connection)
     connection.executescript("PRAGMA analysis_limit = 1000; ANALYZE;")
     return connection
+
+
+def local_parts(connection: sqlite3.Connection) -> None:
+    """Fill `search_local_part` afresh, as the search hook does, and print its time and size."""
+    connection.execute("DELETE FROM search_local_part")
+    start = time.perf_counter()
+    connection.execute("BEGIN")
+    fill_local_parts(connection)
+    connection.execute("COMMIT")
+    size = connection.execute("SELECT sum(pgsize) FROM dbstat WHERE name = 'search_local_part'").fetchone()[0]
+    print(f"search_local_part: {time.perf_counter() - start:.1f} s, {size / 2**20:.1f} MiB")
 
 
 def timed(reader: sqlite3.Connection, query: SearchQuery) -> tuple[list[float], list[str], int | None]:
@@ -166,6 +191,7 @@ def main() -> None:
     prefixes = use_prefixes(connection, EXTRA)
     connection.execute("UPDATE entity SET curie = NULL")
     timed_step(connection, "\nCURIEs set again, with EXTRA_PREFIXES NCBITaxon", prefixes=prefixes)
+    local_parts(connection)
     connection.executescript("PRAGMA analysis_limit = 1000; ANALYZE;")
     connection.close()
     print("\nWith EXTRA_PREFIXES giving NCBITaxon:\n")

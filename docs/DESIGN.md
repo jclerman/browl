@@ -810,6 +810,7 @@ are documented in [`SCHEMA.md`](SCHEMA.md):
 | `edge` | Parent → child per hierarchy (classes; each property type), between equivalence-group representatives | The edges query (subclass, sub-property and equivalent-class triples): 20–21 s on NCBITaxon, 3.02 M rows. The whole hook, which also groups, counts and inserts `equiv_group` and `counts`, takes about 42 s and 0.9 GB, and `edge`, `counts` and their index 164 MiB; on Uberon and HPO, 0.5 s ([P-12 findings](../research/P-12/README.md)) |
 | `annotation_value`, `search_property`, `sub_property` | Every string value of each annotation property, under the property it's asserted with; each property, name-like or prose, searched by default or not, with its value count; and each property's sub-properties, transitively ([2.6](#26-search), P-42) | The annotation values query and a sub-property path query: on NCBITaxon, 9.77 M values, about 2 minutes for the query ([P-42 findings](../research/P-42/README.md)), and 295 MiB, with a 114 MiB index by entity |
 | `search_value`, `search_lane`, `common_value` | The search index (P-19): each name-like value that isn't empty once normalized, keyed in the order search ranks values within a _lane_ (the values of one entity type, property, language, and whole value or word), and each lane with its longest value; and the values too common to list, counted by type ([2.6](#26-search)) | `annotation_value` and `entity`, in SQLite: on NCBITaxon, 107 s and 957 MiB for its 3.7 M values that aren't common (P-42), where its 3.03 M labels took 46 s and 828 MiB ([P-41 findings](../research/P-41/README.md)) |
+| `search_local_part` | The local parts of the entities' CURIEs, normalized, by type, so a query matches a CURIE's local part as a word ([2.6](#26-search), CURIEs and IRIs) | `entity.curie`, in SQLite, by the search hook: on NCBITaxon, 4.5 s and 104 MiB for 3.03 M CURIEs ([P-52 findings](../research/P-52/README.md)) |
 | `equiv_group` | Entity → group representative, for groups of more than one | Union-find over `owl:equivalentClass` between named classes, and over cycles of edges (below) |
 | `counts` | Per node: immediate children, distinct descendants | `edge`, in Python (below) |
 | `root` | Each hierarchy's roots, which the tree pages start from (P-18) | `edge`, in Python: found on demand, they'd take a scan of `counts` and a lookup in `edge` per node, 1–2 s on NCBITaxon |
@@ -1244,18 +1245,43 @@ query searches (they aren't values), but only of the types it allows; the JSON A
   (`entity.curie`, the one their pages show) starts with it, by CURIE, then the value prefix matches. Each type allowed
   is one seek of `entity_type_curie` (type, CURIE), merged, so `obo:`, which 3.03 M of NCBITaxon's CURIEs start with,
   reads only those it returns or counts. A CURIE by another prefix for the same namespace completes none (`obo:GO_0008`
-  finds no `GO:` CURIEs), and text without a colon isn't a CURIE, so typing `GO` completes nothing by CURIE. Ordered by
-  CURIE, not shortest first, which would sort every match: `NCBITaxon:96` then `NCBITaxon:960`; most ontologies' IDs
-  are of one length.
+  finds no `GO:` CURIEs). Ordered by CURIE, not shortest first, which would sort every match: `NCBITaxon:96` then
+  `NCBITaxon:960`; most ontologies' IDs are of one length.
+- **Prefix and local part as words** (P-52). For text without a colon, a CURIE's prefix and its local part (after the
+  colon) are two words, each of which the text can start; both kinds of match rank after every value match (Ranking,
+  rule 0), and neither is exact, so neither opens a page.
+  - **The prefix:** text that starts the names of some of the site's prefixes (`r`, `rdf`) completes their CURIEs,
+    each prefix's as a partial CURIE does (`rdf` completes `rdf:` and `rdfs:`), merged by CURIE. The prefixes are
+    matched in memory, from `prefix` as `SqliteSearch` keeps it, so text that starts none seeks nothing. The case rule
+    is the colon's, per prefix: case counts, but a prefix the text starts only with case ignored is taken if no other
+    prefix differs from it only in case (`RDF` completes `rdf:` and `rdfs:`; `EX` completes neither `ex:` nor `Ex:`).
+  - **The local part** matches as a value's later word does: normalized the same way (`browl.names.normalize`, so
+    case and accents are ignored, `comm` finding `rdfs:comment` and `ncbitaxon_96` `obo:NCBITaxon_9606`), from its
+    start. It isn't split into further words: `9606` doesn't find `obo:NCBITaxon_9606`, though it finds
+    `NCBITaxon:9606` with `EXTRA_PREFIXES` giving `NCBITaxon`. `search_local_part` (type, normalized local part,
+    entity), filled by the search hook from `entity.curie`, holds them in key order, so each type allowed is one seek,
+    merged, ordered by local part as completions are by CURIE.
+  - **Why after the values:** the prefix is the CURIE's start, which would rank with whole values by rule 2, but a few
+    letters start a prefix whose CURIEs are most of the ontology: `o` would list `obo:NCBITaxon_…` above every label
+    starting with "O", and `go` `GO:` CURIEs above "Golgi apparatus". A local part is a later word, so it ranks with
+    the word matches; as a CURIE isn't any property's value, its lane comes after every property's word lanes (rule 3
+    ranks lanes by property), and so after every value; then the prefix completions, as a match from the CURIE's start
+    that the visitor is least likely to mean. Text with a colon completes as a CURIE instead (Partial, above), and is
+    still matched against local parts, though few have a colon.
 - **Going to the page:** the results page opens the entity's page instead when the text names exactly one entity
   (2.9, Search); a punned IRI, with several, is listed.
-- **Measured** on NCBITaxon: at most 2.1 ms at p50, and 16 ms for a cold first run, whether by CURIE, prefix, IRI or
-  none; the index takes 104 MiB, built in 2.6 s once the CURIEs are set.
+- **Measured** on NCBITaxon: at most 3.6 ms at p50, and 14 ms for a cold first run, whether by CURIE, prefix, local
+  part, IRI or none; the autocomplete's worst p95 is 11 ms (`9606`). `entity_type_curie` takes 104 MiB, built in
+  2.6 s once the CURIEs are set; `search_local_part` 104 MiB with `obo:NCBITaxon_…` CURIEs (72 MiB with
+  `NCBITaxon:…`), built in 4.5 s. Normalizing its 3.03 M local parts took 2.4 s of that until `browl.names.normalize`
+  took a short cut for ASCII text.
 
 **Ranking** _(Q9, Q10)_, in order:
 
 0. The entity whose IRI or CURIE the query is, before any value match; entities whose CURIEs start with the query
-   after the exact value matches and before the value prefix matches (CURIEs and IRIs, above).
+   after the exact value matches and before the value prefix matches; after every value match, entities whose CURIE's
+   local part starts with the query, then, for a query without a colon, those whose CURIE's prefix does (CURIEs and
+   IRIs, above).
 1. Exact match before prefix match.
 2. A match from the start of the whole value before one from the start of a later word. _(U-19, P-41)_
 3. Position of the property in the query's walk: the name properties in their configured order, then the others
