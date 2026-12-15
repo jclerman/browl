@@ -884,11 +884,11 @@ sort.
 **Deprecation** _(P-39, U-46)_. The deprecation hook (`browl.precache.deprecated`), right after the entities hook,
 sets `entity.deprecated` from one bulk query of every `owl:deprecated` annotation assertion on an IRI, in the ontology
 or its imports (`deprecated.rq`); an axiom's annotation, with a blank subject, isn't read. A value is true if it's
-`"true"` or `"1"` as an `xsd:boolean`, surrounding whitespace ignored, or a plain `"true"` (`xsd:string` or
-`rdf:PlainLiteral`), case ignored; anything else, a language-tagged string included, isn't. Deprecation is per IRI, so
-every pun of an IRI shares it, and one true value makes it deprecated. Measured on S-4's stores (`browl-fuseki`, the
-dev stack's heap), the query and the test took 16 ms on Uberon, for 1,392 assertions, and 7 ms on NCBITaxon, for 50,
-warm (152 ms and 90 ms cold); marking them in `entity` took 21 ms and 1.4 ms.
+`"true"` or `"1"` as an `xsd:boolean`, surrounding whitespace ignored, or a plain `"true"` (`xsd:string`, or
+`rdf:PlainLiteral` with `"true@"` too), case ignored; anything else, a language-tagged string included, isn't.
+Deprecation is per IRI, so every pun of an IRI shares it, and one true value makes it deprecated. Measured on S-4's
+stores (`browl-fuseki`, the dev stack's heap), the query and the test took 16 ms on Uberon, for 1,392 assertions, and
+7 ms on NCBITaxon, for 50, warm (152 ms and 90 ms cold); marking them in `entity` took 21 ms and 1.4 ms.
 
 **The ontology's IRI** comes from the default graph only, the ontology without its imports: an `owl:Ontology` IRI that
 nothing there imports, since an OFN upload's converted Turtle may declare the ontologies it imports. If several remain,

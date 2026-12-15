@@ -187,7 +187,7 @@
           "type": "INTEGER",
           "nullable": false,
           "default": "0",
-          "comment": "1 if its IRI is deprecated, else 0: the ontology or its imports annotate it owl:deprecated with \"true\" or \"1\" as an xsd:boolean, or a plain \"true\" (xsd:string or rdf:PlainLiteral), case ignored (U-46). Only annotation assertions on the IRI count, not an axiom's annotation, and every pun of the IRI shares it. Set by the deprecation pre-caching hook (browl.precache.deprecated) from one bulk query."
+          "comment": "1 if its IRI is deprecated, else 0: the ontology or its imports annotate it owl:deprecated with \"true\" or \"1\" as an xsd:boolean, or a plain \"true\" (xsd:string, or rdf:PlainLiteral with \"true@\" too), case ignored (U-46). Only annotation assertions on the IRI count, not an axiom's annotation, and every pun of the IRI shares it. Set by the deprecation pre-caching hook (browl.precache.deprecated) from one bulk query."
         }
       ],
       "indexes": [

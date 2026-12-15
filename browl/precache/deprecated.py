@@ -17,8 +17,9 @@ TRUE_BOOLEANS = frozenset({"true", "1"})
 TRUE_STRING = "true"
 """The plain value some ontologies give `owl:deprecated` for true, case ignored."""
 
-PLAIN = frozenset({XSD_STRING, RDF_PLAIN_LITERAL})
-"""The datatypes of a plain value: `xsd:string`, and `rdf:PlainLiteral`, which the Annotations panel shows as one."""
+PLAIN_FORMS = {XSD_STRING: frozenset({TRUE_STRING}), RDF_PLAIN_LITERAL: frozenset({TRUE_STRING, f"{TRUE_STRING}@"})}
+"""The plain true forms by datatype: `xsd:string`, and `rdf:PlainLiteral`, which the Annotations panel shows as one and
+whose lexical form for a value without a language ends in `@`."""
 
 
 @hook()
@@ -56,7 +57,7 @@ def is_true(value: Term | None) -> bool:
     lexical = value.value.casefold()
     if value.datatype == XSD_BOOLEAN:
         return lexical.strip(" \t\n\r") in TRUE_BOOLEANS  # XSD's whitespace
-    return value.datatype in PLAIN and lexical == TRUE_STRING
+    return lexical in PLAIN_FORMS.get(value.datatype, ())
 
 
 def mark_deprecated(iris: Iterable[str], connection: sqlite3.Connection) -> int:
