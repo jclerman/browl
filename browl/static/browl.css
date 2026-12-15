@@ -1579,8 +1579,7 @@ a.pager-arrow:focus-visible {
   padding: var(--sp-3) var(--sp-4);
 }
 
-/* A legend inside its card, not on its edge, as the card's title: a panel's heading's size and weight (`.panel h2`),
-   above the search filters' small uppercase group headings (`.property-group > legend`). */
+/* A legend inside its card, not on its edge: the card's title, at `.panel h2`'s size and weight. */
 .search-filters > fieldset > legend,
 .upload-controls > fieldset > legend {
   float: left;
@@ -1588,7 +1587,7 @@ a.pager-arrow:focus-visible {
   margin-bottom: var(--sp-2);
   padding: 0;
   font-size: var(--text-md);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 /* A title's hint, such as "(none checked: all)", stays secondary. */
@@ -2624,7 +2623,7 @@ a.pager-arrow:focus-visible {
 /* Stacked, the properties scroll in a box of their own; beside the results, the filters scroll as one. */
 @media not screen and (width >= 56rem) and (height >= 32rem) {
   .search-properties {
-    max-height: 16rem;
+    max-height: 20rem; /* tall enough that its sticky title, two lines on a phone, takes a small share */
     overflow-y: auto;
   }
 
