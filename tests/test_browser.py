@@ -802,6 +802,40 @@ def test_file_picker_takes_clicks_on_its_button(page: Page, status_server: LiveS
     assert chooser.value.element.get_attribute("id") == "ontology"
 
 
+DROP = """([target, names]) => {
+    const files = new DataTransfer();
+    for (const name of names) files.items.add(new File(["x"], name));
+    const input = document.querySelector("#ontology");
+    let changed = 0;
+    input.addEventListener("change", () => { changed += 1; });
+    const over = new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: files });
+    const drop = new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: files });
+    document.querySelector(target).dispatchEvent(over);
+    document.querySelector(target).dispatchEvent(drop);
+    return [over.defaultPrevented, drop.defaultPrevented, [...input.files].map((file) => file.name), changed];
+}"""
+"""JS dropping files with names on an element, as dragging them from the desktop would; returns whether `dragover` and
+`drop` were cancelled (so the browser doesn't open the file), the file box's files' names, and its `change` events."""
+
+
+@pytest.mark.parametrize("target", ["form.upload p:has(#ontology)", "#ontology"], ids=["beside", "on-button"])
+def test_file_dropped_on_upload_form(page: Page, status_server: LiveServer, target: str) -> None:
+    """Check that a file dropped on the upload form goes in its file box, rather than the browser opening it (#275).
+
+    The box takes clicks, and so drops, on its button only, so a drop beside it lands on the form. Of several files,
+    the first, as the box takes one.
+    """
+    page.goto(f"{status_server.url}{UPLOAD}")
+    assert page.evaluate(DROP, [target, ["dropped.ttl", "other.ttl"]]) == [True, True, ["dropped.ttl"], 1]
+
+
+def test_file_dropped_on_disabled_upload_form(page: Page, status_server: LiveServer) -> None:
+    """Check that a file dropped on the upload form while it's disabled is ignored, and the browser doesn't open it."""
+    page.goto(f"{status_server.url}{UPLOAD}")
+    page.evaluate("document.querySelector('.upload-controls').disabled = true")  # as while a job runs
+    assert page.evaluate(DROP, ["form.upload p:has(#ontology)", ["dropped.ttl"]]) == [True, True, [], 0]
+
+
 # The page frame (P-14a, DESIGN.md §2.9)
 
 TREES = [tree.label for tree in browl.pages.TREES]

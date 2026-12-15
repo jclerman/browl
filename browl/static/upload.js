@@ -96,6 +96,29 @@
     }
   });
 
+  // A file dropped on the form goes in its file box, rather than the browser opening it, which would leave the page:
+  // the box takes clicks, and so drops, on its button only (`browl.css`). Not while the form is disabled or sent.
+  document.addEventListener("dragover", (event) => {
+    if (event.target.closest?.(FORM)) {
+      event.preventDefault();
+    }
+  });
+  document.addEventListener("drop", (event) => {
+    const form = event.target.closest?.(FORM);
+    if (!form) {
+      return;
+    }
+    event.preventDefault();
+    const input = form.querySelector('input[type="file"]');
+    const file = event.dataTransfer?.files[0];
+    if (file && !sending && !input.matches(":disabled")) {
+      const files = new DataTransfer(); // the first file only, as the box takes one
+      files.items.add(file);
+      input.files = files.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  });
+
   // On the document, so it serves a form that a refused upload's page put in place.
   document.addEventListener("submit", (event) => {
     const form = event.target.closest?.(FORM);

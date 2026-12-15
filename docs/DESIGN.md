@@ -2593,10 +2593,10 @@ too (P-38), and the JSON API's (P-33).
   text is still AA in the dark theme; chosen over a solid accent fill, which was too loud beside the soft palette, and
   over the tint alone, whose edge, mixed with the fill, read as more muted than a secondary button. A button that
   removes something (Remove, Revoke) is secondary, with its text in `--danger`, and its own danger tints when hovered or
-  pressed. The file picker's button (`::file-selector-button`) takes the secondary style; the picker takes clicks on its
-  button only (`pointer-events`), as browsers give the whole box, "No file chosen" and room to spare, a fixed width, and
-  opened it anywhere in it. Icon controls, the copy buttons and the pager's arrows, share one hover: the accent, on a
-  12% tint of it. The sign-out button keeps its link look.
+  pressed. The file picker's button (`::file-selector-button`) takes the secondary style, and only the button takes
+  clicks (`pointer-events`), as browsers give the whole box a fixed width. A file dropped anywhere on the upload form
+  goes in the picker (`static/upload.js`), rather than the browser opening it. Icon controls, the copy buttons and the
+  pager's arrows, share one hover: the accent, on a 12% tint of it. The sign-out button keeps its link look.
 - **Checkboxes and radios** (#223): native, in the accent color (`accent-color`), so they match the theme in both.
 - **Switches** (#223): a setting that's on or off, "Scroll as one page" and "Press / to search", is a switch: a native
   checkbox with `role="switch"`, so screen readers say "on" and "off", drawn (`appearance: none`) as a pill track whose

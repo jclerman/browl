@@ -251,7 +251,8 @@ fieldset:disabled .button {
 }
 
 /* A file picker takes clicks on its button only: the browser gives the whole box, with "No file chosen" and room to
-   spare, a fixed width, and would open the picker anywhere in it. The keyboard reaches it as before. */
+   spare, a fixed width, and would open the picker anywhere in it. The keyboard reaches it as before, and a file
+   dropped on the form goes in it (`static/upload.js`). */
 input[type="file"] {
   pointer-events: none;
 }
