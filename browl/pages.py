@@ -15,10 +15,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from time import monotonic
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import jinja2
-from fastapi import HTTPException, status
+from fastapi import APIRouter, HTTPException, status
 from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -99,6 +99,9 @@ SEARCH_PATH = "search"
 
 SUGGEST_PARAM = "suggest"
 """The query parameter that asks for the autocomplete fragment, as `suggest=1`, rather than the search page."""
+
+LOAD_PROGRESS_PATH = "load-progress"
+"""The path under the reserved prefix of the "loading" page's progress (`load_progress`), which the gate passes."""
 
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none';"
@@ -338,19 +341,43 @@ templates.env.globals.update(
 )
 
 
-def unavailable_page(request: Request, site: Site, job: JobState) -> Response:
-    """Return the "loading" or "not available" page, as the gate serves it.
+router = APIRouter()
+"""The "loading" page's progress route (`load_progress`)."""
 
-    While a job runs, the "loading" page shows its progress, as the admin status does, but not the file, imports (nor
-    the IRI a stage is working on) or reasons.
+
+def loading_context(job: JobState) -> dict[str, Any]:
+    """Return what the "loading" page's progress (`_loading_progress.html`) renders.
+
+    While a job runs, that's its progress, as the admin status shows it, but not the file, imports (nor the IRI a stage
+    is working on) or reasons: the page is public.
     """
+    return {"refresh_s": RETRY_AFTER_S, **progress_context(job)}
+
+
+def unavailable_page(request: Request, site: Site, job: JobState) -> Response:
+    """Return the "loading" or "not available" page, as the gate serves it."""
     headers = {"Cache-Control": "no-store"}
     if site == Site.LOADING:
         headers["Retry-After"] = str(RETRY_AFTER_S)
-        template, context = "loading.html", {"refresh_s": RETRY_AFTER_S, **progress_context(job)}
+        template, context = "loading.html", loading_context(job)
     else:
         template, context = "not_available.html", {}
     return templates.TemplateResponse(request, template, context, status_code=503, headers=headers)
+
+
+@router.api_route(f"/{LOAD_PROGRESS_PATH}", methods=["GET", "HEAD"], include_in_schema=False)
+async def load_progress(request: Request) -> Response:
+    """Serve the "loading" page's progress, which the page polls with htmx in place of refreshing itself (U-16).
+
+    It's public, and shows just what the page does (`loading_context`). A poll that finds no job running gets
+    `HX-Refresh`, so the page reloads, showing the ontology or "not available"; `static/job-status.js` then stops the
+    polls, as for the admin status.
+    """
+    job = await request.app.state.jobs.current()
+    headers = {"Cache-Control": "no-store", **PANEL_HEADERS}
+    if not job.running:
+        headers["HX-Refresh"] = "true"
+    return templates.TemplateResponse(request, "_loading_progress.html", loading_context(job), headers=headers)
 
 
 def is_api(scope: Scope) -> bool:

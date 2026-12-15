@@ -52,10 +52,12 @@ EXEMPT = [
     "/_browl/admin/status",
     "/_browl/admin/openapi.json",
     "/_browl/admin/docs",
+    "/_browl/load-progress",
 ]
 
 STATUS = "/_browl/admin/status"
 UPLOAD = "/_browl/admin/upload"
+LOAD_PROGRESS = "/_browl/load-progress"
 BASE = TEST_URL
 """The origin of the test client's requests, as htmx's `HX-Current-URL` would name it."""
 HTMX = {"HX-Request": "true"}
@@ -118,6 +120,17 @@ def fragment(client: TestClient) -> str:
     return " ".join(response.text.split())
 
 
+def progress(client: TestClient) -> str:
+    """Return the "loading" page's progress fragment while a job runs, as htmx polls it, with whitespace collapsed."""
+    response = client.get(LOAD_PROGRESS, headers=HTMX)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["X-Robots-Tag"] == "noindex"
+    assert "HX-Refresh" not in response.headers
+    assert "<html" not in response.text
+    return " ".join(response.text.split())
+
+
 @pytest.mark.parametrize("path", GATED)
 def test_not_available_without_ontology(client: TestClient, path: str) -> None:
     """Check that every gated path shows the "not available" page when no ontology has been loaded."""
@@ -151,7 +164,12 @@ def test_loading(client: TestClient, app: FastAPI, path: str) -> None:
     assert response.headers["Retry-After"] == str(RETRY_AFTER_S)
     assert response.headers["Cache-Control"] == "no-store"
     assert "<h1>Loading the ontology</h1>" in response.text
-    assert f'<meta http-equiv="refresh" content="{RETRY_AFTER_S}">' in response.text
+    assert f'<noscript><meta http-equiv="refresh" content="{RETRY_AFTER_S}"></noscript>' in response.text
+    html = " ".join(response.text.split())
+    assert (
+        f'<div id="load-progress" aria-live="polite" hx-get="{LOAD_PROGRESS}" hx-trigger="every {RETRY_AFTER_S}s"'
+        ' hx-swap="outerHTML">'
+    ) in html
 
 
 def test_loading_shows_progress(client: TestClient, app: FastAPI) -> None:
@@ -178,8 +196,9 @@ def test_loading_shows_progress(client: TestClient, app: FastAPI) -> None:
     ]
     assert "Running for " in html
     assert '<p class="step-detail"><span>Added 5 of 10 triples</span></p>' in html
-    assert '<section class="job-status" aria-label="Load progress">' in html  # no hx-get: the page refreshes itself
+    assert '<section class="job-status" aria-label="Load progress">' in html
     assert "upload-file" not in html and "Load 1" not in html
+    assert progress(client) in html  # the page holds the polled fragment
 
 
 def test_loading_leaves_out_iri(client: TestClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -203,7 +222,40 @@ def test_loading_leaves_out_iri(client: TestClient, app: FastAPI, monkeypatch: p
     html = " ".join(client.get("/example.org/onto").text.split())
     assert '<p class="step-detail"><span>Fetching &lt;import&gt; 1</span></p>' in html
     assert "intranet.example" not in html and "hunter2" not in html
+    polled = progress(client)
+    assert '<p class="step-detail"><span>Fetching &lt;import&gt; 1</span></p>' in polled
+    assert "intranet.example" not in polled and "hunter2" not in polled
     assert f'<p class="step-detail"><span><code>{iri}</code></span></p>' in fragment(client)
+
+
+def test_load_progress_running(client: TestClient, app: FastAPI) -> None:
+    """Check that the "loading" page's progress, while a job runs, shows its stages and polls itself (U-16)."""
+    start_job(client, app)
+    html = progress(client)
+    assert html.startswith(f'<div id="load-progress" aria-live="polite" hx-get="{LOAD_PROGRESS}"')
+    assert [label for _, _, label in steps(html)][3] == "Storing Triples"
+    assert re.search(rf"Running for [^,]+, updated every {RETRY_AFTER_S} s\.", html)
+    assert "Load 1" not in html
+
+
+@pytest.mark.parametrize(
+    ("ran", "reasoning"), [(False, None), (True, None), (True, SECRET_REASON)], ids=["no job", "ready", "failed"]
+)
+def test_load_progress_ended(client: TestClient, app: FastAPI, ran: bool, reasoning: str | None) -> None:
+    """Check that a poll of the "loading" page's progress with no job running reloads the page, showing no progress.
+
+    That's before any load, after one is ready, and after one failed, whose reason it leaves out.
+    """
+    if ran:
+        run_job(client, app, reasoning)
+    for method in (client.get, client.head):
+        response = method(LOAD_PROGRESS, headers=HTMX)
+        assert response.status_code == 200
+        assert response.headers["HX-Refresh"] == "true"
+        assert response.headers["Cache-Control"] == "no-store"
+    html = client.get(LOAD_PROGRESS, headers=HTMX).text
+    assert 'id="load-progress"' in html
+    assert "stepper" not in html and "alert" not in html and "reasoning" not in html
 
 
 def test_loading_without_job_progress(client: TestClient, app: FastAPI) -> None:

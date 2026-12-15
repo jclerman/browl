@@ -2842,6 +2842,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | `individuals` | _(P-48)_ The list of named individuals (U-18), `page=` and `panel=1` as on the Usage tab; "None." if the ontology has none, as a tree page has. See [2.9](#29-page-layout), Navigation bar |
 | `iri?iri=…` | Fallback entity URLs (Q1b) |
 | `hash?path=…&fragment=…` | The page for a hash URL's path and fragment, for the hash-IRI script ([2.3](#23-iri--url-mapping), Lookup); marked `noindex`, as its pages are at their hash URLs |
+| `load-progress` | The "loading" page's progress, an HTML fragment its htmx polls (below); marked `noindex`. Public, so it shows only what the page shows; a poll that finds no job running gets `HX-Refresh`, which reloads the page (P-55) |
 | `usage-count?iri=…` | An entity's Usage tab label with its count, "Usage (128)", which its page fetches once it renders ([2.8](#28-entity-pages)); marked `noindex`; a 404 for an IRI with no entity (P-27b) |
 | `static/…` | CSS, htmx, hash-IRI script, page-tabs, tree and search-box scripts |
 | `admin/…` | Upload, status, admin list, sign-in and sign-out |
@@ -2855,12 +2856,15 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 
 While a load job runs, every other URL (the ontology's pages, the other routes above, and paths nothing serves) gets
 the "loading" page; when no ontology is loaded, or the last load failed, it gets the "not available" page (U-16).
-`health`, `static/…` and `admin/…` are exempt. Both pages are 503 Service Unavailable with `Cache-Control: no-store`,
-so crawlers and caches treat the outage as temporary and keep the URLs. The loading page adds `Retry-After` and
-refreshes itself at the same interval. While a job runs, it also shows the load's progress, as the admin status does
-(the stepper, and the running stage's details), without the uploaded file, the imports, the IRI a stage is on or a
-failure's reason, or none if it can't read the job state (P-31). Neither page says why the site is unavailable; the
-failure reason is shown only on the admin status (P-5).
+`health`, `static/…`, `admin/…` and `load-progress` are exempt. Both pages are 503 Service Unavailable with
+`Cache-Control: no-store`, so crawlers and caches treat the outage as temporary and keep the URLs. The loading page adds
+`Retry-After`, and at the same interval htmx polls `load-progress` for its progress, swapping it in place; once a poll
+finds no job running, the page reloads, as the admin status does, and `static/job-status.js` stops the polls (#203).
+Without JS (U-17), a meta refresh in `<noscript>` reloads the page at that interval instead: a timed refresh for
+everyone would fail WCAG 2.2.1, Timing Adjustable (P-55). While a job runs, the page also shows the load's progress, as
+the admin status does (the stepper, and the running stage's details), without the uploaded file, the imports, the IRI a
+stage is on or a failure's reason, or none if it can't read the job state (P-31). Neither page says why the site is
+unavailable; the failure reason is shown only on the admin status (P-5).
 
 Pages link to the service's own routes by root-relative paths, never by URLs built from the request's scheme and
 `Host`, which a proxy may change and a client may forge (P-5).
@@ -3175,7 +3179,7 @@ go into this document.
 | P-36 | Cancel from the admin status page: a running load or rebuild (the job stops, its new store and derived files are removed, and the served ontology is unchanged) or a background build after a load; and a time limit on pre-caching | A-10 | P-22, P-31 | To do | [#111](https://github.com/jclerman/browl/issues/111) |
 | P-50 | Load step history on the admin status page: each stage's sub-steps kept with their times, in expandable stage boxes, and a box for the background builds after a load, with how long they took (2.13) | A-5 | P-31 | To do | [#155](https://github.com/jclerman/browl/issues/155) |
 | P-37 | Axioms broken across lines by their structure, where they have more than one set of parentheses: `and` and `or` leading their lines, opening parentheses ending theirs, indented by depth; axiom keywords and constructors each semibold in a color of its own; on the Overview's Logical axioms panel and the Usage tab (2.8, 2.9); amends U-32 | U-32 | P-15, P-16, P-27 | Done | [#114](https://github.com/jclerman/browl/issues/114) |
-| P-55 | Automated accessibility scan: axe-core's WCAG 2.1 A and AA rules on every page and interactive state, in both themes, in the browser tests and so in CI, with a reviewed list of exceptions (empty); fixes what it found: the hierarchy column's resize handle without `aria-valuenow` at the default width, and autocomplete options that held links | U-17 | P-34 | Done | [#279](https://github.com/jclerman/browl/issues/279) |
+| P-55 | Automated accessibility scan: axe-core's WCAG 2.1 A and AA rules on every page and interactive state, in both themes, in the browser tests and so in CI, with a reviewed list of exceptions (empty); fixes what it found: the hierarchy column's resize handle without `aria-valuenow` at the default width, autocomplete options that held links, and the "loading" page's timed refresh, now only without JS (it polls its progress instead) | U-17 | P-34 | Done | [#279](https://github.com/jclerman/browl/issues/279) |
 | P-26 | Update README: remove Owlready2 and Fuseki (now the OWLAPI via JPype); replace "cached once built" with the bounded cache | | | Done | [#7](https://github.com/jclerman/browl/pull/7) |
 
 ### Later

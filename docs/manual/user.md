@@ -182,6 +182,6 @@ An address that isn't an entity's shows "not found". browl's own pages (search, 
 
 ## When the site is loading or unavailable
 
-While an admin loads a new ontology, every page shows a "loading" page, with the load's progress, and reloads itself
-until the site is back. If no ontology is loaded, or the last load failed, pages say the site isn't available; try
-again later.
+While an admin loads a new ontology, every page shows a "loading" page, with the load's progress kept up to date, and
+reloads itself once the site is back. If no ontology is loaded, or the last load failed, pages say the site isn't
+available; try again later.

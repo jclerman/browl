@@ -298,7 +298,8 @@ def test_loading_reloads(page: Page, server: LiveServer) -> None:
     start_endless_job(server)
     page.evaluate("location.hash = 'Alpha'")
     expect(page.locator("main h1")).to_have_text("Loading the ontology")
-    expect(page.locator('meta[http-equiv="refresh"]')).to_have_count(1)
+    expect(page.locator("#load-progress")).to_have_count(1)
+    expect(page.locator('meta[http-equiv="refresh"]')).to_have_count(0)  # only in <noscript>, which JS leaves as text
     assert not marked(page)  # reloaded, not swapped in
 
 
@@ -574,6 +575,95 @@ def test_no_refresh_once_finished(page: Page, status_server: LiveServer, path: s
     page.goto(f"{status_server.url}{path}")
     expect(page.locator("#job-status .pill")).to_have_text("Ready")
     expect(page.locator('meta[http-equiv="refresh"]')).to_have_count(0)
+
+
+# htmx on the "loading" page (U-16, P-55)
+
+ONTOLOGY = "/example.org/onto"
+"""The routing ontology's page, which a load job puts on "loading"."""
+
+
+@pytest.fixture
+def loading_server(
+    live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch
+) -> tuple[LiveServer, asyncio.Event]:
+    """Return `serve_routing`'s server, whose "loading" page polls every `POLL_S`, with a load held at storing.
+
+    Also returns the gate that lets the load go on (`release`). Its pre-caching builds the same entities, so the
+    ontology's page shows again once the load ends.
+    """
+    monkeypatch.setattr(browl.pages, "RETRY_AFTER_S", POLL_S)
+    server = serve_routing(live_server)
+    loaded = asyncio.Event()
+    server.app.state.jobs.register(Stage.LOADING, gate(loaded))
+    server.call(server.app.state.jobs.start())
+    return server, loaded
+
+
+def test_loading_polls_then_reloads(page: Page, loading_server: tuple[LiveServer, asyncio.Event]) -> None:
+    """Check that the "loading" page swaps in its progress without a reload, then reloads once, as the load ends."""
+    server, loaded = loading_server
+    watch_policy(page)
+    page.goto(f"{server.url}{ONTOLOGY}")
+    expect(page.locator("#load-progress .step-current .step-label")).to_have_text("Storing Triples")
+    mark(page)
+    # A poll's response swapped in replaces the progress, which then lacks this property.
+    page.evaluate("document.getElementById('load-progress').stale = true")
+    swapped = "(progress => progress !== null && progress.stale !== true)(document.getElementById('load-progress'))"
+    page_until(page, lambda: page.evaluate(swapped), "a poll's response to be swapped in")
+    assert marked(page)
+    with page.expect_navigation():
+        server.call(release(loaded))
+    assert not marked(page)
+    expect(page.locator("main h1")).to_have_text(TITLE)
+    assert page.url == f"{server.url}{ONTOLOGY}"
+    polls: list[str] = []
+    page.on("request", lambda request: polls.append(request.url))
+    page.wait_for_timeout(POLL_S * 3 * 1000)
+    assert polls == []
+    assert violations(page) == []  # htmx works under the Content-Security-Policy
+
+
+def test_loading_slow_reload_not_aborted(page: Page, loading_server: tuple[LiveServer, asyncio.Event]) -> None:
+    """Check that once a poll finds the load ended, no later poll reloads the page again, aborting a slow reload."""
+    server, loaded = loading_server
+    page.goto(f"{server.url}{ONTOLOGY}")
+    expect(page.locator("#load-progress .step-current .step-label")).to_have_text("Storing Triples")
+    mark(page)
+    held: list[Route] = []
+
+    def hold(route: Route) -> None:
+        if route.request.is_navigation_request():
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route(f"{server.url}{ONTOLOGY}", hold)
+    with page.expect_request(lambda request: request.is_navigation_request()):
+        server.call(release(loaded))
+    page.wait_for_timeout(POLL_S * 4 * 1000)
+    assert len(held) == 1
+    held[0].continue_()
+    expect(page.locator("main h1")).to_have_text(TITLE)
+    assert not marked(page)
+
+
+@NO_JS
+def test_loading_refreshes_without_javascript(
+    page: Page, loading_server: tuple[LiveServer, asyncio.Event], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Check that, without JavaScript, the "loading" page refreshes itself, showing the ontology once the load ends."""
+    server, loaded = loading_server
+    monkeypatch.setattr(browl.pages, "RETRY_AFTER_S", REFRESH_S)
+    polls: list[str] = []
+    page.on("request", lambda request: polls.append(request.url))
+    page.goto(f"{server.url}{ONTOLOGY}")
+    expect(page.locator("main h1")).to_have_text("Loading the ontology")
+    expect(page.locator('meta[http-equiv="refresh"]')).to_have_count(1)
+    page.wait_for_event("request", lambda request: request.is_navigation_request())
+    server.call(release(loaded))
+    expect(page.locator("main h1")).to_have_text(TITLE)
+    assert not [url for url in polls if "/load-progress" in url]  # htmx doesn't run
 
 
 # Upload refusal (#67; PR #65's review, C3)
