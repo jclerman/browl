@@ -278,7 +278,7 @@ def test_no_ontology_iri(app: FastAPI) -> None:
         labels = [*" ".join(tree.label for tree in TREES).split(), "Individuals"]
         # The "/" is the search box's shortcut hint, then "Filtered", hidden until JS shows it.
         search = ["Search", "the", "ontology", "/", "Filtered", "Advanced", "search"]
-        # The theme switch's legend and its radios' names, hidden until JS shows the switch.
+        # The theme switch's legend and its radios' names, hidden by the stylesheet until JS marks the page.
         themes = ["Theme", "Automatic", "theme", "(the", "browser's", "setting)", "Light", "theme", "Dark", "theme"]
         words = [*search, "Browse", *labels, "Admin", *themes, "hosted", "with"]
         assert page.nav_text.split() == words
@@ -288,13 +288,12 @@ def test_no_ontology_iri(app: FastAPI) -> None:
 def test_theme_switch_markup(client: TestClient, path: str) -> None:
     """Check the bar's theme switch (#274): its markup, and its script, which applies a theme before the page is drawn.
 
-    The switch is hidden in the markup, as it needs the script: a group with a legend, of named radios, "auto" checked.
+    A group with a legend, of named radios, "auto" checked; the stylesheet shows it once the script marks the page.
     The script is in `<head>`, not deferred.
     """
     page = Elements(client.get(path).text)
     switch = page.by_id("theme-switch")
     assert switch.tag == "fieldset"
-    assert "hidden" in switch.attrs
     (legend,) = [each for each in page.all if each.tag == "legend" and each.parent is switch]
     assert legend.words == "Theme"
     radios = [each for each in page.all if each.tag == "input" and each.attrs.get("name") == "theme"]

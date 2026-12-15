@@ -1,6 +1,7 @@
 // The theme switch in the navigation bar: automatic (the browser's setting), light or dark, remembered in
 // localStorage. Loaded in <head>, not deferred, so a remembered theme is applied before the page is first drawn; the
-// stylesheet reads `data-theme` on <html>. The switch is hidden in the markup, as it needs this script.
+// stylesheet reads `data-theme` on <html>. It shows the switch, which needs this script, only once `data-js` marks
+// <html>.
 (() => {
   "use strict";
   const KEY = "browl.theme";
@@ -29,6 +30,7 @@
     }
   }
 
+  root.dataset.js = "";
   show(stored());
 
   document.addEventListener("DOMContentLoaded", () => {
@@ -37,7 +39,6 @@
       return;
     }
     show(stored());
-    control.hidden = false;
     control.addEventListener("change", (event) => {
       const theme = event.target.value;
       show(theme);

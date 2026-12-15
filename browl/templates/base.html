@@ -93,7 +93,7 @@
             stroke-linejoin="round" aria-hidden="true">{{ caller() }}</svg><span class="visually-hidden">
             {{- label }}</span></label>
           {%- endmacro %}
-          <fieldset id="theme-switch" class="segmented" hidden>
+          <fieldset id="theme-switch" class="segmented">
             <legend class="visually-hidden">Theme</legend>
             {% call theme_option("auto", "Automatic theme (the browser's setting)") -%}
               <circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 0 0 11z" fill="currentColor"/>

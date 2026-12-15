@@ -991,6 +991,28 @@ def test_theme_switch_shown(page: Page, server: LiveServer, size: dict[str, int]
     assert_fits(page)
 
 
+def test_theme_switch_in_first_paint(page: Page, server: LiveServer) -> None:
+    """Check that the switch is shown before the page's last scripts run, and the bar is as tall as without it.
+
+    Revealed once the page had loaded, it shifted the bar's links and pushed the page down as it appeared.
+    """
+    page.goto(f"{server.url}/example.org/thing")
+    height = page.locator(".site-bar").bounding_box()
+    page.add_style_tag(content=".segmented { display: none !important; }")
+    without = page.locator(".site-bar").bounding_box()
+    assert height is not None and without is not None
+    assert height["height"] == without["height"]
+    held: list[Route] = []
+    page.route("**/entity-page.js", held.append)  # the body's last script, held so the page can't finish loading
+    page.goto(f"{server.url}/example.org/thing", wait_until="commit")
+    page.wait_for_selector("#site-search-list", state="attached")  # the bar is parsed
+    expect(theme_switch(page)).to_be_visible()
+    assert page.evaluate("document.readyState") == "loading"
+    while not held:
+        page.wait_for_timeout(10)
+    held[0].continue_()
+
+
 @pytest.mark.parametrize("theme", ["light", "dark"])
 def test_theme_overrides_browser(page: Page, server: LiveServer, theme: str) -> None:
     """Check that a theme chosen applies over the browser's opposite setting, and persists across reloads, pages."""

@@ -574,18 +574,21 @@ code {
 }
 
 /* The theme switch: three small icons in a pill, the chosen one raised on the card's surface, as a segmented control.
-   Each is a radio, hidden but for its icon; its label takes the focus ring. */
+   Each is a radio, hidden but for its icon; its label takes the focus ring. Shown once `static/theme.js` has marked
+   `<html>` (`data-js`), before the page is first drawn, so it doesn't shift the bar as it appears; its negative margin
+   keeps it within the sign-in link's line, so the bar is as tall as without it. The chosen icon follows `data-theme`,
+   set with the theme, rather than its radio, which is checked only once the switch is parsed. */
 .segmented {
-  display: inline-flex;
-  margin: 0;
+  display: none;
+  margin: calc(-1 * var(--hairline)) 0;
   padding: 1px;
   border: 1px solid var(--border);
   border-radius: 999px;
   min-inline-size: 0;
 }
 
-.segmented[hidden] {
-  display: none;
+[data-js] .segmented {
+  display: inline-flex;
 }
 
 .segmented label {
@@ -602,7 +605,9 @@ code {
   color: var(--fg);
 }
 
-.segmented label:has(:checked) {
+:root:not([data-theme]) .segmented label:has([value="auto"]),
+:root[data-theme="light"] .segmented label:has([value="light"]),
+:root[data-theme="dark"] .segmented label:has([value="dark"]) {
   background: var(--surface);
   box-shadow: 0 0 0 1px var(--card-ring), var(--card-shadow);
   color: var(--accent);
@@ -615,7 +620,9 @@ code {
 
 /* Forced colors drop the raised look, so the chosen icon takes the system's selection colors. */
 @media (forced-colors: active) {
-  .segmented label:has(:checked) {
+  :root:not([data-theme]) .segmented label:has([value="auto"]),
+  :root[data-theme="light"] .segmented label:has([value="light"]),
+  :root[data-theme="dark"] .segmented label:has([value="dark"]) {
     background: Highlight;
     color: HighlightText;
     forced-color-adjust: none;
