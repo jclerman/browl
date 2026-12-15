@@ -2225,7 +2225,8 @@ Every page has the same frame (U-27, U-28, U-29):
   `<html>`, which sets `color-scheme` (Visual design, below). It's loaded in `<head>` and not deferred, so a remembered
   theme is applied before the page is first drawn; it follows another tab's change, and redraws a page from the
   back-forward cache. Without JS the switch is hidden, as it would do nothing, and the theme follows the browser.
-  Chosen over a single button cycling through the three, which hides the choice until pressed.
+  In forced-colors mode the chosen icon takes the system's selection colors, as the raised look is lost. Chosen over a
+  single button cycling through the three, which hides the choice until pressed.
 - Under the sign-in or sign-out link, browl credits itself: "hosted with" and the wordmark
   (`static/browl-wordmark.svg`), linking to the project's repository (`PROJECT_URL`) until browl has a documentation
   site. It is smaller and muted, so the ontology's name leads the bar. The logo (`static/browl-logo.svg`) is every
@@ -2558,7 +2559,7 @@ too (P-38), and the JSON API's (P-33).
   palette is written once, each color as `light-dark(light, dark)`, and `:root`'s `color-scheme` picks the side:
   `light dark` by default, so the browser's setting decides, or `light` or `dark` with `data-theme`. Chosen over a
   second copy of the dark palette, for `data-theme="dark"` beside the `prefers-color-scheme` query; `light-dark()`
-  needs browsers from 2024 on.
+  needs browsers from 2024 on. Printed, it's always the light theme: paper is white, and backgrounds aren't printed.
 - **Type**: dense, as data-dense UIs are, on a scale of tokens, `--text-xs` to `--text-xl`, in rem, so the browser's
   font size scales them all. Every font size uses one, except icons and sizes relative to the text around them. The
   body is `--text-base` at a leading of 1.45; secondary text, such as counts, notes and language tags, `--text-xs`;

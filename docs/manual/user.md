@@ -41,7 +41,7 @@ On every page:
   **Data properties** and **Annotation properties**; then **Individuals**, the list of every named individual
   ([Individuals](#individuals)). On a narrow screen they're under a **Browse** menu.
 - The **theme switch**: automatic (follow your browser or system setting), light or dark. Your choice is remembered
-  in your browser.
+  in your browser. Pages always print in the light theme.
 - **Admin sign-in**, for admins ([Administering browl](admin.md)); once signed in, **Admin** and **Sign out**.
 
 ## Entity pages

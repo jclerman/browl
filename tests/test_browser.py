@@ -1030,6 +1030,40 @@ def test_theme_keyboard(page: Page, server: LiveServer) -> None:
     assert stored_theme(page) is None
 
 
+TEXT_COLORS = {"light": "rgb(43, 43, 43)", "dark": "rgb(220, 220, 214)"}
+"""The text's color, `--fg`, in each theme."""
+
+
+@pytest.mark.parametrize(
+    ("scheme", "theme"), [("dark", "auto"), ("light", "dark")], ids=["browser-dark", "chosen-dark"]
+)
+def test_theme_printed_light(page: Page, server: LiveServer, scheme: str, theme: str) -> None:
+    """Check that a page prints in the light theme, whatever's chosen or the browser's setting, as paper is white.
+
+    Browsers don't print backgrounds, so the dark theme's light text would be on white.
+    """
+    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.goto(f"{server.url}/example.org/thing")
+    choose_theme(page, theme)
+    expect(page.locator("body")).to_have_css("color", TEXT_COLORS["dark"])
+    page.emulate_media(media="print")
+    expect(page.locator("body")).to_have_css("color", TEXT_COLORS["light"])
+
+
+@pytest.mark.chromium_only(reason="Playwright's WebKit doesn't emulate forced colors")
+def test_theme_chosen_in_forced_colors(page: Page, server: LiveServer) -> None:
+    """Check that in forced-colors mode the chosen theme's icon stands out, on the system's selection color."""
+    page.emulate_media(forced_colors="active")
+    page.goto(f"{server.url}/example.org/thing")
+    labels = theme_switch(page).locator("label")
+    highlight = page.evaluate(
+        """() => { const probe = document.createElement('span'); probe.style.color = 'Highlight';
+        document.body.append(probe); const value = getComputedStyle(probe).color; probe.remove(); return value; }"""
+    )
+    expect(labels.nth(0)).to_have_css("background-color", highlight)  # "auto", chosen
+    expect(labels.nth(1)).not_to_have_css("background-color", highlight)
+
+
 def test_hash_script_under_policy(page: Page, server: LiveServer) -> None:
     """Check that the hash-IRI script runs under the policy, which blocks an inline handler in the content it moves."""
     watch_policy(page)

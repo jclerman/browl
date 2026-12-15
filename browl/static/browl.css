@@ -80,8 +80,14 @@
   color-scheme: dark;
 }
 
-/* Printed, without backgrounds or shadows, a card is told apart by its edge alone: a light border's color. */
+/* Printed, in the light theme whatever's chosen, as paper is white and backgrounds aren't printed; a card is told
+   apart by its edge alone: a light border's color. */
 @media print {
+  :root,
+  :root[data-theme] {
+    color-scheme: light;
+  }
+
   :root {
     --card-ring: var(--border);
     --card-shadow: none;
@@ -560,6 +566,15 @@ code {
 .segmented label:has(:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+/* Forced colors drop the raised look, so the chosen icon takes the system's selection colors. */
+@media (forced-colors: active) {
+  .segmented label:has(:checked) {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
 }
 
 .sign-in,
