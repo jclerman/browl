@@ -54,7 +54,7 @@ Rules:
 | --- | --- | --- | --- | --- | --- | --- |
 | S1 | Autocomplete | Suggestions as you type, from names and synonyms, ranked with best matches first. | U-10–U-12 | | | |
 | S2 | Word-start matching | A query matches the start of any word, not only the start of the whole term. | U-19 | | | |
-| S3 | Search by ID | An exact CURIE or IRI finds its entity first; a partial CURIE is covered by auto-complete. | U-21 | | | |
+| S3 | Search by ID | An exact CURIE or IRI finds its entity first; a partial CURIE is covered by autocomplete. | U-21 | | | |
 | S4 | Results page with filters | A full search-results page, filtered by entity type and by the property matched. | U-10, U-47 | | | |
 | S5 | Search any annotation property | Users can search over arbitrary annotation properties, not just names and synonyms. | U-47 | | | |
 | S6 | Full-text search of definitions | Prose annotations are also searchable. | U-50 | | | |
@@ -67,7 +67,7 @@ Rules:
 | --- | --- | --- | --- | --- | --- | --- |
 | E1 | Entity at its own IRI | An entity's page is at the URL its IRI implies, so the IRI resolves to its page. | U-2, U-13 | | | |
 | E2 | Every entity kind has pages | Classes, all properties, and named individuals each have pages. | U-2, U-18 | | | |
-| E3 | Annotations | Every annotation value is shown, with language tags, grouped by annotation-property. | U-30, U-32 | | | |
+| E3 | Annotations | Every annotation value is shown, with language tags, grouped by annotation property. | U-30, U-32 | | | |
 | E4 | Axiom annotations | Annotations on an annotation or axiom (e.g. a synonym's source) are shown with it. | U-35 | | | |
 | E5 | Logical axioms | Every logical axiom whose subject is the entity, including equivalence definitions and disjointness, is shown in a standard syntax, with every entity in it linked. | U-3, U-4 | | | |
 | E6 | Axioms without a single subject | General class axioms, and disjointness among three or more classes, are shown on the page of every class they mention. | U-26 | | | |
