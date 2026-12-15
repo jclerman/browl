@@ -348,7 +348,7 @@ and without `SANDBOX_SOCKET`, ROBOT and the OFN lister run beside it, unsandboxe
 | Reasoning | ROBOT (Java), as a subprocess | ELK and HermiT. |
 | Authentication | Authlib (OpenID Connect with Google), Starlette signed-cookie sessions | |
 | Deployment | Docker Compose: `app`, `fuseki` and `sandbox` services, named volumes (2.12) | The app image includes Java 21 (Debian's, cut down by `jlink` to the modules ROBOT, the OWLAPI and Jena use, #266), `robot.jar` and Jena's command-line tools (for the TDB2 loader). _(S-4)_ The cut-down runtime belongs to no Debian package; Docker Scout identifies it as upstream OpenJDK, with its version, from its `release` file, and the image records the Debian package it came from, for reference, in `/opt/java/DEBIAN-PACKAGE`. Each release's images, the app's (also the sandbox's) and Fuseki's, are published to GHCR for amd64 and arm64 (`.github/workflows/release.yml`, #239). The packaged compose file runs them; the repo's builds them (2.12, #240). |
-| Browser tests (development only) | Playwright for Python (pytest-playwright), headless Chromium, and WebKit (`make test-webkit`) | Runs the pages' scripts (`static/hash.js`, htmx) and no-JS fallbacks, from pytest; Playwright brings its own driver, so no Node or JS test runner. _(P-34)_ |
+| Browser tests (development only) | Playwright for Python (pytest-playwright), headless Chromium, and WebKit (`make test-webkit`); axe-core, through axe-playwright-python, which bundles it | Runs the pages' scripts (`static/hash.js`, htmx) and no-JS fallbacks, from pytest; Playwright brings its own driver, so no Node or JS test runner. axe-core checks every page and state against WCAG 2.1 A and AA, offline. _(P-34, P-55)_ |
 
 pyoxigraph 0.5.14 parsed TSV faster than browl's parser but couldn't replace it (#265). Its TSV parser trims whitespace
 around cells and accepts doubles with no digits before the exponent (`E1`,
@@ -2464,9 +2464,11 @@ too (P-38), and the JSON API's (P-33).
   replacing any still pending (`hx-sync="this:replace"`), so a superseded one is aborted and its answer never shown.
   Down and Up move the active option (`aria-activedescendant`; past either end, back to the box), Enter opens it, or
   with none active submits the form, and Escape closes the list until the text changes, then clears the box. "No
-  matches" is a disabled option; the last option is "All results…", the full results page for the text. A status
-  region announces how many suggestions there are. The fragment is asked for by a parameter, not by `HX-Request`, so
-  each URL has one response, for the page cache (2.10).
+  matches" is a disabled option; the last option is "All results…", the full results page for the text. Every
+  option but "No matches" is itself a link (`<a role="option">`), so a click or a modifier click follows it as any
+  link does, and it holds no control, which an option mustn't (P-55). A status region announces how many suggestions
+  there are. The fragment is asked for by a parameter, not by `HX-Request`, so each URL has one response, for the page
+  cache (2.10).
 - **The `/` shortcut**: pressing `/` anywhere on the page focuses the box and selects its text, without typing
   the `/`; not while typing in an input, textarea, select or editable element (the box, or the search page's filters,
   included), and not with Ctrl, Meta or Alt, so the browser's and the system's shortcuts are left alone (Shift and
@@ -2840,6 +2842,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | `individuals` | _(P-48)_ The list of named individuals (U-18), `page=` and `panel=1` as on the Usage tab; "None." if the ontology has none, as a tree page has. See [2.9](#29-page-layout), Navigation bar |
 | `iri?iri=…` | Fallback entity URLs (Q1b) |
 | `hash?path=…&fragment=…` | The page for a hash URL's path and fragment, for the hash-IRI script ([2.3](#23-iri--url-mapping), Lookup); marked `noindex`, as its pages are at their hash URLs |
+| `load-progress` | The "loading" page's progress, an HTML fragment its htmx polls (below); marked `noindex`. Public, so it shows only what the page shows; a poll that finds the site would no longer serve "loading" gets `HX-Refresh`, which reloads the page (P-55) |
 | `usage-count?iri=…` | An entity's Usage tab label with its count, "Usage (128)", which its page fetches once it renders ([2.8](#28-entity-pages)); marked `noindex`; a 404 for an IRI with no entity (P-27b) |
 | `static/…` | CSS, htmx, hash-IRI script, page-tabs, tree and search-box scripts |
 | `admin/…` | Upload, status, admin list, sign-in and sign-out |
@@ -2853,12 +2856,19 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 
 While a load job runs, every other URL (the ontology's pages, the other routes above, and paths nothing serves) gets
 the "loading" page; when no ontology is loaded, or the last load failed, it gets the "not available" page (U-16).
-`health`, `static/…` and `admin/…` are exempt. Both pages are 503 Service Unavailable with `Cache-Control: no-store`,
-so crawlers and caches treat the outage as temporary and keep the URLs. The loading page adds `Retry-After` and
-refreshes itself at the same interval. While a job runs, it also shows the load's progress, as the admin status does
-(the stepper, and the running stage's details), without the uploaded file, the imports, the IRI a stage is on or a
-failure's reason, or none if it can't read the job state (P-31). Neither page says why the site is unavailable; the
-failure reason is shown only on the admin status (P-5).
+`health`, `static/…`, `admin/…` and `load-progress` are exempt. Both pages are 503 Service Unavailable with
+`Cache-Control: no-store`, so crawlers and caches treat the outage as temporary and keep the URLs. The loading page adds
+`Retry-After`, and at the same interval htmx polls `load-progress` for its progress, swapping it in place. Once a poll
+finds the site would no longer serve "loading" (no job runs, and the derived database is current), the page reloads, as
+the admin status does, and `static/job-status.js` stops the polls (#203); while the site still would, as when another
+worker's rebuild hasn't started yet, or the job state can't be read, the polls go on without reloading. The reload is a
+GET of the page's URL (`location.replace`), so a POST the gate answered with the page isn't sent again; a URL with a
+fragment, which that would only scroll, reloads instead: browl's forms post to no fragment, so its page came by a GET.
+Without JS (U-17), a meta refresh in `<noscript>` reloads the page at that interval instead: a timed refresh for
+everyone would fail WCAG 2.2.1, Timing Adjustable (P-55). While a job runs, the page also shows the load's progress, as
+the admin status does (the stepper, and the running stage's details), without the uploaded file, the imports, the IRI a
+stage is on or a failure's reason, or none if it can't read the job state (P-31). Neither page says why the site is
+unavailable; the failure reason is shown only on the admin status (P-5).
 
 Pages link to the service's own routes by root-relative paths, never by URLs built from the request's scheme and
 `Host`, which a proxy may change and a client may forge (P-5).
@@ -3166,13 +3176,14 @@ go into this document.
 | ID | Work item | Delivers | Depends on | Status | Tracking |
 | --- | --- | --- | --- | --- | --- |
 | P-24 | Performance check against N-1–N-3 targets at scale; whether streaming extraction alongside the TDB2 load is worth it | N-1–N-3 | all above | To do | [#42](https://github.com/jclerman/browl/issues/42) |
-| P-25 | Accessibility pass (trees, combobox, no-JS pages) | U-17 | P-18, P-20, P-38, P-39, P-48, P-49 | To do | [#35](https://github.com/jclerman/browl/issues/35) |
+| P-25 | Accessibility pass (trees, combobox, no-JS pages) | U-17 | P-18, P-20, P-38, P-39, P-48, P-49, P-55 | To do | [#35](https://github.com/jclerman/browl/issues/35) |
 | P-29 | Accept gzip-compressed uploads and imports, decompressed up to `MAX_UPLOAD_BYTES` and compressed up to a fifth of it (P-29a); then store the upload, fetched imports and ROBOT's output compressed at rest (gzip shrank Uberon 13–16×, P-8), measuring the cost first (P-29b) | A-2 | P-8 | To do | [#71](https://github.com/jclerman/browl/issues/71) (sub-issues [#207](https://github.com/jclerman/browl/issues/207), [#208](https://github.com/jclerman/browl/issues/208)) |
 | P-31 | Show load progress: each stage's elapsed time, ROBOT's current step, triples loaded of the total, the import being handled; for pre-caching, each hook's name, elapsed time and phase, with the rows received while a query streams and the database changes made; and background builds after a load (P-27c's usage table), with their progress | A-5 | P-8 | Done | [#73](https://github.com/jclerman/browl/issues/73) |
 | P-32 | Show the reasoner's own progress (per task, as Protégé does), running ROBOT's reasoning through its Java API with a progress monitor | A-5 | P-31, P-30 | To do | [#74](https://github.com/jclerman/browl/issues/74) |
 | P-36 | Cancel from the admin status page: a running load or rebuild (the job stops, its new store and derived files are removed, and the served ontology is unchanged) or a background build after a load; and a time limit on pre-caching | A-10 | P-22, P-31 | To do | [#111](https://github.com/jclerman/browl/issues/111) |
 | P-50 | Load step history on the admin status page: each stage's sub-steps kept with their times, in expandable stage boxes, and a box for the background builds after a load, with how long they took (2.13) | A-5 | P-31 | To do | [#155](https://github.com/jclerman/browl/issues/155) |
 | P-37 | Axioms broken across lines by their structure, where they have more than one set of parentheses: `and` and `or` leading their lines, opening parentheses ending theirs, indented by depth; axiom keywords and constructors each semibold in a color of its own; on the Overview's Logical axioms panel and the Usage tab (2.8, 2.9); amends U-32 | U-32 | P-15, P-16, P-27 | Done | [#114](https://github.com/jclerman/browl/issues/114) |
+| P-55 | Automated accessibility scan: axe-core's WCAG 2.1 A and AA rules on every page and interactive state, in both themes, in the browser tests and so in CI, with a reviewed list of exceptions (empty); fixes what it found: the hierarchy column's resize handle without `aria-valuenow` at the default width, autocomplete options that held links, and the "loading" page's timed refresh, now only without JS (it polls its progress instead) | U-17 | P-34 | Done | [#279](https://github.com/jclerman/browl/issues/279) |
 | P-26 | Update README: remove Owlready2 and Fuseki (now the OWLAPI via JPype); replace "cached once built" with the bounded cache | | | Done | [#7](https://github.com/jclerman/browl/pull/7) |
 
 ### Later

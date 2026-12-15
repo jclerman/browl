@@ -127,6 +127,24 @@ cryptography = ">=45.0.1"
 joserfc = ">=1.6.8"
 
 [[package]]
+name = "axe-playwright-python"
+version = "0.1.10"
+description = "Automated web accessibility testing using axe-core engine and Playwright."
+optional = false
+python-versions = ">=3.11"
+groups = ["dev"]
+files = [
+    {file = "axe_playwright_python-0.1.10-py3-none-any.whl", hash = "sha256:be9f860ad03b6568399f42123e798549f28ae771f1d64b0cab274c7f124d31f4"},
+    {file = "axe_playwright_python-0.1.10.tar.gz", hash = "sha256:f72b928a98a292e9ca5d21b0838184d1c6f26733e96b5b84e8ac3073a2c2d5e1"},
+]
+
+[package.dependencies]
+playwright = ">=1.36.0"
+
+[package.extras]
+dev = ["black (==23.7.0)", "flit", "mkdocs (==1.4.3)", "mkdocs-material (==9.1.19)", "mkdocstrings (==0.22.0)", "pre-commit (==3.3.3)", "pytest (==7.4.0)", "pytest-asyncio (==0.21.1)", "pytest-cov (==4.1.0)", "pytest-playwright (==0.3.3)", "ruff (==0.0.280)"]
+
+[[package]]
 name = "cffi"
 version = "2.1.1"
 description = "Foreign Function Interface for Python calling C code."
@@ -2470,4 +2488,4 @@ test = ["pytest", "ruff"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12"
-content-hash = "cbaaa46e1fc29680702b463b12f19c4fd00be26f17ba495c46c4f1b4c667153f"
+content-hash = "b30e3ef0adaf774d22c77b353163d1d940f118a963646cfde4afc7360dd82920"

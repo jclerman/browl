@@ -80,6 +80,10 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   free local port, since a browser can't reach the `TestClient`. Hold or stub responses with `page.route`, so tests of
   ordering or failures don't depend on timing. `make test` installs the headless Chromium (`make browser`); these tests
   are skipped or fail without it, like those above.
+- **Accessibility:** `test_axe` (`tests/test_browser.py`) scans each page and state in `SCANS` with axe-core, against
+  WCAG 2.1 A and AA, in both themes (P-55). A new page, popup or panel state gets a scan added there in the same PR. Fix
+  what it finds; an entry in `AXE_EXCEPTIONS`, naming the rule, the page and the reason, is a decision for review, not
+  a way to make CI pass.
 - **WebKit:** on macOS, before merging a change to the UI (templates, CSS, scripts) or to browser tests, run `make
   test-webkit`, the browser tests in WebKit, Safari's engine (#226); Linux's WebKit is another port, without some of
   macOS's behaviours. Safari differs from Chromium in ways that matter here: a click doesn't focus a link or button, Tab

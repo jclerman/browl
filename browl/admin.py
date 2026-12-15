@@ -63,7 +63,7 @@ async def job_status(request: Request) -> HTMLResponse:
 def status_context(job: JobState, tables: UsageTables | None = None) -> dict[str, Any]:
     """Return what the status fragment (`admin/_job_status.html`) renders.
 
-    That's the job's progress, with the IRI a stage is working on (`progress_context`), and the background work.
+    That's the job, its progress, with the IRI a stage is working on (`progress_context`), and the background work.
 
     Args:
         job: The job state.
@@ -76,6 +76,7 @@ def status_context(job: JobState, tables: UsageTables | None = None) -> dict[str
             background = usage_table_activity(progress)
         background_failed = tables.failed(job.ready_generation)
     return {
+        "job": job,
         **progress_context(job, with_iri=True),
         "background": background,
         "background_failed": background_failed,

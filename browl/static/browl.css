@@ -2173,7 +2173,8 @@ a.pager-arrow:focus-visible {
         clip-path: inset(50%);
       }
 
-      & .entity-page:has(#hierarchy-shown:checked) .hierarchy-resize {
+      /* `:where`, so the ID doesn't outrank the highlight below. */
+      & .entity-page:where(:has(#hierarchy-shown:checked)) .hierarchy-resize {
         display: block;
         margin-top: var(--sp-4);
         background: linear-gradient(var(--border), var(--border)) center / 1px 100% no-repeat;
@@ -2374,7 +2375,7 @@ a.pager-arrow:focus-visible {
   text-decoration-line: none;
 }
 
-.search-list [aria-selected="true"] > a {
+.search-list a[aria-selected="true"] {
   background: var(--bar-bg);
   outline: 2px solid var(--accent);
   outline-offset: -2px;

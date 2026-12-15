@@ -28,6 +28,7 @@ from browl import (
     individuals,
     loading,
     lookup,
+    pages,
     robot,
     search,
     search_page,
@@ -37,7 +38,7 @@ from browl.admins import AdminStore
 from browl.derived import DerivedReader, NotCurrentError
 from browl.fuseki import FusekiClient, dataset_graphs, ping
 from browl.jobs import STATE_DB, JobContext, JobRunner, JobState, Stage, StageFunction
-from browl.pages import API_PATH, STATIC_DIR, PageFrame, SiteGate, derived_not_current
+from browl.pages import API_PATH, LOAD_PROGRESS_PATH, STATIC_DIR, PageFrame, SiteGate, derived_not_current
 from browl.prctl import forbid_inspection
 from browl.precache import keys as precache_keys
 from browl.precache import stage as precache_stage
@@ -243,10 +244,12 @@ def create_app(
     app.include_router(trees.router, prefix=reserved)
     app.include_router(search_page.router, prefix=reserved)
     app.include_router(individuals.router, prefix=reserved)
+    app.include_router(pages.router, prefix=reserved)
     app.mount(f"{reserved}/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(lookup.catch_all_router)  # last, so every other route comes first (§2.3, Lookup)
     no_pages = [f"{reserved}/health", f"{reserved}/static"]
-    app.add_middleware(SiteGate, exempt=[*no_pages, f"{reserved}/admin", *api.ungated_paths(reserved)])
+    ungated = [f"{reserved}/admin", f"{reserved}/{LOAD_PROGRESS_PATH}", *api.ungated_paths(reserved)]
+    app.add_middleware(SiteGate, exempt=[*no_pages, *ungated])
     # Outside the gate, so its "loading" and "not available" pages have the frame too. The API's JSON needs no link.
     app.add_middleware(
         PageFrame,

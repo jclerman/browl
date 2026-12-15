@@ -1,15 +1,16 @@
 {# The navigation bar's autocomplete: the listbox's options (`browl.search_page`, `static/search.js`). Empty for a
-   blank query, which closes the list. #}
+   blank query, which closes the list. Each option is its link, not an item holding one: an option mustn't hold a
+   control (axe's nested-interactive, P-55). #}
 {% from "search_hits.html" import hit_row %}
 {%- if not blank -%}
 {% for hit in hits %}
-<li role="option" id="search-option-{{ loop.index0 }}" aria-selected="false">
-  <a class="hit" href="{{ hit.link.href }}" tabindex="-1">{{ hit_row(hit) }}</a>
+<li role="none">
+  <a role="option" id="search-option-{{ loop.index0 }}" aria-selected="false" class="hit" href="{{ hit.link.href }}" tabindex="-1">{{ hit_row(hit) }}</a>
 </li>
 {% else %}
 <li role="option" id="search-option-none" class="search-none" aria-disabled="true" aria-selected="false">No matches</li>
 {% endfor %}
-<li role="option" id="search-option-all" class="search-all" aria-selected="false">
-  <a href="{{ all_results }}" tabindex="-1">All results…</a>
+<li role="none" class="search-all">
+  <a role="option" id="search-option-all" aria-selected="false" href="{{ all_results }}" tabindex="-1">All results…</a>
 </li>
 {%- endif -%}
