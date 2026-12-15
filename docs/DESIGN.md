@@ -2472,7 +2472,7 @@ too (P-38), and the JSON API's (P-33).
   "Show the first 500 (1–500)". With htmx it adds the next page in place (the roots' too); without, it loads the
   tree page showing that page (`children-of=…&offset=…`, or `offset=` alone for the roots), with a link back. Only
   one node's children are shown from an offset at a time.
-- **Open nodes in the URL:** without JS, a node's toggle (▸, ▾) is a link to the tree page with that node opened or
+- **Open nodes in the URL:** without JS, a node's toggle (a chevron) is a link to the tree page with that node opened or
   closed too, so a URL keeps its tree through reloads and new loads. `open=` names the nodes shown open, each once,
   by its representative's IRI, in tree order: an IRI no node has, or a node under a closed one, drops out, and
   closing a node drops those shown open only inside it. A node opens wherever it appears, under each parent. The
@@ -2507,7 +2507,8 @@ too (P-38), and the JSON API's (P-33).
   under a bar or heading of about one line.
 - **Keyboard** (U-17): the WAI-ARIA tree pattern, with roving `tabindex`; a node's link is the `treeitem`, its
   children's list its `group` (by `aria-owns`), and its counts its description. Departures from it: the toggles are
-  the mouse's alone (`tabindex="-1"`, `aria-hidden`; a click on one leaves the focus on its item), and the "previous"
+  the mouse's alone (`tabindex="-1"`, `aria-hidden`; a click on one leaves the focus on its item), though its hidden
+  name, "Open" or "Close" and the node's name, still follows its node's state (#160), and the "previous"
   and "Show more" links are tree items, so the keys reach them; after "Show more" the focus goes to the first node
   added, and after the hierarchy column's "previous", to the last, just above where the link was. Enter follows an
   item's link. Left to P-25: type-ahead, `*`, and the pattern without JS, where the roles are there but the arrow keys
@@ -2658,14 +2659,20 @@ too (P-38), and the JSON API's (P-33).
   `--danger`, and its own danger tints when hovered or pressed. The file picker's button (`::file-selector-button`)
   takes the secondary style, and only the button takes clicks (`pointer-events`), as browsers give the whole box a fixed
   width. A file dropped anywhere on the upload form goes in the picker (`static/upload.js`), rather than the browser
-  opening it. Icon controls, the copy buttons and the pager's arrows, share one hover: the accent, on a 12% tint of it.
-  The sign-out button keeps its link look.
+  opening it. Icon controls, the copy buttons, the pager's arrows and the trees' toggles, share one hover: the accent,
+  on a 12% tint of it. The sign-out button keeps its link look.
 - **Checkboxes and radios** (#223): native, in the accent color (`accent-color`), so they match the theme in both.
 - **Switches** (#223): a setting that's on or off, "Scroll as one page" and "Press / to search", is a switch: a native
   checkbox with `role="switch"`, so screen readers say "on" and "off", drawn (`appearance: none`) as a pill track whose
   knob slides to the end, the track taking the accent when on. Off, the track is 3:1 or more against the page, the cards
   and its knob (WCAG 1.4.11). In forced-colors mode it's the native checkbox again. The filters stay checkboxes: they
   choose, rather than turn something on.
+- **Tree toggles** (#289): a chevron icon, inline SVG as the pager's arrows are, in `--muted`, pointing right while its
+  node is closed and turned down while it's open (a short rotation, none under reduced motion), on the tree pages and
+  in the hierarchy column, sticky rows and the "… N levels hidden" row included. Its box is an indent wide and a row
+  high, the hover tint's square; it takes clicks a half indent further left, over the indent, and across the gaps
+  between rows, so it's easier to hit without widening the indent. Chosen over the text glyphs ▸ and ▾, which were
+  small and looked unlike a control.
 - **Cards**: structure comes from surfaces, type and spacing rather than nested borders. What's read sits on a card, a
   surface a little lighter than the page, with a faint edge drawn inside it (`--card-ring`, an inset outline that
   scrolling parents can't clip and that takes no room) and shadow (`--card-shadow`) but no border, radius `--radius-lg`;

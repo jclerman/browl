@@ -4084,6 +4084,28 @@ def test_tree_opens_in_place(page: Page, trees: LiveServer) -> None:
     assert violations(page) == []
 
 
+def test_tree_toggle(page: Page, trees: LiveServer) -> None:
+    """Check that a toggle's chevron and hidden name follow its node's state, and that it takes a click beside it.
+
+    The chevron points right while the node is closed and down while it's open, and the name says what a click does
+    (#160). A click a little left of the toggle's box, over the indent, also toggles (#289).
+    """
+    page.goto(f"{trees.url}/_browl/tree/classes")
+    toggle = tree_toggle(page, "Top")
+    chevron = toggle.locator("svg")
+    expect(toggle).to_have_text("Open Top")
+    expect(chevron).to_have_css("rotate", "none")
+    at = box(toggle)
+    page.mouse.click(at["x"] - 4, at["y"] + at["height"] / 2)
+    expect(tree_item(page, "Top")).to_have_attribute("aria-expanded", "true")
+    expect(toggle).to_have_text("Close Top")
+    expect(chevron).to_have_css("rotate", "90deg")
+    toggle.click()
+    expect(tree_item(page, "Top")).to_have_attribute("aria-expanded", "false")
+    expect(toggle).to_have_text("Open Top")
+    expect(chevron).to_have_css("rotate", "none")
+
+
 def test_tree_keyboard(page: Page, trees: LiveServer) -> None:
     """Check the WAI-ARIA tree pattern's keys: up, down, Home and End move; right opens, then enters; left leaves.
 
@@ -5073,9 +5095,11 @@ def test_column_elided(page: Page, deep: LiveServer) -> None:
     page.keyboard.press("ArrowRight")
     expect(current).to_be_visible()
     toggle = tree_toggle(page, ELIDED)
+    expect(toggle).to_have_text("Close the hidden levels")
     toggle.click()
     expect(row).to_have_attribute("aria-expanded", "false")
     expect(tree_item(page, bottom[0])).to_be_hidden()
+    expect(toggle).to_have_text("Open the hidden levels")
     toggle.click()
     expect(row).to_have_attribute("aria-expanded", "true")
     expect(current).to_be_visible()

@@ -27,6 +27,17 @@
 {%- if node.more_equivalents %} ≡ … <small>(+{{ "{:,}".format(node.more_equivalents) }})</small>{% endif %}
 {%- endmacro %}
 
+{# A toggle's chevron, pointing right, which `browl.css` turns down while its node is open. #}
+{% macro chevron() -%}
+<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2"
+  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3 11 8l-5 5"/></svg>
+{%- endmacro %}
+
+{# The start of a toggle's hidden name: what it does, which `static/tree.js` keeps in step with its node's state. #}
+{% macro toggle_verb(is_open) -%}
+<span class="tree-toggle-verb">{{ "Close" if is_open else "Open" }}</span>
+{%- endmacro %}
+
 {# A node, or in the hierarchy column, a reference to one drawn elsewhere in it, which links to its page. A node's
    line is a row, which sticks to the top, stacked by its depth, while its children scroll past (`browl.css`). An
    individual's type is open above it even if it has no subclasses (`browl.hierarchy_column`). #}
@@ -41,8 +52,8 @@
 <li role="none"><span class="tree-row" data-depth="{{ shown.id.count('-') - 1 }}">
   {%- if shown.toggle is not none -%}
   <a class="tree-toggle" href="{{ shown.toggle }}" rel="nofollow" hx-get="{{ shown.load }}" hx-target="next ul" hx-swap="innerHTML"
-     hx-sync="this:drop"><span class="visually-hidden">{{ "Close" if is_open else "Open" }}
-     {{ node_name(node, node.link) }}</span></a>
+     hx-sync="this:drop">{{ chevron() }}<span class="visually-hidden">
+     {{- toggle_verb(is_open) }} {{ node_name(node, node.link) }}</span></a>
   {%- else %}<span class="tree-leaf"></span>{% endif -%}
   <a role="treeitem" id="{{ shown.id }}" href="{{ node.link.href }}"
      {%- if shown.current %} class="tree-current" aria-current="page"{% endif %}
@@ -67,7 +78,8 @@
 {% macro elided_row(shown) -%}
 <li role="none" class="tree-elided"><span class="tree-row" data-depth="{{ shown.id.count('-') - 1 }}">
   {#- #}<a class="tree-toggle" href="{{ shown.href }}" rel="nofollow" hx-get="{{ shown.href }}" hx-target="next ul"
-     hx-swap="innerHTML" hx-sync="this:drop"><span class="visually-hidden">Close the hidden levels</span></a>
+     hx-swap="innerHTML" hx-sync="this:drop">{{ chevron() }}<span class="visually-hidden">
+     {{- toggle_verb(true) }} the hidden levels</span></a>
   {#- #}<a role="treeitem" id="{{ shown.id }}" href="{{ shown.href }}" rel="nofollow" aria-expanded="true"
      aria-owns="{{ shown.id }}-g">… {{ "{:,}".format(shown.levels) }} {{ "level" if shown.levels == 1 else "levels" }}
      hidden</a></span>
