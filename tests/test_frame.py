@@ -674,7 +674,7 @@ def palettes() -> list[dict[str, str]]:
     """Return the stylesheet's light and dark palettes: the `:root` block's colors, each `light-dark(light, dark)`."""
     light: dict[str, str] = {}
     dark: dict[str, str] = {}
-    for name, value in raw_declarations(stylesheet(), ":root").items():
+    for name, value in rule_declarations(":root").items():
         match value:
             case [tinycss2.ast.FunctionBlock(lower_name="light-dark") as function]:
                 match arguments(function):
