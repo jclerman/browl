@@ -7,10 +7,12 @@ import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 
+import browl.job_view
 import browl.jobs
 from browl.auth import SESSION_COOKIE
 from browl.derived import DERIVED_DIR
@@ -172,7 +174,13 @@ def test_loading(client: TestClient, app: FastAPI, path: str) -> None:
     ) in html
 
 
-def test_loading_shows_progress(client: TestClient, app: FastAPI) -> None:
+def freeze_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stop the clock the job's progress reads, so its times don't change between two requests (`progress_context`)."""
+    frozen = datetime.now(UTC)
+    monkeypatch.setattr(browl.job_view, "datetime", SimpleNamespace(now=lambda tz=None: frozen))
+
+
+def test_loading_shows_progress(client: TestClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that the "loading" page shows the running job's stages and activity, but not the admin's details."""
     loading = threading.Event()
 
@@ -185,6 +193,7 @@ def test_loading_shows_progress(client: TestClient, app: FastAPI) -> None:
     client.portal.call(app.state.jobs.start)
     assert loading.wait(timeout=5)
     until_sync(lambda: app.state.jobs.state.detail is not None, "the report to be recorded")
+    freeze_clock(monkeypatch)  # the page and the fragment, fetched later, show the same times
     html = " ".join(client.get("/example.org/onto").text.split())
     assert [label for _, _, label in steps(html)] == [
         "Uploaded",
@@ -248,12 +257,12 @@ def test_load_progress_ended(client: TestClient, app: FastAPI, ran: bool, reason
     """
     if ran:
         run_job(client, app, reasoning)
-    for method in (client.get, client.head):
+    for method in (client.head, client.get):
         response = method(LOAD_PROGRESS, headers=HTMX)
         assert response.status_code == 200
         assert response.headers["HX-Refresh"] == "true"
         assert response.headers["Cache-Control"] == "no-store"
-    html = client.get(LOAD_PROGRESS, headers=HTMX).text
+    html = response.text  # the GET's
     assert 'id="load-progress"' in html
     assert "stepper" not in html and "alert" not in html and "reasoning" not in html
 
