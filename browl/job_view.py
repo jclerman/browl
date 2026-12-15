@@ -223,7 +223,8 @@ def _percent(fraction: float | None) -> float | None:
 def progress_context(job: JobState, with_iri: bool = False) -> dict[str, Any]:
     """Return what a job's progress renders from, for the admin status and the "loading" page.
 
-    That's the job, its stages' boxes (`steps`), how long it has run (`elapsed`) and what it's doing (`activity`).
+    That's its stages' boxes (`steps`), how long it has run (`elapsed`) and what it's doing (`activity`), but not the
+    job itself, which the "loading" page mustn't get (it's public).
 
     Args:
         job: The job state.
@@ -233,7 +234,6 @@ def progress_context(job: JobState, with_iri: bool = False) -> dict[str, Any]:
     now = datetime.now(UTC)
     steps = [] if job.stage is None else job_steps(job, now)
     return {
-        "job": job,
         "steps": steps,
         "elapsed": job_elapsed(job, now),
         "activity": running_activity(job, steps, with_iri),

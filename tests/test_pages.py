@@ -25,7 +25,7 @@ from browl.jobs import (
     Stage,
 )
 from browl.jobtypes import StageError
-from browl.pages import RETRY_AFTER_S, SiteGate, app_path, link_root, templates
+from browl.pages import RETRY_AFTER_S, SiteGate, app_path, link_root, loading_context, templates
 from browl.precache.usage_table import Progress
 from tests.helpers import AUTH_ON, TEST_URL, TestClient, derived_stage, make_app, session_cookie, until, until_sync
 
@@ -302,6 +302,16 @@ def test_load_progress_job_state_unreadable(
     assert 'id="load-progress"' in response.text
     assert 'class="stepper"' not in response.text
     assert "Couldn't read the job state" in caplog.text
+
+
+def test_loading_context_leaves_out_job() -> None:
+    """Check that the "loading" page's progress gets only what it shows, not the job, whose file and reason are private.
+
+    So a later edit of the public template can't show them.
+    """
+    job = JobState(1, Stage.LOADING, datetime.now(UTC), upload_name="secret.ttl")
+    assert set(loading_context(job)) == {"refresh_s", "running", "steps", "elapsed", "activity"}
+    assert "secret.ttl" not in repr(loading_context(job))
 
 
 def test_loading_without_job_progress(client: TestClient, app: FastAPI) -> None:

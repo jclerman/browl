@@ -348,10 +348,10 @@ router = APIRouter()
 def loading_context(job: JobState) -> dict[str, Any]:
     """Return what the "loading" page's progress (`_loading_progress.html`) renders.
 
-    While a job runs, that's its progress, as the admin status shows it, but not the file, imports (nor the IRI a stage
-    is working on) or reasons: the page is public.
+    While a job runs, that's its progress, as the admin status shows it, but not the job itself, so not the file,
+    imports (nor the IRI a stage is working on) or reasons: the page is public.
     """
-    return {"refresh_s": RETRY_AFTER_S, **progress_context(job)}
+    return {"refresh_s": RETRY_AFTER_S, "running": job.running, **progress_context(job)}
 
 
 def unavailable_page(request: Request, site: Site, job: JobState) -> Response:

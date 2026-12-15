@@ -4,7 +4,7 @@
 {% from "_load_progress.html" import activity_panel, stepper %}
 <div id="load-progress" aria-live="polite" hx-get="{{ url_for('load_progress').path }}"
   hx-trigger="every {{ refresh_s }}s" hx-swap="outerHTML">
-  {% if job.running %}
+  {% if running %}
   <section class="job-status" aria-label="Load progress">
     <p class="job-summary">Running for {{ elapsed }}, updated every {{ refresh_s }} s.</p>
     {{ stepper(steps) }}
