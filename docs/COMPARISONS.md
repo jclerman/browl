@@ -256,9 +256,27 @@ browl's P2 was checked again on 2026-12-15, at `05ef040`, after P-55 fixed what 
 | D4 | Ontology download[^36] | The hosted ontology (after reasoning, if any) can be downloaded. | U-37 (Later) | ○ Not yet. Planned (U-37) | ◐ A link to the source file, where configured; no copy of its own | |
 | D5 | Mentions in text[^37] | The API finds entity mentions in submitted text, with their positions. | U-54 (Later), OLS4 | ○ Not yet. Planned (U-54) | ● Names and synonyms found in text, with offsets | |
 | D6 | MCP server[^38] | A Model Context Protocol server, shipped with the tool, that gives AI agents search and entity lookup as tools. | — | ○ Not offered | ● In the backend, with 12 tools | |
+| D7 | List all entities[^39] | Every entity, or every entity of a type, can be listed through the API, paged to the end, without a search query. | P-60 | ◐ Named individuals only; classes and properties only by walking the trees. Planned (P-60) | ● Classes, properties, individuals or all entities, paged, filterable by any field | |
+| D8 | No size caps[^40] | However many values, axioms or parents an entity has, the API returns them all, paged if need be. | P-59 | ◐ Over 1,000 annotations or axioms, none returned; parents stop at 300. Planned (P-59) | ● All returned; ancestors paged | |
 
 [^33]: Uberon: browl's `_browl/api/v1/entity`, `…/entity/usage`, `…/search` and `…/ontology`; OLS4's
-    `api/v2/ontologies/uberon/classes/…`, `api/v2/entities?search=…` and its older `api/` (v1).
+    `api/v2/ontologies/uberon/classes/…`, `api/v2/entities?search=…` and its older `api/` (v1). Fetched for heart
+    from both, they differ in kind more than in grade:
+
+    - **Access:** browl's API needs an API token, except `info` and `ontology` (open with `AUTH_DISABLED`, as on the
+      S-5b stack); a role with API access is planned (DESIGN.md §2.11). OLS4's needs none.
+    - **Axioms:** browl gives each as a typed tree following OWL 2's structure (`SubClassOf`, `ObjectSomeValuesFrom`,
+      …), described in its OpenAPI schema, with its Manchester text. OLS4 gives OWL's RDF mapping as JSON (nested
+      `owl:Restriction` objects), without Manchester text or general class axioms (E6).
+    - **Values:** browl gives each literal's datatype, language and direction, every language at once; OLS4 mostly
+      plain strings, in one language a request (E3).
+    - **Usage:** browl's `entity/usage` gives every axiom that mentions the entity (107 for heart); OLS4's
+      `relatedFrom` only `SubClassOf(P some X)` (E7).
+    - **Shape:** OLS4 returns an entity as one document (about 50 KB for heart), with all its ancestors' IRIs, its
+      `part_of` parents and descendant count, and cross-reference CURIEs resolved to URLs. browl splits an entity
+      into its page's panels (entity, annotations, axioms, usage, parents, children), and gives direct parents and
+      children only.
+    - **Listing and size:** D7 and D8.
 
 [^34]: browl: `_browl/api/v1/docs` and `…/openapi.json`; OLS4: `/swagger-ui/index.html` and `/v3/api-docs`, embedded in
     its API Docs page.
@@ -281,22 +299,33 @@ browl's P2 was checked again on 2026-12-15, at `05ef040`, after P-55 fixed what 
     On the S-5b stack, `tools/list` returned 12 tools (search, fetch, getAncestors, getChildren, …), and `search` found
     pizza's Margherita.
 
+[^39]: browl: `_browl/api/v1/individuals` pages through every named individual; `…/search` needs a query (`q`), and
+    pages only 1,000 results deep; classes and properties are reached through `…/tree/{hierarchy}/roots` and
+    `…/entity/children`, one call per node, an entity with several parents once under each. OLS4 (Uberon):
+    `api/v2/ontologies/uberon/classes`, `…/properties`, `…/individuals` and `…/entities`, paged, with no query needed.
+
+[^40]: A test ontology ([generator](../research/S-5/captest.py)) with one class, Big: 1,001 comments, 350 named
+    parents, and 1,050 `SubClassOf` axioms in all. browl (at `05ef040`): `entity/annotations` and `entity/axioms` return
+    `too_many: true` and no values (`groups` and `sections` are `null`), and the page says "too many … to show here";
+    `entity/parents` returns 300, with `more: true`. OLS4: Big's document has all 1,001 comments, 1,050 `subClassOf`
+    values and 350 `directParent`s, and `hierarchicalAncestors` pages through all 350.
+
 ### Presentation and accessibility
 
 | # | Feature | Full means | Source | browl | OLS4 | BioPortal |
 | --- | --- | --- | --- | --- | --- | --- |
-| P1 | Works without JavaScript[^39] | Pages, search and trees work with JavaScript off. | U-17 | ● Pages, search and trees; hash IRIs need it | ○ A JavaScript app: blank without it | |
-| P2 | Keyboard and screen readers[^40] | No serious or critical issues in an automated audit (axe) of an entity page, search and a tree. | U-17 | ● No issues on the three pages, light or dark; CI scans every page and state | ◐ Four or five serious or critical rules failed on each page | |
-| P3 | Light and dark themes[^41] | Both, following the system setting, with a switch. | browl | ● Light, dark or the system's, with a switch | ○ Light only | |
-| P4 | Small screens and print[^42] | Entity pages are usable on a phone and print legibly. | U-44 | ● A phone layout; prints in about 3 pages | ◐ Usable on a phone; prints the whole interface, about 14 pages | |
-| P5 | Language preference[^43] | Names are chosen by a configurable language ranking. | O-5 | ● `LANGUAGE_RANKING`, set by the operator | ◐ A visitor picks one language; no ranking or fallback | |
+| P1 | Works without JavaScript[^41] | Pages, search and trees work with JavaScript off. | U-17 | ● Pages, search and trees; hash IRIs need it | ○ A JavaScript app: blank without it | |
+| P2 | Keyboard and screen readers[^42] | No serious or critical issues in an automated audit (axe) of an entity page, search and a tree. | U-17 | ● No issues on the three pages, light or dark; CI scans every page and state | ◐ Four or five serious or critical rules failed on each page | |
+| P3 | Light and dark themes[^43] | Both, following the system setting, with a switch. | browl | ● Light, dark or the system's, with a switch | ○ Light only | |
+| P4 | Small screens and print[^44] | Entity pages are usable on a phone and print legibly. | U-44 | ● A phone layout; prints in about 3 pages | ◐ Usable on a phone; prints the whole interface, about 14 pages | |
+| P5 | Language preference[^45] | Names are chosen by a configurable language ranking. | O-5 | ● `LANGUAGE_RANKING`, set by the operator | ◐ A visitor picks one language; no ranking or fallback | |
 
-[^39]: Chromium with JavaScript off: browl's Uberon heart page, search results (193 for `heart`) and class tree all
+[^41]: Chromium with JavaScript off: browl's Uberon heart page, search results (193 for `heart`) and class tree all
     work, a node opening through its link; pizza's hash IRIs (`…/pizza.owl#Margherita`) need JavaScript, as U-17 allows.
     OLS4 shows only "You need to enable JavaScript to run this app."
     ([screenshot](../research/S-5/grading/ols4-p1-no-js.png)).
 
-[^40]: axe-core 4.10.2 in Chromium, on Uberon's heart page, the results for `heart` and the class tree
+[^42]: axe-core 4.10.2 in Chromium, on Uberon's heart page, the results for `heart` and the class tree
     ([results](../research/S-5/grading/axe-uberon.json)). browl at `a777f5a` had one critical issue: the hierarchy
     column's resize handle, a focusable `separator`, lacked `aria-valuenow`. P-55 (#279) fixed it, and browl's tests
     now scan every page and state with axe in CI, in both themes. At `05ef040`, the same scan with axe's default rules
@@ -307,16 +336,16 @@ browl's P2 was checked again on 2026-12-15, at `05ef040`, after P-55 fixed what 
     it supports keyboards and screen readers, with gaps. An automated audit doesn't cover everything: the rest of
     browl's accessibility pass is P-25.
 
-[^41]: browl's navigation bar switches between automatic, light and dark
+[^43]: browl's navigation bar switches between automatic, light and dark
     ([dark](../research/S-5/grading/browl-p3-dark.jpg)). OLS4's pages look the same with the browser set to dark, and
     its stylesheet has no dark colors.
 
-[^42]: Uberon heart at 390 × 844 ([browl](../research/S-5/grading/browl-p4-phone.png),
+[^44]: Uberon heart at 390 × 844 ([browl](../research/S-5/grading/browl-p4-phone.png),
     [OLS4](../research/S-5/grading/ols4-p4-phone.jpg)), and with print styles at A4 width: browl's page is 2,989 px tall
     ([first page](../research/S-5/grading/browl-p4-print.png)), OLS4's 15,390 px, with its header, search box, 3-D
     models and all 95 tree paths ([first page](../research/S-5/grading/ols4-p4-print.jpg)).
 
-[^43]: Pizza: with browl's default ranking (en, then untagged), CheeseyPizza shows its pt label, PizzaComQueijo, as
+[^45]: Pizza: with browl's default ranking (en, then untagged), CheeseyPizza shows its pt label, PizzaComQueijo, as
     nothing ranks higher. OLS4's menu offers en and pt, and in en shows local names where labels are only in pt (E3).
 
 ### Hosting and operations
@@ -325,61 +354,61 @@ These rows are about running the tool, so they also cover what the speed and res
 
 | # | Feature | Full means | Source | browl | OLS4 | BioPortal |
 | --- | --- | --- | --- | --- | --- | --- |
-| O1 | Deployment[^44] | Published container images for amd64 and arm64, started with one command. | O-1 | ● Images for amd64 and arm64; `browl up` | ◐ Images for both, except Nextflow's (amd64); a load, then `docker compose up` | |
-| O2 | Loading an ontology[^45] | An admin loads or replaces the ontology from a web page, without a command line. | A-2, A-4 | ● Upload page | ○ Command line: `dataload.sh` with a config file | |
-| O3 | Input formats[^46] | RDF/XML, Turtle and OWL Functional Syntax, optionally compressed. | A-2 | ● All three, optionally gzipped | ◐ RDF/XML and Turtle, optionally gzipped; not OWL Functional Syntax | |
-| O4 | Imports[^47] | `owl:imports` are fetched and served with the ontology. | U-1 | ● Fetched and loaded; listed on the home page | ● Fetched and loaded; imported entities marked | |
-| O5 | Load progress and failures[^48] | The current stage while loading, and which stage failed and why. | A-5, A-6 | ● Stage boxes; the failed stage and why | ◐ Nextflow's steps in the terminal; a failed ontology isn't reported as a failure | |
-| O6 | Canceling a load[^49] | An admin can cancel a running load, leaving the served ontology as it was. | A-10 | ○ Not yet. Planned (A-10) | ◐ The dataload can be stopped in the terminal | |
-| O7 | Serving during a reload[^50] | The site keeps serving while a new version loads. | U-16 | ○ A "loading" page until the new version is ready | ◐ The dataload runs apart from the site; switching takes a restart | |
-| O8 | Admin sign-in[^51] | Admin pages require sign-in; browsing doesn't. | A-1, A-7 | ● Google sign-in, for admin pages only | n/a No admin pages: loading is done from the command line | |
-| O9 | Hosted at its own IRIs[^52] | The site can be served at the ontology's own base URL. | O-2 | ● IRIs under `BASE_URL` get their own paths | ○ Its own URL scheme | |
-| O10 | Several ontologies per site[^53] | One deployment serves several ontologies. | A-9 (Later), OLS4 | ○ One per site. Planned (A-9) | ● Many per site | |
+| O1 | Deployment[^46] | Published container images for amd64 and arm64, started with one command. | O-1 | ● Images for amd64 and arm64; `browl up` | ◐ Images for both, except Nextflow's (amd64); a load, then `docker compose up` | |
+| O2 | Loading an ontology[^47] | An admin loads or replaces the ontology from a web page, without a command line. | A-2, A-4 | ● Upload page | ○ Command line: `dataload.sh` with a config file | |
+| O3 | Input formats[^48] | RDF/XML, Turtle and OWL Functional Syntax, optionally compressed. | A-2 | ● All three, optionally gzipped | ◐ RDF/XML and Turtle, optionally gzipped; not OWL Functional Syntax | |
+| O4 | Imports[^49] | `owl:imports` are fetched and served with the ontology. | U-1 | ● Fetched and loaded; listed on the home page | ● Fetched and loaded; imported entities marked | |
+| O5 | Load progress and failures[^50] | The current stage while loading, and which stage failed and why. | A-5, A-6 | ● Stage boxes; the failed stage and why | ◐ Nextflow's steps in the terminal; a failed ontology isn't reported as a failure | |
+| O6 | Canceling a load[^51] | An admin can cancel a running load, leaving the served ontology as it was. | A-10 | ○ Not yet. Planned (A-10) | ◐ The dataload can be stopped in the terminal | |
+| O7 | Serving during a reload[^52] | The site keeps serving while a new version loads. | U-16 | ○ A "loading" page until the new version is ready | ◐ The dataload runs apart from the site; switching takes a restart | |
+| O8 | Admin sign-in[^53] | Admin pages require sign-in; browsing doesn't. | A-1, A-7 | ● Google sign-in, for admin pages only | n/a No admin pages: loading is done from the command line | |
+| O9 | Hosted at its own IRIs[^54] | The site can be served at the ontology's own base URL. | O-2 | ● IRIs under `BASE_URL` get their own paths | ○ Its own URL scheme | |
+| O10 | Several ontologies per site[^55] | One deployment serves several ontologies. | A-9 (Later), OLS4 | ○ One per site. Planned (A-9) | ● Many per site | |
 | O11 | License | The tool's license. Descriptive, not graded. | — | Apache 2.0 ([LICENSE](../LICENSE)) | Apache 2.0 ([LICENSE](https://github.com/EBISPOT/ols4/blob/972777b/LICENSE)) | |
 
-[^44]: `docker manifest inspect`: `ghcr.io/jclerman/browl:0.2.1` and `browl-fuseki:0.2.1` are built for amd64 and arm64,
+[^46]: `docker manifest inspect`: `ghcr.io/jclerman/browl:0.2.1` and `browl-fuseki:0.2.1` are built for amd64 and arm64,
     as are OLS4's backend, frontend and dataload `:dev` images, but `ghcr.io/ebispot/ols4-nextflow:dev`, which runs
     OLS4's dataload, is amd64 only; S-5a built an arm64 one. OLS4 is deployed by running `dataload.sh`, then `docker
     compose up` ([README](https://github.com/EBISPOT/ols4/blob/972777b/README.md#deploying-ols4)).
 
-[^45]: browl's `_browl/admin/upload` replaced pizza several times while grading. OLS4 has no admin pages.
+[^47]: browl's `_browl/admin/upload` replaced pizza several times while grading. OLS4 has no admin pages.
 
-[^46]: Pizza, converted with ROBOT: browl loaded `pizza.ofn.gz` (OWL Functional Syntax, gzipped) and a Turtle file (O4).
+[^48]: Pizza, converted with ROBOT: browl loaded `pizza.ofn.gz` (OWL Functional Syntax, gzipped) and a Turtle file (O4).
     OLS4's `rdf2json` step read `pizza.ttl.gz` (99 classes) but failed on `pizza.ofn` with "Content is not allowed in
     prolog": it parses with Jena, and reads anything it doesn't recognize as RDF/XML
     ([`OntologyGraph.java`](https://github.com/EBISPOT/ols4/blob/972777b/dataload/rdf2json/src/main/java/uk/ac/ebi/rdf2json/OntologyGraph.java#L74-L119)).
 
-[^47]: A one-class Turtle ontology that imports pizza from GitHub: browl's home page lists the import, with its 2,332
+[^49]: A one-class Turtle ontology that imports pizza from GitHub: browl's home page lists the import, with its 2,332
     triples, and the class's parent Pizza is linked; OLS4's `rdf2json` step fetched it too, giving 100 classes, 99 of
     them marked imported.
 
-[^48]: browl, HermiT on pizza: "Inference Failed: 2 unsatisfiable classes: …"
+[^50]: browl, HermiT on pizza: "Inference Failed: 2 unsatisfiable classes: …"
     ([screenshot](../research/S-5/grading/browl-o5-failed-load.png)). OLS4 runs `rdf2json` with errors ignored
     ([`ols_dataload.nf`](https://github.com/EBISPOT/ols4/blob/972777b/dataload/nextflow/ols_dataload.nf#L221)), so in
     S-5a NCBITaxon's out-of-memory failure ended with every step "Succeeded" and exit status 0; only
     `out/loading_report.txt` said `FAILED_NO_FALLBACK` ([S-5a](../research/S-5/README.md#1-load)).
 
-[^49]: browl's status page has no cancel control. OLS4 has no admin page, but its dataload can be stopped in the
+[^51]: browl's status page has no cancel control. OLS4 has no admin page, but its dataload can be stopped in the
     terminal (Ctrl-C, or `docker stop`). The database reaches `out` only at its last steps (`create_postgres` in
     [`ols_dataload.nf`](https://github.com/EBISPOT/ols4/blob/972777b/dataload/nextflow/ols_dataload.nf#L362)), so a run
     stopped earlier leaves it as it was; not tried on the instance. ◐ because stopping it is a command-line step,
     without clean-up.
 
-[^50]: browl, pizza uploaded again while its home page and API were fetched every 0.3 s: both returned 503 "Loading"
+[^52]: browl, pizza uploaded again while its home page and API were fetched every 0.3 s: both returned 503 "Loading"
     until the load finished, as U-16 says; after the HermiT failure (R1), 503 "Not available" until the next upload.
     OLS4's dataload builds a new database apart from the running site, but writes it to the `out` directory that its
     PostgreSQL serves from ([`docker-compose.yml`](https://github.com/EBISPOT/ols4/blob/972777b/docker-compose.yml)), so
     switching takes a restart: 8.8 s from `docker compose up` to serving, for Uberon (Resource requirements). S-5b's
     script stops OLS4 before each load.
 
-[^51]: The S-5b stacks run with sign-in off ([`browl-s5.env`](../research/S-5/browl-s5.env)), so this was checked with
+[^53]: The S-5b stacks run with sign-in off ([`browl-s5.env`](../research/S-5/browl-s5.env)), so this was checked with
     browl's tests: `test_admin_get_needs_sign_in`, `test_admin_post_and_poll_need_sign_in` and
     `test_public_pages_need_no_sign_in` in `tests/test_auth.py` pass. OLS4 is run from the command line (O2).
 
-[^52]: browl gives IRIs under `BASE_URL` their own paths (`test_native_base` in `tests/test_urls.py`); the S-5b stacks
+[^54]: browl gives IRIs under `BASE_URL` their own paths (`test_native_base` in `tests/test_urls.py`); the S-5b stacks
     are at `http://localhost:8001/`, so IRIs map to `/<host>/<path>` (E1). OLS4's URLs don't follow IRIs (E1).
 
-[^53]: OLS4's dataload config lists ontologies; EBI's
+[^55]: OLS4's dataload config lists ontologies; EBI's
     [`ebi_ontologies.json`](https://github.com/EBISPOT/ols4/blob/972777b/ebi_ontologies.json) has 129. S-5b loaded one
     per database. browl serves one at a time (A-4).
 
@@ -397,7 +426,7 @@ section maps each principle to those rows. It adds rows only for what no other r
 | F3 · Metadata names the identifier | Home page and API give the ontology and version IRIs. | E13, D1 |
 | F4 · Indexed in a searchable resource | Search within the site, and pages that web search engines can index. | S1–S5, FA2 |
 | A1 · Retrievable by identifier, over a standard protocol | IRIs resolve over HTTP, to pages, RDF, JSON or the whole file. | E1, E12, D1, D4, O9 |
-| A1.2 · Authentication where needed | Browsing and the API need no sign-in. | O8 |
+| A1.2 · Authentication where needed | Pages need no sign-in. browl's API needs a token, except its `info` and `ontology` routes; OLS4's needs none. | O8, D1 |
 | A2 · Metadata outlives the data | Not graded: it's the publisher's archive, not a host of the current version. | — |
 | I1 · A formal, shared language | Axioms in a standard syntax; the ontology as RDF or by SPARQL. | E5, E12, D3, D4 |
 | I2 · Vocabularies that are FAIR | Not graded: it's about the ontology itself. | — |
