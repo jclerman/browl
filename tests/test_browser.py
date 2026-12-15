@@ -5918,12 +5918,16 @@ def test_saved_filters_no_js(page: Page, searchable: LiveServer) -> None:
     assert query_of(page.url)["property"] == [SYNONYM]
 
 
+OPTION_LOOK = "(each) => [getComputedStyle(each).outlineStyle, getComputedStyle(each).backgroundColor]"
+"""An autocomplete option's outline style and background color."""
+
+
 def test_search_suggests_and_keys(page: Page, searchable: LiveServer) -> None:
     """Check the combobox pattern's keys, pointer and focus, and the status region (U-17).
 
-    Typing lists suggestions and announces how many; Down and Up move the active option, and past either end back to
-    the box; hovering marks an option; Alt+Down opens the list with none active; Tab closes it and focus reopens it;
-    Escape closes it, then clears the box.
+    Typing lists suggestions and announces how many; Down and Up move the active option, which is highlighted, and past
+    either end back to the box; hovering marks an option; Alt+Down opens the list with none active; Tab closes it and
+    focus reopens it; Escape closes it, then clears the box.
     """
     page.goto(f"{searchable.url}/_browl/search")
     box = search_box(page)
@@ -5939,6 +5943,9 @@ def test_search_suggests_and_keys(page: Page, searchable: LiveServer) -> None:
     box.press("ArrowDown")
     expect(box).to_have_attribute("aria-activedescendant", "search-option-0")
     expect(options.nth(0)).to_have_attribute("aria-selected", "true")
+    active, inactive = (options.nth(index).evaluate(OPTION_LOOK) for index in (0, 1))
+    assert active[0] == "solid" and inactive[0] == "none"  # the active option is outlined, and has a background
+    assert active[1] != inactive[1]
     box.press("ArrowUp")  # from the first, back to the box
     expect(box).not_to_have_attribute("aria-activedescendant", no_active)
     expect(options.nth(0)).to_have_attribute("aria-selected", "false")
