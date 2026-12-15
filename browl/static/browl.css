@@ -33,7 +33,7 @@
   --active-bg: light-dark(#fbefb8, #3b3214);
   --active-fg: light-dark(#6a4c00, #f0d27a); /* 6.9 / 8.6:1 */
   --failed-bg: light-dark(#f7e0dd, #3c2321);
-  --failed-fg: var(--danger); /* 5.2:1, dark 5.6:1 */
+  --failed-fg: var(--danger); /* 5.2 / 5.6:1 */
   --font-text: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   /* Type: UI, labels, trees and tables at --text-base; secondary text, counts and notes smaller. In rem, so the
@@ -222,11 +222,12 @@ input[type="file"]:hover::file-selector-button {
 }
 
 .button.primary:hover {
-  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface));
 }
 
+/* Deeper still, but no more than 14%: the accent's text is 4.6:1 on it in the dark theme. */
 .button.primary:active {
-  background: color-mix(in srgb, var(--accent) 20%, var(--surface));
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
 }
 
 /* One that removes something: secondary, in the danger color. */
@@ -237,6 +238,10 @@ input[type="file"]:hover::file-selector-button {
 .button.danger:hover {
   border-color: color-mix(in srgb, var(--danger) 50%, var(--border));
   background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+}
+
+.button.danger:active {
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface)); /* the danger text 4.7:1 on it, dark */
 }
 
 .button:disabled,
@@ -294,7 +299,7 @@ input[type="radio"] {
   border-radius: 999px;
   background:
     radial-gradient(circle at 0.5em 50%, var(--surface) 0.32em, transparent 0.36em),
-    color-mix(in srgb, var(--muted) 55%, var(--border));
+    color-mix(in srgb, var(--muted) 70%, var(--border)); /* 3:1 or more on --bg, --surface and the knob */
   appearance: none;
   cursor: pointer;
 }

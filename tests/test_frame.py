@@ -620,7 +620,10 @@ def mix(first: str, percent: float, second: str) -> str:
 
 
 def background(selector: str, palette: dict[str, str]) -> str:
-    """Return a rule's background, a color from the palette or `color-mix(in srgb, …)` of two, as `#rrggbb`."""
+    """Return a rule's background color, from the palette or `color-mix(in srgb, …)` of two, as `#rrggbb`.
+
+    The color is the background's last layer, after any images such as gradients.
+    """
 
     def color(tokens: list[tinycss2.ast.Node]) -> str:
         match tokens:
@@ -630,7 +633,11 @@ def background(selector: str, palette: dict[str, str]) -> str:
                         return palette[name.removeprefix("--")]
         raise AssertionError(f"not a palette color: {tinycss2.serialize(tokens)}")
 
-    match rule_declarations(selector)["background"]:
+    tokens = rule_declarations(selector)["background"]
+    commas = [
+        i for i, token in enumerate(tokens) if isinstance(token, tinycss2.ast.LiteralToken) and token.value == ","
+    ]
+    match tokens[commas[-1] + 1 :] if commas else tokens:
         case [tinycss2.ast.FunctionBlock(lower_name="color-mix") as function]:
             match arguments(function):
                 case [
@@ -671,19 +678,37 @@ def test_contrast(theme: int, text: str, background: str) -> None:
 @pytest.mark.parametrize("theme", [0, 1], ids=["light", "dark"])
 @pytest.mark.parametrize(
     ("text", "selector"),
-    [("accent", ".button.primary"), ("danger", ".button.danger:hover")],
-    ids=["primary", "danger-hover"],
+    [
+        ("accent", ".button.primary"),
+        ("accent", ".button.primary:hover"),
+        ("accent", ".button.primary:active"),
+        ("danger", ".button.danger:hover"),
+        ("danger", ".button.danger:active"),
+        ("fg", ".button:active"),
+    ],
+    ids=["primary", "primary-hover", "primary-active", "danger-hover", "danger-active", "active"],
 )
 def test_button_contrast(theme: int, text: str, selector: str) -> None:
-    """Check that primary and danger buttons' text meets WCAG AA (4.5:1) on their tints, in both themes (#222).
+    """Check that buttons' text meets WCAG AA (4.5:1) on their tints, at rest, hovered and pressed, both themes (#222).
 
-    A primary button's text, the accent, is on a tint of it; a danger button's, on hover, on a tint of the danger
-    color. The tints are mixed in sRGB, as the stylesheet's `color-mix`.
+    A primary button's text, the accent, is on a tint of it; a danger button's, hovered or pressed, on a tint of the
+    danger color. The tints are mixed in sRGB, as the stylesheet's `color-mix`.
 
-    A danger button's text at rest is on `--surface`, which `test_contrast` checks.
+    A secondary or danger button's text at rest is on `--surface`, which `test_contrast` checks.
     """
     palette = palettes()[theme]
     assert contrast(palette[text], background(selector, palette)) >= 4.5
+
+
+@pytest.mark.parametrize("theme", [0, 1], ids=["light", "dark"])
+@pytest.mark.parametrize("against", ["bg", "surface"])
+def test_switch_track_contrast(theme: int, against: str) -> None:
+    """Check that a switch's track, off, is 3:1 or more against the page, a card and its knob (WCAG 1.4.11; #223).
+
+    The knob is `--surface`. On, the track is the accent, which `test_contrast` checks on both.
+    """
+    palette = palettes()[theme]
+    assert contrast(background(".switch input", palette), palette[against]) >= 3
 
 
 @pytest.mark.parametrize("theme", [0, 1], ids=["light", "dark"])
