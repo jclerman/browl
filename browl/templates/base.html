@@ -84,32 +84,35 @@
       {# Under it, browl's credit, quieter than the ontology's name. #}
       <div class="site-end">
         <div class="site-end-row">
-        {# The theme switch (`static/theme.js`): automatic, light or dark; radios, so the arrow keys move between them.
-           Hidden in the markup, as it needs the script. #}
-        <fieldset id="theme-switch" class="segmented" hidden>
-          <legend class="visually-hidden">Theme</legend>
-          {% for value, label, path in (
-              ("auto", "Automatic theme (the browser's setting)", "M8 2.5a5.5 5.5 0 0 0 0 11z"),
-              ("light", "Light theme", "M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.06 1.06"
-                                       ~ "M11.54 11.54l1.06 1.06M3.4 12.6l1.06-1.06M11.54 4.46l1.06-1.06"),
-              ("dark", "Dark theme", "M13.5 9.5A5.5 5.5 0 1 1 6.5 2.5a4.5 4.5 0 0 0 7 7z")) %}
+          {# The theme switch (`static/theme.js`): automatic, light or dark; radios, so the arrow keys move between
+             them. Hidden in the markup, as it needs the script. #}
+          {% macro theme_option(value, label) -%}
           <label title="{{ label }}"><input type="radio" name="theme" value="{{ value }}" class="visually-hidden"
             autocomplete="off"{% if value == "auto" %} checked{% endif %}><svg viewBox="0 0 16 16" width="14"
             height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true">
-            {%- if value == "auto" %}<circle cx="8" cy="8" r="5.5"/><path d="{{ path }}" fill="currentColor"/>
-            {%- elif value == "light" %}<circle cx="8" cy="8" r="2.75"/><path d="{{ path }}"/>
-            {%- else %}<path d="{{ path }}"/>{% endif -%}
-          </svg><span class="visually-hidden">{{ label }}</span></label>
-          {% endfor %}
-        </fieldset>
-        {# Sign out is a POST, so another site can't sign you out. With AUTH_DISABLED, neither link. #}
-        {% if frame.user %}
-        <form class="sign-out" method="post" action="{{ frame.sign_out }}"><button type="submit">Sign out</button></form>
-        {% elif not frame.is_admin %}
-        <a class="sign-in" href="{{ frame.sign_in }}">Admin sign-in</a>
-        {% endif %}
+            stroke-linejoin="round" aria-hidden="true">{{ caller() }}</svg><span class="visually-hidden">
+            {{- label }}</span></label>
+          {%- endmacro %}
+          <fieldset id="theme-switch" class="segmented" hidden>
+            <legend class="visually-hidden">Theme</legend>
+            {% call theme_option("auto", "Automatic theme (the browser's setting)") -%}
+              <circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 0 0 11z" fill="currentColor"/>
+            {%- endcall %}
+            {% call theme_option("light", "Light theme") -%}
+              <circle cx="8" cy="8" r="2.75"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.06 1.06
+                M11.54 11.54l1.06 1.06M3.4 12.6l1.06-1.06M11.54 4.46l1.06-1.06"/>
+            {%- endcall %}
+            {% call theme_option("dark", "Dark theme") -%}
+              <path d="M13.5 9.5A5.5 5.5 0 1 1 6.5 2.5a4.5 4.5 0 0 0 7 7z"/>
+            {%- endcall %}
+          </fieldset>
+          {# Sign out is a POST, so another site can't sign you out. With AUTH_DISABLED, neither link. #}
+          {% if frame.user %}
+          <form class="sign-out" method="post" action="{{ frame.sign_out }}"><button type="submit">Sign out</button>
+          </form>
+          {% elif not frame.is_admin %}
+          <a class="sign-in" href="{{ frame.sign_in }}">Admin sign-in</a>
+          {% endif %}
         </div>
         {# The wordmark in each theme's colors, the stylesheet showing the page's: in an `<img>`, WebKit draws an SVG
            for the browser's setting, not the page's `color-scheme`. #}
