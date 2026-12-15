@@ -21,6 +21,7 @@ from typing import Any
 import httpx2
 import pytest
 import rdflib
+from axe_playwright_python.sync_playwright import Axe
 from fastapi import FastAPI, Response
 from fastapi import Request as HTTPRequest
 from playwright.sync_api import Dialog, FloatRect, Locator, Page, Request, Route, expect
@@ -119,8 +120,7 @@ def start_endless_job(server: LiveServer) -> None:
     server.call(server.app.state.jobs.start())
 
 
-@pytest.fixture
-def server(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
+def serve_routing(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     """Return a live server for an app whose entity URLs are all proxied, at /example.org/…, with the entities loaded.
 
     That's the manual setup `tests/data/routing.ttl` describes. Authentication is on, so the bar shows "Admin sign-in",
@@ -129,6 +129,12 @@ def server(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     server = live_server(make_app(BASE_URL="http://localhost:8000/", **AUTH_ON))
     run_job(server)
     return server
+
+
+@pytest.fixture
+def server(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
+    """Return `serve_routing`'s live server."""
+    return serve_routing(live_server)
 
 
 def page_until(page: Page, condition: Callable[[], bool], what: str) -> None:
@@ -3149,9 +3155,8 @@ USAGE_SUBJECTS = 8
 USAGE_LINES = 10
 
 
-@pytest.fixture
-def paged(server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> LiveServer:
-    """Return the server, each entity's Usage tab `USAGE_PAGES` pages of `USAGE_SUBJECTS` subjects (no Fuseki).
+def page_usage(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give each entity's Usage tab `USAGE_PAGES` pages of `USAGE_SUBJECTS` subjects (no Fuseki).
 
     Each subject has `USAGE_LINES` lines in columns, half with a short keyword and half with a long one, and names of
     different lengths, so the columns' widths are set by the longest.
@@ -3175,6 +3180,12 @@ def paged(server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> LiveServer:
         return UsageTab(count=count, page=page, pages=USAGE_PAGES, groups=groups, links=links)
 
     monkeypatch.setattr(browl.lookup, "read_usage_tab", read_usage_tab)
+
+
+@pytest.fixture
+def paged(server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> LiveServer:
+    """Return the server, with `page_usage`'s Usage tabs."""
+    page_usage(monkeypatch)
     return server
 
 
@@ -3867,14 +3878,19 @@ TOP_AND_BIG = urllib.parse.urlencode([("open", f"{EX}/Top"), ("open", f"{EX}/Big
 """The query that opens `Top` and its child `Big`, which has two and a half pages of children."""
 
 
-@pytest.fixture
-def trees(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
+def serve_trees(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     """Return a live server with `tests.test_trees`' hierarchies loaded."""
     server = live_server(make_app())
     server.app.state.jobs.register(Stage.PRE_CACHING, tree_stage())
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
     return server
+
+
+@pytest.fixture
+def trees(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
+    """Return `serve_trees`' live server."""
+    return serve_trees(live_server)
 
 
 def tree_item(page: Page, name: str) -> Locator:
@@ -4871,14 +4887,19 @@ def test_column_elided_rows_stick(page: Page, deep: LiveServer) -> None:
 SUGGEST = re.compile(r"/_browl/search\?suggest=1")
 
 
-@pytest.fixture
-def searchable(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
+def serve_search(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     """Return a live server with `tests.test_search_page`' names loaded and indexed."""
     server = live_server(make_app(NAME_PROPERTIES=["rdfs:label", SYNONYM]))
     server.app.state.jobs.register(Stage.PRE_CACHING, search_stage())
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
     return server
+
+
+@pytest.fixture
+def searchable(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
+    """Return `serve_search`'s live server."""
+    return serve_search(live_server)
 
 
 def stub_entity_pages(page: Page, server: LiveServer) -> None:
@@ -6251,3 +6272,302 @@ def test_paged_search_fits_phone_width(page: Page, searchable: LiveServer, width
     """Check that a results page with a pager fits a phone's width (#221)."""
     assert_fits_phone(page, f"{searchable.url}/_browl/search?q=item&type=class", width, font)
     expect(page.get_by_role("navigation", name="Result pages")).to_be_visible()
+
+
+# Accessibility: an axe-core scan of every page and state (P-55, U-17)
+
+AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]
+"""The rules every page must pass: axe-core's for WCAG 2.0 and 2.1, levels A and AA."""
+
+AXE_EXCEPTIONS: dict[tuple[str, str], str] = {}
+"""Violations the scan allows: (rule, page in `SCANS`) to the reason.
+
+Adding one is a reviewed decision, not a way to make CI pass: fix the page where possible.
+"""
+
+QUIET_S = 3600
+"""The poll and refresh intervals during a scan: long enough that no poll or refresh changes the page under it."""
+
+Opener = Callable[[Page, Callable[[FastAPI], LiveServer], pytest.MonkeyPatch], None]
+"""A function that serves an app, opens a page in it, and brings it to the state to scan."""
+
+SCANS: dict[str, Opener] = {}
+"""Each page or state the scan covers, by name. A new page, popup or panel state gets one (CODING-STANDARDS.md)."""
+
+
+def scans(name: str) -> Callable[[Opener], Opener]:
+    """Return a decorator that adds a page or state to `SCANS`."""
+
+    def add(opener: Opener) -> Opener:
+        SCANS[name] = opener
+        return opener
+
+    return add
+
+
+def sign_in(page: Page, server: LiveServer, email: str = AUTH_ON["SEED_ADMINS"][0]) -> None:
+    """Sign the page's browser in with an email address, by default `serve_routing`'s seed admin's."""
+    cookie = session_cookie(server.app.state.settings.data_dir, email)
+    page.context.add_cookies([{"name": SESSION_COOKIE, "value": cookie, "url": server.url}])
+
+
+def fail_next_load(server: LiveServer) -> None:
+    """Run a load job that fails, so the site is "not available"."""
+
+    async def fail(context: JobContext) -> None:
+        raise StageError("boom")
+
+    server.app.state.jobs.register(Stage.LOADING, fail)
+    server.call(server.app.state.jobs.start())
+    server.call(server.app.state.jobs.wait())
+
+
+@scans("home")
+def open_home(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the ontology's home page."""
+    page.goto(f"{serve_routing(serve).url}/example.org/onto")
+    expect(page.locator("main h1")).to_have_text(TITLE)
+
+
+@scans("overview, tree expanded")
+def open_overview(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open an entity page's Overview, and expand a node of its hierarchy column's tree."""
+    vary_overview(monkeypatch)
+    page.goto(f"{serve_trees(serve).url}/Left")
+    tree_toggle(page, "Bottom").click()
+    expect(hierarchy_column(page).get_by_role("treeitem", name="Deep", exact=True)).to_be_visible()
+
+
+@scans("overview, many values")
+def open_varied(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open an entity page whose Overview has many annotations and axioms."""
+    vary_overview(monkeypatch)
+    page.goto(f"{serve_routing(serve).url}{THING}")
+    expect(page.get_by_text(f"comment {MANY_VALUES - 1}", exact=True)).to_be_attached()
+
+
+@scans("usage")
+def open_usage(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open an entity page's Usage tab, with its pager, beside the hierarchy column."""
+    page_usage(monkeypatch)
+    page.goto(f"{serve_trees(serve).url}/Bottom?tab=usage")
+    expect(pager(page)).to_be_visible()
+    expect(hierarchy_column(page)).to_be_visible()
+
+
+@scans("usage, preparing")
+def open_usage_preparing(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open an entity page's Usage tab by its tab, while its table is still being prepared."""
+
+    async def read_usage_tab(request: object, state: object, iri: str, number: int) -> UsageTab:
+        return UsageTab(count=30_000, page=number, pages=600, groups=None, preparing=True, remaining_s=90)
+
+    monkeypatch.setattr(browl.lookup, "read_usage_tab", read_usage_tab)
+    page.goto(f"{serve_trees(serve).url}/Bottom")
+    tab(page, "Usage").click()
+    expect(page.locator("#usage-preparing")).to_be_visible()
+
+
+@scans("hierarchy folded")
+def open_folded(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open an entity page, and fold its hierarchy column."""
+    page.goto(f"{serve_trees(serve).url}/Bottom")
+    fold_control(page).click()
+    expect(hierarchy_column(page)).to_be_hidden()
+
+
+@scans("tree")
+def open_tree(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the classes' tree page, with nodes open and a "show more" link."""
+    page.goto(f"{serve_trees(serve).url}/_browl/tree/classes?{TOP_AND_BIG}")
+    expect(tree_item(page, kid(0))).to_be_visible()
+
+
+@scans("hash IRI")
+def open_hash(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open a hash IRI's entity page, which the hash-IRI script shows."""
+    page.goto(f"{serve_routing(serve).url}/example.org/vocab#Gamma")
+    expect(page.locator("main h1")).to_have_text(f"{EX}/vocab#Gamma")
+
+
+@scans("choose")
+def open_choose(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the page that asks which of two entities a hash URL means."""
+    page.goto(f"{serve_routing(serve).url}/example.org/vocab#Epsilon")
+    expect(page.locator("main h1")).to_have_text("Choose an entity")
+
+
+@scans("search results")
+def open_search(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open a search's results, with filters and a pager."""
+    page.goto(f"{serve_search(serve).url}/_browl/search?q=item&type=class")
+    expect(page.get_by_role("navigation", name="Result pages")).to_be_visible()
+
+
+@scans("autocomplete")
+def open_suggestions(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Type in the search box, which lists suggestions, and mark one."""
+    box = typed(page, serve_search(serve), "myo")
+    expect(page.get_by_role("listbox", name="Suggestions")).to_be_visible()
+    box.press("ArrowDown")
+    expect(box).to_have_attribute("aria-activedescendant", "search-option-0")
+
+
+@scans("status")
+def open_status(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the admin status, signed in, after a load that succeeded."""
+    server = serve_routing(serve)
+    sign_in(page, server)
+    page.goto(f"{server.url}{STATUS}")
+    expect(page.locator("#job-status .step-label").last).to_have_text("Published")
+
+
+@scans("job running")
+def open_running_job(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the admin status, signed in, while a load job runs."""
+    server = serve_routing(serve)
+    sign_in(page, server)
+    reached = threading.Event()
+
+    async def stage(context: JobContext) -> None:
+        reached.set()
+        await asyncio.Event().wait()  # until the app shuts down
+
+    server.app.state.jobs.register(Stage.LOADING, stage)
+    server.call(server.app.state.jobs.start())
+    assert reached.wait(WAIT_S)
+    page.goto(f"{server.url}{STATUS}")
+    expect(page.locator("#job-status .step-current")).to_have_count(1)
+
+
+@scans("job failed")
+def open_failed_job(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the admin status, signed in, after a load that failed."""
+    server = serve_routing(serve)
+    sign_in(page, server)
+    fail_next_load(server)
+    page.goto(f"{server.url}{STATUS}")
+    expect(page.locator("#job-status .step-failed")).to_have_count(1)
+
+
+@scans("upload")
+def open_upload(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the admin upload page, signed in."""
+    server = serve_routing(serve)
+    sign_in(page, server)
+    page.goto(f"{server.url}{UPLOAD}")
+    expect(page.locator("main h1")).to_be_visible()
+
+
+@scans("admins")
+def open_admins_page(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the admins page, signed in, with another admin listed."""
+    server = serve_routing(serve)
+    server.app.state.admins.add("other@example.org", None, datetime.now(UTC))
+    sign_in(page, server)
+    page.goto(f"{server.url}/_browl/admin/admins")
+    expect(page.get_by_text("other@example.org")).to_be_visible()
+
+
+@scans("tokens")
+def open_tokens(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the API tokens page, signed in."""
+    server = serve_routing(serve)
+    sign_in(page, server)
+    page.goto(f"{server.url}/_browl/admin/tokens")
+    expect(page.locator("main h1")).to_be_visible()
+
+
+@scans("not an admin")
+def open_not_admin(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open an admin page signed in as someone who isn't an admin, which refuses it."""
+    server = serve_routing(serve)
+    sign_in(page, server, "visitor@example.org")
+    page.goto(f"{server.url}{STATUS}")
+    expect(page.locator("main h1")).to_have_text("Not an admin")
+
+
+@scans("loading")
+def open_loading(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open a page while a load job runs, which shows its progress."""
+    server = serve_routing(serve)
+    start_endless_job(server)
+    page.goto(f"{server.url}/example.org/onto")
+    expect(page.locator("main h1")).to_have_text("Loading the ontology")
+
+
+@scans("not available")
+def open_not_available(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open a page after a load has failed."""
+    server = serve_routing(serve)
+    fail_next_load(server)
+    page.goto(f"{server.url}/example.org/onto")
+    expect(page.locator("main h1")).to_have_text("Not available")
+
+
+@scans("not found")
+def open_not_found(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open a URL that no entity has."""
+    page.goto(f"{serve_routing(serve).url}/example.org/nothing-here")
+    expect(page.locator("main h1")).to_have_text("Not found")
+
+
+@scans("error")
+def open_error(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open a hash IRI's page whose content fails to load, which shows an error in its place."""
+    server = serve_routing(serve)
+    page.route(HASH_ROUTE, lambda route: route.abort())
+    page.goto(f"{server.url}/example.org/vocab#Gamma")
+    expect(page.locator("main h1")).to_have_text("Error")
+
+
+def watch_requests(page: Page) -> tuple[set[Request], list[str]]:
+    """Return the set of the page's requests not yet finished, kept up to date, and a list of all their URLs."""
+    pending: set[Request] = set()
+    urls: list[str] = []
+    page.on("request", lambda request: (pending.add(request), urls.append(request.url)))
+    page.on("requestfinished", pending.discard)
+    page.on("requestfailed", pending.discard)
+    return pending, urls
+
+
+def axe_report(violation: dict[str, Any]) -> str:
+    """Return a violation as a message: the rule, axe's help, and each element's selector and how to fix it."""
+    lines = [f"{violation['id']} ({violation['impact']}): {violation['help']} <{violation['helpUrl']}>"]
+    for node in violation["nodes"]:
+        target = " ".join(map(str, node["target"]))
+        fix = node["failureSummary"].replace("\n", "\n    ")
+        lines.append(f"  {target}\n    {fix}")
+    return "\n".join(lines)
+
+
+@pytest.mark.parametrize("name", list(SCANS))
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_axe(
+    page: Page,
+    live_server: Callable[[FastAPI], LiveServer],
+    monkeypatch: pytest.MonkeyPatch,
+    scheme: str,
+    name: str,
+) -> None:
+    """Check that a page or state has no violation of WCAG 2.1 A and AA rules that axe-core finds, in each theme (P-55).
+
+    Each starts with nothing in localStorage, at the default column width. Polls and refreshes are put off, and the
+    page's requests and htmx's swaps finished, so the page doesn't change under the scan. Nothing leaves the machine:
+    axe-playwright-python bundles axe-core, and the pages request only the live server.
+    """
+    monkeypatch.setattr(browl.admin, "STATUS_POLL_S", QUIET_S)
+    monkeypatch.setattr(browl.lookup, "POLL_S", QUIET_S)
+    monkeypatch.setattr(browl.pages, "RETRY_AFTER_S", QUIET_S)
+    page.set_viewport_size(WIDE)
+    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    pending, urls = watch_requests(page)
+    SCANS[name](page, live_server, monkeypatch)
+    page_until(page, lambda: not pending, "the page's requests to finish")
+    assert [url for url in urls if urllib.parse.urlsplit(url).hostname != "127.0.0.1"] == []  # needs no network
+    expect(page.locator(".htmx-request, .htmx-swapping, .htmx-settling, .htmx-added")).to_have_count(0)
+    expect(page.locator("body")).to_have_css("background-color", BACKGROUNDS[scheme])
+    results = Axe().run(page, options={"runOnly": {"type": "tag", "values": AXE_TAGS}, "resultTypes": ["violations"]})
+    found = [each for each in results.response["violations"] if (each["id"], name) not in AXE_EXCEPTIONS]
+    if found:  # not an assert, whose message would add the raw results
+        pytest.fail(f"axe found violations on {name!r} in the {scheme} theme:\n" + "\n".join(map(axe_report, found)))
