@@ -50,6 +50,7 @@ from browl.usage_tab import PageNotFoundError, UsageGroup, UsageTab
 from tests.conftest import DATA
 from tests.helpers import (
     AUTH_ON,
+    THEME_NAMES,
     WAIT_S,
     LiveServer,
     derived_stage,
@@ -936,9 +937,6 @@ def test_theme_follows_browser(page: Page, server: LiveServer, scheme: str) -> N
 
 THEME_KEY = "browl.theme"
 """Where `static/theme.js` keeps the chosen theme in localStorage."""
-
-THEME_NAMES = {"auto": "Automatic theme (the browser's setting)", "light": "Light theme", "dark": "Dark theme"}
-"""The theme switch's radios' names, by value."""
 
 OTHER = {"light": "dark", "dark": "light"}
 
@@ -2480,10 +2478,13 @@ def test_toggle_remembered(page: Page, varied: LiveServer) -> None:
 
 @pytest.mark.parametrize("entity", [FEW, MANY])
 def test_toggle_keeps_header(page: Page, varied: LiveServer, entity: str) -> None:
-    """Check that the toggle, and back, doesn't move the header's name, type, IRI or itself, scrolling or not."""
+    """Check that the toggle, and back, doesn't move the header's name, type or IRI, scrolling or not.
+
+    `test_toggle_stays_put` checks that the toggle itself doesn't move.
+    """
     page.set_viewport_size(WIDE)
     page.goto(f"{varied.url}/example.org/{entity}")
-    parts = [page.locator(each) for each in ("main h1", ".entity-type", ".entity-iri summary", ".one-page-toggle")]
+    parts = [page.locator(each) for each in ("main h1", ".entity-type", ".entity-iri summary")]
     before = [box(each) for each in parts]
     one_page_toggle(page).check()
     if entity == MANY:

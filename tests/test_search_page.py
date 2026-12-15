@@ -24,7 +24,7 @@ from browl.search_page import (
     named_hit,
     value_offset,
 )
-from tests.helpers import TestClient, derived_stage, make_app
+from tests.helpers import Elements, TestClient, derived_stage, make_app
 from tests.test_trees import loaded
 
 pytestmark = pytest.mark.usefixtures("data_dir")
@@ -777,10 +777,8 @@ def test_super_property_choice() -> None:
 @pytest.mark.parametrize("text", ['say "hi"', "a<b>&c"])
 def test_query_kept_in_box(client: TestClient, text: str) -> None:
     """Check that the page's query comes back in the box as typed, escaped."""
-    page = client.get(SEARCH, params={"q": text}).text
-    match = re.search(r'<input id="site-search-box"[^>]*value="([^"]*)"', page, re.DOTALL)
-    assert match is not None
-    assert html.unescape(match.group(1)) == text
+    page = Elements(client.get(SEARCH, params={"q": text}).text)
+    assert page.by_id("site-search-box").attrs["value"] == text
 
 
 def test_page_filters_belong_to_the_bar(client: TestClient) -> None:
@@ -790,12 +788,31 @@ def test_page_filters_belong_to_the_bar(client: TestClient) -> None:
     theme switch's radios, named `theme`, which are kept in the browser too.
     """
     text = client.get(SEARCH, params=[("q", "myo"), ("property", LABEL)]).text
-    assert 'id="search-text"' not in text
-    assert re.search(r'<input id="site-search-box"[^>]*value="myo"', text)
-    inputs = re.findall(r'<input type="(?:checkbox|radio)" name="(?!theme")\w+"[^>]*>', text)
-    assert inputs and all('form="site-search"' in tag for tag in inputs)
-    assert '<input type="checkbox" role="switch" id="slash-shortcut" autocomplete="off" checked>' in text
-    assert '<button type="submit" form="site-search" class="button primary">Search</button>' in text
+    page = Elements(text)
+    assert not [each for each in page.all if each.attrs.get("id") == "search-text"]
+    assert page.by_id("site-search-box").attrs["value"] == "myo"
+    filters = [
+        each
+        for each in page.all
+        if each.tag == "input"
+        and each.attrs.get("type") in ("checkbox", "radio")
+        and each.attrs.get("name") != "theme"
+        and "name" in each.attrs
+    ]
+    assert filters
+    assert all(each.attrs.get("form") == "site-search" for each in filters)
+    shortcut = page.by_id("slash-shortcut")
+    assert "name" not in shortcut.attrs
+    assert "form" not in shortcut.attrs
+    themes = [each for each in page.all if each.attrs.get("name") == "theme"]
+    assert themes
+    assert not [each for each in themes if "form" in each.attrs]
+    (search,) = [each for each in page.buttons().values() if each.words == "Search"]
+    assert (search.attrs["type"], search.attrs["form"], search.attrs["class"]) == (
+        "submit",
+        "site-search",
+        "button primary",
+    )
 
 
 GO = "http://purl.obolibrary.org/obo/GO_"

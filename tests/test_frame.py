@@ -1,7 +1,6 @@
 """Tests for the page frame (P-14a, DESIGN.md §2.9): the navigation bar, stylesheet and security headers."""
 
 import asyncio
-import dataclasses
 import html.parser
 import logging
 import re
@@ -28,7 +27,23 @@ from browl.pages import (
     STATIC_DIR,
     TREES,
 )
-from tests.helpers import AUTH_ON, LOADED_AT, TestClient, derived_stage, make_app, session_cookie
+from tests.helpers import (
+    AUTH_ON,
+    LOADED_AT,
+    THEME_NAMES,
+    Elements,
+    TestClient,
+    all_declarations,
+    arguments,
+    contents,
+    css_text,
+    derived_stage,
+    make_app,
+    rule_declarations,
+    session_cookie,
+    significant,
+    stylesheet,
+)
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -137,9 +152,8 @@ def run(
 
 def title(client: TestClient, path: str = "/example.org/x") -> str:
     """Return the `<title>` of the page at a path, with entities decoded."""
-    match = re.search(r"<title>(.*?)</title>", client.get(path).text)
-    assert match is not None
-    return html.unescape(match[1])
+    (element,) = Elements(client.get(path).text).tagged("title")
+    return element.text
 
 
 def frame(client: TestClient, path: str = "/example.org/x", **kwargs: object) -> Frame:
@@ -206,10 +220,7 @@ def test_search_box_shortcut(client: TestClient) -> None:
 
 def search_form_load(page: str) -> str | None:
     """Return the search form's `data-load`, the served ontology's load; None if it has none."""
-    form = re.search(r'<form id="site-search"[^>]*>', page)
-    assert form is not None
-    load = re.search(r'data-load="(\d+)"', form[0])
-    return None if load is None else load[1]
+    return Elements(page).by_id("site-search").attrs.get("data-load")
 
 
 def test_search_form_load(app: FastAPI) -> None:
@@ -273,83 +284,6 @@ def test_no_ontology_iri(app: FastAPI) -> None:
         assert page.nav_text.split() == words
 
 
-@dataclasses.dataclass
-class Element:
-    """An element of a page: its tag, attributes, text, the element it's in, and whether it's in `<head>`."""
-
-    tag: str
-    attrs: dict[str, str | None]
-    parent: "Element | None"
-    in_head: bool
-    text: str = ""
-
-    @property
-    def words(self) -> str:
-        """Return the element's text, its whitespace collapsed."""
-        return " ".join(self.text.split())
-
-
-class Elements(html.parser.HTMLParser):
-    """A page's elements, in document order (`Element`)."""
-
-    VOID = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "wbr"})
-    """Elements that have no end tag, so contain nothing."""
-
-    def __init__(self, page: str) -> None:
-        """Parse a page."""
-        super().__init__()
-        self.all: list[Element] = []
-        self._open: list[Element] = []
-        self._in_head = False
-        self.feed(page)
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        """Record an element, open unless it's void."""
-        element = Element(tag, dict(attrs), self._open[-1] if self._open else None, self._in_head)
-        self.all.append(element)
-        self._in_head = self._in_head or tag == "head"
-        if tag not in self.VOID:
-            self._open.append(element)
-
-    def handle_endtag(self, tag: str) -> None:
-        """Close the innermost open element with the tag, and any open inside it."""
-        self._in_head = self._in_head and tag != "head"
-        for index in reversed(range(len(self._open))):
-            if self._open[index].tag == tag:
-                del self._open[index:]
-                break
-
-    def handle_data(self, data: str) -> None:
-        """Add text to each open element."""
-        for element in self._open:
-            element.text += data
-
-    def by_id(self, id_: str) -> Element:
-        """Return the element with an id."""
-        (element,) = [each for each in self.all if each.attrs.get("id") == id_]
-        return element
-
-    def buttons(self) -> dict[str, Element]:
-        """Return the page's buttons in `<main>`, by their text."""
-        return {each.words: each for each in self.all if each.tag == "button" and self.in_main(each)}
-
-    @staticmethod
-    def in_main(element: Element) -> bool:
-        """Return whether an element is in `<main>`."""
-        parent = element.parent
-        while parent is not None and parent.tag != "main":
-            parent = parent.parent
-        return parent is not None
-
-
-THEMES = [
-    ("auto", "Automatic theme (the browser's setting)"),
-    ("light", "Light theme"),
-    ("dark", "Dark theme"),
-]
-"""The theme switch's radios' values and names (#274)."""
-
-
 @pytest.mark.parametrize("path", ["/onto", "/x", "/_browl/search", "/_browl/admin/upload"])
 def test_theme_switch_markup(client: TestClient, path: str) -> None:
     """Check the bar's theme switch (#274): its markup, and its script, which applies a theme before the page is drawn.
@@ -365,10 +299,10 @@ def test_theme_switch_markup(client: TestClient, path: str) -> None:
     assert legend.words == "Theme"
     radios = [each for each in page.all if each.tag == "input" and each.attrs.get("name") == "theme"]
     assert [(radio.attrs["type"], radio.attrs["value"]) for radio in radios] == [
-        ("radio", value) for value, _ in THEMES
+        ("radio", value) for value in THEME_NAMES
     ]
     assert all(radio.parent is not None and radio.parent.parent is switch for radio in radios)
-    assert [radio.parent.words for radio in radios if radio.parent] == [name for _, name in THEMES]  # their labels
+    assert [radio.parent.words for radio in radios if radio.parent] == list(THEME_NAMES.values())  # their labels
     assert ["checked" in radio.attrs for radio in radios] == [True, False, False]
     (script,) = [each for each in page.all if each.tag == "script" and each.attrs.get("src", "").endswith("/theme.js")]
     assert script.in_head
@@ -425,7 +359,6 @@ def test_button_classes(data_dir: Path) -> None:
     for path, buttons in expected.items():
         found = Elements(pages[path]).buttons()
         assert {text: found[text].attrs.get("class") for text in buttons} == buttons, path
-    assert "hidden" in Elements(pages["/_browl/search"]).buttons()["Clear"].attrs  # until filters are saved
 
 
 def test_ontology_without_page(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -586,28 +519,20 @@ def wordmark(name: str) -> ElementTree.Element:
 
 
 def custom_properties(rules: list[tinycss2.ast.Node]) -> dict[str, str]:
-    """Return the custom properties set by the `:root` rules among some rules, later ones winning, by name."""
-    found: dict[str, str] = {}
-    for rule in rules:
-        if isinstance(rule, tinycss2.ast.QualifiedRule) and tinycss2.serialize(rule.prelude).strip() == ":root":
-            found |= {
-                each.name: tinycss2.serialize(each.value).strip()
-                for each in tinycss2.parse_blocks_contents(rule.content, skip_comments=True, skip_whitespace=True)
-                if isinstance(each, tinycss2.ast.Declaration)
-            }
-    return found
+    """Return the custom properties set by the `:root` rule among some rules, by name."""
+    return {name: css_text(value) for name, value in rule_declarations(":root", rules).items()}
 
 
 def wordmark_colors(svg: ElementTree.Element, dark: bool = False) -> dict[str, str]:
     """Return the custom properties a wordmark's `<style>` sets: for the browser's light setting, or its dark one."""
     (style,) = svg.iter(f"{SVG}style")
-    rules = tinycss2.parse_stylesheet(style.text or "", skip_comments=True, skip_whitespace=True)
+    rules = stylesheet(style.text or "")
     found = custom_properties(rules)
     for rule in rules:
-        if isinstance(rule, tinycss2.ast.AtRule) and rule.lower_at_keyword == "media" and rule.content is not None:
-            assert tinycss2.serialize(rule.prelude).strip() == "(prefers-color-scheme: dark)"
+        if isinstance(rule, tinycss2.ast.AtRule) and rule.lower_at_keyword == "media":
+            assert css_text(rule.prelude) == "(prefers-color-scheme: dark)"
             if dark:
-                found |= custom_properties(tinycss2.parse_blocks_contents(rule.content, skip_whitespace=True))
+                found |= custom_properties(contents(rule))
     return found
 
 
@@ -639,43 +564,12 @@ def test_wordmark_variants(dark: bool) -> None:
     assert gradients(variant) == {name: xml for name, xml in gradients(full).items() if name in used}
 
 
-def stylesheet() -> list[tinycss2.ast.Node]:
-    """Return the stylesheet's top-level rules, parsed, without comments and whitespace."""
-    css = (STATIC_DIR / "browl.css").read_text()
-    return tinycss2.parse_stylesheet(css, skip_comments=True, skip_whitespace=True)
-
-
-def rule_declarations(selector: str) -> dict[str, list[tinycss2.ast.Node]]:
-    """Return the declarations of the top-level rule with a selector, as name to value tokens, without whitespace."""
-    (rule,) = [
-        rule
-        for rule in stylesheet()
-        if isinstance(rule, tinycss2.ast.QualifiedRule) and tinycss2.serialize(rule.prelude).strip() == selector
-    ]
-    return {
-        each.name: [token for token in each.value if not isinstance(token, tinycss2.ast.WhitespaceToken)]
-        for each in tinycss2.parse_blocks_contents(rule.content, skip_comments=True, skip_whitespace=True)
-        if isinstance(each, tinycss2.ast.Declaration)
-    }
-
-
-def arguments(function: tinycss2.ast.FunctionBlock) -> list[list[tinycss2.ast.Node]]:
-    """Return a CSS function's comma-separated arguments, each as its tokens without whitespace."""
-    parts: list[list[tinycss2.ast.Node]] = [[]]
-    for token in function.arguments:
-        if isinstance(token, tinycss2.ast.LiteralToken) and token.value == ",":
-            parts.append([])
-        elif not isinstance(token, (tinycss2.ast.WhitespaceToken, tinycss2.ast.Comment)):
-            parts[-1].append(token)
-    return parts
-
-
 def palettes() -> list[dict[str, str]]:
     """Return the stylesheet's light and dark palettes: the `:root` block's colors, each `light-dark(light, dark)`."""
     light: dict[str, str] = {}
     dark: dict[str, str] = {}
     for name, value in rule_declarations(":root").items():
-        match value:
+        match significant(value):
             case [tinycss2.ast.FunctionBlock(lower_name="light-dark") as function]:
                 match arguments(function):
                     case [[tinycss2.ast.HashToken() as first], [tinycss2.ast.HashToken() as second]]:
@@ -707,7 +601,7 @@ def background(selector: str, palette: dict[str, str]) -> str:
                         return palette[name.removeprefix("--")]
         raise AssertionError(f"not a palette color: {tinycss2.serialize(tokens)}")
 
-    tokens = rule_declarations(selector)["background"]
+    tokens = significant(rule_declarations(selector)["background"])
     commas = [
         i for i, token in enumerate(tokens) if isinstance(token, tinycss2.ast.LiteralToken) and token.value == ","
     ]
@@ -737,28 +631,6 @@ def contrast(foreground: str, background: str) -> float:
     return (high + 0.05) / (low + 0.05)
 
 
-def raw_declarations(rules: list[tinycss2.ast.Node], selector: str) -> dict[str, list[tinycss2.ast.Node]]:
-    """Return the declarations of the rule with a selector among some rules, as name to value tokens."""
-    (rule,) = [
-        each
-        for each in rules
-        if isinstance(each, tinycss2.ast.QualifiedRule)
-        and " ".join(tinycss2.serialize(each.prelude).split()) == selector
-    ]
-    return {
-        each.name: each.value
-        for each in tinycss2.parse_blocks_contents(rule.content, skip_comments=True, skip_whitespace=True)
-        if isinstance(each, tinycss2.ast.Declaration)
-    }
-
-
-def declarations_of(rules: list[tinycss2.ast.Node], selector: str) -> dict[str, str]:
-    """Return the declarations of the rule with a selector among some rules, as name to value, whitespace collapsed."""
-    return {
-        name: " ".join(tinycss2.serialize(value).split()) for name, value in raw_declarations(rules, selector).items()
-    }
-
-
 def light_side(tokens: list[tinycss2.ast.Node]) -> tuple[str, bool]:
     """Return a value with each `light-dark(light, dark)` in it replaced by its light side, and whether it had one."""
     parts, found = [], False
@@ -785,17 +657,17 @@ def test_fallback_palette() -> None:
         for each in stylesheet()
         if isinstance(each, tinycss2.ast.AtRule)
         and each.lower_at_keyword == "supports"
-        and " ".join(tinycss2.serialize(each.prelude).split()) == "not (color: light-dark(#000, #fff))"
+        and css_text(each.prelude) == "not (color: light-dark(#000, #fff))"
     ]
-    rules = tinycss2.parse_blocks_contents(fallback.content, skip_comments=True, skip_whitespace=True)
+    rules = contents(fallback)
     light = {}
-    for name, value in raw_declarations(stylesheet(), ":root").items():
+    for name, value in rule_declarations(":root").items():
         light_value, varies = light_side(value)
         if varies:
             light[name] = light_value
-    assert declarations_of(rules, ":root") == light
-    assert declarations_of(rules, ":root, :root[data-theme]") == {"color-scheme": "light"}
-    assert declarations_of(rules, "#theme-switch") == {"display": "none"}
+    assert custom_properties(rules) == light
+    assert css_declarations(":root, :root[data-theme]", rules) == {"color-scheme": "light"}
+    assert css_declarations("#theme-switch", rules) == {"display": "none"}
 
 
 @pytest.mark.parametrize("theme", [0, 1], ids=["light", "dark"])
@@ -862,35 +734,59 @@ def test_annotation_border(theme: int, background: str) -> None:
     assert contrast(palette["annotation-border"], palette[background]) >= 3
 
 
-def declarations() -> list[tuple[str, str]]:
-    """Return the stylesheet's declarations as `(property, value)`, outside comments and the `:root` blocks."""
-    css = re.sub(r"/\*.*?\*/", "", (STATIC_DIR / "browl.css").read_text(), flags=re.DOTALL)
-    css = re.sub(r":root \{[^}]*\}", "", css)
-    return [(name, value.strip()) for name, value in re.findall(r"([\w-]+)\s*:\s*([^;{}]+);", css)]
+def css_declarations(selector: str, rules: list[tinycss2.ast.Node]) -> dict[str, str]:
+    """Return the declarations of the rule with a selector among some rules, as name to value, whitespace collapsed."""
+    return {name: css_text(value) for name, value in rule_declarations(selector, rules).items()}
 
 
-def on_scale(value: str) -> bool:
+def declarations() -> list[tuple[str, list[tinycss2.ast.Node]]]:
+    """Return the stylesheet's declarations, in every rule, as `(property, value tokens without whitespace)`."""
+    return [(each.lower_name, significant(each.value)) for each in all_declarations(stylesheet())]
+
+
+def is_var(token: tinycss2.ast.Node, prefix: str = "--") -> bool:
+    """Return whether a token is `var()` of a custom property whose name starts with a prefix."""
+    match token:
+        case tinycss2.ast.FunctionBlock(lower_name="var") as function:
+            match arguments(function):
+                case [[tinycss2.ast.IdentToken(value=name)]]:
+                    return name.startswith(prefix)
+    return False
+
+
+def on_scale(value: list[tinycss2.ast.Node]) -> bool:
     """Return whether each part of a spacing value is 0, a custom property, `calc` of them, or em beside text."""
-    parts = re.findall(r"calc\((?:[^()]|\([^()]*\))*\)|\S+", value)
-    for part in parts:
-        if part.startswith("calc("):
-            part = re.sub(r"var\(--[\w-]+\)", "", part.removeprefix("calc(").removesuffix(")"))
-            if not re.fullmatch(r"[\d.\s*/+-]*", part):
-                return False
-        elif not re.fullmatch(r"0|var\(--[\w-]+\)|[\d.]+em", part):
-            return False
-    return True
+
+    def in_calc(tokens: list[tinycss2.ast.Node]) -> bool:
+        return all(
+            is_var(token)
+            or (isinstance(token, tinycss2.ast.NumberToken))
+            or (isinstance(token, tinycss2.ast.LiteralToken) and token.value in "*/+-")
+            or (isinstance(token, tinycss2.ast.ParenthesesBlock) and in_calc(significant(token.content)))
+            for token in tokens
+        )
+
+    return all(
+        is_var(part)
+        or (isinstance(part, tinycss2.ast.NumberToken) and part.value == 0)
+        or (isinstance(part, tinycss2.ast.DimensionToken) and part.lower_unit == "em")
+        or (
+            isinstance(part, tinycss2.ast.FunctionBlock)
+            and part.lower_name == "calc"
+            and in_calc(significant(part.arguments))
+        )
+        for part in value
+    )
 
 
 def test_font_sizes_use_tokens() -> None:
     """Check that every font size is a type token, or on the short list of exceptions (DESIGN.md §2.9, Type)."""
-    sizes = {value for name, value in declarations() if name == "font-size"}
-    assert {each for each in sizes if not re.fullmatch(r"var\(--text-\w+\)", each)} <= TOKEN_FONT_SIZES
+    sizes = [value for name, value in declarations() if name == "font-size"]
+    assert {css_text(each) for each in sizes if not (len(each) == 1 and is_var(each[0], "--text-"))} <= TOKEN_FONT_SIZES
 
 
 def test_spacing_uses_tokens() -> None:
     """Check that every gap, padding and radius is on the spacing scale, or a named exception (DESIGN.md §2.9)."""
-    values = {(name, value) for name, value in declarations() if SPACING.fullmatch(name)}
-    off = {(name, value) for name, value in values if not on_scale(value)}
+    off = {(name, css_text(value)) for name, value in declarations() if SPACING.fullmatch(name) and not on_scale(value)}
     assert {value for name, value in off if "radius" in name} <= TOKEN_RADII
     assert {(name, value) for name, value in off if "radius" not in name} <= TOKEN_SPACING

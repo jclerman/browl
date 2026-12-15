@@ -360,17 +360,12 @@ def test_links_ignore_request_host(data_dir: Path) -> None:
 
 
 def test_static_css(client: TestClient) -> None:
-    """Check that the stylesheet is served, with its palette as custom properties and a dark theme.
+    """Check that the stylesheet and the theme switch's script are served.
 
-    Each color is `light-dark(light, dark)`, which follows `color-scheme`: the browser's setting, unless the theme
-    switch sets `data-theme` (#274). `tests/test_frame.py` checks the palettes' contrast.
+    `tests/test_frame.py` checks the stylesheet's palettes, and `tests/test_browser.py` the themes.
     """
     response = client.get("/_browl/static/browl.css")
     assert response.headers["Content-Type"].startswith("text/css")
-    assert "--bg: light-dark(" in response.text
-    assert "color-scheme: light dark;" in response.text
-    for theme in ("light", "dark"):
-        assert f':root[data-theme="{theme}"]' in response.text
     script = client.get("/_browl/static/theme.js")
     assert script.status_code == 200
     assert "javascript" in script.headers["Content-Type"]
