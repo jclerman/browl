@@ -1190,6 +1190,14 @@ code {
   }
 }
 
+/* The prefixes shown and those folded are two lists, so their label column has one width, rather than each its own,
+   and their namespaces line up (a longer name wraps). */
+@container panel (width >= 30rem) {
+  .prefixes .frame {
+    grid-template-columns: 8rem minmax(0, 1fr);
+  }
+}
+
 /* An entity page (DESIGN.md §2.9): named grid areas, one column; the window-filling frame, below, sets the rows, and
    puts the hierarchy column (U-45) on the left. Here, as in the one-page view, it's above the tabs, after its fold
    control. */
@@ -1698,10 +1706,11 @@ a.pager-arrow:focus-visible {
   margin-top: var(--frame-gap);
 }
 
-/* A name that knows how many values it has (`--values`) spans their rows, so when it wraps, the extra lines go under
-   its later values rather than leaving a gap under its first. */
+/* A name given `--rows` spans its values' rows and an empty one after them, so when it wraps, the extra lines go under
+   its later values rather than leaving a gap under its first; a name taller than all its values grows only the empty
+   row, as the grid gives a row with no items of its own the extra height first. */
 .frame dt {
-  grid-row-end: span var(--values, 1);
+  grid-row-end: span var(--rows, 1);
 }
 
 /* An individual's property assertions: their section's label across both columns, then each property's name, nested
@@ -1769,30 +1778,42 @@ a.pager-arrow:focus-visible {
   margin-left: min(calc(var(--depth, 0) * var(--sp-3)), 50%);
 }
 
-/* A long list's fold (U-58): a muted line under the values shown, naming what it reveals, then the rest. Within a
-   frame's last value, the rest line up with the values above it, each with their hanging indent (`.frame dd`). */
-.list-fold summary {
+/* A long list's fold (U-58): a muted line under the items shown, naming what it reveals, then the rest. */
+.list-fold > summary {
   width: fit-content;
+  margin-top: var(--frame-gap);
   color: var(--muted);
   cursor: pointer;
 }
 
-.list-fold summary:hover {
+.list-fold[open] > summary {
+  margin-bottom: var(--frame-gap);
+}
+
+.list-fold > summary:hover {
   color: var(--accent);
 }
 
-dd.list-fold ul {
+/* In a frame's last value, out of the value's hanging indent (`.frame dd`), so the summary's box, and its focus ring,
+   hold its triangle; no gap above it, as between values; and the rest one per line, each with that hanging indent. */
+.frame dd > .list-fold {
+  margin-left: calc(-1 * var(--sp-5));
+  text-indent: 0;
+}
+
+.frame dd > .list-fold > summary {
+  margin: 0;
+}
+
+.frame dd > .list-fold > ul {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-details.list-fold > summary {
-  margin-top: var(--frame-gap);
-}
-
-details.list-fold[open] > summary {
-  margin-bottom: var(--frame-gap);
+.frame dd > .list-fold li {
+  padding-left: var(--sp-5);
+  text-indent: calc(-1 * var(--sp-5));
 }
 
 .frame mark {

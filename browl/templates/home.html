@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "annotations.html" import annotation_list %}
+{% from "fold.html" import list_fold %}
 {% from "links.html" import web_iri %}
 {% block title %}{{ name | isolate }}{% endblock %}
 {# The ontology is the page's subject, so its title isn't repeated. #}
@@ -31,8 +32,8 @@
 {%- endmacro %}
 {% block content %}
 {# The home page (U-1, `browl.home.Home`): the dropped imports' warning first, then, in the Overview tab's panels, the
-   ontology's metadata and its annotations, then its prefixes and its imports: two by two in wide windows. Long
-   lists are folded (U-58): an annotation's values, the prefixes, and the imports loaded. #}
+   ontology's metadata and its annotations, then its prefixes and its imports; in wide windows, in two columns
+   (`.home-panels`). Long lists are folded (U-58): an annotation's values, the prefixes, and the imports loaded. #}
 {% set meta = home.meta %}
 {% set dropped = home.dropped_imports %}
 <div class="home-page">
@@ -103,10 +104,9 @@
   {% set shown, folded = LIST_FOLD.split(home.prefixes.items() | list) %}
   {{ prefix_list(shown) }}
   {% if folded %}
-  <details class="list-fold">
-    <summary>{{ "{:,}".format(folded | length) }} more prefixes</summary>
+  {% call list_fold(folded | length, "prefixes") %}
     {{ prefix_list(folded) }}
-  </details>
+  {% endcall %}
   {% endif %}
   {% if home.prefix_count > home.prefixes | length %}
   <p class="note">And {{ "{:,}".format(home.prefix_count - home.prefixes | length) }} more.</p>
@@ -122,10 +122,9 @@
   {% set shown, folded = home.folded_imports %}
   {{ import_list(shown) }}
   {% if folded %}
-  <details class="list-fold">
-    <summary>{{ "{:,}".format(folded | length) }} more imports</summary>
+  {% call list_fold(folded | length, "imports") %}
     {{ import_list(folded) }}
-  </details>
+  {% endcall %}
   {% endif %}
   {% endif %}
 </section>

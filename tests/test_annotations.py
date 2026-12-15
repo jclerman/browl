@@ -6,7 +6,7 @@ They check which triples are annotations, their order, and their HTML.
 import logging
 import re
 import urllib.parse
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import httpx2
@@ -15,8 +15,10 @@ from pydantic import TypeAdapter, ValidationError
 
 import browl.annotations
 import browl.overview
+from browl import owl
 from browl.annotations import (
     AnnotationGroup,
+    AnnotationValue,
     IRIValue,
     LiteralValue,
     TooManyAnnotationsError,
@@ -401,13 +403,18 @@ def test_bidi_controls_encoded() -> None:
     assert template.render(iri=iri) == f'<code dir="ltr">{shown}</code>'
 
 
-def panel_html(values: int) -> str:
-    """Return the HTML of an annotations panel with one property, of this many values: "v0", "v1", ..."""
+def group_html(values: Iterable[AnnotationValue]) -> str:
+    """Return the HTML of an annotations panel with one property, of these values."""
     template = templates.env.from_string(
         '{% from "annotations.html" import annotation_list %}{{ annotation_list(panel, {}) }}'
     )
-    group = AnnotationGroup(property=IRI(f"{NS}note"), values=tuple(literal(f"v{i}") for i in range(values)))
+    group = AnnotationGroup(property=IRI(f"{NS}note"), values=tuple(values))
     return template.render(panel=browl.overview.AnnotationsPanel(groups=[group]))
+
+
+def panel_html(values: int) -> str:
+    """Return the HTML of an annotations panel with one property, of this many values: "v0", "v1", ..."""
+    return group_html(literal(f"v{i}") for i in range(values))
 
 
 @pytest.mark.parametrize("values", [1, VALUE_FOLD.most, VALUE_FOLD.most + 1, 250])
@@ -416,14 +423,27 @@ def test_values_folded(values: int) -> None:
     html = panel_html(values)
     assert re.findall(r'<bdi class="value">(v\d+)</bdi>', html) == [f"v{i}" for i in range(values)]
     folded = values > VALUE_FOLD.most
-    assert ("<details>" in html) is folded
+    assert ("<details" in html) is folded
     if folded:
-        unfolded, rest = html.split('<dd class="list-fold">')
-        assert unfolded.count("<dd>") == VALUE_FOLD.shown
+        unfolded, rest = html.split('<details class="list-fold">')
+        assert unfolded.count("<dd>") == VALUE_FOLD.shown + 1  # and the fold's own, last
+        assert unfolded.endswith("<dd>")
         assert f"<summary>{values - VALUE_FOLD.shown:,} more values</summary>" in rest
         assert rest.count("<li>") == values - VALUE_FOLD.shown
     else:
         assert html.count("<dd>") == values
+
+
+def test_folded_value_annotated() -> None:
+    """Check that a folded value keeps its axiom annotations."""
+    source = owl.Annotation(
+        property=owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}source"),
+        value=owl.Literal(lexical="a source", datatype=IRI(f"{XSD}string")),
+    )
+    values = [literal(f"v{i}") for i in range(VALUE_FOLD.most)]
+    values.append(literal("last").model_copy(update={"annotations": (source,)}))
+    _, rest = group_html(values).split('<details class="list-fold">')
+    assert re.search(r'<li><bdi class="value">last</bdi> <span class="axiom-annotations">.*a source', rest, re.DOTALL)
 
 
 def test_values_folded_page(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:

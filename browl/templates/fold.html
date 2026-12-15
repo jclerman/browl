@@ -1,0 +1,8 @@
+{# A long list's fold (U-58): the rest of the list, the caller's body, in a disclosure whose summary says how many more
+   `what` it holds, e.g. "25 more values". #}
+{% macro list_fold(count, what) -%}
+<details class="list-fold">
+  <summary>{{ "{:,}".format(count) }} more {{ what }}</summary>
+  {{ caller() }}
+</details>
+{%- endmacro %}

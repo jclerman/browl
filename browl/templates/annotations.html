@@ -1,3 +1,4 @@
+{% from "fold.html" import list_fold %}
 {% from "links.html" import entity_link, named_iri, web_iri %}
 {# An annotation's value (`browl.annotations.IRIValue` or `LiteralValue`), from `links`: an IRI with a page as a link to
    it; an `http` or `https` IRI as a link to itself (DESIGN.md §2.9), without a referrer, unless it's too long to show
@@ -56,21 +57,19 @@
   <dl class="frame">
     {% for group in panel.groups %}
     {% set shown, folded = VALUE_FOLD.split(group.values) %}
-    {# Its name spans its values' rows (`.frame dt`), so a name that wraps doesn't leave a gap under its first value. #}
     {% set rows = shown | length + (1 if folded else 0) %}
-    <dt{% if rows > 1 %} style="--values: {{ rows }}"{% endif %}>{{ named_iri(group.property, links) }}</dt>
+    <dt{% if rows > 1 %} style="--rows: {{ rows + 1 }}"{% endif %}>{{ named_iri(group.property, links) }}</dt>
     {% for value in shown %}
     <dd>{{ annotation_value(value, links) }}{{ axiom_annotations(value.annotations, links) }}</dd>
     {% endfor %}
     {% if folded %}
-    <dd class="list-fold"><details>
-      <summary>{{ "{:,}".format(folded | length) }} more values</summary>
+    <dd>{% call list_fold(folded | length, "values") %}
       <ul>
         {% for value in folded %}
         <li>{{ annotation_value(value, links) }}{{ axiom_annotations(value.annotations, links) }}</li>
         {% endfor %}
       </ul>
-    </details></dd>
+    {% endcall %}</dd>
     {% endif %}
     {% endfor %}
   </dl>
