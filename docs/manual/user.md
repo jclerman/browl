@@ -23,9 +23,9 @@ red, with the reason, as its entities are missing from the site.
 In a wide window, the annotations take the right-hand column, with the well-known ones first: title, description,
 version, license, homepage, then the people who made it. The other panels are stacked on the left.
 
-Long lists show their first few items, then a line such as "25 more values" or "230 more prefixes": click it, or
-focus it and press Enter, to show the rest. The rest are already in the page, so your browser's find-in-page searches
-them too. An import that couldn't be loaded is never folded away.
+Long lists show their first few items, then a line such as "25 more values" or "230 more prefixes": click it to show
+the rest. The rest are already in the page, so find-in-page searches them too, in browsers that search folded text.
+An import that couldn't be loaded is never folded away.
 
 The annotation-property count includes every declared annotation property, and each of OWL 2's built-in ones
 (`rdfs:label`, `rdfs:comment`, `owl:versionInfo`, …) that the ontology or its imports use, declared or not, since OWL 2
