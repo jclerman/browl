@@ -4629,6 +4629,32 @@ def test_column_resized(page: Page, trees: LiveServer) -> None:
     assert box(column)["width"] <= box(page.locator(".entity-page"))["width"] / 2 + 1
 
 
+HANDLE_LINE = """el => {
+    const style = getComputedStyle(el);
+    const probe = document.body.appendChild(document.createElement("span"));
+    probe.style.color = "var(--accent)";
+    const accent = getComputedStyle(probe).color;
+    probe.remove();
+    return {image: style.backgroundImage, size: style.backgroundSize, accent: style.backgroundImage.includes(accent)};
+}"""
+
+
+def test_handle_highlighted(page: Page, trees: LiveServer) -> None:
+    """Check that the handle's line thickens in the accent color under the pointer and with the keyboard's focus."""
+    page.set_viewport_size(WIDE)
+    page.goto(f"{trees.url}/Bottom")
+    plain = handle(page).evaluate(HANDLE_LINE)
+    assert (plain["size"], plain["accent"]) == ("1px 100%", False)
+    handle(page).hover()
+    highlighted = handle(page).evaluate(HANDLE_LINE)
+    assert (highlighted["size"], highlighted["accent"]) == ("3px 100%", True)
+    page.mouse.move(0, 0)
+    assert handle(page).evaluate(HANDLE_LINE) == plain
+    handle(page).focus()
+    assert handle(page).evaluate("el => el.matches(':focus-visible')")
+    assert handle(page).evaluate(HANDLE_LINE) == highlighted
+
+
 def column_width(page: Page) -> float:
     """Return the hierarchy column's width."""
     return box(hierarchy_column(page))["width"]
