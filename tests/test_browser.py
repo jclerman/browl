@@ -493,6 +493,18 @@ def test_header_shows_new_ontology(page: Page, status_server: LiveServer, path: 
     expect(page.locator("main h1")).to_have_text("New ontology")
 
 
+def record_navigations(page: Page) -> list[tuple[str, str]]:
+    """Return a list that records the page's navigations from now on, as (method, URL)."""
+    navigations: list[tuple[str, str]] = []
+
+    def record(request: Request) -> None:
+        if request.is_navigation_request():
+            navigations.append((request.method, request.url))
+
+    page.on("request", record)
+    return navigations
+
+
 def refuse_upload(page: Page, server: LiveServer) -> tuple[asyncio.Event, list[tuple[str, str]]]:
     """Submit the upload form, loaded before a job started, while that job runs, so it's refused (409).
 
@@ -510,14 +522,7 @@ def refuse_upload(page: Page, server: LiveServer) -> tuple[asyncio.Event, list[t
         page.click("button[type=submit]")
     assert response.value.status == 409
     expect(page.get_by_role("alert")).to_have_text(re.compile("a load job is already running"))
-    navigations: list[tuple[str, str]] = []
-
-    def record(request: Request) -> None:
-        if request.is_navigation_request():
-            navigations.append((request.method, request.url))
-
-    page.on("request", record)
-    return loaded, navigations
+    return loaded, record_navigations(page)
 
 
 def test_refused_upload_page_loads_afresh(page: Page, status_server: LiveServer) -> None:
@@ -646,6 +651,43 @@ def test_loading_slow_reload_not_aborted(page: Page, loading_server: tuple[LiveS
     assert len(held) == 1
     held[0].continue_()
     expect(page.locator("main h1")).to_have_text(TITLE)
+    assert not marked(page)
+
+
+POST_FORM = """href => {
+    const form = document.createElement("form");
+    form.method = "post";
+    form.action = href;
+    document.body.append(form);
+    form.submit();
+}"""
+"""Post an empty form to a URL."""
+
+
+def test_loading_after_post_reloads_by_get(page: Page, loading_server: tuple[LiveServer, asyncio.Event]) -> None:
+    """Check that a "loading" page the gate gave a POST reloads by a GET as the load ends, not re-sending the form.
+
+    The ontology's page answers a POST with 405, and headless Chromium re-posts on a reload without asking.
+    """
+    server, loaded = loading_server
+    page.goto(f"{server.url}{ONTOLOGY}")
+    with page.expect_navigation():
+        page.evaluate(POST_FORM, ONTOLOGY)
+    expect(page.locator("#load-progress .step-current .step-label")).to_have_text("Storing Triples")
+    navigations = record_navigations(page)
+    server.call(release(loaded))
+    expect(page.locator("main h1")).to_have_text(TITLE)
+    assert navigations == [("GET", f"{server.url}{ONTOLOGY}")]
+
+
+def test_loading_hash_page_reloads(page: Page, loading_server: tuple[LiveServer, asyncio.Event]) -> None:
+    """Check that a hash IRI's "loading" page reloads as the load ends, though going to its URL would only scroll."""
+    server, loaded = loading_server
+    page.goto(f"{server.url}/example.org/vocab#Gamma")
+    expect(page.locator("#load-progress .step-current .step-label")).to_have_text("Storing Triples")
+    mark(page)
+    server.call(release(loaded))
+    expect(page.locator("main h1")).to_have_text(f"{EX}/vocab#Gamma")
     assert not marked(page)
 
 

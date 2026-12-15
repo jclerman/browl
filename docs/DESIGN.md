@@ -2861,7 +2861,9 @@ the "loading" page; when no ontology is loaded, or the last load failed, it gets
 `Retry-After`, and at the same interval htmx polls `load-progress` for its progress, swapping it in place. Once a poll
 finds the site would no longer serve "loading" (no job runs, and the derived database is current), the page reloads, as
 the admin status does, and `static/job-status.js` stops the polls (#203); while the site still would, as when another
-worker's rebuild hasn't started yet, or the job state can't be read, the polls go on without reloading.
+worker's rebuild hasn't started yet, or the job state can't be read, the polls go on without reloading. The reload is a
+GET of the page's URL (`location.replace`), so a POST the gate answered with the page isn't sent again; a URL with a
+fragment, which that would only scroll, reloads instead: browl's forms post to no fragment, so its page came by a GET.
 Without JS (U-17), a meta refresh in `<noscript>` reloads the page at that interval instead: a timed refresh for
 everyone would fail WCAG 2.2.1, Timing Adjustable (P-55). While a job runs, the page also shows the load's progress, as
 the admin status does (the stepper, and the running stage's details), without the uploaded file, the imports, the IRI a
