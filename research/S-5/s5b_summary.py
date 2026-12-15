@@ -72,6 +72,9 @@ def pages(onto: str) -> None:
             if n:
                 cells = [stats(m[k]) for k in ("overview", "usage", "swap", "overview+swap", "tree", "count")]
                 print(f"| {tool} | {label} | " + " | ".join(cells) + f" | {n} | {slow} |")
+    if not slow_pages:
+        print("\nSlow: no page had a mark later than 10 s or never shown.")
+        return
     print("\nSlow: pages with a mark later than 10 s or never shown, left out of that mark's figures. They were:\n")
     for tool, names in slow_pages.items():
         print(wrap(f"- {tool}: " + "; ".join(f"`{n}`" for n in sorted(names))))
