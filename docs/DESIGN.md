@@ -2842,7 +2842,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | `individuals` | _(P-48)_ The list of named individuals (U-18), `page=` and `panel=1` as on the Usage tab; "None." if the ontology has none, as a tree page has. See [2.9](#29-page-layout), Navigation bar |
 | `iri?iri=…` | Fallback entity URLs (Q1b) |
 | `hash?path=…&fragment=…` | The page for a hash URL's path and fragment, for the hash-IRI script ([2.3](#23-iri--url-mapping), Lookup); marked `noindex`, as its pages are at their hash URLs |
-| `load-progress` | The "loading" page's progress, an HTML fragment its htmx polls (below); marked `noindex`. Public, so it shows only what the page shows; a poll that finds no job running gets `HX-Refresh`, which reloads the page (P-55) |
+| `load-progress` | The "loading" page's progress, an HTML fragment its htmx polls (below); marked `noindex`. Public, so it shows only what the page shows; a poll that finds the site would no longer serve "loading" gets `HX-Refresh`, which reloads the page (P-55) |
 | `usage-count?iri=…` | An entity's Usage tab label with its count, "Usage (128)", which its page fetches once it renders ([2.8](#28-entity-pages)); marked `noindex`; a 404 for an IRI with no entity (P-27b) |
 | `static/…` | CSS, htmx, hash-IRI script, page-tabs, tree and search-box scripts |
 | `admin/…` | Upload, status, admin list, sign-in and sign-out |
@@ -2858,8 +2858,10 @@ While a load job runs, every other URL (the ontology's pages, the other routes a
 the "loading" page; when no ontology is loaded, or the last load failed, it gets the "not available" page (U-16).
 `health`, `static/…`, `admin/…` and `load-progress` are exempt. Both pages are 503 Service Unavailable with
 `Cache-Control: no-store`, so crawlers and caches treat the outage as temporary and keep the URLs. The loading page adds
-`Retry-After`, and at the same interval htmx polls `load-progress` for its progress, swapping it in place; once a poll
-finds no job running, the page reloads, as the admin status does, and `static/job-status.js` stops the polls (#203).
+`Retry-After`, and at the same interval htmx polls `load-progress` for its progress, swapping it in place. Once a poll
+finds the site would no longer serve "loading" (no job runs, and the derived database is current), the page reloads, as
+the admin status does, and `static/job-status.js` stops the polls (#203); while the site still would, as when another
+worker's rebuild hasn't started yet, or the job state can't be read, the polls go on without reloading.
 Without JS (U-17), a meta refresh in `<noscript>` reloads the page at that interval instead: a timed refresh for
 everyone would fail WCAG 2.2.1, Timing Adjustable (P-55). While a job runs, the page also shows the load's progress, as
 the admin status does (the stepper, and the running stage's details), without the uploaded file, the imports, the IRI a

@@ -365,18 +365,38 @@ def unavailable_page(request: Request, site: Site, job: JobState) -> Response:
     return templates.TemplateResponse(request, template, context, status_code=503, headers=headers)
 
 
+async def serves_loading(request: Request, job: JobState) -> bool:
+    """Return whether the site serves "loading" in place of a page, in a job state.
+
+    It does while a job runs (`SiteGate`), and while the ready generation's derived database isn't current
+    (`derived_not_current`).
+    """
+    if job.site != Site.AVAILABLE:
+        return job.site == Site.LOADING
+    try:
+        await read_derived(request, lambda _: None, job)
+    except NotCurrentError:
+        return True
+    return False
+
+
 @router.api_route(f"/{LOAD_PROGRESS_PATH}", methods=["GET", "HEAD"], include_in_schema=False)
 async def load_progress(request: Request) -> Response:
     """Serve the "loading" page's progress, which the page polls with htmx in place of refreshing itself (U-16).
 
-    It's public, and shows just what the page does (`loading_context`). A poll that finds no job running gets
-    `HX-Refresh`, so the page reloads, showing the ontology or "not available"; `static/job-status.js` then stops the
-    polls, as for the admin status.
+    A poll gets `HX-Refresh` once the site would no longer serve "loading" (`serves_loading`), so the page reloads,
+    showing the ontology or "not available"; `static/job-status.js` makes that a GET, and stops the polls. If the job
+    state can't be read, it shows no progress, and the polls go on.
     """
-    job = await request.app.state.jobs.current()
     headers = {"Cache-Control": "no-store", **PANEL_HEADERS}
-    if not job.running:
-        headers["HX-Refresh"] = "true"
+    try:
+        job = await request.app.state.jobs.current()
+    except (sqlite3.Error, OSError):
+        logger.warning("Couldn't read the job state, for the loading page's progress", exc_info=True)
+        job = JobState()
+    else:
+        if not await serves_loading(request, job):
+            headers["HX-Refresh"] = "true"
     return templates.TemplateResponse(request, "_loading_progress.html", loading_context(job), headers=headers)
 
 

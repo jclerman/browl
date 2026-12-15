@@ -258,6 +258,52 @@ def test_load_progress_ended(client: TestClient, app: FastAPI, ran: bool, reason
     assert "stepper" not in html and "alert" not in html and "reasoning" not in html
 
 
+def test_load_progress_derived_not_current(client: TestClient, app: FastAPI) -> None:
+    """Check that a poll gets no `HX-Refresh` while the site serves "loading" with no job running (`serves_loading`).
+
+    That's while the ready generation's derived database isn't current, so the page would only reload to "loading".
+    """
+    run_job(client, app)
+    for file in (app.state.settings.data_dir / DERIVED_DIR).iterdir():
+        file.unlink()
+    assert "<h1>Loading the ontology</h1>" in client.get("/example.org/onto").text
+    response = client.get(LOAD_PROGRESS, headers=HTMX)
+    assert response.status_code == 200
+    assert "HX-Refresh" not in response.headers
+    assert 'class="stepper"' not in response.text
+
+
+def test_load_progress_job_state_unreadable(
+    client: TestClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Check that a poll whose job state can't be read gets the fragment without progress or `HX-Refresh`, not a 500.
+
+    The site may still be loading, so the page polls on rather than reloading.
+    """
+    run_job(client, app)
+    current = app.state.jobs.current
+    calls: list[int] = []
+    fail_at = 0
+
+    async def failing_current() -> JobState:
+        calls.append(1)
+        if len(calls) == fail_at:
+            raise sqlite3.OperationalError("database is locked")
+        return await current()
+
+    monkeypatch.setattr(app.state.jobs, "current", failing_current)
+    assert client.get(LOAD_PROGRESS, headers=HTMX).headers["HX-Refresh"] == "true"
+    fail_at, calls[:] = len(calls), []  # the last read, the route's
+    response = client.get(LOAD_PROGRESS, headers=HTMX)
+    assert len(calls) == fail_at
+    assert response.status_code == 200
+    assert "HX-Refresh" not in response.headers
+    assert response.headers["Cache-Control"] == "no-store"
+    assert 'id="load-progress"' in response.text
+    assert 'class="stepper"' not in response.text
+    assert "Couldn't read the job state" in caplog.text
+
+
 def test_loading_without_job_progress(client: TestClient, app: FastAPI) -> None:
     """Check that a "loading" page served while no job runs (another worker's rebuild) shows no progress."""
     run_job(client, app)
