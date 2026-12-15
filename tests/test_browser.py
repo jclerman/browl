@@ -781,6 +781,27 @@ def test_upload_without_javascript(page: Page, status_server: LiveServer) -> Non
     assert status_server.call(status_server.app.state.jobs.current()).generation == 1
 
 
+def test_file_picker_takes_clicks_on_its_button(page: Page, status_server: LiveServer) -> None:
+    """Check that only the file picker's button takes clicks: one to its right, in the picker's box, doesn't (#222).
+
+    That's a click over "No file chosen" or spare room. Whether a click reaches the picker is checked by hit testing,
+    which is what decides it: a chooser opened by a click to the right could arrive after the button's, and couldn't
+    be told apart.
+    """
+    page.set_viewport_size(WIDE)
+    page.goto(f"{status_server.url}{UPLOAD}")
+    field = box(page.locator("#ontology"))
+    middle = field["y"] + field["height"] / 2
+    hit = "([x, y]) => document.elementFromPoint(x, y)?.id ?? null"
+    assert field["width"] > 200  # room to the button's right, which is under 10em
+    for x in (field["x"] + field["width"] / 2, field["x"] + field["width"] - 5):
+        assert page.evaluate(hit, [x, middle]) != "ontology"
+    assert page.evaluate(hit, [field["x"] + 10, middle]) == "ontology"
+    with page.expect_file_chooser() as chooser:
+        page.mouse.click(field["x"] + 10, middle)
+    assert chooser.value.element.get_attribute("id") == "ontology"
+
+
 # The page frame (P-14a, DESIGN.md §2.9)
 
 TREES = [tree.label for tree in browl.pages.TREES]
@@ -848,7 +869,7 @@ def test_navigation_menu_narrow(page: Page, server: LiveServer) -> None:
     nav = page.get_by_role("navigation", name="Site")
     classes = nav.get_by_role("link", name="Classes")
     expect(classes).to_be_hidden()
-    nav.get_by_text("Browse").click()
+    nav.get_by_text("Browse", exact=True).click()
     for label in TREES:
         expect(nav.get_by_role("link", name=label)).to_be_visible()
     assert_fits(page)
@@ -865,12 +886,148 @@ def test_navigation_bar_sticky(page: Page, server: LiveServer) -> None:
     assert (box["x"], box["y"], box["width"]) == (0, 0, NARROW["width"])
 
 
-@pytest.mark.parametrize(("scheme", "background"), [("light", "rgb(246, 245, 241)"), ("dark", "rgb(26, 28, 30)")])
-def test_theme_follows_browser(page: Page, server: LiveServer, scheme: str, background: str) -> None:
+BACKGROUNDS = {"light": "rgb(246, 245, 241)", "dark": "rgb(26, 28, 30)"}
+"""The page's background, `--bg`, in each theme."""
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_theme_follows_browser(page: Page, server: LiveServer, scheme: str) -> None:
     """Check that the palette follows the browser's color scheme."""
     page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
     page.goto(f"{server.url}/example.org/thing")
-    assert page.evaluate("getComputedStyle(document.body).backgroundColor") == background
+    assert page.evaluate("getComputedStyle(document.body).backgroundColor") == BACKGROUNDS[scheme]
+
+
+# The theme switch (#274)
+
+THEME_KEY = "browl.theme"
+"""Where `static/theme.js` keeps the chosen theme in localStorage."""
+
+THEME_NAMES = {"auto": "Automatic theme (the browser's setting)", "light": "Light theme", "dark": "Dark theme"}
+"""The theme switch's radios' names, by value."""
+
+OTHER = {"light": "dark", "dark": "light"}
+
+
+def theme_switch(page: Page) -> Locator:
+    """Return the bar's theme switch, a group of radios."""
+    return page.get_by_role("group", name="Theme")
+
+
+def theme_radio(page: Page, theme: str) -> Locator:
+    """Return one of the theme switch's radios: "auto", "light" or "dark"."""
+    return theme_switch(page).get_by_role("radio", name=THEME_NAMES[theme])
+
+
+def choose_theme(page: Page, theme: str) -> None:
+    """Choose a theme on the switch, by clicking its icon, the radio's label."""
+    radio = page.get_by_role("radio", name=THEME_NAMES[theme])  # relative to the label
+    theme_switch(page).locator("label").filter(has=radio).click()
+
+
+def stored_theme(page: Page) -> str | None:
+    """Return the theme kept in localStorage, or None."""
+    result: str | None = page.evaluate(f"localStorage.getItem('{THEME_KEY}')")
+    return result
+
+
+def expect_theme(page: Page, theme: str | None, background: str) -> None:
+    """Check the page's `data-theme`, None for none, its background, one of `BACKGROUNDS`, and the radio checked."""
+    root = page.locator("html")
+    if theme is None:
+        expect(root).not_to_have_attribute("data-theme", re.compile(".*"))
+    else:
+        expect(root).to_have_attribute("data-theme", theme)
+    expect(page.locator("body")).to_have_css("background-color", BACKGROUNDS[background])
+    expect(theme_radio(page, theme or "auto")).to_be_checked()
+
+
+@NO_JS
+def test_theme_switch_hidden_without_javascript(page: Page, server: LiveServer) -> None:
+    """Check that, without JavaScript, the theme switch is hidden, and the theme follows the browser."""
+    page.emulate_media(color_scheme="dark")
+    page.goto(f"{server.url}/example.org/thing")
+    expect(page.locator("#theme-switch")).to_be_hidden()
+    expect(page.locator("body")).to_have_css("background-color", BACKGROUNDS["dark"])
+
+
+@pytest.mark.parametrize("size", [WIDE, NARROW], ids=["wide", "narrow"])
+def test_theme_switch_shown(page: Page, server: LiveServer, size: dict[str, int]) -> None:
+    """Check that, with JavaScript, the theme switch is shown in the bar, on "auto", and the page fits."""
+    page.set_viewport_size(size)
+    page.goto(f"{server.url}/example.org/thing")
+    expect(theme_switch(page)).to_be_visible()
+    expect_theme(page, None, "light")
+    assert_fits(page)
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_theme_overrides_browser(page: Page, server: LiveServer, theme: str) -> None:
+    """Check that a theme chosen applies over the browser's opposite setting, and persists across reloads, pages."""
+    page.emulate_media(color_scheme=OTHER[theme])  # type: ignore[arg-type]
+    page.goto(f"{server.url}/example.org/thing")
+    expect_theme(page, None, OTHER[theme])
+    choose_theme(page, theme)
+    expect_theme(page, theme, theme)
+    assert stored_theme(page) == theme
+    page.reload()
+    expect_theme(page, theme, theme)
+    page.goto(f"{server.url}/_browl/tree/classes")
+    expect_theme(page, theme, theme)
+
+
+def test_theme_applied_before_drawn(page: Page, server: LiveServer) -> None:
+    """Check that a remembered theme is set on `<html>` before the body is parsed, so the first paint uses it."""
+    page.add_init_script(f"localStorage.setItem('{THEME_KEY}', 'dark')")
+    page.add_init_script(
+        "new MutationObserver((changes, observer) => { if (document.body) { window.themeAtBody ="
+        " document.documentElement.dataset.theme ?? null; observer.disconnect(); } })"
+        ".observe(document, { childList: true, subtree: true });"
+    )
+    page.emulate_media(color_scheme="light")
+    page.goto(f"{server.url}/example.org/thing")
+    expect_theme(page, "dark", "dark")
+    assert page.evaluate("window.themeAtBody") == "dark"
+
+
+def test_theme_auto(page: Page, server: LiveServer) -> None:
+    """Check that "auto" drops the chosen theme and forgets it, and follows the browser's setting as it changes."""
+    page.emulate_media(color_scheme="light")
+    page.goto(f"{server.url}/example.org/thing")
+    choose_theme(page, "dark")
+    expect_theme(page, "dark", "dark")
+    choose_theme(page, "auto")
+    expect_theme(page, None, "light")
+    assert stored_theme(page) is None
+    page.emulate_media(color_scheme="dark")
+    expect_theme(page, None, "dark")
+    page.reload()
+    expect_theme(page, None, "dark")
+
+
+def test_theme_follows_other_tab(page: Page, server: LiveServer) -> None:
+    """Check that another open page follows a theme chosen on this one, and "auto" after it (storage events)."""
+    page.emulate_media(color_scheme="light")
+    other = page.context.new_page()
+    other.emulate_media(color_scheme="light")
+    other.goto(f"{server.url}/_browl/tree/classes")
+    page.goto(f"{server.url}/example.org/thing")
+    choose_theme(page, "dark")
+    expect_theme(other, "dark", "dark")
+    choose_theme(page, "auto")
+    expect_theme(other, None, "light")
+
+
+def test_theme_keyboard(page: Page, server: LiveServer) -> None:
+    """Check that the arrow keys move between the switch's radios, choosing each theme, as in any radio group."""
+    page.emulate_media(color_scheme="light")
+    page.goto(f"{server.url}/example.org/thing")
+    theme_radio(page, "auto").focus()
+    for key, theme in [("ArrowRight", "light"), ("ArrowRight", "dark"), ("ArrowLeft", "light"), ("ArrowUp", "auto")]:
+        page.keyboard.press(key)
+        expect(theme_radio(page, theme)).to_be_focused()
+        expect_theme(page, None if theme == "auto" else theme, "light" if theme == "auto" else theme)
+    assert stored_theme(page) is None
 
 
 def test_hash_script_under_policy(page: Page, server: LiveServer) -> None:
@@ -1243,7 +1400,9 @@ def test_tab_keyboard(page: Page, server: LiveServer) -> None:
     Only the selected tab is in the Tab sequence, and focus entering the list lands on it.
     """
     page.goto(f"{server.url}/example.org/plain?tab=usage")
-    page.locator(".entity-iri summary").focus()  # the last stop before the tabs
+    page.locator(".entity-iri summary").focus()
+    page.keyboard.press(tab_key(page))
+    expect(one_page_toggle(page)).to_be_focused()  # at the header's end, the last stop before the tabs
     page.keyboard.press(tab_key(page))
     expect(tab(page, "Usage")).to_be_focused()
     requests = record_panels(page)
@@ -1264,8 +1423,6 @@ def test_tab_keyboard(page: Page, server: LiveServer) -> None:
     assert page.evaluate("window.spaceKept") is False  # Space doesn't also scroll the page
     expect(tab(page, "Usage")).to_have_attribute("tabindex", "0")
     expect(tab(page, "Overview")).to_have_attribute("tabindex", "-1")
-    page.keyboard.press(tab_key(page))
-    expect(one_page_toggle(page)).to_be_focused()  # at the tab bar's end
     page.keyboard.press(tab_key(page))
     expect(page.get_by_role("tabpanel")).to_be_focused()
 
@@ -1959,7 +2116,8 @@ def test_cards_printed(page: Page, varied: LiveServer) -> None:
 def assert_card(page: Page, card: Locator, scheme: str) -> None:
     """Check that an element is a card: on the surface, not the page; its edge an inset ring; no border; rounded.
 
-    Light, it has a faint shadow; dark, none. A fieldset's legend is inside it, not on its edge.
+    Light, it has a faint shadow; dark, none, or a transparent one (`light-dark()` takes colors only, so the dark
+    theme's shadow is drawn in `transparent`). A fieldset's legend is inside it, not on its edge.
     """
     look = """(each) => { const style = getComputedStyle(each);
         return [style.backgroundColor, style.outlineStyle, style.outlineWidth, style.outlineColor, style.outlineOffset,
@@ -1971,7 +2129,7 @@ def assert_card(page: Page, card: Locator, scheme: str) -> None:
     ring = token_color(page, "card-ring")
     assert card.evaluate(look) == [surface, "solid", "1px", ring, "-1px", *["0px"] * 4, "8px", "8px"]
     shadow = card.evaluate("(each) => getComputedStyle(each).boxShadow")
-    assert (shadow == "none") is (scheme == "dark")
+    assert (shadow == "none" or shadow.startswith("rgba(0, 0, 0, 0) ")) is (scheme == "dark")
     legend = card.locator(":scope > legend")
     if legend.count():  # its text below the card's top padding, as a fieldset's box includes a legend on its edge
         padding = "(each) => parseFloat(getComputedStyle(each).paddingTop)"
@@ -2193,15 +2351,35 @@ def test_toggle_remembered(page: Page, varied: LiveServer) -> None:
 
 @pytest.mark.parametrize("entity", [FEW, MANY])
 def test_toggle_keeps_header(page: Page, varied: LiveServer, entity: str) -> None:
-    """Check that the toggle doesn't move the header's name, type or IRI, whether or not the page then scrolls."""
+    """Check that the toggle, and back, doesn't move the header's name, type, IRI or itself, scrolling or not."""
     page.set_viewport_size(WIDE)
     page.goto(f"{varied.url}/example.org/{entity}")
-    parts = [page.locator(each) for each in ("main h1", ".entity-type", ".entity-iri summary")]
+    parts = [page.locator(each) for each in ("main h1", ".entity-type", ".entity-iri summary", ".one-page-toggle")]
     before = [box(each) for each in parts]
     one_page_toggle(page).check()
     if entity == MANY:
         expect_one_page(page)
     assert [box(each) for each in parts] == before
+    one_page_toggle(page).uncheck()
+    assert [box(each) for each in parts] == before
+
+
+def test_toggle_stays_put(page: Page, trees: LiveServer) -> None:
+    """Check that the toggle stays put when the one-page view puts the hierarchy column above the tabs (#223).
+
+    That moves the tab bar down, and the toggle with it when it was in the tab bar; it's in the header now.
+    """
+    page.set_viewport_size(WIDE)
+    page.goto(f"{trees.url}/Bottom")
+    toggle, column, tab_bar = (page.locator(each) for each in (".one-page-toggle", ".hierarchy-column", ".tab-bar"))
+    before, bar = box(toggle), box(tab_bar)
+    assert box(column)["y"] == bar["y"]  # beside the tabs
+    one_page_toggle(page).check()
+    assert box(tab_bar)["y"] >= box(column)["y"] + box(column)["height"]  # under the column now
+    assert box(toggle) == before
+    one_page_toggle(page).uncheck()
+    assert box(tab_bar) == bar
+    assert box(toggle) == before
 
 
 @NO_JS
@@ -4616,8 +4794,8 @@ SHORTCUT_KEY = "browl.slashShortcut"
 
 
 def shortcut_setting(page: Page) -> Locator:
-    """Return the search page's "Press / to search" checkbox."""
-    return page.get_by_role("group", name="Keyboard").get_by_role("checkbox", name="Press / to search")
+    """Return the search page's "Press / to search" switch, a checkbox with `role="switch"`."""
+    return page.get_by_role("group", name="Keyboard").get_by_role("switch", name="Press / to search")
 
 
 def expect_shortcut(page: Page, on: bool) -> None:
@@ -4864,6 +5042,15 @@ def expect_row(page: Page, note: str, buttons: list[str], show: bool = False) ->
     shown = saved_row(page).locator("button:visible")
     expect(shown).to_have_text(buttons)
     expect(saved_row(page).get_by_role("link", name="Show")).to_be_visible(visible=show)
+
+
+def test_hidden_button_stays_hidden(page: Page, searchable: LiveServer) -> None:
+    """Check that a `.button` with `hidden` stays hidden, which its `display` would undo: "Clear", none saved (#222)."""
+    page.goto(f"{searchable.url}/_browl/search")
+    expect(row_button(page, APPLY)).to_be_visible()
+    clear = page.locator("#clear-filters")
+    expect(clear).to_have_attribute("hidden", "")
+    expect(clear).to_have_css("display", "none")
 
 
 def test_saved_filters_used_from_other_pages(page: Page, searchable: LiveServer) -> None:

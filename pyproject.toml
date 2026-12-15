@@ -117,6 +117,7 @@ rdflib = "^7.6.0"
 scipy = "^1.18.1"
 scipy-stubs = "^1.18.1.1"
 types-authlib = "^1.9.10.20261123"
+tinycss2 = "^1.5.1"
 
 [tool.pytest]
 # An xfail test that unexpectedly passes is a failure, not a silent pass.

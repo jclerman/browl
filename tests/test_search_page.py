@@ -786,15 +786,16 @@ def test_query_kept_in_box(client: TestClient, text: str) -> None:
 def test_page_filters_belong_to_the_bar(client: TestClient) -> None:
     """Check that the search page's one box is the bar's, holding its query, and that its filters belong to its form.
 
-    Its setting kept in the browser, "Press / to search", doesn't: it has no name, and no `form=`.
+    Its setting kept in the browser, "Press / to search", doesn't: it has no name, and no `form=`. Nor do the bar's
+    theme switch's radios, named `theme`, which are kept in the browser too.
     """
     text = client.get(SEARCH, params=[("q", "myo"), ("property", LABEL)]).text
     assert 'id="search-text"' not in text
     assert re.search(r'<input id="site-search-box"[^>]*value="myo"', text)
-    inputs = re.findall(r'<input type="(?:checkbox|radio)" name="\w+"[^>]*>', text)
+    inputs = re.findall(r'<input type="(?:checkbox|radio)" name="(?!theme")\w+"[^>]*>', text)
     assert inputs and all('form="site-search"' in tag for tag in inputs)
-    assert '<input type="checkbox" id="slash-shortcut" autocomplete="off" checked>' in text
-    assert '<button type="submit" form="site-search">Search</button>' in text
+    assert '<input type="checkbox" role="switch" id="slash-shortcut" autocomplete="off" checked>' in text
+    assert '<button type="submit" form="site-search" class="button primary">Search</button>' in text
 
 
 GO = "http://purl.obolibrary.org/obo/GO_"
