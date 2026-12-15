@@ -70,6 +70,7 @@
   --meta-row: 1.5rem;
   --header-height: calc(var(--title-height) + var(--meta-row));
   --stepper-width: 60rem; /* the load's stepper, and the details below it */
+  --control-height: 1.75rem; /* a button's, a text box's and the pager's, a touch target */
 }
 
 :root[data-theme="light"] {
@@ -182,7 +183,7 @@ input[type="file"]::file-selector-button {
   display: inline-flex;
   align-items: center;
   gap: 0.4em;
-  min-height: 1.75rem;
+  min-height: var(--control-height);
   padding: 0.25em 0.75em; /* a long label wraps, on a phone at a raised font size */
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -263,8 +264,9 @@ input[type="file"]::file-selector-button {
 }
 
 input[type="text"],
-input[type="email"] {
-  min-height: 1.75rem;
+input[type="email"],
+.pager input[type="number"] {
+  min-height: var(--control-height);
   padding: 0 0.5em;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -274,7 +276,8 @@ input[type="email"] {
 }
 
 input[type="text"]:focus-visible,
-input[type="email"]:focus-visible {
+input[type="email"]:focus-visible,
+.pager input[type="number"]:focus-visible {
   border-color: var(--accent);
   outline: 1px solid var(--accent);
 }
@@ -1252,7 +1255,7 @@ code {
 .entity-header {
   display: grid;
   grid-area: header;
-  grid-template-columns: fit-content(40%) minmax(0, 1fr) auto;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr); /* and the toggle's, where it's shown (below) */
   /* The name, the CURIE's line, then room for types that wrap below them. Fixed in the frame; in print, the opened IRI
      takes room. */
   grid-template-rows: auto minmax(var(--meta-row), auto) 1fr;
@@ -1341,14 +1344,16 @@ code {
   display: none; /* without JS, which they need */
 }
 
-/* Icon controls (the copy buttons, the pager's arrows) share one hover: the accent, on a tint of it. */
+/* Icon controls (the copy buttons, the pager's arrows) share one hover and focus ring: the accent, on a tint of it. */
 .copy-button:hover,
-.copy-button:focus-visible {
+.copy-button:focus-visible,
+a.pager-arrow:hover {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--accent);
 }
 
-.copy-button:focus-visible {
+.copy-button:focus-visible,
+a.pager-arrow:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 0;
 }
@@ -1439,11 +1444,8 @@ code {
   grid-row: 2;
   grid-column: 3;
   align-self: center;
-  align-items: center;
-  gap: var(--sp-1);
   color: var(--muted);
   font-size: var(--text-sm);
-  cursor: pointer;
 }
 
 .tabs {
@@ -1863,7 +1865,7 @@ code {
 /* The pager (DESIGN.md §2.9, Pager): ‹ Page [n] of N ›, bare arrow icons either side of a compact page box, in which
    Enter goes to the page. */
 .pager {
-  --pager-size: 1.75rem;
+  --pager-size: var(--control-height);
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-2);
@@ -1895,15 +1897,6 @@ code {
   text-decoration-line: none; /* an icon: its hover tint shows it's a control */
 }
 
-a.pager-arrow:hover {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-}
-
-a.pager-arrow:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 0;
-}
-
 .pager-off {
   /* ‹ on the first page, › on the last: there, so nothing moves from page to page; fainter than the muted label */
   color: color-mix(in srgb, var(--muted) 45%, transparent);
@@ -1914,11 +1907,6 @@ a.pager-arrow:focus-visible {
   width: calc(max(var(--digits), 2) * 1ch + 1.25em); /* --digits: the page count's */
   height: var(--pager-size);
   padding: 0 0.4em;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--fg);
-  font: inherit;
   text-align: center;
   appearance: textfield; /* no spin buttons: the arrows page */
 }
@@ -1927,11 +1915,6 @@ a.pager-arrow:focus-visible {
 .pager input[type="number"]::-webkit-outer-spin-button {
   margin: 0;
   appearance: none;
-}
-
-.pager input[type="number"]:focus-visible {
-  border-color: var(--accent);
-  outline: 1px solid var(--accent);
 }
 
 /* Hierarchy trees (U-7, U-17): nested lists, each level indented; a toggle before each node with children, ▸ closed
@@ -2067,6 +2050,10 @@ a.pager-arrow:focus-visible {
   @media screen and (width >= 40rem) and (height >= 36rem) {
     .one-page-toggle {
       display: inline-flex;
+    }
+
+    .entity-header {
+      grid-template-columns: fit-content(40%) minmax(0, 1fr) auto;
     }
 
     body:has(.entity-page):not(:has(#one-page:checked)) {

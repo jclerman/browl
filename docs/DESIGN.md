@@ -2586,17 +2586,18 @@ too (P-38), and the JSON API's (P-33).
   viewers' page boxes; there's no Go button: one hidden until focused failed to take a mouse click in Safari, and
   shifted › as it appeared. Chosen over a segmented control, ‹ | n / N | ›, which read less clearly. The admin pages'
   text boxes take the page box's look (#222).
-- **Buttons** (#222): one style, `.button`, on native `<button>`s, at the text's size, `--radius-sm`, at least 1.75rem
-  high, the pager's touch target. A secondary button, for most, is the card's surface with a `--border` edge and the
-  text's color; hovered, a faint accent tint and edge. A primary button, for a form's main action (Search, Upload, Add,
-  Create), has the accent's edge and text, on an 8% tint of it, deeper on hover and when pressed, up to 14%, where the
-  text is still AA in the dark theme; chosen over a solid accent fill, which was too loud beside the soft palette, and
-  over the tint alone, whose edge, mixed with the fill, read as more muted than a secondary button. A button that
-  removes something (Remove, Revoke) is secondary, with its text in `--danger`, and its own danger tints when hovered or
-  pressed. The file picker's button (`::file-selector-button`) takes the secondary style, and only the button takes
-  clicks (`pointer-events`), as browsers give the whole box a fixed width. A file dropped anywhere on the upload form
-  goes in the picker (`static/upload.js`), rather than the browser opening it. Icon controls, the copy buttons and the
-  pager's arrows, share one hover: the accent, on a 12% tint of it. The sign-out button keeps its link look.
+- **Buttons** (#222): one style, `.button`, on native `<button>`s, at the text's size, `--radius-sm`, at least
+  `--control-height` (1.75rem) high, as are the text boxes and the pager's touch targets. A secondary button, for most,
+  is the card's surface with a `--border` edge and the text's color; hovered, a faint accent tint and edge. A primary
+  button, for a form's main action (Search, Upload, Add, Create), has the accent's edge and text, on an 8% tint of it,
+  deeper on hover and when pressed, up to 14%, where the text is still AA in the dark theme; chosen over a solid accent
+  fill, which was too loud beside the soft palette, and over the tint alone, whose edge, mixed with the fill, read as
+  more muted than a secondary button. A button that removes something (Remove, Revoke) is secondary, with its text in
+  `--danger`, and its own danger tints when hovered or pressed. The file picker's button (`::file-selector-button`)
+  takes the secondary style, and only the button takes clicks (`pointer-events`), as browsers give the whole box a fixed
+  width. A file dropped anywhere on the upload form goes in the picker (`static/upload.js`), rather than the browser
+  opening it. Icon controls, the copy buttons and the pager's arrows, share one hover: the accent, on a 12% tint of it.
+  The sign-out button keeps its link look.
 - **Checkboxes and radios** (#223): native, in the accent color (`accent-color`), so they match the theme in both.
 - **Switches** (#223): a setting that's on or off, "Scroll as one page" and "Press / to search", is a switch: a native
   checkbox with `role="switch"`, so screen readers say "on" and "off", drawn (`appearance: none`) as a pill track whose

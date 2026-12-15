@@ -2511,6 +2511,21 @@ def test_toggle_stays_put(page: Page, trees: LiveServer) -> None:
     assert box(toggle) == before
 
 
+@pytest.mark.parametrize("media", ["narrow", "print"])
+def test_header_no_toggle_column(page: Page, varied: LiveServer, media: str) -> None:
+    """Check that where the toggle is hidden, in narrow windows and print, the header keeps no column for it (#275).
+
+    The name then reaches the header's end, with no gap left for the toggle's column.
+    """
+    page.set_viewport_size(NARROW if media == "narrow" else WIDE)
+    page.goto(f"{varied.url}/example.org/{FEW}")
+    if media == "print":
+        page.emulate_media(media="print")
+    expect(page.locator(".one-page-toggle")).to_be_hidden()
+    name, header = box(page.locator("main h1")), box(page.locator(".entity-header"))
+    assert abs(name["x"] + name["width"] - header["x"] - header["width"]) < 1
+
+
 @NO_JS
 def test_toggle_without_javascript(page: Page, varied: LiveServer) -> None:
     """Check that, without JavaScript, the toggle still gives the one-page view, though it isn't remembered."""
