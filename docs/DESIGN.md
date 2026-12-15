@@ -2512,8 +2512,9 @@ too (P-38), and the JSON API's (P-33).
   too. So the visitor gets the autocomplete with the filters, and never two boxes. On a large enough window, the
   headings share a row, "Search" over the filters and "Results" over a panel of the hits, and the filters and the panel
   each scroll within the window, as an entity page fills it (U-30), so the filters stay in view while the results
-  scroll; otherwise they stack and the page scrolls as one. The bar links to the page, "Advanced search", beside the
-  box, so its filters can be set before searching; the autocomplete's "All results…" opens it too.
+  scroll; otherwise they stack, each filter card filling its row so they share one width (#224), and the page
+  scrolls as one. The bar links to the page, "Advanced search", beside the box, so its filters can be set before
+  searching; the autocomplete's "All results…" opens it too.
 - **Saved filters** (U-48, P-43). There's one box, but a search from the results page uses the page's filters, and
   one from any other page uses none. The results page saves the filters as checked for searches from other pages, on
   request; using filters there saves nothing, so a one-off search never narrows the others unnoticed.
@@ -2619,6 +2620,13 @@ too (P-38), and the JSON API's (P-33).
   through in the page's color. The hierarchy column's drag handle keeps its 1px line beside the card, marking the one
   border that can be dragged, unlike the gap between the Overview's two cards. Chosen over borderless panels (a heading
   over a hairline), compared side by side in #175's prototype.
+- **Card titles** (#224): a fieldset card, the search filters' groups and the upload form's Reasoner group, keeps its
+  fieldset and legend, so screen readers name each group by it; the legend sits inside the card as its title, at a
+  panel heading's size and weight (1rem, semibold), any hint ("(none checked: all)") small and muted. Within the
+  Properties card, the two groups' legends ("Names, IDs, and synonyms", "Other properties") are small, muted and
+  uppercase, a level below. Chosen over small uppercase for the cards' legends too, which would have needed the
+  groups' legends demoted to tell them apart, and over the earlier body-size legends, compared side by side in #224's
+  prototype.
 - Plain CSS with custom properties for the colors, type sizes, spacing and radii, so each can be tuned in one place.
   No CSS framework.
 

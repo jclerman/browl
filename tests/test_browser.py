@@ -2251,6 +2251,31 @@ def token_color(page: Page, token: str) -> str:
     return result
 
 
+def token_size(page: Page, token: str) -> str:
+    """Return a size custom property's value as the browser computes a font size, e.g. `13px`."""
+    result: str = page.evaluate(
+        """(token) => { const probe = document.createElement('span'); probe.style.fontSize = `var(--${token})`;
+        document.body.append(probe); const value = getComputedStyle(probe).fontSize; probe.remove(); return value; }""",
+        token,
+    )
+    return result
+
+
+def expect_card_title(page: Page, legend: Locator) -> None:
+    """Check that a fieldset card's legend is its title, styled as a panel heading (#224).
+
+    A panel heading's size (`--text-md`) and weight (an `h2`'s), in the text's color, not transformed.
+    """
+    heading_weight = page.evaluate(
+        """() => { const probe = document.createElement('h2'); document.body.append(probe);
+        const value = getComputedStyle(probe).fontWeight; probe.remove(); return value; }"""
+    )
+    expect(legend).to_have_css("font-size", token_size(page, "text-md"))
+    expect(legend).to_have_css("font-weight", heading_weight)
+    expect(legend).to_have_css("color", token_color(page, "fg"))
+    expect(legend).to_have_css("text-transform", "none")
+
+
 def test_cards_printed(page: Page, varied: LiveServer) -> None:
     """Check that printed, where backgrounds and shadows aren't, a card's edge is a border's color, with no shadow."""
     page.goto(f"{varied.url}/example.org/{FEW}")
@@ -2382,16 +2407,56 @@ def test_cards_look(page: Page, trees: LiveServer, scheme: str, path: str, selec
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["wide", "narrow"])
 def test_search_cards_look(page: Page, searchable: LiveServer, scheme: str, size: dict[str, int]) -> None:
-    """Check that the search filters' groups, each, and the results are cards, beside each other or stacked."""
+    """Check that the search filters' groups, each, and the results are cards, beside each other or stacked.
+
+    Each group's legend is its title, at a panel heading's size and weight in the text's color, its hint small and
+    muted; the properties' two groups' legends, within it, are small, muted and uppercase (#224).
+    """
     page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
     page.set_viewport_size(size)
     page.goto(f"{searchable.url}/_browl/search?q=item")
     groups = page.locator(".search-filters > fieldset")
     expect(groups).to_have_count(3)
+    muted = token_color(page, "muted")
     for group in groups.all():
         assert_card(page, group, scheme)
-        expect(group.locator(":scope > legend")).to_have_css("font-weight", "600")
+        expect_card_title(page, group.locator(":scope > legend"))
+    hints = page.locator(".search-filters > fieldset > legend small")
+    expect(hints).to_have_count(2)
+    for hint in hints.all():
+        expect(hint).to_have_css("color", muted)
+        expect(hint).to_have_css("font-size", token_size(page, "text-sm"))
+        expect(hint).to_have_css("font-weight", "400")
+    subgroups = page.locator(".property-group > legend")
+    expect(subgroups).to_have_count(2)
+    for subgroup in subgroups.all():
+        expect(subgroup).to_have_css("font-size", token_size(page, "text-xs"))
+        expect(subgroup).to_have_css("text-transform", "uppercase")
+        expect(subgroup).to_have_css("color", muted)
     assert_card(page, page.locator(".results-body"), scheme)
+
+
+def test_filter_groups_named_by_legends(page: Page, searchable: LiveServer) -> None:
+    """Check that screen readers name each search filter group, and each properties' group, by its legend (#224)."""
+    page.goto(f"{searchable.url}/_browl/search?q=item")
+    for name in (
+        "Entity types (none checked: all)",
+        "Properties (none checked: names, IDs, and synonyms)",
+        "Names, IDs, and synonyms",
+        "Other properties",
+        "Values",
+    ):
+        expect(page.get_by_role("group", name=name, exact=True)).to_have_count(1)
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_upload_card_title(page: Page, trees: LiveServer, scheme: str) -> None:
+    """Check that the upload form's Reasoner group is named by its legend, its card's title (#224)."""
+    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.goto(f"{trees.url}/_browl/admin/upload")
+    group = page.get_by_role("group", name="Reasoner", exact=True)
+    expect(group).to_have_count(1)
+    expect_card_title(page, group.locator(":scope > legend"))
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
@@ -2444,26 +2509,23 @@ def test_results_head_on_card_surface(page: Page, searchable: LiveServer, scheme
     assert head.evaluate("(each) => getComputedStyle(each).backgroundColor") == token_color(page, "surface")
 
 
-@pytest.mark.parametrize("size", [WIDE, NARROW], ids=["beside", "stacked"])
+@pytest.mark.parametrize(
+    "size", [WIDE, NARROW, {"width": 320, "height": 700}], ids=["beside", "stacked", "stacked-320"]
+)
 def test_search_filters_layout(page: Page, searchable: LiveServer, size: dict[str, int]) -> None:
-    """Check the search filters' groups: blocks the column's width beside the results, else side by side as they fit.
+    """Check the search filters' groups: blocks beside the results, else a flexbox; one to a row on a phone.
 
-    Either way, 16px apart, whether one is beside or below the one before.
+    Either way, each fills its row, so their right edges line up (#224), 16px below the one before.
     """
     page.set_viewport_size(size)
     page.goto(f"{searchable.url}/_browl/search?q=item")
     filters = page.locator(".search-filters")
     groups = [box(each) for each in page.locator(".search-filters > fieldset").all()]
-    if size == WIDE:
-        assert filters.evaluate("(each) => getComputedStyle(each).display") == "block"
-        assert {round(each["width"]) for each in groups} == {round(box(filters)["width"])}
-    else:
-        assert filters.evaluate("(each) => getComputedStyle(each).display") == "flex"
+    expected = "block" if size == WIDE else "flex"
+    assert filters.evaluate("(each) => getComputedStyle(each).display") == expected
+    assert {round(each["width"]) for each in groups} == {round(box(filters)["width"])}
     for before, after in itertools.pairwise(groups):
-        if abs(after["y"] - before["y"]) < 1:
-            assert abs(after["x"] - (before["x"] + before["width"]) - 16) < 1
-        else:
-            assert abs(after["y"] - (before["y"] + before["height"]) - 16) < 1
+        assert abs(after["y"] - (before["y"] + before["height"]) - 16) < 1
 
 
 def expect_one_page(page: Page) -> None:
@@ -5905,7 +5967,7 @@ def test_search_page_stacked_when_narrow(page: Page, searchable: LiveServer) -> 
     assert form is not None and results is not None
     assert results["y"] >= form["y"] + form["height"]
     properties = page.locator(".search-properties")
-    expect(properties).to_have_css("max-height", "256px")  # a box of its own; beside the results, the filters scroll
+    expect(properties).to_have_css("max-height", "320px")  # a box of its own; beside the results, the filters scroll
     page.set_viewport_size({"width": 1200, "height": 700})
     expect(properties).to_have_css("max-height", "none")
 
