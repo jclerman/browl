@@ -116,9 +116,16 @@ async def release(event: asyncio.Event) -> None:
 
 
 def start_endless_job(server: LiveServer) -> None:
-    """Start a load job that stays in its loading stage until the app shuts down."""
-    server.app.state.jobs.register(Stage.LOADING, gate(asyncio.Event()))
+    """Start a load job, and return once it's in its loading stage, where it stays until the app shuts down."""
+    reached = threading.Event()
+
+    async def stage(context: JobContext) -> None:
+        reached.set()
+        await asyncio.Event().wait()
+
+    server.app.state.jobs.register(Stage.LOADING, stage)
     server.call(server.app.state.jobs.start())
+    assert reached.wait(WAIT_S)
 
 
 def serve_routing(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
@@ -6630,6 +6637,24 @@ def open_suggestions(page: Page, serve: Callable[[FastAPI], LiveServer], monkeyp
     expect(box).to_have_attribute("aria-activedescendant", "search-option-0")
 
 
+@scans("autocomplete, no matches")
+def open_no_matches(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Type in the search box what nothing matches, which lists "No matches" and "All results…"."""
+    typed(page, serve_search(serve), "qqq")
+    expect(page.get_by_role("option", name="No matches")).to_be_visible()
+
+
+@scans("narrow, menu open")
+def open_narrow(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open an entity page in a phone's width, its hierarchy column above the tabs, and open the bar's Browse menu."""
+    page.set_viewport_size(NARROW)
+    page.goto(f"{serve_trees(serve).url}/Bottom")
+    nav = page.get_by_role("navigation", name="Site")
+    nav.get_by_text("Browse", exact=True).click()
+    expect(nav.get_by_role("link", name="Classes")).to_be_visible()
+    expect(hierarchy_column(page)).to_be_visible()
+
+
 @scans("status")
 def open_status(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open the admin status, signed in, after a load that succeeded."""
@@ -6711,6 +6736,7 @@ def open_loading(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch
     start_endless_job(server)
     page.goto(f"{server.url}/example.org/onto")
     expect(page.locator("main h1")).to_have_text("Loading the ontology")
+    expect(page.locator("#load-progress .step-current")).to_be_visible()
 
 
 @scans("not available")
@@ -6777,43 +6803,94 @@ def watch_requests(page: Page) -> tuple[set[Request], list[str]]:
     return pending, urls
 
 
+def axe_violations(page: Page, name: str) -> list[dict[str, Any]]:
+    """Return the violations axe finds on the page as it is, of `AXE_TAGS`' rules, but those `AXE_EXCEPTIONS` allows."""
+    results = Axe().run(page, options={"runOnly": {"type": "tag", "values": AXE_TAGS}, "resultTypes": ["violations"]})
+    return [each for each in results.response["violations"] if (each["id"], name) not in AXE_EXCEPTIONS]
+
+
 def axe_report(violation: dict[str, Any]) -> str:
-    """Return a violation as a message: the rule, axe's help, and each element's selector and how to fix it."""
+    """Return a violation as a message: the rule, axe's help, and each element's selector and how to fix it.
+
+    Not `AxeResults.generate_report`, which reports all of axe's results, so the violations `AXE_EXCEPTIONS` allows too,
+    and for each element its HTML and every failed check's message. The element's selector finds it, and axe's
+    `failureSummary` gives those messages grouped as axe asks for them ("Fix any of the following"), in fewer lines.
+    """
     lines = [f"{violation['id']} ({violation['impact']}): {violation['help']} <{violation['helpUrl']}>"]
     for node in violation["nodes"]:
-        target = " ".join(map(str, node["target"]))
+        # A selector in a shadow DOM is a list, from the host in.
+        target = ", ".join(" >>> ".join(each) if isinstance(each, list) else str(each) for each in node["target"])
         fix = node["failureSummary"].replace("\n", "\n    ")
         lines.append(f"  {target}\n    {fix}")
     return "\n".join(lines)
 
 
+def axe_scan(page: Page, name: str, pending: set[Request]) -> None:
+    """Scan a page or state in `SCANS` in each theme, which the browser's color scheme switches, failing on violations.
+
+    Each theme is checked to have applied, by the page's background, and the page's requests to have finished, as each
+    theme has images of its own. The failure names each theme with violations, and each violation's rule and elements.
+
+    Args:
+        page: The page, in the state to scan.
+        name: The state's name in `SCANS`, which `AXE_EXCEPTIONS` names.
+        pending: The page's requests not yet finished (`watch_requests`).
+    """
+    found: dict[str, list[dict[str, Any]]] = {}
+    for scheme in ("light", "dark"):
+        page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+        expect(page.locator("body")).to_have_css("background-color", BACKGROUNDS[scheme])
+        page_until(page, lambda: not pending, "the page's requests to finish")
+        if violations := axe_violations(page, name):
+            found[scheme] = violations
+    if found:  # not an assert, whose message would add the raw results
+        themes = " and ".join(found) + (" themes" if len(found) > 1 else " theme")
+        lines = [f"axe found violations on {name!r} in the {themes}:"]
+        for scheme, violations in found.items():
+            lines += [f"In the {scheme} theme:", *map(axe_report, violations)]
+        pytest.fail("\n".join(lines))
+
+
 @pytest.mark.parametrize("name", list(SCANS))
-@pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_axe(
-    page: Page,
-    live_server: Callable[[FastAPI], LiveServer],
-    monkeypatch: pytest.MonkeyPatch,
-    scheme: str,
-    name: str,
+    page: Page, live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     """Check that a page or state has no violation of WCAG 2.1 A and AA rules that axe-core finds, in each theme (P-55).
 
-    Each starts with nothing in localStorage, at the default column width. Polls and refreshes are put off, and the
-    page's requests and htmx's swaps finished, so the page doesn't change under the scan. Nothing leaves the machine:
-    axe-playwright-python bundles axe-core, and the pages request only the live server.
+    Each starts with nothing in localStorage, at the default column width, in the light theme. Polls and refreshes are
+    put off, and the page's requests and htmx's swaps finished, so the page doesn't change under the scan. Nothing
+    leaves the machine: axe-playwright-python bundles axe-core, and the pages request only the live server.
     """
     monkeypatch.setattr(browl.admin, "STATUS_POLL_S", QUIET_S)
     monkeypatch.setattr(browl.lookup, "POLL_S", QUIET_S)
     monkeypatch.setattr(browl.pages, "RETRY_AFTER_S", QUIET_S)
     page.set_viewport_size(WIDE)
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme="light")
     pending, urls = watch_requests(page)
     SCANS[name](page, live_server, monkeypatch)
     page_until(page, lambda: not pending, "the page's requests to finish")
-    assert [url for url in urls if urllib.parse.urlsplit(url).hostname != "127.0.0.1"] == []  # needs no network
     expect(page.locator(".htmx-request, .htmx-swapping, .htmx-settling, .htmx-added")).to_have_count(0)
-    expect(page.locator("body")).to_have_css("background-color", BACKGROUNDS[scheme])
-    results = Axe().run(page, options={"runOnly": {"type": "tag", "values": AXE_TAGS}, "resultTypes": ["violations"]})
-    found = [each for each in results.response["violations"] if (each["id"], name) not in AXE_EXCEPTIONS]
-    if found:  # not an assert, whose message would add the raw results
-        pytest.fail(f"axe found violations on {name!r} in the {scheme} theme:\n" + "\n".join(map(axe_report, found)))
+    axe_scan(page, name, pending)
+    assert [url for url in urls if urllib.parse.urlsplit(url).hostname != "127.0.0.1"] == []  # needs no network
+
+
+def test_axe_finds_violation(page: Page, server: LiveServer) -> None:
+    """Check that a violation fails the scan, naming its rule and element, in each theme: a separator with no value.
+
+    So the scan can't pass while checking nothing, as when axe renames a tag in `AXE_TAGS`.
+    """
+    pending, _ = watch_requests(page)
+    page.goto(f"{server.url}/example.org/onto")
+    expect(page.locator("main h1")).to_have_text(TITLE)
+    page.locator("main").evaluate(
+        """(main) => main.insertAdjacentHTML(
+            "beforeend", '<div id="no-value" role="separator" tabindex="0" aria-label="x"></div>'
+        )"""
+    )
+    with pytest.raises(pytest.fail.Exception) as failed:
+        axe_scan(page, "home", pending)
+    message = str(failed.value)
+    assert message.startswith("axe found violations on 'home' in the light and dark themes:\nIn the light theme:\n")
+    assert "\nIn the dark theme:\n" in message
+    assert message.count("aria-required-attr (critical)") == 2
+    assert message.count("  #no-value\n") == 2
