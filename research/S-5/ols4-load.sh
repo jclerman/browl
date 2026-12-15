@@ -3,11 +3,12 @@
 # Usage: OLS=<ols4 checkout> research/S-5/ols4-load.sh <id> <prefix> <file> [hierarchical-property-IRI]
 # The ontology IRI and base URI default to OBO's; set ONTO_URI and BASE_URI for other ontologies. NF_MEM (e.g. 7.GB)
 # replaces the 5 GB memory cap on each step in OLS4's local Nextflow config; Java steps get 90% of it as heap.
-# Writes research/S-5/data/ols4-<id>-{dataload.log,trace.tsv,load.json}. Leaves the database in $OLS/out for
-# ols4-serve.sh. Uses the arm64 Nextflow image built from research/S-5/Dockerfile.nextflow (see README).
+# Writes research/S-5/data/ols4-<id>-{dataload.log,trace.tsv,load.json}, or with OUT_PREFIX set (S-5b's ols4-s5b.sh),
+# <OUT_PREFIX>-{…}. Leaves the database in $OLS/out for ols4-serve.sh. Uses the arm64 Nextflow image built from research/S-5/Dockerfile.nextflow (see README).
 set -euo pipefail
 : "${OLS:?set OLS to the OLS4 checkout}"
 id=$1 prefix=$2 file=$3 hier=${4:-}
+out=${OUT_PREFIX:-ols4-$id}
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 DATA=$HERE/data
 mkdir -p "$DATA" "$OLS/local"
@@ -47,13 +48,13 @@ if [ -n "${NF_MEM:-}" ]; then
 fi
 rm -rf "$OLS/out" "$OLS/tmp"
 t0=$(date +%s)
-OLS4_CONFIG="$OLS/local/$id.json" OLS_NF_CONFIG=$nf_config "$OLS/dataload-s5.sh" > "$DATA/ols4-$id-dataload.log" 2>&1 || status=$?
+OLS4_CONFIG="$OLS/local/$id.json" OLS_NF_CONFIG=$nf_config "$OLS/dataload-s5.sh" > "$DATA/$out-dataload.log" 2>&1 || status=$?
 t1=$(date +%s)
-cp "$OLS/tmp/trace.tsv" "$DATA/ols4-$id-trace.tsv" 2>/dev/null || true
+cp "$OLS/tmp/trace.tsv" "$DATA/$out-trace.tsv" 2>/dev/null || true
 report=$(grep -E 'FAILED|Issues Found' "$OLS/out/loading_report.txt" 2>/dev/null | tr '\n' ' ' || echo "no report")
 # publishDir symlinks into Nextflow's work directory, so follow links (-L) when sizing.
 pg_mb=$(du -smL "$OLS/out/postgres" 2>/dev/null | cut -f1 || echo 0)
 tagger_mb=$(du -smL "$OLS/out/text_tagger_db.bin.gz" 2>/dev/null | cut -f1 || echo 0)
 work_mb=$(du -sm "$OLS/tmp/work" | cut -f1)
 printf '{"id": "%s", "exit": %s, "dataload_s": %s, "postgres_mb": %s, "text_tagger_gz_mb": %s, "work_dir_mb": %s, "report": "%s"}\n' \
-  "$id" "${status:-0}" $((t1 - t0)) "$pg_mb" "$tagger_mb" "$work_mb" "$report" | tee "$DATA/ols4-$id-load.json"
+  "$id" "${status:-0}" $((t1 - t0)) "$pg_mb" "$tagger_mb" "$work_mb" "$report" | tee "$DATA/$out-load.json"
