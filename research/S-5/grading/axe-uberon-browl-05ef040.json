@@ -1,0 +1,38 @@
+{
+  "browl entity (light)": {
+    "version": "4.10.2",
+    "url": "http://localhost:8001/purl.obolibrary.org/obo/UBERON_0000948",
+    "violations": [],
+    "passes": 48
+  },
+  "browl search (light)": {
+    "version": "4.10.2",
+    "url": "http://localhost:8001/_browl/search?q=heart",
+    "violations": [],
+    "passes": 47
+  },
+  "browl tree (light)": {
+    "version": "4.10.2",
+    "url": "http://localhost:8001/_browl/tree/classes",
+    "violations": [],
+    "passes": 42
+  },
+  "browl entity (dark)": {
+    "version": "4.10.2",
+    "url": "http://localhost:8001/purl.obolibrary.org/obo/UBERON_0000948",
+    "violations": [],
+    "passes": 48
+  },
+  "browl search (dark)": {
+    "version": "4.10.2",
+    "url": "http://localhost:8001/_browl/search?q=heart",
+    "violations": [],
+    "passes": 47
+  },
+  "browl tree (dark)": {
+    "version": "4.10.2",
+    "url": "http://localhost:8001/_browl/tree/classes",
+    "violations": [],
+    "passes": 42
+  }
+}
