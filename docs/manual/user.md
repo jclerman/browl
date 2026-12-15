@@ -20,6 +20,13 @@ many classes and properties of each kind it has, how many axioms and triples, it
 site uses, and its imports. An import that couldn't be loaded is listed in
 red, with the reason, as its entities are missing from the site.
 
+In a wide window, the annotations take the right-hand column, with the well-known ones first: title, description,
+version, license, homepage, then the people who made it. The other panels are stacked on the left.
+
+Long lists show their first few items, then a line such as "25 more values" or "230 more prefixes": click it to show
+the rest. The rest are already in the page, so find-in-page searches them too, in browsers that search folded text.
+An import that couldn't be loaded is never folded away.
+
 The annotation-property count includes every declared annotation property, and each of OWL 2's built-in ones
 (`rdfs:label`, `rdfs:comment`, `owl:versionInfo`, …) that the ontology or its imports use, declared or not, since OWL 2
 doesn't require them to be declared. It leaves out other annotation properties that are used without being declared.
@@ -75,8 +82,9 @@ Below, in tabs:
     tab, is broken across lines by its structure, each level of nesting a step in; copied, it's still Manchester
     syntax.
 
-  Annotations on an annotation or axiom (such as the source of a definition) are shown with it, in a muted box. Each
-  panel scrolls on its own.
+  Annotations on an annotation or axiom (such as the source of a definition) are shown with it, in a muted box. A
+  property with many values, such as dozens of synonyms, shows its first five, then a line that opens the rest, as on
+  the home page. Each panel scrolls on its own.
 - **Usage**: the axioms of *other* entities that mention this one, grouped by the entity that states them, with a total
   count and pages of results. Heavily used entities may say "Preparing…" for a while after a new ontology is loaded.
 - **Individuals**, on a class that has any: the named individuals whose type is the class itself, not one of its

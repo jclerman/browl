@@ -8,7 +8,7 @@ import asyncio
 import itertools
 import logging
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import NamedTuple
 
 from fastapi import Request
@@ -367,12 +367,20 @@ def annotation_iris(annotations: Iterable[tuple[IRI, AnnotationValue]] | None) -
     return mentioned
 
 
-def annotations_panel(read: ReadAnnotations, links: Mapping[str, EntityLink], settings: Settings) -> AnnotationsPanel:
-    """Return the annotations panel for annotations `read_annotations` read, with their IRIs' links."""
+def annotations_panel(
+    read: ReadAnnotations, links: Mapping[str, EntityLink], settings: Settings, first: Sequence[str] = ()
+) -> AnnotationsPanel:
+    """Return the annotations panel for annotations `read_annotations` read, with their IRIs' links.
+
+    The name properties come first, then the properties in `first`, in its order, then the rest (`group_annotations`).
+    """
     if read.pairs is None:
         return AnnotationsPanel(groups=None, too_many=read.too_many)
     groups = group_annotations(
-        read.pairs, name_property_iris(settings), lambda each: shown_name(each, links), settings.language_ranking
+        read.pairs,
+        [*name_property_iris(settings), *first],
+        lambda each: shown_name(each, links),
+        settings.language_ranking,
     )
     return AnnotationsPanel(groups=groups, annotations_left_out=read.annotations_left_out)
 

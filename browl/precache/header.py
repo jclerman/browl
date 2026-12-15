@@ -13,7 +13,7 @@ from browl.fuseki import FusekiClient
 from browl.jobtypes import StageError
 from browl.names import BLANK, best_values, name_property_iris
 from browl.precache.core import PREFIXES
-from browl.rdf import IRI, Literal, Term
+from browl.rdf import DC, DCTERMS, IRI, Literal, Term
 from browl.settings import Settings
 
 if TYPE_CHECKING:
@@ -43,8 +43,8 @@ _LOGGED_IRIS = 10  # the most other ontology IRIs a warning lists
 
 OWL_VERSION_IRI = "http://www.w3.org/2002/07/owl#versionIRI"
 OWL_VERSION_INFO = "http://www.w3.org/2002/07/owl#versionInfo"
-DCTERMS_TITLE = "http://purl.org/dc/terms/title"
-DC_TITLE = "http://purl.org/dc/elements/1.1/title"
+DCTERMS_TITLE = f"{DCTERMS}title"
+DC_TITLE = f"{DC}title"
 
 
 @dataclass(frozen=True)

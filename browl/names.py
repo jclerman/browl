@@ -6,7 +6,7 @@ import unicodedata
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 
-from browl.rdf import IRI, OWL, RDF, RDFS, XSD, Literal, RDFSyntaxError
+from browl.rdf import DC, DCTERMS, IRI, OWL, RDF, RDFS, XSD, Literal, RDFSyntaxError
 from browl.settings import UNTAGGED, Settings
 
 logger = logging.getLogger(__name__)
@@ -18,8 +18,8 @@ BUILTIN_PREFIXES = {
     "xsd": XSD,
     "skos": "http://www.w3.org/2004/02/skos/core#",
     "obo": "http://purl.obolibrary.org/obo/",
-    "dc": "http://purl.org/dc/elements/1.1/",
-    "dcterms": "http://purl.org/dc/terms/",
+    "dc": DC,
+    "dcterms": DCTERMS,
 }
 """The built-in CURIE prefixes (§2.7), which `EXTRA_PREFIXES` overrides."""
 

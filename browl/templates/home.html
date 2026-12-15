@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "annotations.html" import annotation_list %}
+{% from "fold.html" import list_fold %}
 {% from "links.html" import web_iri %}
 {% block title %}{{ name | isolate }}{% endblock %}
 {# The ontology is the page's subject, so its title isn't repeated. #}
@@ -9,9 +10,30 @@
 {{ web_iri(result.iri) }}
 {%- if result.imported_by is not none %} (imported by {{ web_iri(result.imported_by) }}){% endif %}
 {%- endmacro %}
+{# Prefixes, name and namespace, as (prefix, namespace) pairs. #}
+{% macro prefix_list(prefixes) -%}
+<dl class="frame">
+  {% for prefix, namespace in prefixes %}
+  <dt><code dir="ltr">{{ prefix | cut_text(MAX_IRI_CHARS) }}:</code></dt>
+  <dd><code dir="ltr">{{ namespace | bidi_encoded | cut_text(MAX_IRI_CHARS) }}</code></dd>
+  {% endfor %}
+</dl>
+{%- endmacro %}
+{# Imports, each loaded, with its triple count, or not. #}
+{% macro import_list(imports) -%}
+<ul>
+  {% for result in imports %}
+  <li{% if result.dropped %} class="failure"{% endif %}>{{ import_iri(result) }}:
+    {% if result.dropped %}not loaded
+    {%- elif result.triples is not none %}{{ "{:,}".format(result.triples) }} triples
+    {%- else %}loaded{% endif %}</li>
+  {% endfor %}
+</ul>
+{%- endmacro %}
 {% block content %}
 {# The home page (U-1, `browl.home.Home`): the dropped imports' warning first, then, in the Overview tab's panels, the
-   ontology's metadata and its annotations, then its prefixes and its imports: two by two in wide windows. #}
+   ontology's metadata and its annotations, then its prefixes and its imports; in wide windows, in two columns
+   (`.home-panels`). Long lists are folded (U-58): an annotation's values, the prefixes, and the imports loaded. #}
 {% set meta = home.meta %}
 {% set dropped = home.dropped_imports %}
 <div class="home-page">
@@ -79,12 +101,13 @@
   {% if not home.prefixes %}
   <p class="note">None.</p>
   {% else %}
-  <dl class="frame">
-    {% for prefix, namespace in home.prefixes.items() %}
-    <dt><code dir="ltr">{{ prefix | cut_text(MAX_IRI_CHARS) }}:</code></dt>
-    <dd><code dir="ltr">{{ namespace | bidi_encoded | cut_text(MAX_IRI_CHARS) }}</code></dd>
-    {% endfor %}
-  </dl>
+  {% set shown, folded = LIST_FOLD.split(home.prefixes.items() | list) %}
+  {{ prefix_list(shown) }}
+  {% if folded %}
+  {% call list_fold(folded | length, "prefixes") %}
+    {{ prefix_list(folded) }}
+  {% endcall %}
+  {% endif %}
   {% if home.prefix_count > home.prefixes | length %}
   <p class="note">And {{ "{:,}".format(home.prefix_count - home.prefixes | length) }} more.</p>
   {% endif %}
@@ -96,14 +119,13 @@
   {% if not home.imports %}
   <p class="note">None.</p>
   {% else %}
-  <ul>
-    {% for result in home.imports %}
-    <li{% if result.dropped %} class="failure"{% endif %}>{{ import_iri(result) }}:
-      {% if result.dropped %}not loaded
-      {%- elif result.triples is not none %}{{ "{:,}".format(result.triples) }} triples
-      {%- else %}loaded{% endif %}</li>
-    {% endfor %}
-  </ul>
+  {% set shown, folded = home.folded_imports %}
+  {{ import_list(shown) }}
+  {% if folded %}
+  {% call list_fold(folded | length, "imports") %}
+    {{ import_list(folded) }}
+  {% endcall %}
+  {% endif %}
   {% endif %}
 </section>
 {% endif %}

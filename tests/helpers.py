@@ -40,6 +40,7 @@ from rdflib.plugins.sparql.sparql import Query
 from rdflib.term import Identifier, Variable
 
 from browl import auth, derived, render_worker, search
+from browl.annotations import AnnotationValue, LiteralValue
 from browl.app import create_app
 from browl.derived import DerivedReader
 from browl.fuseki import END_VARIABLE, NTRIPLES, TSV, UNION_GRAPHS, FusekiClient
@@ -57,7 +58,7 @@ from browl.precache.deprecated import mark_deprecated
 from browl.precache.entities import Reserved, fill_hash_prefix, fill_type_count, insert_entities
 from browl.precache.keys import build_keys
 from browl.precache.stage import HOOKS, pre_cache
-from browl.rdf import IRI, RDF, RDFS
+from browl.rdf import IRI, RDF, RDFS, XSD_STRING
 from browl.render import Renderer
 from browl.sandbox import Runner
 from browl.settings import Settings
@@ -883,6 +884,11 @@ async def no_axioms(*args: object) -> ReadAxioms:
 async def no_value_annotations(*args: object) -> dict[object, object]:
     """Stand in for `browl.overview.fetch_value_annotations`, finding no axiom annotations without a query."""
     return {}
+
+
+def literals(property_: str, texts: Iterable[str]) -> list[tuple[IRI, AnnotationValue]]:
+    """Return a property's (property, value) pairs, as `fetch_annotations` would: a plain literal for each text."""
+    return [(IRI(property_), LiteralValue(lexical=text, datatype=IRI(XSD_STRING))) for text in texts]
 
 
 def ontology_ntriples() -> bytes:

@@ -15,13 +15,11 @@ from dataclasses import dataclass
 from browl.annotation_properties import BUILT_IN
 from browl.names import curie, curie_prefixes, name_property_iris
 from browl.precache.core import PreCacheContext, batched, hook
-from browl.rdf import RDFS, XSD_STRING, Literal, Term
+from browl.rdf import DC, DCTERMS, RDFS, XSD_STRING, Literal, Term
 
 IAO = "http://purl.obolibrary.org/obo/IAO_"
 SKOS = "http://www.w3.org/2004/02/skos/core#"
 OBO_IN_OWL = "http://www.geneontology.org/formats/oboInOwl#"
-DC = "http://purl.org/dc/elements/1.1/"
-DCTERMS = "http://purl.org/dc/terms/"
 
 LABEL_PROPERTIES = (
     f"{RDFS}label",

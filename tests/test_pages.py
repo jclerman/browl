@@ -27,7 +27,17 @@ from browl.jobs import (
     Stage,
 )
 from browl.jobtypes import StageError
-from browl.pages import RETRY_AFTER_S, SiteGate, app_path, link_root, loading_context, templates
+from browl.pages import (
+    LIST_FOLD,
+    RETRY_AFTER_S,
+    VALUE_FOLD,
+    Fold,
+    SiteGate,
+    app_path,
+    link_root,
+    loading_context,
+    templates,
+)
 from browl.precache.usage_table import Progress
 from tests.helpers import AUTH_ON, TEST_URL, TestClient, derived_stage, make_app, session_cookie, until, until_sync
 
@@ -727,3 +737,9 @@ def test_restart_after_interrupted_job(data_dir: Path) -> None:
         assert response.status_code == 503
         assert "<h1>Not available</h1>" in response.text
         assert f"<strong>Storing Failed</strong>: {INTERRUPTED_BY_RESTART}" in fragment(client)
+
+
+@pytest.mark.parametrize("fold", [VALUE_FOLD, LIST_FOLD], ids=["values", "lists"])
+def test_fold_hides_more_than_two(fold: Fold) -> None:
+    """Check that a fold never hides just one or two items (U-58): it folds only past `most`, after `shown`."""
+    assert fold.most - fold.shown >= 2

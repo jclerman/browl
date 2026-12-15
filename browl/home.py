@@ -23,12 +23,33 @@ from browl.overview import (
     annotations_panel,
     read_annotations,
 )
-from browl.pages import link_root, read_derived
+from browl.pages import LIST_FOLD, link_root, read_derived
+from browl.rdf import DC, DCTERMS, FOAF, OWL, RDFS
 from browl.settings import Settings
 from browl.usages import ready_store
 
 MAX_PREFIXES = 1_000
 """The most prefixes the page lists; an ontology file may declare many more, and the page says how many."""
+
+
+WELL_KNOWN_FIRST = (
+    f"{DCTERMS}title",
+    f"{DC}title",
+    f"{DCTERMS}description",
+    f"{DC}description",
+    f"{RDFS}comment",
+    f"{OWL}versionInfo",
+    f"{DCTERMS}license",
+    f"{DC}rights",
+    f"{DCTERMS}rights",
+    f"{FOAF}homepage",
+    f"{DCTERMS}creator",
+    f"{DC}creator",
+    f"{DCTERMS}contributor",
+    f"{DC}contributor",
+)
+"""The ontology annotations the home page shows first, after the name properties, in this order (DESIGN.md §2.8, The
+home page): what it is, its version, its terms of use, where it lives, and who made it. The rest follow by name."""
 
 
 class Home(BaseModel):
@@ -63,6 +84,14 @@ class Home(BaseModel):
     def dropped_imports(self) -> list[ImportResult]:
         """Return the imports that couldn't be loaded, so the site leaves out what they declare."""
         return [result for result in self.imports or () if result.dropped]
+
+    @property
+    def folded_imports(self) -> tuple[list[ImportResult], list[ImportResult]]:
+        """Return the imports the Imports panel shows, and those it folds (`LIST_FOLD`): never a dropped one."""
+        imports = self.imports or ()
+        _, folded = LIST_FOLD.split([result for result in imports if not result.dropped])
+        hidden = set(folded)
+        return [result for result in imports if result not in hidden], list(folded)
 
     @property
     def import_triples(self) -> int | None:
@@ -121,7 +150,7 @@ async def read_home(request: Request, state: JobState, meta: Meta) -> Home:
         prefix_count=prefix_count,
         triples=state.triples if current else None,
         imports=state.imports if current else None,
-        annotations=annotations_panel(kept, links, settings),
+        annotations=annotations_panel(kept, links, settings, WELL_KNOWN_FIRST),
         links=links,
     )
 
