@@ -86,7 +86,7 @@
         <div class="site-end-row">
         {# The theme switch (`static/theme.js`): automatic, light or dark; radios, so the arrow keys move between them.
            Hidden in the markup, as it needs the script. #}
-        <fieldset id="theme-switch" class="theme-switch" hidden>
+        <fieldset id="theme-switch" class="segmented" hidden>
           <legend class="visually-hidden">Theme</legend>
           {% for value, label, path in (
               ("auto", "Automatic theme (the browser's setting)", "M8 2.5a5.5 5.5 0 0 0 0 11z"),

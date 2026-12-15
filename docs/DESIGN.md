@@ -2218,14 +2218,14 @@ Every page has the same frame (U-27, U-28, U-29):
   the bar has neither.
   Pages have no footer: an entity page, filling the window, has no room for one.
 - _(#274)_ Before the sign-in or sign-out link, a small **theme switch**: automatic (the browser's setting), light or
-  dark, as three icons in a pill (a half-filled circle, a sun, a moon), the chosen one raised on the card's surface. A
-  fieldset of three radios, named by a hidden legend, "Theme", each by hidden text ("Light theme") and a tooltip, so
-  the arrow keys move between them. `static/theme.js` keeps the choice in `localStorage` (`browl.theme`; automatic
-  removes it), and sets `data-theme` on `<html>`, which sets `color-scheme` (Visual design, below). It's loaded in
-  `<head>` and not deferred, so a remembered theme is applied before the page is first drawn; it follows another
-  tab's change, and redraws a page from the back-forward cache. Without JS the switch is hidden, as it would do
-  nothing, and the theme follows the browser. Chosen over a single button cycling through the three, which hides
-  the choice until pressed.
+  dark, a segmented control (`.segmented`, unrelated to the switches below): three icons in a pill (a half-filled
+  circle, a sun, a moon), the chosen one raised on the card's surface. A fieldset of three radios, named by a hidden
+  legend, "Theme", each by hidden text ("Light theme") and a tooltip, so the arrow keys move between them.
+  `static/theme.js` keeps the choice in `localStorage` (`browl.theme`; automatic removes it), and sets `data-theme` on
+  `<html>`, which sets `color-scheme` (Visual design, below). It's loaded in `<head>` and not deferred, so a remembered
+  theme is applied before the page is first drawn; it follows another tab's change, and redraws a page from the
+  back-forward cache. Without JS the switch is hidden, as it would do nothing, and the theme follows the browser.
+  Chosen over a single button cycling through the three, which hides the choice until pressed.
 - Under the sign-in or sign-out link, browl credits itself: "hosted with" and the wordmark
   (`static/browl-wordmark.svg`), linking to the project's repository (`PROJECT_URL`) until browl has a documentation
   site. It is smaller and muted, so the ontology's name leads the bar. The logo (`static/browl-logo.svg`) is every
