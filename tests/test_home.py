@@ -18,7 +18,7 @@ from browl.derived import EntityType, derived_path, read_type_counts
 from browl.fuseki import SparqlError
 from browl.jobs import JobContext, JobState, Stage, StageFunction
 from browl.jobtypes import ImportResult, Reasoner
-from browl.pages import MAX_IRI_CHARS, MAX_LITERAL_CHARS
+from browl.pages import LIST_FOLD, MAX_IRI_CHARS, MAX_LITERAL_CHARS, VALUE_FOLD
 from browl.rdf import IRI, OWL, RDF, RDFS
 from tests.helpers import TestClient, connect, derived_stage, fuseki_dataset, make_app, no_value_annotations
 
@@ -249,7 +249,7 @@ def test_imports(annotations: list[str], client: TestClient, monkeypatch: pytest
     assert "<dd>500 in the ontology</dd>" in text
     assert "<dd>1,234 in its imports</dd>" in text
     imports = text[text.index('<h2 id="imports-heading">') :]
-    assert f"{gone} (imported by {by}):\n      not loaded" in imports
+    assert f"{gone} (imported by {by}):\n    not loaded" in imports
     assert "1,200 triples" in imports
     assert "34 triples" in imports
     assert imports.count('<li class="failure">') == 2
@@ -268,7 +268,7 @@ def test_import_triples_unknown(annotations: list[str], client: TestClient, monk
     """Check that an import loaded with no triple count says it's loaded, and no imports' total is shown."""
     with_state(client, monkeypatch, triples=500, imports=(ImportResult(f"{EX}x"),))
     text = client.get("/onto").text
-    assert f'<code dir="ltr">{EX}x</code></a>:\n      loaded</li>' in text
+    assert f'<code dir="ltr">{EX}x</code></a>:\n    loaded</li>' in text
     assert "in its imports" not in text
 
 
@@ -420,3 +420,75 @@ def test_axioms(annotations: list[str], app: FastAPI, defined: int) -> None:
 def test_no_axiom_counts(annotations: list[str], client: TestClient) -> None:
     """Check that a derived database without axiom counts shows no Axioms row, rather than zeros."""
     assert "<dt>Axioms</dt>" not in client.get("/onto").text
+
+
+def panel_of(text: str, name: str) -> str:
+    """Return a home page panel's HTML after its heading, by its heading's id prefix, e.g. "prefixes"."""
+    return text[text.index(f'<h2 id="{name}-heading">') :].split("</section>")[0]
+
+
+@pytest.mark.parametrize("count", [LIST_FOLD.above, LIST_FOLD.above + 1, 300])
+def test_prefixes_folded(annotations: list[str], app: FastAPI, count: int) -> None:
+    """Check that more than `LIST_FOLD.above` prefixes are folded after the first few, all still in the page."""
+    prefixes = {f"p{i:03}": f"{EX}{i}/" for i in range(count)}
+    panel = panel_of(page(app, _with_rows(ontology_stage(), "prefix", prefixes)), "prefixes")
+    names = re.findall(r'<dt><code dir="ltr">(p\d+):</code></dt>', panel)
+    assert names == list(prefixes)
+    folded = count > LIST_FOLD.above
+    assert ("<details" in panel) is folded
+    if folded:
+        unfolded, rest = panel.split('<details class="list-fold">')
+        assert unfolded.count("<dt>") == LIST_FOLD.shown
+        assert f"<summary>{count - LIST_FOLD.shown:,} more prefixes</summary>" in rest
+
+
+def test_prefixes_folded_and_capped(annotations: list[str], app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that the note on the prefixes past `MAX_PREFIXES` follows the fold, outside it."""
+    monkeypatch.setattr(browl.home, "MAX_PREFIXES", LIST_FOLD.above + 1)
+    prefixes = {f"p{i:03}": f"{EX}{i}/" for i in range(LIST_FOLD.above + 3)}
+    panel = panel_of(page(app, _with_rows(ontology_stage(), "prefix", prefixes)), "prefixes")
+    assert re.search(r'</details>\s*<p class="note">And 2 more.</p>', panel)
+
+
+@pytest.mark.parametrize("loaded", [LIST_FOLD.above, LIST_FOLD.above + 1, 100])
+def test_imports_folded(
+    annotations: list[str], client: TestClient, monkeypatch: pytest.MonkeyPatch, loaded: int
+) -> None:
+    """Check that more than `LIST_FOLD.above` imports loaded are folded after the first few, the dropped ones never."""
+    imports = [ImportResult(f"{EX}i{i:03}", triples=i) for i in range(loaded)]
+    dropped = [ImportResult(f"{EX}d{i}", reason="HTTP 404") for i in range(2)]
+    imports[1:1] = dropped[:1]
+    imports.append(dropped[1])
+    with_state(client, monkeypatch, imports=tuple(imports))
+    panel = panel_of(client.get("/onto").text, "imports")
+    shown = re.findall(rf'<code dir="ltr">{EX}(\w+)</code>', panel)
+    assert sorted(shown) == sorted(result.iri.removeprefix(EX) for result in imports)
+    if loaded > LIST_FOLD.above:
+        unfolded, rest = panel.split('<details class="list-fold">')
+        assert re.findall(rf'<code dir="ltr">{EX}(\w+)</code>', unfolded) == [
+            "i000",
+            "d0",
+            *(f"i{i:03}" for i in range(1, LIST_FOLD.shown)),
+            "d1",
+        ]
+        assert f"<summary>{loaded - LIST_FOLD.shown:,} more imports</summary>" in rest
+        assert '<li class="failure">' not in rest
+    else:
+        assert "<details" not in panel
+        assert shown == [result.iri.removeprefix(EX) for result in imports]
+
+
+@pytest.mark.parametrize("values", [VALUE_FOLD.above, VALUE_FOLD.above + 1])
+def test_annotations_folded(app: FastAPI, monkeypatch: pytest.MonkeyPatch, values: int) -> None:
+    """Check that the home page folds an ontology annotation's many values, as an entity page does."""
+
+    async def fetched(*args: object) -> list[object]:
+        string = IRI("http://www.w3.org/2001/XMLSchema#string")
+        return [(IRI(f"{RDFS}comment"), LiteralValue(lexical=f"c{i}", datatype=string)) for i in range(values)]
+
+    monkeypatch.setattr(browl.overview, "fetch_annotations", fetched)
+    monkeypatch.setattr(browl.overview, "fetch_value_annotations", no_value_annotations)
+    panel = panel_of(page(app, ontology_stage()), "annotations")
+    assert re.findall(r'<bdi class="value">(c\d+)</bdi>', panel) == [f"c{i}" for i in range(values)]
+    folded = values > VALUE_FOLD.above
+    assert (f"<summary>{values - VALUE_FOLD.shown} more values</summary>" in panel) is folded

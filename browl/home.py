@@ -23,7 +23,7 @@ from browl.overview import (
     annotations_panel,
     read_annotations,
 )
-from browl.pages import link_root, read_derived
+from browl.pages import LIST_FOLD, link_root, read_derived
 from browl.settings import Settings
 from browl.usages import ready_store
 
@@ -63,6 +63,24 @@ class Home(BaseModel):
     def dropped_imports(self) -> list[ImportResult]:
         """Return the imports that couldn't be loaded, so the site leaves out what they declare."""
         return [result for result in self.imports or () if result.dropped]
+
+    @property
+    def folded_imports(self) -> tuple[list[ImportResult], list[ImportResult]]:
+        """Return the imports the Imports panel shows, and those it folds (`LIST_FOLD`): never a dropped one."""
+        imports = self.imports or ()
+        shown, _ = LIST_FOLD.split([result for result in imports if not result.dropped])
+        kept = len(shown)
+        unfolded: list[ImportResult] = []
+        folded: list[ImportResult] = []
+        for result in imports:
+            if result.dropped:
+                unfolded.append(result)
+            elif kept:
+                unfolded.append(result)
+                kept -= 1
+            else:
+                folded.append(result)
+        return unfolded, folded
 
     @property
     def import_triples(self) -> int | None:

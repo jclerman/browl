@@ -29,6 +29,7 @@ from playwright.sync_api import Error as PlaywrightError
 from rdflib.namespace import OWL, RDF
 
 import browl.admin
+import browl.home
 import browl.individuals
 import browl.lookup
 import browl.overview
@@ -2282,14 +2283,21 @@ MANY_VALUES = 80
 
 
 def vary_overview(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Give each entity's Overview one annotation and no axioms, and `MANY` `MANY_VALUES` of each (no Fuseki)."""
-    label, comment = IRI(f"{RDFS}label"), IRI(f"{RDFS}comment")
+    """Give each entity's Overview one annotation and no axioms, and `MANY` `MANY_VALUES` of each (no Fuseki).
+
+    `MANY`'s comments are each of their own property, kept though undeclared, so none is folded (U-58), and its
+    annotations panel is long.
+    """
+    label = IRI(f"{RDFS}label")
     string = IRI(f"{XSD}string")
 
     async def fetched(sparql: object, dataset: object, iri: str, *args: object) -> list[tuple[IRI, AnnotationValue]]:
         pairs: list[tuple[IRI, AnnotationValue]] = [(label, LiteralValue(lexical="name", datatype=string))]
         if iri.endswith(f"/{MANY}"):
-            pairs += [(comment, LiteralValue(lexical=f"comment {i}", datatype=string)) for i in range(MANY_VALUES)]
+            pairs += [
+                (IRI(f"{EX}/c{i:02}"), LiteralValue(lexical=f"comment {i}", datatype=string))
+                for i in range(MANY_VALUES)
+            ]
         return pairs
 
     async def read_axioms(request: object, dataset: object, iri: str, *args: object) -> ReadAxioms:
@@ -2301,6 +2309,7 @@ def vary_overview(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(browl.overview, "fetch_annotations", fetched)
     monkeypatch.setattr(browl.overview, "fetch_value_annotations", no_value_annotations)
+    monkeypatch.setattr(browl.overview, "annotation_properties_kept", lambda connection, read: read)
     monkeypatch.setattr(browl.overview, "_read_axioms", read_axioms)
 
 
@@ -6499,6 +6508,63 @@ def test_paged_search_fits_phone_width(page: Page, searchable: LiveServer, width
     expect(page.get_by_role("navigation", name="Result pages")).to_be_visible()
 
 
+# Long lists folded (U-58)
+
+FOLDED_VALUES = 30
+"""The ontology's comments and prefixes, in `fold_home_lists`: enough to fold."""
+
+
+def fold_home_lists(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give the ontology `FOLDED_VALUES` comments and prefixes, so its home page folds both (no Fuseki)."""
+    string = IRI(f"{XSD}string")
+
+    async def fetched(*args: object) -> list[tuple[IRI, AnnotationValue]]:
+        return [
+            (IRI(f"{RDFS}comment"), LiteralValue(lexical=f"comment {i:02}", datatype=string))
+            for i in range(FOLDED_VALUES)
+        ]
+
+    def read_prefixes(connection: object) -> tuple[dict[str, str], int]:
+        return {f"p{i:02}": f"{EX}/p{i:02}#" for i in range(FOLDED_VALUES)}, FOLDED_VALUES
+
+    monkeypatch.setattr(browl.overview, "fetch_annotations", fetched)
+    monkeypatch.setattr(browl.overview, "fetch_value_annotations", no_value_annotations)
+    monkeypatch.setattr(browl.home, "_read_prefixes", read_prefixes)
+
+
+def rendered(locator: Locator) -> bool:
+    """Return whether an element is rendered: not in a closed `<details>`, which Playwright counts as visible."""
+    result: bool = locator.evaluate("(each) => each.checkVisibility()")
+    return result
+
+
+def test_fold_by_keyboard(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a fold opens and closes by keyboard, its values hidden until then, and present all along."""
+    fold_home_lists(monkeypatch)
+    page.goto(f"{server.url}/example.org/onto")
+    last = page.get_by_text(f"comment {FOLDED_VALUES - 1}", exact=True)
+    expect(last).to_be_attached()
+    assert not rendered(last)
+    summary = page.get_by_role("region", name="Annotations").locator("summary")
+    expect(summary).to_have_text(f"{FOLDED_VALUES - browl.pages.VALUE_FOLD.shown} more values")
+    summary.focus()
+    page.keyboard.press("Enter")
+    page_until(page, lambda: rendered(last), "the fold to open")
+    page.keyboard.press("Enter")
+    page_until(page, lambda: not rendered(last), "the fold to close")
+
+
+def test_home_panels_top_aligned(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a home panel isn't stretched to its row's taller one: each is as tall as its content."""
+    fold_home_lists(monkeypatch)
+    page.set_viewport_size(WIDE)
+    page.goto(f"{server.url}/example.org/onto")
+    page.get_by_role("region", name="Annotations").locator("summary").click()
+    ontology, annotations = (box(page.get_by_role("region", name=name)) for name in ("Ontology", "Annotations"))
+    assert ontology["y"] == annotations["y"]
+    assert ontology["height"] < annotations["height"] / 2
+
+
 # Accessibility: an axe-core scan of every page and state (P-55, U-17)
 
 AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]
@@ -6562,6 +6628,23 @@ def open_home(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: p
     """Open the ontology's home page."""
     page.goto(f"{serve_routing(serve).url}/example.org/onto")
     expect(page.locator("main h1")).to_have_text(TITLE)
+
+
+@scans("home, lists folded")
+def open_home_folded(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the ontology's home page with long lists, folded (U-58)."""
+    fold_home_lists(monkeypatch)
+    page.goto(f"{serve_routing(serve).url}/example.org/onto")
+    expect(page.locator("main summary")).to_have_count(2)
+
+
+@scans("home, lists unfolded")
+def open_home_unfolded(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the ontology's home page with long lists, and unfold them (U-58)."""
+    open_home_folded(page, serve, monkeypatch)
+    for summary in page.locator("main summary").all():
+        summary.click()
+    expect(page.locator("main details:not([open])")).to_have_count(0)
 
 
 @scans("overview, tree expanded")

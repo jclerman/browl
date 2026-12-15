@@ -28,7 +28,7 @@ from browl.fuseki import UNION_GRAPHS, FusekiClient, SparqlError
 from browl.jobs import Stage
 from browl.links import EntityLink
 from browl.owl import prefixed_name
-from browl.pages import MAX_IRI_CHARS, MAX_LANGUAGE_CHARS, MAX_LITERAL_CHARS, templates
+from browl.pages import MAX_IRI_CHARS, MAX_LANGUAGE_CHARS, MAX_LITERAL_CHARS, VALUE_FOLD, templates
 from browl.rdf import IRI, OWL, RDF, RDFS, XSD
 from tests.helpers import TestClient, derived_stage, fuseki_dataset, make_app, no_axioms, no_value_annotations
 
@@ -399,3 +399,51 @@ def test_bidi_controls_encoded() -> None:
     )
     template = templates.env.from_string('{% from "links.html" import named_iri %}{{ named_iri(iri, {}) }}')
     assert template.render(iri=iri) == f'<code dir="ltr">{shown}</code>'
+
+
+def panel_html(values: int) -> str:
+    """Return the HTML of an annotations panel with one property, of this many values: "v0", "v1", ..."""
+    template = templates.env.from_string(
+        '{% from "annotations.html" import annotation_list %}{{ annotation_list(panel, {}) }}'
+    )
+    group = AnnotationGroup(property=IRI(f"{NS}note"), values=tuple(literal(f"v{i}") for i in range(values)))
+    return template.render(panel=browl.overview.AnnotationsPanel(groups=[group]))
+
+
+@pytest.mark.parametrize("values", [1, VALUE_FOLD.above, VALUE_FOLD.above + 1, 250])
+def test_values_folded(values: int) -> None:
+    """Check that a property's values past `VALUE_FOLD.above` are folded after the first few, all still in the page."""
+    html = panel_html(values)
+    assert re.findall(r'<bdi class="value">(v\d+)</bdi>', html) == [f"v{i}" for i in range(values)]
+    folded = values > VALUE_FOLD.above
+    assert ("<details>" in html) is folded
+    if folded:
+        unfolded, rest = html.split('<dd class="list-fold">')
+        assert unfolded.count("<dd>") == VALUE_FOLD.shown
+        assert f"<summary>{values - VALUE_FOLD.shown:,} more values</summary>" in rest
+        assert rest.count("<li>") == values - VALUE_FOLD.shown
+    else:
+        assert html.count("<dd>") == values
+
+
+def test_values_folded_page(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an entity page folds a property's many values, and the JSON API still returns them all."""
+    count = VALUE_FOLD.above + 1
+
+    async def fetched(*args: object) -> list[tuple[IRI, LiteralValue]]:
+        return [(IRI(f"{RDFS}comment"), literal(f"synonym {i}")) for i in range(count)]
+
+    monkeypatch.setattr(browl.overview, "fetch_annotations", fetched)
+    monkeypatch.setattr(browl.overview, "fetch_value_annotations", no_value_annotations)
+    monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
+    app = make_app()
+    with TestClient(app) as client:
+        app.state.jobs.register(Stage.PRE_CACHING, derived_stage([(A, EntityType.CLASS)]))
+        client.portal.call(app.state.jobs.start)
+        client.portal.call(app.state.jobs.wait)
+        page = client.get("/_browl/hash", params=PANEL).text
+        served = client.get("/_browl/api/v1/entity/annotations", params={"iri": A}).json()
+    assert f"<summary>{count - VALUE_FOLD.shown} more values</summary>" in page
+    assert all(f">synonym {i}</bdi>" in page for i in range(count))
+    [group] = served["groups"]
+    assert len(group["values"]) == count

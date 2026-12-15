@@ -10,7 +10,7 @@ import logging
 import re
 import sqlite3
 import urllib.parse
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -48,6 +48,30 @@ class TreePage(NamedTuple):
     hierarchy: EntityType
 
 
+@dataclass(frozen=True)
+class Fold:
+    """Where a long list is folded (U-58): its first items shown, the rest in a disclosure, if they're more than a few.
+
+    Attributes:
+        shown: How many items are shown above the fold.
+        above: How many items a list may have unfolded; a longer one is folded after `shown`. Greater than `shown`, so
+            a disclosure never hides just one or two.
+    """
+
+    shown: int
+    above: int
+
+    def split[T](self, items: Sequence[T]) -> tuple[Sequence[T], Sequence[T]]:
+        """Return the items shown, and those folded: none, if they're no more than `above`.
+
+        >>> Fold(shown=2, above=3).split("abc"), Fold(shown=2, above=3).split("abcd")
+        (('abc', ''), ('ab', 'cd'))
+        """
+        if len(items) <= self.above:
+            return items, items[:0]
+        return items[: self.shown], items[self.shown :]
+
+
 PACKAGE_DIR = Path(__file__).parent
 STATIC_DIR = PACKAGE_DIR / "static"
 
@@ -68,6 +92,12 @@ MAX_LITERAL_CHARS = 1_000
 MAX_LANGUAGE_CHARS = 35
 """The longest language tag a page gives as an element's `lang`, BCP 47's practical limit (RFC 5646 §4.4.1); a longer
 one is shown cut short, and not given."""
+
+VALUE_FOLD = Fold(shown=5, above=7)
+"""Where an annotations panel folds a property's values (U-58): Uberon's ontology has dozens of contributors."""
+
+LIST_FOLD = Fold(shown=12, above=15)
+"""Where the home page folds its prefixes and its imports (U-58)."""
 
 SITE_NAME = "browl"
 """browl's name, which page titles end with when the ontology has no title."""
@@ -338,6 +368,8 @@ templates.env.globals.update(
     MAX_IRI_CHARS=MAX_IRI_CHARS,
     MAX_LITERAL_CHARS=MAX_LITERAL_CHARS,
     MAX_LANGUAGE_CHARS=MAX_LANGUAGE_CHARS,
+    VALUE_FOLD=VALUE_FOLD,
+    LIST_FOLD=LIST_FOLD,
 )
 
 

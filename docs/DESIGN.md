@@ -40,7 +40,7 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 
 | Requirement | Priority |
 | --- | --- |
-| **U-1** · The ontology home page shows the ontology's metadata: title, ontology IRI, version (IRI, else `owl:versionInfo`), annotations, imports, entity and triple counts, and whether a reasoner was applied and which one. Imports that couldn't be loaded are listed in a prominent warning (in red), with why. _(Q7c; P-8)_ | v1 |
+| **U-1** · The ontology home page shows the ontology's metadata: title, ontology IRI, version (IRI, else `owl:versionInfo`), annotations, imports, entity and triple counts, and whether a reasoner was applied and which one. Imports that couldn't be loaded are listed in a prominent warning (in red), with why. Its key information is in view when it opens, long lists folded (U-58). _(Q7c; P-8)_ | v1 |
 | **U-2** · Every declared entity except a datatype (U-52), and every annotation property the ontology uses, declared or not (U-55), has a page at a URL implied by its IRI (see [2.3](#23-iri--url-mapping)). The ontology itself counts as a declared entity, and its page is the home page. No other entity-specific pages exist. _(Q1, Q2a; U-55 added used annotation properties)_ | v1 |
 | **U-3** · An entity page shows its immediate parents, its annotation values, and its logical axioms in Manchester syntax. | v1 |
 | **U-4** · Every entity mentioned on any page is a link to that entity's page. | v1 |
@@ -75,6 +75,7 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 | **U-35** · Axiom annotations (e.g. cross-references on a synonym or definition) are shown with the annotation value or axiom they annotate, on its line: on the Overview's panels and on every line of the Usage tab. _(was Later; P-49)_ | v1 |
 | **U-55** · Every annotation property the ontology or its imports use (in an annotation assertion, an axiom annotation or an annotation of the ontology itself, or at either end of a sub-property axiom) is an entity, with a page, its Usage tab, and a place in the annotation-property list, whether or not it's declared. An undeclared property's kind is the one the OWLAPI would give it: logical evidence elsewhere, such as a restriction on it, makes it an object or data property, with no page as an annotation property. OWL 2's built-in annotation properties (`rdfs:label`, `rdfs:comment`, `owl:versionInfo`, …) need no declaration, so they're never flagged. Any other undeclared one, which OWL 2 DL requires to be declared, is marked undeclared on its page and in the list, and loading warns about it, after a reasoning run too. Unused built-ins get no page. The home page's annotation-property count includes the used built-ins and leaves out the undeclared others. _(P-51)_ | v1 |
 | **U-21** · Search matches entities by their CURIE or IRI, always, in the autocomplete and on the results page: an exact CURIE (expanded with the site's prefixes, [2.7](#27-display-names); a prefix in the wrong case is taken if only one prefix matches it) or IRI finds its entity first, and a partial CURIE (`GO:0008`, `rdfs:com`) completes. Submitting one that names exactly one entity opens its page. _(Q12 had it optional and off by default; replaced, P-52)_ | v1 |
+| **U-58** · Long lists are folded, on the home page and entity pages: an annotation property with many values, the home page's prefixes and its imports show their first few, then a disclosure that names how many more there are and opens the rest. A short list isn't folded, nor is a list that would hide only one or two; imports that couldn't be loaded never are. Folded values stay in the page, so find-in-page and the JSON API see them all, and the disclosure works without JavaScript. _(Found on Uberon, with dozens of contributors and hundreds of prefixes; P-57)_ | v1 |
 | **U-49** · A visitor can choose the order in which properties rank search results, in place of the name properties' order. _(P-42 makes it possible)_ | Later |
 | **U-51** · A view of the individuals organized by their direct types, beside U-18's flat list. | Later |
 | **U-52** · Declared datatypes have pages, with their annotations and definitions (`DatatypeDefinition`), and are listed from the navigation bar, so no declared entity lacks a page. _(Q17 skipped them for v1)_ | Later |
@@ -1768,6 +1769,12 @@ the entity list; the others are added by the entities hook (`browl.annotation_pr
   name shown once and one line per value. Language tags are shown small and muted. IRI values are links. Long values,
   such as definitions, wrap within the readable text width ([2.9](#29-page-layout)). Property order: the configured
   name properties first, in their configured order, then the others alphabetically.
+  - **Many values** _(P-57, U-58)_: a property with more than 7 values shows its first 5, then a disclosure, a native
+    `<details>` in a last `<dd>`, whose summary says how many more ("25 more values") and which opens the rest (one per
+    line, as above). Folding only above 7 means a disclosure never hides just one or two. The rest stay in the page
+    for find-in-page and copying; no JavaScript, and no request on opening. The thresholds are
+    `browl.pages.VALUE_FOLD`. A scroll box of fixed height was considered and set aside: it hides content at an
+    arbitrary point without saying how much, nests scrolling, and is cut off in print.
   - **Which triples** _(P-16a; P-51)_: one SPARQL query (`browl/sparql/entity-annotations.rq`), run alongside the
     axioms' fetch, reads the entity's triples whose predicate may be an annotation property: one of OWL 2's built-in
     annotation properties (`rdfs:label`, `rdfs:comment`, `rdfs:seeAlso`, `rdfs:isDefinedBy`, `owl:deprecated`,
@@ -2158,13 +2165,16 @@ as the whole language tag, so the Manchester rendering shows such a literal as w
   or `https` and short enough to show whole, as an annotation's IRI value is (`links.html`'s `web_iri`): the upload's
   IRIs are unchecked, and autoescaping doesn't stop a `javascript:` IRI in an `href`.
 - **The Annotations panel**, as an entity's (above): the ontology IRI's annotation triples, by the same query, so
-  `owl:imports` and `owl:versionIRI`, which aren't annotations, aren't in it. Its failure fails only the panel.
+  `owl:imports` and `owl:versionIRI`, which aren't annotations, aren't in it. Its failure fails only the panel. A
+  property's many values are folded, as on an entity page (U-58).
 - **A Prefixes panel:** the `prefix` table, which the site's CURIEs use (built in, the ontology file's own, then
   `EXTRA_PREFIXES`; [2.7](#27-display-names)), by name, case-insensitively, the namespaces as text. At most 1,000
   (`MAX_PREFIXES`), then how many more, as a file may declare many; an index in that order (`prefix_name`) lets a
-  view read just those.
+  view read just those. More than 15 are folded after the first 12 ("230 more prefixes", `browl.pages.LIST_FOLD`,
+  U-58), in a second list inside a `<details>`, before the note on those past `MAX_PREFIXES`. _(P-57)_
 - **An Imports panel:** every import, direct and indirect, with what imports it, and its triple count, or "not loaded"
-  in red.
+  in red. More than 15 loaded are folded as the prefixes are, after the first 12 loaded; the dropped ones are always
+  shown, in their places, never folded (`Home.folded_imports`). _(P-57)_
 
 **The axiom count** _(P-17, `browl.precache.axiom_counts`)_: the triples give a sense of size, but of the RDF, not of
 the OWL, so the page counts axioms too. They're counted from the ontology's own triples by OWL 2's mapping to RDF, not
@@ -2194,7 +2204,10 @@ the superclass shortcuts it removed aren't.
 
 **Layout:** in windows at least 64rem wide, the panels go two by two: Ontology and Annotations, then Prefixes and
 Imports, Ontology first since it always has something to show; narrower ones stack them in that order. As each panel is
-then at most about half the window, its values wrap at its edge rather than at the measure.
+then at most about half the window, its values wrap at its edge rather than at the measure. Each panel is as tall as
+its content, not stretched to its row's taller one (`align-items: start`), so a short panel isn't a tall empty card.
+With the long lists folded (U-58), the four panels of an ontology such as Uberon are in view, or nearly, in a laptop's
+window. _(P-57)_
 
 The job state's triple counts and imports are the latest job's, so they're shown only when it's the ready generation's
 job; a page served just as a new job starts leaves them out rather than show the new job's. The page's data is a
@@ -3203,6 +3216,7 @@ go into this document.
 | P-48 | Individuals tab on class pages and the navigation bar's list of all individuals, by name with P-45's pager, from one `member` table filled at pre-caching (2.5, 2.8, 2.9, Proposed) | U-18, U-27, U-28 | P-47, P-45 | Done | [#164](https://github.com/jclerman/browl/issues/164) |
 | P-49 | Axiom annotations inline, in muted bordered boxes, after the annotation value or axiom they annotate: on the Overview's panels and every Usage tab line (2.8) | U-35 | P-16, P-27 | Done | [#163](https://github.com/jclerman/browl/issues/163) |
 | P-51 | Pages for every annotation property the ontology uses, declared or not: built-ins without a flag, other undeclared ones marked and warned about at load; links to them from the annotations panel, the Usage tab, search and the API; measure pre-caching and the Usage tab on NCBITaxon, where `rdfs:label` is on about 3 M classes (2.3, 2.5, 2.8) | U-2, U-55 | P-10, P-16, P-27 | Done | [#243](https://github.com/jclerman/browl/issues/243) |
+| P-57 | Fold long lists: an annotation property's many values, on the home page and entity pages, and the home page's prefixes and imports, the dropped imports never; native `<details>`, the rest in the page; home panels each as tall as their content (2.8) | U-1, U-58 | P-16, P-17 | Done | [#283](https://github.com/jclerman/browl/issues/283) |
 
 ### Phase 5: Search, caching, auth
 
