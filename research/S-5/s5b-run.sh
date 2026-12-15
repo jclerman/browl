@@ -18,6 +18,7 @@ pre=$DATA/s5b-$tool-$onto
 mem=$pre-use-mem.tsv
 log=$pre-use.log
 LOAD_CLIENTS=16
+LOAD_N=100
 
 case $tool in
   browl)
@@ -59,13 +60,12 @@ loadgen() {  # background visitors: 16 clients on the pages not in the browser's
 }
 unload() { kill -INT "$background"; wait "$background" || true; }
 trap 'unsample; [ -z "$background" ] || kill "$background" 2>/dev/null || true' EXIT
-pages() {  # pages <label>: a browser pass of each kind, a cold pass restarting the stack before each kind
-  local label=$1 kind
+pages() {  # pages <label> <n>: a browser pass of each kind, a cold pass restarting the stack before each kind
+  local label=$1 count=$2 kind
   for kind in "${kinds[@]}"; do
-    case $label in cold*) cold; [ "$label" = cold-load ] && loadgen ;; esac
+    [ "$label" = cold ] && cold
     say "pages $label $kind"
-    "$PY" "$HERE/pagetimes.py" "$tool" "$onto" "$iris" "$n" "$label" "$pre-pages.jsonl" --kind "$kind" | tee -a "$log"
-    case $label in cold-load) unload ;; esac
+    "$PY" "$HERE/pagetimes.py" "$tool" "$onto" "$iris" "$count" "$label" "$pre-pages.jsonl" --kind "$kind" | tee -a "$log"
   done
 }
 
@@ -83,8 +83,8 @@ print('\n'.join(i for i in iris if i not in chosen))" > "$bg_iris"
 cold
 sample idle; sleep 20; unsample
 sample browse-alone
-pages cold
-pages warm
+pages cold "$n"
+pages warm "$n"
 cold
 say "server cold"; "$PY" "$HERE/pageload.py" "$tool-page" "$onto" serial "$n" "$iris" cold >> "$pre-server.jsonl"
 say "server warm"; "$PY" "$HERE/pageload.py" "$tool-page" "$onto" serial "$n" "$iris" warm >> "$pre-server.jsonl"
@@ -93,11 +93,11 @@ say "search cold"; "$PY" "$HERE/searchtimes.py" "$tool" "$onto" "$pre-search.jso
 say "search warm"; "$PY" "$HERE/searchtimes.py" "$tool" "$onto" "$pre-search.jsonl" | tee -a "$log"
 unsample
 
-# Under load: the same browser passes while background visitors browse other pages.
+# Under load: warm browser passes over the sample's first LOAD_N pages while background visitors browse other pages.
+# (Uberon's runs also had cold passes under load, and 200 pages; with 16 clients, caches warm within seconds.)
 sample browse-load
-pages cold-load
 loadgen
-pages warm-load
+pages warm-load "$LOAD_N"
 say "server under load"; "$PY" "$HERE/pageload.py" "$tool-page" "$onto" serial "$n" "$iris" warm-load >> "$pre-server.jsonl"
 unload
 unsample
