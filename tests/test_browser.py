@@ -1064,6 +1064,40 @@ def test_theme_keyboard(page: Page, server: LiveServer) -> None:
     assert stored_theme(page) is None
 
 
+def test_theme_storage_blocked(page: Page, server: LiveServer) -> None:
+    """Check that with `localStorage` blocked the switch works, without script errors, its choice lasting for the page.
+
+    The theme is automatic on the next page, as the choice can't be kept.
+    """
+    errors: list[PlaywrightError] = []
+    page.on("pageerror", lambda error: errors.append(error))
+    page.add_init_script(STORAGE_BLOCKED)
+    page.emulate_media(color_scheme="light")
+    page.goto(f"{server.url}/example.org/thing")
+    expect_theme(page, None, "light")
+    choose_theme(page, "dark")
+    expect_theme(page, "dark", "dark")
+    page.reload()
+    expect_theme(page, None, "light")
+    assert errors == []
+
+
+def test_theme_restored_from_cache(page: Page, server: LiveServer) -> None:
+    """Check that a page restored from the back-forward cache takes the theme chosen meanwhile on another page.
+
+    Such a page gets no storage event for a change made while it was away.
+    """
+    page.emulate_media(color_scheme="light")
+    page.goto(f"{server.url}/example.org/thing")
+    page.evaluate(f"localStorage.setItem('{THEME_KEY}', 'dark')")  # as another page would; no storage event here
+    expect_theme(page, None, "light")
+    page.evaluate(PERSISTED)
+    expect_theme(page, "dark", "dark")
+    page.evaluate(f"localStorage.removeItem('{THEME_KEY}')")
+    page.evaluate(PERSISTED)
+    expect_theme(page, None, "light")
+
+
 TEXT_COLORS = {"light": "rgb(43, 43, 43)", "dark": "rgb(220, 220, 214)"}
 """The text's color, `--fg`, in each theme."""
 

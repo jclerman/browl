@@ -15,34 +15,32 @@
     }
   }
 
-  // Apply a theme: "light", "dark", or anything else for automatic.
-  function apply(theme) {
-    if (THEMES.has(theme)) {
+  // Apply a theme, "light", "dark" or anything else for automatic, and check its radio once the switch is parsed.
+  function show(theme) {
+    const known = THEMES.has(theme);
+    if (known) {
       root.dataset.theme = theme;
     } else {
       delete root.dataset.theme;
     }
-  }
-
-  function check(theme) {
-    const value = THEMES.has(theme) ? theme : "auto";
-    for (const radio of document.querySelectorAll('input[name="theme"]')) {
-      radio.checked = radio.value === value;
+    const radio = document.querySelector(`input[name="theme"][value="${known ? theme : "auto"}"]`);
+    if (radio) {
+      radio.checked = true;
     }
   }
 
-  apply(stored());
+  show(stored());
 
   document.addEventListener("DOMContentLoaded", () => {
     const control = document.getElementById("theme-switch");
     if (!control) {
       return;
     }
-    check(stored());
+    show(stored());
     control.hidden = false;
     control.addEventListener("change", (event) => {
       const theme = event.target.value;
-      apply(theme);
+      show(theme);
       try {
         if (THEMES.has(theme)) {
           localStorage.setItem(KEY, theme);
@@ -58,14 +56,12 @@
   // Another tab's choice, or one made on another page before going back to this one.
   window.addEventListener("storage", (event) => {
     if (event.key === KEY) {
-      apply(event.newValue);
-      check(event.newValue);
+      show(event.newValue);
     }
   });
   window.addEventListener("pageshow", (event) => {
     if (event.persisted) {
-      apply(stored());
-      check(stored());
+      show(stored());
     }
   });
 })();
