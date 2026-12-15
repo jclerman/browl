@@ -258,13 +258,12 @@ input[type="file"]:hover::file-selector-button {
   color: var(--accent);
 }
 
-.button.primary:hover {
-  background: color-mix(in srgb, var(--accent) 11%, var(--surface));
-}
-
-/* Deeper still, but no more than 14%: the accent's text is 4.6:1 on it in the dark theme. */
+/* Hovered or pressed: a deeper tint, but no more than 14%, as the accent's text is 4.6:1 on it in the dark theme, so
+   the border thickens too (drawn inside, so the button keeps its size). */
+.button.primary:hover,
 .button.primary:active {
   background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 /* One that removes something: secondary, in the danger color. */

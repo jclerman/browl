@@ -2590,8 +2590,9 @@ too (P-38), and the JSON API's (P-33).
 - **Buttons** (#222): one style, `.button`, on native `<button>`s, at the text's size, `--radius-sm`, at least
   `--control-height` (1.75rem) high, as are the text boxes and the pager's touch targets. A secondary button, for most,
   is the card's surface with a `--border` edge and the text's color; hovered, a faint accent tint and edge. A primary
-  button, for a form's main action (Search, Upload, Add, Create), has the accent's edge and text, on an 8% tint of it,
-  deeper on hover and when pressed, up to 14%, where the text is still AA in the dark theme; chosen over a solid accent
+  button, for a form's main action (Search, Upload, Add, Create), has the accent's edge and text, on an 8% tint of it;
+  hovered or pressed, a 14% tint, the most where the text is still AA in the dark theme, and an edge thickened to 2px
+  inside it, as the deeper tint alone was too subtle a change; chosen over a solid accent
   fill, which was too loud beside the soft palette, and over the tint alone, whose edge, mixed with the fill, read as
   more muted than a secondary button. A button that removes something (Remove, Revoke) is secondary, with its text in
   `--danger`, and its own danger tints when hovered or pressed. The file picker's button (`::file-selector-button`)

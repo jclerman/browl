@@ -1041,6 +1041,17 @@ def significant(tokens: Iterable[tinycss2.ast.Node]) -> list[tinycss2.ast.Node]:
     return [each for each in tokens if not isinstance(each, (tinycss2.ast.WhitespaceToken, tinycss2.ast.Comment))]
 
 
+def selectors(rule: tinycss2.ast.QualifiedRule) -> list[str]:
+    """Return a rule's selectors: its prelude split at its top-level commas, whitespace collapsed."""
+    parts: list[list[tinycss2.ast.Node]] = [[]]
+    for token in rule.prelude:
+        if isinstance(token, tinycss2.ast.LiteralToken) and token.value == ",":
+            parts.append([])
+        else:
+            parts[-1].append(token)
+    return [css_text(part) for part in parts]
+
+
 def contents(rule: tinycss2.ast.QualifiedRule | tinycss2.ast.AtRule) -> list[tinycss2.ast.Node]:
     """Return a rule's block parsed: its declarations, and the rules in it (nested, or in `@media`)."""
     return tinycss2.parse_blocks_contents(rule.content or [], skip_comments=True, skip_whitespace=True)
@@ -1051,13 +1062,14 @@ def rule_declarations(
 ) -> dict[str, list[tinycss2.ast.Node]]:
     """Return the declarations of the rule with a selector, as name to value tokens (with whitespace).
 
-    Among some rules, by default the stylesheet's top-level ones. The selector's whitespace is collapsed.
+    Among some rules, by default the stylesheet's top-level ones. The selector's whitespace is collapsed. The rule's
+    selector is the one given, else, if none is, a list with it among its selectors.
     """
-    (rule,) = [
-        each
-        for each in (stylesheet() if rules is None else rules)
-        if isinstance(each, tinycss2.ast.QualifiedRule) and css_text(each.prelude) == selector
+    qualified = [
+        each for each in (stylesheet() if rules is None else rules) if isinstance(each, tinycss2.ast.QualifiedRule)
     ]
+    exact = [each for each in qualified if css_text(each.prelude) == selector]
+    (rule,) = exact or [each for each in qualified if selector in selectors(each)]
     return {each.name: each.value for each in contents(rule) if isinstance(each, tinycss2.ast.Declaration)}
 
 
