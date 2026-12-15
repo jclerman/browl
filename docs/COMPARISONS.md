@@ -6,9 +6,9 @@ How browl compares with other tools for hosting an ontology: EBI's [OLS4](https:
 speed (loading and in use) and resource requirements. The measurements, and how to rerun them, are in
 [`research/S-5/`](../research/S-5/README.md).
 
-> **Draft.** The feature matrix is graded for browl and OLS4; BioPortal's column comes with S-5c. The speed and resource
-> sections have S-5b's results for **Uberon** and **RadLex**, both tools; NCBITaxon is still to come, and so is the
-> summary.
+> **Draft.** The feature matrix is graded for browl and OLS4, except the FAIR rows; BioPortal's column comes with S-5c.
+> The speed and resource sections have S-5b's results for **Uberon** and **RadLex**, both tools; NCBITaxon is still to
+> come, and so is the summary.
 
 ## Summary
 
@@ -109,7 +109,7 @@ its steps from its own image. Screenshots and the accessibility audit's results 
 | E9 | Deprecation | Deprecated entities are marked on their pages and in trees and search, with their replacement linked. | U-46 | ◐ Shown only as its annotations, replacement linked. Planned (U-46)[^e9] | ● A banner with the replacement linked; hidden from trees and search unless chosen[^e9] | |
 | E10 | Linked mentions in text | Entity IDs mentioned in definitions and comments link to those entities. | U-53 (Later) | ○ Text shown as is. Planned (U-53)[^e10] | ● CURIEs and IRIs in text linked[^e10] | |
 | E11 | Similar entities | A class page lists similar classes. | U-41 (Later) | ○ Not offered. Planned (U-41)[^e11] | ◐ Built, from text embeddings, but needs an embedding service the S-5b stack lacks[^e11] | |
-| E12 | RDF per entity | An entity's URL returns RDF (e.g. Turtle) when asked for it. | U-23 (Later) | ○ HTML only. Planned (U-23)[^e12] | ○ JSON only[^e12] | |
+| E12 | RDF per entity | An entity's RDF (e.g. Turtle or RDF/XML) is available both by content negotiation at its URL and by a download link on its page; either alone is partial. | U-23 (Later) | ○ HTML only; no link. Planned (U-23)[^e12] | ○ JSON only; no link[^e12] | |
 | E13 | Ontology home page | The ontology's metadata, imports, counts, and how it was reasoned over. | U-1 | ● Metadata, annotations, imports, entity, axiom and triple counts, reasoner[^e13] | ◐ Metadata, annotations and counts; no reasoning to report, and pizza's class count is wrong[^e13] | |
 
 [^e1]: Uberon heart: browl at `/purl.obolibrary.org/obo/UBERON_0000948` under its `BASE_URL` (at the IRI itself when
@@ -154,7 +154,9 @@ its steps from its own image. Screenshots and the accessibility audit's results 
     In its comment, only `DOI:10` of `DOI:10.1101/gad.1485706` is linked.
 [^e11]: OLS4's Similar Classes section has an empty Embedding Model menu and stays at "Loading...": as S8.
 [^e12]: Uberon heart, asked for with `Accept: text/turtle` and `application/rdf+xml`: browl returns its HTML page;
-    OLS4's v1 and v2 entity APIs return 406.
+    OLS4's v1 and v2 entity APIs return 406. Neither entity page has a download link: browl's templates have none, and
+    OLS4's only download links are for whole ontologies (D4) and its site-wide dumps
+    ([`Downloads.tsx`](https://github.com/EBISPOT/ols4/blob/972777b/frontend/src/pages/Downloads.tsx)).
 [^e13]: Uberon and pizza home pages. OLS4 shows the IRI, version IRI, time loaded, annotations and counts, and lists
     imports only from other ontologies it serves
     ([`OntologyPage.tsx`](https://github.com/EBISPOT/ols4/blob/972777b/frontend/src/pages/ontologies/OntologyPage.tsx));
@@ -328,6 +330,36 @@ These rows are about running the tool, so they also cover what the speed and res
 [^o10]: OLS4's dataload config lists ontologies; EBI's
     [`ebi_ontologies.json`](https://github.com/EBISPOT/ols4/blob/972777b/ebi_ontologies.json) has 129. S-5b loaded one
     per database. browl serves one at a time (A-4).
+
+### FAIR support
+
+The [FAIR principles](https://www.go-fair.org/fair-principles/) (Findable, Accessible, Interoperable, Reusable) are
+mostly about an ontology and its publisher: whether it has persistent IRIs, a license, provenance. A host can't supply
+those, but it can expose them or hide them. Most of what a host contributes is already graded in the rows above, so this
+section maps each principle to those rows. It adds rows only for what no other row covers, so nothing is counted twice.
+
+| Principle | What the host contributes | Rows |
+| --- | --- | --- |
+| F1 · Globally unique, persistent identifiers | Entities resolve at their IRIs. | E1, O9 |
+| F2 · Rich metadata | The ontology's and each entity's annotations, shown in full and in standard form. | E3, E4, E13, FA1 |
+| F3 · Metadata names the identifier | Home page and API give the ontology and version IRIs. | E13, D1 |
+| F4 · Indexed in a searchable resource | Search within the site, and pages that web search engines can index. | S1–S5, FA2 |
+| A1 · Retrievable by identifier, over a standard protocol | IRIs resolve over HTTP, to pages, RDF, JSON or the whole file. | E1, E12, D1, D4, O9 |
+| A1.2 · Authentication where needed | Browsing and the API need no sign-in. | O8 |
+| A2 · Metadata outlives the data | Not graded: it's the publisher's archive, not a host of the current version. | — |
+| I1 · A formal, shared language | Axioms in a standard syntax; the ontology as RDF or by SPARQL. | E5, E12, D3, D4 |
+| I2 · Vocabularies that are FAIR | Not graded: it's about the ontology itself. | — |
+| I3 · Qualified references to other (meta)data | Imports loaded and listed; entity mentions linked. | O4, E5, E10 |
+| R1 · Many accurate, relevant attributes | Every annotation and axiom annotation shown. | E3, E4, E13 |
+| R1.1 · A clear usage license | The ontology's license shown as such. | FA3 |
+| R1.2 · Detailed provenance | Which version is served, how it was reasoned over, and when it was loaded. | E13 |
+| R1.3 · Community standards | Standard input formats, API description and metadata vocabularies. | O3, D2, FA1 |
+
+| # | Feature | Full means | Source | browl | OLS4 | BioPortal |
+| --- | --- | --- | --- | --- | --- | --- |
+| FA1 | Standard metadata | The ontology's metadata is available in a standard vocabulary (e.g. DCAT, schema.org or MOD), machine-readable, from the home page or the API. | FAIR F2, R1.3 | Not yet graded | Not yet graded | |
+| FA2 | Indexable by search engines | Entity pages carry machine-readable markup (e.g. schema.org `DefinedTerm` as JSON-LD), and the site has a sitemap, so web search can find entities. | FAIR F4 | Not yet graded | Not yet graded | |
+| FA3 | License shown | The ontology's license (e.g. `dcterms:license`) is shown as its license on the home page, and returned by the API. | FAIR R1.1 | Not yet graded | Not yet graded | |
 
 ### Out of scope
 
