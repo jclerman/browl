@@ -81,6 +81,42 @@
   color-scheme: dark;
 }
 
+/* Browsers before 2024, without `light-dark()`: the light palette, which a test keeps in step with the one above, and
+   no theme switch, which couldn't change it. */
+@supports not (color: light-dark(#000, #fff)) {
+  :root,
+  :root[data-theme] {
+    color-scheme: light;
+  }
+
+  :root {
+    --bg: #f6f5f1;
+    --surface: #ffffff;
+    --card-ring: rgb(0 0 0 / 4%);
+    --card-shadow: 0 1px 3px rgb(0 0 0 / 6%);
+    --fg: #2b2b2b;
+    --muted: #666660;
+    --bar-bg: #ecebe4;
+    --border: #d8d6cc;
+    --accent: #3d6b8c;
+    --danger: #a33a32;
+    --mark-bg: #f7eab8;
+    --annotation-bg: #dfeeec;
+    --annotation-border: #4f8f88;
+    --axiom-keyword: #8a4a12;
+    --constructor: #7b3f98;
+    --done-bg: #e1f0e1;
+    --done-fg: #25622f;
+    --active-bg: #fbefb8;
+    --active-fg: #6a4c00;
+    --failed-bg: #f7e0dd;
+  }
+
+  #theme-switch {
+    display: none;
+  }
+}
+
 /* Printed, in the light theme whatever's chosen, as paper is white and backgrounds aren't printed; a card is told
    apart by its edge alone: a light border's color. */
 @media print {

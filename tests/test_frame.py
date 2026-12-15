@@ -674,7 +674,7 @@ def palettes() -> list[dict[str, str]]:
     """Return the stylesheet's light and dark palettes: the `:root` block's colors, each `light-dark(light, dark)`."""
     light: dict[str, str] = {}
     dark: dict[str, str] = {}
-    for name, value in rule_declarations(":root").items():
+    for name, value in raw_declarations(stylesheet(), ":root").items():
         match value:
             case [tinycss2.ast.FunctionBlock(lower_name="light-dark") as function]:
                 match arguments(function):
@@ -735,6 +735,67 @@ def contrast(foreground: str, background: str) -> float:
 
     high, low = sorted([luminance(foreground), luminance(background)], reverse=True)
     return (high + 0.05) / (low + 0.05)
+
+
+def raw_declarations(rules: list[tinycss2.ast.Node], selector: str) -> dict[str, list[tinycss2.ast.Node]]:
+    """Return the declarations of the rule with a selector among some rules, as name to value tokens."""
+    (rule,) = [
+        each
+        for each in rules
+        if isinstance(each, tinycss2.ast.QualifiedRule)
+        and " ".join(tinycss2.serialize(each.prelude).split()) == selector
+    ]
+    return {
+        each.name: each.value
+        for each in tinycss2.parse_blocks_contents(rule.content, skip_comments=True, skip_whitespace=True)
+        if isinstance(each, tinycss2.ast.Declaration)
+    }
+
+
+def declarations_of(rules: list[tinycss2.ast.Node], selector: str) -> dict[str, str]:
+    """Return the declarations of the rule with a selector among some rules, as name to value, whitespace collapsed."""
+    return {
+        name: " ".join(tinycss2.serialize(value).split()) for name, value in raw_declarations(rules, selector).items()
+    }
+
+
+def light_side(tokens: list[tinycss2.ast.Node]) -> tuple[str, bool]:
+    """Return a value with each `light-dark(light, dark)` in it replaced by its light side, and whether it had one."""
+    parts, found = [], False
+    for token in tokens:
+        if isinstance(token, tinycss2.ast.FunctionBlock) and token.lower_name == "light-dark":
+            parts.append(tinycss2.serialize(arguments(token)[0]))
+            found = True
+        elif isinstance(token, tinycss2.ast.FunctionBlock):
+            inner, inner_found = light_side(token.arguments)
+            parts.append(f"{token.name}({inner})")
+            found = found or inner_found
+        else:
+            parts.append(tinycss2.serialize([token]))
+    return " ".join("".join(parts).split()), found
+
+
+def test_fallback_palette() -> None:
+    """Check that without `light-dark()` the stylesheet gives the light palette, and hides the theme switch (#275).
+
+    The fallback's colors are those of `:root`'s `light-dark()`s on their light side, so the two can't drift.
+    """
+    (fallback,) = [
+        each
+        for each in stylesheet()
+        if isinstance(each, tinycss2.ast.AtRule)
+        and each.lower_at_keyword == "supports"
+        and " ".join(tinycss2.serialize(each.prelude).split()) == "not (color: light-dark(#000, #fff))"
+    ]
+    rules = tinycss2.parse_blocks_contents(fallback.content, skip_comments=True, skip_whitespace=True)
+    light = {}
+    for name, value in raw_declarations(stylesheet(), ":root").items():
+        light_value, varies = light_side(value)
+        if varies:
+            light[name] = light_value
+    assert declarations_of(rules, ":root") == light
+    assert declarations_of(rules, ":root, :root[data-theme]") == {"color-scheme": "light"}
+    assert declarations_of(rules, "#theme-switch") == {"display": "none"}
 
 
 @pytest.mark.parametrize("theme", [0, 1], ids=["light", "dark"])

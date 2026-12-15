@@ -2558,11 +2558,12 @@ too (P-38), and the JSON API's (P-33).
 - A system font stack for text and a monospace font for IRIs and CURIEs. Manchester axiom keywords (`SubClassOf`)
   and constructors (`some`, `and`) are semibold, each in a color of its own, to set them apart from entity names and
   from each other ([2.8](#28-entity-pages), Keyword styles).
-- A dark theme, which follows the browser setting unless the bar's theme switch picks light or dark (#274). The
-  palette is written once, each color as `light-dark(light, dark)`, and `:root`'s `color-scheme` picks the side:
-  `light dark` by default, so the browser's setting decides, or `light` or `dark` with `data-theme`. Chosen over a
-  second copy of the dark palette, for `data-theme="dark"` beside the `prefers-color-scheme` query; `light-dark()`
-  needs browsers from 2024 on. Printed, it's always the light theme: paper is white, and backgrounds aren't printed.
+- A dark theme, which follows the browser setting unless the bar's theme switch picks light or dark (#274). The palette
+  is written once, each color as `light-dark(light, dark)`, and `:root`'s `color-scheme` picks the side: `light dark` by
+  default, so the browser's setting decides, or `light` or `dark` with `data-theme`. Chosen over a second copy of the
+  dark palette, for `data-theme="dark"` beside the `prefers-color-scheme` query; `light-dark()` needs browsers from 2024
+  on; older ones get the light palette, from an `@supports not` block that a test keeps in step with it, and no theme
+  switch. Printed, it's always the light theme: paper is white, and backgrounds aren't printed.
 - **Type**: dense, as data-dense UIs are, on a scale of tokens, `--text-xs` to `--text-xl`, in rem, so the browser's
   font size scales them all. Every font size uses one, except icons and sizes relative to the text around them. The
   body is `--text-base` at a leading of 1.45; secondary text, such as counts, notes and language tags, `--text-xs`;
