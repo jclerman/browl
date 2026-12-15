@@ -1579,19 +1579,23 @@ a.pager-arrow:focus-visible {
   padding: var(--sp-3) var(--sp-4);
 }
 
-/* A legend inside its card, not on its edge. */
+/* A legend inside its card, not on its edge, as the card's title: a panel's heading's size and weight (`.panel h2`),
+   above the search filters' small uppercase group headings (`.property-group > legend`). */
 .search-filters > fieldset > legend,
 .upload-controls > fieldset > legend {
   float: left;
   width: 100%;
   margin-bottom: var(--sp-2);
   padding: 0;
-  font-weight: 600;
+  font-size: var(--text-md);
+  font-weight: 700;
 }
 
 /* A title's hint, such as "(none checked: all)", stays secondary. */
 .search-filters > fieldset > legend small,
 .upload-controls > fieldset > legend small {
+  color: var(--muted);
+  font-size: var(--text-sm);
   font-weight: normal;
 }
 
@@ -2435,7 +2439,9 @@ a.pager-arrow:focus-visible {
   gap: var(--sp-4);
 }
 
+/* Each grows to fill its row, so stacked ones, as on a phone, share one width. */
 .search-filters > fieldset {
+  flex-grow: 1;
   margin: 0;
 }
 

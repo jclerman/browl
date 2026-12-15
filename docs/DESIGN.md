@@ -2619,6 +2619,13 @@ too (P-38), and the JSON API's (P-33).
   through in the page's color. The hierarchy column's drag handle keeps its 1px line beside the card, marking the one
   border that can be dragged, unlike the gap between the Overview's two cards. Chosen over borderless panels (a heading
   over a hairline), compared side by side in #175's prototype.
+- **Card titles** (#224): a fieldset card, the search filters' groups and the upload form's Reasoner group, keeps its
+  fieldset and legend, so screen readers name each group by it; the legend sits inside the card as its title, at a
+  panel heading's size and weight, any hint ("(none checked: all)") small and muted. Within the Properties card, the
+  two groups' legends ("Names, IDs, and synonyms", "Other properties") are small, muted and uppercase, a level below.
+  Chosen over the cards' legends in that small uppercase too, which needed the groups' demoted to tell them apart,
+  and over the earlier semibold body text, compared side by side in #224's prototype. Stacked, as on a phone, the
+  filters' cards share one width, each filling its row.
 - Plain CSS with custom properties for the colors, type sizes, spacing and radii, so each can be tuned in one place.
   No CSS framework.
 

@@ -2382,15 +2382,34 @@ def test_cards_look(page: Page, trees: LiveServer, scheme: str, path: str, selec
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["wide", "narrow"])
 def test_search_cards_look(page: Page, searchable: LiveServer, scheme: str, size: dict[str, int]) -> None:
-    """Check that the search filters' groups, each, and the results are cards, beside each other or stacked."""
+    """Check that the search filters' groups, each, and the results are cards, beside each other or stacked.
+
+    Each group's legend is its title, at a panel heading's size and weight, its hint muted; the properties' groups'
+    legends, within it, are small, muted and uppercase (#224).
+    """
     page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
     page.set_viewport_size(size)
     page.goto(f"{searchable.url}/_browl/search?q=item")
     groups = page.locator(".search-filters > fieldset")
     expect(groups).to_have_count(3)
+    muted = token_color(page, "muted")
     for group in groups.all():
         assert_card(page, group, scheme)
-        expect(group.locator(":scope > legend")).to_have_css("font-weight", "600")
+        legend = group.locator(":scope > legend")
+        expect(legend).to_have_css("font-size", "16px")
+        expect(legend).to_have_css("font-weight", "700")
+        expect(legend).to_have_css("text-transform", "none")
+    hints = page.locator(".search-filters > fieldset > legend small")
+    expect(hints).to_have_count(2)
+    for hint in hints.all():
+        expect(hint).to_have_css("color", muted)
+        expect(hint).to_have_css("font-weight", "400")
+    subgroups = page.locator(".property-group > legend")
+    expect(subgroups).not_to_have_count(0)
+    for subgroup in subgroups.all():
+        expect(subgroup).to_have_css("font-size", "12px")
+        expect(subgroup).to_have_css("text-transform", "uppercase")
+        expect(subgroup).to_have_css("color", muted)
     assert_card(page, page.locator(".results-body"), scheme)
 
 
@@ -2456,9 +2475,11 @@ def test_search_filters_layout(page: Page, searchable: LiveServer, size: dict[st
     groups = [box(each) for each in page.locator(".search-filters > fieldset").all()]
     if size == WIDE:
         assert filters.evaluate("(each) => getComputedStyle(each).display") == "block"
-        assert {round(each["width"]) for each in groups} == {round(box(filters)["width"])}
     else:
         assert filters.evaluate("(each) => getComputedStyle(each).display") == "flex"
+    if size == WIDE or all(after["y"] > before["y"] for before, after in itertools.pairwise(groups)):
+        # One to a row, each fills it (#224), so their right edges line up.
+        assert {round(each["width"]) for each in groups} == {round(box(filters)["width"])}
     for before, after in itertools.pairwise(groups):
         if abs(after["y"] - before["y"]) < 1:
             assert abs(after["x"] - (before["x"] + before["width"]) - 16) < 1
