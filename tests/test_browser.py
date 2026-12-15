@@ -145,6 +145,23 @@ def server(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     return serve_routing(live_server)
 
 
+def fail_next_load(server: LiveServer) -> None:
+    """Run a load job that fails, so the site is "not available"."""
+
+    async def fail(context: JobContext) -> None:
+        raise StageError("boom")
+
+    server.app.state.jobs.register(Stage.LOADING, fail)
+    server.call(server.app.state.jobs.start())
+    server.call(server.app.state.jobs.wait())
+
+
+def sign_in(page: Page, server: LiveServer, email: str = AUTH_ON["SEED_ADMINS"][0]) -> None:
+    """Sign the page's browser in with an email address, by default `serve_routing`'s seed admin's."""
+    cookie = session_cookie(server.app.state.settings.data_dir, email)
+    page.context.add_cookies([{"name": SESSION_COOKIE, "value": cookie, "url": server.url}])
+
+
 def page_until(page: Page, condition: Callable[[], bool], what: str) -> None:
     """Handle the page's events until a condition holds, failing after `WAIT_S`."""
     deadline = time.monotonic() + WAIT_S
@@ -313,15 +330,9 @@ def test_loading_reloads(page: Page, server: LiveServer) -> None:
 
 def test_not_available_reloads(page: Page, server: LiveServer) -> None:
     """Check that a fragment change once a later load has failed reloads the page, which then shows "not available"."""
-
-    async def fail(context: JobContext) -> None:
-        raise StageError("boom")
-
     page.goto(f"{server.url}/example.org/onto")
     mark(page)
-    server.app.state.jobs.register(Stage.LOADING, fail)
-    server.call(server.app.state.jobs.start())
-    server.call(server.app.state.jobs.wait())
+    fail_next_load(server)
     page.evaluate("location.hash = 'Alpha'")
     expect(page.locator("main h1")).to_have_text("Not available")
     assert not marked(page)
@@ -391,6 +402,44 @@ REFRESH_S = 1
 """How often the no-JS pages refresh in these tests: a meta refresh reads only whole seconds."""
 
 
+def wait_for_swap(page: Page, element_id: str) -> None:
+    """Wait until a poll's response has been swapped in for an element, so the element is new."""
+    page.evaluate("(id) => { document.getElementById(id).stale = true; }", element_id)
+    swapped = "(id) => (element => element !== null && element.stale !== true)(document.getElementById(id))"
+    page_until(page, lambda: page.evaluate(swapped, element_id), "a poll's response to be swapped in")
+
+
+def assert_polls_stopped(page: Page) -> None:
+    """Check that the page sends no request, a poll's included, for three of the tests' poll intervals."""
+    polls: list[str] = []
+    page.on("request", lambda request: polls.append(request.url))
+    page.wait_for_timeout(POLL_S * 3 * 1000)
+    assert polls == []
+
+
+def assert_one_reload(page: Page, url: str, end: Callable[[], None]) -> None:
+    """End a job, and check that the page loads its URL anew only once, though that's slower than several polls (#203).
+
+    The fresh page is held until then: once a poll has found the job ended, a later one mustn't navigate again, which
+    would abort it. Once this returns, check the fresh page's content, then that it's new (`marked`).
+    """
+    mark(page)
+    held: list[Route] = []
+
+    def hold(route: Route) -> None:
+        if route.request.is_navigation_request():
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route(url, hold)
+    with page.expect_request(lambda request: request.is_navigation_request()):
+        end()
+    page.wait_for_timeout(POLL_S * 4 * 1000)
+    assert len(held) == 1
+    held[0].continue_()
+
+
 @pytest.fixture
 def status_server(live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> LiveServer:
     """Return a live server for an app whose status polls every `POLL_S`, with no job yet."""
@@ -421,10 +470,7 @@ def test_status_polls_while_running(page: Page, status_server: LiveServer) -> No
     assert not marked(page)
     expect(page.locator("#job-status .step-label").last).to_have_text("Published")
     assert page.url == f"{status_server.url}{STATUS}"
-    polls: list[str] = []
-    page.on("request", lambda request: polls.append(request.url))
-    page.wait_for_timeout(POLL_S * 3 * 1000)
-    assert polls == []
+    assert_polls_stopped(page)
     assert violations(page) == []  # htmx works under the Content-Security-Policy
 
 
@@ -438,21 +484,7 @@ def test_slow_fresh_page_not_aborted(page: Page, status_server: LiveServer, path
     status_server.call(jobs.start())
     page.goto(f"{status_server.url}{path}")
     expect(page.locator("#job-status .step-current .step-label")).to_have_text("Storing Triples")
-    mark(page)
-    held: list[Route] = []
-
-    def hold(route: Route) -> None:
-        if route.request.is_navigation_request():
-            held.append(route)
-        else:
-            route.continue_()
-
-    page.route(f"{status_server.url}{path}", hold)
-    with page.expect_request(lambda request: request.is_navigation_request()):
-        status_server.call(release(loaded))
-    page.wait_for_timeout(POLL_S * 4 * 1000)
-    assert len(held) == 1
-    held[0].continue_()
+    assert_one_reload(page, f"{status_server.url}{path}", lambda: status_server.call(release(loaded)))
     expect(page.locator("#job-status .step-label").last).to_have_text("Published")
     assert not marked(page)
 
@@ -463,21 +495,14 @@ def test_background_polls_stop(page: Page, status_server: LiveServer) -> None:
     status_server.call(jobs.start())
     status_server.call(jobs.wait())
     status_server.app.state.usage_tables = FakeTables(Progress(triples=200, scanned=50))
-    polls: list[str] = []
-    page.on("request", lambda request: polls.append(request.url))
     page.goto(f"{status_server.url}{STATUS}")
     expect(page.locator(".background-title")).to_have_text("After publishing")
     mark(page)
-    # A running poll's response swapped in replaces the section, which then lacks this property.
-    page.evaluate("document.getElementById('job-status').stale = true")
-    swapped = "(section => section !== null && section.stale !== true)(document.getElementById('job-status'))"
-    page_until(page, lambda: page.evaluate(swapped), "a running poll's response to be swapped in")
+    wait_for_swap(page, "job-status")  # a running poll's
     expect(page.locator(".background-title")).to_have_text("After publishing")
     status_server.app.state.usage_tables = FakeTables()  # the build has ended
     expect(page.locator(".background-title")).to_have_count(0)
-    polls.clear()
-    page.wait_for_timeout(POLL_S * 3 * 1000)
-    assert polls == []
+    assert_polls_stopped(page)
     assert marked(page)  # swapped in, not loaded anew
 
 
@@ -620,20 +645,14 @@ def test_loading_polls_then_reloads(page: Page, loading_server: tuple[LiveServer
     page.goto(f"{server.url}{ONTOLOGY}")
     expect(page.locator("#load-progress .step-current .step-label")).to_have_text("Storing Triples")
     mark(page)
-    # A poll's response swapped in replaces the progress, which then lacks this property.
-    page.evaluate("document.getElementById('load-progress').stale = true")
-    swapped = "(progress => progress !== null && progress.stale !== true)(document.getElementById('load-progress'))"
-    page_until(page, lambda: page.evaluate(swapped), "a poll's response to be swapped in")
+    wait_for_swap(page, "load-progress")
     assert marked(page)
     with page.expect_navigation():
         server.call(release(loaded))
     assert not marked(page)
     expect(page.locator("main h1")).to_have_text(TITLE)
     assert page.url == f"{server.url}{ONTOLOGY}"
-    polls: list[str] = []
-    page.on("request", lambda request: polls.append(request.url))
-    page.wait_for_timeout(POLL_S * 3 * 1000)
-    assert polls == []
+    assert_polls_stopped(page)
     assert violations(page) == []  # htmx works under the Content-Security-Policy
 
 
@@ -642,21 +661,7 @@ def test_loading_slow_reload_not_aborted(page: Page, loading_server: tuple[LiveS
     server, loaded = loading_server
     page.goto(f"{server.url}{ONTOLOGY}")
     expect(page.locator("#load-progress .step-current .step-label")).to_have_text("Storing Triples")
-    mark(page)
-    held: list[Route] = []
-
-    def hold(route: Route) -> None:
-        if route.request.is_navigation_request():
-            held.append(route)
-        else:
-            route.continue_()
-
-    page.route(f"{server.url}{ONTOLOGY}", hold)
-    with page.expect_request(lambda request: request.is_navigation_request()):
-        server.call(release(loaded))
-    page.wait_for_timeout(POLL_S * 4 * 1000)
-    assert len(held) == 1
-    held[0].continue_()
+    assert_one_reload(page, f"{server.url}{ONTOLOGY}", lambda: server.call(release(loaded)))
     expect(page.locator("main h1")).to_have_text(TITLE)
     assert not marked(page)
 
@@ -704,7 +709,7 @@ def test_loading_refreshes_without_javascript(
 ) -> None:
     """Check that, without JavaScript, the "loading" page refreshes itself, showing the ontology once the load ends."""
     server, loaded = loading_server
-    monkeypatch.setattr(browl.pages, "RETRY_AFTER_S", REFRESH_S)
+    monkeypatch.setattr(browl.pages, "RETRY_AFTER_S", REFRESH_S)  # not POLL_S: a meta refresh reads only whole seconds
     polls: list[str] = []
     page.on("request", lambda request: polls.append(request.url))
     page.goto(f"{server.url}{ONTOLOGY}")
@@ -1022,8 +1027,7 @@ def test_navigation_bar_wide(page: Page, server: LiveServer) -> None:
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["wide", "narrow"])
 def test_signed_in_bar(page: Page, server: LiveServer, size: dict[str, int]) -> None:
     """Check that, signed in, "Sign out" sits over the credit at the bar's end, and signs out (review S11)."""
-    cookie = session_cookie(server.app.state.settings.data_dir, AUTH_ON["SEED_ADMINS"][0])
-    page.context.add_cookies([{"name": SESSION_COOKIE, "value": cookie, "url": server.url}])
+    sign_in(page, server)
     page.set_viewport_size(size)
     page.goto(f"{server.url}/example.org/thing")
     nav = page.get_by_role("navigation", name="Site")
@@ -6294,8 +6298,7 @@ def underlines(page: Page, link: Locator) -> tuple[str, ...]:
 def test_link_underlines(page: Page, paged: LiveServer, scheme: str) -> None:
     """Check the links' underlines on an entity's Usage tab, signed in: labels, pager and navigation bar."""
     page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
-    cookie = session_cookie(paged.app.state.settings.data_dir, AUTH_ON["SEED_ADMINS"][0])
-    page.context.add_cookies([{"name": SESSION_COOKIE, "value": cookie, "url": paged.url}])
+    sign_in(page, paged)
     page.set_viewport_size(WIDE)
     page.goto(f"{paged.url}{THING}?tab=usage")
     nav = page.get_by_role("navigation", name="Site")
@@ -6442,8 +6445,7 @@ def test_fits_phone_width(page: Page, server: LiveServer, path: str, width: int,
     """
     long = "a.very.long.local.part.for.an.address"
     server.app.state.admins.add(f"{long}@a-long-subdomain.example.org", f"{long}@example.org", datetime.now(UTC))
-    cookie = session_cookie(server.app.state.settings.data_dir, AUTH_ON["SEED_ADMINS"][0])
-    page.context.add_cookies([{"name": SESSION_COOKIE, "value": cookie, "url": server.url}])
+    sign_in(page, server)
     assert_fits_phone(page, f"{server.url}{path}", width, font)
 
 
@@ -6500,23 +6502,6 @@ def scans(name: str) -> Callable[[Opener], Opener]:
         return opener
 
     return add
-
-
-def sign_in(page: Page, server: LiveServer, email: str = AUTH_ON["SEED_ADMINS"][0]) -> None:
-    """Sign the page's browser in with an email address, by default `serve_routing`'s seed admin's."""
-    cookie = session_cookie(server.app.state.settings.data_dir, email)
-    page.context.add_cookies([{"name": SESSION_COOKIE, "value": cookie, "url": server.url}])
-
-
-def fail_next_load(server: LiveServer) -> None:
-    """Run a load job that fails, so the site is "not available"."""
-
-    async def fail(context: JobContext) -> None:
-        raise StageError("boom")
-
-    server.app.state.jobs.register(Stage.LOADING, fail)
-    server.call(server.app.state.jobs.start())
-    server.call(server.app.state.jobs.wait())
 
 
 def serve_individuals(live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> LiveServer:
@@ -6669,15 +6654,7 @@ def open_running_job(page: Page, serve: Callable[[FastAPI], LiveServer], monkeyp
     """Open the admin status, signed in, while a load job runs."""
     server = serve_routing(serve)
     sign_in(page, server)
-    reached = threading.Event()
-
-    async def stage(context: JobContext) -> None:
-        reached.set()
-        await asyncio.Event().wait()  # until the app shuts down
-
-    server.app.state.jobs.register(Stage.LOADING, stage)
-    server.call(server.app.state.jobs.start())
-    assert reached.wait(WAIT_S)
+    start_endless_job(server)
     page.goto(f"{server.url}{STATUS}")
     expect(page.locator("#job-status .step-current")).to_have_count(1)
 
