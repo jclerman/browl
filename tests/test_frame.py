@@ -6,12 +6,17 @@ import logging
 import re
 import sqlite3
 from collections.abc import Iterator, Sequence
+from pathlib import Path
 from time import monotonic
+from xml.etree import ElementTree
 
 import pytest
+import tinycss2
+import tinycss2.ast
 from fastapi import FastAPI
 
 import browl.pages
+from browl.auth import SESSION_COOKIE
 from browl.derived import EntityType, NotCurrentError
 from browl.jobs import JobContext, Stage
 from browl.pages import (
@@ -22,7 +27,23 @@ from browl.pages import (
     STATIC_DIR,
     TREES,
 )
-from tests.helpers import AUTH_ON, LOADED_AT, TestClient, derived_stage, make_app
+from tests.helpers import (
+    AUTH_ON,
+    LOADED_AT,
+    THEME_NAMES,
+    Elements,
+    TestClient,
+    all_declarations,
+    arguments,
+    contents,
+    css_text,
+    derived_stage,
+    make_app,
+    rule_declarations,
+    session_cookie,
+    significant,
+    stylesheet,
+)
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -52,6 +73,8 @@ TOKEN_FONT_SIZES = {"var(--title-size)", "inherit", "1em", "0.8em", "0.85em"}
 such as an icon's or a language tag's in an axiom annotation."""
 TOKEN_RADII = {"999px", "50%", "2px"}
 """Radii allowed besides the tokens: a pill's and a circle's, and a highlighted word's, under `--radius`."""
+TOKEN_SPACING = {("padding", "1px")}
+"""Spacing allowed besides the tokens: the theme switch's, an inset as thin as its border, around the chosen icon."""
 SPACING = re.compile(r"(row-|column-)?gap|padding(-\w+)*|border(-\w+)*-radius")
 """The properties whose values must be spacing or radius tokens (DESIGN.md §2.9, Spacing)."""
 
@@ -129,9 +152,8 @@ def run(
 
 def title(client: TestClient, path: str = "/example.org/x") -> str:
     """Return the `<title>` of the page at a path, with entities decoded."""
-    match = re.search(r"<title>(.*?)</title>", client.get(path).text)
-    assert match is not None
-    return html.unescape(match[1])
+    (element,) = Elements(client.get(path).text).tagged("title")
+    return element.text
 
 
 def frame(client: TestClient, path: str = "/example.org/x", **kwargs: object) -> Frame:
@@ -198,10 +220,7 @@ def test_search_box_shortcut(client: TestClient) -> None:
 
 def search_form_load(page: str) -> str | None:
     """Return the search form's `data-load`, the served ontology's load; None if it has none."""
-    form = re.search(r'<form id="site-search"[^>]*>', page)
-    assert form is not None
-    load = re.search(r'data-load="(\d+)"', form[0])
-    return None if load is None else load[1]
+    return Elements(page).by_id("site-search").attrs.get("data-load")
 
 
 def test_search_form_load(app: FastAPI) -> None:
@@ -259,8 +278,86 @@ def test_no_ontology_iri(app: FastAPI) -> None:
         labels = [*" ".join(tree.label for tree in TREES).split(), "Individuals"]
         # The "/" is the search box's shortcut hint, then "Filtered", hidden until JS shows it.
         search = ["Search", "the", "ontology", "/", "Filtered", "Advanced", "search"]
-        words = [*search, "Browse", *labels, "Admin", "hosted", "with"]
+        # The theme switch's legend and its radios' names, hidden by the stylesheet until JS marks the page.
+        themes = ["Theme", "Automatic", "theme", "(the", "browser's", "setting)", "Light", "theme", "Dark", "theme"]
+        words = [*search, "Browse", *labels, "Admin", *themes, "hosted", "with"]
         assert page.nav_text.split() == words
+
+
+@pytest.mark.parametrize("path", ["/onto", "/x", "/_browl/search", "/_browl/admin/upload"])
+def test_theme_switch_markup(client: TestClient, path: str) -> None:
+    """Check the bar's theme switch (#274): its markup, and its script, which applies a theme before the page is drawn.
+
+    A group with a legend, of named radios, "auto" checked; the stylesheet shows it once the script marks the page.
+    The script is in `<head>`, not deferred.
+    """
+    page = Elements(client.get(path).text)
+    switch = page.by_id("theme-switch")
+    assert switch.tag == "fieldset"
+    (legend,) = [each for each in page.all if each.tag == "legend" and each.parent is switch]
+    assert legend.words == "Theme"
+    radios = [each for each in page.all if each.tag == "input" and each.attrs.get("name") == "theme"]
+    assert [(radio.attrs["type"], radio.attrs["value"]) for radio in radios] == [
+        ("radio", value) for value in THEME_NAMES
+    ]
+    assert all(radio.parent is not None and radio.parent.parent is switch for radio in radios)
+    assert [radio.parent.words for radio in radios if radio.parent] == list(THEME_NAMES.values())  # their labels
+    assert ["checked" in radio.attrs for radio in radios] == [True, False, False]
+    (script,) = [each for each in page.all if each.tag == "script" and each.attrs.get("src", "").endswith("/theme.js")]
+    assert script.in_head
+    assert "defer" not in script.attrs
+    assert "async" not in script.attrs
+
+
+def test_switches(client: TestClient) -> None:
+    """Check that "Scroll as one page" and "Press / to search" are switches, announced as on or off (#223).
+
+    They're checkboxes with `role="switch"`, in a `label.switch`, which draws them as a track and knob.
+    """
+    for path, id_, name in [
+        ("/x", "one-page", "Scroll as one page"),
+        ("/_browl/search", "slash-shortcut", "Press / to search"),
+    ]:
+        page = Elements(client.get(path).text)
+        switch = page.by_id(id_)
+        assert (switch.tag, switch.attrs["type"], switch.attrs["role"]) == ("input", "checkbox", "switch")
+        label = switch.parent
+        assert label is not None
+        assert (label.tag, label.words) == ("label", name)
+        assert "switch" in (label.attrs.get("class") or "").split()  # drawn as a track and knob
+
+
+def test_button_classes(data_dir: Path) -> None:
+    """Check the buttons' styles on the search page and the admin pages (#222).
+
+    Primary for a form's main action, danger for one that removes something, secondary for the rest.
+    """
+    with TestClient(make_app(**AUTH_ON), follow_redirects=False) as client:
+        run(client, client.app)  # type: ignore[arg-type]
+        client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, AUTH_ON["SEED_ADMINS"][0]))
+        same_site = {"Sec-Fetch-Site": "same-origin"}
+        assert client.post("/_browl/admin/admins", data={"email": "x@example.org"}, headers=same_site).is_redirect
+        tokens = client.post("/_browl/admin/tokens", data={"label": "laptop"}, headers=same_site)
+        assert tokens.status_code == 200
+        pages = {
+            "/_browl/search": client.get("/_browl/search").text,
+            "/_browl/admin/upload": client.get("/_browl/admin/upload").text,
+            "/_browl/admin/admins": client.get("/_browl/admin/admins").text,
+            "/_browl/admin/tokens": tokens.text,
+        }
+    expected = {
+        "/_browl/search": {
+            "Search": "button primary",
+            "Apply selected filters to all searches": "button",
+            "Clear": "button",
+        },
+        "/_browl/admin/upload": {"Upload": "button primary"},
+        "/_browl/admin/admins": {"Add": "button primary", "Remove": "button danger"},
+        "/_browl/admin/tokens": {"Create": "button primary", "Revoke": "button danger"},
+    }
+    for path, buttons in expected.items():
+        found = Elements(pages[path]).buttons()
+        assert {text: found[text].attrs.get("class") for text in buttons} == buttons, path
 
 
 def test_ontology_without_page(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -391,21 +488,134 @@ def test_favicon(client: TestClient) -> None:
     assert response.headers["Content-Type"].startswith("image/svg+xml")
 
 
+WORDMARK_THEMES = ("light", "dark")
+"""The wordmark's variants, one for each theme (`static/browl-wordmark-*.svg`)."""
+SVG = "{http://www.w3.org/2000/svg}"
+
+
 def test_credit(client: TestClient) -> None:
-    """Check that the bar credits browl with its wordmark, linking to the project, and that the app serves it as SVG."""
-    page = client.get("/onto").text
-    wordmark = '<img src="/_browl/static/browl-wordmark.svg" alt="browl"'
-    assert re.search(rf'<a class="hosted-with" href="{PROJECT_URL}">hosted with\s*{wordmark}', page)
-    response = client.get("/_browl/static/browl-wordmark.svg")
-    assert response.status_code == 200
-    assert response.headers["Content-Type"].startswith("image/svg+xml")
+    """Check that the bar credits browl with its wordmark, a variant for each theme, linking to the project.
+
+    Both variants are named "browl"; the stylesheet shows one. The app serves them as SVG.
+    """
+    page = Elements(client.get("/onto").text)
+    (link,) = [each for each in page.all if each.attrs.get("class") == "hosted-with"]
+    assert (link.tag, link.attrs["href"], link.words) == ("a", PROJECT_URL, "hosted with")
+    images = [each for each in page.all if each.parent is link]
+    assert [(each.tag, each.attrs["class"], each.attrs["src"], each.attrs["alt"]) for each in images] == [
+        ("img", f"wordmark-{theme}", f"/_browl/static/browl-wordmark-{theme}.svg", "browl") for theme in WORDMARK_THEMES
+    ]
+    assert not [each for each in images if "loading" in each.attrs]  # both fetched, so switching needs no wait
+    for theme in WORDMARK_THEMES:
+        response = client.get(f"/_browl/static/browl-wordmark-{theme}.svg")
+        assert response.status_code == 200
+        assert response.headers["Content-Type"].startswith("image/svg+xml")
+
+
+def wordmark(name: str) -> ElementTree.Element:
+    """Return a wordmark's SVG, parsed: `static/browl-wordmark{name}.svg`."""
+    return ElementTree.parse(STATIC_DIR / f"browl-wordmark{name}.svg").getroot()
+
+
+def custom_properties(rules: list[tinycss2.ast.Node]) -> dict[str, str]:
+    """Return the custom properties set by the `:root` rule among some rules, by name."""
+    return {name: css_text(value) for name, value in rule_declarations(":root", rules).items()}
+
+
+def wordmark_colors(svg: ElementTree.Element, dark: bool = False) -> dict[str, str]:
+    """Return the custom properties a wordmark's `<style>` sets: for the browser's light setting, or its dark one."""
+    (style,) = svg.iter(f"{SVG}style")
+    rules = stylesheet(style.text or "")
+    found = custom_properties(rules)
+    for rule in rules:
+        if isinstance(rule, tinycss2.ast.AtRule) and rule.lower_at_keyword == "media":
+            assert css_text(rule.prelude) == "(prefers-color-scheme: dark)"
+            if dark:
+                found |= custom_properties(contents(rule))
+    return found
+
+
+def shapes(svg: ElementTree.Element) -> list[tuple[str, dict[str, str]]]:
+    """Return a wordmark's elements other than its title, style and gradients, in order, as (tag, attributes)."""
+    skipped = {id(each) for tag in ("title", "style", "defs") for top in svg.iter(f"{SVG}{tag}") for each in top.iter()}
+    return [(each.tag, each.attrib) for each in svg.iter() if id(each) not in skipped]
+
+
+def gradients(svg: ElementTree.Element) -> dict[str, str]:
+    """Return a wordmark's gradients, by id, each as its XML."""
+    (defs,) = svg.iter(f"{SVG}defs")
+    return {each.attrib["id"]: ElementTree.tostring(each, encoding="unicode").strip() for each in defs}
+
+
+@pytest.mark.parametrize("dark", [False, True], ids=WORDMARK_THEMES)
+def test_wordmark_variants(dark: bool) -> None:
+    """Check that the bar's wordmark variants are the wordmark, in its light or dark colors, fixed (#275).
+
+    The same shapes, the colors the wordmark gives for the browser's setting, and its gradients, those they use.
+    """
+    full, variant = wordmark(""), wordmark(f"-{WORDMARK_THEMES[dark]}")
+    assert shapes(variant) == shapes(full)
+    colors = wordmark_colors(variant)
+    assert colors == wordmark_colors(full, dark)
+    assert wordmark_colors(variant, dark=not dark) == colors  # fixed: no media query
+    values = [*colors.values(), *(value for _, attributes in shapes(variant) for value in attributes.values())]
+    used = {value.removeprefix("url(#").removesuffix(")") for value in values if value.startswith("url(#")}
+    assert gradients(variant) == {name: xml for name, xml in gradients(full).items() if name in used}
 
 
 def palettes() -> list[dict[str, str]]:
-    """Return the stylesheet's light and dark palettes: each `:root` block's color custom properties."""
-    css = (STATIC_DIR / "browl.css").read_text()
-    blocks = re.findall(r":root \{([^}]*)\}", css)
-    return [dict(re.findall(r"--([\w-]+):\s*(#[0-9a-fA-F]{6});", block)) for block in blocks]
+    """Return the stylesheet's light and dark palettes: the `:root` block's colors, each `light-dark(light, dark)`."""
+    light: dict[str, str] = {}
+    dark: dict[str, str] = {}
+    for name, value in rule_declarations(":root").items():
+        match significant(value):
+            case [tinycss2.ast.FunctionBlock(lower_name="light-dark") as function]:
+                match arguments(function):
+                    case [[tinycss2.ast.HashToken() as first], [tinycss2.ast.HashToken() as second]]:
+                        light[name.removeprefix("--")] = f"#{first.value}"
+                        dark[name.removeprefix("--")] = f"#{second.value}"
+    return [light, dark]
+
+
+def mix(first: str, percent: float, second: str) -> str:
+    """Return `color-mix(in srgb, first percent%, second)` of two opaque `#rrggbb` colors, as `#rrggbb`."""
+    channels = (
+        round(int(first[i : i + 2], 16) * percent / 100 + int(second[i : i + 2], 16) * (1 - percent / 100))
+        for i in (1, 3, 5)
+    )
+    return "#" + "".join(f"{channel:02x}" for channel in channels)
+
+
+def background(selector: str, palette: dict[str, str]) -> str:
+    """Return a rule's background color, from the palette or `color-mix(in srgb, …)` of two, as `#rrggbb`.
+
+    The color is the background's last layer, after any images such as gradients.
+    """
+
+    def color(tokens: list[tinycss2.ast.Node]) -> str:
+        match tokens:
+            case [tinycss2.ast.FunctionBlock(lower_name="var") as function]:
+                match arguments(function):
+                    case [[tinycss2.ast.IdentToken(value=name)]]:
+                        return palette[name.removeprefix("--")]
+        raise AssertionError(f"not a palette color: {tinycss2.serialize(tokens)}")
+
+    tokens = significant(rule_declarations(selector)["background"])
+    commas = [
+        i for i, token in enumerate(tokens) if isinstance(token, tinycss2.ast.LiteralToken) and token.value == ","
+    ]
+    match tokens[commas[-1] + 1 :] if commas else tokens:
+        case [tinycss2.ast.FunctionBlock(lower_name="color-mix") as function]:
+            match arguments(function):
+                case [
+                    [tinycss2.ast.IdentToken(lower_value="in"), tinycss2.ast.IdentToken(lower_value="srgb")],
+                    [*first, tinycss2.ast.PercentageToken(value=percent)],
+                    second,
+                ]:
+                    return mix(color(first), percent, color(second))
+        case tokens:
+            return color(tokens)
+    raise AssertionError(f"{selector}: not a color-mix in sRGB")
 
 
 def contrast(foreground: str, background: str) -> float:
@@ -420,6 +630,45 @@ def contrast(foreground: str, background: str) -> float:
     return (high + 0.05) / (low + 0.05)
 
 
+def light_side(tokens: list[tinycss2.ast.Node]) -> tuple[str, bool]:
+    """Return a value with each `light-dark(light, dark)` in it replaced by its light side, and whether it had one."""
+    parts, found = [], False
+    for token in tokens:
+        if isinstance(token, tinycss2.ast.FunctionBlock) and token.lower_name == "light-dark":
+            parts.append(tinycss2.serialize(arguments(token)[0]))
+            found = True
+        elif isinstance(token, tinycss2.ast.FunctionBlock):
+            inner, inner_found = light_side(token.arguments)
+            parts.append(f"{token.name}({inner})")
+            found = found or inner_found
+        else:
+            parts.append(tinycss2.serialize([token]))
+    return " ".join("".join(parts).split()), found
+
+
+def test_fallback_palette() -> None:
+    """Check that without `light-dark()` the stylesheet gives the light palette, and hides the theme switch (#275).
+
+    The fallback's colors are those of `:root`'s `light-dark()`s on their light side, so the two can't drift.
+    """
+    (fallback,) = [
+        each
+        for each in stylesheet()
+        if isinstance(each, tinycss2.ast.AtRule)
+        and each.lower_at_keyword == "supports"
+        and css_text(each.prelude) == "not (color: light-dark(#000, #fff))"
+    ]
+    rules = contents(fallback)
+    light = {}
+    for name, value in rule_declarations(":root").items():
+        light_value, varies = light_side(value)
+        if varies:
+            light[name] = light_value
+    assert custom_properties(rules) == light
+    assert css_declarations(":root, :root[data-theme]", rules) == {"color-scheme": "light"}
+    assert css_declarations("#theme-switch", rules) == {"display": "none"}
+
+
 @pytest.mark.parametrize("theme", [0, 1], ids=["light", "dark"])
 @pytest.mark.parametrize("text", ["fg", "muted", "accent", "danger", "axiom-keyword", "constructor"])
 @pytest.mark.parametrize("background", ["bg", "surface", "bar-bg"])
@@ -430,6 +679,42 @@ def test_contrast(theme: int, text: str, background: str) -> None:
     """
     palette = palettes()[theme]
     assert contrast(palette[text], palette[background]) >= 4.5
+
+
+@pytest.mark.parametrize("theme", [0, 1], ids=["light", "dark"])
+@pytest.mark.parametrize(
+    ("text", "selector"),
+    [
+        ("accent", ".button.primary"),
+        ("accent", ".button.primary:hover"),
+        ("accent", ".button.primary:active"),
+        ("danger", ".button.danger:hover"),
+        ("danger", ".button.danger:active"),
+        ("fg", ".button:active"),
+    ],
+    ids=["primary", "primary-hover", "primary-active", "danger-hover", "danger-active", "active"],
+)
+def test_button_contrast(theme: int, text: str, selector: str) -> None:
+    """Check that buttons' text meets WCAG AA (4.5:1) on their tints, at rest, hovered and pressed, both themes (#222).
+
+    A primary button's text, the accent, is on a tint of it; a danger button's, hovered or pressed, on a tint of the
+    danger color. The tints are mixed in sRGB, as the stylesheet's `color-mix`.
+
+    A secondary or danger button's text at rest is on `--surface`, which `test_contrast` checks.
+    """
+    palette = palettes()[theme]
+    assert contrast(palette[text], background(selector, palette)) >= 4.5
+
+
+@pytest.mark.parametrize("theme", [0, 1], ids=["light", "dark"])
+@pytest.mark.parametrize("against", ["bg", "surface"])
+def test_switch_track_contrast(theme: int, against: str) -> None:
+    """Check that a switch's track, off, is 3:1 or more against the page, a card and its knob (WCAG 1.4.11; #223).
+
+    The knob is `--surface`. On, the track is the accent, which `test_contrast` checks on both.
+    """
+    palette = palettes()[theme]
+    assert contrast(background(".switch input", palette), palette[against]) >= 3
 
 
 @pytest.mark.parametrize("theme", [0, 1], ids=["light", "dark"])
@@ -448,35 +733,59 @@ def test_annotation_border(theme: int, background: str) -> None:
     assert contrast(palette["annotation-border"], palette[background]) >= 3
 
 
-def declarations() -> list[tuple[str, str]]:
-    """Return the stylesheet's declarations as `(property, value)`, outside comments and the `:root` blocks."""
-    css = re.sub(r"/\*.*?\*/", "", (STATIC_DIR / "browl.css").read_text(), flags=re.DOTALL)
-    css = re.sub(r":root \{[^}]*\}", "", css)
-    return [(name, value.strip()) for name, value in re.findall(r"([\w-]+)\s*:\s*([^;{}]+);", css)]
+def css_declarations(selector: str, rules: list[tinycss2.ast.Node]) -> dict[str, str]:
+    """Return the declarations of the rule with a selector among some rules, as name to value, whitespace collapsed."""
+    return {name: css_text(value) for name, value in rule_declarations(selector, rules).items()}
 
 
-def on_scale(value: str) -> bool:
+def declarations() -> list[tuple[str, list[tinycss2.ast.Node]]]:
+    """Return the stylesheet's declarations, in every rule, as `(property, value tokens without whitespace)`."""
+    return [(each.lower_name, significant(each.value)) for each in all_declarations(stylesheet())]
+
+
+def is_var(token: tinycss2.ast.Node, prefix: str = "--") -> bool:
+    """Return whether a token is `var()` of a custom property whose name starts with a prefix."""
+    match token:
+        case tinycss2.ast.FunctionBlock(lower_name="var") as function:
+            match arguments(function):
+                case [[tinycss2.ast.IdentToken(value=name)]]:
+                    return name.startswith(prefix)
+    return False
+
+
+def on_scale(value: list[tinycss2.ast.Node]) -> bool:
     """Return whether each part of a spacing value is 0, a custom property, `calc` of them, or em beside text."""
-    parts = re.findall(r"calc\((?:[^()]|\([^()]*\))*\)|\S+", value)
-    for part in parts:
-        if part.startswith("calc("):
-            part = re.sub(r"var\(--[\w-]+\)", "", part.removeprefix("calc(").removesuffix(")"))
-            if not re.fullmatch(r"[\d.\s*/+-]*", part):
-                return False
-        elif not re.fullmatch(r"0|var\(--[\w-]+\)|[\d.]+em", part):
-            return False
-    return True
+
+    def in_calc(tokens: list[tinycss2.ast.Node]) -> bool:
+        return all(
+            is_var(token)
+            or (isinstance(token, tinycss2.ast.NumberToken))
+            or (isinstance(token, tinycss2.ast.LiteralToken) and token.value in "*/+-")
+            or (isinstance(token, tinycss2.ast.ParenthesesBlock) and in_calc(significant(token.content)))
+            for token in tokens
+        )
+
+    return all(
+        is_var(part)
+        or (isinstance(part, tinycss2.ast.NumberToken) and part.value == 0)
+        or (isinstance(part, tinycss2.ast.DimensionToken) and part.lower_unit == "em")
+        or (
+            isinstance(part, tinycss2.ast.FunctionBlock)
+            and part.lower_name == "calc"
+            and in_calc(significant(part.arguments))
+        )
+        for part in value
+    )
 
 
 def test_font_sizes_use_tokens() -> None:
     """Check that every font size is a type token, or on the short list of exceptions (DESIGN.md §2.9, Type)."""
-    sizes = {value for name, value in declarations() if name == "font-size"}
-    assert {each for each in sizes if not re.fullmatch(r"var\(--text-\w+\)", each)} <= TOKEN_FONT_SIZES
+    sizes = [value for name, value in declarations() if name == "font-size"]
+    assert {css_text(each) for each in sizes if not (len(each) == 1 and is_var(each[0], "--text-"))} <= TOKEN_FONT_SIZES
 
 
 def test_spacing_uses_tokens() -> None:
     """Check that every gap, padding and radius is on the spacing scale, or a named exception (DESIGN.md §2.9)."""
-    values = {(name, value) for name, value in declarations() if SPACING.fullmatch(name)}
-    off = {(name, value) for name, value in values if not on_scale(value)}
+    off = {(name, css_text(value)) for name, value in declarations() if SPACING.fullmatch(name) and not on_scale(value)}
     assert {value for name, value in off if "radius" in name} <= TOKEN_RADII
-    assert {(name, value) for name, value in off if "radius" not in name} == set()
+    assert {(name, value) for name, value in off if "radius" not in name} <= TOKEN_SPACING

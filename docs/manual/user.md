@@ -35,11 +35,13 @@ On every page:
 
 - The ontology's name, linking to its home page.
 - The **search box**, with suggestions as you type ([Search](#search)). Press `/` anywhere to jump to it; the
-  Advanced search page's "Press / to search" checkbox turns that shortcut off.
+  Advanced search page's "Press / to search" switch turns that shortcut off.
   **Advanced search** opens the full search page, with filters.
 - Links to the tree pages, one for each kind of entity that has a hierarchy: **Classes**, **Object properties**,
   **Data properties** and **Annotation properties**; then **Individuals**, the list of every named individual
   ([Individuals](#individuals)). On a narrow screen they're under a **Browse** menu.
+- The **theme switch**: automatic (follow your browser or system setting), light or dark. Your choice is remembered
+  in your browser. Pages always print in the light theme.
 - **Admin sign-in**, for admins ([Administering browl](admin.md)); once signed in, **Admin** and **Sign out**.
 
 ## Entity pages
@@ -87,8 +89,9 @@ direct children, with each node's number of children and of all descendants. It 
 widened by dragging its edge, or folded away. An IRI that's in more than one hierarchy (say, both a class and an
 individual) gets a tree for each.
 
-**Scroll as one page** puts the whole page in one scroll, with no panel scrolling on its own. It's used automatically
-on small screens and for printing, and your choice is remembered in your browser.
+**Scroll as one page**, a switch at the end of the line with the CURIE, puts the whole page in one scroll, with no
+panel scrolling on its own. It's used automatically on small screens and for printing, and your choice is remembered
+in your browser.
 
 Equivalent classes each keep their own page, and each page lists the others under **Equivalent To**.
 

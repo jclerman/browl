@@ -40,7 +40,7 @@ On the **Upload** page:
      ontology it may reach the operator's time or memory limit.
 
    Inferred axioms are served as if asserted; browl doesn't yet mark which are inferred.
-2. **Choose the file**, in one of:
+2. **Choose the file**, or drop it on the form, in one of:
 
    | Syntax | File name ends in |
    | --- | --- |

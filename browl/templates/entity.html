@@ -38,6 +38,10 @@
         </dl>
       </details>
     </div>
+    {# At the end of the CURIE's line, which stays put when the view changes; the one-page view moves the tab bar
+       down, under the hierarchy column. #}
+    <label class="one-page-toggle switch"><input type="checkbox" role="switch" id="one-page" autocomplete="off">
+      Scroll as one page</label>
     <span class="copy-status visually-hidden" role="status"></span>
   </div>
   {% if column %}
@@ -50,7 +54,6 @@
   {% endif %}
   <div class="tab-bar">
     {{ tab_list(tabs, "Entity") }}
-    <label class="one-page-toggle"><input type="checkbox" id="one-page" autocomplete="off"> Scroll as one page</label>
   </div>
   {% call tab_panel(tabs) %}{% include "entity_panel.html" %}{% endcall %}
 </div>

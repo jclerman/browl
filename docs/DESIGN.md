@@ -1488,7 +1488,7 @@ Tabs (U-28; see [2.9](#29-page-layout)):
       ([2.9](#29-page-layout)); the form reads `02` as 2, and replaces the entry if it's the page shown. A
       modifier-click on ‹ or › is left to the browser, and a panel that can't be fetched loads the page instead. In the
       window-filling frame it stays in view as the tab panel scrolls, within the panel rather than in the tab bar,
-      which holds only tabs and the one-page toggle; in the one-page view it scrolls with the page. The count is in the
+      which holds only the tabs; in the one-page view it scrolls with the page. The count is in the
       tab's label only.
   - **Layout** _(P-27b)_: a frame-like `<dl>`, as on the Overview: each subject once, in the label column, linked to
     its page (`named_iri`), "No single subject" for the group with none; its axioms beneath, one per line, in
@@ -2175,12 +2175,12 @@ Every page has the same frame (U-27, U-28, U-29):
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────┐
-│ <ontology name>   [ Search… ]   Classes  Object props  Admin sign-in │  navigation bar
-│                    Data props  Annotation props    hosted with browl │
+│ <ontology name> [ Search… ]  Classes  Object props ◐☼☾ Admin sign-in │  navigation bar
+│                  Data props  Annotation props      hosted with browl │
 ├──────────────────────────────────────────────────────────────────────┤
 │  CLASS  Heart                                                        │  page header
-│         UBERON:0000948 ⧉  ▸ IRI                                      │
-│  Overview   Usage (128)                         ☐ Scroll as one page │  page tabs
+│         UBERON:0000948 ⧉  ▸ IRI                 ◯ Scroll as one page │
+│  Overview   Usage (128)                                              │  page tabs
 │  ═════════────────────────────────────────────────────────────────── │
 │  ┌ Annotations ───────────────┐  ┌ Logical axioms ────────────────┐  │  tab panel: the rest
 │  │ …                         ▲│  │ …                             ▲│  │  of the window, each
@@ -2217,10 +2217,23 @@ Every page has the same frame (U-27, U-28, U-29):
   page once signed in; a signed-in user gets "Sign out" in its place. With `AUTH_DISABLED`, everyone is an admin, and
   the bar has neither.
   Pages have no footer: an entity page, filling the window, has no room for one.
-- Under the sign-in or sign-out link, browl credits itself: "hosted with" and the wordmark
-  (`static/browl-wordmark.svg`), linking to the project's repository (`PROJECT_URL`) until browl has a documentation
-  site. It is smaller and muted, so the ontology's name leads the bar. The logo (`static/browl-logo.svg`) is every
-  page's favicon.
+- _(#274)_ Before the sign-in or sign-out link, a small **theme switch**: automatic (the browser's setting), light or
+  dark, a segmented control (`.segmented`, unrelated to the switches below): three icons in a pill (a half-filled
+  circle, a sun, a moon), the chosen one raised on the card's surface. A fieldset of three radios, named by a hidden
+  legend, "Theme", each by hidden text ("Light theme") and a tooltip, so the arrow keys move between them.
+  `static/theme.js` keeps the choice in `localStorage` (`browl.theme`; automatic removes it), and sets `data-theme` on
+  `<html>`, which sets `color-scheme` (Visual design, below). It's loaded in `<head>` and not deferred, so a remembered
+  theme is applied before the page is first drawn; it follows another tab's change, and re-applies the theme on a page
+  restored from the back-forward cache. Without JS the switch is hidden, as it would do nothing, and the theme follows
+  the browser. In forced-colors mode the chosen icon takes the system's selection colors, as the raised look is lost.
+  Chosen over a single button cycling through the three, which hides the choice until pressed.
+- Under the sign-in or sign-out link, browl credits itself: "hosted with" and the wordmark, linking to the project's
+  repository (`PROJECT_URL`) until browl has a documentation site. It is smaller and muted, so the ontology's name
+  leads the bar. The wordmark comes in two variants, `static/browl-wordmark-light.svg` and `-dark.svg`, each with its
+  colors fixed, and the stylesheet shows the one for the page's theme (light in print): in an `<img>`, WebKit draws an
+  SVG for the browser's setting, not the page's `color-scheme`, so `static/browl-wordmark.svg`, which follows
+  `prefers-color-scheme` for the README, ignored the theme switch there. Chosen over the SVG inlined in every page. A
+  test keeps the variants in step with it. The logo (`static/browl-logo.svg`) is every page's favicon.
 - On narrow screens, the tree links collapse into a menu: a `<details>` element, so it opens without JS.
 - **Look**: a quiet bar on its own tint (`--bar-bg`), chosen over the page's background, white and cooler neutrals.
   The tree links, and Admin, are in the text's color (`--fg`), not underlined, and turn the accent color, underlined,
@@ -2294,8 +2307,10 @@ CSS nesting gets the one-page view, without the toggle. _(P-16d)_
 - **One-page view** (U-44): a window narrower than 40rem, or shorter than 36rem at any width, shows the page as
   before: all of it in one page scroll, with no height limits, the panels one above the other. Printing always gets
   it, as the frame applies only to `@media screen`.
-- **The toggle:** a "Scroll as one page" checkbox, at the tab bar's end, gives that view on screen too, e.g. to read a
-  long entity in one go. It's shown only where the frame applies. It works without JS, through `:has(:checked)`, and
+- **The toggle:** a "Scroll as one page" switch (Visual design, Switches), at the end of the header's CURIE line, gives
+  that view on screen too, e.g. to read a long entity in one go. It's in the header, not the tab bar, as the header
+  stays put when the view changes, where the one-page view moves the tab bar below the hierarchy column (#223). It's
+  shown only where the frame applies. It works without JS, through `:has(:checked)`, and
   a small script (`static/entity-page.js`) remembers it in `localStorage` for every page, also those the hash-IRI script
   moves in; storage that fails is ignored. The script isn't deferred, so the page isn't first drawn in the frame, and
   it also restores the state on a page from the back-forward cache and on another tab's change. No cookie, so the
@@ -2459,10 +2474,10 @@ too (P-38), and the JSON API's (P-33).
   by the box's `aria-keyshortcuts="/"`, and shown by the box's hint. Handled in `static/search.js`, so the
   Content-Security-Policy's `script-src 'self'` still holds. It can be turned off, as WCAG 2.1.4 (Character Key
   Shortcuts, Level A) asks of a one-key shortcut, so a speech-input user's words, or a stray key, don't move the
-  focus: the search page's "Press / to search" checkbox, on by default, in a card of its own under the filters,
+  focus: the search page's "Press / to search" switch, on by default, in a card of its own under the filters,
   named "Keyboard" for screen readers. `static/search.js` keeps it in `localStorage`
   (`browl.slashShortcut`, as JSON), each access in try/catch, so blocked storage leaves it on (and turning it off lasts
-  for that page); the checkbox has no `name` or `form=`, so it isn't searched with. Off, `<html>`'s
+  for that page); its checkbox has no `name` or `form=`, so it isn't searched with. Off, `<html>`'s
   `data-slash-shortcut="off"` hides the hint and the box drops `aria-keyshortcuts`. The script isn't deferred, so this
   happens before the page is first drawn; the group is `hidden` in the markup until it runs, as it needs JS.
 - **A hit** shows the value that matched in italics, then "→" and the entity's display name, in the accent color and
@@ -2543,7 +2558,12 @@ too (P-38), and the JSON API's (P-33).
 - A system font stack for text and a monospace font for IRIs and CURIEs. Manchester axiom keywords (`SubClassOf`)
   and constructors (`some`, `and`) are semibold, each in a color of its own, to set them apart from entity names and
   from each other ([2.8](#28-entity-pages), Keyword styles).
-- A dark theme that follows the browser setting (`prefers-color-scheme`).
+- A dark theme, which follows the browser setting unless the bar's theme switch picks light or dark (#274). The palette
+  is written once, each color as `light-dark(light, dark)`, and `:root`'s `color-scheme` picks the side: `light dark` by
+  default, so the browser's setting decides, or `light` or `dark` with `data-theme`. Chosen over a second copy of the
+  dark palette, for `data-theme="dark"` beside the `prefers-color-scheme` query; `light-dark()` needs browsers from 2024
+  on; older ones get the light palette, from an `@supports not` block that a test keeps in step with it, and no theme
+  switch. Printed, it's always the light theme: paper is white, and backgrounds aren't printed.
 - **Type**: dense, as data-dense UIs are, on a scale of tokens, `--text-xs` to `--text-xl`, in rem, so the browser's
   font size scales them all. Every font size uses one, except icons and sizes relative to the text around them. The
   body is `--text-base` at a leading of 1.45; secondary text, such as counts, notes and language tags, `--text-xs`;
@@ -2565,8 +2585,27 @@ too (P-38), and the JSON API's (P-33).
   disabled link without an `href`, so nothing moves from page to page. The page box is sized to the page count's
   digits (`--digits`), without spin buttons, since the arrows page. Enter in the box goes to the page, as in PDF
   viewers' page boxes; there's no Go button: one hidden until focused failed to take a mouse click in Safari, and
-  shifted › as it appeared. Chosen over a segmented control, ‹ | n / N | ›, which read less clearly. The page box may
-  take the site-wide input style (#222).
+  shifted › as it appeared. Chosen over a segmented control, ‹ | n / N | ›, which read less clearly. The admin pages'
+  text boxes take the page box's look (#222).
+- **Buttons** (#222): one style, `.button`, on native `<button>`s, at the text's size, `--radius-sm`, at least
+  `--control-height` (1.75rem) high, as are the text boxes and the pager's touch targets. A secondary button, for most,
+  is the card's surface with a `--border` edge and the text's color; hovered, a faint accent tint and edge. A primary
+  button, for a form's main action (Search, Upload, Add, Create), has the accent's edge and text, on an 8% tint of it;
+  hovered or pressed, a 14% tint, the most where the text is still AA in the dark theme, and an edge thickened to 2px
+  inside it, as the deeper tint alone was too subtle a change; chosen over a solid accent
+  fill, which was too loud beside the soft palette, and over the tint alone, whose edge, mixed with the fill, read as
+  more muted than a secondary button. A button that removes something (Remove, Revoke) is secondary, with its text in
+  `--danger`, and its own danger tints when hovered or pressed. The file picker's button (`::file-selector-button`)
+  takes the secondary style, and only the button takes clicks (`pointer-events`), as browsers give the whole box a fixed
+  width. A file dropped anywhere on the upload form goes in the picker (`static/upload.js`), rather than the browser
+  opening it. Icon controls, the copy buttons and the pager's arrows, share one hover: the accent, on a 12% tint of it.
+  The sign-out button keeps its link look.
+- **Checkboxes and radios** (#223): native, in the accent color (`accent-color`), so they match the theme in both.
+- **Switches** (#223): a setting that's on or off, "Scroll as one page" and "Press / to search", is a switch: a native
+  checkbox with `role="switch"`, so screen readers say "on" and "off", drawn (`appearance: none`) as a pill track whose
+  knob slides to the end, the track taking the accent when on. Off, the track is 3:1 or more against the page, the cards
+  and its knob (WCAG 1.4.11). In forced-colors mode it's the native checkbox again. The filters stay checkboxes: they
+  choose, rather than turn something on.
 - **Cards**: structure comes from surfaces, type and spacing rather than nested borders. What's read sits on a card, a
   surface a little lighter than the page, with a faint edge drawn inside it (`--card-ring`, an inset outline that
   scrolling parents can't clip and that takes no room) and shadow (`--card-shadow`) but no border, radius `--radius-lg`;

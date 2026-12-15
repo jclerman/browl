@@ -3,30 +3,37 @@
    as custom properties; every text color meets WCAG AA (4.5:1) on both the page and the cards' surface, in both
    themes. */
 
+/* The theme: the browser's setting, unless the bar's theme switch (`static/theme.js`) picks light or dark. Each color
+   is light-dark(light, dark), so one palette serves both; the comments give contrast ratios as light / dark. */
 :root {
   color-scheme: light dark;
-  --bg: #f6f5f1; /* the page, under the cards: --muted 5.3:1, --accent 5.2:1 on it */
-  --surface: #ffffff; /* a card's: --muted 5.8:1, --accent 5.7:1 */
-  --card-ring: rgb(0 0 0 / 4%); /* a card's edge */
-  --card-shadow: 0 1px 3px rgb(0 0 0 / 6%);
-  --fg: #2b2b2b;
-  --muted: #666660;
-  --bar-bg: #ecebe4;
-  --border: #d8d6cc;
-  --accent: #3d6b8c;
-  --danger: #a33a32;
-  --mark-bg: #f7eab8; /* the page's entity, in an axiom: --fg 11.7:1, --accent 4.7:1 on it */
-  --annotation-bg: #dfeeec; /* an axiom annotation's box: --muted 4.8:1, --accent 4.8:1 on it */
-  --annotation-border: #4f8f88; /* 3.4:1 on --bg, 3.7:1 on --surface */
-  --axiom-keyword: #8a4a12; /* an axiom's keyword (SubClassOf): 6.3:1 on --bg, 6.8:1 on --surface */
-  --constructor: #7b3f98; /* an expression's constructor (some, and): 6.4:1 on --bg, 7.0:1 on --surface */
+  /* The page, under the cards: --muted 5.3 / 6.0:1, --accent 5.2 / 6.8:1 on it. */
+  --bg: light-dark(#f6f5f1, #1a1c1e);
+  --surface: light-dark(#ffffff, #25282b); /* a card's: --muted 5.8 / 5.2:1, --accent 5.7 / 5.9:1 */
+  --card-ring: light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 6%)); /* a card's edge */
+  --card-shadow: 0 1px 3px light-dark(rgb(0 0 0 / 6%), transparent);
+  --fg: light-dark(#2b2b2b, #dcdcd6);
+  --muted: light-dark(#666660, #9a9a92);
+  --bar-bg: light-dark(#ecebe4, #26292c);
+  --border: light-dark(#d8d6cc, #3a3d40);
+  --accent: light-dark(#3d6b8c, #7fa8c6);
+  --danger: light-dark(#a33a32, #e08a80);
+  /* The page's entity, in an axiom: --fg 11.7 / 8.5:1, --accent 4.7 / 4.7:1 on it. */
+  --mark-bg: light-dark(#f7eab8, #3d3822);
+  /* An axiom annotation's box: --muted 4.8 / 4.7:1, --accent 4.8 / 5.3:1 on it. */
+  --annotation-bg: light-dark(#dfeeec, #1f3331);
+  --annotation-border: light-dark(#4f8f88, #4f8a83); /* 3.4 / 4.3:1 on --bg, 3.7 / 3.7:1 on --surface */
+  /* An axiom's keyword (SubClassOf): 6.3 / 7.9:1 on --bg, 6.8 / 6.8:1 on --surface. */
+  --axiom-keyword: light-dark(#8a4a12, #e0a46a);
+  /* An expression's constructor (some, and): 6.4 / 7.4:1 on --bg, 7.0 / 6.4:1 on --surface. */
+  --constructor: light-dark(#7b3f98, #c39be0);
   /* A load stage's state (`_load_progress.html`): done, running, failed; not started uses --bar-bg and --muted. */
-  --done-bg: #e1f0e1;
-  --done-fg: #25622f; /* 6.2:1 on --done-bg */
-  --active-bg: #fbefb8;
-  --active-fg: #6a4c00; /* 6.9:1 */
-  --failed-bg: #f7e0dd;
-  --failed-fg: var(--danger); /* 5.2:1, dark 5.6:1 */
+  --done-bg: light-dark(#e1f0e1, #1f3524);
+  --done-fg: light-dark(#25622f, #93d19d); /* 6.2 / 7.4:1 on --done-bg */
+  --active-bg: light-dark(#fbefb8, #3b3214);
+  --active-fg: light-dark(#6a4c00, #f0d27a); /* 6.9 / 8.6:1 */
+  --failed-bg: light-dark(#f7e0dd, #3c2321);
+  --failed-fg: var(--danger); /* 5.2 / 5.6:1 */
   --font-text: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   /* Type: UI, labels, trees and tables at --text-base; secondary text, counts and notes smaller. In rem, so the
@@ -63,35 +70,61 @@
   --meta-row: 1.5rem;
   --header-height: calc(var(--title-height) + var(--meta-row));
   --stepper-width: 60rem; /* the load's stepper, and the details below it */
+  --control-height: 1.75rem; /* a button's, a text box's and the pager's, a touch target */
 }
 
-@media (prefers-color-scheme: dark) {
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+/* Browsers before 2024, without `light-dark()`: the light palette, which a test keeps in step with the one above, and
+   no theme switch, which couldn't change it. */
+@supports not (color: light-dark(#000, #fff)) {
+  :root,
+  :root[data-theme] {
+    color-scheme: light;
+  }
+
   :root {
-    --bg: #1a1c1e; /* --muted 6.0:1, --accent 6.8:1 */
-    --surface: #25282b; /* --muted 5.2:1, --accent 5.9:1 */
-    --card-ring: rgb(255 255 255 / 6%);
-    --card-shadow: none;
-    --fg: #dcdcd6;
-    --muted: #9a9a92;
-    --bar-bg: #26292c;
-    --border: #3a3d40;
-    --accent: #7fa8c6;
-    --danger: #e08a80;
-    --mark-bg: #3d3822; /* --fg 8.5:1, --accent 4.7:1 */
-    --annotation-bg: #1f3331; /* --muted 4.7:1, --accent 5.3:1 */
-    --annotation-border: #4f8a83; /* 4.3:1 on --bg, 3.7:1 on --surface */
-    --axiom-keyword: #e0a46a; /* 7.9:1 on --bg, 6.8:1 on --surface */
-    --constructor: #c39be0; /* 7.4:1 on --bg, 6.4:1 on --surface */
-    --done-bg: #1f3524;
-    --done-fg: #93d19d; /* 7.4:1 */
-    --active-bg: #3b3214;
-    --active-fg: #f0d27a; /* 8.6:1 */
-    --failed-bg: #3c2321;
+    --bg: #f6f5f1;
+    --surface: #ffffff;
+    --card-ring: rgb(0 0 0 / 4%);
+    --card-shadow: 0 1px 3px rgb(0 0 0 / 6%);
+    --fg: #2b2b2b;
+    --muted: #666660;
+    --bar-bg: #ecebe4;
+    --border: #d8d6cc;
+    --accent: #3d6b8c;
+    --danger: #a33a32;
+    --mark-bg: #f7eab8;
+    --annotation-bg: #dfeeec;
+    --annotation-border: #4f8f88;
+    --axiom-keyword: #8a4a12;
+    --constructor: #7b3f98;
+    --done-bg: #e1f0e1;
+    --done-fg: #25622f;
+    --active-bg: #fbefb8;
+    --active-fg: #6a4c00;
+    --failed-bg: #f7e0dd;
+  }
+
+  #theme-switch {
+    display: none;
   }
 }
 
-/* Printed, without backgrounds or shadows, a card is told apart by its edge alone: a light border's color. */
+/* Printed, in the light theme whatever's chosen, as paper is white and backgrounds aren't printed; a card is told
+   apart by its edge alone: a light border's color. */
 @media print {
+  :root,
+  :root[data-theme] {
+    color-scheme: light;
+  }
+
   :root {
     --card-ring: var(--border);
     --card-shadow: none;
@@ -175,6 +208,158 @@ button,
 select,
 textarea {
   font-size: inherit;
+}
+
+/* Form controls (#222, #223): one button style, primary for a form's main action and secondary for the rest; text
+   boxes like the pager's page box; checkboxes and radios in the accent color; and a switch for a setting that's on or
+   off. All native controls underneath, so keyboard and screen readers work as before. */
+
+.button,
+input[type="file"]::file-selector-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  min-height: var(--control-height); /* not a fixed height: a long label wraps, on a phone at a raised font size */
+  padding: 0.25em 0.75em;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-weight: 500;
+  line-height: 1.2;
+  text-align: center;
+  cursor: pointer;
+}
+
+.button:hover,
+input[type="file"]:hover::file-selector-button {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+
+.button[hidden] {
+  display: none;
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.button:active {
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+}
+
+/* A form's main action: the accent's border and text, on a faint tint of it, so it stands out without a fill. */
+.button.primary {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  color: var(--accent);
+}
+
+/* Hovered or pressed: a deeper tint, but no more than 14%, as the accent's text is 4.6:1 on it in the dark theme, so
+   the border thickens too (drawn inside, so the button keeps its size). */
+.button.primary:hover,
+.button.primary:active {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* One that removes something: secondary, in the danger color. */
+.button.danger {
+  color: var(--danger);
+}
+
+.button.danger:hover {
+  border-color: color-mix(in srgb, var(--danger) 50%, var(--border));
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+}
+
+.button.danger:active {
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface)); /* the danger text 4.7:1 on it, dark */
+}
+
+.button:disabled,
+fieldset:disabled .button {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* A file picker takes clicks on its button only: the browser gives the whole box, with "No file chosen" and room to
+   spare, a fixed width, and would open the picker anywhere in it. The keyboard reaches it as before, and a file
+   dropped on the form goes in it (`static/upload.js`). */
+input[type="file"] {
+  pointer-events: none;
+}
+
+input[type="file"]::file-selector-button {
+  margin-inline-end: var(--sp-2);
+  pointer-events: auto;
+}
+
+input[type="text"],
+input[type="email"],
+.pager input[type="number"] {
+  min-height: var(--control-height);
+  padding: 0 0.5em;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+}
+
+input[type="text"]:focus-visible,
+input[type="email"]:focus-visible,
+.pager input[type="number"]:focus-visible {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--accent);
+}
+
+/* A switch: a checkbox drawn as a track with a knob, which slides to the end and takes the accent when checked. */
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  cursor: pointer;
+}
+
+.switch input {
+  flex: none;
+  width: 1.75em;
+  height: 1em;
+  margin: 0;
+  border-radius: 999px;
+  background:
+    radial-gradient(circle at 0.5em 50%, var(--surface) 0.32em, transparent 0.36em),
+    color-mix(in srgb, var(--muted) 70%, var(--border)); /* 3:1 or more on --bg, --surface and the knob */
+  appearance: none;
+  cursor: pointer;
+}
+
+.switch input:checked {
+  background:
+    radial-gradient(circle at 1.25em 50%, var(--surface) 0.32em, transparent 0.36em),
+    var(--accent);
+}
+
+.switch input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .switch input {
+    appearance: auto;
+    width: auto;
+    height: auto;
+  }
 }
 
 /* Notes beside a label, such as a tree's counts and the search filters' hints: secondary text, not the browser's
@@ -376,8 +561,71 @@ code {
   margin-inline-start: auto;
 }
 
-.site-end > a {
+.site-end a {
   padding: 0;
+}
+
+/* The sign-in or sign-out link, with the theme switch before it. */
+.site-end-row {
+  display: flex;
+  gap: var(--sp-3);
+  align-items: center;
+}
+
+/* The theme switch: three small icons in a pill, the chosen one raised on the card's surface, as a segmented control.
+   Each is a radio, hidden but for its icon; its label takes the focus ring. Shown once `static/theme.js` has marked
+   `<html>` (`data-js`), before the page is first drawn, so it doesn't shift the bar as it appears; its negative margin
+   keeps it within the sign-in link's line, so the bar is as tall as without it. The chosen icon follows `data-theme`,
+   set with the theme, rather than its radio, which is checked only once the switch is parsed. */
+.segmented {
+  display: none;
+  margin: calc(-1 * var(--hairline)) 0;
+  padding: 1px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  min-inline-size: 0;
+}
+
+[data-js] .segmented {
+  display: inline-flex;
+}
+
+.segmented label {
+  display: inline-grid;
+  place-items: center;
+  width: 1.375rem;
+  height: 1.125rem;
+  border-radius: 999px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.segmented label:hover {
+  color: var(--fg);
+}
+
+:root:not([data-theme]) .segmented label:has([value="auto"]),
+:root[data-theme="light"] .segmented label:has([value="light"]),
+:root[data-theme="dark"] .segmented label:has([value="dark"]) {
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--card-ring), var(--card-shadow);
+  color: var(--accent);
+}
+
+.segmented label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Forced colors drop the raised look, so the chosen icon takes the system's selection colors. */
+@media (forced-colors: active) {
+  :root:not([data-theme]) .segmented label:has([value="auto"]),
+  :root[data-theme="light"] .segmented label:has([value="light"]),
+  :root[data-theme="dark"] .segmented label:has([value="dark"]) {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
 }
 
 .sign-in,
@@ -412,6 +660,31 @@ code {
 .hosted-with img {
   width: auto;
   height: 1.125rem;
+}
+
+/* The wordmark's variant for the theme shown (`base.html`); printed, the light one, as the page is. */
+.wordmark-dark {
+  display: none;
+}
+
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .wordmark-light {
+    display: none;
+  }
+
+  :root:not([data-theme="light"]) .wordmark-dark {
+    display: inline;
+  }
+}
+
+@media screen {
+  :root[data-theme="dark"] .wordmark-light {
+    display: none;
+  }
+
+  :root[data-theme="dark"] .wordmark-dark {
+    display: inline;
+  }
 }
 
 /* Narrow screens: the name, sign-in with the credit under it, and the menu button share the top row, the search box
@@ -1024,7 +1297,7 @@ code {
 .entity-header {
   display: grid;
   grid-area: header;
-  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  grid-template-columns: fit-content(40%) minmax(0, 1fr); /* and the toggle's, where it's shown (below) */
   /* The name, the CURIE's line, then room for types that wrap below them. Fixed in the frame; in print, the opened IRI
      takes room. */
   grid-template-rows: auto minmax(var(--meta-row), auto) 1fr;
@@ -1113,10 +1386,18 @@ code {
   display: none; /* without JS, which they need */
 }
 
+/* Icon controls (the copy buttons, the pager's arrows) share one hover and focus ring: the accent, on a tint of it. */
 .copy-button:hover,
-.copy-button:focus-visible {
-  background: var(--bar-bg);
-  color: var(--fg);
+.copy-button:focus-visible,
+a.pager-arrow:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+
+.copy-button:focus-visible,
+a.pager-arrow:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
 }
 
 .copy-button.copied {
@@ -1202,12 +1483,11 @@ code {
 
 .one-page-toggle {
   display: none; /* where the frame applies, below */
-  align-items: center;
-  gap: var(--sp-1);
-  padding: var(--sp-1) 0;
+  grid-row: 2;
+  grid-column: 3;
+  align-self: center;
   color: var(--muted);
   font-size: var(--text-sm);
-  cursor: pointer;
 }
 
 .tabs {
@@ -1627,7 +1907,7 @@ code {
 /* The pager (DESIGN.md §2.9, Pager): ‹ Page [n] of N ›, bare arrow icons either side of a compact page box, in which
    Enter goes to the page. */
 .pager {
-  --pager-size: 1.75rem;
+  --pager-size: var(--control-height);
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-2);
@@ -1659,15 +1939,6 @@ code {
   text-decoration-line: none; /* an icon: its hover tint shows it's a control */
 }
 
-a.pager-arrow:hover {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-}
-
-a.pager-arrow:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 0;
-}
-
 .pager-off {
   /* ‹ on the first page, › on the last: there, so nothing moves from page to page; fainter than the muted label */
   color: color-mix(in srgb, var(--muted) 45%, transparent);
@@ -1678,11 +1949,6 @@ a.pager-arrow:focus-visible {
   width: calc(max(var(--digits), 2) * 1ch + 1.25em); /* --digits: the page count's */
   height: var(--pager-size);
   padding: 0 0.4em;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--fg);
-  font: inherit;
   text-align: center;
   appearance: textfield; /* no spin buttons: the arrows page */
 }
@@ -1691,11 +1957,6 @@ a.pager-arrow:focus-visible {
 .pager input[type="number"]::-webkit-outer-spin-button {
   margin: 0;
   appearance: none;
-}
-
-.pager input[type="number"]:focus-visible {
-  border-color: var(--accent);
-  outline: 1px solid var(--accent);
 }
 
 /* Hierarchy trees (U-7, U-17): nested lists, each level indented; a toggle before each node with children, ▸ closed
@@ -1831,6 +2092,10 @@ a.pager-arrow:focus-visible {
   @media screen and (width >= 40rem) and (height >= 36rem) {
     .one-page-toggle {
       display: inline-flex;
+    }
+
+    .entity-header {
+      grid-template-columns: fit-content(40%) minmax(0, 1fr) auto;
     }
 
     body:has(.entity-page):not(:has(#one-page:checked)) {

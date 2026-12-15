@@ -32,7 +32,7 @@
         {% endif %}
         <form method="post" action="{{ url_for('remove_admin').path }}" data-confirm="{{ question }}">
           <input type="hidden" name="email" value="{{ row.email }}">
-          <button type="submit" aria-label="Remove {{ row.email }}">Remove</button>
+          <button type="submit" class="button danger" aria-label="Remove {{ row.email }}">Remove</button>
         </form>
       </td>
       {% endif %}
@@ -46,7 +46,7 @@
     <label for="admin-email">Email address of their Google account</label>
     <input type="email" id="admin-email" name="email" value="{{ entered }}" required autocomplete="off"
            {%- if error %} aria-describedby="admins-error"{% endif %}>
-    <button type="submit">Add</button>
+    <button type="submit" class="button primary">Add</button>
   </p>
   <p class="note">They can sign in as an admin at once. In a Gmail address, dots before the <code>@</code> don't matter.</p>
 </form>

@@ -4,7 +4,9 @@ import asyncio
 import base64
 import concurrent.futures
 import contextlib
+import dataclasses
 import functools
+import html.parser
 import http.server
 import itertools
 import json
@@ -26,6 +28,8 @@ import httpx2
 import itsdangerous
 import jpype
 import pytest
+import tinycss2
+import tinycss2.ast
 import uvicorn
 from fastapi import FastAPI, testclient
 from rdflib import Dataset
@@ -45,6 +49,7 @@ from browl.jobtypes import ImportResult, Reasoner
 from browl.loading import dataset_name
 from browl.names import curie_prefixes, name_property_iris
 from browl.overview import ReadAxioms
+from browl.pages import STATIC_DIR
 from browl.precache import hierarchies, members, values
 from browl.precache import names as precache_names
 from browl.precache.core import Hook
@@ -72,6 +77,8 @@ TEST_URL = "http://example.org"
 """`make_settings`'s `BASE_URL`, without the path: where `TestClient` sends its requests."""
 STAND_IN_FAILURES: list[str] = []
 """The requests the stand-in Fuseki couldn't answer (`empty_fuseki`), which `conftest.stand_in_answered` fails for."""
+THEME_NAMES = {"auto": "Automatic theme (the browser's setting)", "light": "Light theme", "dark": "Dark theme"}
+"""The bar's theme switch's radios' names, by value, in order (#274)."""
 _EMPTY_DATASET = Dataset()
 
 
@@ -934,3 +941,153 @@ def boxed(*texts: str) -> str:
     marked = [f'<span class="annotation-property">{text.replace(": ", "</span>: ", 1)}' for text in texts]
     shown = " ".join(f'<span class="axiom-annotation">{hidden("[")}{text}{hidden("]")}</span>' for text in marked)
     return f' <span class="axiom-annotations">{shown}</span>'
+
+
+# Pages' HTML and the stylesheet, parsed
+
+
+@dataclasses.dataclass
+class Element:
+    """An element of a page: its tag, attributes, text, the element it's in, and whether it's in `<head>`."""
+
+    tag: str
+    attrs: dict[str, str | None]
+    parent: "Element | None"
+    in_head: bool
+    text: str = ""
+
+    @property
+    def words(self) -> str:
+        """Return the element's text, its whitespace collapsed."""
+        return " ".join(self.text.split())
+
+
+class Elements(html.parser.HTMLParser):
+    """A page's elements, in document order (`Element`).
+
+    Attributes:
+        VOID: The elements that have no end tag, so contain nothing.
+        all: The page's elements.
+    """
+
+    VOID = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "wbr"})
+
+    def __init__(self, page: str) -> None:
+        """Parse a page."""
+        super().__init__()
+        self.all: list[Element] = []
+        self._open: list[Element] = []
+        self._in_head = False
+        self.feed(page)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """Record an element, open unless it's void."""
+        element = Element(tag, dict(attrs), self._open[-1] if self._open else None, self._in_head)
+        self.all.append(element)
+        self._in_head = self._in_head or tag == "head"
+        if tag not in self.VOID:
+            self._open.append(element)
+
+    def handle_endtag(self, tag: str) -> None:
+        """Close the innermost open element with the tag, and any open inside it."""
+        self._in_head = self._in_head and tag != "head"
+        for index in reversed(range(len(self._open))):
+            if self._open[index].tag == tag:
+                del self._open[index:]
+                break
+
+    def handle_data(self, data: str) -> None:
+        """Add text to each open element."""
+        for element in self._open:
+            element.text += data
+
+    def by_id(self, id_: str) -> Element:
+        """Return the element with an id."""
+        (element,) = [each for each in self.all if each.attrs.get("id") == id_]
+        return element
+
+    def tagged(self, tag: str, **attrs: str) -> list[Element]:
+        """Return the elements with a tag and attributes, `class_` for `class`."""
+        wanted = {name.removesuffix("_"): value for name, value in attrs.items()}
+        return [each for each in self.all if each.tag == tag and wanted.items() <= each.attrs.items()]
+
+    def buttons(self) -> dict[str, Element]:
+        """Return the page's buttons in `<main>`, by their text."""
+        return {each.words: each for each in self.all if each.tag == "button" and self.in_main(each)}
+
+    @staticmethod
+    def in_main(element: Element) -> bool:
+        """Return whether an element is in `<main>`."""
+        parent = element.parent
+        while parent is not None and parent.tag != "main":
+            parent = parent.parent
+        return parent is not None
+
+
+def stylesheet(css: str | None = None) -> list[tinycss2.ast.Node]:
+    """Return a stylesheet's top-level rules, parsed, without comments and whitespace: browl's, or some CSS."""
+    if css is None:
+        css = (STATIC_DIR / "browl.css").read_text()
+    return tinycss2.parse_stylesheet(css, skip_comments=True, skip_whitespace=True)
+
+
+def css_text(tokens: Iterable[tinycss2.ast.Node]) -> str:
+    """Return CSS tokens serialized, their whitespace collapsed."""
+    return " ".join(tinycss2.serialize(tokens).split())
+
+
+def significant(tokens: Iterable[tinycss2.ast.Node]) -> list[tinycss2.ast.Node]:
+    """Return CSS tokens without whitespace and comments."""
+    return [each for each in tokens if not isinstance(each, (tinycss2.ast.WhitespaceToken, tinycss2.ast.Comment))]
+
+
+def selectors(rule: tinycss2.ast.QualifiedRule) -> list[str]:
+    """Return a rule's selectors: its prelude split at its top-level commas, whitespace collapsed."""
+    parts: list[list[tinycss2.ast.Node]] = [[]]
+    for token in rule.prelude:
+        if isinstance(token, tinycss2.ast.LiteralToken) and token.value == ",":
+            parts.append([])
+        else:
+            parts[-1].append(token)
+    return [css_text(part) for part in parts]
+
+
+def contents(rule: tinycss2.ast.QualifiedRule | tinycss2.ast.AtRule) -> list[tinycss2.ast.Node]:
+    """Return a rule's block parsed: its declarations, and the rules in it (nested, or in `@media`)."""
+    return tinycss2.parse_blocks_contents(rule.content or [], skip_comments=True, skip_whitespace=True)
+
+
+def rule_declarations(
+    selector: str, rules: list[tinycss2.ast.Node] | None = None
+) -> dict[str, list[tinycss2.ast.Node]]:
+    """Return the declarations of the rule with a selector, as name to value tokens (with whitespace).
+
+    Among some rules, by default the stylesheet's top-level ones. The selector's whitespace is collapsed. The rule's
+    selector is the one given, else, if none is, a list with it among its selectors.
+    """
+    qualified = [
+        each for each in (stylesheet() if rules is None else rules) if isinstance(each, tinycss2.ast.QualifiedRule)
+    ]
+    exact = [each for each in qualified if css_text(each.prelude) == selector]
+    (rule,) = exact or [each for each in qualified if selector in selectors(each)]
+    return {each.name: each.value for each in contents(rule) if isinstance(each, tinycss2.ast.Declaration)}
+
+
+def all_declarations(rules: list[tinycss2.ast.Node]) -> Iterator[tinycss2.ast.Declaration]:
+    """Yield the declarations in some rules, and in the rules within them, in order."""
+    for rule in rules:
+        if isinstance(rule, tinycss2.ast.Declaration):
+            yield rule
+        elif isinstance(rule, (tinycss2.ast.QualifiedRule, tinycss2.ast.AtRule)):
+            yield from all_declarations(contents(rule))
+
+
+def arguments(function: tinycss2.ast.FunctionBlock) -> list[list[tinycss2.ast.Node]]:
+    """Return a CSS function's comma-separated arguments, each as its tokens without whitespace."""
+    parts: list[list[tinycss2.ast.Node]] = [[]]
+    for token in significant(function.arguments):
+        if isinstance(token, tinycss2.ast.LiteralToken) and token.value == ",":
+            parts.append([])
+        else:
+            parts[-1].append(token)
+    return parts
