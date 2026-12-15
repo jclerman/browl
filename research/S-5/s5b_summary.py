@@ -9,6 +9,7 @@ import json
 import statistics
 import subprocess
 import sys
+import textwrap
 from collections import defaultdict
 from pathlib import Path
 
@@ -25,6 +26,11 @@ def stats(v: list[float]) -> str:
     o = sorted(v)
     p95 = o[min(len(o) - 1, round(0.95 * (len(o) - 1)))]
     return f"{statistics.median(o):.0f} / {p95:.0f} / {o[-1]:.0f}"
+
+
+def wrap(text: str) -> str:
+    """Wrap a paragraph or list item at 120 characters, as markdownlint wants."""
+    return textwrap.fill(text, 120, subsequent_indent="  " if text.startswith("- ") else "", break_on_hyphens=False)
 
 
 def jsonl(path: Path) -> list[dict]:
@@ -66,9 +72,9 @@ def pages(onto: str) -> None:
             if n:
                 cells = [stats(m[k]) for k in ("overview", "usage", "swap", "overview+swap", "tree", "count")]
                 print(f"| {tool} | {label} | " + " | ".join(cells) + f" | {n} | {slow} |")
-    print("\nSlow: pages with a mark later than 10 s or never shown, left out of that mark's figures. They were:")
+    print("\nSlow: pages with a mark later than 10 s or never shown, left out of that mark's figures. They were:\n")
     for tool, names in slow_pages.items():
-        print(f"- {tool}: " + "; ".join(sorted(names)))
+        print(wrap(f"- {tool}: " + "; ".join(f"`{n}`" for n in sorted(names))))
 
 
 def shown(onto: str) -> None:
@@ -77,19 +83,17 @@ def shown(onto: str) -> None:
     rows = jsonl(DATA / f"s5b-ols4-{onto}-pages.jsonl")
     related = [r["info"]["related_from"] for r in rows if "related_from" in r["info"]]
     pages_ = [r["info"]["related_from_pages"] for r in rows if "related_from_pages" in r["info"]]
-    print(f"\nUsage content shown when ready, {onto}: ", end="")
+    text = f"Usage content shown when ready, {onto}: "
     if lines:
-        print(
-            f"browl, axioms on the Usage tab's first page: median {statistics.median(lines):.0f}, max {max(lines)}",
-            end="; ",
+        text += (
+            f"browl, axioms on the Usage tab's first page: median {statistics.median(lines):.0f}, max {max(lines)}; "
         )
     if related:
-        print(
+        text += (
             f"OLS4, Related from entities: median {statistics.median(related):.0f}, max {max(related)}, "
-            f"over up to {max(pages_)} API pages",
-            end="",
+            f"over up to {max(pages_)} API pages"
         )
-    print()
+    print("\n" + wrap(text))
 
 
 def server(onto: str) -> None:
@@ -168,11 +172,25 @@ def memory(onto: str) -> None:
 
 
 def loads(onto: str) -> None:
-    print(f"\n#### Loads, {onto}\n")
-    for path in sorted(DATA.glob(f"s5b-*-{onto}-load*.json")) + sorted(DATA.glob(f"s5b-ols4-{onto}-serve.json")):
-        if path.name.endswith("-mem.json"):
-            continue
-        print(f"- `{path.name}`: {path.read_text().strip()}")
+    print(f"\n#### Loads, {onto} (s)\n")
+    print("| File | Job or dataload | Stages | Serving after | Usage table after serving | Disk (MB) |")
+    print("| --- | --- | --- | --- | --- | --- |")
+    for path in sorted(DATA.glob(f"s5b-browl-{onto}-load*.json")):
+        r = json.loads(path.read_text())
+        stages = ", ".join(f"{k} {v}" for k, v in r["stage_s"].items())
+        disk = ", ".join(f"{k} {v}" for k, v in r["disk_mb"].items())
+        print(
+            f"| `{path.name}` | {r['job_s']} | {stages} | {r['upload_to_serving_s']} | {r['usage_table_build_s']} |"
+            f" {disk} |"
+        )
+    serve = DATA / f"s5b-ols4-{onto}-serve.json"
+    up = json.loads(serve.read_text())["up_to_serving_s"] if serve.exists() else "—"
+    for path in sorted(DATA.glob(f"*s5b-ols4-{onto}-load.json")):
+        r = json.loads(path.read_text())
+        print(
+            f"| `{path.name}` | {r['dataload_s']} | see `-trace.tsv` | `compose up` + {up} | — |"
+            f" PostgreSQL {r['postgres_mb']}, text tagger {r['text_tagger_gz_mb']}, work {r['work_dir_mb']} |"
+        )
 
 
 def main() -> None:

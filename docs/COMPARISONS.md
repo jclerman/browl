@@ -6,8 +6,8 @@ How browl compares with other tools for hosting an ontology: EBI's [OLS4](https:
 speed (loading and in use) and resource requirements. The measurements, and how to rerun them, are in
 [`research/S-5/`](../research/S-5/README.md).
 
-> **Draft.** The feature matrix has its rows and grading rules but no grades yet, and the speed section defines what's
-> timed. The summary and the speed and resource tables come with S-5b's measurements.
+> **Draft.** The feature matrix has its rows and grading rules but no grades yet. The speed and resource sections have
+> S-5b's results for **Uberon** only, both tools; RadLex and NCBITaxon are still to come, and so is the summary.
 
 ## Summary
 
@@ -151,7 +151,8 @@ graded.
 
 ## Speed
 
-Results to come with S-5b. What's timed is defined first, so both tools are measured the same way.
+What's timed is defined first, so both tools are measured the same way; the results follow, for each ontology. How
+each marker is found, and every figure, are in [`research/S-5/`](../research/S-5/README.md#s-5b-like-for-like).
 
 ### Entity page loads
 
@@ -194,6 +195,72 @@ Autocomplete and the full search results page, timed over HTTP for the same quer
 [`BENCHMARKS.md`](BENCHMARKS.md) times browl's: every two-letter query from a fixed set of letters, and random
 three-letter queries.
 
+### Results
+
+So far: **Uberon** (1.17 million triples), on an Apple M3 Pro with Docker Desktop's VM at 12 CPUs and 7.65 GiB, each
+stack alone; browl at `a777f5a` with its default settings, OLS4 at `972777b` with its own. Times are p50 / p95 in
+milliseconds over 200 classes (5 hubs and 195 at random); "under load" is with 16 other clients loading whole pages
+at the same time.
+
+**Entity pages in a browser, Uberon:**
+
+| Metric | Tool | One visitor, cold | One visitor, warm | Under load, cold | Under load, warm |
+| --- | --- | --- | --- | --- | --- |
+| Overview ready | browl | 42 / 66 | 42 / 53 | 239 / 354 | 273 / 383 |
+| | OLS4 | 99 / 345 | 93 / 346 | 124 / 434 | 136 / 436 |
+| Usage ready, direct | browl | 31 / 74 | 31 / 65 | 258 / 443 | 271 / 461 |
+| | OLS4 | 127 / 367 | 115 / 370 | 153 / 486 | 166 / 485 |
+| Usage ready, from the Overview: swap | browl | 14 / 49 | 14 / 48 | 95 / 249 | 114 / 286 |
+| … Overview + swap | browl | 57 / 107 | 56 / 102 | 336 / 555 | 392 / 664 |
+| Tree ready | browl | 42 / 66 | 42 / 53 | 239 / 354 | 273 / 383 |
+| | OLS4 | 197 / 828 | 181 / 617 | 249 / 732 | 274 / 815 |
+| Usage count shown | browl | 61 / 86 | 60 / 77 | 330 / 437 | 384 / 504 |
+
+- **How much usage is shown:** browl's Usage tab shows its first page, up to 50 axioms; OLS4's "Related from" shows
+  all its entities, at most 104 among these classes (6 API pages).
+- **OLS4's tree is slow or never finishes for some classes:** 6 of the 200 (3%) took over 10 s or never showed the
+  class's node, and are left out of its tree figures. UBERON_0004390's tree renders 54,866 nodes in 18.9 s; for
+  UBERON_1200281 the browser was still busy after several minutes. Reproduced without the measuring script.
+- browl's tree is in the page's HTML, so it's ready with the Overview.
+
+**Server times, Uberon** (one client; a page is all its requests: browl's HTML, Usage count and Usage panel; OLS4's
+API calls, with its browser's parallelism): browl 23 / 53 cold, 20 / 44 warm, 318 / 531 under load; OLS4 53 / 71,
+50 / 62 and 88 / 127.
+
+**Throughput by number of clients, Uberon** (pages/s, then page p95 in ms; 30 s at each level, no errors in either):
+
+| Clients | 1 | 2 | 4 | 8 | 16 | 32 |
+| --- | --- | --- | --- | --- | --- | --- |
+| browl | 42 · 43 | 61 · 57 | 61 · 110 | 56 · 211 | 52 · 440 | 50 · 871 |
+| OLS4 | 17 · 71 | 32 · 82 | 62 · 83 | 82 · 135 | 96 · 213 | 91 · 454 |
+
+browl's pages render on the server, and it stops scaling at 2 clients (one server worker, three render workers);
+OLS4's server only answers API calls, and scales to about 16. OLS4's default setup caps PostgreSQL at 10 connections
+(its dataload's `max_connections`) while its backend's pool asks for up to 30, so from 16 clients PostgreSQL refuses
+connections; requests wait for one of the 10 rather than fail.
+
+**Search, Uberon** (BENCHMARKS.md's queries, one client, first run after a cold start):
+
+| | Autocomplete, 421 queries | Three-letter queries only, 300 | Full search, 121 |
+| --- | --- | --- | --- |
+| browl | 27 / 30 | 27 / 30 | 31 / 38 |
+| OLS4 | 2 / 19 | 2 / 6 | 9 / 34 |
+
+OLS4's search box asks for suggestions only from three characters, after a 300 ms pause; its times are its API's, as it
+renders results in the browser.
+
 ## Resource requirements
 
-To come with S-5b: load time from file to serving, disk, and memory idle, during the ontology load and under browsing load.
+So far, **Uberon** only, measured as above.
+
+| | browl | OLS4 |
+| --- | --- | --- |
+| Load, file to serving | 25.7 s (again: 25.9 s): upload 0.5, imports 1.8, store 5.5, pre-caching 17.5 s | 79–83 s dataload (three runs), then 8.8 s from `compose up` to serving |
+| … after serving starts | Usage table built in 7.2 s more | — |
+| Disk, as served | 285 MB: store 178, derived data 88, Usage table 19 | 290 MB of PostgreSQL |
+| Disk, besides | 92 MB: the upload's copy | 108 MB: PostgreSQL's archive and the text-tagger database; 2.1 GB of Nextflow work files during the load |
+| Memory, idle after a restart | 0.97 GiB: app 555, Fuseki 363, sandbox 73 MiB | 0.66 GiB: backend 510, PostgreSQL 101, frontend 64 MiB |
+| … idle straight after the load | 1.9 GiB (the app and Fuseki keep what the load used) | — |
+| Memory during the load, peak | 1.9 GiB in all | 3.9 GiB sampled; `rdf2json` peaked at 3.5 GB |
+| Memory, one visitor browsing | 1.0 GiB median, 1.3 GiB peak | 0.87 GiB median, 0.92 GiB peak |
+| Memory, 16 clients browsing | 1.5 GiB (Fuseki 0.71 GiB, 0.37 GiB of it anonymous) | 1.5 GiB median, 1.8 GiB peak (backend up to 1.4 GiB) |
