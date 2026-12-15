@@ -1,0 +1,126 @@
+{
+  "browl entity": [
+    {
+      "id": "aria-required-attr",
+      "impact": "critical",
+      "nodes": 1,
+      "help": "Required ARIA attributes must be provided"
+    }
+  ],
+  "browl search": [],
+  "browl tree": [],
+  "ols4 entity": [
+    {
+      "id": "aria-required-children",
+      "impact": "critical",
+      "nodes": 1,
+      "help": "Certain ARIA roles must contain particular children"
+    },
+    {
+      "id": "aria-required-parent",
+      "impact": "critical",
+      "nodes": 7,
+      "help": "Certain ARIA roles must be contained by particular parents"
+    },
+    {
+      "id": "color-contrast",
+      "impact": "serious",
+      "nodes": 455,
+      "help": "Elements must meet minimum color contrast ratio thresholds"
+    },
+    {
+      "id": "landmark-unique",
+      "impact": "moderate",
+      "nodes": 1,
+      "help": "Landmarks should have a unique role or role/label/title (i.e. accessible name) combination"
+    },
+    {
+      "id": "link-name",
+      "impact": "serious",
+      "nodes": 1,
+      "help": "Links must have discernible text"
+    },
+    {
+      "id": "page-has-heading-one",
+      "impact": "moderate",
+      "nodes": 1,
+      "help": "Page should contain a level-one heading"
+    },
+    {
+      "id": "select-name",
+      "impact": "critical",
+      "nodes": 1,
+      "help": "Select element must have an accessible name"
+    }
+  ],
+  "ols4 search": [
+    {
+      "id": "aria-required-children",
+      "impact": "critical",
+      "nodes": 1,
+      "help": "Certain ARIA roles must contain particular children"
+    },
+    {
+      "id": "aria-required-parent",
+      "impact": "critical",
+      "nodes": 7,
+      "help": "Certain ARIA roles must be contained by particular parents"
+    },
+    {
+      "id": "color-contrast",
+      "impact": "serious",
+      "nodes": 10,
+      "help": "Elements must meet minimum color contrast ratio thresholds"
+    },
+    {
+      "id": "page-has-heading-one",
+      "impact": "moderate",
+      "nodes": 1,
+      "help": "Page should contain a level-one heading"
+    },
+    {
+      "id": "select-name",
+      "impact": "critical",
+      "nodes": 1,
+      "help": "Select element must have an accessible name"
+    }
+  ],
+  "ols4 tree": [
+    {
+      "id": "aria-required-children",
+      "impact": "critical",
+      "nodes": 1,
+      "help": "Certain ARIA roles must contain particular children"
+    },
+    {
+      "id": "aria-required-parent",
+      "impact": "critical",
+      "nodes": 7,
+      "help": "Certain ARIA roles must be contained by particular parents"
+    },
+    {
+      "id": "color-contrast",
+      "impact": "serious",
+      "nodes": 11,
+      "help": "Elements must meet minimum color contrast ratio thresholds"
+    },
+    {
+      "id": "page-has-heading-one",
+      "impact": "moderate",
+      "nodes": 1,
+      "help": "Page should contain a level-one heading"
+    },
+    {
+      "id": "scrollable-region-focusable",
+      "impact": "serious",
+      "nodes": 1,
+      "help": "Scrollable region must have keyboard access"
+    },
+    {
+      "id": "select-name",
+      "impact": "critical",
+      "nodes": 1,
+      "help": "Select element must have an accessible name"
+    }
+  ]
+}
