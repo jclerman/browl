@@ -80,6 +80,16 @@
     } else {
       describe(handle, width());
     }
+    // The column's width, and its bounds, change without the handle too: as the window resizes, or the column unfolds,
+    // having been folded at first, its width 0, which says nothing.
+    const resized = new ResizeObserver(() => {
+      const shown = width();
+      if (shown > 0) {
+        describe(handle, shown);
+      }
+    });
+    resized.observe(column);
+    resized.observe(handle.closest(".entity-page"));
     handle.addEventListener("pointerdown", (event) => {
       if (event.button !== 0) {
         return;

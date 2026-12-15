@@ -4567,8 +4567,27 @@ def handle(page: Page) -> Locator:
     return page.get_by_role("separator", name="Hierarchy's width")
 
 
+HANDLE_VALUES = """() => {
+    const width = document.getElementById("hierarchy-column").getBoundingClientRect().width;
+    const high = Math.max(160, document.querySelector(".entity-page").clientWidth / 2);
+    return [Math.round(Math.min(Math.max(width, 160), high)), 160, Math.round(high)];
+}"""
+"""The handle's value and bounds for the column's width: 10rem (160 px) to half the page, rounded as the script does."""
+
+
+def expect_handle_values(page: Page) -> None:
+    """Check that the handle's value is the column's width, and its bounds 10rem to half the page (P-55)."""
+    now, low, high = page.evaluate(HANDLE_VALUES)
+    expect(handle(page)).to_have_attribute("aria-valuenow", str(now))
+    expect(handle(page)).to_have_attribute("aria-valuemin", str(low))
+    expect(handle(page)).to_have_attribute("aria-valuemax", str(high))
+
+
 def test_column_resized(page: Page, trees: LiveServer) -> None:
-    """Check that dragging the handle widens the column, and the keys; it's remembered, and a double click resets it."""
+    """Check that dragging the handle widens the column, and the keys; it's remembered, and a double click resets it.
+
+    The handle's value follows the drag, and the remembered width.
+    """
     page.set_viewport_size(WIDE)
     page.goto(f"{trees.url}/Bottom")
     column = hierarchy_column(page)
@@ -4580,8 +4599,12 @@ def test_column_resized(page: Page, trees: LiveServer) -> None:
     page.mouse.up()
     wider = box(column)["width"]
     assert abs(wider - (before + 120)) < 3
+    expect_handle_values(page)
+    expect(handle(page)).to_have_attribute("aria-valuenow", str(round(wider)))
     page.reload()
     assert abs(box(column)["width"] - wider) < 1
+    expect_handle_values(page)
+    expect(handle(page)).to_have_attribute("aria-valuenow", str(round(wider)))
     handle(page).focus()
     page.keyboard.press("ArrowLeft")
     assert abs(box(column)["width"] - (wider - 16)) < 1
@@ -4651,6 +4674,33 @@ def test_column_width_value_by_default(page: Page, trees: LiveServer) -> None:
     expect(handle(page)).to_have_attribute("aria-valuemin", "160")
     expect(handle(page)).to_have_attribute("aria-valuemax", str(high))
     assert page.evaluate(f"localStorage.getItem('{WIDTH_KEY}')") is None
+
+
+def test_column_width_value_after_unfold(page: Page, trees: LiveServer) -> None:
+    """Check that the handle's value is the column's width once it unfolds, having been folded as the page loaded."""
+    page.add_init_script(f"localStorage.setItem('{HIERARCHY_KEY}', 'false')")
+    page.set_viewport_size(WIDE)
+    page.goto(f"{trees.url}/Bottom")
+    expect(hierarchy_column(page)).to_be_hidden()
+    fold_control(page).click()
+    expect(hierarchy_column(page)).to_be_visible()
+    assert round(column_width(page)) > 160  # the default width, not the least
+    expect_handle_values(page)
+
+
+def test_column_width_value_follows_window(page: Page, trees: LiveServer) -> None:
+    """Check that the handle's value and bounds follow the window's width, from narrow to wide, and wider still."""
+    page.set_viewport_size(NARROW)
+    page.goto(f"{trees.url}/Bottom")
+    hidden = page.locator(".hierarchy-resize")
+    expect(hidden).to_have_attribute("tabindex", "0")  # set up, though hidden
+    narrow_high = hidden.get_attribute("aria-valuemax")
+    page.set_viewport_size(WIDE)
+    expect(handle(page)).to_be_visible()
+    expect(handle(page)).not_to_have_attribute("aria-valuemax", narrow_high or "")
+    expect_handle_values(page)
+    page.set_viewport_size({"width": 1600, "height": 800})
+    expect_handle_values(page)
 
 
 def test_column_shown_bad_stored(page: Page, trees: LiveServer) -> None:
