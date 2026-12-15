@@ -43,16 +43,22 @@
     return [low, Math.max(low, page.clientWidth / 2)];
   }
 
-  // Set the column's width, kept within bounds, unless `free`: a remembered width is applied as it is, as the
-  // stylesheet bounds it to the window, so a narrow window doesn't cut it for a wider one later.
-  function setWidth(handle, width, { save = false, free = false } = {}) {
-    const page = handle.closest(".entity-page");
-    const [low, high] = bounds(page);
+  // Give the handle a width as its value, within bounds, which it returns. A focusable separator is a control, so it
+  // always needs a value (P-55).
+  function describe(handle, width) {
+    const [low, high] = bounds(handle.closest(".entity-page"));
     const bounded = Math.round(Math.min(Math.max(width, low), high));
-    page.style.setProperty("--hierarchy-width", `${free ? width : bounded}px`);
     handle.setAttribute("aria-valuenow", String(bounded));
     handle.setAttribute("aria-valuemin", String(Math.round(low)));
     handle.setAttribute("aria-valuemax", String(Math.round(high)));
+    return bounded;
+  }
+
+  // Set the column's width, kept within bounds, unless `free`: a remembered width is applied as it is, as the
+  // stylesheet bounds it to the window, so a narrow window doesn't cut it for a wider one later.
+  function setWidth(handle, width, { save = false, free = false } = {}) {
+    const bounded = describe(handle, width);
+    handle.closest(".entity-page").style.setProperty("--hierarchy-width", `${free ? width : bounded}px`);
     if (save) {
       remember(WIDTH_KEY, String(bounded));
     }
@@ -71,6 +77,8 @@
     const stored = Number(remembered(WIDTH_KEY) ?? NaN); // NaN if none
     if (Number.isFinite(stored) && stored > 0) {
       setWidth(handle, stored, { free: true });
+    } else {
+      describe(handle, width());
     }
     handle.addEventListener("pointerdown", (event) => {
       if (event.button !== 0) {
@@ -100,7 +108,7 @@
     });
     handle.addEventListener("dblclick", () => {
       handle.closest(".entity-page").style.removeProperty("--hierarchy-width");
-      handle.removeAttribute("aria-valuenow");
+      describe(handle, width());
       remember(WIDTH_KEY, null);
     });
   }

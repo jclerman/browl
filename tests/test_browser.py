@@ -4477,8 +4477,31 @@ def test_column_width_bad_stored(page: Page, trees: LiveServer, stored: str) -> 
         expect(handle(page)).to_have_attribute("aria-valuenow", handle(page).get_attribute("aria-valuemax") or "")
     else:
         assert column_width(page) == default
-        expect(handle(page)).not_to_have_attribute("aria-valuenow", re.compile(""))
+        expect(handle(page)).to_have_attribute("aria-valuenow", str(round(default)))
     assert errors == []
+
+
+def test_column_width_value_by_default(page: Page, trees: LiveServer) -> None:
+    """Check that the handle has a value, and its bounds, at the default width: on a first visit, and after a reset.
+
+    A focusable separator is a control, which needs `aria-valuenow` (P-55).
+    """
+    page.set_viewport_size(WIDE)
+    page.goto(f"{trees.url}/Bottom")
+    default = column_width(page)
+    expect(handle(page)).to_have_attribute("aria-valuenow", str(round(default)))
+    expect(handle(page)).to_have_attribute("aria-valuemin", "160")
+    high = int(handle(page).get_attribute("aria-valuemax") or 0)
+    assert abs(high - box(page.locator(".entity-page"))["width"] / 2) < 20
+    handle(page).focus()
+    page.keyboard.press("ArrowRight")
+    expect(handle(page)).to_have_attribute("aria-valuenow", str(round(default + 16)))
+    handle(page).dblclick()
+    assert abs(column_width(page) - default) < 1
+    expect(handle(page)).to_have_attribute("aria-valuenow", str(round(default)))
+    expect(handle(page)).to_have_attribute("aria-valuemin", "160")
+    expect(handle(page)).to_have_attribute("aria-valuemax", str(high))
+    assert page.evaluate(f"localStorage.getItem('{WIDTH_KEY}')") is None
 
 
 def test_column_shown_bad_stored(page: Page, trees: LiveServer) -> None:
