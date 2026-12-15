@@ -1,11 +1,16 @@
-# S-5a: browl and OLS4, a best-effort comparison — findings
+# S-5: browl and OLS4 compared
+
+Two spikes compare browl with EBI's [OLS4](https://github.com/EBISPOT/ols4): S-5a before browl rendered pages,
+and S-5b, [below](#s-5b-like-for-like), once it did. S-5a's numbers are kept as they were.
+
+## S-5a: a best-effort comparison — findings
 
 Spike for [#55](https://github.com/jclerman/browl/issues/55), part of S-5 ([#54](https://github.com/jclerman/browl/issues/54)).
 It compares browl with EBI's [OLS4](https://github.com/EBISPOT/ols4) on Uberon and NCBITaxon before browl renders
 pages, so **browl's figures are lower bounds**: they leave out what isn't built yet (below). S-5b
 ([#56](https://github.com/jclerman/browl/issues/56)) repeats the comparison once browl serves real pages.
 
-## Conclusion
+### Conclusion
 
 - **browl loads faster and needs less to do it.** Uberon is servable in about 14 s in browl, against 65–78 s in OLS4.
   NCBITaxon takes browl about 4 min, while OLS4 can't load it in this Docker VM at all: its `rdf2json` step runs out
@@ -27,7 +32,7 @@ pages, so **browl's figures are lower bounds**: they leave out what isn't built 
   Uberon the two part-of trees match exactly, because Uberon's release adds relaxed `SubClassOf` copies of those
   definitions.
 
-## Setup
+### Setup
 
 - Docker Desktop 4.99.0 (Docker Engine 29.9.3) on an Apple M3 Pro (12 cores, 36 GB RAM); the Docker VM had 12 CPUs
   and 7.65 GiB. Each stack ran on its own, with nothing else running in the VM.
@@ -71,9 +76,9 @@ What browl's figures leave out, which S-5b will include:
 - **Memory:** the app's rendering JVM working; the app container here is idle (413–435 MiB).
 - **Page speed:** rendering, the app's HTTP layer, and the Usage tab's and relation trees' queries.
 
-## Results
+### Results
 
-### 1. Load
+#### 1. Load
 
 | | Uberon | NCBITaxon |
 | --- | --- | --- |
@@ -101,7 +106,7 @@ heap; `NF_MEM=7.GB`, below) it fails after 115 s, at a 6.7 GB peak RSS. Neither 
 `FAILED_NO_FALLBACK`. Loading NCBITaxon would need a Docker VM larger than 7.65 GiB: at least 8 GB for `rdf2json`
 alone, probably more. browl loads it with a 2 GB xloader heap and serves it from a 1 GB Fuseki heap.
 
-### 2. Store
+#### 2. Store
 
 | | Uberon | NCBITaxon |
 | --- | --- | --- |
@@ -113,7 +118,7 @@ alone, probably more. browl loads it with a 2 GB xloader heap and serves it from
 OLS4's dataload also leaves 2.1 GB of Nextflow work files for Uberon (`tmp/work`), which can be deleted afterwards,
 and `out/postgres.tgz`, a copy of the database for shipping.
 
-### 3. Memory
+#### 3. Memory
 
 MiB, median over each phase (Uberon, and NCBITaxon for browl):
 
@@ -135,7 +140,7 @@ MiB, median over each phase (Uberon, and NCBITaxon for browl):
   overhead. P-3 measured at most 430–490 MiB of heap in use after GC, so the heap itself isn't the limit.
 - OLS4's backend grows with load in the same way (516 to 1,425 MiB).
 
-### 4. Page speed
+#### 4. Page speed
 
 | | Pages/s, 1 client | p50 / p95, 1 client | Pages/s, 16 clients | p50 / p95, 16 clients |
 | --- | --- | --- | --- | --- |
@@ -150,7 +155,7 @@ MiB, median over each phase (Uberon, and NCBITaxon for browl):
 - OLS4's backend answered in 9 s after `docker compose up`; S-4 measured Fuseki at 0.6–0.9 s.
 - No errors in any run.
 
-### 5. Content: "Related from" and Usage, part-of trees
+#### 5. Content: "Related from" and Usage, part-of trees
 
 [`content.py`](content.py) loads the ontology in the OWLAPI (via JPype, from S-1's `robot.jar`) and, for each sampled
 class, compares what U-26 would list with OLS4's "Related from" (every page), and U-38's children for one property
@@ -193,7 +198,7 @@ Entities only browl lists, by how they refer to the class:
 - **Pizza's `DisjointClasses` dominate its Usage tab:** 794 of the 935 browl-only referrers. Its toppings are declared
   pairwise disjoint, so each topping lists every sibling. U-34's filter by axiom type addresses this.
 
-## Raised for browl's plan
+### Raised for browl's plan
 
 1. **Fuseki's container memory isn't its heap.** `docker-compose.yml` says a 1 GB heap "serves NCBITaxon with about
    2x headroom", which is true of the heap, but under load Fuseki's container reaches about 2.6 GiB (§3). Filed as
@@ -208,7 +213,7 @@ Entities only browl lists, by how they refer to the class:
    (NCBITaxon), and serves pages faster. Its Usage tab shows what OLS4's "Related from" leaves out. Its relation
    trees follow equivalence definitions in releases that aren't relaxed.
 
-## Reproducing
+### Reproducing
 
 From the repo root. Fetch S-1's and S-3's data first (`research/S-1/fetch.sh`, `research/S-3/fetch.sh`), create
 S-1's venv (`research/S-1/.venv`, from its `requirements.txt`), and build browl's images (`docker compose build`).
@@ -257,3 +262,64 @@ The NCBITaxon outputs above were renamed `-5g-` and `-7g-` by hand, since the sc
 the ontology file must be under the OLS4 checkout and given by absolute path; a failed ontology still exits 0;
 and Compose mounts `out/text_tagger_db.bin`, which the scripts unzip from the `.gz` the pipeline writes. Also, stop
 OLS4's stack before reloading: the load deletes `out/` from under a running PostgreSQL.
+
+## S-5b: like for like
+
+Spike for [#56](https://github.com/jclerman/browl/issues/56), part of S-5. It repeats S-5a now that browl renders
+entity pages, timing both tools the same way: in a browser, over HTTP, and in search, as
+[`docs/COMPARISONS.md`](../../docs/COMPARISONS.md#speed) defines. Its results go in that document; this part has the
+details. NCBITaxon is still to come, at the end of S-5b.
+
+### S-5b setup
+
+- **Host:** as S-5a: an Apple M3 Pro, Docker Desktop with Docker Engine 29.9.3, the VM given 12 CPUs and 7.65 GiB.
+  Each stack ran on its own, with nothing else running in the VM, and the browser and load generators ran on the Mac.
+- **browl:** commit `a777f5a` (`main` plus documentation), its images built from that checkout by Compose:
+  Fuseki 6.2.0 with a 1 GB heap and 128 MB of direct memory (the defaults), the app with one server worker and three
+  render workers (the defaults), and no reasoner. Settings are [`browl-s5.env`](browl-s5.env): sign-in off, as in
+  development. [`browl-s5.sh`](browl-s5.sh) runs the repo's `docker-compose.yml` as Compose project
+  `browl-s5-<ontology>`, one per ontology, since browl serves one ontology per site, so each keeps its own volumes and
+  stays loaded for the feature grading. The developer's own stack (project `browl`) isn't touched. Images:
+
+  | Image | ID |
+  | --- | --- |
+  | `browl-s5-*-app`, `-sandbox` | `sha256:e26745aa…` (built 2026-12-14) |
+  | `browl-s5-*-fuseki` | `sha256:37ee36d2…` |
+
+- **OLS4:** commit `972777b` (2026-12-14), cloned to `../ols4`. Its `:dev` images were pulled again and are built from
+  that commit (their `org.opencontainers.image.revision` label), all native arm64:
+
+  | Image | Digest |
+  | --- | --- |
+  | `ghcr.io/ebispot/ols4-backend:dev` | `sha256:2bbc1dd3…` |
+  | `ghcr.io/ebispot/ols4-dataload:dev` | `sha256:2624f949…` |
+  | `ghcr.io/ebispot/ols4-frontend:dev` | `sha256:a8c02fdd…` |
+  | `pgvector/pgvector:0.8.0-pg17` | `sha256:40b40496…` (as S-5a) |
+  | `ols4-nextflow:arm64` | S-5a's build of [`Dockerfile.nextflow`](Dockerfile.nextflow), unchanged |
+
+  Since S-5a's `94cf11a`, OLS4 changed neither `dataload.sh`, its Nextflow configuration, `Dockerfile.nextflow` nor
+  `docker-compose.yml`, so S-5a's Nextflow image and [`ols4-load.sh`](ols4-load.sh) still apply; the dataload's own
+  changes come with its new image. Its frontend changed a lot: the class page's API calls are new (below). OLS4's
+  settings are its defaults: the local Nextflow configuration's 5 GB per step, and the backend's and PostgreSQL's
+  own defaults.
+- **Ontologies:** Uberon, S-5a's file (2026-11-05, 96 MB RDF/XML, 1,167,135 triples); RadLex, `RadLex.owl` at the
+  RadLex repository's commit `6fcfc32` (2026-12-10), the file [`BENCHMARKS.md`](../../docs/BENCHMARKS.md) uses
+  (52 MB RDF/XML, 665,711 triples). RadLex's ontology IRI is `http://radlex.org/RID/RadLex.owl`, but its entities'
+  IRIs are `http://www.radlex.org/RID/RID…`, so OLS4's config gets that as its base URI, with the preferred prefix
+  `RID`. It uses OBO's definition and synonym properties, as OLS4's config assumes, and has no OBO `part_of`, so no
+  hierarchical property is set for it. The pizza ontology is loaded into both too, for the feature grading, but not
+  measured.
+
+Changes to S-5a's scripts:
+
+- [`ols4-load.sh`](ols4-load.sh) takes `OUT_PREFIX`, so S-5b's outputs are named `s5b-ols4-<id>-…` and don't replace
+  S-5a's.
+- [`memsummary.py`](memsummary.py) also summarizes the cgroup's anonymous memory, the fourth column that
+  [`memsample.sh`](memsample.sh) adds.
+- [`pageload.py`](pageload.py) keeps S-5a's targets and adds whole pages: `browl-page`, from the app over HTTP, and
+  `ols4-page`, the API calls current OLS4's class page makes; and a `serial` mode for server times (below).
+
+New scripts: [`browl-s5-load.sh`](browl-s5-load.sh) loads an ontology into browl through the admin upload, as an admin
+would, and records the job's stage times (from its state, which the admin Status page shows), the Usage table's
+background build, disk use and memory; [`ols4-s5b.sh`](ols4-s5b.sh) loads and serves OLS4, keeping each ontology's
+database in its own `out-<id>` directory so all stay loaded.
