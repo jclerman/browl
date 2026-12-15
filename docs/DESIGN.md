@@ -2464,9 +2464,11 @@ too (P-38), and the JSON API's (P-33).
   replacing any still pending (`hx-sync="this:replace"`), so a superseded one is aborted and its answer never shown.
   Down and Up move the active option (`aria-activedescendant`; past either end, back to the box), Enter opens it, or
   with none active submits the form, and Escape closes the list until the text changes, then clears the box. "No
-  matches" is a disabled option; the last option is "All results…", the full results page for the text. A status
-  region announces how many suggestions there are. The fragment is asked for by a parameter, not by `HX-Request`, so
-  each URL has one response, for the page cache (2.10).
+  matches" is a disabled option; the last option is "All results…", the full results page for the text. Every
+  option but "No matches" is itself a link (`<a role="option">`), so a click or a modifier click follows it as any
+  link does, and it holds no control, which an option mustn't (P-55). A status region announces how many suggestions
+  there are. The fragment is asked for by a parameter, not by `HX-Request`, so each URL has one response, for the page
+  cache (2.10).
 - **The `/` shortcut**: pressing `/` anywhere on the page focuses the box and selects its text, without typing
   the `/`; not while typing in an input, textarea, select or editable element (the box, or the search page's filters,
   included), and not with Ctrl, Meta or Alt, so the browser's and the system's shortcuts are left alone (Shift and

@@ -119,10 +119,10 @@
     setActive(box, list, all[next] ?? null);
   }
 
+  // An option is its link; "No matches" has none.
   function follow(option) {
-    const link = option.querySelector("a[href]");
-    if (link) {
-      window.location.assign(link.href);
+    if (option.href) {
+      window.location.assign(option.href);
     }
   }
 
@@ -391,7 +391,7 @@
     if (document.activeElement === box && !dismissed) {
       open(box, list); // if it has options
     }
-    const hits = options(list).filter((option) => !option.classList.contains("search-all")).length;
+    const hits = options(list).filter((option) => !option.closest(".search-all")).length;
     if (!list.children.length) {
       status.textContent = "";
     } else {

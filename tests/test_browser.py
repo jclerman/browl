@@ -5395,7 +5395,7 @@ def test_saved_filters_used_from_other_pages(page: Page, searchable: LiveServer)
     expect_applied(page, SYNONYM_FILTER)
     assert query_of(suggest_myo(page))["property"] == [SYNONYM]
     expect(page.get_by_role("option")).to_have_count(2)  # the heart, all results
-    all_results = page.get_by_role("option", name="All results…").locator("a")
+    all_results = page.get_by_role("option", name="All results…")
     assert query_of(all_results.get_attribute("href") or "")["property"] == [SYNONYM]
     page.reload()  # kept
     expect(filtered(page)).to_be_visible()
@@ -6113,7 +6113,7 @@ def test_suggestion_not_underlined(page: Page, searchable: LiveServer, scheme: s
     """Check that the search box's suggestions aren't underlined, even on hover, though the bar's other links are."""
     page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
     typed(page, searchable, "myo")
-    suggestion = page.get_by_role("option").first.locator("a")
+    suggestion = page.get_by_role("option").first
     page.mouse.move(0, 0)
     assert suggestion.evaluate("(each) => getComputedStyle(each).textDecorationLine") == "none"
     suggestion.hover()
