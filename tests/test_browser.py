@@ -783,11 +783,9 @@ def test_upload_without_javascript(page: Page, status_server: LiveServer) -> Non
 
 
 def test_file_picker_takes_clicks_on_its_button(page: Page, status_server: LiveServer) -> None:
-    """Check that only the file picker's button takes clicks: one to its right, in the picker's box, doesn't (#222).
+    """Check that only the file picker's button takes clicks, not the rest of its box, "No file chosen" (#222).
 
-    That's a click over "No file chosen" or spare room. Whether a click reaches the picker is checked by hit testing,
-    which is what decides it: a chooser opened by a click to the right could arrive after the button's, and couldn't
-    be told apart.
+    Checked by hit testing: a chooser opened by a click beside the button couldn't be told from one the button opened.
     """
     page.set_viewport_size(WIDE)
     page.goto(f"{status_server.url}{UPLOAD}")

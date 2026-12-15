@@ -219,8 +219,8 @@ input[type="file"]::file-selector-button {
   display: inline-flex;
   align-items: center;
   gap: 0.4em;
-  min-height: var(--control-height);
-  padding: 0.25em 0.75em; /* a long label wraps, on a phone at a raised font size */
+  min-height: var(--control-height); /* not a fixed height: a long label wraps, on a phone at a raised font size */
+  padding: 0.25em 0.75em;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface);

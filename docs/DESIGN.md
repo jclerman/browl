@@ -2223,10 +2223,10 @@ Every page has the same frame (U-27, U-28, U-29):
   legend, "Theme", each by hidden text ("Light theme") and a tooltip, so the arrow keys move between them.
   `static/theme.js` keeps the choice in `localStorage` (`browl.theme`; automatic removes it), and sets `data-theme` on
   `<html>`, which sets `color-scheme` (Visual design, below). It's loaded in `<head>` and not deferred, so a remembered
-  theme is applied before the page is first drawn; it follows another tab's change, and redraws a page from the
-  back-forward cache. Without JS the switch is hidden, as it would do nothing, and the theme follows the browser.
-  In forced-colors mode the chosen icon takes the system's selection colors, as the raised look is lost. Chosen over a
-  single button cycling through the three, which hides the choice until pressed.
+  theme is applied before the page is first drawn; it follows another tab's change, and re-applies the theme on a page
+  restored from the back-forward cache. Without JS the switch is hidden, as it would do nothing, and the theme follows
+  the browser. In forced-colors mode the chosen icon takes the system's selection colors, as the raised look is lost.
+  Chosen over a single button cycling through the three, which hides the choice until pressed.
 - Under the sign-in or sign-out link, browl credits itself: "hosted with" and the wordmark, linking to the project's
   repository (`PROJECT_URL`) until browl has a documentation site. It is smaller and muted, so the ontology's name
   leads the bar. The wordmark comes in two variants, `static/browl-wordmark-light.svg` and `-dark.svg`, each with its
