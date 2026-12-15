@@ -6,7 +6,7 @@ How browl compares with other tools for hosting an ontology: EBI's [OLS4](https:
 speed (loading and in use) and resource requirements. The measurements, and how to rerun them, are in
 [`research/S-5/`](../research/S-5/README.md).
 
-> **Draft.** The feature matrix is graded for browl and OLS4, except the FAIR rows; BioPortal's column comes with S-5c.
+> **Draft.** The feature matrix is graded for browl and OLS4; BioPortal's column comes with S-5c.
 > The speed and resource sections have S-5b's results for **Uberon** and **RadLex**, both tools; NCBITaxon is still to
 > come, and so is the summary.
 
@@ -52,7 +52,8 @@ Rules:
 browl's and OLS4's grades were checked on 2026-12-14, on S-5b's stacks ([setup](../research/S-5/README.md#s-5b-setup):
 browl at `a777f5a`, OLS4 at `972777b`), in Chromium driven by Playwright, with curl, and for OLS4's dataload by running
 its steps from its own image. Screenshots and the accessibility audit's results are in `research/S-5/grading/`.
-browl's P2 was checked again on 2026-12-15, at `05ef040`, after P-55 fixed what the audit found.
+browl's P2 was checked again on 2026-12-15, at `05ef040`, after P-55 fixed what the audit found. The FAIR rows
+(FA1–FA3) were graded on 2026-12-15, browl at `05ef040`.
 
 ### Search
 
@@ -438,9 +439,51 @@ section maps each principle to those rows. It adds rows only for what no other r
 
 | # | Feature | Full means | Source | browl | OLS4 | BioPortal |
 | --- | --- | --- | --- | --- | --- | --- |
-| FA1 | Standard metadata | The ontology's metadata is available in a standard vocabulary (e.g. DCAT, schema.org or MOD), machine-readable, from the home page or the API. | FAIR F2, R1.3 | Not yet graded | Not yet graded | |
-| FA2 | Indexable by search engines | Entity pages carry machine-readable markup (e.g. schema.org `DefinedTerm` as JSON-LD), and the site has a sitemap, so web search can find entities. | FAIR F4 | Not yet graded | Not yet graded | |
-| FA3 | License shown | The ontology's license (e.g. `dcterms:license`) is shown as its license on the home page, and returned by the API. | FAIR R1.1 | Not yet graded | Not yet graded | |
+| FA1 | Standard metadata[^56] | The ontology's metadata is available in a standard vocabulary (e.g. DCAT, schema.org or MOD), machine-readable, from the home page or the API. | FAIR F2, R1.3 | ◐ The ontology's own annotations, by property IRI, in browl's JSON; no DCAT, schema.org or MOD | ◐ The ontology's own annotations, by property IRI, beside OLS4's own fields; no DCAT, schema.org or MOD | |
+| FA2 | Indexable by search engines[^57] | Entity pages carry machine-readable markup (e.g. schema.org `DefinedTerm` as JSON-LD), and the site has a sitemap, so web search can find entities. | FAIR F4 | ○ No markup or sitemap; pages are server-rendered HTML, with titles | ○ No markup or sitemap; pages are built by JavaScript, then get titles and descriptions | |
+| FA3 | License shown[^58] | The ontology's license (e.g. `dcterms:license`) is shown as its license on the home page, and returned by the API. | FAIR R1.1 | ◐ One annotation among the others, labeled "license" by its property; in the API by property IRI | ◐ One annotation among the others, labeled "license" by its property; in API v2 by property IRI, not in v1 | |
+
+[^56]: Uberon. browl's `_browl/api/v1/ontology` gives the ontology's annotations as `annotations.groups`, each named by
+    its property's IRI (`http://purl.org/dc/terms/license`, `…/dc/elements/1.1/title`, DOAP's, FOAF's) with typed
+    values: Uberon's metadata in the vocabularies Uberon uses, in browl's own JSON, not RDF. Its home page has no
+    JSON-LD, microdata or RDFa, and its URL returns HTML whatever the `Accept` header asks for (`text/turtle`,
+    `application/ld+json`; E12). OLS4's `api/v2/ontologies/uberon` gives the same annotations as keys named by property
+    IRI, beside OLS4's own plain fields (`title`, `numberOfClasses`, `preferredPrefix`, and whatever the dataload config
+    holds:
+    [`OntologyGraph.java`](https://github.com/EBISPOT/ols4/blob/972777b/dataload/rdf2json/src/main/java/uk/ac/ebi/rdf2json/OntologyGraph.java#L437));
+    its older `api/ontologies/uberon` (v1) only plain fields (`title`, `description`, `versionIri`, …). Both return 406
+    for `Accept: application/ld+json` or `text/turtle`, and neither home page has markup (FA2). ◐, not ○: the metadata
+    is machine-readable and keyed by standard property IRIs wherever the ontology uses them, as Uberon does (Dublin
+    Core, DOAP, FOAF). Not ●: neither gives it as RDF or maps it to a vocabulary such as DCAT, schema.org or MOD, so
+    what a client gets depends on the ontology's choices, in a format of the tool's own.
+
+[^57]: Uberon's heart (`/purl.obolibrary.org/obo/UBERON_0000948` on browl) and home page, on both. browl's pages have a
+    title, but no JSON-LD, microdata, RDFa or meta description; `/robots.txt` and `/sitemap.xml` return 404, and its
+    source (`git grep` at `05ef040` and at `db85d2d`, today's `main`) has no sitemap or schema.org markup, only
+    `noindex` on search results, admin pages, panels htmx loads, and pages also at another URL. Its pages are rendered
+    on the server, so a crawler that follows links reads them without running JavaScript. OLS4 serves every URL the same
+    HTML shell (title "Ontology Lookup Service (OLS)", an empty `#root`), `/sitemap.xml` included, with status 200; its
+    [`robots.txt`](https://github.com/EBISPOT/ols4/blob/972777b/frontend/public/robots.txt) allows everything. Rendered
+    in Chromium (Playwright), heart's page gets the title `UBERON:0000948` and its definition as the meta description,
+    from react-helmet
+    ([`EntityPage.tsx`](https://github.com/EBISPOT/ols4/blob/972777b/frontend/src/pages/ontologies/entities/EntityPage.tsx#L189-L193)),
+    but neither page has JSON-LD, microdata or RDFa. Graded on both the HTML served and the rendered page: the grade is
+    the same, as neither has markup or a sitemap. They differ in what a crawler that doesn't run JavaScript sees:
+    browl's whole page, OLS4's empty shell.
+
+[^58]: Uberon declares `dcterms:license <http://creativecommons.org/licenses/by/3.0/>`. browl's home page lists it in
+    its Annotations panel, labeled "license" (the property's label), in alphabetical order with the others; the API
+    returns it as the group whose `property` is `http://purl.org/dc/terms/license`. OLS4's ontology page lists it the
+    same way, among the annotations under "Ontology Information"; API v2 returns it under the key
+    `http://purl.org/dc/terms/license`, and v1 not at all. An OLS4 dataload config can hold a `license` object (label,
+    logo and URL), as OBO Foundry's do (e.g.
+    [`ado.json`](https://github.com/EBISPOT/ols4/blob/972777b/dataload/configs/ado.json#L32-L36)), which v2 would return
+    as a plain field; S-5b's config has none, and OLS4's frontend has no code that shows one (`frontend/src` mentions a
+    license only in the footer's link to EBI's licensing). ◐ for both: the license is shown and returned, but labeled as
+    such only because the property's label says "license"; neither tool recognizes it as the license (singling it out,
+    or finding it under `dc:rights` or `cc:license` too), which ● needs. browl's `main` after the version graded lists
+    `dcterms:license` among the annotations shown first (P-57, `db85d2d`); it's still one annotation among the others,
+    so the grade stands.
 
 ### Out of scope
 
