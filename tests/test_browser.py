@@ -2240,6 +2240,79 @@ def test_cards_printed(page: Page, varied: LiveServer) -> None:
     assert panel.evaluate(style) == [token_color(page, "border"), "none"]
 
 
+def test_switch_drawn(page: Page, varied: LiveServer) -> None:
+    """Check that a switch is drawn as a track, in the accent when on, and that Space toggles it (#223)."""
+    page.set_viewport_size(WIDE)
+    page.goto(f"{varied.url}/example.org/{FEW}")
+    toggle = one_page_toggle(page)
+    expect(toggle).to_have_css("appearance", "none")
+    accent = token_color(page, "accent")
+    expect(toggle).not_to_have_css("background-color", accent)
+    toggle.focus()
+    page.keyboard.press("Space")
+    expect(toggle).to_be_checked()
+    expect(toggle).to_have_css("background-color", accent)
+    page.keyboard.press("Space")
+    expect(toggle).not_to_be_checked()
+
+
+@pytest.mark.chromium_only(reason="Playwright's WebKit doesn't emulate forced colors")
+def test_switch_native_in_forced_colors(page: Page, varied: LiveServer) -> None:
+    """Check that in forced-colors mode a switch is the native checkbox again, as its drawing would be lost (#223)."""
+    page.emulate_media(forced_colors="active")
+    page.set_viewport_size(WIDE)
+    page.goto(f"{varied.url}/example.org/{FEW}")
+    toggle = one_page_toggle(page)
+    expect(toggle).to_have_css("appearance", "auto")
+    size = box(toggle)
+    assert abs(size["width"] - size["height"]) < 2  # a checkbox's square, not a track
+
+
+@pytest.mark.parametrize(
+    ("path", "selector"), [("/_browl/search", "input[name=type]"), (UPLOAD, "input[name=reasoner]")]
+)
+def test_checkboxes_in_accent(page: Page, searchable: LiveServer, path: str, selector: str) -> None:
+    """Check that the search filters' checkboxes and the upload form's radios are in the accent color (#223)."""
+    page.goto(f"{searchable.url}{path}")
+    expect(page.locator(selector).first).to_have_css("accent-color", token_color(page, "accent"))
+
+
+def test_copy_button_hover(page: Page, headed: LiveServer) -> None:
+    """Check that a copy button, an icon control, takes the accent on a tint of it when hovered (#222)."""
+    page.set_viewport_size(WIDE)
+    page.goto(f"{headed.url}/example.org/{PUN}")
+    button = copy_button(page, "Copy the CURIE")
+    expect(button).not_to_have_css("color", token_color(page, "accent"))
+    button.hover()
+    expect(button).to_have_css("color", token_color(page, "accent"))
+    expect(button).not_to_have_css("background-color", "rgba(0, 0, 0, 0)")
+
+
+def test_theme_focus_ring(page: Page, server: LiveServer) -> None:
+    """Check that the theme switch's radio, focused from the keyboard, shows a ring on its icon (#274).
+
+    The radio itself is hidden.
+    """
+    page.goto(f"{server.url}/example.org/thing")
+    label = theme_switch(page).locator("label").first
+    expect(label).to_have_css("outline-style", "none")
+    theme_radio(page, "auto").focus()
+    page.keyboard.press(f"Shift+{tab_key(page)}")
+    page.keyboard.press(tab_key(page))
+    expect(theme_radio(page, "auto")).to_be_focused()
+    expect(label).to_have_css("outline-style", "solid")
+
+
+def test_disabled_button_faded(page: Page, status_server: LiveServer) -> None:
+    """Check that the Upload button is faded while disabled, as while a job runs or the form is sent (#222)."""
+    page.goto(f"{status_server.url}{UPLOAD}")
+    upload = page.get_by_role("button", name="Upload")
+    expect(upload).to_have_css("opacity", "1")
+    page.evaluate("document.querySelector('.upload-controls').disabled = true")  # as while a job runs
+    expect(upload).to_have_css("opacity", "0.5")
+    expect(upload).to_have_css("cursor", "not-allowed")
+
+
 def assert_card(page: Page, card: Locator, scheme: str) -> None:
     """Check that an element is a card: on the surface, not the page; its edge an inset ring; no border; rounded.
 
