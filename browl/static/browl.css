@@ -4,12 +4,13 @@
    themes. */
 
 /* The theme: the browser's setting, unless the bar's theme switch (`static/theme.js`) picks light or dark. Each color
-   is light-dark(light, dark), so one palette serves both. */
+   is light-dark(light, dark), so one palette serves both; the comments give contrast ratios as light / dark. */
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#f6f5f1, #1a1c1e); /* light: the page, under the cards: --muted 5.3:1, --accent 5.2:1 on it; dark: --muted 6.0:1, --accent 6.8:1 */
-  --surface: light-dark(#ffffff, #25282b); /* light: a card's: --muted 5.8:1, --accent 5.7:1; dark: --muted 5.2:1, --accent 5.9:1 */
-  --card-ring: light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 6%)); /* light: a card's edge */
+  /* The page, under the cards: --muted 5.3 / 6.0:1, --accent 5.2 / 6.8:1 on it. */
+  --bg: light-dark(#f6f5f1, #1a1c1e);
+  --surface: light-dark(#ffffff, #25282b); /* a card's: --muted 5.8 / 5.2:1, --accent 5.7 / 5.9:1 */
+  --card-ring: light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 6%)); /* a card's edge */
   --card-shadow: 0 1px 3px light-dark(rgb(0 0 0 / 6%), transparent);
   --fg: light-dark(#2b2b2b, #dcdcd6);
   --muted: light-dark(#666660, #9a9a92);
@@ -17,16 +18,20 @@
   --border: light-dark(#d8d6cc, #3a3d40);
   --accent: light-dark(#3d6b8c, #7fa8c6);
   --danger: light-dark(#a33a32, #e08a80);
-  --mark-bg: light-dark(#f7eab8, #3d3822); /* light: the page's entity, in an axiom: --fg 11.7:1, --accent 4.7:1 on it; dark: --fg 8.5:1, --accent 4.7:1 */
-  --annotation-bg: light-dark(#dfeeec, #1f3331); /* light: an axiom annotation's box: --muted 4.8:1, --accent 4.8:1 on it; dark: --muted 4.7:1, --accent 5.3:1 */
-  --annotation-border: light-dark(#4f8f88, #4f8a83); /* light: 3.4:1 on --bg, 3.7:1 on --surface; dark: 4.3:1 on --bg, 3.7:1 on --surface */
-  --axiom-keyword: light-dark(#8a4a12, #e0a46a); /* light: an axiom's keyword (SubClassOf): 6.3:1 on --bg, 6.8:1 on --surface; dark: 7.9:1 on --bg, 6.8:1 on --surface */
-  --constructor: light-dark(#7b3f98, #c39be0); /* light: an expression's constructor (some, and): 6.4:1 on --bg, 7.0:1 on --surface; dark: 7.4:1 on --bg, 6.4:1 on --surface */
+  /* The page's entity, in an axiom: --fg 11.7 / 8.5:1, --accent 4.7 / 4.7:1 on it. */
+  --mark-bg: light-dark(#f7eab8, #3d3822);
+  /* An axiom annotation's box: --muted 4.8 / 4.7:1, --accent 4.8 / 5.3:1 on it. */
+  --annotation-bg: light-dark(#dfeeec, #1f3331);
+  --annotation-border: light-dark(#4f8f88, #4f8a83); /* 3.4 / 4.3:1 on --bg, 3.7 / 3.7:1 on --surface */
+  /* An axiom's keyword (SubClassOf): 6.3 / 7.9:1 on --bg, 6.8 / 6.8:1 on --surface. */
+  --axiom-keyword: light-dark(#8a4a12, #e0a46a);
+  /* An expression's constructor (some, and): 6.4 / 7.4:1 on --bg, 7.0 / 6.4:1 on --surface. */
+  --constructor: light-dark(#7b3f98, #c39be0);
   /* A load stage's state (`_load_progress.html`): done, running, failed; not started uses --bar-bg and --muted. */
   --done-bg: light-dark(#e1f0e1, #1f3524);
-  --done-fg: light-dark(#25622f, #93d19d); /* light: 6.2:1 on --done-bg; dark: 7.4:1 */
+  --done-fg: light-dark(#25622f, #93d19d); /* 6.2 / 7.4:1 on --done-bg */
   --active-bg: light-dark(#fbefb8, #3b3214);
-  --active-fg: light-dark(#6a4c00, #f0d27a); /* light: 6.9:1; dark: 8.6:1 */
+  --active-fg: light-dark(#6a4c00, #f0d27a); /* 6.9 / 8.6:1 */
   --failed-bg: light-dark(#f7e0dd, #3c2321);
   --failed-fg: var(--danger); /* 5.2:1, dark 5.6:1 */
   --font-text: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -172,7 +177,7 @@ input[type="file"]::file-selector-button {
   align-items: center;
   gap: 0.4em;
   min-height: 1.75rem;
-  padding: 0 0.75em;
+  padding: 0.25em 0.75em; /* a long label wraps, on a phone at a raised font size */
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface);
@@ -180,7 +185,7 @@ input[type="file"]::file-selector-button {
   font: inherit;
   font-weight: 500;
   line-height: 1.2;
-  white-space: nowrap;
+  text-align: center;
   cursor: pointer;
 }
 
