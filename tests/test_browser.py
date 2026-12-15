@@ -29,6 +29,7 @@ from playwright.sync_api import Error as PlaywrightError
 from rdflib.namespace import OWL, RDF
 
 import browl.admin
+import browl.individuals
 import browl.lookup
 import browl.overview
 import browl.pages
@@ -37,7 +38,7 @@ from browl.annotations import AnnotationValue, IRIValue, LiteralValue
 from browl.auth import SESSION_COOKIE
 from browl.derived import EntityType
 from browl.hierarchy import CHILD_PAGE
-from browl.hierarchy_column import MAX_COLUMN_DEPTH
+from browl.hierarchy_column import MAX_COLUMN_DEPTH, IndividualTypes
 from browl.jobs import JobContext, Stage, StageFunction
 from browl.jobtypes import StageError
 from browl.links import EntityLink
@@ -6412,6 +6413,33 @@ def fail_next_load(server: LiveServer) -> None:
     server.call(server.app.state.jobs.wait())
 
 
+def serve_individuals(live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> LiveServer:
+    """Return a live server with named individuals: `Dog`'s members Fido and Rex, also an `Animal`, and the untyped Tom.
+
+    `Dog` is a subclass of `Animal`, so its page and the individuals' have a hierarchy column.
+
+    A page of the Individuals tab or the list holds one individual, so each has a pager.
+    """
+    monkeypatch.setattr(browl.individuals, "PAGE_MEMBERS", 1)
+    animal, dog, fido, rex, tom = (f"{EX}/{name}" for name in ("Animal", "Dog", "fido", "rex", "tom"))
+    entities = [(iri, EntityType.CLASS) for iri in (animal, dog)]
+    entities += [(iri, EntityType.NAMED_INDIVIDUAL) for iri in (fido, rex, tom)]
+    names: dict[str, tuple[str | None, str | None]] = {
+        animal: ("Animal", None),
+        dog: ("Dog", None),
+        fido: ("Fido", None),
+        rex: ("Rex", None),
+        tom: ("Tom", None),
+    }
+    edges = [(dog, SUB_CLASS, animal)]
+    types = [(fido, dog), (rex, dog), (rex, animal)]
+    server = live_server(make_app())
+    server.app.state.jobs.register(Stage.PRE_CACHING, derived_stage(entities, names=names, edges=edges, types=types))
+    server.call(server.app.state.jobs.start())
+    server.call(server.app.state.jobs.wait())
+    return server
+
+
 @scans("home")
 def open_home(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open the ontology's home page."""
@@ -6609,6 +6637,35 @@ def open_error(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: 
     page.route(HASH_ROUTE, lambda route: route.abort())
     page.goto(f"{server.url}/example.org/vocab#Gamma")
     expect(page.locator("main h1")).to_have_text("Error")
+
+
+@scans("individuals")
+def open_individuals(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the list of every named individual, at a page with a pager."""
+    page.goto(f"{serve_individuals(serve, monkeypatch).url}/_browl/individuals?page=2")
+    expect(page.get_by_role("navigation", name="Individuals pages")).to_be_visible()
+    expect(page.locator(".member-list li")).to_have_text(re.compile(r"^Rex"))
+
+
+@scans("individuals tab")
+def open_members(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open a class's Individuals tab by its tab, with a pager, beside the hierarchy column."""
+    page.goto(f"{serve_individuals(serve, monkeypatch).url}/Dog")
+    tab(page, "Individuals (2)").click()
+    expect(page.get_by_role("navigation", name="Individuals pages")).to_be_visible()
+    expect(hierarchy_column(page)).to_be_visible()
+
+
+@scans("individual")
+def open_individual(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open a named individual's page, whose hierarchy column shows its types, given without a query."""
+
+    async def fetch_types(*args: object) -> IndividualTypes:
+        return IndividualTypes((f"{EX}/Dog", f"{EX}/Animal"), more=False)
+
+    monkeypatch.setattr(browl.lookup, "fetch_types", fetch_types)
+    page.goto(f"{serve_individuals(serve, monkeypatch).url}/rex")
+    expect(hierarchy_column(page).get_by_role("treeitem", name="Dog", exact=True)).to_be_visible()
 
 
 def watch_requests(page: Page) -> tuple[set[Request], list[str]]:
