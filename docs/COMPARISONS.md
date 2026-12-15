@@ -7,7 +7,7 @@ speed (loading and in use) and resource requirements. The measurements, and how 
 [`research/S-5/`](../research/S-5/README.md).
 
 > **Draft.** The feature matrix has its rows and grading rules but no grades yet. The speed and resource sections have
-> S-5b's results for **Uberon** only, both tools; RadLex and NCBITaxon are still to come, and so is the summary.
+> S-5b's results for **Uberon** and **RadLex**, both tools; NCBITaxon is still to come, and so is the summary.
 
 ## Summary
 
@@ -197,70 +197,88 @@ three-letter queries.
 
 ### Results
 
-So far: **Uberon** (1.17 million triples), on an Apple M3 Pro with Docker Desktop's VM at 12 CPUs and 7.65 GiB, each
-stack alone; browl at `a777f5a` with its default settings, OLS4 at `972777b` with its own. Times are p50 / p95 in
-milliseconds over 200 classes (5 hubs and 195 at random); "under load" is with 16 other clients loading whole pages
-at the same time.
+So far: **Uberon** (1.17 million triples) and **RadLex** (0.67 million), on an Apple M3 Pro with Docker Desktop's VM
+at 12 CPUs and 7.65 GiB, each stack alone; browl at `a777f5a` with its default settings, OLS4 at `972777b` with its
+own. Times are p50 / p95 in milliseconds over 200 classes per ontology (5 hubs and 195 at random).
 
-**Entity pages in a browser, Uberon:**
+#### One visitor
 
-| Metric | Tool | One visitor, cold | One visitor, warm | Under load, cold | Under load, warm |
+**Entity pages in a browser:**
+
+| Metric | Tool | Uberon, cold | Uberon, warm | RadLex, cold | RadLex, warm |
 | --- | --- | --- | --- | --- | --- |
-| Overview ready | browl | 42 / 66 | 42 / 53 | 239 / 354 | 273 / 383 |
-| | OLS4 | 99 / 345 | 93 / 346 | 124 / 434 | 136 / 436 |
-| Usage ready, direct | browl | 31 / 74 | 31 / 65 | 258 / 443 | 271 / 461 |
-| | OLS4 | 127 / 367 | 115 / 370 | 153 / 486 | 166 / 485 |
-| Usage ready, from the Overview: swap | browl | 14 / 49 | 14 / 48 | 95 / 249 | 114 / 286 |
-| … Overview + swap | browl | 57 / 107 | 56 / 102 | 336 / 555 | 392 / 664 |
-| Tree ready | browl | 42 / 66 | 42 / 53 | 239 / 354 | 273 / 383 |
-| | OLS4 | 197 / 828 | 181 / 617 | 249 / 732 | 274 / 815 |
-| Usage count shown | browl | 61 / 86 | 60 / 77 | 330 / 437 | 384 / 504 |
+| Overview ready | browl | 42 / 66 | 42 / 53 | 30 / 52 | 30 / 47 |
+| | OLS4 | 99 / 345 | 93 / 346 | 73 / 83 | 73 / 83 |
+| Usage ready, direct | browl | 31 / 74 | 31 / 65 | 31 / 55 | 30 / 49 |
+| | OLS4 | 127 / 367 | 115 / 370 | 95 / 100 | 94 / 100 |
+| Usage ready, from the Overview: swap | browl | 14 / 49 | 14 / 48 | 15 / 32 | 14 / 34 |
+| … Overview + swap | browl | 57 / 107 | 56 / 102 | 49 / 85 | 45 / 76 |
+| Tree ready | browl | 42 / 66 | 42 / 53 | 30 / 52 | 30 / 47 |
+| | OLS4 | 197 / 828 | 181 / 617 | 116 / 131 | 115 / 131 |
+| Usage count shown | browl | 61 / 86 | 60 / 77 | 48 / 76 | 47 / 65 |
 
 - **How much usage is shown:** browl's Usage tab shows its first page, up to 50 axioms; OLS4's "Related from" shows
-  all its entities, at most 104 among these classes (6 API pages).
-- **OLS4's tree is slow or never finishes for some classes:** 6 of the 200 (3%) took over 10 s or never showed the
-  class's node, and are left out of its tree figures. UBERON_0004390's tree renders 54,866 nodes in 18.9 s; for
-  UBERON_1200281 the browser was still busy after several minutes. Reproduced without the measuring script.
+  all its entities, up to 104 among the Uberon classes (6 API pages) and 403 among RadLex's (21).
+- **OLS4's tree is slow or never finishes for some classes:** 6 of the 200 Uberon classes (3%) took over 10 s or
+  never showed the class's node, in every pass, and are left out of its tree figures. UBERON_0004390's tree renders
+  54,866 nodes in 18.9 s; for UBERON_1200281 the browser was still busy after several minutes. Reproduced without the
+  measuring script. None of RadLex's did.
 - browl's tree is in the page's HTML, so it's ready with the Overview.
 
-**Server times, Uberon** (one client; a page is all its requests: browl's HTML, Usage count and Usage panel; OLS4's
-API calls, with its browser's parallelism): browl 23 / 53 cold, 20 / 44 warm, 318 / 531 under load; OLS4 53 / 71,
-50 / 62 and 88 / 127.
+**Server times** (one client; a page is all its requests: browl's HTML, Usage count and Usage panel; OLS4's API calls,
+with its browser's parallelism), cold / warm p50: Uberon, browl 23 / 20, OLS4 53 / 50; RadLex, browl 23 / 20, OLS4
+30 / 27.
 
-**Throughput by number of clients, Uberon** (pages/s, then page p95 in ms; 30 s at each level, no errors in either):
-
-| Clients | 1 | 2 | 4 | 8 | 16 | 32 |
-| --- | --- | --- | --- | --- | --- | --- |
-| browl | 42 · 43 | 61 · 57 | 61 · 110 | 56 · 211 | 52 · 440 | 50 · 871 |
-| OLS4 | 17 · 71 | 32 · 82 | 62 · 83 | 82 · 135 | 96 · 213 | 91 · 454 |
-
-browl's pages render on the server, and it stops scaling at 2 clients (one server worker, three render workers);
-OLS4's server only answers API calls, and scales to about 16. OLS4's default setup caps PostgreSQL at 10 connections
-(its dataload's `max_connections`) while its backend's pool asks for up to 30, so from 16 clients PostgreSQL refuses
-connections; requests wait for one of the 10 rather than fail.
-
-**Search, Uberon** (BENCHMARKS.md's queries, one client, first run after a cold start):
+**Search** (BENCHMARKS.md's queries, one client, first run after a cold start):
 
 | | Autocomplete, 421 queries | Three-letter queries only, 300 | Full search, 121 |
 | --- | --- | --- | --- |
-| browl | 27 / 30 | 27 / 30 | 31 / 38 |
-| OLS4 | 2 / 19 | 2 / 6 | 9 / 34 |
+| browl, Uberon | 27 / 30 | 27 / 30 | 31 / 38 |
+| OLS4, Uberon | 2 / 19 | 2 / 6 | 9 / 34 |
+| browl, RadLex | 15 / 19 | 15 / 17 | 16 / 20 |
+| OLS4, RadLex | 3 / 15 | 3 / 5 | 6 / 51 |
 
 OLS4's search box asks for suggestions only from three characters, after a 300 ms pause; its times are its API's, as it
 renders results in the browser.
 
+#### Under load
+
+browl hasn't been tuned for many visitors yet ([#278](https://github.com/jclerman/browl/issues/278)); these are the
+baseline. With 16 other clients loading whole pages at the same time, warm (p50 / p95):
+
+| | Overview ready, Uberon | Usage ready, direct, Uberon | Overview ready, RadLex | Usage ready, direct, RadLex |
+| --- | --- | --- | --- | --- |
+| browl | 273 / 383 | 271 / 461 | 207 / 281 | 232 / 347 |
+| OLS4 | 136 / 436 | 166 / 485 | 101 / 138 | 126 / 180 |
+
+**Throughput by number of clients** (pages/s; 30 s at each level, nothing else running, no errors in either):
+
+| Clients | 1 | 2 | 4 | 8 | 16 | 32 |
+| --- | --- | --- | --- | --- | --- | --- |
+| browl, Uberon | 42 | 61 | 61 | 56 | 52 | 50 |
+| OLS4, Uberon | 17 | 32 | 62 | 82 | 96 | 91 |
+| browl, RadLex | 52 | 81 | 82 | 74 | 67 | 66 |
+| OLS4, RadLex | 36 | 71 | 126 | 167 | 182 | 169 |
+
+A browl page is three requests rendered on the server; an OLS4 page is eight or more API calls, rendered in the
+browser. OLS4's default setup caps PostgreSQL at 10 connections (its dataload's `max_connections`) while its backend's
+pool asks for up to 30, so from 16 clients PostgreSQL refuses connections; requests wait for one of the 10 rather than
+fail.
+
 ## Resource requirements
 
-So far, **Uberon** only, measured as above.
+So far, **Uberon** and **RadLex**, measured as above.
 
 | | browl | OLS4 |
 | --- | --- | --- |
-| Load, file to serving | 25.7 s (again: 25.9 s): upload 0.5, imports 1.8, store 5.5, pre-caching 17.5 s | 79–83 s dataload (three runs), then 8.8 s from `compose up` to serving |
-| … after serving starts | Usage table built in 7.2 s more | — |
-| Disk, as served | 285 MB: store 178, derived data 88, Usage table 19 | 290 MB of PostgreSQL |
-| Disk, besides | 92 MB: the upload's copy | 108 MB: PostgreSQL's archive and the text-tagger database; 2.1 GB of Nextflow work files during the load |
-| Memory, idle after a restart | 0.97 GiB: app 555, Fuseki 363, sandbox 73 MiB | 0.66 GiB: backend 510, PostgreSQL 101, frontend 64 MiB |
-| … idle straight after the load | 1.9 GiB (the app and Fuseki keep what the load used) | — |
-| Memory during the load, peak | 1.9 GiB in all | 3.9 GiB sampled; `rdf2json` peaked at 3.5 GB |
-| Memory, one visitor browsing | 1.0 GiB median, 1.3 GiB peak | 0.87 GiB median, 0.92 GiB peak |
-| Memory, 16 clients browsing | 1.5 GiB (Fuseki 0.71 GiB, 0.37 GiB of it anonymous) | 1.5 GiB median, 1.8 GiB peak (backend up to 1.4 GiB) |
+| Load, file to serving, Uberon | 25.7 s and 25.9 s: upload 0.5, imports 1.8–2.0, store 5.5–5.7, pre-caching 17.5 s | 79–83 s dataload (three runs), then 8.8 s from `compose up` to serving |
+| … RadLex | 19.5 s and 20.2 s: upload 0.3, imports 1.2–1.3, store 4.4–5.1, pre-caching 13.3 s | 79 s dataload, then 8.8 s |
+| … after serving starts | Usage table built in 7.2 s (Uberon), 4.7 s (RadLex) | — |
+| Disk, as served, Uberon | 285 MB: store 178, derived data 88, Usage table 19 | 290 MB of PostgreSQL |
+| … RadLex | 247 MB: store 103, derived data 130, Usage table 14 | 358 MB of PostgreSQL |
+| Disk, besides | the upload's copy (92 MB Uberon, 51 MB RadLex) | PostgreSQL's archive and the text-tagger database (108 MB Uberon, 131 MB RadLex); 2.1–2.2 GB of Nextflow work files during the load |
+| Memory, idle after a restart | 0.97 GiB Uberon, 0.95 GiB RadLex: app 555, Fuseki 343–363, sandbox 73 MiB | 0.66 GiB Uberon, 0.73 GiB RadLex: backend 510–560, PostgreSQL 100–122, frontend 63 MiB |
+| … idle straight after the load | 1.8–1.9 GiB (the app and Fuseki keep what the load used) | — |
+| Memory during the load, peak | 1.8–1.9 GiB in all | 3.9 GiB sampled; `rdf2json` peaked at 3.4–3.5 GB |
+| Memory, one visitor browsing | 1.0 GiB median, 1.2–1.3 GiB peak | 0.82–0.87 GiB median, 0.92–1.16 GiB peak |
+| Memory, 16 clients browsing | 1.4–1.5 GiB (Fuseki 0.64–0.71 GiB, 0.34–0.37 GiB of it anonymous) | 1.5–1.7 GiB median, up to 1.8 GiB (backend up to 1.4 GiB) |
