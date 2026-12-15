@@ -111,8 +111,13 @@
         <a class="sign-in" href="{{ frame.sign_in }}">Admin sign-in</a>
         {% endif %}
         </div>
+        {# The wordmark in each theme's colors, the stylesheet showing the page's: in an `<img>`, WebKit draws an SVG
+           for the browser's setting, not the page's `color-scheme`. #}
         <a class="hosted-with" href="{{ frame.project }}">hosted with
-          <img src="{{ url_for('static', path='browl-wordmark.svg').path }}" alt="browl" width="43" height="18"></a>
+          {%- for theme in ("light", "dark") %}
+          <img class="wordmark-{{ theme }}" src="{{ url_for('static', path='browl-wordmark-' ~ theme ~ '.svg').path }}"
+               alt="browl" width="43" height="18">
+          {%- endfor %}</a>
       </div>
     </nav>
   </header>

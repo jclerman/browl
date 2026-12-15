@@ -1064,6 +1064,33 @@ def test_theme_chosen_in_forced_colors(page: Page, server: LiveServer) -> None:
     expect(labels.nth(1)).not_to_have_css("background-color", highlight)
 
 
+@pytest.mark.parametrize(
+    ("scheme", "theme", "media", "shown"),
+    [
+        ("light", "auto", "screen", "light"),
+        ("dark", "auto", "screen", "dark"),
+        ("light", "dark", "screen", "dark"),
+        ("dark", "light", "screen", "light"),
+        ("dark", "dark", "print", "light"),
+    ],
+    ids=["auto-light", "auto-dark", "chosen-dark", "chosen-light", "printed"],
+)
+def test_wordmark_follows_theme(
+    page: Page, server: LiveServer, scheme: str, theme: str, media: str, shown: str
+) -> None:
+    """Check that the bar's wordmark is drawn for the page's theme, not the browser's setting; light when printed.
+
+    One of its two variants is shown, as WebKit draws an SVG in an `<img>` for the browser's setting (#275).
+    """
+    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.goto(f"{server.url}/example.org/thing")
+    choose_theme(page, theme)
+    page.emulate_media(media=media)  # type: ignore[arg-type]
+    credit = page.get_by_role("link", name="hosted with browl")
+    expect(credit.locator(f"img.wordmark-{shown}")).to_be_visible()
+    expect(credit.locator(f"img.wordmark-{OTHER[shown]}")).to_be_hidden()
+
+
 def test_hash_script_under_policy(page: Page, server: LiveServer) -> None:
     """Check that the hash-IRI script runs under the policy, which blocks an inline handler in the content it moves."""
     watch_policy(page)

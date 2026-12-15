@@ -2227,10 +2227,13 @@ Every page has the same frame (U-27, U-28, U-29):
   back-forward cache. Without JS the switch is hidden, as it would do nothing, and the theme follows the browser.
   In forced-colors mode the chosen icon takes the system's selection colors, as the raised look is lost. Chosen over a
   single button cycling through the three, which hides the choice until pressed.
-- Under the sign-in or sign-out link, browl credits itself: "hosted with" and the wordmark
-  (`static/browl-wordmark.svg`), linking to the project's repository (`PROJECT_URL`) until browl has a documentation
-  site. It is smaller and muted, so the ontology's name leads the bar. The logo (`static/browl-logo.svg`) is every
-  page's favicon.
+- Under the sign-in or sign-out link, browl credits itself: "hosted with" and the wordmark, linking to the project's
+  repository (`PROJECT_URL`) until browl has a documentation site. It is smaller and muted, so the ontology's name
+  leads the bar. The wordmark comes in two variants, `static/browl-wordmark-light.svg` and `-dark.svg`, each with its
+  colors fixed, and the stylesheet shows the one for the page's theme (light in print): in an `<img>`, WebKit draws an
+  SVG for the browser's setting, not the page's `color-scheme`, so `static/browl-wordmark.svg`, which follows
+  `prefers-color-scheme` for the README, ignored the theme switch there. Chosen over the SVG inlined in every page. A
+  test keeps the variants in step with it. The logo (`static/browl-logo.svg`) is every page's favicon.
 - On narrow screens, the tree links collapse into a menu: a `<details>` element, so it opens without JS.
 - **Look**: a quiet bar on its own tint (`--bar-bg`), chosen over the page's background, white and cooler neutrals.
   The tree links, and Admin, are in the text's color (`--fg`), not underlined, and turn the accent color, underlined,

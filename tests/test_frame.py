@@ -9,6 +9,7 @@ import sqlite3
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from time import monotonic
+from xml.etree import ElementTree
 
 import pytest
 import tinycss2
@@ -555,14 +556,87 @@ def test_favicon(client: TestClient) -> None:
     assert response.headers["Content-Type"].startswith("image/svg+xml")
 
 
+WORDMARK_THEMES = ("light", "dark")
+"""The wordmark's variants, one for each theme (`static/browl-wordmark-*.svg`)."""
+SVG = "{http://www.w3.org/2000/svg}"
+
+
 def test_credit(client: TestClient) -> None:
-    """Check that the bar credits browl with its wordmark, linking to the project, and that the app serves it as SVG."""
-    page = client.get("/onto").text
-    wordmark = '<img src="/_browl/static/browl-wordmark.svg" alt="browl"'
-    assert re.search(rf'<a class="hosted-with" href="{PROJECT_URL}">hosted with\s*{wordmark}', page)
-    response = client.get("/_browl/static/browl-wordmark.svg")
-    assert response.status_code == 200
-    assert response.headers["Content-Type"].startswith("image/svg+xml")
+    """Check that the bar credits browl with its wordmark, a variant for each theme, linking to the project.
+
+    Both variants are named "browl"; the stylesheet shows one. The app serves them as SVG.
+    """
+    page = Elements(client.get("/onto").text)
+    (link,) = [each for each in page.all if each.attrs.get("class") == "hosted-with"]
+    assert (link.tag, link.attrs["href"], link.words) == ("a", PROJECT_URL, "hosted with")
+    images = [each for each in page.all if each.parent is link]
+    assert [(each.tag, each.attrs["class"], each.attrs["src"], each.attrs["alt"]) for each in images] == [
+        ("img", f"wordmark-{theme}", f"/_browl/static/browl-wordmark-{theme}.svg", "browl") for theme in WORDMARK_THEMES
+    ]
+    assert not [each for each in images if "loading" in each.attrs]  # both fetched, so switching needs no wait
+    for theme in WORDMARK_THEMES:
+        response = client.get(f"/_browl/static/browl-wordmark-{theme}.svg")
+        assert response.status_code == 200
+        assert response.headers["Content-Type"].startswith("image/svg+xml")
+
+
+def wordmark(name: str) -> ElementTree.Element:
+    """Return a wordmark's SVG, parsed: `static/browl-wordmark{name}.svg`."""
+    return ElementTree.parse(STATIC_DIR / f"browl-wordmark{name}.svg").getroot()
+
+
+def custom_properties(rules: list[tinycss2.ast.Node]) -> dict[str, str]:
+    """Return the custom properties set by the `:root` rules among some rules, later ones winning, by name."""
+    found: dict[str, str] = {}
+    for rule in rules:
+        if isinstance(rule, tinycss2.ast.QualifiedRule) and tinycss2.serialize(rule.prelude).strip() == ":root":
+            found |= {
+                each.name: tinycss2.serialize(each.value).strip()
+                for each in tinycss2.parse_blocks_contents(rule.content, skip_comments=True, skip_whitespace=True)
+                if isinstance(each, tinycss2.ast.Declaration)
+            }
+    return found
+
+
+def wordmark_colors(svg: ElementTree.Element, dark: bool = False) -> dict[str, str]:
+    """Return the custom properties a wordmark's `<style>` sets: for the browser's light setting, or its dark one."""
+    (style,) = svg.iter(f"{SVG}style")
+    rules = tinycss2.parse_stylesheet(style.text or "", skip_comments=True, skip_whitespace=True)
+    found = custom_properties(rules)
+    for rule in rules:
+        if isinstance(rule, tinycss2.ast.AtRule) and rule.lower_at_keyword == "media" and rule.content is not None:
+            assert tinycss2.serialize(rule.prelude).strip() == "(prefers-color-scheme: dark)"
+            if dark:
+                found |= custom_properties(tinycss2.parse_blocks_contents(rule.content, skip_whitespace=True))
+    return found
+
+
+def shapes(svg: ElementTree.Element) -> list[tuple[str, dict[str, str]]]:
+    """Return a wordmark's elements other than its title, style and gradients, in order, as (tag, attributes)."""
+    skipped = {id(each) for tag in ("title", "style", "defs") for top in svg.iter(f"{SVG}{tag}") for each in top.iter()}
+    return [(each.tag, each.attrib) for each in svg.iter() if id(each) not in skipped]
+
+
+def gradients(svg: ElementTree.Element) -> dict[str, str]:
+    """Return a wordmark's gradients, by id, each as its XML."""
+    (defs,) = svg.iter(f"{SVG}defs")
+    return {each.attrib["id"]: ElementTree.tostring(each, encoding="unicode").strip() for each in defs}
+
+
+@pytest.mark.parametrize("dark", [False, True], ids=WORDMARK_THEMES)
+def test_wordmark_variants(dark: bool) -> None:
+    """Check that the bar's wordmark variants are the wordmark, in its light or dark colors, fixed (#275).
+
+    The same shapes, the colors the wordmark gives for the browser's setting, and its gradients, those they use.
+    """
+    full, variant = wordmark(""), wordmark(f"-{WORDMARK_THEMES[dark]}")
+    assert shapes(variant) == shapes(full)
+    colors = wordmark_colors(variant)
+    assert colors == wordmark_colors(full, dark)
+    assert wordmark_colors(variant, dark=not dark) == colors  # fixed: no media query
+    values = [*colors.values(), *(value for _, attributes in shapes(variant) for value in attributes.values())]
+    used = {value.removeprefix("url(#").removesuffix(")") for value in values if value.startswith("url(#")}
+    assert gradients(variant) == {name: xml for name, xml in gradients(full).items() if name in used}
 
 
 def stylesheet() -> list[tinycss2.ast.Node]:

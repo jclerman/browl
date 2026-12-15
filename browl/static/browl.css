@@ -616,6 +616,31 @@ code {
   height: 1.125rem;
 }
 
+/* The wordmark's variant for the theme shown (`base.html`); printed, the light one, as the page is. */
+.wordmark-dark {
+  display: none;
+}
+
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .wordmark-light {
+    display: none;
+  }
+
+  :root:not([data-theme="light"]) .wordmark-dark {
+    display: inline;
+  }
+}
+
+@media screen {
+  :root[data-theme="dark"] .wordmark-light {
+    display: none;
+  }
+
+  :root[data-theme="dark"] .wordmark-dark {
+    display: inline;
+  }
+}
+
 /* Narrow screens: the name, sign-in with the credit under it, and the menu button share the top row, the search box
    gets its own, and the menu opens as a panel under its button. */
 @media (width < 48rem) {
