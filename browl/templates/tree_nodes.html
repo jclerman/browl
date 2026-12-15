@@ -1,21 +1,22 @@
 {# Hierarchy trees' nodes (`browl.trees.ShownList`), as WAI-ARIA tree items, for the tree pages and the hierarchy
    column (DESIGN.md §2.9 "Tree pages"). #}
 
-{% from "links.html" import undeclared_badge %}
+{% from "links.html" import link_name, undeclared_badge %}
 
 {% macro counts(node) -%}
 {{ "{:,}".format(node.children) }} {{ "child" if node.children == 1 else "children" }} ·
 {{ "{:,}".format(node.descendants) }} {{ "descendant" if node.descendants == 1 else "descendants" }}
 {%- endmacro %}
 
-{# A name in a node's label, followed by its CURIE if the node gives one (`TreeNode.curies`, U-55). #}
+{# A name in a node's label, struck through if it's deprecated (`link_name`, U-46), followed by its CURIE if the node
+   gives one (`TreeNode.curies`, U-55). #}
 {% macro node_name(node, link) -%}
-<bdi>{{ link.name }}</bdi>{% if link.iri in node.curies %} ({{ node.curies[link.iri] }}){% endif %}
+{{ link_name(link) }}{% if link.iri in node.curies %} ({{ node.curies[link.iri] }}){% endif %}
 {%- endmacro %}
 
 {# A node's name, and an equivalence group's other members' (U-9). The link is to the representative's page, which
    links to the others. A named individual's leads with a diamond, so it can't be taken for a class. Each undeclared
-   annotation property's name is marked so (U-55). #}
+   annotation property's name is marked so (U-55), and each deprecated member's struck through (U-46). #}
 {% macro node_label(node) -%}
 {%- if node.individual %}<span class="tree-icon-individual" aria-hidden="true">◆</span>{% endif -%}
 {{ node_name(node, node.link) }}

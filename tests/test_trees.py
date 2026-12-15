@@ -476,6 +476,33 @@ def test_undeclared_equivalent_marked(app: FastAPI, undeclared: str) -> None:
     assert root["undeclared_equivalents"] == ([ex("b")] if undeclared == "b" else [])
 
 
+STRUCK = '<s><bdi>{}</bdi></s><span class="visually-hidden"> (deprecated)</span>'
+"""A deprecated entity's name, as `links.html`'s `link_name` shows it (U-46)."""
+
+
+def test_deprecated_struck_through(app: FastAPI) -> None:
+    """Check that a deprecated node's name is struck through, with a text equivalent, and its counts are as ever (U-46).
+
+    In an equivalence group, only the deprecated member's name is: here `B`, while the representative, `A`, isn't. A
+    node's toggle names it as its label does. The JSON API says which are deprecated.
+    """
+    entities = [(ex(name), EntityType.CLASS) for name in ("a", "b", "c", "d")]
+    edges = [(ex("a"), EQUIVALENT, ex("b")), (ex("d"), SUB_CLASS, ex("c"))]
+    names: dict[str, tuple[str | None, str | None]] = {ex(name): (name.upper(), None) for name in "abcd"}
+    stage = derived_stage(entities, names=names, edges=edges, deprecated=[ex("b"), ex("c")])
+    with loaded(app, stage) as client:
+        text = client.get(TREE, params=[("open", ex("c"))]).text
+        roots = client.get("/_browl/api/v1/tree/classes/roots").json()["items"]
+    assert f"<bdi>A</bdi> ≡ {STRUCK.format('B')}</a>" in text
+    assert re.search(rf'href="/c"[^>]*>{re.escape(STRUCK.format("C"))}</a>\s*<span class="tree-counts"', text)
+    assert f"Close\n     {STRUCK.format('C')}</span>" in text  # the toggle
+    assert re.search(r'id="t-1-n">1 child ·\s+1 descendant</span>', text)
+    assert re.search(r'href="/d"[^>]*><bdi>D</bdi></a>', text)
+    assert text.count("(deprecated)") == 3
+    assert [(root["iri"], root["deprecated"]) for root in roots] == [(ex("a"), False), (ex("c"), True)]
+    assert [(each["iri"], each["deprecated"]) for each in roots[0]["equivalents"]] == [(ex("b"), True)]
+
+
 def test_under_root_path(app: FastAPI) -> None:
     """Check that a tree's links, and its fragments', are within the app's root path."""
     with loaded(app, tree_stage(), "/site") as client:

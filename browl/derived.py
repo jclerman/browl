@@ -67,7 +67,8 @@ CREATE TABLE entity (
     fragment TEXT,
     display_name TEXT,
     curie TEXT,
-    undeclared INTEGER NOT NULL DEFAULT 0
+    undeclared INTEGER NOT NULL DEFAULT 0,
+    deprecated INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE member (
     class INTEGER NOT NULL,
@@ -327,6 +328,7 @@ class Entity:
         display_name: Its display name (DESIGN.md §2.7): its best name value, else its CURIE, else its IRI.
         curie: Its CURIE; None if no prefix covers it.
         undeclared: Whether it's an undeclared annotation property (U-55).
+        deprecated: Whether its IRI is deprecated (`owl:deprecated true`, U-46), which every pun of it shares.
     """
 
     id: int
@@ -337,6 +339,7 @@ class Entity:
     display_name: str | None = None
     curie: str | None = None
     undeclared: bool = False
+    deprecated: bool = False
 
 
 def entities_at(connection: sqlite3.Connection, path: str, fragment: str | None = None) -> list[Entity]:
@@ -347,7 +350,7 @@ def entities_at(connection: sqlite3.Connection, path: str, fragment: str | None 
     the visitor choose (U-15). An IRI with several types (punning) has an entity for each.
     """
     rows = connection.execute(
-        "SELECT id, iri, type, path, fragment, display_name, curie, undeclared FROM entity"
+        "SELECT id, iri, type, path, fragment, display_name, curie, undeclared, deprecated FROM entity"
         " WHERE path = ? AND fragment IS ?"
         " ORDER BY iri, type",
         (path, fragment),
@@ -358,7 +361,8 @@ def entities_at(connection: sqlite3.Connection, path: str, fragment: str | None 
 def entities_with_iri(connection: sqlite3.Connection, iri: str) -> list[Entity]:
     """Return the entities with this IRI, one for each of its types, by type (the `entity_iri_type` index)."""
     rows = connection.execute(
-        "SELECT id, iri, type, path, fragment, display_name, curie, undeclared FROM entity WHERE iri = ? ORDER BY type",
+        "SELECT id, iri, type, path, fragment, display_name, curie, undeclared, deprecated FROM entity"
+        " WHERE iri = ? ORDER BY type",
         (iri,),
     )
     return [Entity(*row) for row in rows]

@@ -178,20 +178,23 @@ class EntityRef(Documented, BaseModel):
         name: The name the pages show for it: an entity's display name, else its IRI; for an IRI with no page here, in
             a standard vocabulary, its prefixed name (`rdfs:label`), else the IRI.
         href: Its page's root-relative link; None if it has no page here.
+        deprecated: Whether it's a deprecated entity: its IRI is annotated `owl:deprecated` true.
     """
 
     model_config = ConfigDict(frozen=True)
 
     name: str
     href: str | None
+    deprecated: bool = False
 
 
 def entity_refs(iris: Iterable[str], links: Mapping[str, EntityLink]) -> dict[str, EntityRef]:
     """Return an `entities` map: each IRI's name and page, by IRI, from the links read for them."""
-    return {
-        iri: EntityRef(name=shown_name(iri, links), href=None if (link := links.get(iri)) is None else link.href)
-        for iri in iris
-    }
+    refs = {}
+    for iri in iris:
+        link = links.get(iri) or no_link(iri)
+        refs[iri] = EntityRef(name=shown_name(iri, links), href=link.href, deprecated=link.deprecated)
+    return refs
 
 
 class IRIValue(Documented, BaseModel):
@@ -337,6 +340,8 @@ class LinkedEntity(Documented, BaseModel):
         iri: Its IRI.
         name: Its name, as its page shows it: its display name, else its IRI.
         href: Its page's root-relative link.
+        deprecated: Whether it's deprecated: its IRI is annotated `owl:deprecated` true. The pages show its name
+            struck through.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -344,6 +349,7 @@ class LinkedEntity(Documented, BaseModel):
     iri: str
     name: str
     href: str | None
+    deprecated: bool = False
 
 
 class EntityHeader(LinkedEntity):
@@ -650,6 +656,7 @@ def hierarchy_node(node: TreeNode) -> HierarchyNode:
         iri=node.link.iri,
         name=node.link.name,
         href=node.link.href,
+        deprecated=node.link.deprecated,
         equivalents=node.equivalents,
         equivalent_count=len(node.equivalents) + node.more_equivalents,
         more_equivalents=node.more_equivalents > 0,

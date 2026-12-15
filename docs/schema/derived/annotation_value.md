@@ -56,6 +56,7 @@ erDiagram
   TEXT display_name
   TEXT curie
   INTEGER undeclared
+  INTEGER deprecated
 }
 "search_property" {
   INTEGER id

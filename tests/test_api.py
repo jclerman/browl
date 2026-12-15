@@ -817,6 +817,7 @@ def test_entity_hash_iri(client: TestClient) -> None:
         "curie": None,
         "name": "Hash",
         "href": "/vocab#H",
+        "deprecated": False,
         "types": ["class"],
         "undeclared": False,
         "equivalents": [],
@@ -934,7 +935,7 @@ def test_annotations(client: TestClient, overview: None) -> None:
             ],
         }
     ]
-    assert panel["entities"] == {LABEL: {"name": "rdfs:label", "href": None}}
+    assert panel["entities"] == {LABEL: {"name": "rdfs:label", "href": None, "deprecated": False}}
     assert (panel["too_many"], panel["annotations_left_out"]) == (False, None)
 
 
@@ -967,11 +968,11 @@ def test_axioms(client: TestClient, overview: None) -> None:
     assert other["axioms"][0]["axiom_type"] == "SWRLRule"
     assert other["axioms"][0]["functional"] == "DLSafeRule(Body() Head())"
     assert panel["entities"] == {
-        HASH: {"name": "Hash", "href": "/vocab#H"},
-        ex("Top"): {"name": "Heart", "href": "/Top"},
-        f"{RDFS}comment": {"name": "rdfs:comment", "href": None},
-        XSD_STRING: {"name": "xsd:string", "href": None},
-        ex("p"): {"name": "http://example.org/p", "href": "/p"},
+        HASH: {"name": "Hash", "href": "/vocab#H", "deprecated": False},
+        ex("Top"): {"name": "Heart", "href": "/Top", "deprecated": False},
+        f"{RDFS}comment": {"name": "rdfs:comment", "href": None, "deprecated": False},
+        XSD_STRING: {"name": "xsd:string", "href": None, "deprecated": False},
+        ex("p"): {"name": "http://example.org/p", "href": "/p", "deprecated": False},
     }
 
 
@@ -997,7 +998,7 @@ def test_annotations_iri_value(client: TestClient, monkeypatch: pytest.MonkeyPat
     assert panel["groups"] == [
         {"property": f"{RDFS}seeAlso", "values": [{"type": "iri", "iri": ex("Top"), "annotations": []}]}
     ]
-    assert panel["entities"][ex("Top")] == {"name": "Heart", "href": "/Top"}
+    assert panel["entities"][ex("Top")] == {"name": "Heart", "href": "/Top", "deprecated": False}
 
 
 def test_axioms_individual(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1015,7 +1016,7 @@ def test_axioms_individual(client: TestClient, monkeypatch: pytest.MonkeyPatch) 
     read.append(owl.ObjectPropertyAssertion(property=part, subject=rex, object=fido))
     types, assertions = get(client, "entity/axioms", iri=ex("rex"))["sections"]
     assert assertions["section"] == "object-assertions"
-    assert assertions["property"] == {"iri": ex("p"), "name": "http://example.org/p", "href": "/p"}
+    assert assertions["property"] == {"iri": ex("p"), "name": "http://example.org/p", "href": "/p", "deprecated": False}
     assert [axiom["type"] for axiom in assertions["axioms"]] == ["ObjectPropertyAssertion"]
 
 
@@ -1246,11 +1247,14 @@ def test_usage(client: TestClient, usage: list[Any]) -> None:
     page = get(client, "entity/usage", iri=HASH, page_size=100)
     assert (page["page"], page["page_size"], page["total"], page["usages"]) == (1, 100, 2, 61)
     [group] = page["items"]
-    assert group["subject"] == {"iri": ex("Top"), "name": "Heart", "href": "/Top"}
+    assert group["subject"] == {"iri": ex("Top"), "name": "Heart", "href": "/Top", "deprecated": False}
     assert group["usages"] == 60
     [axiom] = group["axioms"]
     assert (axiom["type"], axiom["manchester"]) == ("SubClassOf", f"<{ex('Top')}> SubClassOf <{HASH}>")
-    assert page["entities"] == {ex("Top"): {"name": "Heart", "href": "/Top"}, HASH: {"name": HASH, "href": None}}
+    assert page["entities"] == {
+        ex("Top"): {"name": "Heart", "href": "/Top", "deprecated": False},
+        HASH: {"name": HASH, "href": None, "deprecated": False},
+    }
     assert usage == [(HASH, 1, 100, PAGE_USAGES)]
     assert get(client, "entity/usage", iri=HASH)["page_size"] == 25
     assert error(client, "entity/usage", 400, iri=HASH, page_size=101)[0]["loc"] == ["query", "page_size"]
@@ -1348,6 +1352,7 @@ def test_search_exact_by_default(client: TestClient) -> None:
         "iri": ex("Top"),
         "name": "Heart",
         "href": "/Top",
+        "deprecated": False,
         "types": ["class"],
         "value": "Heart",
         "language": "en",
@@ -1515,6 +1520,7 @@ def test_search_by_curie(data_dir: Path) -> None:
             "iri": ex("Top"),
             "name": None,
             "href": "/Top",
+            "deprecated": False,
             "types": ["class"],
             "value": "ex:Top",
             "language": None,

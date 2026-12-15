@@ -58,6 +58,10 @@ top:
   (rdfs:label)". An annotation property that's used but not declared in the files you uploaded, as OWL 2 DL requires,
   is marked "undeclared" beside its kind, and beside its name in the annotation-property tree, even after a reasoner
   ran; OWL 2's built-in ones never are.
+- A **Deprecated** badge after its kind, if the ontology or its imports mark it deprecated (`owl:deprecated true`).
+  Wherever the site names a deprecated entity, in trees, links, axioms and search results, its name is struck
+  through, and screen readers hear "(deprecated)" after it. In search results it comes after the entities whose
+  values match the search as well as its do.
 - Its **IRI**, in a section that unfolds, and its **CURIE** (a short form such as `UBERON:0000955`) when it has one.
 
 Below, in tabs:

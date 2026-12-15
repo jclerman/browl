@@ -229,6 +229,11 @@ comments:
         1 if it's an annotation property the ontology or its imports use but don't declare, though OWL 2 DL requires
         it to, else 0: not declared in the files as uploaded, before a reasoner declares every entity. A built-in one,
         such as rdfs:label, needs no declaration, so it's always 0.
+      deprecated: >-
+        1 if its IRI is deprecated, else 0: the ontology or its imports annotate it owl:deprecated with "true" or
+        "1" as an xsd:boolean, or the string "true", case ignored (U-46). Only annotation assertions on the IRI count,
+        not an axiom's annotation, and every pun of the IRI shares it. Set by the deprecation pre-caching hook
+        (browl.precache.deprecated) from one bulk query; pages strike the entity's name through.
   - table: member
     tableComment: >-
       Each class's direct members, the named individuals with an rdf:type triple naming it (asserted, or inferred

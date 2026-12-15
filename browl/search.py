@@ -491,23 +491,36 @@ class _Match(NamedTuple):
     language: str | None
     word_start: int
     lane: _Lane
+    deprecated: bool
+
+    def tie(self) -> tuple[object, ...]:
+        """Return what it ranks by: matches with the same tie equally well (rule 8)."""
+        return self.lane.tier(), self.normalized[:KEY_CHARS], self.value[:KEY_CHARS]
 
 
 class _IdMatch(NamedTuple):
     """A match by an entity's CURIE or IRI: its IRI, the CURIE or IRI matched (`SearchHit.value`), and which.
 
-    `word_start` is where the match starts in the normalized value (`SearchHit.word_start`), a local part's start.
+    `word_start` is where the match starts in the normalized value (`SearchHit.word_start`), a local part's start;
+    `deprecated`, whether the entity is (`entity.deprecated`); and `local_part`, for a match by a CURIE's local part,
+    the local part, normalized, by which it ranks, rather than by the CURIE.
     """
 
     iri: str
     value: str
     by: MatchedBy
+    deprecated: bool
     word_start: int = 0
+    local_part: str | None = None
+
+    def tie(self) -> tuple[object, ...]:
+        """Return what it ranks by: matches with the same tie equally well (rule 8)."""
+        return self.by, self.value if self.local_part is None else self.local_part
 
 
 _MATCHES = (
-    "SELECT s.normalized, s.normalized_rest, s.value, s.value_rest, entity.iri, s.entity, s.language, s.word_start"
-    " FROM search_value AS s JOIN entity ON entity.id = s.entity"
+    "SELECT s.normalized, s.normalized_rest, s.value, s.value_rest, entity.iri, s.entity, s.language, s.word_start,"
+    " entity.deprecated FROM search_value AS s JOIN entity ON entity.id = s.entity"
     " WHERE s.type = ? AND s.property = ? AND s.language_rank = ? AND s.word = ? AND s.length = ?"
     " AND s.normalized >= ? AND s.normalized < ?"
     " ORDER BY s.normalized, s.value, s.entity, s.word_start"
@@ -523,7 +536,9 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
     comes before them all, and the entities whose CURIEs start with it come after the exact matches, by CURIE
     (`_curie`, `_exact_ids`, `_curie_completions`). After every value come the entities whose CURIE's local part
     starts with the text, as a later word (`_local_part_matches`), then, for text without a colon, those whose CURIE's
-    prefix does (`_prefix_completions`). Text that ends in whitespace, a finished word, completes no CURIE.
+    prefix does (`_prefix_completions`). Text that ends in whitespace, a finished word, completes no CURIE. Among IRIs
+    whose best matches tie, those of the same source and tier, with the same value, or CURIE or local part, the
+    deprecated come last (`entity.deprecated`, rule 8).
 
     Args:
         connection: A connection to the derived database.
@@ -544,19 +559,29 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
     completes = not query.text[-1].isspace()  # a CURIE has no whitespace, so text that ends in it completes none
     wanted = max(query.offset + query.limit + 1, query.count_to)  # one more, to tell whether there are more
     best: dict[str, tuple[_Match | _IdMatch, bool]] = {}
+    ties: dict[str, int] = {}  # each IRI's group of equally good matches, numbered in rank order (rule 8)
+    last: tuple[object, ...] | None = None  # the last kept match's source and tie
+    group = 0
 
-    def take(matches: Generator[_Match | _IdMatch], exact: bool) -> bool:
+    def take(matches: Generator[_Match | _IdMatch], exact: bool, source: int) -> bool:
         """Keep each new IRI's first match; return whether there are enough.
 
-        The matches are closed when it returns, so the cursors of a length left part-read are closed then.
+        Once there are, the matches that tie with the last one kept are kept too, so a deprecated entity among them
+        can rank after the others (rule 8). The matches are closed when it returns, so the cursors of a length left
+        part-read are closed then.
         """
+        nonlocal last, group
         with closing(matches):
             for match in matches:
+                tie = (source, *match.tie())
+                if len(best) >= wanted and tie != last:
+                    return True
                 if match.iri not in best:
+                    if tie != last:
+                        last, group = tie, group + 1
+                    ties[match.iri] = group
                     best[match.iri] = (match, exact)
-                    if len(best) >= wanted:
-                        return True
-        return False
+        return len(best) >= wanted
 
     tiers = [list(group) for _, group in itertools.groupby(lanes, key=_Lane.tier)]
     key_length = min(len(text), KEY_CHARS)
@@ -591,10 +616,11 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
             (_local_part_matches(connection, text, kinds, fixed.prefixes.local_starts), False),
             (_curie_completions(connection, prefixed, kinds), False),
         ]
-    for source, exact in sources:
-        if take(source, exact):
+    for number, (source, exact) in enumerate(sources):
+        if take(source, exact, number):
             break
-    found = list(best.values())[query.offset : query.offset + query.limit]
+    ranked = sorted(best.values(), key=lambda kept: (ties[kept[0].iri], kept[0].deprecated))
+    found = ranked[query.offset : query.offset + query.limit]
     types = _types(connection, [match.iri for match, _ in found], query.types)
     hits = tuple(_hit(connection, match, exact, types[match.iri]) for match, exact in found)
     more = len(best) > query.offset + query.limit
@@ -737,16 +763,17 @@ def _exact_ids(
     if curie is not None and curie.local:
         candidates.append((curie.namespace + curie.local, str(curie), MatchedBy.CURIE))
     for iri, value, by in candidates:
-        found = connection.execute("SELECT type FROM entity WHERE iri = ?", (iri,)).fetchall()
-        if any(kind in kinds for (kind,) in found):
-            yield _IdMatch(iri, value, by)
+        found = connection.execute("SELECT type, deprecated FROM entity WHERE iri = ?", (iri,)).fetchall()
+        if any(kind in kinds for kind, _ in found):
+            yield _IdMatch(iri, value, by, any(deprecated for _, deprecated in found))
 
 
-_CURIE_STARTS = "SELECT curie, iri FROM entity WHERE type = ? AND curie >= ? AND curie < ? ORDER BY curie"
+_CURIE_STARTS = "SELECT curie, iri, deprecated FROM entity WHERE type = ? AND curie >= ? AND curie < ? ORDER BY curie"
 """The entities of a type whose CURIEs start with a key, by CURIE: a seek of the `entity_type_curie` index."""
 
 _LOCAL_PARTS = (
-    "SELECT l.normalized, entity.curie, entity.iri FROM search_local_part AS l JOIN entity ON entity.id = l.entity"
+    "SELECT l.normalized, entity.curie, entity.iri, entity.deprecated"
+    " FROM search_local_part AS l JOIN entity ON entity.id = l.entity"
     " WHERE l.type = ? AND l.normalized >= ? AND l.normalized < ? ORDER BY l.normalized, l.entity"
 )
 """The entities of a type whose CURIE's local part, normalized, starts with a key, by local part: a seek of
@@ -763,8 +790,8 @@ def _curie_completions(
     """
     params = [(kind, key, key + LAST_CHAR) for key in keys for kind in kinds]
     with closing(_merged(connection, _CURIE_STARTS, params)) as rows:
-        for value, iri in rows:
-            yield _IdMatch(iri, value, MatchedBy.CURIE)
+        for value, iri, deprecated in rows:
+            yield _IdMatch(iri, value, MatchedBy.CURIE, bool(deprecated))
 
 
 def _local_part_matches(
@@ -783,8 +810,8 @@ def _local_part_matches(
         starts: Each prefix's name with where its CURIEs' local parts start (`_Prefixes.local_starts`).
     """
     with closing(_merged(connection, _LOCAL_PARTS, [(kind, text, text + LAST_CHAR) for kind in kinds])) as rows:
-        for _, curie, iri in rows:
-            yield _IdMatch(iri, curie, MatchedBy.CURIE, starts[curie.partition(":")[0]])
+        for local_part, curie, iri, deprecated in rows:
+            yield _IdMatch(iri, curie, MatchedBy.CURIE, bool(deprecated), starts[curie.partition(":")[0]], local_part)
 
 
 def _merged(connection: sqlite3.Connection, sql: str, params: Iterable[Sequence[object]]) -> Generator[tuple[str, ...]]:
@@ -976,9 +1003,9 @@ def _tier_matches(connection: sqlite3.Connection, tier: list[_Lane], key: str, l
 
 def _rows(cursor: sqlite3.Cursor, lane: _Lane) -> Iterator[_Match]:
     """Yield a lane's rows as matches, with their whole key (a word row's from its word on) and value."""
-    for normalized, normalized_rest, value, value_rest, iri, entity, language, word_start in cursor:
+    for normalized, normalized_rest, value, value_rest, iri, entity, language, word_start, deprecated in cursor:
         whole_key, whole_value = normalized + (normalized_rest or ""), value + (value_rest or "")
-        yield _Match(whole_key, whole_value, iri, entity, language, word_start, lane)
+        yield _Match(whole_key, whole_value, iri, entity, language, word_start, lane, bool(deprecated))
 
 
 def _types(

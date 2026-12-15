@@ -3,7 +3,7 @@
 import html.parser
 import re
 import urllib.parse
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from typing import NamedTuple
 
@@ -48,8 +48,11 @@ def ex(name: str) -> str:
     return f"{EX}{name}"
 
 
-def search_stage() -> object:
-    """Return a stage with a few named entities, synonyms, an entailed label, a punned IRI, `MANY` items, and prose."""
+def search_stage(deprecated: Sequence[str] = ()) -> object:
+    """Return a stage with a few named entities, synonyms, an entailed label, a punned IRI, `MANY` items, and prose.
+
+    `deprecated` gives the deprecated IRIs.
+    """
     entities = [
         (ex("heart"), EntityType.CLASS),
         (ex("myoblast"), EntityType.CLASS),
@@ -101,7 +104,9 @@ def search_stage() -> object:
         SOURCE: ("source", None),
     }
     names |= {ex(f"item{n}"): (f"item {n:03}", None) for n in range(MANY)}
-    return derived_stage(entities, names=names, annotation_values=values, sub_properties=[(SUB_LABEL, LABEL)])
+    return derived_stage(
+        entities, names=names, annotation_values=values, sub_properties=[(SUB_LABEL, LABEL)], deprecated=deprecated
+    )
 
 
 @pytest.fixture
@@ -1017,3 +1022,23 @@ def id_hit(by: MatchedBy, exact: bool = True, iri: str = "urn:a") -> SearchHit:
 def test_named_hit(hits: list[SearchHit], named: int | None) -> None:
     """Check that the one entity named exactly by CURIE or IRI is found, whatever values match exactly, and only one."""
     assert named_hit(hits) == named
+
+
+def test_deprecated_struck_through(app: FastAPI) -> None:
+    """Check that a deprecated entity's name is struck through in the results and suggestions, with a text equivalent.
+
+    A hit for its other value shows that value as ever; the name after it is struck through (U-46).
+    """
+    struck = (
+        '<bdi class="hit-name"><s><mark>Myo</mark>blast</s></bdi><span class="visually-hidden"> (deprecated)</span>'
+    )
+    with loaded(app, search_stage(deprecated=[ex("myoblast"), ex("heart")])) as client:
+        results = client.get(SEARCH, params={"q": "myo"}).text
+        suggestions = client.get(SEARCH, params={"q": "myo", "suggest": "1"}).text
+        plain = client.get(SEARCH, params={"q": "has part"}).text
+    for text in (results, suggestions):
+        assert struck in text
+        assert (
+            '<bdi class="hit-name"><s>heart muscle</s></bdi><span class="visually-hidden"> (deprecated)</span>' in text
+        )
+    assert "(deprecated)" not in plain

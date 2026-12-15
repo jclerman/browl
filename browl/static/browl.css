@@ -1349,6 +1349,21 @@ code {
   white-space: nowrap;
 }
 
+/* A deprecated entity's mark (U-46; `links.html`), after its types: in the amber of a warning, as a type badge is in
+   the accent. */
+.deprecated-badge {
+  padding: 0 0.45em;
+  border-radius: var(--radius-sm);
+  background: var(--active-bg);
+  color: var(--active-fg);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.6;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
 /* The line under the name, from where the name starts. */
 .entity-meta {
   position: relative; /* holds the opened IRI box, which opens from the line's start */

@@ -854,6 +854,32 @@ def test_entity_header_undeclared(app: FastAPI) -> None:
     assert "undeclared-badge" not in built_in
 
 
+def test_entity_header_deprecated(app: FastAPI) -> None:
+    """Check that a deprecated IRI's header has a badge after its types (U-46), and that the choose page strikes it.
+
+    Deprecation is per IRI, so a punned IRI's page has one badge, whichever of its types the annotation was read for.
+    An entity that isn't deprecated has none.
+    """
+    with TestClient(app) as client:
+        stage = derived_stage(ENTITIES, ONTOLOGY, deprecated=["http://other.org/y", "https://other.org/x"])
+        app.state.jobs.register(Stage.PRE_CACHING, stage)
+        client.portal.call(app.state.jobs.start)
+        client.portal.call(app.state.jobs.wait)
+        punned = client.get("/other.org/y").text
+        choose = client.get("/other.org/x").text
+        plain = client.get("/_browl/hash", params={"path": "/other.org/vocab", "fragment": "C"}).text
+    assert (
+        '<p class="entity-type" title="Class · Object property · Deprecated"><span class="type-badge">Class</span>'
+        '<span class="visually-hidden"> · </span><span class="type-badge">Object property</span>'
+        '<span class="visually-hidden"> · </span><span class="deprecated-badge">Deprecated</span></p>'
+    ) in punned
+    assert punned.count("deprecated-badge") == 1
+    assert "deprecated-badge" not in plain
+    assert f'<a href="{iri_link("http://other.org/x")}"><bdi>http://other.org/x</bdi></a>' in choose
+    struck = '<s><bdi>https://other.org/x</bdi></s><span class="visually-hidden"> (deprecated)</span>'
+    assert f'<a href="{iri_link("https://other.org/x")}">{struck}</a>' in choose
+
+
 def test_entity_header_without_names(client: TestClient) -> None:
     """Check that an entity without a display name is named by its IRI, and that one without a CURIE shows none."""
     text = client.get("/other.org/y").text

@@ -1,0 +1,62 @@
+"""The deprecation pre-caching hook (P-39): `entity.deprecated`, from the IRIs annotated `owl:deprecated true`."""
+
+import functools
+import itertools
+import logging
+import sqlite3
+from collections.abc import Iterable
+
+from browl.precache.core import BATCH_ROWS, PreCacheContext, hook, sparql_file
+from browl.rdf import XSD, XSD_STRING, Literal, Term
+
+logger = logging.getLogger(__name__)
+
+XSD_BOOLEAN = f"{XSD}boolean"
+"""The datatype of `owl:deprecated`'s usual values."""
+
+TRUE_BOOLEANS = frozenset({"true", "1"})
+"""The lexical forms of an `xsd:boolean` true, case ignored."""
+
+TRUE_STRING = "true"
+"""The plain (`xsd:string`) value some ontologies give `owl:deprecated` for true, case ignored."""
+
+
+@hook()
+async def deprecated(context: PreCacheContext) -> None:
+    """Mark deprecated each entity whose IRI the ontology or its imports annotate `owl:deprecated` true (`is_true`).
+
+    One bulk query (`deprecated.rq`) reads every `owl:deprecated` annotation assertion on an IRI; one on an axiom, whose
+    subject is a blank node, isn't read. Deprecation is per IRI, so every pun of an IRI is marked. Runs after the
+    entities hook.
+    """
+    iris: set[str] = set()
+    async with context.bulk_select(sparql_file("deprecated.rq")) as stream:
+        entity, value = (stream.variables.index(name) for name in ("entity", "value"))
+        async for row in stream:
+            if is_true(row[value]):
+                iris.add(str(row[entity]))
+    for batch in itertools.batched(sorted(iris), BATCH_ROWS):
+        await context.db.run(functools.partial(mark_deprecated, batch))
+    logger.info("%d IRIs are deprecated", len(iris))
+
+
+def is_true(value: Term | None) -> bool:
+    """Return whether a value of `owl:deprecated` is true: `"true"` or `"1"` as an `xsd:boolean`, or a string `"true"`.
+
+    Case is ignored. A language-tagged string, an IRI or any other value isn't true.
+
+    Examples:
+        >>> is_true(Literal("1", XSD_BOOLEAN)), is_true(Literal("True")), is_true(Literal("false", XSD_BOOLEAN))
+        (True, True, False)
+    """
+    if not isinstance(value, Literal):
+        return False
+    lexical = value.value.casefold()
+    if value.datatype == XSD_BOOLEAN:
+        return lexical in TRUE_BOOLEANS
+    return value.datatype == XSD_STRING and lexical == TRUE_STRING
+
+
+def mark_deprecated(iris: Iterable[str], connection: sqlite3.Connection) -> None:
+    """Mark the entities with these IRIs deprecated, each of an IRI's types; an IRI that's no entity is ignored."""
+    connection.executemany("UPDATE entity SET deprecated = 1 WHERE iri = ?", [(iri,) for iri in iris])

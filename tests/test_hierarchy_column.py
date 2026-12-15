@@ -154,6 +154,24 @@ def test_reference_below(app: FastAPI) -> None:
     assert shown(found) == [(0, "Ant"), (1, "Pb"), (2, "X (also below)"), (0, "Zed"), (1, "Pa"), (2, "X")]
 
 
+def test_deprecated_struck_through(app: FastAPI) -> None:
+    """Check that the column shows a deprecated node's name struck through, with a text equivalent, as trees do (U-46).
+
+    Here the page's own entity, and its parent, which isn't deprecated, aren't.
+    """
+    names = {"Top", "Old", "Mid"}
+    entities = [(ex(name), EntityType.CLASS) for name in names]
+    edges = [(ex("Mid"), SUB_CLASS, ex("Top")), (ex("Old"), SUB_CLASS, ex("Mid"))]
+    stage = derived_stage(
+        entities, names={ex(name): (name, None) for name in names}, edges=edges, deprecated=[ex("Old")]
+    )
+    with loaded(app, stage) as client:
+        trees = column(client, "/Old").trees
+    struck = '<s><bdi>Old</bdi></s><span class="visually-hidden"> (deprecated)</span>'
+    assert [tree.count(struck) for tree in trees] == [1]  # a leaf: no toggle names it
+    assert "<s><bdi>Mid</bdi></s>" not in trees[0]
+
+
 def test_root(client: TestClient) -> None:
     """Check that a root's column shows only it and its children, closed, by name, and a link to the other roots."""
     found = column(client, "/Top")

@@ -9,9 +9,10 @@ import pytest
 from pydantic import ValidationError
 
 from browl import search as search_module
-from browl.derived import SCHEMA, DerivedReader, EntityType
+from browl.derived import SCHEMA, DerivedReader, EntityType, derived_path
 from browl.names import name_property_iris
 from browl.precache.core import Hook, PreCacheContext, hook
+from browl.precache.deprecated import mark_deprecated
 from browl.precache.entities import entities
 from browl.precache.keys import build_keys
 from browl.precache.names import names
@@ -1329,3 +1330,44 @@ async def test_curie_index_after_names(data_dir: Path) -> None:
     async with fuseki(ONTOLOGY_RESULT, *found, name_result()) as http:
         await pre_caching_stage(context, http, hooks=(entities, names, after_names))
     assert "entity_type_curie" in seen[0]
+
+
+def deprecate(settings: Settings, *iris: str) -> None:
+    """Mark IRIs deprecated in generation 1's derived database, as the deprecation hook does."""
+    with closing(sqlite3.connect(derived_path(settings.data_dir, 1))) as connection, connection:
+        mark_deprecated(iris, connection)
+
+
+async def test_deprecated_after_ties(data_dir: Path) -> None:
+    """Check that deprecated entities rank after the others whose best values tie with theirs, not after worse ones.
+
+    Here the two deprecated hearts come first by entity before deprecation. A page that ends among tied values reads
+    all of them, so it ranks them alike whatever its size (U-46, rule 8).
+    """
+    settings = make_settings()
+    names = ["old1", "old2", "new", "worse", "wordy"]
+    values = ["Heart", "Heart", "Heart", "Heart attack", "Left heart"]
+    await build(settings, [(name, LABEL, LABEL, f'"{value}"@en') for name, value in zip(names, values, strict=True)])
+    assert found(settings, "heart") == names
+    deprecate(settings, f"{EX}old1", f"{EX}old2", f"{EX}worse")
+    assert found(settings, "heart") == ["new", "old1", "old2", "worse", "wordy"]
+    assert [found(settings, "heart", limit=1, offset=offset) for offset in range(5)] == [
+        ["new"],
+        ["old1"],
+        ["old2"],
+        ["worse"],
+        ["wordy"],
+    ]
+    first = find(settings, "heart", limit=1, count_to=2)
+    assert (first.more, first.count) == (True, 2)
+
+
+async def test_deprecated_after_local_part_ties(data_dir: Path) -> None:
+    """Check that among entities whose CURIEs' local parts tie, the deprecated come last; and so for a CURIE's start."""
+    xo = "http://example.org/XO_"
+    settings = make_settings(EXTRA_PREFIXES={"GO": GO, "XO": xo})
+    await build_ids(settings, [(f"{GO}0001", "Class"), (f"{xo}0001", "Class"), (f"{GO}0002", "Class")])
+    assert [value for _, value, _, _ in id_hits(settings, "0001")] == ["GO:0001", "XO:0001"]
+    deprecate(settings, f"{GO}0001")
+    assert [value for _, value, _, _ in id_hits(settings, "0001")] == ["XO:0001", "GO:0001"]
+    assert [value for _, value, _, _ in id_hits(settings, "GO:000")] == ["GO:0001", "GO:0002"]  # no tie: by CURIE

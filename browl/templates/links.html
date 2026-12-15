@@ -1,8 +1,16 @@
-{# An entity a page mentions (`browl.links.EntityLink`): a link to its page, labeled with its display name, or text if
-   it has none. The name is isolated from the text around it, since labels can hold bidirectional overrides. #}
+{# An entity's name (`browl.links.EntityLink`), isolated from the text around it, since labels can hold bidirectional
+   overrides. A deprecated entity's is struck through (U-46), and followed by a visually hidden "(deprecated)", as
+   screen readers don't read the strikethrough. #}
+{% macro link_name(link) -%}
+{%- if link.deprecated %}<s><bdi>{{ link.name }}</bdi></s><span class="visually-hidden"> (deprecated)</span>
+{%- else %}<bdi>{{ link.name }}</bdi>{% endif -%}
+{%- endmacro %}
+
+{# An entity a page mentions (`browl.links.EntityLink`): a link to its page, labeled with its name (`link_name`), or
+   text if it has none. #}
 {% macro entity_link(link) -%}
-{% if link.href is not none %}<a href="{{ link.href }}"><bdi>{{ link.name }}</bdi></a>
-{%- else %}<bdi>{{ link.name }}</bdi>{% endif %}
+{% if link.href is not none %}<a href="{{ link.href }}">{{ link_name(link) }}</a>
+{%- else %}{{ link_name(link) }}{% endif %}
 {%- endmacro %}
 
 {# An IRI a page mentions, from `links` (IRI → `browl.links.EntityLink`), by the name `browl.overview.shown_name`
@@ -17,7 +25,7 @@
    show (`.visually-hidden`), which shouldn't hold a link to tab to. #}
 {% macro named_text(iri, links, text=none) -%}
 {%- set link = links.get(iri) -%}
-{%- if link is not none and link.href is not none %}<bdi>{{ link.name }}</bdi>
+{%- if link is not none and link.href is not none %}{{ link_name(link) }}
 {%- else %}<bdi dir="ltr">{{ shown_name(iri, links, text) | bidi_encoded | cut_text(MAX_IRI_CHARS) }}</bdi>{% endif -%}
 {%- endmacro %}
 
@@ -33,4 +41,9 @@
    Small and muted (`browl.css`). #}
 {% macro undeclared_badge() -%}
 <span class="undeclared-badge" title="Used, but not declared, as OWL 2 DL requires">undeclared</span>
+{%- endmacro %}
+
+{# The mark of a deprecated entity (`owl:deprecated true`, U-46) in its page's header, by its types. #}
+{% macro deprecated_badge() -%}
+<span class="deprecated-badge">Deprecated</span>
 {%- endmacro %}

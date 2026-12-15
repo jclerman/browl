@@ -53,6 +53,7 @@ from browl.pages import STATIC_DIR
 from browl.precache import hierarchies, members, values
 from browl.precache import names as precache_names
 from browl.precache.core import Hook
+from browl.precache.deprecated import mark_deprecated
 from browl.precache.entities import Reserved, fill_hash_prefix, fill_type_count, insert_entities
 from browl.precache.keys import build_keys
 from browl.precache.stage import HOOKS, pre_cache
@@ -754,6 +755,7 @@ def derived_stage(
     types: Sequence[tuple[str, str]] = (),
     undeclared: Collection[str] = (),
     curies: bool = False,
+    deprecated: Collection[str] = (),
 ) -> StageFunction:
     """Return a load job stage that builds the job's derived database with these entities, and the ontology if given.
 
@@ -766,7 +768,8 @@ def derived_stage(
     fills its tables (`browl.precache.values`) and the search hook its index (`browl.search`). `types` gives the
     members hook's types query's rows, (individual IRI, class IRI), from which it fills `member`
     (`browl.precache.members`), always with every named individual under the stand-in. `undeclared` gives the IRIs
-    of annotation properties used but not declared (`entity.undeclared`). With `curies`, the job's prefixes are
+    of annotation properties used but not declared (`entity.undeclared`), and `deprecated` the deprecated IRIs
+    (`entity.deprecated`, `browl.precache.deprecated`). With `curies`, the job's prefixes are
     stored, and the CURIEs `names` doesn't give are set from them, as the names hook does (`browl.precache.names`),
     and their local parts indexed, as the search hook does (`browl.search.fill_local_parts`).
     """
@@ -778,6 +781,7 @@ def derived_stage(
         rows = [*([(ontology_iri, derived.EntityType.ONTOLOGY)] if ontology_iri else []), *entities]
         with derived.build(settings.data_dir, meta, build_keys(settings, HOOKS)) as connection:
             insert_entities(rows, mapper, Reserved(), connection, set(undeclared))
+            mark_deprecated(deprecated, connection)
             fill_hash_prefix(connection)
             fill_type_count(connection)
             set_names(connection, names or {})
