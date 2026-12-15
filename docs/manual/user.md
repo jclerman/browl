@@ -20,6 +20,9 @@ many classes and properties of each kind it has, how many axioms and triples, it
 site uses, and its imports. An import that couldn't be loaded is listed in
 red, with the reason, as its entities are missing from the site.
 
+In a wide window, the annotations take the right-hand column, with the well-known ones first: title, description,
+version, license, homepage, then the people who made it. The other panels are stacked on the left.
+
 Long lists show their first few items, then a line such as "25 more values" or "230 more prefixes": click it, or
 focus it and press Enter, to show the rest. The rest are already in the page, so your browser's find-in-page searches
 them too. An import that couldn't be loaded is never folded away.

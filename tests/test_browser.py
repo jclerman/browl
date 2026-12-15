@@ -6554,15 +6554,44 @@ def test_fold_by_keyboard(page: Page, server: LiveServer, monkeypatch: pytest.Mo
     page_until(page, lambda: not rendered(last), "the fold to close")
 
 
-def test_home_panels_top_aligned(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that a home panel isn't stretched to its row's taller one: each is as tall as its content."""
+def test_home_panels_columns(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that wide, the annotations are on the right, the other panels stacked on the left, each its own height."""
     fold_home_lists(monkeypatch)
     page.set_viewport_size(WIDE)
     page.goto(f"{server.url}/example.org/onto")
     page.get_by_role("region", name="Annotations").locator("summary").click()
-    ontology, annotations = (box(page.get_by_role("region", name=name)) for name in ("Ontology", "Annotations"))
+    ontology, annotations, prefixes = (
+        box(page.get_by_role("region", name=name)) for name in ("Ontology", "Annotations", "Prefixes")
+    )
     assert ontology["y"] == annotations["y"]
+    assert ontology["x"] == prefixes["x"] < annotations["x"]
     assert ontology["height"] < annotations["height"] / 2
+    # Prefixes follow the ontology's panel by the grid's gap, not by the annotations' height.
+    assert 0 < prefixes["y"] - (ontology["y"] + ontology["height"]) < 40
+    assert prefixes["y"] + prefixes["height"] < annotations["y"] + annotations["height"]
+
+
+def test_wrapped_name_no_gap(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an annotation property's name that wraps leaves no gap under its first value: it spans its values."""
+    string = IRI(f"{XSD}string")
+    long = IRI(f"{EX}/an-annotation-property-whose-name-is-long-enough-to-wrap-over-several-lines")
+
+    async def fetched(*args: object) -> list[tuple[IRI, AnnotationValue]]:
+        return [(long, LiteralValue(lexical=f"value {i}", datatype=string)) for i in range(3)]
+
+    monkeypatch.setattr(browl.overview, "fetch_annotations", fetched)
+    monkeypatch.setattr(browl.overview, "fetch_value_annotations", no_value_annotations)
+    # It's undeclared, so kept only as the entities hook would give it a row.
+    monkeypatch.setattr(browl.home, "annotation_properties_kept", lambda connection, read: read)
+    page.set_viewport_size(WIDE)
+    page.goto(f"{server.url}/example.org/onto")
+    panel = page.get_by_role("region", name="Annotations")
+    name = box(panel.locator("dt"))
+    first, second, third = (box(panel.locator("dd").nth(i)) for i in range(3))
+    assert name["height"] > 2 * first["height"]  # it wraps
+    assert first["y"] == name["y"]
+    assert second["y"] == first["y"] + first["height"]
+    assert third["y"] == second["y"] + second["height"]
 
 
 # Accessibility: an axe-core scan of every page and state (P-55, U-17)

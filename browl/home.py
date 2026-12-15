@@ -31,6 +31,29 @@ MAX_PREFIXES = 1_000
 """The most prefixes the page lists; an ontology file may declare many more, and the page says how many."""
 
 
+DC = "http://purl.org/dc/elements/1.1/"
+DCTERMS = "http://purl.org/dc/terms/"
+
+HEADER_FIRST = (
+    f"{DCTERMS}title",
+    f"{DC}title",
+    f"{DCTERMS}description",
+    f"{DC}description",
+    "http://www.w3.org/2000/01/rdf-schema#comment",
+    "http://www.w3.org/2002/07/owl#versionInfo",
+    f"{DCTERMS}license",
+    f"{DC}rights",
+    f"{DCTERMS}rights",
+    "http://xmlns.com/foaf/0.1/homepage",
+    f"{DCTERMS}creator",
+    f"{DC}creator",
+    f"{DCTERMS}contributor",
+    f"{DC}contributor",
+)
+"""The ontology annotations the home page shows first, after the name properties, in this order (DESIGN.md §2.8, The
+home page): what it is, its version, its terms of use, where it lives, and who made it. The rest follow by name."""
+
+
 class Home(BaseModel):
     """The home page's data.
 
@@ -139,7 +162,7 @@ async def read_home(request: Request, state: JobState, meta: Meta) -> Home:
         prefix_count=prefix_count,
         triples=state.triples if current else None,
         imports=state.imports if current else None,
-        annotations=annotations_panel(kept, links, settings),
+        annotations=annotations_panel(kept, links, settings, HEADER_FIRST),
         links=links,
     )
 

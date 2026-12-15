@@ -55,8 +55,10 @@
   {% else %}
   <dl class="frame">
     {% for group in panel.groups %}
-    <dt>{{ named_iri(group.property, links) }}</dt>
     {% set shown, folded = VALUE_FOLD.split(group.values) %}
+    {# Its name spans its values' rows (`.frame dt`), so a name that wraps doesn't leave a gap under its first value. #}
+    {% set rows = shown | length + (1 if folded else 0) %}
+    <dt{% if rows > 1 %} style="--values: {{ rows }}"{% endif %}>{{ named_iri(group.property, links) }}</dt>
     {% for value in shown %}
     <dd>{{ annotation_value(value, links) }}{{ axiom_annotations(value.annotations, links) }}</dd>
     {% endfor %}

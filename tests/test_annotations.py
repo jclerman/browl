@@ -165,7 +165,7 @@ def test_page(data_dir: Path, fuseki_url: str, dataset: str, monkeypatch: pytest
         client.portal.call(app.state.jobs.start)
         client.portal.call(app.state.jobs.wait)
         page = client.get("/_browl/hash", params=PANEL).text
-    terms = re.findall(r"<dt>(.*?)</dt>", page)
+    terms = re.findall(r"<dt[^>]*>(.*?)</dt>", page)
     code = '<code dir="ltr">{}</code>'.format
 
     def link(iri: str, name: str | None = None) -> str:

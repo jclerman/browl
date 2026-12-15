@@ -2166,7 +2166,12 @@ as the whole language tag, so the Manchester rendering shows such a literal as w
   IRIs are unchecked, and autoescaping doesn't stop a `javascript:` IRI in an `href`.
 - **The Annotations panel**, as an entity's (above): the ontology IRI's annotation triples, by the same query, so
   `owl:imports` and `owl:versionIRI`, which aren't annotations, aren't in it. Its failure fails only the panel. A
-  property's many values are folded, as on an entity page (U-58).
+  property's many values are folded, as on an entity page (U-58). Its properties come in the entity page's order but
+  for the well-known ones, which follow the name properties, in this order (`browl.home.HEADER_FIRST`): title
+  (`dcterms:`, `dc:`), description (`dcterms:`, `dc:`), `rdfs:comment`, `owl:versionInfo`, license (`dcterms:license`,
+  `dc:rights`, `dcterms:rights`), `foaf:homepage`, creator and contributor (`dcterms:`, `dc:`). What the ontology is,
+  its terms of use and who made it are then on the first screen, ahead of, say, Uberon's OBO settings
+  (`oboInOwl:treat-xrefs-as-*`), which the alphabetical order put first.
 - **A Prefixes panel:** the `prefix` table, which the site's CURIEs use (built in, the ontology file's own, then
   `EXTRA_PREFIXES`; [2.7](#27-display-names)), by name, case-insensitively, the namespaces as text. At most 1,000
   (`MAX_PREFIXES`), then how many more, as a file may declare many; an index in that order (`prefix_name`) lets a
@@ -2202,12 +2207,16 @@ counting every triple by predicate), under 2 s on Uberon and 1 s on RadLex. The 
 count is of the ontology as served: after a reasoning run, the inferred axioms it materialized are counted, and
 the superclass shortcuts it removed aren't.
 
-**Layout:** in windows at least 64rem wide, the panels go two by two: Ontology and Annotations, then Prefixes and
-Imports, Ontology first since it always has something to show; narrower ones stack them in that order. As each panel is
-then at most about half the window, its values wrap at its edge rather than at the measure. Each panel is as tall as
-its content, not stretched to its row's taller one (`align-items: start`), so a short panel isn't a tall empty card.
-With the long lists folded (U-58), the four panels of an ontology such as Uberon are in view, or nearly, in a laptop's
-window. _(P-57)_
+**Layout:** in windows at least 64rem wide, the panels go in two columns: Annotations on the right, and Ontology,
+Prefixes and Imports stacked on the left. The left column's panels have a fixed set of rows or a folded list
+(`LIST_FOLD`), so its height has a cap; the annotations, which have no cap, take the other column alone, and a long
+list of them doesn't space out the panels beside it (they span the left column's rows and a last flexible one, which
+takes their extra height). Narrower windows stack the panels: Ontology first, since it always has something to show,
+then Annotations, Prefixes and Imports. As each panel is then at most about half the window, its values wrap at its
+edge rather than at the measure. Each panel is as tall as its content (`align-items: start`), so a short panel isn't a
+tall empty card. With the long lists folded (U-58), an ontology such as Uberon has all four panels' first rows on its
+first screen in a laptop's window. _(P-57; the two-by-two grid it replaced made the first row as tall as the
+annotations, which pushed Uberon's Prefixes and Imports 1,600px down.)_
 
 The job state's triple counts and imports are the latest job's, so they're shown only when it's the ready generation's
 job; a page served just as a new job starts leaves them out rather than show the new job's. The page's data is a
@@ -3216,7 +3225,7 @@ go into this document.
 | P-48 | Individuals tab on class pages and the navigation bar's list of all individuals, by name with P-45's pager, from one `member` table filled at pre-caching (2.5, 2.8, 2.9, Proposed) | U-18, U-27, U-28 | P-47, P-45 | Done | [#164](https://github.com/jclerman/browl/issues/164) |
 | P-49 | Axiom annotations inline, in muted bordered boxes, after the annotation value or axiom they annotate: on the Overview's panels and every Usage tab line (2.8) | U-35 | P-16, P-27 | Done | [#163](https://github.com/jclerman/browl/issues/163) |
 | P-51 | Pages for every annotation property the ontology uses, declared or not: built-ins without a flag, other undeclared ones marked and warned about at load; links to them from the annotations panel, the Usage tab, search and the API; measure pre-caching and the Usage tab on NCBITaxon, where `rdfs:label` is on about 3 M classes (2.3, 2.5, 2.8) | U-2, U-55 | P-10, P-16, P-27 | Done | [#243](https://github.com/jclerman/browl/issues/243) |
-| P-57 | Fold long lists: an annotation property's many values, on the home page and entity pages, and the home page's prefixes and imports, the dropped imports never; native `<details>`, the rest in the page; home panels each as tall as their content (2.8) | U-1, U-58 | P-16, P-17 | Done | [#283](https://github.com/jclerman/browl/issues/283) |
+| P-57 | Fold long lists: an annotation property's many values, on the home page and entity pages, and the home page's prefixes and imports, the dropped imports never; native `<details>`, the rest in the page; home panels in two columns, the annotations alone on the right, the well-known ones first, each panel as tall as its content (2.8) | U-1, U-58 | P-16, P-17 | Done | [#283](https://github.com/jclerman/browl/issues/283) |
 
 ### Phase 5: Search, caching, auth
 

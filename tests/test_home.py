@@ -159,9 +159,10 @@ def test_annotations(annotations: list[str], client: TestClient) -> None:
     """Check that the ontology's annotations are in the annotations panel, name properties first, IRIs linked."""
     text = client.get("/onto").text
     assert '<h2 id="annotations-heading">Annotations</h2>' in text
-    # The name properties first, then the others by the name shown: here the IRI, as it has no label.
-    label, note, comment = (text.index(each) for each in ("The Onto", f"{ONTOLOGY}#note", "An &lt;example&gt;."))
-    assert label < note < comment
+    # The name properties first, then the well-known ones (`HEADER_FIRST`), here `rdfs:comment`, then the others by the
+    # name shown: here the IRI, as it has no label.
+    label, comment, note = (text.index(each) for each in ("The Onto", "An &lt;example&gt;.", f"{ONTOLOGY}#note"))
+    assert label < comment < note
     assert f'<dd><a href="/onto#A"><bdi>{ONTOLOGY}#A</bdi></a></dd>' in text
 
 
@@ -352,10 +353,10 @@ def test_annotations_from_fuseki(fuseki_url: str, monkeypatch: pytest.MonkeyPatc
             ready(app, client, derived_stage([*ENTITIES, (title, EntityType.ANNOTATION_PROPERTY)], ONTOLOGY, "x"))
             text = client.get("/onto").text
     panel = text[text.index('<h2 id="annotations-heading">') : text.index('<h2 id="imports-heading">')]
-    assert re.findall(r"<dt>(.*?)</dt>", panel) == [
+    assert re.findall(r"<dt[^>]*>(.*?)</dt>", panel) == [
         '<a href="/purl.org/dc/terms/title"><bdi>http://purl.org/dc/terms/title</bdi></a>',
-        '<code dir="ltr">owl:versionInfo</code>',
         '<code dir="ltr">rdfs:comment</code>',
+        '<code dir="ltr">owl:versionInfo</code>',
     ]
 
 
@@ -378,7 +379,7 @@ def test_prefixes(annotations: list[str], app: FastAPI, monkeypatch: pytest.Monk
     text = page(app, _with_rows(ontology_stage(), "prefix", PREFIXES))
     panel = text[text.index('<h2 id="prefixes-heading">') :].split("</section>")[0]
     names = [f'<code dir="ltr">{name}:</code>' for name in PREFIX_NAMES]
-    assert re.findall(r"<dt>(.*?)</dt>", panel) == names[:most]
+    assert re.findall(r"<dt[^>]*>(.*?)</dt>", panel) == names[:most]
     assert ("more.</p>" in panel) == (most < len(PREFIXES))
     if most == 2:
         assert '<p class="note">And 3 more.</p>' in panel

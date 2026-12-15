@@ -1142,9 +1142,11 @@ code {
   max-width: var(--measure);
 }
 
-/* The panels: one above the other, else two by two, the ontology's metadata first, as it always has some. A panel is
-   as tall as its own content, not its row's taller one, so a long one doesn't leave a tall empty card beside it. A
-   panel's values wrap at its edge, not at the measure: two side by side are about as wide as the measure each. */
+/* The panels: one above the other, the ontology's metadata first, as it always has some; else in two columns, the
+   annotations on the right, and the rest, whose length has a cap (`LIST_FOLD`), stacked on the left. A panel is as
+   tall as its own content: the annotations span the left column's rows and a last flexible one, which takes their
+   extra height, so a long list doesn't space out the panels beside it. A panel's values wrap at its edge, not at the
+   measure: two side by side are about as wide as the measure each. */
 
 .home-panels {
   display: grid;
@@ -1163,7 +1165,28 @@ code {
 
 @media (min-width: 64rem) {
   .home-panels {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template:
+      "ontology annotations" auto
+      "prefixes annotations" auto
+      "imports annotations" auto
+      ". annotations" 1fr
+      / minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .home-panels .ontology {
+    grid-area: ontology;
+  }
+
+  .home-panels .annotations {
+    grid-area: annotations;
+  }
+
+  .home-panels .prefixes {
+    grid-area: prefixes;
+  }
+
+  .home-panels .imports {
+    grid-area: imports;
   }
 }
 
@@ -1675,6 +1698,12 @@ a.pager-arrow:focus-visible {
   margin-top: var(--frame-gap);
 }
 
+/* A name that knows how many values it has (`--values`) spans their rows, so when it wraps, the extra lines go under
+   its later values rather than leaving a gap under its first. */
+.frame dt {
+  grid-row-end: span var(--values, 1);
+}
+
 /* An individual's property assertions: their section's label across both columns, then each property's name, nested
    under it, with its values (DESIGN.md §2.8). */
 .frame dt.frame-heading {
@@ -1877,6 +1906,10 @@ details.list-fold[open] > summary {
   .frame dt,
   .frame dd {
     grid-column: 1;
+  }
+
+  .frame dt {
+    grid-row-end: auto;
   }
 
   .frame dt:not(:first-child) + dd {
