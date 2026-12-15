@@ -6,8 +6,8 @@ How browl compares with other tools for hosting an ontology: EBI's [OLS4](https:
 speed (loading and in use) and resource requirements. The measurements, and how to rerun them, are in
 [`research/S-5/`](../research/S-5/README.md).
 
-> **Draft.** The feature matrix has its rows and grading rules but no grades yet. The summary and the speed and
-> resource tables come with S-5b's measurements.
+> **Draft.** The feature matrix has its rows and grading rules but no grades yet, and the speed section defines what's
+> timed. The summary and the speed and resource tables come with S-5b's measurements.
 
 ## Summary
 
@@ -151,9 +151,48 @@ graded.
 
 ## Speed
 
-To come with S-5b: page loads in a browser (cold and warm, single-user and under load), the same pages' server
-times, search and autocomplete. browl has no page cache yet (P-21), so its warm figures are the baseline for measuring
-the cache's effect.
+Results to come with S-5b. What's timed is defined first, so both tools are measured the same way.
+
+### Entity page loads
+
+Each tool's entity page is timed in a browser (headless Chromium, driven by Playwright), from the start of navigation
+until a marker element is visible: a measure of when a visitor sees the content, whatever renders it. browl renders on
+the server, and OLS4 in the browser from API calls, so timing only the server would favor browl.
+
+browl puts an entity's own content and its usage on separate tabs, and OLS4 puts both on one page. So the two are
+timed separately, to show where each approach is faster:
+
+| Metric | browl | OLS4 |
+| --- | --- | --- |
+| **Overview ready** | The page's Overview panel is shown. | The entity's own section (its annotations and axioms) is shown. |
+| **Usage ready, direct** | The Usage tab's own URL is shown, with its first page of axioms. | The "Related from" section is shown, on the same page load. |
+| **Usage ready, from the Overview** | The Usage tab is clicked once the Overview is ready, and its panel replaces the Overview's. Reported as the swap alone, and as Overview ready plus the swap. | Not applicable: the usage is already on the page. |
+| **Tree ready** | The hierarchy column is shown. | The class tree is shown. |
+| **Usage count shown** | The Usage tab's label shows its count, which loads after the page. | Not applicable. |
+
+- **What counts as shown.** A section is ready when its first screen of content is visible, not when every part of it
+  has loaded. browl shows the first 50 axioms of an entity's usage, and OLS4 fetches every page of "Related from"
+  before showing it; the results record how much each one shows by then.
+- **Deferred work is timed, not hidden.** Content either tool loads after the page, such as browl's Usage count and
+  OLS4's tree, is timed as its own metric, so deferring work doesn't make a page look faster than it is.
+- **Cold and warm.** Cold is the first view of each page after the stacks start; warm repeats the same pages. browl
+  has no page cache yet (P-21), so its warm figures reflect only the store's and the operating system's caches, and
+  are the baseline for measuring the cache's effect.
+- **One visitor and many.** Each page is timed with one browser alone, then with others loading pages at the same
+  time.
+- **Same entities.** Both tools load the same classes: S-5a's hub classes and a random sample from a fixed seed.
+
+### Server times
+
+The same entities' HTTP responses are also timed without a browser: browl's whole page as `scripts/benchmark_queries.py`
+times it, and the API calls OLS4's page makes, as S-5a's `pageload.py` does. Together with the browser times, these
+split each page's time between the server and the browser.
+
+### Search times
+
+Autocomplete and the full search results page, timed over HTTP for the same queries in both tools, as
+[`BENCHMARKS.md`](BENCHMARKS.md) times browl's: every two-letter query from a fixed set of letters, and random
+three-letter queries.
 
 ## Resource requirements
 
