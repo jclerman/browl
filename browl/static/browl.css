@@ -1325,16 +1325,28 @@ code {
   margin: 0;
 }
 
-.type-badge {
+/* A type's badge, and a deprecated entity's mark (U-46; `links.html`), after its types: in the amber of a warning, as a
+   type badge is in the accent. */
+.type-badge,
+.deprecated-badge {
   padding: 0 0.45em;
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
-  color: var(--accent);
   font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.04em;
   line-height: 1.6;
   text-transform: uppercase;
+}
+
+.type-badge {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--accent);
+}
+
+.deprecated-badge {
+  background: var(--active-bg);
+  color: var(--active-fg);
+  white-space: nowrap;
 }
 
 /* An undeclared annotation property's mark (U-55; `links.html`), by its type and on its row in a tree: outlined and
@@ -1346,21 +1358,6 @@ code {
   color: var(--muted);
   font-size: var(--text-xs);
   line-height: 1.5;
-  white-space: nowrap;
-}
-
-/* A deprecated entity's mark (U-46; `links.html`), after its types: in the amber of a warning, as a type badge is in
-   the accent. */
-.deprecated-badge {
-  padding: 0 0.45em;
-  border-radius: var(--radius-sm);
-  background: var(--active-bg);
-  color: var(--active-fg);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  line-height: 1.6;
-  text-transform: uppercase;
   white-space: nowrap;
 }
 

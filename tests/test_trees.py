@@ -62,8 +62,11 @@ CLASS_EDGES = [
 NAMES = {name: name for name in CLASSES} | {"Alias": "Alias", "Same": "same"}  # sorted case-insensitively
 
 
-def tree_stage() -> object:
-    """Return a stage that builds the classes, object properties `p` > `q`, no data properties, and `NOTES`."""
+def tree_stage(deprecated: Sequence[str] = ()) -> object:
+    """Return a stage that builds the classes, object properties `p` > `q`, no data properties, and `NOTES`.
+
+    `deprecated` gives the deprecated IRIs.
+    """
     entities = [(ex(name), EntityType.CLASS) for name in CLASSES]
     entities += [(ex(f"kid{n}"), EntityType.CLASS) for n in range(KIDS)]
     entities += [(THING, EntityType.CLASS)]
@@ -75,7 +78,7 @@ def tree_stage() -> object:
     names: dict[str, tuple[str | None, str | None]] = {ex(n): (name, None) for n, name in NAMES.items()}
     names |= {ex(f"kid{n}"): (kid(n), None) for n in range(KIDS)}
     names |= {ex(f"note{n}"): (f"note {n:03}", None) for n in range(NOTES)}
-    return derived_stage(entities, names=names, edges=edges)
+    return derived_stage(entities, names=names, edges=edges, deprecated=deprecated)
 
 
 @dataclass

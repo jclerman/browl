@@ -8,7 +8,7 @@ import logging
 import os
 import re
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -146,10 +146,10 @@ SUB_PROPERTIES = [(ex("short"), LABEL)]
 TYPES = [(ex("rex"), ex("Top")), (ex("fido"), ex("Top")), (ex("rex"), HASH)]
 
 
-def load(client: TestClient, app: FastAPI) -> None:
-    """Run a load job whose derived database holds the test ontology."""
+def load(client: TestClient, app: FastAPI, deprecated: Sequence[str] = ()) -> None:
+    """Run a load job whose derived database holds the test ontology, with these IRIs deprecated."""
     stage = derived_stage(ENTITIES, ex("onto"), "Onto", names=NAMES, edges=EDGES, annotation_values=VALUES, types=TYPES,
-                           sub_properties=SUB_PROPERTIES)  # fmt: skip
+                           sub_properties=SUB_PROPERTIES, deprecated=deprecated)  # fmt: skip
     app.state.jobs.register(Stage.PRE_CACHING, stage)
     client.portal.call(app.state.jobs.start)
     client.portal.call(app.state.jobs.wait)
@@ -867,6 +867,24 @@ def test_undeclared_annotation_properties(app: FastAPI) -> None:
         roots = get(client, "tree/annotation-properties/roots")["items"]
         assert [(root["iri"], root["undeclared"]) for root in roots] == [(ex("note"), False), (comment, False)]
         assert get(client, "ontology")["entity_counts"] == {"annotation-property": 2}
+
+
+def test_deprecated(app: FastAPI, overview: None) -> None:
+    """Check that the API marks deprecated entities (U-46).
+
+    In a header, a class's individuals and their types, a search hit, and an `entities` map.
+    """
+    with TestClient(app) as client:
+        load(client, app, deprecated=[ex("Top"), ex("rex"), HASH])
+        assert get(client, "entity", iri=ex("Top"))["deprecated"] is True
+        assert get(client, "entity", iri=ex("Left"))["deprecated"] is False
+        fido, rex = get(client, "class/individuals", iri=ex("Top"))["items"]
+        assert (fido["deprecated"], rex["deprecated"]) == (False, True)
+        assert [(each["iri"], each["deprecated"]) for each in rex["types"]] == [(HASH, True)]
+        [hit] = get(client, "search", q="heart")["items"]
+        assert (hit["iri"], hit["deprecated"]) == (ex("Top"), True)
+        entities = get(client, "entity/axioms", iri=HASH)["entities"]
+        assert (entities[ex("Top")]["deprecated"], entities[ex("p")]["deprecated"]) == (True, False)
 
 
 def test_more_equivalents(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

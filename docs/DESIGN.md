@@ -95,6 +95,7 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 | **U-41** · Each class page can list similar classes, ranked by similarity computed from the ontology's structure (graph embeddings of its axioms and hierarchies), at least as an option alongside any similarity from label text. | Later |
 | **U-42** · The main content of the pages is also available as JSON from a read-only API: an entity's header, annotations, logical axioms, direct parents and children, and Usage, plus search and the ontology's metadata. It returns the same data the pages show, from the same functions (see [2.13](#213-url-space-for-the-services-own-pages)). | v1 |
 | **U-56** · The hierarchy trees and the hierarchy column can hide deprecated entities (U-46), at a visitor's choice. _(P-39 left it Later)_ | Later |
+| **U-57** · Search can be filtered by deprecation (U-46): only current entities, or only deprecated ones. The search index holds the flag in its keys (2.6, rule 8), so the filter needs no join. _(P-39's review)_ | Later |
 | **U-43** · Ontology diff: show how two versions of an ontology differ, with each change in its local graph context. A new area of work, with its own requirements and open questions in [ONTOLOGY-DIFF.md](ONTOLOGY-DIFF.md). | Later |
 
 ### 1.3 Admin requirements
@@ -882,15 +883,12 @@ sort.
 
 **Deprecation** _(P-39, U-46)_. The deprecation hook (`browl.precache.deprecated`), right after the entities hook,
 sets `entity.deprecated` from one bulk query of every `owl:deprecated` annotation assertion on an IRI, in the ontology
-or its imports (`deprecated.rq`). A value is true if it's `"true"` or `"1"` as an `xsd:boolean`, or a plain
-(`xsd:string`) `"true"`, case ignored; anything else, a language-tagged string included, isn't. Only assertions on the
-entity's IRI count: an `owl:deprecated` that annotates an axiom has a blank subject, and isn't read. Deprecation is
-per IRI, so every pun of an IRI shares it, and an IRI with a true value and a false one is deprecated. The query
-filters nothing but the subject; the values are tested, and repeats dropped, in Python. Pages read the flag with the
-entity, so no page or tree node queries Fuseki for it. Measured on S-4's stores (`browl-fuseki`, the dev stack's
-heap), the query and the test took 16 ms on Uberon, for 1,392 assertions, and 7 ms on NCBITaxon, for 50, warm (152
-ms and 90 ms cold); marking them in `entity` took 21 ms and 1.4 ms. Every value in both is `true`. The column costs
-about a byte a row.
+or its imports (`deprecated.rq`); an axiom's annotation, with a blank subject, isn't read. A value is true if it's
+`"true"` or `"1"` as an `xsd:boolean`, surrounding whitespace ignored, or a plain `"true"` (`xsd:string` or
+`rdf:PlainLiteral`), case ignored; anything else, a language-tagged string included, isn't. Deprecation is per IRI, so
+every pun of an IRI shares it, and one true value makes it deprecated. Measured on S-4's stores (`browl-fuseki`, the
+dev stack's heap), the query and the test took 16 ms on Uberon, for 1,392 assertions, and 7 ms on NCBITaxon, for 50,
+warm (152 ms and 90 ms cold); marking them in `entity` took 21 ms and 1.4 ms.
 
 **The ontology's IRI** comes from the default graph only, the ontology without its imports: an `owl:Ontology` IRI that
 nothing there imports, since an OFN upload's converted Turtle may declare the ontologies it imports. If several remain,
@@ -1106,12 +1104,12 @@ values, and ranking shorter values first means sorting them all, as no index is 
 _(Q8)_
 
 - **The table's key is the ranking's order within a lane:** (type, property, language rank, word, length, normalized
-  value, value, entity, word start). Each (type, property, language rank, word) group is a _lane_, listed with its
-  longest value in `search_lane`. The property is its id in `search_property`, and a query orders the lanes (below).
-  Language ranks are by `LANGUAGE_RANKING` as built, which the hook's build key covers; languages that rank alike (e.g.
-  unlisted ones) share a rank, so of an entity's value in two such languages one row is kept. A value that normalizes to
-  nothing (only whitespace or combining marks) isn't indexed, as no query matches it. Lengths and cuts are computed in
-  Python, as SQLite's `length()` stops at a NUL.
+  value, value, deprecated (rule 8), entity, word start). Each (type, property, language rank, word) group is a _lane_,
+  listed with its longest value in `search_lane`. The property is its id in `search_property`, and a query orders the
+  lanes (below). Language ranks are by `LANGUAGE_RANKING` as built, which the hook's build key covers; languages that
+  rank alike (e.g. unlisted ones) share a rank, so of an entity's value in two such languages one row is kept. A value
+  that normalizes to nothing (only whitespace or combining marks) isn't indexed, as no query matches it. Lengths and
+  cuts are computed in Python, as SQLite's `length()` stops at a NUL.
 - **Any word** (U-19, P-41). Besides its row for the whole value, each value gets a _word row_ for each later word
   start: its key is the normalized value from that word on, and it stores the word's offset in the normalized value
   (`word_start`), so a hit can mark the word in the whole value, which it shows. A word starts where a non-alphanumeric
@@ -1272,12 +1270,12 @@ query searches (they aren't values), but only of the types it allows; the JSON A
     matched in memory, from `prefix` as `SqliteSearch` keeps it, so text that starts none seeks nothing. The case rule
     is the colon's, per prefix: case counts, but a prefix the text starts only with case ignored is taken if no other
     prefix differs from it only in case (`RDF` completes `rdf:` and `rdfs:`; `EX` completes neither `ex:` nor `Ex:`).
-  - **The local part** matches as a value's later word does: normalized the same way (`browl.names.normalize`, so
-    case and accents are ignored, `comm` finding `rdfs:comment` and `ncbitaxon_96` `obo:NCBITaxon_9606`), from its
-    start. It isn't split into further words: `9606` doesn't find `obo:NCBITaxon_9606`, though it finds
-    `NCBITaxon:9606` with `EXTRA_PREFIXES` giving `NCBITaxon`. `search_local_part` (type, normalized local part,
-    entity), filled by the search hook from `entity.curie`, holds them in key order, so each type allowed is one seek,
-    merged, ordered by local part as completions are by CURIE.
+  - **The local part** matches as a value's later word does: normalized the same way (`browl.names.normalize`, so case
+    and accents are ignored, `comm` finding `rdfs:comment` and `ncbitaxon_96` `obo:NCBITaxon_9606`), from its start. It
+    isn't split into further words: `9606` doesn't find `obo:NCBITaxon_9606`, though it finds `NCBITaxon:9606` with
+    `EXTRA_PREFIXES` giving `NCBITaxon`. `search_local_part` (type, normalized local part, deprecated, entity), filled
+    by the search hook from `entity.curie`, holds them in key order, so each type allowed is one seek, merged, ordered
+    by local part as completions are by CURIE.
   - **Why after the values:** a few letters start a prefix whose CURIEs are most of the ontology, so ranked with
     whole values (rule 2), `o` would list `obo:NCBITaxon_…` above every label starting with "O". A local part is a
     later word, but of no property, so it ranks after every property's word lanes (rule 3); the prefix completions,
@@ -1307,10 +1305,24 @@ query searches (they aren't values), but only of the types it allows; the JSON A
    same tier (rules 1–5), by the same value, or CURIE, or CURIE's local part. Only among those, so it never drops
    below a worse match. _(P-39)_
 
-IRIs whose best matches still tie keep an order that's arbitrary, but the same for every query. A query that has
-enough results reads on through the matches that tie with its last one, so rule 8 orders them all, and a page's
-results don't depend on its size (`browl.search.search`). Each match reads `entity.deprecated` with its IRI, so rule
-8 costs no query of its own; only an ontology with many entities sharing one value reads more for it.
+IRIs whose best matches still tie keep an order that's arbitrary, but the same for every query.
+
+**Rule 8 is in the keys** _(P-39)_: `search_value` and `search_local_part` hold `entity.deprecated` after the value
+or local part, so each lane and length, and each local part, is read already ranked, and a query still stops once it
+has enough, whatever its page size or offset. A CURIE is one IRI's, so completions by CURIE never tie. A first version
+kept the index's order and read on through the matches tied with a page's last, to sort them: on NCBITaxon,
+`PMID:7857801` (`hasDbXref`, 4,521 taxa) read all of them for 10 suggestions. Measured on NCBITaxon, built from S-4's
+store with every hook, `hasDbXref` chosen; p50 / p95 of 20 runs, read-on → keys:
+
+| Query | Autocomplete (10) | Results page (50, counted to 1,051) |
+| --- | --- | --- |
+| `PMID:7857801` (exact) | 15.9 / 25.7 → 0.09 / 0.15 ms | 16.0 / 25.9 → 1.7 / 2.0 ms |
+| `PMID:785780` (prefix) | 16.5 / 26.6 → 0.11 / 0.13 ms | 16.3 / 24.8 → 1.9 / 2.3 ms |
+
+The first, cold, suggestion took 363 ms with the read-on and 3 ms now; the hits are the same. The column adds 13 MiB to
+`search_value` (957 → 970 MiB) and 3 MiB to `search_local_part` (104 → 108 MiB), and the search hook took 80 s
+against 90 s before, within run-to-run noise. The flag in the keys also lets a later filter by deprecation (U-57) read
+it from the rows a query already reads.
 
 Results are grouped per IRI: an IRI appears once, with its best-matching value shown, and a punned IRI is one result
 listing its types, as it has one page. A query matches the start of the whole value or of a later word; leading
@@ -2507,8 +2519,8 @@ too (P-38), and the JSON API's (P-33).
   looking at. The query's match is marked (`<mark>`) in whichever is shown: the shortest part of the value that
   normalizes to the query, from its start, or for a word match from the word's (§2.6). A word matched past the text
   shown (100 characters) is shown from that word on, after "…". Its types are in a column on the right; a punned IRI
-  lists each. A deprecated entity's name is struck through (Deprecated entities, below), and ranks after the others that
-  match as well (2.6, rule 8). The results page shows hits as a table (P-42): the value and name as above, then the
+  lists each. A deprecated entity's name is struck through (Deprecated entities, below); it ranks by 2.6's rule 8. The
+  results page shows hits as a table (P-42): the value and name as above, then the
   CURIE, else IRI, muted, then the label of the property the value is from ("CURIE" or "IRI" for a match by either,
   P-52), then the types, on one line where the screen is wide enough, rather than in a tooltip, which the keyboard and
   touch screens can't reach; on a narrow one, each hit's cells wrap as one block, the names on a line of their own. The
@@ -2691,8 +2703,6 @@ and suggestions. Each name goes through one macro, `link_name` in `templates/lin
 - **Header:** the entity page's header has a "Deprecated" badge after its types, in the amber of a warning
   (`--active-bg`, `--active-fg`, 6.9:1 and 8.6:1), and the types' tooltip ends "· Deprecated". `owl:deprecated` stays
   listed in the Annotations panel.
-- **Search:** deprecated entities rank after the others whose best matches tie with theirs, not below worse matches
-  (2.6, rule 8).
 - **JSON API:** every entity it names with a link (`LinkedEntity`: the header, nodes, individuals, search results;
   `EntityLink`; the `entities` maps) has `deprecated`.
 - **Counts** are unchanged: a deprecated entity stays in its hierarchy, and is counted (U-7, U-8). Hiding deprecated
@@ -3185,7 +3195,7 @@ go into this document.
 | P-17 | Ontology home page, with the dropped-imports warning and the triple counts the job state keeps (P-8); link the ontology and version IRIs only if `http` or `https` (`browl.derived.Meta`) | U-1 | P-14 | Done | [#30](https://github.com/jclerman/browl/issues/30) |
 | P-18 | Hierarchy trees with lazy loading (htmx) and keyboard support | U-7, U-17 | P-12, P-14 | Done | [#31](https://github.com/jclerman/browl/issues/31) |
 | P-38 | Hierarchy column on entity pages: the entity's ancestors as one merged tree, each drawn once, and its direct children, from P-18's nodes (2.9) | U-45 | P-16, P-18 | Done | [#120](https://github.com/jclerman/browl/issues/120) |
-| P-39 | Deprecated entities struck through, with a text equivalent, wherever pages name them: tree pages, the hierarchy column, every entity link and search results; a "Deprecated" badge in the entity page's header; search ranks them after the others that match as well; from a flag stored at pre-caching, from one bulk query (2.5, 2.6, 2.9). Hiding them is Later (U-56) | U-46 | P-18 | Done | [#123](https://github.com/jclerman/browl/issues/123) |
+| P-39 | Deprecated entities struck through wherever pages name them, with a badge on their pages, and ranked after equal search matches (2.5, 2.6, 2.9) | U-46 | P-18 | Done | [#123](https://github.com/jclerman/browl/issues/123) |
 | P-40 | Tree URLs name open nodes by CURIE, else IRI, about 4× shorter; an index on `entity.curie` (2.9, 2.13) | U-17 | P-18 | To do | [#125](https://github.com/jclerman/browl/issues/125) |
 | P-27 | Usage tab on entity pages: the blank-node owner map, streaming up to 20 K usages per request, and the usage table built in the background after a load (2.5, 2.8) | U-26 | P-9, P-16, S-4, S-7 | Done | [#41](https://github.com/jclerman/browl/issues/41) (sub-issues [#108](https://github.com/jclerman/browl/issues/108), [#109](https://github.com/jclerman/browl/issues/109), [#110](https://github.com/jclerman/browl/issues/110)) |
 | P-45 | Shared results pager: one pager model and macro for the Usage tab and the search results page, htmx optional; on the results page at the top, with "Page n of N", a form to go to any page, and the number of results counted up to `MAX_OFFSET + PAGE_SIZE + 1` IRIs, not by the autocomplete; measure the count's cost on NCBITaxon (2.6, 2.9) | U-10, U-17, U-26 | P-20, P-27, P-41 | Done | [#139](https://github.com/jclerman/browl/issues/139) |

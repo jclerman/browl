@@ -189,12 +189,12 @@ class EntityRef(Documented, BaseModel):
 
 
 def entity_refs(iris: Iterable[str], links: Mapping[str, EntityLink]) -> dict[str, EntityRef]:
-    """Return an `entities` map: each IRI's name and page, by IRI, from the links read for them."""
-    refs = {}
-    for iri in iris:
-        link = links.get(iri) or no_link(iri)
-        refs[iri] = EntityRef(name=shown_name(iri, links), href=link.href, deprecated=link.deprecated)
-    return refs
+    """Return an `entities` map: each IRI's name, page and deprecation, by IRI, from the links read for them."""
+    found = {iri: links.get(iri) or no_link(iri) for iri in iris}
+    return {
+        iri: EntityRef(name=shown_name(iri, links), href=link.href, deprecated=link.deprecated)
+        for iri, link in found.items()
+    }
 
 
 class IRIValue(Documented, BaseModel):

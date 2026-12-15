@@ -42,7 +42,7 @@ from pydantic_core import CoreSchema
 
 from browl.documented import Documented
 from browl.names import BUILTIN_PREFIXES
-from browl.rdf import IRI, RDF, XSD, XSD_LEXICAL_FORMS, XSD_STRING
+from browl.rdf import IRI, RDF, RDF_PLAIN_LITERAL, XSD, XSD_LEXICAL_FORMS, XSD_STRING
 
 STANDARD_PREFIXES = {BUILTIN_PREFIXES[prefix]: prefix for prefix in ("xsd", "rdf", "rdfs", "owl")}
 """The standard vocabularies' namespaces, and the prefix each IRI in them is shown with."""
@@ -658,7 +658,7 @@ class AnonymousIndividual(Node):
         yield Token(TokenKind.BLANK_NODE, self.id)
 
 
-_PLAIN = frozenset({XSD_STRING, f"{RDF}PlainLiteral"})
+_PLAIN = frozenset({XSD_STRING, RDF_PLAIN_LITERAL})
 """Datatypes whose literals are written quoted, without a datatype."""
 _FLOAT = f"{XSD}float"
 

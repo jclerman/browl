@@ -13,7 +13,7 @@ import sqlite3
 import threading
 import time
 import urllib.parse
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -4022,10 +4022,10 @@ TOP_AND_BIG = urllib.parse.urlencode([("open", f"{EX}/Top"), ("open", f"{EX}/Big
 """The query that opens `Top` and its child `Big`, which has two and a half pages of children."""
 
 
-def serve_trees(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
-    """Return a live server with `tests.test_trees`' hierarchies loaded."""
+def serve_trees(live_server: Callable[[FastAPI], LiveServer], deprecated: Sequence[str] = ()) -> LiveServer:
+    """Return a live server with `tests.test_trees`' hierarchies loaded, with these IRIs deprecated."""
     server = live_server(make_app())
-    server.app.state.jobs.register(Stage.PRE_CACHING, tree_stage())
+    server.app.state.jobs.register(Stage.PRE_CACHING, tree_stage(deprecated))
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
     return server
@@ -5107,10 +5107,10 @@ def test_column_elided_rows_stick(page: Page, deep: LiveServer) -> None:
 SUGGEST = re.compile(r"/_browl/search\?suggest=1")
 
 
-def serve_search(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
-    """Return a live server with `tests.test_search_page`' names loaded and indexed."""
+def serve_search(live_server: Callable[[FastAPI], LiveServer], deprecated: Sequence[str] = ()) -> LiveServer:
+    """Return a live server with `tests.test_search_page`' names loaded and indexed, with these IRIs deprecated."""
     server = live_server(make_app(NAME_PROPERTIES=["rdfs:label", SYNONYM]))
-    server.app.state.jobs.register(Stage.PRE_CACHING, search_stage())
+    server.app.state.jobs.register(Stage.PRE_CACHING, search_stage(deprecated))
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
     return server
@@ -6613,9 +6613,11 @@ def open_folded(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch:
 
 @scans("tree")
 def open_tree(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Open the classes' tree page, with nodes open and a "show more" link."""
-    page.goto(f"{serve_trees(serve).url}/_browl/tree/classes?{TOP_AND_BIG}")
+    """Open the classes' tree page, with nodes open and a "show more" link, and two deprecated nodes struck through."""
+    server = serve_trees(serve, deprecated=[f"{EX}/Big", f"{EX}/kid1"])
+    page.goto(f"{server.url}/_browl/tree/classes?{TOP_AND_BIG}")
     expect(tree_item(page, kid(0))).to_be_visible()
+    expect(page.locator(".tree-row [role=treeitem] s")).to_have_count(2)
 
 
 @scans("hash IRI")
@@ -6634,9 +6636,11 @@ def open_choose(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch:
 
 @scans("search results")
 def open_search(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Open a search's results, with filters and a pager."""
-    page.goto(f"{serve_search(serve).url}/_browl/search?q=item&type=class")
+    """Open a search's results, with filters, a pager, and two deprecated entities struck through."""
+    server = serve_search(serve, deprecated=[f"{EX}/item1", f"{EX}/item2"])
+    page.goto(f"{server.url}/_browl/search?q=item&type=class")
     expect(page.get_by_role("navigation", name="Result pages")).to_be_visible()
+    expect(page.locator(".hit-name s")).to_have_count(2)
 
 
 @scans("autocomplete")

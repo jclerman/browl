@@ -113,12 +113,13 @@ CREATE TABLE search_value (
     length INTEGER NOT NULL,
     normalized TEXT NOT NULL,
     value TEXT NOT NULL,
+    deprecated INTEGER NOT NULL,
     entity INTEGER NOT NULL,
     normalized_rest TEXT,
     value_rest TEXT,
     language TEXT,
     word_start INTEGER NOT NULL,
-    PRIMARY KEY (type, property, language_rank, word, length, normalized, value, entity, word_start)
+    PRIMARY KEY (type, property, language_rank, word, length, normalized, value, deprecated, entity, word_start)
 ) WITHOUT ROWID;
 CREATE TABLE search_lane (
     type TEXT NOT NULL,
@@ -131,8 +132,9 @@ CREATE TABLE search_lane (
 CREATE TABLE search_local_part (
     type TEXT NOT NULL,
     normalized TEXT NOT NULL,
+    deprecated INTEGER NOT NULL,
     entity INTEGER NOT NULL,
-    PRIMARY KEY (type, normalized, entity)
+    PRIMARY KEY (type, normalized, deprecated, entity)
 ) WITHOUT ROWID;
 CREATE TABLE common_value (
     property INTEGER NOT NULL,

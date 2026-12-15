@@ -21,7 +21,7 @@ import httpx2
 
 from browl.rdf import (
     IRI,
-    XSD,
+    XSD_BOOLEAN,
     Literal,
     RDFSyntaxError,
     Term,
@@ -64,7 +64,7 @@ _HTTP_TIMEOUT = httpx2.Timeout(QUERY_TIMEOUT_S, read=STREAM_READ_TIMEOUT_S)
 # Fuseki's datasets have plain names; anything else could reach other endpoints, such as the unauthenticated admin
 # protocol's under "/$/".
 _DATASET = re.compile(r"[A-Za-z0-9_-]+")
-_END = Literal("true", f"{XSD}boolean")  # the value of `END_VARIABLE` in a bulk result's last row
+_END = Literal("true", XSD_BOOLEAN)  # the value of `END_VARIABLE` in a bulk result's last row
 
 
 class SparqlError(Exception):

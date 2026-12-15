@@ -1,9 +1,14 @@
+{# A name given as the caller's body, struck through if its entity is deprecated (U-46), and then followed by a
+   visually hidden "(deprecated)", as screen readers don't read the strikethrough. #}
+{% macro struck(deprecated) -%}
+{%- if deprecated %}<s>{{ caller() }}</s><span class="visually-hidden"> (deprecated)</span>
+{%- else %}{{ caller() }}{% endif -%}
+{%- endmacro %}
+
 {# An entity's name (`browl.links.EntityLink`), isolated from the text around it, since labels can hold bidirectional
-   overrides. A deprecated entity's is struck through (U-46), and followed by a visually hidden "(deprecated)", as
-   screen readers don't read the strikethrough. #}
+   overrides, and struck through if it's deprecated (`struck`). #}
 {% macro link_name(link) -%}
-{%- if link.deprecated %}<s><bdi>{{ link.name }}</bdi></s><span class="visually-hidden"> (deprecated)</span>
-{%- else %}<bdi>{{ link.name }}</bdi>{% endif -%}
+{%- call struck(link.deprecated) %}<bdi>{{ link.name }}</bdi>{% endcall -%}
 {%- endmacro %}
 
 {# An entity a page mentions (`browl.links.EntityLink`): a link to its page, labeled with its name (`link_name`), or

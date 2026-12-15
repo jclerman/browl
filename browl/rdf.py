@@ -14,13 +14,16 @@ from typing import Any, ClassVar, Self
 from pydantic import GetCoreSchemaHandler
 from pydantic_core import CoreSchema, core_schema
 
+# Namespaces, and the IRIs of datatypes browl handles by name.
 XSD = "http://www.w3.org/2001/XMLSchema#"
 XSD_STRING = f"{XSD}string"
+XSD_BOOLEAN = f"{XSD}boolean"
 RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 RDFS = "http://www.w3.org/2000/01/rdf-schema#"
 OWL = "http://www.w3.org/2002/07/owl#"
 RDF_LANG_STRING = f"{RDF}langString"
 RDF_DIR_LANG_STRING = f"{RDF}dirLangString"
+RDF_PLAIN_LITERAL = f"{RDF}PlainLiteral"
 DIRECTIONS = frozenset({"ltr", "rtl"})
 """RDF 1.2's base directions for language-tagged strings."""
 
@@ -77,14 +80,14 @@ _ABBREVIATED = {
     f"{XSD}integer": re.compile(r"[+-]?[0-9]+"),
     f"{XSD}decimal": re.compile(r"[+-]?[0-9]*\.[0-9]+"),
     f"{XSD}double": re.compile(r"[+-]?(?:[0-9]+\.[0-9]*|\.[0-9]+|[0-9]+)[eE][+-]?[0-9]+"),
-    f"{XSD}boolean": re.compile(r"true|false"),
+    XSD_BOOLEAN: re.compile(r"true|false"),
 }
 _XSD_DECIMAL = r"[+-]?+(?:[0-9]++(?:\.[0-9]*+)?+|\.[0-9]++)"
 XSD_LEXICAL_FORMS = {
     f"{XSD}integer": _ABBREVIATED[f"{XSD}integer"],
     f"{XSD}decimal": re.compile(_XSD_DECIMAL),
     f"{XSD}float": re.compile(rf"{_XSD_DECIMAL}(?:[eE][+-]?+[0-9]++)?+|[+-]?+INF|NaN"),
-    f"{XSD}boolean": re.compile(r"true|false|1|0"),
+    XSD_BOOLEAN: re.compile(r"true|false|1|0"),
 }
 """XSD 1.1's lexical forms for the datatypes OWLAPI 4's Manchester renderer writes unquoted (`browl.axioms`)."""
 _NT_SUBJECT = rf"(?P<subject>{_iri_pattern('subject_iri')}|{_blank_node_pattern('subject_label')})"

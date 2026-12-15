@@ -1030,7 +1030,7 @@ def test_deprecated_struck_through(app: FastAPI) -> None:
     A hit for its other value shows that value as ever; the name after it is struck through (U-46).
     """
     struck = (
-        '<bdi class="hit-name"><s><mark>Myo</mark>blast</s></bdi><span class="visually-hidden"> (deprecated)</span>'
+        '<bdi class="hit-name"><s><mark>Myo</mark>blast</s><span class="visually-hidden"> (deprecated)</span></bdi>'
     )
     with loaded(app, search_stage(deprecated=[ex("myoblast"), ex("heart")])) as client:
         results = client.get(SEARCH, params={"q": "myo"}).text
@@ -1039,6 +1039,6 @@ def test_deprecated_struck_through(app: FastAPI) -> None:
     for text in (results, suggestions):
         assert struck in text
         assert (
-            '<bdi class="hit-name"><s>heart muscle</s></bdi><span class="visually-hidden"> (deprecated)</span>' in text
+            '<bdi class="hit-name"><s>heart muscle</s><span class="visually-hidden"> (deprecated)</span></bdi>' in text
         )
     assert "(deprecated)" not in plain
