@@ -54,20 +54,20 @@ class Fold:
 
     Attributes:
         shown: How many items are shown above the fold.
-        above: How many items a list may have unfolded; a longer one is folded after `shown`. Greater than `shown`, so
+        most: How many items a list may have unfolded; a longer one is folded after `shown`. At least `shown` + 2, so
             a disclosure never hides just one or two.
     """
 
     shown: int
-    above: int
+    most: int
 
     def split[T](self, items: Sequence[T]) -> tuple[Sequence[T], Sequence[T]]:
-        """Return the items shown, and those folded: none, if they're no more than `above`.
+        """Return the items shown, and those folded: none, if they're no more than `most`.
 
-        >>> Fold(shown=2, above=3).split("abc"), Fold(shown=2, above=3).split("abcd")
+        >>> Fold(shown=2, most=3).split("abc"), Fold(shown=2, most=3).split("abcd")
         (('abc', ''), ('ab', 'cd'))
         """
-        if len(items) <= self.above:
+        if len(items) <= self.most:
             return items, items[:0]
         return items[: self.shown], items[self.shown :]
 
@@ -93,10 +93,10 @@ MAX_LANGUAGE_CHARS = 35
 """The longest language tag a page gives as an element's `lang`, BCP 47's practical limit (RFC 5646 §4.4.1); a longer
 one is shown cut short, and not given."""
 
-VALUE_FOLD = Fold(shown=5, above=7)
+VALUE_FOLD = Fold(shown=5, most=7)
 """Where an annotations panel folds a property's values (U-58): Uberon's ontology has dozens of contributors."""
 
-LIST_FOLD = Fold(shown=12, above=15)
+LIST_FOLD = Fold(shown=12, most=15)
 """Where the home page folds its prefixes and its imports (U-58)."""
 
 SITE_NAME = "browl"

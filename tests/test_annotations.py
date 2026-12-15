@@ -410,12 +410,12 @@ def panel_html(values: int) -> str:
     return template.render(panel=browl.overview.AnnotationsPanel(groups=[group]))
 
 
-@pytest.mark.parametrize("values", [1, VALUE_FOLD.above, VALUE_FOLD.above + 1, 250])
+@pytest.mark.parametrize("values", [1, VALUE_FOLD.most, VALUE_FOLD.most + 1, 250])
 def test_values_folded(values: int) -> None:
-    """Check that a property's values past `VALUE_FOLD.above` are folded after the first few, all still in the page."""
+    """Check that a property's values past `VALUE_FOLD.most` are folded after the first few, all still in the page."""
     html = panel_html(values)
     assert re.findall(r'<bdi class="value">(v\d+)</bdi>', html) == [f"v{i}" for i in range(values)]
-    folded = values > VALUE_FOLD.above
+    folded = values > VALUE_FOLD.most
     assert ("<details>" in html) is folded
     if folded:
         unfolded, rest = html.split('<dd class="list-fold">')
@@ -428,7 +428,7 @@ def test_values_folded(values: int) -> None:
 
 def test_values_folded_page(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that an entity page folds a property's many values, and the JSON API still returns them all."""
-    count = VALUE_FOLD.above + 1
+    count = VALUE_FOLD.most + 1
 
     async def fetched(*args: object) -> list[tuple[IRI, LiteralValue]]:
         return [(IRI(f"{RDFS}comment"), literal(f"synonym {i}")) for i in range(count)]

@@ -317,14 +317,14 @@ def group_annotations(
     Args:
         pairs: The (property, value) pairs (`fetch_annotations`); repeats are dropped here, as the query has no
             `DISTINCT`.
-        first: The IRIs of the properties that come first, best first.
+        first: The IRIs of the properties that come first, best first; a repeat keeps its first place.
         shown_name: The name the page shows for an IRI.
         ranking: The language ranking (`Settings.language_ranking`).
     """
     groups: dict[IRI, dict[AnnotationValue, None]] = {}
     for property_, value in pairs:
         groups.setdefault(property_, {})[value] = None
-    position = {iri: index for index, iri in enumerate(first)}
+    position = {iri: index for index, iri in enumerate(dict.fromkeys(first))}
 
     def property_key(iri: str) -> tuple[int, str, str]:
         return position.get(iri, len(position)), shown_name(iri).casefold(), iri

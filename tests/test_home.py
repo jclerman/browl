@@ -19,8 +19,16 @@ from browl.fuseki import SparqlError
 from browl.jobs import JobContext, JobState, Stage, StageFunction
 from browl.jobtypes import ImportResult, Reasoner
 from browl.pages import LIST_FOLD, MAX_IRI_CHARS, MAX_LITERAL_CHARS, VALUE_FOLD
-from browl.rdf import IRI, OWL, RDF, RDFS
-from tests.helpers import TestClient, connect, derived_stage, fuseki_dataset, make_app, no_value_annotations
+from browl.rdf import DC, DCTERMS, FOAF, IRI, OWL, RDF, RDFS
+from tests.helpers import (
+    TestClient,
+    connect,
+    derived_stage,
+    fuseki_dataset,
+    literals,
+    make_app,
+    no_value_annotations,
+)
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -122,6 +130,11 @@ def page(app: FastAPI, stage: StageFunction) -> str:
         return client.get("/onto").text
 
 
+def panel_of(text: str, name: str) -> str:
+    """Return a home page panel's HTML after its heading, by its heading's id prefix, e.g. "prefixes"."""
+    return text[text.index(f'<h2 id="{name}-heading">') :].split("</section>")[0]
+
+
 def with_state(client: TestClient, monkeypatch: pytest.MonkeyPatch, **changes: object) -> None:
     """Make the app's job state the current one with these changes, e.g. the imports the loading stage would record."""
     state: JobState = client.portal.call(client.app.state.jobs.current)
@@ -159,8 +172,8 @@ def test_annotations(annotations: list[str], client: TestClient) -> None:
     """Check that the ontology's annotations are in the annotations panel, name properties first, IRIs linked."""
     text = client.get("/onto").text
     assert '<h2 id="annotations-heading">Annotations</h2>' in text
-    # The name properties first, then the well-known ones (`HEADER_FIRST`), here `rdfs:comment`, then the others by the
-    # name shown: here the IRI, as it has no label.
+    # The name properties first, then the well-known ones (`WELL_KNOWN_FIRST`), here `rdfs:comment`, then the others by
+    # the name shown: here the IRI, as it has no label.
     label, comment, note = (text.index(each) for each in ("The Onto", "An &lt;example&gt;.", f"{ONTOLOGY}#note"))
     assert label < comment < note
     assert f'<dd><a href="/onto#A"><bdi>{ONTOLOGY}#A</bdi></a></dd>' in text
@@ -377,7 +390,7 @@ def test_prefixes(annotations: list[str], app: FastAPI, monkeypatch: pytest.Monk
     """Check that the prefixes are listed by name, case-insensitively, at most `MAX_PREFIXES`, saying how many more."""
     monkeypatch.setattr(browl.home, "MAX_PREFIXES", most)
     text = page(app, _with_rows(ontology_stage(), "prefix", PREFIXES))
-    panel = text[text.index('<h2 id="prefixes-heading">') :].split("</section>")[0]
+    panel = panel_of(text, "prefixes")
     names = [f'<code dir="ltr">{name}:</code>' for name in PREFIX_NAMES]
     assert re.findall(r"<dt[^>]*>(.*?)</dt>", panel) == names[:most]
     assert ("more.</p>" in panel) == (most < len(PREFIXES))
@@ -423,19 +436,14 @@ def test_no_axiom_counts(annotations: list[str], client: TestClient) -> None:
     assert "<dt>Axioms</dt>" not in client.get("/onto").text
 
 
-def panel_of(text: str, name: str) -> str:
-    """Return a home page panel's HTML after its heading, by its heading's id prefix, e.g. "prefixes"."""
-    return text[text.index(f'<h2 id="{name}-heading">') :].split("</section>")[0]
-
-
-@pytest.mark.parametrize("count", [LIST_FOLD.above, LIST_FOLD.above + 1, 300])
+@pytest.mark.parametrize("count", [LIST_FOLD.most, LIST_FOLD.most + 1, 300])
 def test_prefixes_folded(annotations: list[str], app: FastAPI, count: int) -> None:
-    """Check that more than `LIST_FOLD.above` prefixes are folded after the first few, all still in the page."""
+    """Check that more than `LIST_FOLD.most` prefixes are folded after the first few, all still in the page."""
     prefixes = {f"p{i:03}": f"{EX}{i}/" for i in range(count)}
     panel = panel_of(page(app, _with_rows(ontology_stage(), "prefix", prefixes)), "prefixes")
     names = re.findall(r'<dt><code dir="ltr">(p\d+):</code></dt>', panel)
     assert names == list(prefixes)
-    folded = count > LIST_FOLD.above
+    folded = count > LIST_FOLD.most
     assert ("<details" in panel) is folded
     if folded:
         unfolded, rest = panel.split('<details class="list-fold">')
@@ -445,17 +453,17 @@ def test_prefixes_folded(annotations: list[str], app: FastAPI, count: int) -> No
 
 def test_prefixes_folded_and_capped(annotations: list[str], app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that the note on the prefixes past `MAX_PREFIXES` follows the fold, outside it."""
-    monkeypatch.setattr(browl.home, "MAX_PREFIXES", LIST_FOLD.above + 1)
-    prefixes = {f"p{i:03}": f"{EX}{i}/" for i in range(LIST_FOLD.above + 3)}
+    monkeypatch.setattr(browl.home, "MAX_PREFIXES", LIST_FOLD.most + 1)
+    prefixes = {f"p{i:03}": f"{EX}{i}/" for i in range(LIST_FOLD.most + 3)}
     panel = panel_of(page(app, _with_rows(ontology_stage(), "prefix", prefixes)), "prefixes")
     assert re.search(r'</details>\s*<p class="note">And 2 more.</p>', panel)
 
 
-@pytest.mark.parametrize("loaded", [LIST_FOLD.above, LIST_FOLD.above + 1, 100])
+@pytest.mark.parametrize("loaded", [LIST_FOLD.most, LIST_FOLD.most + 1, 100])
 def test_imports_folded(
     annotations: list[str], client: TestClient, monkeypatch: pytest.MonkeyPatch, loaded: int
 ) -> None:
-    """Check that more than `LIST_FOLD.above` imports loaded are folded after the first few, the dropped ones never."""
+    """Check that more than `LIST_FOLD.most` imports loaded are folded after the first few, the dropped ones never."""
     imports = [ImportResult(f"{EX}i{i:03}", triples=i) for i in range(loaded)]
     dropped = [ImportResult(f"{EX}d{i}", reason="HTTP 404") for i in range(2)]
     imports[1:1] = dropped[:1]
@@ -464,7 +472,7 @@ def test_imports_folded(
     panel = panel_of(client.get("/onto").text, "imports")
     shown = re.findall(rf'<code dir="ltr">{EX}(\w+)</code>', panel)
     assert sorted(shown) == sorted(result.iri.removeprefix(EX) for result in imports)
-    if loaded > LIST_FOLD.above:
+    if loaded > LIST_FOLD.most:
         unfolded, rest = panel.split('<details class="list-fold">')
         assert re.findall(rf'<code dir="ltr">{EX}(\w+)</code>', unfolded) == [
             "i000",
@@ -479,17 +487,70 @@ def test_imports_folded(
         assert shown == [result.iri.removeprefix(EX) for result in imports]
 
 
-@pytest.mark.parametrize("values", [VALUE_FOLD.above, VALUE_FOLD.above + 1])
+@pytest.mark.parametrize("values", [VALUE_FOLD.most, VALUE_FOLD.most + 1])
 def test_annotations_folded(app: FastAPI, monkeypatch: pytest.MonkeyPatch, values: int) -> None:
     """Check that the home page folds an ontology annotation's many values, as an entity page does."""
 
     async def fetched(*args: object) -> list[object]:
-        string = IRI("http://www.w3.org/2001/XMLSchema#string")
-        return [(IRI(f"{RDFS}comment"), LiteralValue(lexical=f"c{i}", datatype=string)) for i in range(values)]
+        return literals(f"{RDFS}comment", (f"c{i}" for i in range(values)))
 
     monkeypatch.setattr(browl.overview, "fetch_annotations", fetched)
     monkeypatch.setattr(browl.overview, "fetch_value_annotations", no_value_annotations)
     panel = panel_of(page(app, ontology_stage()), "annotations")
     assert re.findall(r'<bdi class="value">(c\d+)</bdi>', panel) == [f"c{i}" for i in range(values)]
-    folded = values > VALUE_FOLD.above
+    folded = values > VALUE_FOLD.most
     assert (f"<summary>{values - VALUE_FOLD.shown} more values</summary>" in panel) is folded
+
+
+def annotations_order(app: FastAPI, monkeypatch: pytest.MonkeyPatch, properties: list[str]) -> list[str]:
+    """Return the properties in the order the home page's annotations panel shows them, each given one value: its IRI.
+
+    They're declared annotation properties, so none is left out.
+    """
+
+    async def fetched(*args: object) -> list[object]:
+        return [pair for iri in properties for pair in literals(iri, [iri])]
+
+    monkeypatch.setattr(browl.overview, "fetch_annotations", fetched)
+    monkeypatch.setattr(browl.overview, "fetch_value_annotations", no_value_annotations)
+    declared = [(iri, EntityType.ANNOTATION_PROPERTY) for iri in properties if not iri.startswith((RDFS, OWL))]
+    text = page(app, derived_stage([*ENTITIES, *declared], ONTOLOGY, "x"))
+    return re.findall(r'<bdi class="value">(.*?)</bdi>', panel_of(text, "annotations"))
+
+
+def test_well_known_first(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that the home page shows the well-known annotations first, in DESIGN.md's order, then the rest."""
+    well_known = [
+        f"{DCTERMS}title",
+        f"{DC}title",
+        f"{DCTERMS}description",
+        f"{DC}description",
+        f"{RDFS}comment",
+        f"{OWL}versionInfo",
+        f"{DCTERMS}license",
+        f"{DC}rights",
+        f"{DCTERMS}rights",
+        f"{FOAF}homepage",
+        f"{DCTERMS}creator",
+        f"{DC}creator",
+        f"{DCTERMS}contributor",
+        f"{DC}contributor",
+    ]
+    extra = f"{EX}aaa"
+    properties = [extra, *reversed(well_known)]
+    assert annotations_order(app, monkeypatch, properties) == [*well_known, extra]
+
+
+def test_well_known_name_property(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a name property that is also well known keeps its place among the name properties."""
+    app = make_app(NAME_PROPERTIES=["rdfs:label", "dc:title", "skos:prefLabel"])
+    pref_label = "http://www.w3.org/2004/02/skos/core#prefLabel"
+    extra = f"{EX}aaa"
+    properties = [extra, f"{DC}contributor", f"{DCTERMS}title", pref_label, f"{DC}title"]
+    assert annotations_order(app, monkeypatch, properties) == [
+        f"{DC}title",
+        pref_label,
+        f"{DCTERMS}title",
+        f"{DC}contributor",
+        extra,
+    ]
