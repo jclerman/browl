@@ -323,3 +323,82 @@ New scripts: [`browl-s5-load.sh`](browl-s5-load.sh) loads an ontology into browl
 would, and records the job's stage times (from its state, which the admin Status page shows), the Usage table's
 background build, disk use and memory; [`ols4-s5b.sh`](ols4-s5b.sh) loads and serves OLS4, keeping each ontology's
 database in its own `out-<id>` directory so all stay loaded.
+
+### S-5b method
+
+[`docs/COMPARISONS.md`](../../docs/COMPARISONS.md#speed) defines the metrics; this is how they're taken.
+
+**Order.** Each (tool, ontology) pair is measured completely while it's loaded: OLS4's Uberon load, then its
+measurements; then RadLex's. browl's first loads (Uberon, RadLex, pizza) came before the change to this order, so for
+its measurements each ontology is uploaded again into its stack, which replaces it, and the measurements follow at
+once; that upload's job times are a second load sample (`load2`).
+
+**Entities.** Uberon's are S-5a's sample ([`sample_iris.py`](sample_iris.py): 5 hubs and 5,000 at random); RadLex's
+come from [`sample_radlex.py`](sample_radlex.py) the same way, its hubs the 5 classes most triples refer to. The
+browser and server-time sample is the 5 hubs and 195 others chosen with a fixed seed (`pagetimes.sample`): 200 pages
+per metric and pass, which keeps a tool's passes on one ontology to under an hour. The background load uses the other
+4,800, so it doesn't warm the measured pages.
+
+**Browser timings**, [`pagetimes.py`](pagetimes.py): headless Chromium (Playwright, as browl's tests), a
+1366 × 900 window, one browser context per pass, so static files are cached after the first page, as for a visitor;
+every page is a full navigation, OLS4's included (a visitor following a link inside OLS4's app wouldn't reload it).
+Requests to hosts other than localhost are aborted for both: OLS4's page loads Google Fonts, EBI's icon font and a
+chat widget from the internet. A script injected before the page's own checks, once a frame, for each marker; a mark is
+the first frame it's visible (it has a box; it may be below the window's fold), as `performance.now()`, whose origin is
+the navigation's start. The markers:
+
+| Metric | browl | OLS4 |
+| --- | --- | --- |
+| Overview ready | `#tab-panel .overview` (`entity_panel.html`), in the page's HTML | `span.link-entity` (the breadcrumb's CURIE, rendered once the ontology and entity have arrived), with the "Loading entity..." overlay gone |
+| Usage ready, direct | `#tab-panel section.usage` (`usage.html`) on `?tab=usage`, not "Preparing…" | "Related from"'s heading (`div.font-bold`), once every page of `relatedFrom` has arrived; for a class with none, which renders nothing, the frame after the last page arrived |
+| Usage swap | the same panel, after a click on `#tab-usage`, from the click | — |
+| Tree ready | `#hierarchy-column .tree [role=treeitem]` (`hierarchy_column.html`), in the page's HTML | `.ols-tree-item[aria-current=true]`, the entity's node, with "Loading tree…", the tree's spinner and its descendant-count placeholders gone |
+| Usage count shown | `#tab-usage`'s label once htmx has swapped its count in (`tabs.html`) | — |
+
+- **How much usage is shown when it's ready:** browl, the Usage tab's first page, up to 50 axioms; OLS4, every entity
+  in "Related from" (the frontend fetches all its pages, 20 entities each, in parallel, then renders). The results
+  give both counts.
+- **The swap** is clicked once the Overview, tree and count are all shown, rather than as soon as the Overview is, so
+  it doesn't race the count's request; "Overview + swap" adds the two.
+- **Slow pages.** A mark not shown within 10 s is recorded as missing and the tab is closed, so a page that keeps the
+  browser busy doesn't hold up the next; the marks reach the script as they happen, so a busy page's earlier marks
+  are kept. Each metric's figures are over the pages that showed it within 10 s; the others are counted apart, by IRI.
+  OLS4 Uberon's four passes ran with an earlier harness, which waited 30 s and then read the marks from the page, so a
+  page whose browser stayed busy held up the pass for minutes (up to 4.5 min, and over 20 min under load, when the
+  last pass was stopped after 196 of its 200 pages). Their marks are valid; only how long the passes took differs.
+- OLS4's "Similar classes" section isn't timed: it needs an embedding model, which the local stack lacks
+  (`/api/v2/llm_models` returns `[]`), so it shows "Loading..." for good. Its graph view loads only on a click.
+
+**Cold and warm.** Cold: the stack is stopped, the Docker VM's page cache dropped (`echo 3 > /proc/sys/vm/drop_caches`
+in a privileged container), and the stack started again, before each pass; for browl, before each of its two page
+kinds (the Overview page with its swap, and the Usage tab's URL), so neither warms the other. Warm: the same pages again,
+straight after.
+
+**Under load.** While the browser measures, [`pageload.py`](pageload.py) runs 16 clients on the host, each fetching
+whole pages one after another for other entities: for browl, a page's HTML, its count and its Usage panel; for OLS4, the
+API calls its class page makes, in the browser's order and parallelism. The browser passes are then repeated, cold and
+warm, and the server times taken once more.
+
+**Server times**, `pageload.py <tool>-page <onto> serial`: one client, keeping its connections, each sampled page once,
+cold (after a cold start) and warm. A page's time is all its requests' wall time: browl's HTML, count and Usage panel in
+sequence (and its Usage tab's own URL, timed separately); OLS4's API calls, in waves as its frontend makes them (the
+ontology and entity; then individuals and `relatedFrom`; its other pages; `treeAncestors`; then the subset property's
+children and the tree's counts; and the subset counts if there are subsets). Static files aren't included for either.
+
+**Client-count sweep**, [`s5b-sweep.sh`](s5b-sweep.sh): the background load's page mix and entities, from 1, 2, 4, 8,
+16 and 32 clients, 30 s each, with nothing else running: pages/s, page times, errors and requests by HTTP status, memory,
+and for OLS4 the "too many clients" lines PostgreSQL logs at each level.
+
+**Search**, [`searchtimes.py`](searchtimes.py): BENCHMARKS.md's queries, one client, a new connection each, after a cold
+start and then again. browl: its suggestions fragment and results page. OLS4: the API calls its ontology-scoped search
+box and results page make (`entities?search=…&ontologyId=…`, 5 and 10 results). OLS4's search box asks for suggestions
+only from 3 characters, after a 300 ms pause, so its two-letter times are API times its UI wouldn't use; the
+three-letter queries are given apart.
+
+**Memory**, [`memsample.sh`](memsample.sh): `docker stats` and the cgroup's anonymous memory for each container, about
+every 2 s, during the load, idle after it, and through the measurements in use (`browse-alone`, `browse-load`).
+`memsummary.py` gives medians, maxima and each phase's peak total. OLS4's dataload runs each step in a container of its
+own; their peak resident memory is also in Nextflow's trace (`s5b-ols4-<id>-trace.tsv`).
+
+The driver for a pair is [`s5b-run.sh`](s5b-run.sh); [`s5b_summary.py`](s5b_summary.py) turns the raw data into the
+tables below.

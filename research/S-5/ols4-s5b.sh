@@ -4,8 +4,10 @@
 # Usage (from anywhere, browl's stacks stopped):
 #   OLS=<ols4 checkout> research/S-5/ols4-s5b.sh load <id> <prefix> <file> [hierarchical-property-IRI]
 #   OLS=<ols4 checkout> research/S-5/ols4-s5b.sh serve <id>
-# load: ONTO_URI and BASE_URI as ols4-load.sh. Writes research/S-5/data/s5b-ols4-<id>-{dataload.log,trace.tsv,
-#   load.json,load-mem.tsv}; every container's memory is sampled, as the dataload runs each step in one of its own.
+# load: ONTO_URI and BASE_URI as ols4-load.sh. Replaces out's links into Nextflow's work directory with copies, and
+#   deletes the work directory, $OLS/tmp, as the next load would. Writes research/S-5/data/s5b-ols4-<id>-{dataload.log,
+#   trace.tsv,load.json,load-mem.tsv}; every container's memory is sampled, as the dataload runs each step in one of
+#   its own.
 # serve: moves the database being served (in $OLS/out, its id in out/.s5b-id) back to out-<its id>, and <id>'s into
 #   out; starts PostgreSQL, the backend and the frontend; and records the time from `up` to serving and 20 s of idle
 #   memory, 30 s after, in research/S-5/data/s5b-ols4-<id>-{serve.json,idle-mem.tsv}. Leaves the stack running.
@@ -38,6 +40,10 @@ case $cmd in
     trap 'kill $sampler 2>/dev/null || true' EXIT
     OUT_PREFIX=s5b-ols4-$id "$HERE/ols4-load.sh" "$id" "$@"
     kill $sampler; wait $sampler 2>/dev/null || true
+    # out's entries are links into Nextflow's work directory, tmp, which the next load deletes: copy what they point to.
+    cp -RL "$OLS/out" "$OLS/out.copy"
+    rm -rf "$OLS/out" "$OLS/tmp"
+    mv "$OLS/out.copy" "$OLS/out"
     echo "$id" > "$OLS/out/.s5b-id"
     python3 "$HERE/memsummary.py" "$pre-load-mem.tsv" > "$pre-load-mem.json"
     ;;
