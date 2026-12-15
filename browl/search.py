@@ -9,11 +9,12 @@ import sqlite3
 import unicodedata
 from abc import ABC, abstractmethod
 from collections import Counter
-from collections.abc import Generator, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Annotated, NamedTuple
+from operator import itemgetter
+from typing import TYPE_CHECKING, Annotated, Any, NamedTuple
 
 from pydantic import AfterValidator, Field
 from pydantic.dataclasses import dataclass as validated_dataclass
@@ -344,12 +345,12 @@ def fill_index(connection: sqlite3.Connection, ranking: Sequence[str]) -> None:
             # Grouping by the key keeps one row of an entity's value in languages that rank alike, the first tag's.
             connection.execute(
                 "INSERT INTO search_value"
-                " SELECT entity.type, v.property, l.rank, k.word, k.length, k.key, k.value, v.entity,"
-                "  min(k.key_rest), min(k.value_rest), min(v.language), k.word_start"
+                " SELECT entity.type, v.property, l.rank, k.word, k.length, k.key, k.value, entity.deprecated,"
+                "  v.entity, min(k.key_rest), min(k.value_rest), min(v.language), k.word_start"
                 " FROM search_key AS k JOIN annotation_value AS v ON v.rowid = k.source"
                 " JOIN entity ON entity.id = v.entity JOIN language_rank AS l ON l.language IS v.language"
-                " GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 12"
-                " ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 12"
+                " GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 13"
+                " ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 13"
             )
             connection.execute(
                 "INSERT INTO search_lane SELECT type, property, language_rank, word, max(length) FROM search_value"
@@ -362,25 +363,28 @@ def fill_index(connection: sqlite3.Connection, ranking: Sequence[str]) -> None:
 def fill_local_parts(connection: sqlite3.Connection) -> None:
     """Fill `search_local_part` from the entities' CURIEs (`entity.curie`): each local part, normalized, by type.
 
+    Within a local part, the deprecated entities' rows come last (`entity.deprecated`, §2.6 rule 8).
+
     The local part is what follows the CURIE's first colon, as a prefix's name has none. Its key is normalized as a
     value's (`browl.names.normalize`), at most `MAX_QUERY_CHARS` characters, as no query compares more; one that
     normalizes to nothing gets no row. The rows are staged, then inserted in key order, as SQLite sorts them faster
     than a `WITHOUT ROWID` table takes them out of order.
     """
     connection.execute(
-        "CREATE TEMP TABLE local_part_key (type TEXT NOT NULL, normalized TEXT NOT NULL, entity INTEGER NOT NULL)"
+        "CREATE TEMP TABLE local_part_key"
+        " (type TEXT NOT NULL, normalized TEXT NOT NULL, deprecated INTEGER NOT NULL, entity INTEGER NOT NULL)"
     )
     try:
-        rows = connection.execute("SELECT type, curie, id FROM entity WHERE curie IS NOT NULL")
+        rows = connection.execute("SELECT type, curie, deprecated, id FROM entity WHERE curie IS NOT NULL")
         connection.executemany(
-            "INSERT INTO local_part_key VALUES (?, ?, ?)",
+            "INSERT INTO local_part_key VALUES (?, ?, ?, ?)",
             (
-                (kind, key, entity)
-                for kind, curie, entity in rows
+                (kind, key, deprecated, entity)
+                for kind, curie, deprecated, entity in rows
                 if (key := normalize(curie.partition(":")[2])[:MAX_QUERY_CHARS])
             ),
         )
-        connection.execute("INSERT INTO search_local_part SELECT * FROM local_part_key ORDER BY 1, 2, 3")
+        connection.execute("INSERT INTO search_local_part SELECT * FROM local_part_key ORDER BY 1, 2, 3, 4")
     finally:
         connection.execute("DROP TABLE local_part_key")
 
@@ -455,8 +459,8 @@ def _cut(key: str, value: str) -> tuple[str, str, str | None, str | None]:
 class _Lane(NamedTuple):
     """A lane of `search_value`: its rows of one type, property, language rank and word, and its place in a query.
 
-    Its values are stored by length, then normalized value, then value, so a query reads its matches of one length in
-    rank order.
+    Its values are stored by length, then normalized value, then value, then deprecated last (rule 8), so a query reads
+    its matches of one length in rank order.
 
     Attributes:
         type: Its entities' type.
@@ -491,6 +495,11 @@ class _Match(NamedTuple):
     language: str | None
     word_start: int
     lane: _Lane
+    deprecated: bool
+
+    def rank(self) -> tuple[str, str, bool]:
+        """Return its rank among a tier's matches of one length, in `search_value`'s order (rules 7 and 8)."""
+        return self.normalized[:KEY_CHARS], self.value[:KEY_CHARS], self.deprecated
 
 
 class _IdMatch(NamedTuple):
@@ -506,11 +515,11 @@ class _IdMatch(NamedTuple):
 
 
 _MATCHES = (
-    "SELECT s.normalized, s.normalized_rest, s.value, s.value_rest, entity.iri, s.entity, s.language, s.word_start"
-    " FROM search_value AS s JOIN entity ON entity.id = s.entity"
+    "SELECT s.normalized, s.normalized_rest, s.value, s.value_rest, entity.iri, s.entity, s.language, s.word_start,"
+    " s.deprecated FROM search_value AS s JOIN entity ON entity.id = s.entity"
     " WHERE s.type = ? AND s.property = ? AND s.language_rank = ? AND s.word = ? AND s.length = ?"
     " AND s.normalized >= ? AND s.normalized < ?"
-    " ORDER BY s.normalized, s.value, s.entity, s.word_start"
+    " ORDER BY s.normalized, s.value, s.deprecated, s.entity, s.word_start"
 )
 
 
@@ -523,7 +532,9 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
     comes before them all, and the entities whose CURIEs start with it come after the exact matches, by CURIE
     (`_curie`, `_exact_ids`, `_curie_completions`). After every value come the entities whose CURIE's local part
     starts with the text, as a later word (`_local_part_matches`), then, for text without a colon, those whose CURIE's
-    prefix does (`_prefix_completions`). Text that ends in whitespace, a finished word, completes no CURIE.
+    prefix does (`_prefix_completions`). Text that ends in whitespace, a finished word, completes no CURIE. A deprecated
+    IRI ranks after those whose best match ties with its (rule 8), as the indexes store it (`search_value`,
+    `search_local_part`).
 
     Args:
         connection: A connection to the derived database.
@@ -743,14 +754,16 @@ def _exact_ids(
 
 
 _CURIE_STARTS = "SELECT curie, iri FROM entity WHERE type = ? AND curie >= ? AND curie < ? ORDER BY curie"
-"""The entities of a type whose CURIEs start with a key, by CURIE: a seek of the `entity_type_curie` index."""
+"""The entities of a type whose CURIEs start with a key, by CURIE: a seek of the `entity_type_curie` index. A CURIE is
+one IRI's, so none tie (rule 8)."""
 
 _LOCAL_PARTS = (
-    "SELECT l.normalized, entity.curie, entity.iri FROM search_local_part AS l JOIN entity ON entity.id = l.entity"
-    " WHERE l.type = ? AND l.normalized >= ? AND l.normalized < ? ORDER BY l.normalized, l.entity"
+    "SELECT l.normalized, l.deprecated, entity.curie, entity.iri"
+    " FROM search_local_part AS l JOIN entity ON entity.id = l.entity"
+    " WHERE l.type = ? AND l.normalized >= ? AND l.normalized < ? ORDER BY l.normalized, l.deprecated, l.entity"
 )
-"""The entities of a type whose CURIE's local part, normalized, starts with a key, by local part: a seek of
-`search_local_part`."""
+"""The entities of a type whose CURIE's local part, normalized, starts with a key, by local part, the deprecated last
+among those that tie (rule 8): a seek of `search_local_part`."""
 
 
 def _curie_completions(
@@ -762,7 +775,7 @@ def _curie_completions(
     the same namespace completes none of them.
     """
     params = [(kind, key, key + LAST_CHAR) for key in keys for kind in kinds]
-    with closing(_merged(connection, _CURIE_STARTS, params)) as rows:
+    with closing(_merged(connection, _CURIE_STARTS, params, key=itemgetter(0))) as rows:
         for value, iri in rows:
             yield _IdMatch(iri, value, MatchedBy.CURIE)
 
@@ -772,9 +785,9 @@ def _local_part_matches(
 ) -> Generator[_IdMatch]:
     """Yield the entities of the types allowed whose CURIE's local part starts with normalized text, by local part.
 
-    One seek per type, merged (`_merged`). Ties, the same local part under different prefixes, keep the order of their
-    entities' ids. A local part's key holds at most `MAX_QUERY_CHARS` characters, so longer text, which normalizing
-    can make, matches none, as it matches no value's word row.
+    One seek per type, merged (`_merged`). Ties, the same local part under different prefixes, rank the deprecated last
+    (rule 8), then keep the order of their entities' ids. A local part's key holds at most `MAX_QUERY_CHARS`
+    characters, so longer text, which normalizing can make, matches none, as it matches no value's word row.
 
     Args:
         connection: A connection to the derived database.
@@ -782,13 +795,19 @@ def _local_part_matches(
         kinds: The types allowed.
         starts: Each prefix's name with where its CURIEs' local parts start (`_Prefixes.local_starts`).
     """
-    with closing(_merged(connection, _LOCAL_PARTS, [(kind, text, text + LAST_CHAR) for kind in kinds])) as rows:
-        for _, curie, iri in rows:
+    params = [(kind, text, text + LAST_CHAR) for kind in kinds]
+    with closing(_merged(connection, _LOCAL_PARTS, params, key=itemgetter(0, 1))) as rows:
+        for _, _, curie, iri in rows:
             yield _IdMatch(iri, curie, MatchedBy.CURIE, starts[curie.partition(":")[0]])
 
 
-def _merged(connection: sqlite3.Connection, sql: str, params: Iterable[Sequence[object]]) -> Generator[tuple[str, ...]]:
-    """Yield the rows of a query run with each set of parameters, merged by their first column, which each is sorted by.
+def _merged(
+    connection: sqlite3.Connection,
+    sql: str,
+    params: Iterable[Sequence[object]],
+    key: Callable[[tuple[Any, ...]], Any],
+) -> Generator[tuple[Any, ...]]:
+    """Yield the rows of a query run with each set of parameters, merged by a key that each is sorted by.
 
     Each cursor is read as its rows are needed, and closed when the generator is.
     """
@@ -798,7 +817,7 @@ def _merged(connection: sqlite3.Connection, sql: str, params: Iterable[Sequence[
             cursor = connection.execute(sql, each)
             cursors.callback(cursor.close)
             streams.append(cursor)
-        yield from heapq.merge(*streams, key=lambda row: row[0])
+        yield from heapq.merge(*streams, key=key)
 
 
 def _with_value(connection: sqlite3.Connection, match: _Match) -> _Match:
@@ -959,7 +978,7 @@ def _tier_matches(connection: sqlite3.Connection, tier: list[_Lane], key: str, l
     """Yield a tier's values of a key length whose key starts with the key, merging its lanes' in rank order.
 
     Each lane's rows are read as they're needed; its cursor is closed once they're all read, or the generator is
-    closed. Equal keys keep their lanes' order, by type, as `heapq.merge` is stable.
+    closed. Equal ranks keep their lanes' order, by type, as `heapq.merge` is stable.
     """
     with ExitStack() as cursors:
         lanes = []
@@ -971,14 +990,14 @@ def _tier_matches(connection: sqlite3.Connection, tier: list[_Lane], key: str, l
                 )
                 cursors.callback(cursor.close)
                 lanes.append(_rows(cursor, lane))
-        yield from heapq.merge(*lanes, key=lambda match: (match.normalized[:KEY_CHARS], match.value[:KEY_CHARS]))
+        yield from heapq.merge(*lanes, key=_Match.rank)
 
 
 def _rows(cursor: sqlite3.Cursor, lane: _Lane) -> Iterator[_Match]:
     """Yield a lane's rows as matches, with their whole key (a word row's from its word on) and value."""
-    for normalized, normalized_rest, value, value_rest, iri, entity, language, word_start in cursor:
+    for normalized, normalized_rest, value, value_rest, iri, entity, language, word_start, deprecated in cursor:
         whole_key, whole_value = normalized + (normalized_rest or ""), value + (value_rest or "")
-        yield _Match(whole_key, whole_value, iri, entity, language, word_start, lane)
+        yield _Match(whole_key, whole_value, iri, entity, language, word_start, lane, bool(deprecated))
 
 
 def _types(

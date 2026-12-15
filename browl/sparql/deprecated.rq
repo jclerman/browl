@@ -1,0 +1,5 @@
+SELECT ?entity ?value
+WHERE {
+  ?entity owl:deprecated ?value .
+  FILTER isIRI(?entity)
+}

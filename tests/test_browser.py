@@ -13,7 +13,7 @@ import sqlite3
 import threading
 import time
 import urllib.parse
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -66,7 +66,7 @@ from tests.stress import scaled
 from tests.test_pages import FakeTables
 from tests.test_search_page import LABEL, SYNONYM, search_stage
 from tests.test_search_page import MANY as MANY_ITEMS
-from tests.test_trees import KIDS, SUB_CLASS, kid, tree_stage
+from tests.test_trees import EQUIVALENT, KIDS, SUB_CLASS, kid, tree_stage
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -4022,10 +4022,10 @@ TOP_AND_BIG = urllib.parse.urlencode([("open", f"{EX}/Top"), ("open", f"{EX}/Big
 """The query that opens `Top` and its child `Big`, which has two and a half pages of children."""
 
 
-def serve_trees(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
-    """Return a live server with `tests.test_trees`' hierarchies loaded."""
+def serve_trees(live_server: Callable[[FastAPI], LiveServer], deprecated: Sequence[str] = ()) -> LiveServer:
+    """Return a live server with `tests.test_trees`' hierarchies loaded, with these IRIs deprecated."""
     server = live_server(make_app())
-    server.app.state.jobs.register(Stage.PRE_CACHING, tree_stage())
+    server.app.state.jobs.register(Stage.PRE_CACHING, tree_stage(deprecated))
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
     return server
@@ -5107,10 +5107,10 @@ def test_column_elided_rows_stick(page: Page, deep: LiveServer) -> None:
 SUGGEST = re.compile(r"/_browl/search\?suggest=1")
 
 
-def serve_search(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
-    """Return a live server with `tests.test_search_page`' names loaded and indexed."""
+def serve_search(live_server: Callable[[FastAPI], LiveServer], deprecated: Sequence[str] = ()) -> LiveServer:
+    """Return a live server with `tests.test_search_page`' names loaded and indexed, with these IRIs deprecated."""
     server = live_server(make_app(NAME_PROPERTIES=["rdfs:label", SYNONYM]))
-    server.app.state.jobs.register(Stage.PRE_CACHING, search_stage())
+    server.app.state.jobs.register(Stage.PRE_CACHING, search_stage(deprecated))
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
     return server
@@ -6613,9 +6613,11 @@ def open_folded(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch:
 
 @scans("tree")
 def open_tree(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Open the classes' tree page, with nodes open and a "show more" link."""
-    page.goto(f"{serve_trees(serve).url}/_browl/tree/classes?{TOP_AND_BIG}")
+    """Open the classes' tree page, with nodes open and a "show more" link, and two deprecated nodes struck through."""
+    server = serve_trees(serve, deprecated=[f"{EX}/Big", f"{EX}/kid1"])
+    page.goto(f"{server.url}/_browl/tree/classes?{TOP_AND_BIG}")
     expect(tree_item(page, kid(0))).to_be_visible()
+    expect(page.locator(".tree-row [role=treeitem] s")).to_have_count(2)
 
 
 @scans("hash IRI")
@@ -6634,9 +6636,11 @@ def open_choose(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch:
 
 @scans("search results")
 def open_search(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Open a search's results, with filters and a pager."""
-    page.goto(f"{serve_search(serve).url}/_browl/search?q=item&type=class")
+    """Open a search's results, with filters, a pager, and two deprecated entities struck through."""
+    server = serve_search(serve, deprecated=[f"{EX}/item1", f"{EX}/item2"])
+    page.goto(f"{server.url}/_browl/search?q=item&type=class")
     expect(page.get_by_role("navigation", name="Result pages")).to_be_visible()
+    expect(page.locator(".hit-name s")).to_have_count(2)
 
 
 @scans("autocomplete")
@@ -6794,6 +6798,45 @@ def open_individual(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypa
     monkeypatch.setattr(browl.lookup, "fetch_types", fetch_types)
     page.goto(f"{serve_individuals(serve, monkeypatch).url}/rex")
     expect(hierarchy_column(page).get_by_role("treeitem", name="Dog", exact=True)).to_be_visible()
+
+
+@scans("deprecated")
+def open_deprecated(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open a deprecated class's Individuals tab: its header's badge, and deprecated names struck through (U-46).
+
+    `Dog` and its equivalent `Hound` are deprecated, as is its member `Rex`, so the column's node, the group's other
+    member and the member's link are struck through; `Animal` and `Fido` aren't.
+    """
+    animal, dog, hound, fido, rex = (f"{EX}/{name}" for name in ("Animal", "Dog", "Hound", "fido", "rex"))
+    entities = [(iri, EntityType.CLASS) for iri in (animal, dog, hound)]
+    entities += [(iri, EntityType.NAMED_INDIVIDUAL) for iri in (fido, rex)]
+    names: dict[str, tuple[str | None, str | None]] = {
+        iri: (iri.rpartition("/")[2].capitalize(), None) for iri in (animal, dog, hound, fido, rex)
+    }
+    edges = [(dog, SUB_CLASS, animal), (hound, EQUIVALENT, dog)]
+    types = [(fido, dog), (rex, dog)]
+    server = serve(make_app())
+    stage = derived_stage(entities, names=names, edges=edges, types=types, deprecated=[dog, hound, rex])
+    server.app.state.jobs.register(Stage.PRE_CACHING, stage)
+    server.call(server.app.state.jobs.start())
+    server.call(server.app.state.jobs.wait())
+    page.goto(f"{server.url}/Dog?tab=individuals")
+    expect(page.locator(".deprecated-badge")).to_have_text("Deprecated")
+    expect(page.get_by_role("link", name="Rex (deprecated)", exact=True)).to_be_visible()
+    expect(hierarchy_column(page).locator("s")).to_have_count(2)  # Dog ≡ Hound
+
+
+@scans("autocomplete, deprecated")
+def open_deprecated_suggestions(
+    page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Type in the search box what a deprecated entity's name matches, whose suggestion strikes it through (U-46)."""
+    server = serve(make_app(NAME_PROPERTIES=["rdfs:label", SYNONYM]))
+    server.app.state.jobs.register(Stage.PRE_CACHING, search_stage(deprecated=[f"{EX}/myoblast"]))
+    server.call(server.app.state.jobs.start())
+    server.call(server.app.state.jobs.wait())
+    typed(page, server, "myo")
+    expect(page.get_by_role("option", name=re.compile(r"Myoblast \(deprecated\)"))).to_be_visible()
 
 
 def watch_requests(page: Page) -> tuple[set[Request], list[str]]:

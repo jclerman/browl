@@ -23,11 +23,14 @@ class EntityLink(Documented):
         iri: The entity's IRI.
         name: Its display name, else its IRI, cut short (`browl.pages.cut_name`).
         href: Its page's root-relative link; None if the IRI has no page, and it's shown as text.
+        deprecated: Whether it's deprecated: its IRI is annotated `owl:deprecated` true. The pages show its name
+            struck through (U-46).
     """
 
     iri: str
     name: str
     href: str | None
+    deprecated: bool = False
 
 
 def _name(display_name: str | None, iri: str) -> str:
@@ -51,7 +54,8 @@ def read_entity_links(
     """Return how a page shows each IRI it mentions, from the derived database.
 
     An entity links to its page: at its own URL, or at its fallback URL if other IRIs share its URL, so the link doesn't
-    lead to the disambiguation page (U-15). An IRI the `entity` table lacks has no page.
+    lead to the disambiguation page (U-15). An IRI the `entity` table lacks has no page. A deprecated IRI's link says
+    so (`entity.deprecated`, U-46).
 
     Args:
         connection: The derived database.
@@ -63,12 +67,12 @@ def read_entity_links(
     links: dict[str, EntityLink] = {}
     for batch in batched(wanted, LOOKUP_BATCH):
         rows = connection.execute(
-            "SELECT DISTINCT e.iri, e.path, e.fragment, e.display_name, EXISTS (SELECT 1 FROM entity AS o"
+            "SELECT DISTINCT e.iri, e.path, e.fragment, e.display_name, e.deprecated, EXISTS (SELECT 1 FROM entity AS o"
             "  WHERE o.path = e.path AND o.fragment IS e.fragment AND o.iri != e.iri)"
             f" FROM entity AS e WHERE e.iri IN ({', '.join('?' * len(batch))})",
             batch,
         )
-        for iri, path, fragment, display_name, shared in rows:
+        for iri, path, fragment, display_name, deprecated, shared in rows:
             link = join_link(root, fallback_path(prefix, iri)) if shared else join_link(root, path, fragment)
-            links[iri] = EntityLink(iri, _name(display_name, iri), link)
+            links[iri] = EntityLink(iri, _name(display_name, iri), link, bool(deprecated))
     return {iri: links.get(iri) or no_link(iri) for iri in wanted}

@@ -10,8 +10,10 @@ from pydantic import ValidationError
 
 from browl import search as search_module
 from browl.derived import SCHEMA, DerivedReader, EntityType
+from browl.fuseki import END_VARIABLE
 from browl.names import name_property_iris
 from browl.precache.core import Hook, PreCacheContext, hook
+from browl.precache.deprecated import deprecated as deprecated_hook
 from browl.precache.entities import entities
 from browl.precache.keys import build_keys
 from browl.precache.names import names
@@ -53,7 +55,7 @@ pytestmark = pytest.mark.anyio
 EX = "http://example.org/"
 RDFS_LABEL = "http://www.w3.org/2000/01/rdf-schema#label"
 SUB = f"<{EX}sub>"  # a sub-property of a name property: its values are entailed
-HOOKS_USED: Sequence[Hook] = (entities, names, annotation_values, search_hook)
+HOOKS_USED: Sequence[Hook] = (entities, deprecated_hook, names, annotation_values, search_hook)
 
 type Value = tuple[str, str, str, str]  # entity's local name, name property, property, literal
 
@@ -68,18 +70,34 @@ def sub_result(*pairs: tuple[str, str]) -> str:
     return SUB_HEADER + "".join(f"{sub}\t{prop}\t\n" for sub, prop in pairs) + SUB_END
 
 
-async def build(settings: Settings, values: Sequence[Value], declared: Sequence[tuple[str, str]] = ()) -> None:
+def deprecated_result(*iris: str) -> str:
+    """Return the deprecation hook's query's result, deprecating these IRIs."""
+    rows = "".join(f"<{iri}>\ttrue\t\n" for iri in iris)
+    return f"?entity\t?value\t?{END_VARIABLE}\n{rows}\t\ttrue\n"
+
+
+async def build(
+    settings: Settings,
+    values: Sequence[Value],
+    declared: Sequence[tuple[str, str]] = (),
+    deprecated: Sequence[str] = (),
+) -> None:
     """Build generation 1's derived database, declaring the entities given (local name, OWL type), else classes.
 
     Without declared entities, each entity named in the values is a class. A value's property is a sub-property of its
-    name property, if they differ.
+    name property, if they differ. `deprecated` names the deprecated entities, by local name.
     """
     kinds = declared or [(name, "Class") for name in dict.fromkeys(name for name, *_ in values)]
     rows = [(f"{EX}{name}", n, p, literal) for name, n, p, literal in values]
     found = [(f"{EX}{name}", kind) for name, kind in kinds]
     asserted = dict.fromkeys((entity, p, literal) for entity, _, p, literal in rows)
     subs = dict.fromkeys((p, n) for _, n, p, _ in rows if p != n)
-    bodies = (name_result(*rows), values_result(*asserted), sub_result(*subs))
+    bodies = (
+        deprecated_result(*(f"{EX}{name}" for name in deprecated)),
+        name_result(*rows),
+        values_result(*asserted),
+        sub_result(*subs),
+    )
     async with fuseki(ONTOLOGY_RESULT, *entities_results(entity_result(*found)), *bodies) as http:
         await pre_caching_stage(job(settings, 1), http, hooks=HOOKS_USED)
 
@@ -942,16 +960,18 @@ async def build_ids(
     entities: Sequence[tuple[str, str]],
     labels: Sequence[tuple[str, str]] = (),
     prefixes: dict[str, str] | None = None,
+    deprecated: Sequence[str] = (),
 ) -> None:
     """Build generation 1's derived database from entities, as (IRI, OWL type), and their labels, as (IRI, literal).
 
     The ontology declares the prefixes given. `rdfs:label` is used, so it's an entity too, its CURIE by the built-in
-    `rdfs` prefix (P-51).
+    `rdfs` prefix (P-51). `deprecated` gives the deprecated IRIs.
     """
     context = job(settings, 1)
     context.prefixes = prefixes or {}
     names = name_result(*((iri, LABEL, LABEL, literal) for iri, literal in labels))
-    bodies = (names, values_result(*((iri, LABEL, literal) for iri, literal in labels)), sub_result())
+    values = values_result(*((iri, LABEL, literal) for iri, literal in labels))
+    bodies = (deprecated_result(*deprecated), names, values, sub_result())
     found = entities_results(entity_result(*entities), predicates=[RDFS_LABEL])
     async with fuseki(ONTOLOGY_RESULT, *found, *bodies) as http:
         await pre_caching_stage(context, http, hooks=HOOKS_USED)
@@ -1329,3 +1349,72 @@ async def test_curie_index_after_names(data_dir: Path) -> None:
     async with fuseki(ONTOLOGY_RESULT, *found, name_result()) as http:
         await pre_caching_stage(context, http, hooks=(entities, names, after_names))
     assert "entity_type_curie" in seen[0]
+
+
+async def test_deprecated_after_ties(data_dir: Path) -> None:
+    """Check that deprecated entities rank after the others whose best values tie with theirs, not after worse ones.
+
+    Here the two deprecated hearts come first by entity without deprecation. The index stores them last, so a page
+    ranks them alike whatever its size or offset (U-46, rule 8).
+    """
+    settings = make_settings()
+    names = ["old1", "old2", "new", "worse", "wordy"]
+    values = ["Heart", "Heart", "Heart", "Heart attack", "Left heart"]
+    labels = [(name, LABEL, LABEL, f'"{value}"@en') for name, value in zip(names, values, strict=True)]
+    await build(settings, labels)
+    assert found(settings, "heart") == names
+    await build(settings, labels, deprecated=["old1", "old2", "worse"])
+    assert found(settings, "heart") == ["new", "old1", "old2", "worse", "wordy"]
+    assert [found(settings, "heart", limit=1, offset=offset) for offset in range(5)] == [
+        ["new"],
+        ["old1"],
+        ["old2"],
+        ["worse"],
+        ["wordy"],
+    ]
+    first = find(settings, "heart", limit=1, count_to=2)
+    assert (first.more, first.count) == (True, 2)
+
+
+async def test_deprecated_after_prefix_and_word_ties(data_dir: Path) -> None:
+    """Check that deprecated entities rank last among ties by prefix and by word, whatever the page's size or offset.
+
+    Several current and deprecated entities tie in each (U-46, rule 8).
+    """
+    settings = make_settings()
+    names = ["a", "b", "c", "d", "e", "f", "g", "h"]
+    values = ["Heart attack"] * 4 + ["Left heart"] * 4
+    labels = [(name, LABEL, LABEL, f'"{value}"@en') for name, value in zip(names, values, strict=True)]
+    await build(settings, labels, deprecated=["a", "c", "e", "g"])
+    ranked = ["b", "d", "a", "c", "f", "h", "e", "g"]
+    assert [found(settings, "heart", limit=limit) for limit in range(1, 9)] == [ranked[:n] for n in range(1, 9)]
+    assert [found(settings, "heart", limit=3, offset=offset) for offset in range(8)] == [
+        ranked[offset : offset + 3] for offset in range(8)
+    ]
+
+
+async def test_deprecated_after_ties_across_types(data_dir: Path) -> None:
+    """Check that a deprecated class ranks after a property whose value ties with its (U-46, rule 8).
+
+    Classes' lanes, merged with properties', come first, so the merge ranks by deprecation too.
+    """
+    settings = make_settings()
+    labels = [("old", LABEL, LABEL, '"Heart"@en'), ("property", LABEL, LABEL, '"Heart"@en')]
+    declared = [("old", "Class"), ("property", "ObjectProperty")]
+    await build(settings, labels, declared)
+    assert found(settings, "heart") == ["old", "property"]
+    await build(settings, labels, declared, deprecated=["old"])
+    assert found(settings, "heart") == ["property", "old"]
+
+
+async def test_deprecated_after_local_part_ties(data_dir: Path) -> None:
+    """Check that among entities whose CURIEs' local parts tie, the deprecated come last; and so for a CURIE's start."""
+    xo = "http://example.org/XO_"
+    settings = make_settings(EXTRA_PREFIXES={"GO": GO, "XO": xo})
+    classes = [(f"{GO}0001", "Class"), (f"{xo}0001", "Class"), (f"{GO}0002", "Class")]
+    await build_ids(settings, classes)
+    assert [value for _, value, _, _ in id_hits(settings, "0001")] == ["GO:0001", "XO:0001"]
+    await build_ids(settings, classes, deprecated=[f"{GO}0001"])
+    assert [value for _, value, _, _ in id_hits(settings, "0001")] == ["XO:0001", "GO:0001"]
+    assert [value for _, value, _, _ in id_hits(settings, "0001", limit=1)] == ["XO:0001"]
+    assert [value for _, value, _, _ in id_hits(settings, "GO:000")] == ["GO:0001", "GO:0002"]  # no tie: by CURIE

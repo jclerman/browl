@@ -11,8 +11,9 @@ The local parts of the entities' CURIEs (entity.curie, after the prefix's colon)
 CREATE TABLE search_local_part (
     type TEXT NOT NULL,
     normalized TEXT NOT NULL,
+    deprecated INTEGER NOT NULL,
     entity INTEGER NOT NULL,
-    PRIMARY KEY (type, normalized, entity)
+    PRIMARY KEY (type, normalized, deprecated, entity)
 ) WITHOUT ROWID
 ```
 
@@ -24,22 +25,24 @@ CREATE TABLE search_local_part (
 | ---------- | ------- | ------- | -------- | -------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | type       | TEXT    |         | false    |          |                     | The entity's type (entity.type), so a type filter seeks only its own rows.                                                                                                                                        |
 | normalized | TEXT    |         | false    |          |                     | The key: the CURIE's local part normalized for search (browl.names.normalize), its first browl.search.MAX_QUERY_CHARS characters, as no query compares more. A local part that normalizes to nothing gets no row. |
+| deprecated | INTEGER |         | false    |          |                     | The entity's entity.deprecated, in the key after the local part, so of the entities with the same local part the deprecated come last, as search ranks them (DESIGN.md 2.6, rule 8).                              |
 | entity     | INTEGER |         | false    |          | [entity](entity.md) | The entity (entity.id).                                                                                                                                                                                           |
 
 ## Constraints
 
-| Name                                 | Type        | Definition                             |
-| ------------------------------------ | ----------- | -------------------------------------- |
-| type                                 | PRIMARY KEY | PRIMARY KEY (type)                     |
-| normalized                           | PRIMARY KEY | PRIMARY KEY (normalized)               |
-| entity                               | PRIMARY KEY | PRIMARY KEY (entity)                   |
-| sqlite_autoindex_search_local_part_1 | PRIMARY KEY | PRIMARY KEY (type, normalized, entity) |
+| Name                                 | Type        | Definition                                         |
+| ------------------------------------ | ----------- | -------------------------------------------------- |
+| type                                 | PRIMARY KEY | PRIMARY KEY (type)                                 |
+| normalized                           | PRIMARY KEY | PRIMARY KEY (normalized)                           |
+| deprecated                           | PRIMARY KEY | PRIMARY KEY (deprecated)                           |
+| entity                               | PRIMARY KEY | PRIMARY KEY (entity)                               |
+| sqlite_autoindex_search_local_part_1 | PRIMARY KEY | PRIMARY KEY (type, normalized, deprecated, entity) |
 
 ## Indexes
 
-| Name                                 | Definition                             |
-| ------------------------------------ | -------------------------------------- |
-| sqlite_autoindex_search_local_part_1 | PRIMARY KEY (type, normalized, entity) |
+| Name                                 | Definition                                         |
+| ------------------------------------ | -------------------------------------------------- |
+| sqlite_autoindex_search_local_part_1 | PRIMARY KEY (type, normalized, deprecated, entity) |
 
 ## Relations
 
@@ -51,6 +54,7 @@ erDiagram
 "search_local_part" {
   TEXT type PK
   TEXT normalized PK
+  INTEGER deprecated PK
   INTEGER entity PK
 }
 "entity" {
@@ -62,6 +66,7 @@ erDiagram
   TEXT display_name
   TEXT curie
   INTEGER undeclared
+  INTEGER deprecated
 }
 ```
 

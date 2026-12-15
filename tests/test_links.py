@@ -1,4 +1,4 @@
-"""Tests for links to entity pages (U-4, U-6): `browl.links` and the `entity_link` macro."""
+"""Tests for links to entity pages (U-4, U-6, U-46): `browl.links` and the `entity_link` and `named_text` macros."""
 
 import sqlite3
 from collections.abc import Iterator
@@ -10,6 +10,7 @@ from pydantic import HttpUrl
 from browl.derived import SCHEMA, TYPE_LABELS, EntityType, create_indexes
 from browl.links import EntityLink, read_entity_links
 from browl.pages import MAX_NAME_CHARS, templates
+from browl.precache.deprecated import mark_deprecated
 from browl.precache.entities import Reserved, insert_entities
 from browl.urls import URLMapper
 from tests.helpers import set_names
@@ -94,11 +95,41 @@ def render(link: EntityLink) -> str:
     [
         (EntityLink("http://x/a", "A <b>", "/a?x=1&y=2"), '<a href="/a?x=1&amp;y=2"><bdi>A &lt;b&gt;</bdi></a>'),
         (EntityLink("http://x/a", 'A "q"', None), "<bdi>A &#34;q&#34;</bdi>"),
+        (
+            EntityLink("http://x/a", "A", "/a", deprecated=True),
+            '<a href="/a"><s><bdi>A</bdi></s><span class="visually-hidden"> (deprecated)</span></a>',
+        ),
+        (
+            EntityLink("http://x/a", "A", None, deprecated=True),
+            '<s><bdi>A</bdi></s><span class="visually-hidden"> (deprecated)</span>',
+        ),
     ],
+    ids=["link", "text", "deprecated link", "deprecated text"],
 )
 def test_entity_link_macro(link: EntityLink, expected: str) -> None:
-    """Check that the macro renders a link, or text for an IRI with no page, with the name escaped and isolated."""
+    """Check that the macro renders a link, or text for an IRI with no page, with the name escaped and isolated.
+
+    A deprecated entity's name is struck through, and its accessible name says so in words (U-46).
+    """
     assert render(link) == expected
+
+
+def test_named_text_deprecated() -> None:
+    """Check that the text screen readers read for a deprecated entity's name, which pages don't show, says so."""
+    macro = templates.env.from_string('{% from "links.html" import named_text %}{{ named_text(iri, links) }}')
+    links = {"http://x/a": EntityLink("http://x/a", "A", "/a", deprecated=True)}
+    text = macro.render(iri="http://x/a", links=links)
+    assert text == '<s><bdi>A</bdi></s><span class="visually-hidden"> (deprecated)</span>'
+
+
+def test_read_entity_links_deprecated(connection: sqlite3.Connection) -> None:
+    """Check that a deprecated IRI's link says so, for each of its types, as deprecation is per IRI; others' don't."""
+    mark_deprecated(["http://example.org/a", "http://nowhere.org/e"], connection)
+    iris = ["http://example.org/a", "http://example.org/vocab", "http://nowhere.org/e"]
+    links = read_entity_links(connection, iris, "_browl", "")
+    assert [link.deprecated for link in links.values()] == [True, False, False]  # no entity: no page, no mark
+    rows = connection.execute("SELECT type, deprecated FROM entity WHERE iri = 'http://example.org/a' ORDER BY type")
+    assert rows.fetchall() == [("class", 1), ("object_property", 1)]
 
 
 def test_type_labels() -> None:

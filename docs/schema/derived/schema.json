@@ -181,6 +181,13 @@
           "nullable": false,
           "default": "0",
           "comment": "1 if it's an annotation property the ontology or its imports use but don't declare, though OWL 2 DL requires it to, else 0: not declared in the files as uploaded, before a reasoner declares every entity. A built-in one, such as rdfs:label, needs no declaration, so it's always 0."
+        },
+        {
+          "name": "deprecated",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": "0",
+          "comment": "1 if its IRI is deprecated, else 0: the ontology or its imports annotate it owl:deprecated with \"true\" or \"1\" as an xsd:boolean, or a plain \"true\" (xsd:string, or rdf:PlainLiteral with \"true@\" too), case ignored (U-46). Only annotation assertions on the IRI count, not an axiom's annotation, and every pun of the IRI shares it. Set by the deprecation pre-caching hook (browl.precache.deprecated) from one bulk query."
         }
       ],
       "indexes": [
@@ -223,7 +230,7 @@
           ]
         }
       ],
-      "def": "CREATE TABLE entity (\n    id INTEGER PRIMARY KEY,\n    iri TEXT NOT NULL,\n    type TEXT NOT NULL,\n    path TEXT NOT NULL,\n    fragment TEXT,\n    display_name TEXT,\n    curie TEXT,\n    undeclared INTEGER NOT NULL DEFAULT 0\n)"
+      "def": "CREATE TABLE entity (\n    id INTEGER PRIMARY KEY,\n    iri TEXT NOT NULL,\n    type TEXT NOT NULL,\n    path TEXT NOT NULL,\n    fragment TEXT,\n    display_name TEXT,\n    curie TEXT,\n    undeclared INTEGER NOT NULL DEFAULT 0,\n    deprecated INTEGER NOT NULL DEFAULT 0\n)"
     },
     {
       "name": "member",
@@ -538,7 +545,7 @@
     {
       "name": "search_value",
       "type": "table",
-      "comment": "The search index (browl.search.SqliteSearch): each name-like property's value (search_property.prose = 0) that isn't empty once normalized, keyed in the order search ranks values within a lane, with a word row for each later word start (browl.search.word_starts), keyed by the normalized value from that word on, so a query matches the start of any word: for words within the first browl.search.MAX_QUERY_CHARS normalized characters, keyed by at most that many, so a value's rows are bounded however long it is. The rows that share the key's first four columns (type, property, language_rank, word) form a lane, ordered within by length, normalized value, value, entity, then word_start. A query orders the lanes it reads by its own walk of the properties, seeks its matches in one lane and of one length at a time, shortest first, so it never sorts them. The key holds at most browl.search.KEY_CHARS characters of each value, so a query seeks at most that many lengths per lane however long the values are. Language ranks are by LANGUAGE_RANKING as built, which the search hook's build key covers. Of an entity's values that differ only in language tags that rank alike, one row is kept.",
+      "comment": "The search index (browl.search.SqliteSearch): each name-like property's value (search_property.prose = 0) that isn't empty once normalized, keyed in the order search ranks values within a lane, with a word row for each later word start (browl.search.word_starts), keyed by the normalized value from that word on, so a query matches the start of any word: for words within the first browl.search.MAX_QUERY_CHARS normalized characters, keyed by at most that many, so a value's rows are bounded however long it is. The rows that share the key's first four columns (type, property, language_rank, word) form a lane, ordered within by length, normalized value, value, deprecated, entity, then word_start. A query orders the lanes it reads by its own walk of the properties, seeks its matches in one lane and of one length at a time, shortest first, so it never sorts them. The key holds at most browl.search.KEY_CHARS characters of each value, so a query seeks at most that many lengths per lane however long the values are. Language ranks are by LANGUAGE_RANKING as built, which the search hook's build key covers. Of an entity's values that differ only in language tags that rank alike, one row is kept.",
       "columns": [
         {
           "name": "type",
@@ -583,6 +590,12 @@
           "comment": "The value's lexical form, its first KEY_CHARS characters; a word row holds no more, and a hit reads the rest from annotation_value."
         },
         {
+          "name": "deprecated",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "The entity's entity.deprecated, in the key after the value, so of the entities with the same value the deprecated come last, as search ranks them (DESIGN.md 2.6, rule 8)."
+        },
+        {
           "name": "entity",
           "type": "INTEGER",
           "nullable": false,
@@ -616,7 +629,7 @@
       "indexes": [
         {
           "name": "sqlite_autoindex_search_value_1",
-          "def": "PRIMARY KEY (type, property, language_rank, word, length, normalized, value, entity, word_start)",
+          "def": "PRIMARY KEY (type, property, language_rank, word, length, normalized, value, deprecated, entity, word_start)",
           "table": "search_value",
           "columns": [
             "type",
@@ -626,6 +639,7 @@
             "length",
             "normalized",
             "value",
+            "deprecated",
             "entity",
             "word_start"
           ]
@@ -696,6 +710,15 @@
           ]
         },
         {
+          "name": "deprecated",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (deprecated)",
+          "table": "search_value",
+          "columns": [
+            "deprecated"
+          ]
+        },
+        {
           "name": "entity",
           "type": "PRIMARY KEY",
           "def": "PRIMARY KEY (entity)",
@@ -716,7 +739,7 @@
         {
           "name": "sqlite_autoindex_search_value_1",
           "type": "PRIMARY KEY",
-          "def": "PRIMARY KEY (type, property, language_rank, word, length, normalized, value, entity, word_start)",
+          "def": "PRIMARY KEY (type, property, language_rank, word, length, normalized, value, deprecated, entity, word_start)",
           "table": "search_value",
           "columns": [
             "type",
@@ -726,12 +749,13 @@
             "length",
             "normalized",
             "value",
+            "deprecated",
             "entity",
             "word_start"
           ]
         }
       ],
-      "def": "CREATE TABLE search_value (\n    type TEXT NOT NULL,\n    property INTEGER NOT NULL,\n    language_rank INTEGER NOT NULL,\n    word INTEGER NOT NULL,\n    length INTEGER NOT NULL,\n    normalized TEXT NOT NULL,\n    value TEXT NOT NULL,\n    entity INTEGER NOT NULL,\n    normalized_rest TEXT,\n    value_rest TEXT,\n    language TEXT,\n    word_start INTEGER NOT NULL,\n    PRIMARY KEY (type, property, language_rank, word, length, normalized, value, entity, word_start)\n) WITHOUT ROWID"
+      "def": "CREATE TABLE search_value (\n    type TEXT NOT NULL,\n    property INTEGER NOT NULL,\n    language_rank INTEGER NOT NULL,\n    word INTEGER NOT NULL,\n    length INTEGER NOT NULL,\n    normalized TEXT NOT NULL,\n    value TEXT NOT NULL,\n    deprecated INTEGER NOT NULL,\n    entity INTEGER NOT NULL,\n    normalized_rest TEXT,\n    value_rest TEXT,\n    language TEXT,\n    word_start INTEGER NOT NULL,\n    PRIMARY KEY (type, property, language_rank, word, length, normalized, value, deprecated, entity, word_start)\n) WITHOUT ROWID"
     },
     {
       "name": "search_lane",
@@ -852,6 +876,12 @@
           "comment": "The key: the CURIE's local part normalized for search (browl.names.normalize), its first browl.search.MAX_QUERY_CHARS characters, as no query compares more. A local part that normalizes to nothing gets no row."
         },
         {
+          "name": "deprecated",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "The entity's entity.deprecated, in the key after the local part, so of the entities with the same local part the deprecated come last, as search ranks them (DESIGN.md 2.6, rule 8)."
+        },
+        {
           "name": "entity",
           "type": "INTEGER",
           "nullable": false,
@@ -861,11 +891,12 @@
       "indexes": [
         {
           "name": "sqlite_autoindex_search_local_part_1",
-          "def": "PRIMARY KEY (type, normalized, entity)",
+          "def": "PRIMARY KEY (type, normalized, deprecated, entity)",
           "table": "search_local_part",
           "columns": [
             "type",
             "normalized",
+            "deprecated",
             "entity"
           ]
         }
@@ -890,6 +921,15 @@
           ]
         },
         {
+          "name": "deprecated",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (deprecated)",
+          "table": "search_local_part",
+          "columns": [
+            "deprecated"
+          ]
+        },
+        {
           "name": "entity",
           "type": "PRIMARY KEY",
           "def": "PRIMARY KEY (entity)",
@@ -901,16 +941,17 @@
         {
           "name": "sqlite_autoindex_search_local_part_1",
           "type": "PRIMARY KEY",
-          "def": "PRIMARY KEY (type, normalized, entity)",
+          "def": "PRIMARY KEY (type, normalized, deprecated, entity)",
           "table": "search_local_part",
           "columns": [
             "type",
             "normalized",
+            "deprecated",
             "entity"
           ]
         }
       ],
-      "def": "CREATE TABLE search_local_part (\n    type TEXT NOT NULL,\n    normalized TEXT NOT NULL,\n    entity INTEGER NOT NULL,\n    PRIMARY KEY (type, normalized, entity)\n) WITHOUT ROWID"
+      "def": "CREATE TABLE search_local_part (\n    type TEXT NOT NULL,\n    normalized TEXT NOT NULL,\n    deprecated INTEGER NOT NULL,\n    entity INTEGER NOT NULL,\n    PRIMARY KEY (type, normalized, deprecated, entity)\n) WITHOUT ROWID"
     },
     {
       "name": "common_value",

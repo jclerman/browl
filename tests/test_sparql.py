@@ -234,6 +234,7 @@ UNFILLED = {
     "axiom-property-axioms.rq",
     "axiom-triples.rq",
     "count-triples.rq",
+    "deprecated.rq",
     "entity-list.rq",
     "member-types.rq",
     "owner-map.rq",

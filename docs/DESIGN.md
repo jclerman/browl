@@ -66,7 +66,7 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 | **U-32** · The panels are compact: each annotation value or axiom takes one line, wrapping only when it doesn't fit; an axiom with more than one set of parentheses is instead broken across lines by its structure (P-37). A property with several values (e.g. 10 synonyms) is named once, with one line per value. | v1 |
 | **U-44** · A one-page view of an entity page, labeled "Scroll as one page": all of its content in one page scroll, with no panel scrolling on its own. Used for printing and on small screens (phones, short windows), and on demand with a toggle. | v1 |
 | **U-45** · An entity page shows where the entity sits in its hierarchy, in a column beside its tabs, which folds away and can be widened: its ancestors as one merged tree, each drawn once, with its direct children below it, and its siblings on request. A punned IRI gets a tree for each hierarchy it's in. | v1 |
-| **U-46** · In the hierarchy trees and the hierarchy column, deprecated entities (`owl:deprecated true`) are struck through, with a text equivalent for screen readers. | v1 |
+| **U-46** · Deprecated entities (`owl:deprecated true`) are struck through wherever pages name them: in the hierarchy trees and the hierarchy column, in links (U-4) and in search results, with a text equivalent for screen readers. An entity page's header marks a deprecated entity with a badge, and search ranks deprecated entities after the others that match as well (2.6). _(P-39 settled the wider use)_ | v1 |
 | **U-19** · Autocomplete also matches from the start of any word, ranked after matches from the start of the whole value. _(Q8; was Later; P-41)_ | v1 |
 | **U-47** · Search can cover every annotation property with literal values in the served ontology, not only the name properties. By default it searches the name properties and synonyms, and others when chosen. The full results page lists the properties the ontology has, with their value counts, to filter by. _(P-42)_ | v1 |
 | **U-48** · A visitor's search filters can be kept in their browser, when they ask, and the navigation bar's search box then uses them, showing that it's filtered and offering to clear the filters. _(P-43)_ | v1 |
@@ -94,6 +94,8 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 | **U-40** · An inferred parent or axiom has a "Why?" link that shows its explanation: the asserted axioms that entail it, in Manchester syntax. | Later |
 | **U-41** · Each class page can list similar classes, ranked by similarity computed from the ontology's structure (graph embeddings of its axioms and hierarchies), at least as an option alongside any similarity from label text. | Later |
 | **U-42** · The main content of the pages is also available as JSON from a read-only API: an entity's header, annotations, logical axioms, direct parents and children, and Usage, plus search and the ontology's metadata. It returns the same data the pages show, from the same functions (see [2.13](#213-url-space-for-the-services-own-pages)). | v1 |
+| **U-56** · The hierarchy trees and the hierarchy column can hide deprecated entities (U-46), at a visitor's choice. _(P-39 left it Later)_ | Later |
+| **U-57** · Search can be filtered by deprecation (U-46): only current entities, or only deprecated ones. The search index holds the flag in its keys (2.6, rule 8), so the filter needs no join. _(P-39's review)_ | Later |
 | **U-43** · Ontology diff: show how two versions of an ontology differ, with each change in its local graph context. A new area of work, with its own requirements and open questions in [ONTOLOGY-DIFF.md](ONTOLOGY-DIFF.md). | Later |
 
 ### 1.3 Admin requirements
@@ -804,7 +806,7 @@ are documented in [`SCHEMA.md`](SCHEMA.md):
 
 | Table | Holds | Filled from |
 | --- | --- | --- |
-| `entity` | The ontology and every declared class and property, (P-47) every declared named individual, and (P-51) every annotation property the ontology uses, declared or not ([2.8](#28-entity-pages)): its IRI, type, URL path and fragment (2.3), display name and CURIE, and whether it's an undeclared annotation property that OWL 2 DL requires to be declared (`undeclared`; never a built-in; by the files' declarations as uploaded, [2.8](#28-entity-pages)). Its types are the properties' kinds every other reader uses (the annotations panel, the axiom counts): an undeclared property's is decided here, as the OWLAPI reads it | The entity-list query (every declared class and property with its type, and from P-47 `owl:NamedIndividual`; the ontology's IRI comes from the header query): 22–29 s on NCBITaxon, 3.03 M rows. The whole hook, which computes each batch's URLs and inserts it before reading the next, takes 25–26 s, and the table and its indexes 530–650 MiB (P-10). Individuals cost what classes do; Uberon's 67 add 4 KiB, and the hook's time is unchanged (P-47). The used annotation properties come from further queries (Annotation properties' pages, [2.8](#28-entity-pages)): on NCBITaxon they add 4–5 s, bringing the hook to 29–30 s, and 4 rows; the `undeclared` column adds 2.8 MiB, to 684 MiB with the indexes ([`research/P-51`](../research/P-51/README.md#cost-on-ncbitaxon-before-and-after)) _(P-51)_ |
+| `entity` | The ontology and every declared class and property, (P-47) every declared named individual, and (P-51) every annotation property the ontology uses, declared or not ([2.8](#28-entity-pages)): its IRI, type, URL path and fragment (2.3), display name and CURIE, and whether it's an undeclared annotation property that OWL 2 DL requires to be declared (`undeclared`; never a built-in; by the files' declarations as uploaded, [2.8](#28-entity-pages)), and _(P-39)_ whether its IRI is deprecated (`deprecated`, U-46). Its types are the properties' kinds every other reader uses (the annotations panel, the axiom counts): an undeclared property's is decided here, as the OWLAPI reads it | The entity-list query (every declared class and property with its type, and from P-47 `owl:NamedIndividual`; the ontology's IRI comes from the header query): 22–29 s on NCBITaxon, 3.03 M rows. The whole hook, which computes each batch's URLs and inserts it before reading the next, takes 25–26 s, and the table and its indexes 530–650 MiB (P-10). Individuals cost what classes do; Uberon's 67 add 4 KiB, and the hook's time is unchanged (P-47). The used annotation properties come from further queries (Annotation properties' pages, [2.8](#28-entity-pages)): on NCBITaxon they add 4–5 s, bringing the hook to 29–30 s, and 4 rows; the `undeclared` column adds 2.8 MiB, to 684 MiB with the indexes ([`research/P-51`](../research/P-51/README.md#cost-on-ncbitaxon-before-and-after)) _(P-51)_. `deprecated` comes from the deprecation hook's one bulk query (below) _(P-39)_ |
 | `member` _(P-48)_ | Each class's members, numbered from 0 in the Individuals tab's order, so a class's count is its last position plus one; and every named individual, under the stand-in class id 0 (`ALL_INDIVIDUALS`), for the list page (U-18, [2.8](#28-entity-pages)). Each row has the individual's type count (`type_count`) and the class's place among its types by name (`type_index`; NULL for the stand-in's), and an index by individual and `type_index` lists its types in name order | One bulk query (`member-types.rq`) of the `rdf:type` triples whose subject is a named individual and object a declared class (asserted, or inferred where a reasoner ran), from the individuals, so it's quick whatever the ontology's size; kept where both are entities, each once, and the stand-in's rows from `entity`. The members hook runs after the names hook and numbers them in SQLite by casefolded display name (the Usage tab's `sort_name`, registered as a function), then IRI. The hook takes 0.02–0.03 s on Uberon (67 individuals, 49 typed) and HPO, and adds nothing measurable on NCBITaxon, which has none; `member` and its index are a page each ([`research/P-48`](../research/P-48/README.md)) |
 | `name_value` | Name-property values, for display names, one row per direct and per RDFS-entailed property | The name values query, through a property path (below): 41–48 s on NCBITaxon, 3.56 M rows. The whole hook, which also sets each entity's CURIE and display name, takes about 85 s ([P-11 findings](../research/P-11/README.md)) |
 | `edge` | Parent → child per hierarchy (classes; each property type), between equivalence-group representatives | The edges query (subclass, sub-property and equivalent-class triples): 20–21 s on NCBITaxon, 3.02 M rows. The whole hook, which also groups, counts and inserts `equiv_group` and `counts`, takes about 42 s and 0.9 GB, and `edge`, `counts` and their index 164 MiB; on Uberon and HPO, 0.5 s ([P-12 findings](../research/P-12/README.md)) |
@@ -860,10 +862,10 @@ It also hashes the values of the `Settings` fields the hook declares (`@hook("ba
 
 **Pre-caching hooks** (P-9). The stage reads the ontology's header (below), starts the file with its `meta` row, then
 runs the hooks in `browl.precache.stage.HOOKS` in order (each in a module of its own), so a hook may read tables an
-earlier one filled: P-10 (entities), P-11 (names), P-12 (hierarchies), P-19 (search), and P-27 (the blank-node owner
-map). Each gets the Fuseki client, the generation's dataset, the default graphs that merge in the imports if any were
-loaded, and a writer. A SQLite connection must stay on one thread while the queries stream on the event loop, so the
-build runs on a single-thread executor that owns the connection, and hooks hand it rows in batches
+earlier one filled: P-10 (entities), P-39 (deprecation), P-11 (names), P-12 (hierarchies), P-19 (search), and P-27 (the
+blank-node owner map). Each gets the Fuseki client, the generation's dataset, the default graphs that merge in the
+imports if any were loaded, and a writer. A SQLite connection must stay on one thread while the queries stream on the
+event loop, so the build runs on a single-thread executor that owns the connection, and hooks hand it rows in batches
 (`browl.precache.core.batched`). So a hook's work never blocks the event loop, but its Python work holds the GIL,
 slowing requests served meanwhile: e.g. on NCBITaxon, the names hook's normalizing and the hierarchies hook's turning
 rows into arrays and counting descendants. That's accepted, as loads are rare and pages are still served. (The `sqlite3`
@@ -878,6 +880,15 @@ than building it after, P-52); the build creates any left, then runs `ANALYZE`. 
 into a `WITHOUT ROWID` table in its key's order. The build runs with no journal or syncing until the end, a 256 MiB page
 cache (SQLite's default 2 MB thrashes on these inserts and spills the index sorts early), and up to 4 helper threads to
 sort.
+
+**Deprecation** _(P-39, U-46)_. The deprecation hook (`browl.precache.deprecated`), right after the entities hook,
+sets `entity.deprecated` from one bulk query of every `owl:deprecated` annotation assertion on an IRI, in the ontology
+or its imports (`deprecated.rq`); an axiom's annotation, with a blank subject, isn't read. A value is true if it's
+`"true"` or `"1"` as an `xsd:boolean`, surrounding whitespace ignored, or a plain `"true"` (`xsd:string`, or
+`rdf:PlainLiteral` with `"true@"` too), case ignored; anything else, a language-tagged string included, isn't.
+Deprecation is per IRI, so every pun of an IRI shares it, and one true value makes it deprecated. Measured on S-4's
+stores (`browl-fuseki`, the dev stack's heap), the query and the test took 16 ms on Uberon, for 1,392 assertions, and
+7 ms on NCBITaxon, for 50, warm (152 ms and 90 ms cold); marking them in `entity` took 21 ms and 1.4 ms.
 
 **The ontology's IRI** comes from the default graph only, the ontology without its imports: an `owl:Ontology` IRI that
 nothing there imports, since an OFN upload's converted Turtle may declare the ontologies it imports. If several remain,
@@ -1093,12 +1104,12 @@ values, and ranking shorter values first means sorting them all, as no index is 
 _(Q8)_
 
 - **The table's key is the ranking's order within a lane:** (type, property, language rank, word, length, normalized
-  value, value, entity, word start). Each (type, property, language rank, word) group is a _lane_, listed with its
-  longest value in `search_lane`. The property is its id in `search_property`, and a query orders the lanes (below).
-  Language ranks are by `LANGUAGE_RANKING` as built, which the hook's build key covers; languages that rank alike (e.g.
-  unlisted ones) share a rank, so of an entity's value in two such languages one row is kept. A value that normalizes to
-  nothing (only whitespace or combining marks) isn't indexed, as no query matches it. Lengths and cuts are computed in
-  Python, as SQLite's `length()` stops at a NUL.
+  value, value, deprecated (rule 8), entity, word start). Each (type, property, language rank, word) group is a _lane_,
+  listed with its longest value in `search_lane`. The property is its id in `search_property`, and a query orders the
+  lanes (below). Language ranks are by `LANGUAGE_RANKING` as built, which the hook's build key covers; languages that
+  rank alike (e.g. unlisted ones) share a rank, so of an entity's value in two such languages one row is kept. A value
+  that normalizes to nothing (only whitespace or combining marks) isn't indexed, as no query matches it. Lengths and
+  cuts are computed in Python, as SQLite's `length()` stops at a NUL.
 - **Any word** (U-19, P-41). Besides its row for the whole value, each value gets a _word row_ for each later word
   start: its key is the normalized value from that word on, and it stores the word's offset in the normalized value
   (`word_start`), so a hit can mark the word in the whole value, which it shows. A word starts where a non-alphanumeric
@@ -1259,12 +1270,12 @@ query searches (they aren't values), but only of the types it allows; the JSON A
     matched in memory, from `prefix` as `SqliteSearch` keeps it, so text that starts none seeks nothing. The case rule
     is the colon's, per prefix: case counts, but a prefix the text starts only with case ignored is taken if no other
     prefix differs from it only in case (`RDF` completes `rdf:` and `rdfs:`; `EX` completes neither `ex:` nor `Ex:`).
-  - **The local part** matches as a value's later word does: normalized the same way (`browl.names.normalize`, so
-    case and accents are ignored, `comm` finding `rdfs:comment` and `ncbitaxon_96` `obo:NCBITaxon_9606`), from its
-    start. It isn't split into further words: `9606` doesn't find `obo:NCBITaxon_9606`, though it finds
-    `NCBITaxon:9606` with `EXTRA_PREFIXES` giving `NCBITaxon`. `search_local_part` (type, normalized local part,
-    entity), filled by the search hook from `entity.curie`, holds them in key order, so each type allowed is one seek,
-    merged, ordered by local part as completions are by CURIE.
+  - **The local part** matches as a value's later word does: normalized the same way (`browl.names.normalize`, so case
+    and accents are ignored, `comm` finding `rdfs:comment` and `ncbitaxon_96` `obo:NCBITaxon_9606`), from its start. It
+    isn't split into further words: `9606` doesn't find `obo:NCBITaxon_9606`, though it finds `NCBITaxon:9606` with
+    `EXTRA_PREFIXES` giving `NCBITaxon`. `search_local_part` (type, normalized local part, deprecated, entity), filled
+    by the search hook from `entity.curie`, holds them in key order, so each type allowed is one seek, merged, ordered
+    by local part as completions are by CURIE.
   - **Why after the values:** a few letters start a prefix whose CURIEs are most of the ontology, so ranked with
     whole values (rule 2), `o` would list `obo:NCBITaxon_…` above every label starting with "O". A local part is a
     later word, but of no property, so it ranks after every property's word lanes (rule 3); the prefix completions,
@@ -1290,8 +1301,28 @@ query searches (they aren't values), but only of the types it allows; the JSON A
    _(P-19, P-42)_
 6. Shorter value, by the normalized value's length, from the word on for a word match.
 7. Alphabetical: by normalized value, so case and accents don't split the order, then by value (code point).
+8. A deprecated entity (U-46) after the others whose best matches tie with its: matched the same way (rule 0), in the
+   same tier (rules 1–5), by the same value, or CURIE, or CURIE's local part. Only among those, so it never drops
+   below a worse match. _(P-39)_
 
-IRIs with the same best value keep an order that's arbitrary, but the same for every query.
+IRIs whose best matches still tie keep an order that's arbitrary, but the same for every query.
+
+**Rule 8 is in the keys** _(P-39)_: `search_value` and `search_local_part` hold `entity.deprecated` after the value
+or local part, so each lane and length, and each local part, is read already ranked, and a query still stops once it
+has enough, whatever its page size or offset. A CURIE is one IRI's, so completions by CURIE never tie. A first version
+kept the index's order and read on through the matches tied with a page's last, to sort them: on NCBITaxon,
+`PMID:7857801` (`hasDbXref`, 4,521 taxa) read all of them for 10 suggestions. Measured on NCBITaxon, built from S-4's
+store with every hook, `hasDbXref` chosen; p50 / p95 of 20 runs, read-on → keys:
+
+| Query | Autocomplete (10) | Results page (50, counted to 1,051) |
+| --- | --- | --- |
+| `PMID:7857801` (exact) | 15.9 / 25.7 → 0.09 / 0.15 ms | 16.0 / 25.9 → 1.7 / 2.0 ms |
+| `PMID:785780` (prefix) | 16.5 / 26.6 → 0.11 / 0.13 ms | 16.3 / 24.8 → 1.9 / 2.3 ms |
+
+The first, cold, suggestion took 363 ms with the read-on and 3 ms now; the hits are the same. The column adds 13 MiB to
+`search_value` (957 → 970 MiB) and 3 MiB to `search_local_part` (104 → 108 MiB), and the search hook took 80 s
+against 90 s before, within run-to-run noise. The flag in the keys also lets a later filter by deprecation (U-57) read
+it from the rows a query already reads.
 
 Results are grouped per IRI: an IRI appears once, with its best-matching value shown, and a punned IRI is one result
 listing its types, as it has one page. A query matches the start of the whole value or of a later word; leading
@@ -2406,7 +2437,8 @@ too (P-38), and the JSON API's (P-33).
 - **A node** is its name, linking to its page, then its counts, "12 children · 87 descendants", in muted text; a leaf
   has none. An equivalence group is one node (U-9), named after its representative, then up to two other members, by
   name, and how many more: "Heart ≡ cor ≡ … (+3)". The link goes to the representative's page, which links to the
-  others. A node with several parents shows under each, with its subtree.
+  others. A node with several parents shows under each, with its subtree. A deprecated entity's name is struck
+  through, in a group each deprecated member's alone, and its counts are as ever (Deprecated entities, below).
 - **Order:** children and roots by display name, case-insensitively (ASCII), then IRI, so the order is total.
 - **Paging:** 500 children, or roots, at a time (`CHILD_PAGE`), as a node can have tens of thousands. Each read sorts
   all of a node's children (NCBITaxon's widest, 47,783: 80 ms for its first page, 230 ms for its last), inside N-3; if
@@ -2483,15 +2515,16 @@ too (P-38), and the JSON API's (P-33).
   `data-slash-shortcut="off"` hides the hint and the box drops `aria-keyshortcuts`. The script isn't deferred, so this
   happens before the page is first drawn; the group is `hidden` in the markup until it runs, as it needs JS.
 - **A hit** shows the value that matched in italics, then "→" and the entity's display name, in the accent color and
-  bold, if that's a different string; else the name alone, still styled as a name, so the reader can tell which
-  they're looking at. The query's match is marked (`<mark>`) in whichever is shown: the shortest part of the value
-  that normalizes to the query, from its start, or for a word match from the word's (§2.6). A word matched past the
-  text shown (100 characters) is shown from that word on, after "…". Its types are in a column on the right; a punned
-  IRI lists each. The results page shows hits as a table (P-42): the value and name as above, then the CURIE, else IRI,
-  muted, then the label of the property the value is from ("CURIE" or "IRI" for a match by either, P-52), then the
-  types, on one line where the screen is wide
-  enough, rather than in a tooltip, which the keyboard and touch screens can't reach; on a narrow one, each hit's cells
-  wrap as one block, the names on a line of their own. The autocomplete doesn't show the property.
+  bold, if that's a different string; else the name alone, still styled as a name, so the reader can tell which they're
+  looking at. The query's match is marked (`<mark>`) in whichever is shown: the shortest part of the value that
+  normalizes to the query, from its start, or for a word match from the word's (§2.6). A word matched past the text
+  shown (100 characters) is shown from that word on, after "…". Its types are in a column on the right; a punned IRI
+  lists each. A deprecated entity's name is struck through (Deprecated entities, below); it ranks by 2.6's rule 8. The
+  results page shows hits as a table (P-42): the value and name as above, then the
+  CURIE, else IRI, muted, then the label of the property the value is from ("CURIE" or "IRI" for a match by either,
+  P-52), then the types, on one line where the screen is wide enough, rather than in a tooltip, which the keyboard and
+  touch screens can't reach; on a narrow one, each hit's cells wrap as one block, the names on a line of their own. The
+  autocomplete doesn't show the property.
 - **The results page** has filters for the bar's box (U-10): entity types as checkboxes, none checked meaning all; the
   name-like properties with values, or with sub-properties that have some, as checkboxes (P-42), in walk order, each
   with its value count and its sub-properties', in two groups, "Names, IDs, and synonyms" (those searched by default)
@@ -2654,6 +2687,26 @@ JSON, scripts or unquoted attributes.
   `browl` rather than the ontology's IRI, which a tab would mostly cut off; the home page's ends with `browl` too, as
   its name is already the ontology's. A title can't hold `<bdi>`, so its names are isolated with U+2068 … U+2069
   instead. IRIs and CURIEs are shown in `<code dir="ltr">`, which isolates them too. _(P-14c)_
+
+**Deprecated entities** (U-46, P-39). Wherever a page names a deprecated entity, its name is struck through: every
+entity link (U-4), so axioms, annotations, the Usage tab, Individuals, the choose page and the home page's
+annotations; tree nodes and the hierarchy column, an equivalence group's members each on its own; and search results
+and suggestions. Each name goes through one macro, `link_name` in `templates/links.html`, used by `entity_link`,
+`named_text` and the trees' `node_name`; the flag comes with the link (`browl.links.EntityLink.deprecated`, read by
+`read_entity_links` from `entity.deprecated`, 2.5), so no page queries Fuseki for it.
+
+- **Look:** a strikethrough alone (`<s>`), in the link's own color, which keeps its contrast (the accent, AA in both
+  themes); no muted color, which would make the name harder to read where it's still needed.
+- **Text equivalent:** screen readers don't announce a strikethrough, so a visually hidden " (deprecated)" follows the
+  name, inside the link, in its accessible name; not a `title` or CSS alone. A tree toggle's hidden "Open …" names
+  the node as its label does.
+- **Header:** the entity page's header has a "Deprecated" badge after its types, in the amber of a warning
+  (`--active-bg`, `--active-fg`, 6.9:1 and 8.6:1), and the types' tooltip ends "· Deprecated". `owl:deprecated` stays
+  listed in the Annotations panel.
+- **JSON API:** every entity it names with a link (`LinkedEntity`: the header, nodes, individuals, search results;
+  `EntityLink`; the `entities` maps) has `deprecated`.
+- **Counts** are unchanged: a deprecated entity stays in its hierarchy, and is counted (U-7, U-8). Hiding deprecated
+  entities in the trees is Later (U-56).
 
 ### 2.10 Page cache
 
@@ -3067,7 +3120,6 @@ dependencies change.
 ```mermaid
 flowchart LR
     subgraph P4["Phase 4: Browsing"]
-        P39["P-39 Deprecated struck through"]
         P40["P-40 Shorter tree URLs"]
     end
     subgraph P5["Phase 5: Search, caching, auth"]
@@ -3084,8 +3136,6 @@ flowchart LR
         P50["P-50 Load step history"]
     end
     S5b["S-5b OLS4 comparison"]
-
-    P39 --> P25
 ```
 
 ### Phase 0: Spikes
@@ -3145,7 +3195,7 @@ go into this document.
 | P-17 | Ontology home page, with the dropped-imports warning and the triple counts the job state keeps (P-8); link the ontology and version IRIs only if `http` or `https` (`browl.derived.Meta`) | U-1 | P-14 | Done | [#30](https://github.com/jclerman/browl/issues/30) |
 | P-18 | Hierarchy trees with lazy loading (htmx) and keyboard support | U-7, U-17 | P-12, P-14 | Done | [#31](https://github.com/jclerman/browl/issues/31) |
 | P-38 | Hierarchy column on entity pages: the entity's ancestors as one merged tree, each drawn once, and its direct children, from P-18's nodes (2.9) | U-45 | P-16, P-18 | Done | [#120](https://github.com/jclerman/browl/issues/120) |
-| P-39 | Deprecated entities struck through, with a text equivalent, in the tree pages and the hierarchy column, from a flag stored at pre-caching (2.5); whether to mark them elsewhere too is open | U-46 | P-18 | To do | [#123](https://github.com/jclerman/browl/issues/123) |
+| P-39 | Deprecated entities struck through wherever pages name them, with a badge on their pages, and ranked after equal search matches (2.5, 2.6, 2.9) | U-46 | P-18 | Done | [#123](https://github.com/jclerman/browl/issues/123) |
 | P-40 | Tree URLs name open nodes by CURIE, else IRI, about 4× shorter; an index on `entity.curie` (2.9, 2.13) | U-17 | P-18 | To do | [#125](https://github.com/jclerman/browl/issues/125) |
 | P-27 | Usage tab on entity pages: the blank-node owner map, streaming up to 20 K usages per request, and the usage table built in the background after a load (2.5, 2.8) | U-26 | P-9, P-16, S-4, S-7 | Done | [#41](https://github.com/jclerman/browl/issues/41) (sub-issues [#108](https://github.com/jclerman/browl/issues/108), [#109](https://github.com/jclerman/browl/issues/109), [#110](https://github.com/jclerman/browl/issues/110)) |
 | P-45 | Shared results pager: one pager model and macro for the Usage tab and the search results page, htmx optional; on the results page at the top, with "Page n of N", a form to go to any page, and the number of results counted up to `MAX_OFFSET + PAGE_SIZE + 1` IRIs, not by the autocomplete; measure the count's cost on NCBITaxon (2.6, 2.9) | U-10, U-17, U-26 | P-20, P-27, P-41 | Done | [#139](https://github.com/jclerman/browl/issues/139) |

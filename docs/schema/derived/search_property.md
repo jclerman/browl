@@ -81,6 +81,7 @@ erDiagram
   INTEGER length PK
   TEXT normalized PK
   TEXT value PK
+  INTEGER deprecated PK
   INTEGER entity PK
   TEXT normalized_rest
   TEXT value_rest

@@ -8,7 +8,7 @@ import logging
 import os
 import re
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -146,10 +146,10 @@ SUB_PROPERTIES = [(ex("short"), LABEL)]
 TYPES = [(ex("rex"), ex("Top")), (ex("fido"), ex("Top")), (ex("rex"), HASH)]
 
 
-def load(client: TestClient, app: FastAPI) -> None:
-    """Run a load job whose derived database holds the test ontology."""
+def load(client: TestClient, app: FastAPI, deprecated: Sequence[str] = ()) -> None:
+    """Run a load job whose derived database holds the test ontology, with these IRIs deprecated."""
     stage = derived_stage(ENTITIES, ex("onto"), "Onto", names=NAMES, edges=EDGES, annotation_values=VALUES, types=TYPES,
-                           sub_properties=SUB_PROPERTIES)  # fmt: skip
+                           sub_properties=SUB_PROPERTIES, deprecated=deprecated)  # fmt: skip
     app.state.jobs.register(Stage.PRE_CACHING, stage)
     client.portal.call(app.state.jobs.start)
     client.portal.call(app.state.jobs.wait)
@@ -817,6 +817,7 @@ def test_entity_hash_iri(client: TestClient) -> None:
         "curie": None,
         "name": "Hash",
         "href": "/vocab#H",
+        "deprecated": False,
         "types": ["class"],
         "undeclared": False,
         "equivalents": [],
@@ -866,6 +867,24 @@ def test_undeclared_annotation_properties(app: FastAPI) -> None:
         roots = get(client, "tree/annotation-properties/roots")["items"]
         assert [(root["iri"], root["undeclared"]) for root in roots] == [(ex("note"), False), (comment, False)]
         assert get(client, "ontology")["entity_counts"] == {"annotation-property": 2}
+
+
+def test_deprecated(app: FastAPI, overview: None) -> None:
+    """Check that the API marks deprecated entities (U-46).
+
+    In a header, a class's individuals and their types, a search hit, and an `entities` map.
+    """
+    with TestClient(app) as client:
+        load(client, app, deprecated=[ex("Top"), ex("rex"), HASH])
+        assert get(client, "entity", iri=ex("Top"))["deprecated"] is True
+        assert get(client, "entity", iri=ex("Left"))["deprecated"] is False
+        fido, rex = get(client, "class/individuals", iri=ex("Top"))["items"]
+        assert (fido["deprecated"], rex["deprecated"]) == (False, True)
+        assert [(each["iri"], each["deprecated"]) for each in rex["types"]] == [(HASH, True)]
+        [hit] = get(client, "search", q="heart")["items"]
+        assert (hit["iri"], hit["deprecated"]) == (ex("Top"), True)
+        entities = get(client, "entity/axioms", iri=HASH)["entities"]
+        assert (entities[ex("Top")]["deprecated"], entities[ex("p")]["deprecated"]) == (True, False)
 
 
 def test_more_equivalents(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -934,7 +953,7 @@ def test_annotations(client: TestClient, overview: None) -> None:
             ],
         }
     ]
-    assert panel["entities"] == {LABEL: {"name": "rdfs:label", "href": None}}
+    assert panel["entities"] == {LABEL: {"name": "rdfs:label", "href": None, "deprecated": False}}
     assert (panel["too_many"], panel["annotations_left_out"]) == (False, None)
 
 
@@ -967,11 +986,11 @@ def test_axioms(client: TestClient, overview: None) -> None:
     assert other["axioms"][0]["axiom_type"] == "SWRLRule"
     assert other["axioms"][0]["functional"] == "DLSafeRule(Body() Head())"
     assert panel["entities"] == {
-        HASH: {"name": "Hash", "href": "/vocab#H"},
-        ex("Top"): {"name": "Heart", "href": "/Top"},
-        f"{RDFS}comment": {"name": "rdfs:comment", "href": None},
-        XSD_STRING: {"name": "xsd:string", "href": None},
-        ex("p"): {"name": "http://example.org/p", "href": "/p"},
+        HASH: {"name": "Hash", "href": "/vocab#H", "deprecated": False},
+        ex("Top"): {"name": "Heart", "href": "/Top", "deprecated": False},
+        f"{RDFS}comment": {"name": "rdfs:comment", "href": None, "deprecated": False},
+        XSD_STRING: {"name": "xsd:string", "href": None, "deprecated": False},
+        ex("p"): {"name": "http://example.org/p", "href": "/p", "deprecated": False},
     }
 
 
@@ -997,7 +1016,7 @@ def test_annotations_iri_value(client: TestClient, monkeypatch: pytest.MonkeyPat
     assert panel["groups"] == [
         {"property": f"{RDFS}seeAlso", "values": [{"type": "iri", "iri": ex("Top"), "annotations": []}]}
     ]
-    assert panel["entities"][ex("Top")] == {"name": "Heart", "href": "/Top"}
+    assert panel["entities"][ex("Top")] == {"name": "Heart", "href": "/Top", "deprecated": False}
 
 
 def test_axioms_individual(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1015,7 +1034,7 @@ def test_axioms_individual(client: TestClient, monkeypatch: pytest.MonkeyPatch) 
     read.append(owl.ObjectPropertyAssertion(property=part, subject=rex, object=fido))
     types, assertions = get(client, "entity/axioms", iri=ex("rex"))["sections"]
     assert assertions["section"] == "object-assertions"
-    assert assertions["property"] == {"iri": ex("p"), "name": "http://example.org/p", "href": "/p"}
+    assert assertions["property"] == {"iri": ex("p"), "name": "http://example.org/p", "href": "/p", "deprecated": False}
     assert [axiom["type"] for axiom in assertions["axioms"]] == ["ObjectPropertyAssertion"]
 
 
@@ -1246,11 +1265,14 @@ def test_usage(client: TestClient, usage: list[Any]) -> None:
     page = get(client, "entity/usage", iri=HASH, page_size=100)
     assert (page["page"], page["page_size"], page["total"], page["usages"]) == (1, 100, 2, 61)
     [group] = page["items"]
-    assert group["subject"] == {"iri": ex("Top"), "name": "Heart", "href": "/Top"}
+    assert group["subject"] == {"iri": ex("Top"), "name": "Heart", "href": "/Top", "deprecated": False}
     assert group["usages"] == 60
     [axiom] = group["axioms"]
     assert (axiom["type"], axiom["manchester"]) == ("SubClassOf", f"<{ex('Top')}> SubClassOf <{HASH}>")
-    assert page["entities"] == {ex("Top"): {"name": "Heart", "href": "/Top"}, HASH: {"name": HASH, "href": None}}
+    assert page["entities"] == {
+        ex("Top"): {"name": "Heart", "href": "/Top", "deprecated": False},
+        HASH: {"name": HASH, "href": None, "deprecated": False},
+    }
     assert usage == [(HASH, 1, 100, PAGE_USAGES)]
     assert get(client, "entity/usage", iri=HASH)["page_size"] == 25
     assert error(client, "entity/usage", 400, iri=HASH, page_size=101)[0]["loc"] == ["query", "page_size"]
@@ -1348,6 +1370,7 @@ def test_search_exact_by_default(client: TestClient) -> None:
         "iri": ex("Top"),
         "name": "Heart",
         "href": "/Top",
+        "deprecated": False,
         "types": ["class"],
         "value": "Heart",
         "language": "en",
@@ -1515,6 +1538,7 @@ def test_search_by_curie(data_dir: Path) -> None:
             "iri": ex("Top"),
             "name": None,
             "href": "/Top",
+            "deprecated": False,
             "types": ["class"],
             "value": "ex:Top",
             "language": None,

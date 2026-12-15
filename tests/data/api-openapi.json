@@ -1672,6 +1672,12 @@
             "description": "Its CURIE; None if no prefix covers it.",
             "title": "Curie"
           },
+          "deprecated": {
+            "default": false,
+            "description": "Whether it's deprecated: its IRI is annotated `owl:deprecated` true. The pages show its name struck through.",
+            "title": "Deprecated",
+            "type": "boolean"
+          },
           "equivalents": {
             "description": "The other members of its class's equivalence group, by IRI, if it's in one: those its axioms state, and those the group implies.",
             "items": {
@@ -1750,6 +1756,12 @@
       "EntityLink": {
         "description": "How a page shows an entity it mentions.",
         "properties": {
+          "deprecated": {
+            "default": false,
+            "description": "Whether it's deprecated: its IRI is annotated `owl:deprecated` true. The pages show its name struck through.",
+            "title": "Deprecated",
+            "type": "boolean"
+          },
           "href": {
             "anyOf": [
               {
@@ -1784,6 +1796,12 @@
       "EntityRef": {
         "description": "How the API names an IRI that an object mentions, and where its page is: a value of an `entities` map.",
         "properties": {
+          "deprecated": {
+            "default": false,
+            "description": "Whether it's a deprecated entity: its IRI is annotated `owl:deprecated` true.",
+            "title": "Deprecated",
+            "type": "boolean"
+          },
           "href": {
             "anyOf": [
               {
@@ -2166,6 +2184,12 @@
             "title": "Children",
             "type": "integer"
           },
+          "deprecated": {
+            "default": false,
+            "description": "Whether it's deprecated: its IRI is annotated `owl:deprecated` true. The pages show its name struck through.",
+            "title": "Deprecated",
+            "type": "boolean"
+          },
           "descendants": {
             "description": "How many distinct descendants it has.",
             "title": "Descendants",
@@ -2347,6 +2371,12 @@
       "Individual": {
         "description": "A named individual, in a class's Individuals tab or the list of them all.",
         "properties": {
+          "deprecated": {
+            "default": false,
+            "description": "Whether it's deprecated: its IRI is annotated `owl:deprecated` true. The pages show its name struck through.",
+            "title": "Deprecated",
+            "type": "boolean"
+          },
           "href": {
             "anyOf": [
               {
@@ -4080,6 +4110,12 @@
       "SearchResult": {
         "description": "An entity a search found, with its best-matching value, or the CURIE or IRI it matched by.",
         "properties": {
+          "deprecated": {
+            "default": false,
+            "description": "Whether it's deprecated: its IRI is annotated `owl:deprecated` true. The pages show its name struck through.",
+            "title": "Deprecated",
+            "type": "boolean"
+          },
           "exact": {
             "description": "Whether the value is the whole query, once normalized, rather than a prefix match; for a CURIE or IRI, whether it's the query, without surrounding whitespace, rather than a CURIE it starts, or a word of one.",
             "title": "Exact",

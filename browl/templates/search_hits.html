@@ -1,12 +1,13 @@
 {# A search hit (`browl.search_page.ShownHit`), laid out as DESIGN.md §2.9, Search, describes. #}
+{% from "links.html" import struck %}
 {# Text split around the query's match (`browl.search_page.Marked`). #}
 {% macro marked(text) %}{{ text.before }}{% if text.marked %}<mark>{{ text.marked }}</mark>{% endif %}{{ text.rest }}{% endmacro %}
-{# The matched value, if it isn't the name, then the entity's name. #}
+{# The matched value, if it isn't the name, then the entity's name, struck through if it's deprecated (`struck`). #}
 {% macro hit_text(hit) -%}
 <span class="hit-text">
   {%- if hit.term is not none -%}
   <bdi class="hit-term">{{ marked(hit.term) }}</bdi> <span class="hit-arrow" aria-hidden="true">→</span><span class="visually-hidden">, for</span> {% endif -%}
-  <bdi class="hit-name">{{ marked(hit.name) }}</bdi>
+  <bdi class="hit-name">{% call struck(hit.link.deprecated) %}{{ marked(hit.name) }}{% endcall %}</bdi>
 </span>
 {%- endmacro %}
 {# The autocomplete's option. #}

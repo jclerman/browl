@@ -25,6 +25,7 @@ from browl.jobtypes import StageError
 from browl.loading import dataset_name, read_upload_prefixes
 from browl.precache.axiom_counts import axiom_counts
 from browl.precache.core import DerivedWriter, Hook, PreCacheContext
+from browl.precache.deprecated import deprecated
 from browl.precache.entities import entities
 from browl.precache.header import header_meta
 from browl.precache.hierarchies import hierarchies
@@ -51,6 +52,7 @@ INTERRUPT_CHECK_STEPS = 10_000
 
 HOOKS: tuple[Hook, ...] = (
     entities,
+    deprecated,
     names,
     members,
     annotation_values,

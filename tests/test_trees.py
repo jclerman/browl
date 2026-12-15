@@ -62,8 +62,11 @@ CLASS_EDGES = [
 NAMES = {name: name for name in CLASSES} | {"Alias": "Alias", "Same": "same"}  # sorted case-insensitively
 
 
-def tree_stage() -> object:
-    """Return a stage that builds the classes, object properties `p` > `q`, no data properties, and `NOTES`."""
+def tree_stage(deprecated: Sequence[str] = ()) -> object:
+    """Return a stage that builds the classes, object properties `p` > `q`, no data properties, and `NOTES`.
+
+    `deprecated` gives the deprecated IRIs.
+    """
     entities = [(ex(name), EntityType.CLASS) for name in CLASSES]
     entities += [(ex(f"kid{n}"), EntityType.CLASS) for n in range(KIDS)]
     entities += [(THING, EntityType.CLASS)]
@@ -75,7 +78,7 @@ def tree_stage() -> object:
     names: dict[str, tuple[str | None, str | None]] = {ex(n): (name, None) for n, name in NAMES.items()}
     names |= {ex(f"kid{n}"): (kid(n), None) for n in range(KIDS)}
     names |= {ex(f"note{n}"): (f"note {n:03}", None) for n in range(NOTES)}
-    return derived_stage(entities, names=names, edges=edges)
+    return derived_stage(entities, names=names, edges=edges, deprecated=deprecated)
 
 
 @dataclass
@@ -474,6 +477,33 @@ def test_undeclared_equivalent_marked(app: FastAPI, undeclared: str) -> None:
     assert re.search(marked, text)
     assert (root["iri"], root["undeclared"]) == (ex("a"), undeclared == "a")
     assert root["undeclared_equivalents"] == ([ex("b")] if undeclared == "b" else [])
+
+
+STRUCK = '<s><bdi>{}</bdi></s><span class="visually-hidden"> (deprecated)</span>'
+"""A deprecated entity's name, as `links.html`'s `link_name` shows it (U-46)."""
+
+
+def test_deprecated_struck_through(app: FastAPI) -> None:
+    """Check that a deprecated node's name is struck through, with a text equivalent, and its counts are as ever (U-46).
+
+    In an equivalence group, only the deprecated member's name is: here `B`, while the representative, `A`, isn't. A
+    node's toggle names it as its label does. The JSON API says which are deprecated.
+    """
+    entities = [(ex(name), EntityType.CLASS) for name in ("a", "b", "c", "d")]
+    edges = [(ex("a"), EQUIVALENT, ex("b")), (ex("d"), SUB_CLASS, ex("c"))]
+    names: dict[str, tuple[str | None, str | None]] = {ex(name): (name.upper(), None) for name in "abcd"}
+    stage = derived_stage(entities, names=names, edges=edges, deprecated=[ex("b"), ex("c")])
+    with loaded(app, stage) as client:
+        text = client.get(TREE, params=[("open", ex("c"))]).text
+        roots = client.get("/_browl/api/v1/tree/classes/roots").json()["items"]
+    assert f"<bdi>A</bdi> ≡ {STRUCK.format('B')}</a>" in text
+    assert re.search(rf'href="/c"[^>]*>{re.escape(STRUCK.format("C"))}</a>\s*<span class="tree-counts"', text)
+    assert f"Close\n     {STRUCK.format('C')}</span>" in text  # the toggle
+    assert re.search(r'id="t-1-n">1 child ·\s+1 descendant</span>', text)
+    assert re.search(r'href="/d"[^>]*><bdi>D</bdi></a>', text)
+    assert text.count("(deprecated)") == 3
+    assert [(root["iri"], root["deprecated"]) for root in roots] == [(ex("a"), False), (ex("c"), True)]
+    assert [(each["iri"], each["deprecated"]) for each in roots[0]["equivalents"]] == [(ex("b"), True)]
 
 
 def test_under_root_path(app: FastAPI) -> None:

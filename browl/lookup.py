@@ -309,7 +309,11 @@ async def _page(
     except TabNotFoundError:
         return not_found(request)
     if len(names) > 1:
-        choices = [EntityLink(iri, name, href(request, fallback_path(prefix, iri))) for iri, name in names.items()]
+        deprecated = {entity.iri for entity in entities if entity.deprecated}
+        choices = [
+            EntityLink(iri, name, href(request, fallback_path(prefix, iri)), iri in deprecated)
+            for iri, name in names.items()
+        ]
         return templates.TemplateResponse(request, "choose.html", {"choices": choices} | common)
     if is_home:
         assert meta is not None  # read for the home page (`_found`)
@@ -333,6 +337,8 @@ async def _page(
     # Each type's label, and whether an undeclared annotation property's mark follows it (U-55); as text, its title.
     types = [(TYPE_LABELS[each], undeclared[each]) for each in EntityType if each in undeclared]
     type_title = " · ".join(f"{label} (undeclared)" if flagged else label for label, flagged in types)
+    if entity.deprecated:  # every pun of an IRI shares it (U-46)
+        type_title += " · Deprecated"
     context: dict[str, object] = {
         "entity": entity,
         "name": names[entity.iri],
