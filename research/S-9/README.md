@@ -31,7 +31,8 @@ from S-2.
   synonyms and definitions, which browl shows) and most of the ontology header. Using SABRINA would mean taking only
   its inferred links and adding them to the input.
 - **Individual reuse doesn't help HermiT on DOID**: the same output, byte for byte, at the same speed or a little
-  slower, and about 60% more memory.
+  slower, and about 60% more memory. **On Uberon neither strategy finished**: both ran out of a 5 GB heap, individual
+  reuse after 13 minutes and creation order after 1.5. No reasoner here classified Uberon in 6 GB except ELK.
 - **Where it might fit later:** in place of HermiT, for small and medium ontologies beyond EL. Revisit if it
   classifies Uberon or gains an OWLAPI binding.
 
@@ -86,13 +87,15 @@ Hierarchies: 41,442 pairs over 3,976 classes for all three, identical.
 | Reasoner | Result |
 | --- | --- |
 | SABRINA | stopped after about 23 min, no answer: one core, 2.96 GB and growing |
-| HermiT, individual reuse | pending |
-| HermiT, creation order | pending |
+| HermiT, individual reuse | out of memory (5 GB heap) after 13 min 11 s, 973 CPU-s, mostly on one core |
+| HermiT, creation order | out of memory (5 GB heap) after 1 min 33 s, 218 CPU-s |
 | ELK (S-2) | about 13 s, 0.65 GB |
 | stock HermiT (S-2) | out of memory at 16 GB after 8 min |
 | ReasonReuse (S-2) | time limit after 1 h, 8 GB |
 
-HermiT ran with `-Xmx5g` here, so that the heap, not the container, sets the limit, with a 30-minute timeout.
+HermiT ran with `-Xmx5g` here, so that the heap, not the container, sets the limit, with a 30-minute timeout. Both
+runs logged the strategy asked for, and both failed in ROBOT's unsatisfiable-class check, which classifies the
+whole ontology, with `Terminating due to java.lang.OutOfMemoryError: Java heap space` (exit status 3).
 
 ### Output files (DOID)
 
