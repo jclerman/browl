@@ -850,29 +850,37 @@ def test_published_hashes() -> None:
 
 
 def test_no_hashes() -> None:
-    """Check that a load stored before hashes were recorded still serves, without `ETag`s, and none published.
+    """Check that a load stored before hashes were recorded still serves, with no `ETag` of browl's, and none published.
 
-    `If-Modified-Since` still gets 304; `If-None-Match`, with no tag to match, gets 200, but `*` matches. A gzipped
-    upload, not recorded as a single gzip member, is compressed afresh for `Content-Encoding`.
+    A file sent from disk has Starlette's `ETag`, from its time and size, which `If-Range` matches but browl's
+    `If-None-Match` check doesn't; a streamed one has none. `If-Modified-Since` still gets 304; `If-None-Match` gets
+    200, but `*` matches. A gzipped upload, not recorded as a single gzip member, is compressed afresh for
+    `Content-Encoding`, then its kept copy is sent.
     """
     stored = gzip.compress(TURTLE, mtime=0)
     since = {"If-Modified-Since": "Tue, 17 Nov 2026 00:00:00 GMT"}
     with serving({"ontology.ttl.gz": stored}, hashed=False) as client:
         assert client.app.state.jobs.state.sha256 == {}
-        for path, headers, sent in [("served", IDENTITY, TURTLE), ("served", GZIP, None), ("served.gz", {}, stored)]:
+        for path, headers, sent, from_disk in [
+            ("served", IDENTITY, TURTLE, False),  # decompressed as it's sent
+            ("served", GZIP, None, False),  # compressed as it's sent, keeping a copy
+            ("served", GZIP, None, True),  # the kept copy
+            ("served.gz", {}, stored, True),  # as stored
+        ]:
             response, body = raw(client, f"{DOWNLOAD}/{path}", headers)
             assert body == sent if sent is not None else gzip.decompress(body) == TURTLE
-            assert "etag" not in response.headers
+            assert ("etag" in response.headers) is from_disk
             assert "repr-digest" not in response.headers
             assert response.headers["last-modified"] == "Tue, 17 Nov 2026 00:00:00 GMT"
             assert client.get(f"{DOWNLOAD}/{path}", headers={**headers, **since}).status_code == 304
-            for match, status in [('"other"', 200), ("*", 304)]:
+            for match, status in [('"other"', 200), (response.headers.get("etag", '"none"'), 200), ("*", 304)]:
                 conditions = {**headers, **since, "If-None-Match": match}
                 assert client.get(f"{DOWNLOAD}/{path}", headers=conditions).status_code == status
-        for validator, status in [("Tue, 17 Nov 2026 00:00:00 GMT", 206), ('"other"', 200)]:
+        etag = client.head(f"{DOWNLOAD}/served.gz").headers["etag"]
+        for validator, status in [("Tue, 17 Nov 2026 00:00:00 GMT", 206), (etag, 206), ('"other"', 200)]:
             ranged = client.get(f"{DOWNLOAD}/served.gz", headers={"Range": "bytes=0-9", "If-Range": validator})
             assert ranged.status_code == status
-            assert "etag" not in ranged.headers
+            assert ranged.headers["etag"] == etag
         assert [(each["sha256"], each["gzip_sha256"]) for each in downloads(client)] == [(None, None)]
         assert "SHA-256" not in client.get(PAGE).text
 
@@ -888,7 +896,8 @@ def test_hashes_of_another_job(monkeypatch: pytest.MonkeyPatch) -> None:
 
         monkeypatch.setattr(client.app.state.jobs, "current", current)
         response = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
-    assert "etag" not in response.headers
+    assert response.headers["etag"] not in (tag(TURTLE), tag(b"other"))  # Starlette's, from the file's time and size
+    assert "repr-digest" not in response.headers
 
 
 def test_ranges_with_hash_etag() -> None:
@@ -1128,33 +1137,6 @@ def test_streamed_symlink_after_check(
     ]
 
 
-@pytest.mark.parametrize("cached", [False, True], ids=["file", "copy"])
-def test_sent_symlink_after_check(monkeypatch: pytest.MonkeyPatch, cached: bool) -> None:
-    """Check that a file sent as it is, or a kept gzipped copy, swapped for a symlink since its check, isn't followed.
-
-    As for a file deleted since (`test_deleted_before_opened`), the error ends the response, which has started.
-    """
-    with serving({"ontology.ttl": TURTLE}) as client:
-        client.get(f"{DOWNLOAD}/served.gz")  # keeps the copy
-        copy = uploads(client) / CACHE_DIR / "ontology.ttl.gz"
-        if cached:
-            checked = browl.download.check_job_file
-
-            def check_then_swap(data_dir: Path, path: Path) -> None:
-                checked(data_dir, path)
-                if path == copy:
-                    swap_for_symlink(path)
-
-            monkeypatch.setattr(browl.download, "check_job_file", check_then_swap)
-        else:
-            found = browl.download.find_file
-            monkeypatch.setattr(browl.download, "find_file", lambda *args: swap(found(*args)))
-        with pytest.raises(OSError) as raised:
-            client.get(f"{DOWNLOAD}/served{'.gz' if cached else ''}", headers=IDENTITY)
-    assert raised.value.errno == errno.ELOOP
-    assert copy.is_symlink() is cached
-
-
 def test_symlink_while_checked(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     """Check that a file swapped for a symlink just after its check isn't resolved to the symlink's target: 404."""
     checked = browl.download.check_job_file
@@ -1174,12 +1156,6 @@ def test_symlink_while_checked(monkeypatch: pytest.MonkeyPatch, caplog: pytest.L
     ]
 
 
-def swap(file: Any) -> Any:
-    """Swap a found file for a symlink (`swap_for_symlink`), returning it."""
-    swap_for_symlink(file.path)
-    return file
-
-
 def test_symlinked_copies_directory(caplog: pytest.LogCaptureFixture) -> None:
     """Check that a `downloads/` directory that's a symlink is neither read nor written (S1, C4): compressed afresh."""
     with serving({"ontology.ttl": TURTLE}) as client:
@@ -1196,25 +1172,6 @@ def test_symlinked_copies_directory(caplog: pytest.LogCaptureFixture) -> None:
     assert [record.getMessage() for record in caplog.records] == [
         f"Not keeping {directory / CACHE_DIR / 'ontology.ttl.gz'}: {directory / CACHE_DIR} isn't a directory"
     ]
-
-
-def test_no_pathsend(tmp_path: Path) -> None:
-    """Check that a file sent as it is is read by the app, refusing a symlink, never handed to the server by path."""
-    path = tmp_path / "ontology.ttl"
-    path.write_bytes(TURTLE)
-    response = browl.download._FileResponse(path, {}, "text/turtle", path.stat())
-    scope = {"type": "http", "method": "GET", "headers": [], "extensions": {"http.response.pathsend": {}}}
-    sent: list[Any] = []
-
-    async def receive() -> Any:
-        await anyio.sleep_forever()
-
-    async def send(message: Any) -> None:
-        sent.append(message)
-
-    anyio.run(response, scope, receive, send)
-    assert [message["type"] for message in sent] == ["http.response.start", "http.response.body"]
-    assert sent[1]["body"] == TURTLE
 
 
 def test_stream_open_fails(monkeypatch: pytest.MonkeyPatch) -> None:

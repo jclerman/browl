@@ -531,10 +531,11 @@ the files are the ones the load kept.
   from load to load, so it's the one to link to. A version the load doesn't have (`reasoned` without a reasoner,
   `uploaded-turtle` for an RDF upload), or whose file is gone, is 404, with a JSON `{"detail": …}` saying which. A file
   that's a symlink, or off the jobs volume, isn't served, as the stages don't load one (`check_job_file`); nor is a
-  `downloads/` directory that's a symlink read or written; and files are opened with `O_NOFOLLOW`, so one swapped
-  for a symlink since its check isn't followed. Only the app writes the jobs' directories (2.4, "The sandbox"), so
-  these are defense in depth. A gzipped upload is looked for first: a plain file beside it is the reasoning stage's
-  decompressed copy, left if the app stopped before deleting it.
+  `downloads/` directory that's a symlink read or written; and a file compressed or decompressed as it's sent is
+  opened with `O_NOFOLLOW`. Only the app writes the jobs' directories (2.4, "The sandbox"), so these are defense in
+  depth, and a file sent from disk uses Starlette's `FileResponse` as it is, without overriding its private methods
+  to refuse a symlink swapped in since the check. A gzipped upload is looked for first: a plain file beside it is the
+  reasoning stage's decompressed copy, left if the app stopped before deleting it.
 - **Imports** aren't bundled: a version keeps its `owl:imports`, which the home page lists. Merging them in, and
   converting a version to another syntax on request (closer to U-23's content negotiation), are out of scope; so are
   earlier generations' files, which each upload deletes, and downloads during a load, when the site serves "loading"
@@ -594,8 +595,9 @@ the files are the ones the load kept.
   deterministic, so it is: a fixed level and header, from zlib. A zlib upgrade that changed its output could make a
   tag name other bytes only for a stream whose copy couldn't be kept. When the sent bytes are a file's own,
   `Repr-Digest` (RFC 9530) gives their SHA-256 too, for a client to check. A load whose job state records no hashes
-  (one stored before schema version 12) has no `ETag`s and publishes no hash; `Last-Modified` still gives 304s, and
-  the next load records them.
+  (one stored before schema version 12) has no `ETag`s of browl's and publishes no hash; `Last-Modified` still gives
+  304s, and the next load records them. Meanwhile a file sent from disk has `FileResponse`'s own `ETag`, from its time
+  and size, which `If-Range` matches but browl's `If-None-Match` check doesn't; a streamed one has none.
 - **304 Not Modified:** for every version and form, `GET` and `HEAD`, a request whose `If-None-Match` matches the `ETag`
   gets 304, with no body and the 200's `ETag`, `Last-Modified`, `Cache-Control` and `Vary`. The check is Starlette's
   (`StaticFiles.is_not_modified`), so browl parses no header itself: `If-None-Match` takes precedence over
@@ -837,8 +839,8 @@ past the listing reaches no network and nothing secret; the job fails, naming it
     with one link. It moves it into the job's directory with `rename()`: atomic, no copy, so peak disk use doesn't
     grow, and nothing followed. Then, where only the app writes, it checks it again, as the sandbox could have swapped
     it in between. Anything else fails the stage, naming the file, and is removed, so nothing is loaded or served from
-    it. Python opens of a job's files (the imports listing, the prefixes read from a converted upload, downloads)
-    add `O_NOFOLLOW`, as defense in depth.
+    it. Python opens of a job's files (the imports listing, the prefixes read from a converted upload, downloads
+    compressed or decompressed as they're sent) add `O_NOFOLLOW`, as defense in depth.
   - The app empties `outbox/` (storage table) but never removes it: the sandbox's mount would then hold a directory no
     longer on the volume. It also empties it at startup after an interrupted job. As the sandbox runs as the app's
     user, it can set modes that stop the removal; the app restores them, removing relative to directory descriptors

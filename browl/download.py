@@ -10,7 +10,7 @@ import string
 import tempfile
 import threading
 import zlib
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 from dataclasses import dataclass
 from email.utils import formatdate
 from enum import StrEnum
@@ -29,7 +29,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.staticfiles import StaticFiles
 from starlette.types import Receive, Scope, Send
 
-from browl.compressed import GZIP_SUFFIX, GZIP_WBITS, OPEN_FLAGS, is_gzipped, open_file, plain_path
+from browl.compressed import GZIP_SUFFIX, GZIP_WBITS, is_gzipped, open_file, plain_path
 from browl.derived import Meta, read_meta
 from browl.documented import Documented
 from browl.durable import replace_durably
@@ -506,7 +506,7 @@ async def download(request: Request, version: VersionParameter) -> Response:
         return await _gzipped(request, file, as_stored, headers, media_type)
     if file.gzipped:
         return _StreamedResponse(functools.partial(_Decompressor, file.path), _gone(file.version), headers, media_type)
-    return _FileResponse(file.path, headers=headers, media_type=media_type, stat_result=file.stat)
+    return FileResponse(file.path, headers=headers, media_type=media_type, stat_result=file.stat)
 
 
 async def _find(request: Request, name: str) -> tuple[OntologyFile, Meta]:
@@ -537,6 +537,7 @@ def _headers(meta: Meta, sha256: str | None, suffix: str = "") -> dict[str, str]
     """Return a response's validators and caching, given the hash its bytes are, or are made from, with a `suffix`.
 
     With no hash, as a load before they were recorded has none, there's no `ETag`, and `Last-Modified` alone gives 304s.
+    A file sent from disk then gets Starlette's `ETag`, from its time and size, which `If-Range` matches.
     """
     loaded = meta.loaded_at.timestamp()
     headers = {"Last-Modified": formatdate(loaded, usegmt=True), "Cache-Control": "no-cache"}
@@ -574,7 +575,7 @@ async def _gzipped(
 ) -> Response:
     """Return a version gzipped: the file `as_stored`; else its gzipped copy if written, or compressed as it's sent."""
     if as_stored:
-        return _FileResponse(file.path, headers=headers, media_type=media_type, stat_result=file.stat)
+        return FileResponse(file.path, headers=headers, media_type=media_type, stat_result=file.stat)
     cache = file.path.parent / CACHE_DIR / f"{plain_path(file.path).name}{GZIP_SUFFIX}"
     data_dir = request.app.state.settings.data_dir
 
@@ -589,7 +590,7 @@ async def _gzipped(
 
     stat = await anyio.to_thread.run_sync(cached)
     if stat is not None:
-        return _FileResponse(cache, headers=headers, media_type=media_type, stat_result=stat)
+        return FileResponse(cache, headers=headers, media_type=media_type, stat_result=stat)
     opener = functools.partial(_CachingCompressor, file.path, cache)
     return _StreamedResponse(opener, _gone(file.version), headers, media_type)
 
@@ -720,52 +721,6 @@ def _is_directory(path: Path) -> bool:
         return S_ISDIR(path.lstat().st_mode)
     except FileNotFoundError:
         return False
-
-
-def _open_no_follow(path: str, flags: int) -> int:
-    """Open a file as `open()`'s opener, refusing a symlink (`browl.compressed.OPEN_FLAGS`)."""
-    return os.open(path, flags | OPEN_FLAGS)
-
-
-_PATHSEND = "http.response.pathsend"
-"""The ASGI extension by which a server sends a file given its path, opening it itself."""
-
-
-class _FileResponse(FileResponse):
-    """Starlette's `FileResponse` without its own `ETag`, made from the file's time and size: only browl's, if any.
-
-    It opens the file refusing a symlink, as `browl.compressed.open_file` does, so a file swapped for one since it was
-    checked isn't followed; the error then ends the response, as for a file deleted since. For the same reason it never
-    hands the path to the server to send (`_PATHSEND`).
-    """
-
-    def __init__(self, path: Path, headers: dict[str, str], media_type: str, stat_result: os.stat_result) -> None:
-        """Make the response."""
-        super().__init__(path, headers=headers, media_type=media_type, stat_result=stat_result)
-        if "ETag" not in headers:
-            del self.headers["etag"]
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Send the response, without offering the server the path."""
-        extensions = scope.get("extensions") or {}
-        if _PATHSEND in extensions:
-            scope = {**scope, "extensions": {name: value for name, value in extensions.items() if name != _PATHSEND}}
-        await super().__call__(scope, receive, send)
-
-    @contextlib.asynccontextmanager
-    async def _open_file(self) -> AsyncIterator[anyio.AsyncFile[bytes]]:
-        """Open the file as Starlette does, but refusing a symlink."""
-        file = await anyio.open_file(self.path, "rb", opener=_open_no_follow)
-        try:
-            yield file
-        finally:
-            with anyio.CancelScope(shield=True):
-                await file.aclose()
-
-    def _should_use_range(self, http_if_range: str) -> bool:
-        """Return whether `If-Range` matches, as Starlette's check does, but allowing for no `ETag`."""
-        validators = (self.headers["last-modified"], self.headers.get("etag"))
-        return not http_if_range.startswith("W/") and http_if_range in validators
 
 
 def _temporary(path: Path) -> tuple[IO[bytes], Path]:
