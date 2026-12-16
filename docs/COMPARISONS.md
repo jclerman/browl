@@ -53,7 +53,8 @@ browl's and OLS4's grades were checked on 2026-12-14, on S-5b's stacks ([setup](
 browl at `a777f5a`, OLS4 at `972777b`), in Chromium driven by Playwright, with curl, and for OLS4's dataload by running
 its steps from its own image. Screenshots and the accessibility audit's results are in `research/S-5/grading/`.
 browl's P2 was checked again on 2026-12-15, at `05ef040`, after P-55 fixed what the audit found. The FAIR rows
-(FA1–FA3) were graded on 2026-12-15, browl at `05ef040`.
+(FA1–FA3) were graded on 2026-12-15, browl at `05ef040`. browl's D4 was regraded on 2026-12-16, after P-61 added
+downloads.
 
 ### Search
 
@@ -254,7 +255,7 @@ browl's P2 was checked again on 2026-12-15, at `05ef040`, after P-55 fixed what 
 | D1 | JSON API[^33] | Entities, search and metadata as JSON, matching what the pages show. | U-42 | ● Entities, usage, trees, search and metadata, from the pages' own functions | ● Entities, trees, search and metadata; the pages are built from it | |
 | D2 | API documentation[^34] | An interactive, machine-readable description of the API (e.g. OpenAPI). | browl | ● OpenAPI, with Swagger UI | ● OpenAPI, with Swagger UI | |
 | D3 | SPARQL endpoint[^35] | Read-only SPARQL over the hosted ontology. | U-36 (Later) | ○ Not yet. Planned (U-36) | ○ Not offered | |
-| D4 | Ontology download[^36] | The hosted ontology (after reasoning, if any) can be downloaded. | U-37 (Later) | ○ Not yet. Planned (U-37) | ◐ A link to the source file, where configured; no copy of its own | |
+| D4 | Ontology download[^36] | The hosted ontology (after reasoning, if any) can be downloaded. | U-37 | ● The served ontology (reasoned, if a reasoner ran) and the upload, plain or gzipped, from the home page and stable URLs, with SHA-256 checksums | ◐ A link to the source file, where configured; no copy of its own | |
 | D5 | Mentions in text[^37] | The API finds entity mentions in submitted text, with their positions. | U-54 (Later), OLS4 | ○ Not yet. Planned (U-54) | ● Names and synonyms found in text, with offsets | |
 | D6 | MCP server[^38] | A Model Context Protocol server, shipped with the tool, that gives AI agents search and entity lookup as tools. | — | ○ Not offered | ● In the backend, with 12 tools | |
 | D7 | List all entities[^39] | Every entity, or every entity of a type, can be listed through the API, paged to the end, without a search query. | P-60 | ◐ Named individuals only; classes and properties only by walking the trees. Planned (P-60) | ● Classes, properties, individuals or all entities, paged, filterable by any field | |
@@ -287,7 +288,13 @@ browl's P2 was checked again on 2026-12-15, at `05ef040`, after P-55 fixed what 
 [^36]: OLS4's ontology page has a Download button that links to the config's `ontology_purl` when `allow_download` is
     set
     ([`OntologyPage.tsx`](https://github.com/EBISPOT/ols4/blob/972777b/frontend/src/pages/ontologies/OntologyPage.tsx#L187)).
-    It serves no copy itself; the S-5b configs don't set it, so the button wasn't shown.
+    It serves no copy itself; the S-5b configs don't set it, so the button wasn't shown. browl (P-61, regraded on
+    2026-12-16 on the local Uberon stack at `d37405a`, P-61's branch, merged as `b62f2f8`): the home page's Download
+    item and the API's `ontology` route list each version with its format, size and SHA-256.
+    `/_browl/download/served` returned `uberon.ttl` (70,737,517 bytes) whose SHA-256 matched its `ETag`, and
+    `served.gz` a 5,433,936-byte gzip that decompressed to the same bytes, with `ETag` `"<sha256>+gzip"`; `reasoned`
+    was 404, as no reasoner ran. A reasoned load serving `reasoned.ttl` is covered by P-61's tests
+    (`test_reasoned_served`, `test_app_reasons_gzipped_upload`).
 
 [^37]: Uberon: `POST api/v2/tag_text` with "The patient had an enlarged heart and a damaged pericardium
     (UBERON:0002407)." returns heart at 28–33 and pericardium at 48–59, by label
