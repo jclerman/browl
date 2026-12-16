@@ -50,7 +50,7 @@ from browl.jobtypes import ImportResult, Reasoner
 from browl.loading import dataset_name
 from browl.names import curie_prefixes, name_property_iris
 from browl.overview import ReadAxioms
-from browl.pages import STATIC_DIR, file_version
+from browl.pages import STATIC_DIR, VERSION_PARAM, file_version
 from browl.precache import hierarchies, members, values
 from browl.precache import names as precache_names
 from browl.precache.core import Hook
@@ -84,9 +84,13 @@ THEME_NAMES = {"auto": "Automatic theme (the browser's setting)", "light": "Ligh
 _EMPTY_DATASET = Dataset()
 
 
+STATIC_PREFIX = "/_browl/static/"
+"""The path the app serves its static files under."""
+
+
 def static_href(name: str, root_path: str = "") -> str:
     """Return the versioned URL pages link a static file by (`browl.pages.static_url`)."""
-    return f"{root_path}/_browl/static/{name}?v={file_version(STATIC_DIR / name)}"
+    return f"{root_path}{STATIC_PREFIX}{name}?{VERSION_PARAM}={file_version(STATIC_DIR / name)}"
 
 
 class TestClient(testclient.TestClient):

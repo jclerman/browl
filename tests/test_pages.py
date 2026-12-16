@@ -28,6 +28,7 @@ from browl.jobs import (
 )
 from browl.jobtypes import StageError
 from browl.pages import (
+    IMMUTABLE,
     LIST_FOLD,
     RETRY_AFTER_S,
     VALUE_FOLD,
@@ -162,7 +163,7 @@ def test_not_available_without_ontology(client: TestClient, path: str) -> None:
     assert response.headers["Cache-Control"] == "no-store"
     assert response.headers["Content-Type"].startswith("text/html")
     assert "<h1>Not available</h1>" in response.text
-    assert "/_browl/static/browl.css" in response.text
+    assert f'href="{static_href("browl.css")}"' in response.text
 
 
 def test_not_available_after_failure(client: TestClient, app: FastAPI) -> None:
@@ -471,7 +472,10 @@ def test_exempt_under_root_path(app: FastAPI) -> None:
         assert client.get("/site/_browl/health").status_code == 200
         response = client.get("/site/example.org/onto")
         assert response.status_code == 503
-        assert f'href="{static_href("browl.css", root_path="/site")}"' in response.text
+        href = static_href("browl.css", root_path="/site")
+        assert f'href="{href}"' in response.text
+        static = client.get(href)
+        assert (static.status_code, static.headers["Cache-Control"]) == (200, IMMUTABLE)
 
 
 def test_links_ignore_request_host(data_dir: Path) -> None:

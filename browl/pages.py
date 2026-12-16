@@ -9,23 +9,24 @@ Pages read whole-ontology data only from the derived database (N-4), through `re
 import functools
 import hashlib
 import logging
+import os
 import re
 import sqlite3
 import urllib.parse
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from os import PathLike
 from pathlib import Path
 from time import monotonic
 from typing import Any, NamedTuple
 
-import anyio
 import jinja2
 from fastapi import APIRouter, HTTPException, status
-from starlette.datastructures import MutableHeaders, QueryParams
+from starlette.datastructures import Headers, MutableHeaders, QueryParams
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
-from starlette.staticfiles import StaticFiles
+from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.staticfiles import NotModifiedResponse, StaticFiles
 from starlette.templating import Jinja2Templates
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -79,8 +80,8 @@ class Fold:
 PACKAGE_DIR = Path(__file__).parent
 STATIC_DIR = PACKAGE_DIR / "static"
 
-STATIC_VERSION = "v"
-"""The query parameter of a static file's versioned URL (`static_url`): its content's version (`file_version`)."""
+VERSION_PARAM = "v"
+"""The query parameter that names a static file's version (`static_url`)."""
 
 VERSION_CHARS = 12
 """How many hex digits of a file's SHA-256 its version keeps: 48 bits, so two contents practically never share one."""
@@ -93,51 +94,60 @@ REVALIDATE = "no-cache"
 
 
 def file_version(file: Path) -> str:
-    """Return a file's version: the start of its content's SHA-256, in hex.
-
-    Hashed once per process for each size and modification time, so a file edited while the app runs, as in
-    development, gets a new version.
-    """
+    """Return a file's version: the start of its content's SHA-256, in hex (DESIGN.md §2.9)."""
     stat = file.stat()
     return _digest(file, stat.st_mtime_ns, stat.st_size)
 
 
-@functools.lru_cache(maxsize=256)
+@functools.lru_cache(maxsize=256)  # far more than the static files, so edits while the app runs don't evict them
 def _digest(file: Path, mtime_ns: int, size: int) -> str:
-    """Return `file_version`'s version of a file, for its modification time and size."""
+    """Return a file's version, hashed once for each modification time and size, the cache's keys."""
     with file.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()[:VERSION_CHARS]
 
 
 @jinja2.pass_context
 def static_url(context: jinja2.runtime.Context, path: str) -> str:
-    """Return a static file's root-relative URL, versioned by its content, for templates to link.
+    """Return a static file's root-relative URL, versioned by its content, for templates to link (DESIGN.md §2.9).
 
-    The version changes with the file, so a deploy's new file gets a new URL, and the browser can keep each one for good
-    (`VersionedStaticFiles`, DESIGN.md §2.9).
+    Runs on the event loop: `VersionedStaticFiles` hashes every file at startup, which leaves a `stat` of microseconds.
+    Raises `ValueError` for a path outside the static files, and `FileNotFoundError` for a missing file.
     """
+    directory = STATIC_DIR.resolve()
+    file = (directory / path).resolve()
+    if not file.is_relative_to(directory):
+        raise ValueError(f"not a static file: {path!r}")
+    if not file.is_file():
+        raise FileNotFoundError(f"no static file {path!r} in {directory}")
     request: Request = context["request"]
-    return f"{request.url_for('static', path=path).path}?{STATIC_VERSION}={file_version(STATIC_DIR / path)}"
+    return f"{request.url_for('static', path=path).path}?{VERSION_PARAM}={file_version(file)}"
 
 
 class VersionedStaticFiles(StaticFiles):
-    """Static files, cached for good when asked for by their current version (`static_url`), else revalidated.
+    """The static files (`STATIC_DIR`), kept for good when asked for by their current version, else revalidated.
 
-    A request with another version, as from a page rendered before a deploy, gets the current file, but revalidated:
-    marked immutable, it would be kept under a URL that names other content, and served from the cache if a rollback
-    linked that URL again.
+    Each file's `ETag` is its version, so revalidation compares content (DESIGN.md §2.9).
     """
 
-    async def get_response(self, path: str, scope: Scope) -> Response:
-        """Return the file's response, or Starlette's error, with the file's `Cache-Control`."""
-        response = await super().get_response(path, scope)
-        if response.status_code in {status.HTTP_200_OK, status.HTTP_304_NOT_MODIFIED}:
-            assert self.directory is not None  # else Starlette would have raised
-            asked = QueryParams(scope["query_string"]).get(STATIC_VERSION)
-            current = asked is not None and asked == await anyio.to_thread.run_sync(
-                file_version, Path(self.directory, path)
-            )
-            response.headers["Cache-Control"] = IMMUTABLE if current else REVALIDATE
+    def __init__(self) -> None:
+        """Serve `STATIC_DIR`, hashing every file now, so neither pages nor responses hash on the event loop."""
+        directory = STATIC_DIR.resolve()
+        super().__init__(directory=directory)
+        for file in directory.rglob("*"):
+            if file.is_file():
+                file_version(file)
+
+    def file_response(
+        self, full_path: PathLike[str] | str, stat_result: os.stat_result, scope: Scope, status_code: int = 200
+    ) -> Response:
+        """Return the file, or 304 Not Modified, with its version as `ETag` and its `Cache-Control`."""
+        version = _digest(Path(full_path), stat_result.st_mtime_ns, stat_result.st_size)
+        response = FileResponse(full_path, status_code=status_code, stat_result=stat_result)
+        response.headers["ETag"] = f'"{version}"'
+        current = QueryParams(scope["query_string"]).get(VERSION_PARAM) == version
+        response.headers["Cache-Control"] = IMMUTABLE if current else REVALIDATE
+        if self.is_not_modified(response.headers, Headers(scope=scope)):
+            return NotModifiedResponse(response.headers)
         return response
 
 
