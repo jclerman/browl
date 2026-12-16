@@ -1,0 +1,5 @@
+# Downloaded or built; recreate with fetch.sh. Run output goes to out/.
+data/
+bin/
+src/
+out/

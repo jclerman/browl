@@ -1,0 +1,115 @@
+# S-9: the SABRINA reasoner compared with ELK and HermiT — findings
+
+Is [SABRINA](https://github.com/TheHugoHypothesis/sabrina-reasoner) worth adding to browl: is it at least as correct
+as ELK and HermiT, and is it faster, in similar or less memory? SABRINA is a SROIQ(D) (OWL 2 DL) reasoner written in
+Lean 4, with soundness and completeness proved in Lean. It's a standalone command, not an OWLAPI or ROBOT plugin.
+
+HermiT ran through ROBOT built from the branch
+[`option-to-configure-hermit-strategy`](https://github.com/jclerman/robot/tree/option-to-configure-hermit-strategy)
+(jclerman/robot@5efe3ef), which adds the `--reasoner` values `hermit-creation-order` (HermiT's default) and
+`hermit-individual-reuse`. Every HermiT run logged the strategy it used (`HermiT existential strategy: …`), and it was
+always the one asked for. An earlier round (cl-basic, the ELK runs, SABRINA's Uberon run) used stock ROBOT v1.9.11
+from S-2.
+
+## Conclusion
+
+- **Not worth adding now.** SABRINA is correct and far lighter on small and medium ontologies, but it couldn't
+  classify Uberon, and browl's real workloads are Uberon and NCBITaxon.
+- **Correctness: as good as HermiT.** Its class hierarchies matched HermiT's exactly on cl-basic and DOID, with both
+  HermiT strategies. On DOID it found 19 subclass links ELK misses, because they're outside the EL profile; HermiT
+  found the same 19.
+- **Resources on DOID: about 4× faster than HermiT, 4–7× less memory, about 8× less CPU.** ROBOT's figures include
+  JVM startup and writing the output, a large share on inputs this small.
+- **Uberon: no answer from SABRINA** after 23 minutes on one core (it was asked for 8), at 3 GB and still growing,
+  printing nothing after its first stage. ELK classifies Uberon in about 13 s in 0.65 GB (S-2).
+- **Its output can't replace `reasoned.ttl` as is.** It drops all axiom annotations (the sources and xrefs on
+  synonyms and definitions, which browl shows) and most of the ontology header. Using SABRINA would mean taking only
+  its inferred links and adding them to the input.
+- **Individual reuse doesn't help HermiT on DOID**: the same output, byte for byte, at the same speed or a little
+  slower, and about 60% more memory.
+- **Where it might fit later:** in place of HermiT, for small and medium ontologies beyond EL. Revisit if it
+  classifies Uberon or gains an OWLAPI binding.
+
+## Setup
+
+One fresh container per run (`bench.sh`): 8 CPUs, 6 GB, no swap, no network, on an Apple M3 Mac (arm64). GNU
+`time -v` gives wall time, peak RSS and CPU time (user + system). SABRINA: `sabrina-query --classify --workers 8`,
+built from `main` on 2026-12-14 (its latest release then was v1.4.8; the binary has no version flag). ROBOT:
+`java -Xmx4g -XX:+ExitOnOutOfMemoryError -jar robot.jar -vv reason --axiom-generators "SubClass EquivalentClass
+ClassAssertion"`. The axiom generators must be one quoted argument; unquoted, ROBOT fails with `UNKNOWN ARG ERROR`.
+
+Inputs:
+
+| Ontology | Release | Classes | Profile |
+| --- | --- | --- | --- |
+| cl-basic | 2026-11-13 | 3,976 | EL |
+| doid-merged | 2026-11-30 | 19,874 | beyond EL |
+| Uberon | 2026-11-05 (from S-1, and P-29a's OFN for SABRINA) | 152,849 concepts (SABRINA's count) | beyond EL |
+
+`compare.py` and `compare_robot.py` compare hierarchies as the transitive closure of named-class subsumptions
+(owl:Thing and owl:Nothing dropped), plus unsatisfiable and equivalent classes. `compare_output.py` compares the
+reasoned files themselves.
+
+## Results
+
+### DOID
+
+| Reasoner | Wall time | Peak RSS | CPU time |
+| --- | --- | --- | --- |
+| SABRINA | 1.85–2.03 s | 0.23–0.24 GB | 2.6–2.9 s |
+| HermiT, creation order | 7.75–8.18 s | 0.91–0.95 GB | 20.7–22.6 s |
+| HermiT, individual reuse | 8.53–11.84 s | 1.43–1.75 GB | 22.4–28.3 s |
+
+Three runs each, in turn. The earlier round with stock ROBOT gave SABRINA 2.8–3.3 s, HermiT 8–19 s at 1.0–1.4 GB,
+and ELK 8–19 s at 0.7–1.1 GB; SABRINA writing Turtle (`--materialize`) took 2.5 s at 0.26 GB.
+
+Hierarchies: 154,501 subsumption pairs over 19,874 classes for SABRINA and both HermiT strategies, with none only on
+one side, and no unsatisfiable or equivalent classes. ELK has 19 fewer pairs.
+
+### cl-basic (earlier round, stock ROBOT)
+
+| Reasoner | Wall time | Peak RSS |
+| --- | --- | --- |
+| SABRINA | 0.26–0.41 s | 0.06 GB |
+| ELK | 5.9–10.0 s | 0.36–0.39 GB |
+| HermiT | 5.9–11.8 s | 0.59–0.60 GB |
+
+Hierarchies: 41,442 pairs over 3,976 classes for all three, identical.
+
+### Uberon
+
+| Reasoner | Result |
+| --- | --- |
+| SABRINA | stopped after about 23 min, no answer: one core, 2.96 GB and growing |
+| HermiT, individual reuse | pending |
+| HermiT, creation order | pending |
+| ELK (S-2) | about 13 s, 0.65 GB |
+| stock HermiT (S-2) | out of memory at 16 GB after 8 min |
+| ReasonReuse (S-2) | time limit after 1 h, 8 GB |
+
+HermiT ran with `-Xmx5g` here, so that the heap, not the container, sets the limit, with a 30-minute timeout.
+
+### Output files (DOID)
+
+SABRINA's `--materialize` Turtle against ROBOT's `reasoned.ttl`, from `compare_output.py`:
+
+| | Input | SABRINA | HermiT (ROBOT) |
+| --- | --- | --- | --- |
+| Triples | 339,240 | 252,135 | 341,602 |
+| Axiom annotations (`owl:Axiom`) | 15,828 | **0** | 15,828 |
+| Ontology header triples | 13 | 2 | 13 |
+| Named `subClassOf` | 23,538 | 23,549 | 25,900 |
+| `subPropertyOf` | 65 | 82 | 65 |
+
+- Both add the same 11 inferred subclass links.
+- SABRINA keeps all 188 asserted links that are redundant (implied by others); ROBOT removes them.
+- ROBOT adds `subClassOf owl:Thing` to the 2,539 top-level classes.
+- SABRINA adds 17 `subPropertyOf` links (probably inferred superproperties; not checked).
+
+## Reproducing
+
+`fetch.sh` downloads cl-basic and DOID, builds the image (`Dockerfile`, with the 3.85 GB Lean toolchain) and builds
+SABRINA (about 4 minutes) and the ROBOT branch, all in Docker. Uberon comes from S-1 and P-29a. Then `run_onto.sh
+doid-merged`, `run_onto.sh cl-basic` and `run_uberon.sh`; `table.sh 'rep*-doid-merged'` makes the tables. The scripts
+were adapted from the scratch copies the runs used, to paths relative to this directory; they haven't been rerun
+from here.
