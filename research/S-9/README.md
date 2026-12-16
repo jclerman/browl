@@ -7,7 +7,9 @@ Lean 4, with soundness and completeness proved in Lean. It's a standalone comman
 **Version tested: SABRINA commit
 [`106a460`](https://github.com/TheHugoHypothesis/sabrina-reasoner/commit/106a4600a7dffea1724164a6bb47d600310142a2)
 (2026-12-14, one commit after v1.4.8).** SABRINA is under very active development, with three releases in the three
-days before this study and v1.4.9 since, so these findings may not hold for later versions.
+days before this study and v1.4.9 since, so these findings may not hold for later versions. Uberon was also rerun
+with [v1.4.9](https://github.com/TheHugoHypothesis/sabrina-reasoner/releases/tag/v1.4.9) (commit `6fda5ef`,
+2026-12-15); the other results are from `106a460` only.
 
 HermiT ran through ROBOT built from the branch
 [`option-to-configure-hermit-strategy`](https://github.com/jclerman/robot/tree/option-to-configure-hermit-strategy)
@@ -25,8 +27,9 @@ from S-2.
   found the same 19.
 - **Resources on DOID: about 4× faster than HermiT, 4–7× less memory, about 8× less CPU.** ROBOT's figures include
   JVM startup and writing the output, a large share on inputs this small.
-- **Uberon: no answer from SABRINA** after 23 minutes on one core (it was asked for 8), at 3 GB and still growing,
-  printing nothing after its first stage. ELK classifies Uberon in about 13 s in 0.65 GB (S-2).
+- **Uberon: no answer from SABRINA.** `106a460` stalled in saturation for 23 minutes on one core (it was asked for
+  8), at 3 GB and still growing. v1.4.9 got through saturation in 53 s, but ran out of the 6 GB container 1.5 minutes
+  in, while checking classes one at a time. ELK classifies Uberon in about 13 s in 0.65 GB (S-2).
 - **Its output can't replace `reasoned.ttl` as is.** It drops all axiom annotations (the sources and xrefs on
   synonyms and definitions, which browl shows) and most of the ontology header. Using SABRINA would mean taking only
   its inferred links and adding them to the input.
@@ -86,7 +89,8 @@ Hierarchies: 41,442 pairs over 3,976 classes for all three, identical.
 
 | Reasoner | Result |
 | --- | --- |
-| SABRINA | stopped after about 23 min, no answer: one core, 2.96 GB and growing |
+| SABRINA `106a460` | stopped after about 23 min, no answer: one core, 2.96 GB and growing |
+| SABRINA v1.4.9 | killed by the container out of memory (exit 137) after 1 min 36 s, at 5.98 GB; 222 CPU-s |
 | HermiT, individual reuse | out of memory (5 GB heap) after 13 min 11 s, 973 CPU-s, mostly on one core |
 | HermiT, creation order | out of memory (5 GB heap) after 1 min 33 s, 218 CPU-s |
 | ELK (S-2) | about 13 s, 0.65 GB |
@@ -96,6 +100,15 @@ Hierarchies: 41,442 pairs over 3,976 classes for all three, identical.
 HermiT ran with `-Xmx5g` here, so that the heap, not the container, sets the limit, with a 30-minute timeout. Both
 runs logged the strategy asked for, and both failed in ROBOT's unsatisfiable-class check, which classifies the
 whole ontology, with `Terminating due to java.lang.OutOfMemoryError: Java heap space` (exit status 3).
+
+SABRINA ran on `uberon.ofn` with `--trace`, which logs each stage with its time. Both versions parsed the 98,183
+axioms in 2 s and took the general ("coupled") classifier, over 152,849 concepts. v1.4.9's new modular path for large,
+mostly-EL ontologies wasn't used. `106a460` printed nothing after building the core, so it stalled in saturation, the
+stage SABRINA's roadmap blames for its own `uberon-ext` timeout. v1.4.9, whose changes include a fix that makes
+saturation much faster on large ontologies, got through it in 53 s. But saturation left 50,057 of 56,919 nodes
+undecided, and SABRINA built none of its shared models for them. It ran out of memory seconds into checking them class
+by class, after warming 512 cached models. Docker here had about 8 GB in all, so it wasn't tried with more; memory was
+still rising fast when it was killed.
 
 ### Output files (DOID)
 
