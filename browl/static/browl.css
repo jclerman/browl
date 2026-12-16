@@ -2183,6 +2183,7 @@ a.pager-arrow:focus-visible,
   white-space: nowrap;
   text-overflow: ellipsis;
   background: var(--layer);
+  box-shadow: 0 var(--hairline) var(--layer); /* fills any rounding gap below, so no guide shows through it */
 }
 
 .tree-row[data-depth="0"] { --tree-slot: 0; }
