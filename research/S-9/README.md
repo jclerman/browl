@@ -27,8 +27,9 @@ always the one asked for. ROBOT's cl-basic runs and its ELK runs on DOID used st
 - **Uberon: no answer from SABRINA.** It got through saturation in 53 s, but ran out of the 6 GB container 1.5
   minutes in, while checking classes one at a time. ELK classifies Uberon in about 13 s in 0.65 GB (S-2).
 - **Its output can't replace `reasoned.ttl` as is.** It drops all axiom annotations (the sources and xrefs on
-  synonyms and definitions, which browl shows) and most of the ontology header. Using SABRINA would mean taking only
-  its inferred links and adding them to the input.
+  synonyms and definitions, which browl shows) and most of the ontology header. Its inferred axioms can be added to
+  the input with `robot merge` instead, which keeps everything ([Combining SABRINA's output with the
+  input](#combining-sabrinas-output-with-the-input-doid)).
 - **It adds shortcut `subPropertyOf` links, and no option turns that off.** For classes, SABRINA and ROBOT both add
   only non-shortcut links; for properties, SABRINA writes the whole transitive closure. ROBOT can add inferred
   property links without shortcuts ([Shortcut links](#shortcut-links-doid)).
@@ -148,6 +149,30 @@ generator added (`"SubClass EquivalentClass SubObjectProperty"`).
   parents; `--inferred-only` and `--types-only` don't change the property hierarchy. Matching ROBOT would need a
   post-processing step that drops new links implied by longer paths. Reported upstream as
   [sabrina-reasoner#1](https://github.com/TheHugoHypothesis/sabrina-reasoner/issues/1).
+
+### Combining SABRINA's output with the input (DOID)
+
+Merging the input with SABRINA's inferred axioms keeps everything the input has:
+
+```sh
+sabrina-query --materialize doid-merged.owl --inferred-only --format ttl -o inferred.ttl
+robot merge --input doid-merged.owl --input inferred.ttl --output merged.ttl
+```
+
+The merge took about 6 s. `merged.ttl` has all of the input's triples, including the 15,828 axiom annotations and the
+13 header triples, plus exactly 28 more: the 11 inferred `subClassOf` links and the 17 `subPropertyOf` shortcuts. The
+20 asserted `subPropertyOf` links that `--inferred-only` repeats merge into the existing ones, with no duplicates.
+
+What's left is removing shortcuts: SABRINA's 17, and the 188 asserted in DOID, which `robot reason` removes by default.
+Removing exactly the links implied by a longer path of named links (the logic in `count_shortcuts.py`) gives the same
+`subClassOf` links as ROBOT with HermiT, apart from the `subClassOf owl:Thing` links ROBOT adds to top-level classes.
+That step needs a short script; ROBOT has no command for it:
+
+- **`robot reduce` removes too much.** With ELK, it removed the 188 asserted shortcuts, but also `orofacial cleft` →
+  `physical disorder` and `Klippel-Feil syndrome` → `physical disorder`, which `robot reason` keeps. Neither is a
+  shortcut (no named class lies between), but each is entailed by the classes' logical definitions, and `reduce`
+  removes any `subClassOf` axiom that the other axioms entail. Those classes would lose a parent in browl's tree.
+- **`reduce` ignores `subPropertyOf`**, so the 17 property shortcuts stay.
 
 ## Reproducing
 
