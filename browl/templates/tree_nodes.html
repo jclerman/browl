@@ -46,7 +46,7 @@
 {%- set node = shown.node -%}
 {%- set is_open = shown.children is not none -%}
 {%- if shown.drawn is not none -%}
-<li role="none" class="tree-reference"><span class="tree-row"><span class="tree-leaf" aria-hidden="true">↳</span>
+<li role="none" class="tree-reference"><span class="tree-row"><span class="tree-leaf"></span>
   {#- #}<a role="treeitem" id="{{ shown.id }}" href="{{ node.link.href }}">{{ node_label(node) }}
   <small>(also {{ shown.drawn }})</small></a></span></li>
 {%- else -%}

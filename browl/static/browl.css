@@ -2069,8 +2069,8 @@ a.pager-arrow:focus-visible,
 /* A group's nodes hang from faint L-shaped lines (#290), as in Protégé: one down from the middle of their parent's
    toggle, with a tick into each row at its first line's middle, and ending at the last's, so a deep row's ancestors
    can be followed up. Drawn by each item, a level's indent left of it, as borders, which forced colors keep and print
-   draws, beneath the rows, so a toggle's tint and a stuck row cover them. A tick ends short of a toggle's chevron or a
-   reference's arrow, and in a row without either, short of its name. */
+   draws, beneath the rows, so a toggle's tint and a stuck row cover them. A tick ends short of a toggle's chevron, and in a
+   row without one, short of its name. */
 .tree {
   --tree-guide: 1px; /* the lines' width */
   --tree-step: var(--tree-indent); /* a level's indent */
@@ -2100,10 +2100,6 @@ a.pager-arrow:focus-visible,
 .tree [role="group"] > li:has(> .tree-row > .tree-leaf:empty),
 .tree [role="group"] > :is(.tree-paging, .tree-siblings) {
   --tree-tick-end: calc(var(--tree-indent) - 0.3rem);
-}
-
-.tree [role="group"] > .tree-reference {
-  --tree-tick-end: 0rem; /* short of its arrow */
 }
 
 .tree [role="group"] > li::before,
