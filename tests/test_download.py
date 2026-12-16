@@ -9,6 +9,7 @@ import gzip
 import hashlib
 import logging
 import os
+import shutil
 import tempfile
 import threading
 import tracemalloc
@@ -35,7 +36,7 @@ from browl.download import (
 from browl.jobs import JOB_LOCK, STATE_DB, JobLock, JobState, JobStore, Stage, StageFunction
 from browl.jobtypes import ImportResult, Reasoner
 from browl.upload import Syntax
-from tests.helpers import WAIT_S, TestClient, derived_stage, make_app, until_sync
+from tests.helpers import AUTH_ON, WAIT_S, TestClient, derived_stage, make_app, until_sync
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -1334,3 +1335,85 @@ def test_too_many_streams() -> None:
     assert refused.json() == {"detail": "Too many downloads are being sent at once; try again shortly."}
     assert (head.status_code, stored.status_code, sent.status_code) == (200, 200, 200)
     assert sent.content == TURTLE
+
+
+def test_public_with_authentication() -> None:
+    """Check that with sign-in on, downloads and the API's `ontology` route that lists them need no sign-in or token."""
+    with serving({"ontology.ttl": TURTLE}, app=make_app(**AUTH_ON)) as client:
+        plain = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
+        gzipped = client.get(f"{DOWNLOAD}/served.gz")
+        offered = downloads(client)
+    assert (plain.status_code, plain.content) == (200, TURTLE)
+    assert (gzipped.status_code, gzip.decompress(gzipped.content)) == (200, TURTLE)
+    assert [each["version"] for each in offered] == ["uploaded"]
+
+
+def test_stream_threads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a gzipped copy is written, and a stream read, in the threads of `app.state.download_streams`."""
+    opened = browl.download.open_file
+    borrowed: list[int] = []
+    app = make_app()
+
+    class Recording:
+        """A file that records, as it's read, how many of the limiter's threads are taken."""
+
+        def __init__(self, path: Path) -> None:
+            self._file = opened(path)
+
+        def read(self, size: int) -> bytes:
+            borrowed.append(app.state.download_streams.borrowed_tokens)
+            return self._file.read(size)
+
+        def close(self) -> None:
+            self._file.close()
+
+    monkeypatch.setattr(browl.download, "open_file", Recording)
+    with serving({"ontology.ttl.gz": gzip.compress(TURTLE[:100]) + gzip.compress(TURTLE[100:])}, app=app) as client:
+        app.state.download_streams = anyio.CapacityLimiter(1)
+        streamed = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
+        streamed_reads = len(borrowed)
+        copied = client.get(f"{DOWNLOAD}/served", headers=GZIP)  # several members: written as a copy
+    assert streamed.content == copied.content == TURTLE
+    assert 0 < streamed_reads < len(borrowed)
+    assert set(borrowed) == {1}
+
+
+def test_generation_directory_gone() -> None:
+    """Check that if the generation's directory is gone, each version is 404, saying so, and none is offered."""
+    with serving({"ontology.ttl": TURTLE}) as client:
+        shutil.rmtree(uploads(client))
+        responses = {path: client.get(f"{DOWNLOAD}/{path}") for path in ("served", "uploaded", "uploaded.gz")}
+        assert downloads(client) == []
+        assert "<dt>Download</dt>" not in client.get(PAGE).text
+    for response in responses.values():
+        assert response.status_code == 404
+        assert response.json() == {"detail": "The uploaded version of this load is no longer on the server."}
+
+
+def test_range_of_decompressed_upload() -> None:
+    """Check that a range of a gzipped upload's plain form, which is decompressed as it's sent, gets it whole: 200."""
+    with serving({"ontology.ttl.gz": GZIPPED_TURTLE}) as client:
+        response = client.get(f"{DOWNLOAD}/served", headers={**IDENTITY, "Range": "bytes=0-9"})
+    assert response.status_code == 200
+    assert response.content == TURTLE
+    assert "content-range" not in response.headers
+
+
+def test_kept_hashes_gzipped_upload_first(data_dir: Path) -> None:
+    """Check that `kept_hashes` hashes a gzipped upload, not a plain copy the reasoning stage may leave beside it."""
+    directory = data_dir / "uploads" / "1"
+    directory.mkdir(parents=True)
+    (directory / "ontology.ttl").write_bytes(b"@prefix ex: <http://example.org/> .\nex:Stale a ex:Copy .\n")
+    (directory / "ontology.ttl.gz").write_bytes(GZIPPED_TURTLE)
+    state = kept_hashes(data_dir, JobState(generation=1))
+    assert state.sha256 == {"ontology.ttl.gz": sha(GZIPPED_TURTLE), "ontology.ttl": sha(TURTLE)}
+    assert state.single_gzip_member
+
+
+def test_gzipped_upload_not_served_on_home_page() -> None:
+    """Check the home page's link to a gzipped upload that isn't the ontology as served: its `.gz` form, and hash."""
+    with serving({"ontology.ttl.gz": GZIPPED_TURTLE, "reasoned.ttl": REASONED}, Reasoner.ELK) as client:
+        text = squeezed(client.get(PAGE).text)
+    assert f'<a href="{DOWNLOAD}/uploaded.gz">uberon.ttl.gz</a>: Turtle, gzipped, as uploaded, ' in text
+    summary = '<summary>SHA-256<span class="visually-hidden"> of uberon.ttl.gz</span></summary>'
+    assert f"{summary} <code>{sha(GZIPPED_TURTLE)}</code> </details></dd>" in text
