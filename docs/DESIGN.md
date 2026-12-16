@@ -2475,12 +2475,13 @@ included, gets `X-Frame-Options: DENY` and `X-Content-Type-Options: nosniff`.
 
 **Static files** (#192): pages link each static file by a URL versioned by its content,
 `static/browl.css?v=<version>`, through one template helper (`browl.pages.static_url`); the version is the start of
-the file's SHA-256, hashed once per process for each size and modification time, so a deploy's changed file gets a new
-URL with no build step. A request with the file's current version gets `Cache-Control: public, max-age=31536000,
-immutable`, so the browser never asks again; one without, or with another version, as from a page rendered before the
-deploy, gets the current file with `no-cache`, revalidated by its `ETag`. Marking that one immutable would keep the
-new content under a URL naming other content, and a rollback would link that URL again. The page cache (2.10) is in
-memory, so a deploy's restart empties it, and no cached page links an old version.
+the file's SHA-256, so a deploy's changed file gets a new URL with no build step. Every file is hashed when the app
+starts, and again only if its size or modification time changes, as in development. A request with the file's current
+version gets `Cache-Control: public, max-age=31536000, immutable`, so the browser never asks again; one without, or
+with another version, as from a page rendered before the deploy, gets the current file with `no-cache`, revalidated by
+its `ETag`, which is its version. Marking that one immutable would keep the new content under a URL naming other
+content, and a rollback would link that URL again. A CDN or proxy in front must key `static/` on the full query
+string. The page cache (2.10) is in memory, so a deploy's restart empties it, and no cached page links an old version.
 
 **Page tabs** (U-28): inside the content area, below the page header.
 
