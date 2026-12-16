@@ -7,6 +7,17 @@ name: browl
 # The sandbox's socket, on the `sandbox` volume.
 x-sandbox-socket: &sandbox-socket /sandbox/runner.sock
 
+# The confinement of the services that run the app's image on the jobs volume: jobs-init and the sandbox. The user is
+# the image's, set here too so a change to the image can't make them root.
+x-confined: &confined
+  network_mode: none
+  user: "10001:10001"
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
 # Every service's health check runs on the same schedule.
 x-healthcheck-timing: &healthcheck-timing
   interval: 30s
@@ -27,7 +38,7 @@ services:
     volumes:
       - data:/data
       # Each job's files, on a volume of their own, which the sandbox shares (DATA_DIR/uploads). One mount of the whole
-      # volume, so the app moves the sandbox's outputs out of its outbox/ with rename() (DESIGN.md §2.4).
+      # volume, so the app can move the sandbox's outputs out of its outbox/ (DESIGN.md §2.4, "The sandbox").
       - jobs:/data/uploads
       - sandbox:/sandbox
       # The app's loader builds each new TDB2 store under /fuseki/databases, where Fuseki opens it (§2.4).
@@ -62,35 +73,23 @@ services:
       <<: *healthcheck-timing
     restart: unless-stopped
 
-  # Creates the jobs volume's outbox/, which the sandbox mounts, before it starts: Docker mounts only a subpath that
-  # exists. A fresh volume and one from before P-64 both get it; once there, it stays, as the app only empties it.
+  # Creates the jobs volume's outbox/ before the sandbox mounts it, as Docker mounts only a subpath that exists. It
+  # runs at each `up`, but not after a reboot, which restarts only the sandbox: outbox/ is there by then.
   jobs-init:
+    <<: *confined
     image: *app-image
     command: ["mkdir", "-p", "/data/uploads/outbox"]
-    network_mode: none
-    user: "10001:10001"
-    read_only: true
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
     volumes:
       - jobs:/data/uploads
-    # It runs once, at `up`; after a reboot Docker restarts the sandbox without it, as outbox/ is already there.
-    restart: "no"
 
   # Runs ROBOT and the OFN lister for the app (P-30; DESIGN.md §2.4): the app's image, with no network, a read-only
   # file system, the jobs volume read-only but for its outbox/ (P-64), and only the image's environment. The app sends
   # the absolute paths of its jobs volume, so the volume is mounted at the same path in both. Both run as the image's
-  # user, the only one the socket admits. The runner refuses to start unless the volume is read-only and the outbox
-  # writable, as a Docker Engine older than 26 could mount the whole volume in the outbox's place.
+  # user, the only one the socket admits. The runner checks its mounts at start (`check_jobs_volume`).
   sandbox:
+    <<: *confined
     image: *app-image
     command: ["python", "-m", "browl.sandbox", *sandbox-socket, "/data/uploads"]
-    network_mode: none
-    # The image's user, set here too so a change to the image can't make the sandbox root.
-    user: "10001:10001"
-    read_only: true
     # The JVM's perf data (/tmp/hsperfdata_*); the tools run here, so a JVM crash log lands here too. Its size counts
     # against the memory limit.
     tmpfs:
@@ -100,10 +99,6 @@ services:
     pids_limit: 1024
     ulimits:
       nofile: 4096
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
     # Reaps the tools' orphaned processes.
     init: true
     environment:
@@ -115,7 +110,7 @@ services:
       jobs-init:
         condition: service_completed_successfully
     volumes:
-      # The tools read the job's files, and write only to outbox/, which the app moves their outputs out of.
+      # The tools read the job's files, and write only to outbox/.
       - type: volume
         source: jobs
         target: /data/uploads

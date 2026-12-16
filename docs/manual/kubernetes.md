@@ -389,8 +389,14 @@ own, build and push them first):
 
 ```sh
 kubectl set image deploy/browl fuseki=ghcr.io/jclerman/browl-fuseki:0.3.0 app=ghcr.io/jclerman/browl:0.3.0
-kubectl set image deploy/browl-sandbox sandbox=ghcr.io/jclerman/browl:0.3.0
+kubectl set image deploy/browl-sandbox jobs-init=ghcr.io/jclerman/browl:0.3.0 sandbox=ghcr.io/jclerman/browl:0.3.0
 ```
+
+**Up to 0.2.1**, the sandbox mounted the jobs volume read-write, with no `jobs-init`, and its command had no jobs
+directory. Upgrading from such a release, `kubectl set image` isn't enough: the runner would exit at start. Apply the
+sandbox's Deployment from [Manifests](#manifests) instead, with the new image in both containers, so it gets
+`jobs-init`, the read-only and `outbox` mounts and the new command (item 6 of
+[What the platform must provide](#what-the-platform-must-provide)).
 
 The `Recreate` strategy stops each old pod before its replacement starts. As with Compose
 ([Upgrading](operator.md#upgrading)), the app may rebuild its derived data at startup; don't restart it meanwhile.

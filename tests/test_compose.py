@@ -286,3 +286,28 @@ def test_sandbox_is_defined_once(compose: None, tmp_path: Path) -> None:
         if json.loads(result.stdout)["services"].get("sandbox", {}).keys() - {"image", "build", "restart"}:
             defining.add(name)
     assert defining == {PACKAGED_NAME}
+
+
+def test_sandbox_writes_only_to_the_outbox(compose: None, tmp_path: Path) -> None:
+    """The sandbox mounts the jobs volume read-only but for its outbox, which `jobs-init` makes first (P-64).
+
+    CI's Compose job checks this on the running stack; this catches an edit to the file sooner.
+    """
+    services = config(tmp_path, PACKAGED)["services"]
+    sandbox, jobs_init = services["sandbox"], services["jobs-init"]
+    assert [volume for volume in sandbox["volumes"] if volume["source"] == "jobs"] == [
+        {"type": "volume", "source": "jobs", "target": "/data/uploads", "read_only": True},
+        {"type": "volume", "source": "jobs", "target": "/data/uploads/outbox", "volume": {"subpath": "outbox"}},
+    ]
+    assert sandbox["command"] == ["python", "-m", "browl.sandbox", "/sandbox/runner.sock", "/data/uploads"]
+    assert sandbox["depends_on"]["jobs-init"]["condition"] == "service_completed_successfully"
+    assert jobs_init["command"] == ["mkdir", "-p", "/data/uploads/outbox"]
+    confinement = {
+        "network_mode": "none",
+        "user": "10001:10001",
+        "read_only": True,
+        "cap_drop": ["ALL"],
+        "security_opt": ["no-new-privileges:true"],
+    }
+    for service in (sandbox, jobs_init):
+        assert {key: service.get(key) for key in confinement} == confinement

@@ -126,7 +126,8 @@ elif ! docker info >/dev/null 2>&1; then
 elif ! docker compose version >/dev/null 2>&1; then
     warn "Docker Compose: the app can't be run with \`docker compose up\`"
 else
-    # The compose files' sandbox mounts a volume subpath (P-64).
+    # The compose files' sandbox mounts a volume subpath (P-64). The minimums are browl/cli.py's MIN_ENGINE and
+    # MIN_COMPOSE.
     engine=$(docker info --format '{{.ServerVersion}}' | sed -n 's/^\([0-9][0-9.]*\).*/\1/p')
     compose=$(docker compose version --short | sed -n 's/^v\{0,1\}\([0-9][0-9.]*\).*/\1/p')
     if ! at_least "$engine" 26; then

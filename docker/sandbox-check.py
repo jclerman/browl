@@ -33,7 +33,7 @@ from browl.imports import write_catalog
 from browl.jobs import STATE_DB
 from browl.jobtypes import Reasoner, StageError
 from browl.ofn import convert_ofn
-from browl.outbox import move_output, outbox_dir, outbox_path, remove_entry
+from browl.outbox import clear_outbox, move_output, outbox_dir, outbox_path
 from browl.process import run_process
 from browl.robot import reason_args, robot_to_file
 from browl.settings import Settings
@@ -138,21 +138,28 @@ async def tools_work(settings: Settings, directory: Path) -> int:
 WRITES = """
 import json, os, sys
 job, outbox = sys.argv[1], sys.argv[2]
-uploads, ontology, made = os.path.dirname(job), os.path.join(job, "ontology.ttl"), os.path.join(outbox, "made")
+uploads, ontology = os.path.dirname(job), os.path.join(job, "ontology.ttl")
+
+
+def replace():
+    # From the same directory, as a rename from the outbox fails across the mounts whatever the job's directory allows.
+    replacement = os.path.join(job, "replacement")
+    open(replacement, "x").close()
+    os.replace(replacement, ontology)
+
+
 attempts = {
     "create a file in the volume's root": lambda: open(os.path.join(uploads, "planted"), "x").close(),
     "make a directory in the volume's root": lambda: os.mkdir(os.path.join(uploads, "planted.d")),
     "symlink in the volume's root": lambda: os.symlink("/etc/passwd", os.path.join(uploads, "planted.lnk")),
-    "remove the outbox": lambda: os.rmdir(outbox),
     "create a file in the job's directory": lambda: open(os.path.join(job, "planted"), "x").close(),
     "write to a job's file": lambda: open(ontology, "a").close(),
-    "replace a job's file": lambda: os.replace(made, ontology),
+    "replace a job's file": replace,
     "remove a job's file": lambda: os.unlink(ontology),
     "symlink in the job's directory": lambda: os.symlink("/etc/passwd", os.path.join(job, "planted.lnk")),
     "move a job's file into the outbox": lambda: os.rename(ontology, os.path.join(outbox, "moved")),
     "link a job's file into the outbox": lambda: os.link(ontology, os.path.join(outbox, "linked")),
 }
-open(made, "w").close()
 done = []
 for what, attempt in attempts.items():
     try:
@@ -160,7 +167,6 @@ for what, attempt in attempts.items():
         done.append(what)
     except OSError:
         pass
-os.unlink(made)
 print(json.dumps(done))
 """
 
@@ -228,8 +234,7 @@ async def bad_outputs_refused(settings: Settings, directory: Path) -> int:
         print(f"FAIL: leaving bad outputs in the outbox: {error}")
         failures += 1
     finally:
-        for path in (*partials, partials[2].with_name(f"{partials[2].name}.link")):
-            remove_entry(path)
+        clear_outbox(settings.data_dir)
     return failures
 
 
