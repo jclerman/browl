@@ -47,7 +47,8 @@ each with its file name, format and size:
   `-reasoned.ttl`); otherwise the file the admin uploaded.
 - **As uploaded**, if a reasoner changed it: the admin's file, in its own format, gzipped (`.gz`) if it was uploaded
   that way.
-- **Converted from OWL Functional Syntax**, for an `.ofn` upload: the same ontology in Turtle, as the site loaded it.
+- **As uploaded, converted from OWL Functional Syntax**, for an `.ofn` upload: the same file in Turtle, as the site
+  loaded it.
 
 The files don't include the ontology's imports: they list them, as the home page's Imports panel does.
 
@@ -55,18 +56,18 @@ Programs can download from fixed addresses, under `/_browl/download/`:
 
 | Address | What it gets |
 | --- | --- |
-| `/_browl/download/ontology` | The served ontology: the same address whatever is loaded |
-| `/_browl/download/upload` | The file as uploaded |
-| `/_browl/download/converted` | An `.ofn` upload in Turtle; "not found" for any other upload |
+| `/_browl/download/served` | The served ontology: the same address whatever is loaded |
+| `/_browl/download/uploaded` | The file as uploaded |
+| `/_browl/download/uploaded-turtle` | An `.ofn` upload in Turtle; "not found" for any other upload |
 | `/_browl/download/reasoned` | The reasoned ontology; "not found" if no reasoner was applied |
 
-Add `.gz` to any of them (`/_browl/download/ontology.gz`) for the file gzipped; an upload that was gzipped is then
+Add `.gz` to any of them (`/_browl/download/served.gz`) for the file gzipped; an upload that was gzipped is then
 exactly the file uploaded. Without `.gz`, a client that accepts gzip, such as a browser, gets the file compressed on the
 way and saves it plain. The API's `ontology` route (`/_browl/api/v1/ontology`) lists the versions there are, with
 their addresses, formats and sizes. For example:
 
 ```sh
-curl -OJ https://your.site/_browl/download/ontology.gz
+curl -OJ https://your.site/_browl/download/served.gz
 ```
 
 The addresses answer `HEAD`, and range requests, so an interrupted download can resume (`curl -C -`), except the first

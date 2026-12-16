@@ -102,8 +102,9 @@
       {{- ".gz" if download.gzipped }}</a>: {{ download.syntax }}
       {%- if download.gzipped %}, gzipped{% endif %}
       {%- if download.version == "reasoned" %}, reasoned with {{ reasoners[meta.reasoner] }}
-      {%- elif download.version == "converted" %}, converted from OWL Functional Syntax
-      {%- elif not download.served %}, as uploaded{% endif %},
+      {%- elif not download.served %}, as uploaded
+        {%- if download.version == "uploaded-turtle" %}, converted from OWL Functional Syntax{% endif %}
+      {%- endif %},
       <span title="{{ '{:,}'.format(download.size) }} bytes">{{ download.size | filesizeformat }}</span></dd>
     {% endfor %}
     {% if home.imports %}

@@ -1596,7 +1596,7 @@
             "type": "string"
           },
           "served": {
-            "description": "Whether it's the ontology as served, at the `ontology` routes; the others are at their version's.",
+            "description": "Whether it's the ontology as served, at the `served` routes; the others are at their version's.",
             "title": "Served",
             "type": "boolean"
           },
@@ -1612,7 +1612,7 @@
           },
           "version": {
             "$ref": "#/components/schemas/DownloadVersion",
-            "description": "Which version it is: `upload`, `converted` or `reasoned`."
+            "description": "Which version it is: `uploaded`, `uploaded-turtle` or `reasoned`."
           }
         },
         "required": [
@@ -1632,9 +1632,9 @@
       "DownloadVersion": {
         "description": "A version of the served ontology to download, its route's last path segment.",
         "enum": [
-          "ontology",
-          "upload",
-          "converted",
+          "served",
+          "uploaded",
+          "uploaded-turtle",
           "reasoned"
         ],
         "title": "DownloadVersion",
@@ -3759,7 +3759,7 @@
             "type": "object"
           },
           "downloads": {
-            "description": "The versions of it to download, as its home page offers them: the one served first, at the `ontology` routes, whose URLs stay the same from load to load; then the others that exist, at their version's routes. Each version's plain form, at `href`, is sent gzipped to a client that accepts gzip (`Content-Encoding`); its gzipped form is at `gzip_href`.",
+            "description": "The versions of it to download, as its home page offers them: the one served first, at the `served` routes, whose URLs stay the same from load to load; then the others that exist, at their version's routes. Each version's plain form, at `href`, is sent gzipped to a client that accepts gzip (`Content-Encoding`); its gzipped form is at `gzip_href`.",
             "items": {
               "$ref": "#/components/schemas/Download"
             },
@@ -5748,7 +5748,7 @@
     },
     "/_browl/download/{version}": {
       "get": {
-        "description": "Return a version of the served ontology, in its syntax's media type.\n\nA client that accepts gzip (`Accept-Encoding`) gets it gzipped, with `Content-Encoding: gzip`, which it undoes;\nelse a gzipped upload is decompressed as it's sent, without a `Content-Length` or ranges. `Vary: Accept-Encoding`\nsays the response depends on it. Range requests are answered otherwise, as for the gzipped form. `HEAD` gets the\nheaders alone. `ETag` and `Last-Modified` change with each load. The `ontology` version is the reasoned one if a\nreasoner ran, else the upload.",
+        "description": "Return a version of the served ontology, in its syntax's media type.\n\nA client that accepts gzip (`Accept-Encoding`) gets it gzipped, with `Content-Encoding: gzip`, which it undoes;\nelse a gzipped upload is decompressed as it's sent, without a `Content-Length` or ranges. `Vary: Accept-Encoding`\nsays the response depends on it. Range requests are answered otherwise, as for the gzipped form. `HEAD` gets the\nheaders alone. `ETag` and `Last-Modified` change with each load. The `served` version is the reasoned one if a\nreasoner ran, else the file as uploaded.",
         "operationId": "download__browl_download__version__get",
         "parameters": [
           {

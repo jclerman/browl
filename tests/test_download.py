@@ -104,23 +104,23 @@ def check_validators(response: Any, version: str, form: str) -> None:
 @pytest.mark.parametrize(
     ("iri", "syntax", "version", "name"),
     [
-        ("http://purl.obolibrary.org/obo/uberon.owl", Syntax.RDF_XML, DownloadVersion.UPLOAD, "uberon.owl"),
-        ("http://purl.obolibrary.org/obo/uberon.owl", Syntax.TURTLE, DownloadVersion.UPLOAD, "uberon.ttl"),
+        ("http://purl.obolibrary.org/obo/uberon.owl", Syntax.RDF_XML, DownloadVersion.UPLOADED, "uberon.owl"),
+        ("http://purl.obolibrary.org/obo/uberon.owl", Syntax.TURTLE, DownloadVersion.UPLOADED, "uberon.ttl"),
         ("http://purl.obolibrary.org/obo/uberon.owl", Syntax.TURTLE, DownloadVersion.REASONED, "uberon-reasoned.ttl"),
-        ("http://purl.obolibrary.org/obo/uberon.owl", Syntax.TURTLE, DownloadVersion.CONVERTED, "uberon.ttl"),
-        ("http://example.org/pizza.RDF", Syntax.RDF_XML, DownloadVersion.UPLOAD, "pizza.RDF"),
-        ("http://example.org/go.owl.gz", Syntax.RDF_XML, DownloadVersion.UPLOAD, "go.owl"),
-        ("http://example.org/onto#", Syntax.OFN, DownloadVersion.UPLOAD, "onto.ofn"),
-        ("http://example.org/onto/", Syntax.TURTLE, DownloadVersion.UPLOAD, "onto.ttl"),
-        ("http://example.org/v1.2", Syntax.TURTLE, DownloadVersion.UPLOAD, "v1.2.ttl"),
-        ("http://example.org/", Syntax.TURTLE, DownloadVersion.UPLOAD, "ontology.ttl"),
-        ("http://example.org/.owl", Syntax.RDF_XML, DownloadVersion.UPLOAD, "ontology.rdf"),
-        ("http://example.org/a%20b.owl", Syntax.RDF_XML, DownloadVersion.UPLOAD, "ontology.rdf"),
-        ('http://example.org/a"b', Syntax.TURTLE, DownloadVersion.UPLOAD, "ontology.ttl"),
-        ("http://example.org/" + "a" * 101, Syntax.TURTLE, DownloadVersion.UPLOAD, "ontology.ttl"),
-        ("http://example.org/ü.owl", Syntax.RDF_XML, DownloadVersion.UPLOAD, "ontology.rdf"),
+        ("http://purl.obolibrary.org/obo/uberon.owl", Syntax.TURTLE, DownloadVersion.UPLOADED_TURTLE, "uberon.ttl"),
+        ("http://example.org/pizza.RDF", Syntax.RDF_XML, DownloadVersion.UPLOADED, "pizza.RDF"),
+        ("http://example.org/go.owl.gz", Syntax.RDF_XML, DownloadVersion.UPLOADED, "go.owl"),
+        ("http://example.org/onto#", Syntax.OFN, DownloadVersion.UPLOADED, "onto.ofn"),
+        ("http://example.org/onto/", Syntax.TURTLE, DownloadVersion.UPLOADED, "onto.ttl"),
+        ("http://example.org/v1.2", Syntax.TURTLE, DownloadVersion.UPLOADED, "v1.2.ttl"),
+        ("http://example.org/", Syntax.TURTLE, DownloadVersion.UPLOADED, "ontology.ttl"),
+        ("http://example.org/.owl", Syntax.RDF_XML, DownloadVersion.UPLOADED, "ontology.rdf"),
+        ("http://example.org/a%20b.owl", Syntax.RDF_XML, DownloadVersion.UPLOADED, "ontology.rdf"),
+        ('http://example.org/a"b', Syntax.TURTLE, DownloadVersion.UPLOADED, "ontology.ttl"),
+        ("http://example.org/" + "a" * 101, Syntax.TURTLE, DownloadVersion.UPLOADED, "ontology.ttl"),
+        ("http://example.org/ü.owl", Syntax.RDF_XML, DownloadVersion.UPLOADED, "ontology.rdf"),
         ("urn:uuid:1234", Syntax.TURTLE, DownloadVersion.REASONED, "ontology-reasoned.ttl"),
-        (None, Syntax.TURTLE, DownloadVersion.UPLOAD, "ontology.ttl"),
+        (None, Syntax.TURTLE, DownloadVersion.UPLOADED, "ontology.ttl"),
     ],
 )
 def test_download_name(iri: str | None, syntax: Syntax, version: DownloadVersion, name: str) -> None:
@@ -153,7 +153,7 @@ def test_accepts_gzip(header: str | None, accepted: bool) -> None:
 def test_upload_served(caplog: pytest.LogCaptureFixture) -> None:
     """Check that without a reasoner, the upload is served, byte for byte, with its headers, and offered alone."""
     with serving({"ontology.rdf": RDF_XML}) as client:
-        for path in ("ontology", "upload"):
+        for path in ("served", "uploaded"):
             response = client.get(f"{DOWNLOAD}/{path}", headers=IDENTITY)
             assert response.status_code == 200
             assert response.content == RDF_XML
@@ -164,13 +164,13 @@ def test_upload_served(caplog: pytest.LogCaptureFixture) -> None:
             assert "Accept-Encoding" in response.headers["vary"]
             assert "content-encoding" not in response.headers
             assert "content-security-policy" not in response.headers  # not a page
-            check_validators(response, "upload", "")
+            check_validators(response, "uploaded", "")
         assert downloads(client) == [
             {
-                "version": "upload",
+                "version": "uploaded",
                 "served": True,
-                "href": f"{DOWNLOAD}/ontology",
-                "gzip_href": f"{DOWNLOAD}/ontology.gz",
+                "href": f"{DOWNLOAD}/served",
+                "gzip_href": f"{DOWNLOAD}/served.gz",
                 "name": "uberon.owl",
                 "syntax": "RDF/XML",
                 "media_type": "application/rdf+xml",
@@ -179,7 +179,7 @@ def test_upload_served(caplog: pytest.LogCaptureFixture) -> None:
             }
         ]
         text = client.get(PAGE).text
-    expected = f'<dt>Download</dt>\n    \n    <dd><a href="{DOWNLOAD}/ontology">uberon.owl</a>: RDF/XML,\n'
+    expected = f'<dt>Download</dt>\n    \n    <dd><a href="{DOWNLOAD}/served">uberon.owl</a>: RDF/XML,\n'
     assert expected in text
     assert f'<span title="{len(RDF_XML)} bytes">{len(RDF_XML)} Bytes</span></dd>' in text
     assert "as uploaded" not in text
@@ -189,7 +189,7 @@ def test_upload_served(caplog: pytest.LogCaptureFixture) -> None:
     ("version", "detail"),
     [
         ("reasoned", "This load ran no reasoner, so there's no reasoned ontology."),
-        ("converted", "Only an OWL Functional Syntax upload is converted, and this one is Turtle."),
+        ("uploaded-turtle", "Only an OWL Functional Syntax upload is converted to Turtle, and this one is Turtle."),
     ],
 )
 @pytest.mark.parametrize("gzipped", [False, True])
@@ -205,41 +205,42 @@ def test_reasoned_served() -> None:
     """Check that with a reasoner, the reasoned ontology is served, and the upload offered too."""
     files = {"ontology.rdf": RDF_XML, "reasoned.ttl": REASONED}
     with serving(files, Reasoner.HERMIT) as client:
-        for path in ("ontology", "reasoned"):
+        for path in ("served", "reasoned"):
             response = client.get(f"{DOWNLOAD}/{path}", headers=IDENTITY)
             assert response.content == REASONED
             assert response.headers["content-type"] == "text/turtle; charset=utf-8"
             assert response.headers["content-disposition"] == 'attachment; filename="uberon-reasoned.ttl"'
             check_validators(response, "reasoned", "")
-        assert client.get(f"{DOWNLOAD}/upload", headers=IDENTITY).content == RDF_XML
+        assert client.get(f"{DOWNLOAD}/uploaded", headers=IDENTITY).content == RDF_XML
         assert [(each["version"], each["served"], each["href"], each["name"]) for each in downloads(client)] == [
-            ("reasoned", True, f"{DOWNLOAD}/ontology", "uberon-reasoned.ttl"),
-            ("upload", False, f"{DOWNLOAD}/upload", "uberon.owl"),
+            ("reasoned", True, f"{DOWNLOAD}/served", "uberon-reasoned.ttl"),
+            ("uploaded", False, f"{DOWNLOAD}/uploaded", "uberon.owl"),
         ]
         text = client.get(PAGE).text
-    reasoned = text.index(f'<a href="{DOWNLOAD}/ontology">uberon-reasoned.ttl</a>: Turtle, reasoned with HermiT,')
-    uploaded = text.index(f'<a href="{DOWNLOAD}/upload">uberon.owl</a>: RDF/XML, as uploaded,')
+    reasoned = text.index(f'<a href="{DOWNLOAD}/served">uberon-reasoned.ttl</a>: Turtle, reasoned with HermiT,')
+    uploaded = text.index(f'<a href="{DOWNLOAD}/uploaded">uberon.owl</a>: RDF/XML, as uploaded,')
     assert reasoned < uploaded
 
 
 def test_ofn_upload() -> None:
-    """Check that an OFN upload is served as uploaded, and its Turtle offered as the converted version."""
+    """Check that an OFN upload is served as uploaded, and its Turtle offered as the uploaded-turtle version."""
     with serving({"ontology.ofn": OFN, "converted.ttl": TURTLE}) as client:
-        response = client.get(f"{DOWNLOAD}/ontology", headers=IDENTITY)
+        response = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
         assert response.content == OFN
         assert response.headers["content-type"] == "text/owl-functional; charset=utf-8"
         assert response.headers["content-disposition"] == 'attachment; filename="uberon.ofn"'
-        response = client.get(f"{DOWNLOAD}/converted", headers=IDENTITY)
+        response = client.get(f"{DOWNLOAD}/uploaded-turtle", headers=IDENTITY)
         assert response.content == TURTLE
         assert response.headers["content-disposition"] == 'attachment; filename="uberon.ttl"'
-        check_validators(response, "converted", "")
+        check_validators(response, "uploaded-turtle", "")
         assert client.get(f"{DOWNLOAD}/reasoned").status_code == 404
         assert [(each["version"], each["served"], each["href"]) for each in downloads(client)] == [
-            ("upload", True, f"{DOWNLOAD}/ontology"),
-            ("converted", False, f"{DOWNLOAD}/converted"),
+            ("uploaded", True, f"{DOWNLOAD}/served"),
+            ("uploaded-turtle", False, f"{DOWNLOAD}/uploaded-turtle"),
         ]
         text = client.get(PAGE).text
-    assert f'<a href="{DOWNLOAD}/converted">uberon.ttl</a>: Turtle, converted from OWL Functional Syntax,' in text
+    label = "Turtle, as uploaded, converted from OWL Functional Syntax,"
+    assert f'<a href="{DOWNLOAD}/uploaded-turtle">uberon.ttl</a>: {label}' in text
 
 
 def test_ofn_upload_reasoned() -> None:
@@ -248,47 +249,47 @@ def test_ofn_upload_reasoned() -> None:
     with serving(files, Reasoner.ELK) as client:
         assert [(each["version"], each["gzipped"]) for each in downloads(client)] == [
             ("reasoned", False),
-            ("upload", True),
-            ("converted", False),
+            ("uploaded", True),
+            ("uploaded-turtle", False),
         ]
-        assert client.get(f"{DOWNLOAD}/upload", headers=IDENTITY).content == OFN
-        assert client.get(f"{DOWNLOAD}/converted", headers=IDENTITY).content == TURTLE
+        assert client.get(f"{DOWNLOAD}/uploaded", headers=IDENTITY).content == OFN
+        assert client.get(f"{DOWNLOAD}/uploaded-turtle", headers=IDENTITY).content == TURTLE
 
 
 def test_gzipped_upload() -> None:
     """Check a gzipped upload: as uploaded in its gzipped form, decompressed or with `Content-Encoding` in its plain."""
     stored = gzip.compress(TURTLE, mtime=0)
     with serving({"ontology.ttl.gz": stored}) as client:
-        response, body = raw(client, f"{DOWNLOAD}/upload.gz")
+        response, body = raw(client, f"{DOWNLOAD}/uploaded.gz")
         assert body == stored
         assert response.headers["content-type"] == "application/gzip"
         assert response.headers["content-disposition"] == 'attachment; filename="uberon.ttl.gz"'
         assert response.headers["content-length"] == str(len(stored))
         assert "content-encoding" not in response.headers
         assert "Accept-Encoding" not in response.headers["vary"]  # only `Cookie`, as every response has
-        check_validators(response, "upload", ".gz")
+        check_validators(response, "uploaded", ".gz")
 
-        response, body = raw(client, f"{DOWNLOAD}/upload", GZIP)
+        response, body = raw(client, f"{DOWNLOAD}/uploaded", GZIP)
         assert body == stored
         assert response.headers["content-encoding"] == "gzip"
         assert response.headers["content-type"] == "text/turtle; charset=utf-8"
         assert response.headers["content-disposition"] == 'attachment; filename="uberon.ttl"'
         assert response.headers["content-length"] == str(len(stored))
-        check_validators(response, "upload", "+gzip")
+        check_validators(response, "uploaded", "+gzip")
 
-        response, body = raw(client, f"{DOWNLOAD}/upload", IDENTITY)
+        response, body = raw(client, f"{DOWNLOAD}/uploaded", IDENTITY)
         assert body == TURTLE
         assert "content-encoding" not in response.headers
         assert "content-length" not in response.headers
         assert "accept-ranges" not in response.headers
         assert "Accept-Encoding" in response.headers["vary"]
-        check_validators(response, "upload", "")
+        check_validators(response, "uploaded", "")
 
         assert [(each["name"], each["gzipped"], each["size"]) for each in downloads(client)] == [
             ("uberon.ttl", True, len(stored))
         ]
         text = client.get(PAGE).text
-    assert f'<a href="{DOWNLOAD}/ontology.gz">uberon.ttl.gz</a>: Turtle, gzipped,' in text
+    assert f'<a href="{DOWNLOAD}/served.gz">uberon.ttl.gz</a>: Turtle, gzipped,' in text
 
 
 def test_plain_file_gzipped() -> None:
@@ -298,22 +299,22 @@ def test_plain_file_gzipped() -> None:
     """
     with serving({"ontology.ttl": TURTLE}) as client:
         cache = uploads(client) / CACHE_DIR / "ontology.ttl.gz"
-        first, streamed = raw(client, f"{DOWNLOAD}/ontology.gz")
+        first, streamed = raw(client, f"{DOWNLOAD}/served.gz")
         assert gzip.decompress(streamed) == TURTLE
         assert "content-length" not in first.headers
         assert "accept-ranges" not in first.headers
         assert first.headers["content-type"] == "application/gzip"
         assert first.headers["content-disposition"] == 'attachment; filename="uberon.ttl.gz"'
-        check_validators(first, "upload", ".gz")
+        check_validators(first, "uploaded", ".gz")
         assert cache.read_bytes() == streamed
         assert [path.name for path in cache.parent.iterdir()] == [cache.name]  # no temporary file left
 
-        second, kept = raw(client, f"{DOWNLOAD}/upload.gz")
+        second, kept = raw(client, f"{DOWNLOAD}/uploaded.gz")
         assert kept == streamed
         assert second.headers["content-length"] == str(len(kept))
         assert second.headers["etag"] == first.headers["etag"]
 
-        ranged = client.get(f"{DOWNLOAD}/upload.gz", headers={"Range": "bytes=0-9"})
+        ranged = client.get(f"{DOWNLOAD}/uploaded.gz", headers={"Range": "bytes=0-9"})
         assert ranged.status_code == 206
         assert ranged.content == kept[:10]
 
@@ -321,17 +322,17 @@ def test_plain_file_gzipped() -> None:
 def test_accept_encoding() -> None:
     """Check that a plain file's plain form is sent gzipped to a client that accepts it, with its own `ETag`."""
     with serving({"ontology.ttl": TURTLE}) as client:
-        first, streamed = raw(client, f"{DOWNLOAD}/ontology", GZIP)
-        second, kept = raw(client, f"{DOWNLOAD}/ontology", GZIP)
-        identity = client.get(f"{DOWNLOAD}/ontology", headers=IDENTITY)
-        gzipped = client.get(f"{DOWNLOAD}/ontology.gz")
-        decoded = client.get(f"{DOWNLOAD}/ontology")  # the test client accepts gzip, and undoes it
+        first, streamed = raw(client, f"{DOWNLOAD}/served", GZIP)
+        second, kept = raw(client, f"{DOWNLOAD}/served", GZIP)
+        identity = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
+        gzipped = client.get(f"{DOWNLOAD}/served.gz")
+        decoded = client.get(f"{DOWNLOAD}/served")  # the test client accepts gzip, and undoes it
     for response in (first, second):
         assert response.headers["content-encoding"] == "gzip"
         assert response.headers["content-type"] == "text/turtle; charset=utf-8"
         assert response.headers["content-disposition"] == 'attachment; filename="uberon.ttl"'
         assert "Accept-Encoding" in response.headers["vary"]
-        check_validators(response, "upload", "+gzip")
+        check_validators(response, "uploaded", "+gzip")
     assert "content-length" not in first.headers
     assert second.headers["content-length"] == str(len(kept))
     assert gzip.decompress(streamed) == TURTLE
@@ -343,9 +344,9 @@ def test_accept_encoding() -> None:
 @pytest.mark.parametrize(
     ("path", "headers", "length"),
     [
-        ("ontology", IDENTITY, len(TURTLE)),
-        ("ontology", GZIP, None),
-        ("ontology.gz", {}, None),
+        ("served", IDENTITY, len(TURTLE)),
+        ("served", GZIP, None),
+        ("served.gz", {}, None),
     ],
 )
 def test_head(path: str, headers: dict[str, str], length: int | None) -> None:
@@ -364,7 +365,7 @@ def test_head(path: str, headers: dict[str, str], length: int | None) -> None:
 def test_head_gzipped_upload() -> None:
     """Check that `HEAD` of a gzipped upload's plain form, which is decompressed as it's sent, has no length."""
     with serving({"ontology.ttl.gz": gzip.compress(TURTLE)}) as client:
-        head = client.head(f"{DOWNLOAD}/ontology", headers=IDENTITY)
+        head = client.head(f"{DOWNLOAD}/served", headers=IDENTITY)
     assert head.status_code == 200
     assert "content-length" not in head.headers
     assert head.headers["content-type"] == "text/turtle; charset=utf-8"
@@ -373,10 +374,10 @@ def test_head_gzipped_upload() -> None:
 def test_ranges() -> None:
     """Check range requests, and `If-Range` with the `ETag`: the range if it matches, else the whole file."""
     with serving({"ontology.ttl": TURTLE}) as client:
-        etag = client.head(f"{DOWNLOAD}/ontology", headers=IDENTITY).headers["etag"]
-        ranged = client.get(f"{DOWNLOAD}/ontology", headers={**IDENTITY, "Range": "bytes=10-19", "If-Range": etag})
-        stale = client.get(f"{DOWNLOAD}/ontology", headers={**IDENTITY, "Range": "bytes=10-19", "If-Range": '"0-0"'})
-        streamed = client.get(f"{DOWNLOAD}/ontology.gz", headers={"Range": "bytes=0-9"})
+        etag = client.head(f"{DOWNLOAD}/served", headers=IDENTITY).headers["etag"]
+        ranged = client.get(f"{DOWNLOAD}/served", headers={**IDENTITY, "Range": "bytes=10-19", "If-Range": etag})
+        stale = client.get(f"{DOWNLOAD}/served", headers={**IDENTITY, "Range": "bytes=10-19", "If-Range": '"0-0"'})
+        streamed = client.get(f"{DOWNLOAD}/served.gz", headers={"Range": "bytes=0-9"})
     assert ranged.status_code == 206
     assert ranged.content == TURTLE[10:20]
     assert ranged.headers["content-range"] == f"bytes 10-19/{len(TURTLE)}"
@@ -389,26 +390,26 @@ def test_ranges() -> None:
 def test_files_gone() -> None:
     """Check that a version whose file is gone is 404, saying so, and isn't offered; the others still are."""
     with serving({"ontology.ttl": TURTLE}, Reasoner.ELK) as client:  # no reasoned.ttl
-        for path in ("ontology", "reasoned", "reasoned.gz"):
+        for path in ("served", "reasoned", "reasoned.gz"):
             response = client.get(f"{DOWNLOAD}/{path}")
             assert response.status_code == 404
-            assert response.json() == {"detail": "The reasoned file of this load is no longer on the server."}
-        assert client.get(f"{DOWNLOAD}/upload", headers=IDENTITY).content == TURTLE
-        assert [each["version"] for each in downloads(client)] == ["upload"]
+            assert response.json() == {"detail": "The reasoned version of this load is no longer on the server."}
+        assert client.get(f"{DOWNLOAD}/uploaded", headers=IDENTITY).content == TURTLE
+        assert [each["version"] for each in downloads(client)] == ["uploaded"]
         (uploads(client) / "ontology.ttl").unlink()
-        response = client.get(f"{DOWNLOAD}/upload")
+        response = client.get(f"{DOWNLOAD}/uploaded")
         assert response.status_code == 404
-        assert response.json() == {"detail": "The upload file of this load is no longer on the server."}
+        assert response.json() == {"detail": "The uploaded version of this load is no longer on the server."}
         assert downloads(client) == []
         assert "<dt>Download</dt>" not in client.get(PAGE).text
 
 
-def test_converted_gone() -> None:
+def test_uploaded_turtle_gone() -> None:
     """Check that an OFN upload's Turtle, if it's gone, is 404."""
     with serving({"ontology.ofn": OFN}) as client:
-        response = client.get(f"{DOWNLOAD}/converted")
+        response = client.get(f"{DOWNLOAD}/uploaded-turtle")
     assert response.status_code == 404
-    assert response.json() == {"detail": "The converted file of this load is no longer on the server."}
+    assert response.json() == {"detail": "The uploaded-turtle version of this load is no longer on the server."}
 
 
 def test_symlink_not_followed(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -423,7 +424,7 @@ def test_symlink_not_followed(tmp_path: Path, caplog: pytest.LogCaptureFixture) 
         (directory / CACHE_DIR / "ontology.ttl.gz").symlink_to(secret)
         with caplog.at_level(logging.WARNING, logger="browl.download"):
             assert client.get(f"{DOWNLOAD}/reasoned").status_code == 404
-        gzipped = client.get(f"{DOWNLOAD}/upload.gz")
+        gzipped = client.get(f"{DOWNLOAD}/uploaded.gz")
     assert gzip.decompress(gzipped.content) == TURTLE  # compressed afresh, not the symlink's target
     assert [record.getMessage() for record in caplog.records] == [
         f"Not serving {directory / 'reasoned.ttl'}, which isn't a regular file on the jobs volume"
@@ -435,7 +436,7 @@ def test_no_room_for_gzipped_form(monkeypatch: pytest.MonkeyPatch, caplog: pytes
     monkeypatch.setattr(browl.download, "free_bytes", lambda path: 0)
     with serving({"ontology.ttl": TURTLE}) as client:
         with caplog.at_level(logging.WARNING, logger="browl.download"):
-            response = client.get(f"{DOWNLOAD}/ontology.gz")
+            response = client.get(f"{DOWNLOAD}/served.gz")
         directory = uploads(client) / CACHE_DIR
     assert gzip.decompress(response.content) == TURTLE
     assert list(directory.iterdir()) == []
@@ -456,7 +457,7 @@ def test_failed_write(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCapture
     monkeypatch.setattr(browl.download, "_temporary", full)
     with serving({"ontology.ttl": TURTLE}) as client:
         with caplog.at_level(logging.ERROR, logger="browl.download"):
-            response = client.get(f"{DOWNLOAD}/ontology.gz")
+            response = client.get(f"{DOWNLOAD}/served.gz")
         directory = uploads(client) / CACHE_DIR
     assert gzip.decompress(response.content) == TURTLE
     assert list(directory.iterdir()) == []
@@ -488,13 +489,13 @@ def test_loading(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
             return running
 
         monkeypatch.setattr(client.app.state.jobs, "current", current)
-        response = client.get(f"{DOWNLOAD}/ontology")
+        response = client.get(f"{DOWNLOAD}/served")
         assert response.status_code == 503
         assert response.headers["retry-after"]
         assert "text/html" in response.headers["content-type"]
     (tmp_path / "empty").mkdir()
     with TestClient(make_app(DATA_DIR=str(tmp_path / "empty"))) as client:
-        response = client.get(f"{DOWNLOAD}/ontology")
+        response = client.get(f"{DOWNLOAD}/served")
     assert response.status_code == 503
     assert "retry-after" not in response.headers
 
@@ -561,7 +562,7 @@ MAX_HELD_BYTES = 16 << 20
 """The most memory a large file's download may use at once, compressed as it's sent or not."""
 
 
-@pytest.mark.parametrize(("path", "headers"), [("ontology", IDENTITY), ("ontology", GZIP), ("ontology.gz", {})])
+@pytest.mark.parametrize(("path", "headers"), [("served", IDENTITY), ("served", GZIP), ("served.gz", {})])
 def test_large_file_streamed(path: str, headers: dict[str, str]) -> None:
     """Check that a large file is streamed, as it is or compressed as it's sent, holding little of it in memory."""
     with serving({"ontology.ttl": b""}) as client:
@@ -575,7 +576,7 @@ def test_large_file_streamed(path: str, headers: dict[str, str]) -> None:
             tracemalloc.stop()
     assert status == 200
     assert peak < MAX_HELD_BYTES
-    if path == "ontology" and headers == IDENTITY:
+    if path == "served" and headers == IDENTITY:
         assert length == LARGE_BYTES == int(response_headers["content-length"])
     else:
         assert 0 < length < LARGE_BYTES // 100  # zeros compress well
@@ -586,7 +587,7 @@ def test_disconnect_removes_partial_copy(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(browl.download, "CHUNK_BYTES", 16)
     random = os.urandom(1 << 20)  # doesn't compress, so its output comes in many chunks
     with serving({"ontology.ttl": random}) as client:
-        status, _, length = client.portal.call(_send_get, client.app, f"{DOWNLOAD}/ontology.gz", {}, True)
+        status, _, length = client.portal.call(_send_get, client.app, f"{DOWNLOAD}/served.gz", {}, True)
         directory = uploads(client) / CACHE_DIR
     assert status == 200
     assert 0 < length < len(random)

@@ -523,15 +523,16 @@ doesn't give its syntax, and a file compressed twice.
 the home page is public: under `/{RESERVED_PREFIX}/download/`, a route per version (2.13). Nothing is copied for it:
 the files are the ones the load kept.
 
-- **Versions:** `upload`, the file as uploaded, in its syntax; `converted`, an OFN upload converted to Turtle, as
-  loaded (only for an OFN upload); and `reasoned`, ROBOT's output, in Turtle (only if a reasoner ran). `ontology`
-  is the ontology as served: the reasoned one if a reasoner ran, else the upload. For an OFN upload that's the OFN,
-  not `converted.ttl`: it's the same ontology, the one the admin chose, and `converted.ttl` is a file the OWLAPI wrote,
-  offered as its own version. Its URL stays the same from load to load, so it's the one to link to. A version the load
-  doesn't have (`reasoned` without a reasoner, `converted` for an RDF upload), or whose file is gone, is 404, with a
-  JSON `{"detail": …}` saying which. A file that's a symlink off the jobs volume isn't served, as the stages don't
-  load one (`check_job_file`), since the sandbox writes there. A gzipped upload is looked for first: a plain file
-  beside it is the reasoning stage's decompressed copy, left if the app stopped before deleting it.
+- **Versions:** each is a version of the ontology, named for what it is: `uploaded`, the file as uploaded, in its
+  syntax; `uploaded-turtle`, an OFN upload converted to Turtle, as loaded (only for an OFN upload); and `reasoned`,
+  ROBOT's output, in Turtle (only if a reasoner ran). `served` is the ontology as served: the reasoned one if a reasoner
+  ran, else the file as uploaded. For an OFN upload that's the OFN, not `converted.ttl`: it's the same ontology, the one
+  the admin chose, and `converted.ttl` is a file the OWLAPI wrote, offered as its own version. Its URL stays the same
+  from load to load, so it's the one to link to. A version the load doesn't have (`reasoned` without a reasoner,
+  `uploaded-turtle` for an RDF upload), or whose file is gone, is 404, with a JSON `{"detail": …}` saying which. A file
+  that's a symlink off the jobs volume isn't served, as the stages don't load one (`check_job_file`), since the sandbox
+  writes there. A gzipped upload is looked for first: a plain file beside it is the reasoning stage's decompressed copy,
+  left if the app stopped before deleting it.
 - **Imports** aren't bundled: a version keeps its `owl:imports`, which the home page lists. Merging them in, and
   converting a version to another syntax on request (closer to U-23's content negotiation), are out of scope; so are
   earlier generations' files, which each upload deletes, and downloads during a load, when the site serves "loading"
@@ -543,7 +544,7 @@ the files are the ones the load kept.
   `.rdf`, `.ofn`). A segment that isn't a plain file name (letters, digits, `.`, `_` and `-`, at most 100) gives
   `ontology`, so the header needs no escaping. `Content-Type` is the syntax's: `text/turtle`,
   `application/rdf+xml`, or `text/owl-functional`, as OWL 2 names it.
-- **Gzip:** each version has a gzipped form, its path ending in `.gz` (`download/upload.gz`): `application/gzip`, its
+- **Gzip:** each version has a gzipped form, its path ending in `.gz` (`download/uploaded.gz`): `application/gzip`, its
   name ending in `.gz`. A gzipped upload's is the file as uploaded, byte for byte, so the home page links it there.
   The plain form is sent gzipped, with `Content-Encoding: gzip`, to a client whose `Accept-Encoding` names gzip
   with a quality above 0 (browsers, and HTTP libraries, which undo it); its `Vary: Accept-Encoding` says so. A client
@@ -2260,12 +2261,12 @@ as the whole language tag, so the Manchester rendering shows such a literal as w
   others (U-55); the ontology's own axioms, in all and as logical axioms, declarations,
   annotation axioms and any datatype definitions, from `axiom_count` (below); and the triples loaded, the ontology's
   own (the default graph) and its loaded imports' together, from the job state; and the versions of the ontology to
-  download (U-37, [2.4](#24-load-pipeline)'s Downloads): the one served first, linking to the `ontology` route, whose
+  download (U-37, [2.4](#24-load-pipeline)'s Downloads): the one served first, linking to the `served` route, whose
   URL stays the same from load to load, then the others the load kept, each with its file name, syntax, what it is
-  ("reasoned with HermiT", "as uploaded", "converted from OWL Functional Syntax") and size. A gzipped upload links to
-  its gzipped form, the file as uploaded; the others to their plain form, which a browser gets gzipped and undoes. A
-  note after them says the imports aren't included, when there are any. _(P-61)_ An IRI is a link only if it's
-  `http` or `https` and short enough to show whole, as an annotation's IRI value is (`links.html`'s `web_iri`): the
+  ("reasoned with HermiT", "as uploaded", "as uploaded, converted from OWL Functional Syntax") and size. A gzipped
+  upload links to its gzipped form, the file as uploaded; the others to their plain form, which a browser gets gzipped
+  and undoes. A note after them says the imports aren't included, when there are any. _(P-61)_ An IRI is a link only if
+  it's `http` or `https` and short enough to show whole, as an annotation's IRI value is (`links.html`'s `web_iri`): the
   upload's IRIs are unchecked, and autoescaping doesn't stop a `javascript:` IRI in an `href`.
 - **The Annotations panel**, as an entity's (above): the ontology IRI's annotation triples, by the same query, so
   `owl:imports` and `owl:versionIRI`, which aren't annotations, aren't in it. Its failure fails only the panel. A
@@ -3040,7 +3041,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | `iri?iri=…` | Fallback entity URLs (Q1b) |
 | `hash?path=…&fragment=…` | The page for a hash URL's path and fragment, for the hash-IRI script ([2.3](#23-iri--url-mapping), Lookup); marked `noindex`, as its pages are at their hash URLs |
 | `load-progress` | The "loading" page's progress, an HTML fragment its htmx polls (below); marked `noindex`. Public, so it shows only what the page shows; a poll that finds the site would no longer serve "loading" gets `HX-Refresh`, which reloads the page (P-55) |
-| `download/{version}`, `download/{version}.gz` | _(P-61)_ A version of the ontology to download (U-37): `ontology` (the one served), `upload`, `converted` or `reasoned`; plain, or gzipped. Public, with no token, like the home page, and in the API's docs; 404 with JSON `{"detail": …}` for a version the load doesn't have, or whose file is gone. Streamed from the jobs volume, with `ETag` and `Last-Modified` from the generation and load time, `HEAD`, and ranges where the file is on disk. See [2.4](#24-load-pipeline), Downloads |
+| `download/{version}`, `download/{version}.gz` | _(P-61)_ A version of the ontology to download (U-37): `served`, `uploaded`, `uploaded-turtle` (an OFN upload in Turtle) or `reasoned`; plain, or gzipped. Public, with no token, like the home page, and in the API's docs; 404 with JSON `{"detail": …}` for a version the load doesn't have, or whose file is gone. Streamed from the jobs volume, with `ETag` and `Last-Modified` from the generation and load time, `HEAD`, and ranges where the file is on disk. See [2.4](#24-load-pipeline), Downloads |
 | `usage-count?iri=…` | An entity's Usage tab label with its count, "Usage (128)", which its page fetches once it renders ([2.8](#28-entity-pages)); marked `noindex`; a 404 for an IRI with no entity (P-27b) |
 | `static/…` | CSS, htmx, hash-IRI script, page-tabs, tree and search-box scripts |
 | `admin/…` | Upload, status, admin list, sign-in and sign-out |

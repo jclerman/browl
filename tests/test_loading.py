@@ -494,12 +494,12 @@ def test_app_loads_each_syntax(
         assert client.portal is not None
         client.portal.call(app.state.jobs.wait)
         # The upload is served as uploaded (U-37), and an OFN one's Turtle is offered too.
-        download = client.get(f"/_browl/download/ontology{'.gz' if gzipped else ''}")
+        download = client.get(f"/_browl/download/served{'.gz' if gzipped else ''}")
         assert download.content == uploaded
         versions = [each["version"] for each in client.get("/_browl/api/v1/ontology").json()["downloads"]]
-        assert versions == (["upload", "converted"] if ".ofn" in name else ["upload"])
+        assert versions == (["uploaded", "uploaded-turtle"] if ".ofn" in name else ["uploaded"])
         if ".ofn" in name:
-            assert b"ex:A" in client.get("/_browl/download/converted").content
+            assert b"ex:A" in client.get("/_browl/download/uploaded-turtle").content
     state = app.state.jobs.state
     assert (state.stage, state.reason, state.triples) == (Stage.READY, None, triples)
     assert state.prefixes["ex"] == EX
@@ -535,10 +535,10 @@ def test_app_reasons_gzipped_upload(java: None, settings: Settings, fuseki_url: 
         # The reasoned ontology is served (U-37), and the upload offered as uploaded.
         reasoned = settings.data_dir / "uploads" / str(app.state.jobs.state.ready_generation) / "reasoned.ttl"
         identity = {"Accept-Encoding": "identity"}  # not gzipped, which would keep a gzipped copy in the directory
-        assert client.get("/_browl/download/ontology", headers=identity).content == reasoned.read_bytes()
-        assert client.get("/_browl/download/upload.gz").content == uploaded
+        assert client.get("/_browl/download/served", headers=identity).content == reasoned.read_bytes()
+        assert client.get("/_browl/download/uploaded.gz").content == uploaded
         downloads = client.get("/_browl/api/v1/ontology").json()["downloads"]
-        assert [(each["version"], each["served"]) for each in downloads] == [("reasoned", True), ("upload", False)]
+        assert [(each["version"], each["served"]) for each in downloads] == [("reasoned", True), ("uploaded", False)]
     state = app.state.jobs.state
     assert (state.stage, state.reason) == (Stage.READY, None)
     assert [result.dropped for result in state.imports] == [True]

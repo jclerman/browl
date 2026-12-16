@@ -1,12 +1,12 @@
 """Downloads of the served ontology (U-37, DESIGN.md §2.4, Downloads), from the files its load kept.
 
-Routes under `/{RESERVED_PREFIX}/download/`, one per version (`DownloadVersion`): `ontology`, the ontology as served;
-`upload`, the file as uploaded; `converted`, an OWL Functional Syntax upload's Turtle; and `reasoned`, a reasoner's
-output. Each also has a gzipped form, its path ending in `.gz`; the plain form is sent gzipped, with
-`Content-Encoding: gzip`, to a client that accepts it. Files are streamed from the jobs volume, never read into memory
-whole, and named from the ontology's IRI (`download_name`). A plain file's gzipped form is written once, beside it, by
-the first request that streams it (`_Transcoder`), and served from there after. The routes are public, as the home page
-is, and gated as it is: while a load runs, the site serves "loading" (U-16) in their place.
+Routes under `/{RESERVED_PREFIX}/download/`, one per version (`DownloadVersion`): `served`, the ontology as served;
+`uploaded`, the file as uploaded; `uploaded-turtle`, an OWL Functional Syntax upload converted to Turtle; and
+`reasoned`, a reasoner's output. Each also has a gzipped form, its path ending in `.gz`; the plain form is sent gzipped,
+with `Content-Encoding: gzip`, to a client that accepts it. Files are streamed from the jobs volume, never read into
+memory whole, and named from the ontology's IRI (`download_name`). A plain file's gzipped form is written once, beside
+it, by the first request that streams it (`_Transcoder`), and served from there after. The routes are public, as the
+home page is, and gated as it is: while a load runs, the site serves "loading" (U-16) in their place.
 """
 
 import contextlib
@@ -87,7 +87,7 @@ _NAME_CHARS = frozenset(string.ascii_letters + string.digits + "._-")
 """The characters of an IRI path segment a download's name is taken from: ones any file system takes, and that need
 no escaping in `Content-Disposition`."""
 
-_VERSIONS = ("upload", "converted", "reasoned")
+_VERSIONS = ("uploaded", "uploaded-turtle", "reasoned")
 """The versions that name a file of their own, in the order the home page lists them."""
 
 _GZIP_WBITS = 16 + zlib.MAX_WBITS
@@ -99,15 +99,15 @@ class DownloadVersion(Documented, StrEnum):
     """A version of the served ontology to download, its route's last path segment.
 
     Attributes:
-        ONTOLOGY: The ontology as served: the reasoned one if a reasoner ran, else the upload.
-        UPLOAD: The file as uploaded, in its syntax; its gzipped form is the upload itself if that was gzipped.
-        CONVERTED: An OWL Functional Syntax upload converted to Turtle, as loaded; only for such an upload.
+        SERVED: The ontology as served: the reasoned one if a reasoner ran, else the file as uploaded.
+        UPLOADED: The file as uploaded, in its syntax; its gzipped form is the upload itself if that was gzipped.
+        UPLOADED_TURTLE: The file as uploaded, converted to Turtle, as loaded; only for an OWL Functional Syntax upload.
         REASONED: The reasoned ontology, in Turtle; only if a reasoner ran.
     """
 
-    ONTOLOGY = "ontology"
-    UPLOAD = "upload"
-    CONVERTED = "converted"
+    SERVED = "served"
+    UPLOADED = "uploaded"
+    UPLOADED_TURTLE = "uploaded-turtle"
     REASONED = "reasoned"
 
 
@@ -116,7 +116,7 @@ class OntologyFile:
     """A file the ready generation's load kept, to download.
 
     Attributes:
-        version: Which version it is; never `DownloadVersion.ONTOLOGY`, which names one of the others.
+        version: Which version it is; never `DownloadVersion.SERVED`, which names one of the others.
         path: Where it is, on the jobs volume, without symlinks.
         syntax: Its syntax.
         gzipped: Whether it's stored gzipped, as only an upload can be.
@@ -137,8 +137,8 @@ class Download:
     """A version of the served ontology to download, as the home page offers it.
 
     Attributes:
-        version: Which version it is: `upload`, `converted` or `reasoned`.
-        served: Whether it's the ontology as served, at the `ontology` routes; the others are at their version's.
+        version: Which version it is: `uploaded`, `uploaded-turtle` or `reasoned`.
+        served: Whether it's the ontology as served, at the `served` routes; the others are at their version's.
         href: Its plain form's root-relative link.
         gzip_href: Its gzipped form's root-relative link: `href` and `.gz`.
         name: The name its plain form is downloaded as; its gzipped form's adds `.gz`.
@@ -175,13 +175,13 @@ def download_name(ontology_iri: str | None, syntax: Syntax, version: DownloadVer
     file's name is marked (`REASONED_MARK`). A segment that isn't a plain file name (`_is_plain_name`) isn't used.
 
     Examples:
-        >>> download_name("http://purl.obolibrary.org/obo/uberon.owl", Syntax.RDF_XML, DownloadVersion.UPLOAD)
+        >>> download_name("http://purl.obolibrary.org/obo/uberon.owl", Syntax.RDF_XML, DownloadVersion.UPLOADED)
         'uberon.owl'
         >>> download_name("http://www.co-ode.org/ontologies/pizza/pizza.owl", Syntax.TURTLE, DownloadVersion.REASONED)
         'pizza-reasoned.ttl'
-        >>> download_name("http://example.org/onto/", Syntax.TURTLE, DownloadVersion.CONVERTED)
+        >>> download_name("http://example.org/onto/", Syntax.TURTLE, DownloadVersion.UPLOADED_TURTLE)
         'onto.ttl'
-        >>> download_name("urn:uuid:1234", Syntax.OFN, DownloadVersion.UPLOAD)
+        >>> download_name("urn:uuid:1234", Syntax.OFN, DownloadVersion.UPLOADED)
         'ontology.ofn'
     """
     segment = PurePosixPath(urlsplit(ontology_iri or "").path).name
@@ -192,7 +192,7 @@ def download_name(ontology_iri: str | None, syntax: Syntax, version: DownloadVer
     path = PurePosixPath(segment)
     named = FORMATS.get(path.suffix.lower())
     stem = path.stem if named is not None and path.stem else segment
-    own = named is syntax and version is DownloadVersion.UPLOAD
+    own = named is syntax and version is DownloadVersion.UPLOADED
     suffix = path.suffix if own else STORED_SUFFIXES[syntax]
     return f"{stem}{REASONED_MARK if version is DownloadVersion.REASONED else ''}{suffix}"
 
@@ -204,7 +204,7 @@ def _is_plain_name(name: str) -> bool:
 
 def served_version(meta: Meta) -> DownloadVersion:
     """Return the version the ontology as served is: the reasoned one if a reasoner ran, else the upload."""
-    return DownloadVersion.REASONED if meta.reasoner is not Reasoner.NONE else DownloadVersion.UPLOAD
+    return DownloadVersion.REASONED if meta.reasoner is not Reasoner.NONE else DownloadVersion.UPLOADED
 
 
 def find_file(data_dir: Path, meta: Meta, version: DownloadVersion) -> OntologyFile:
@@ -219,7 +219,7 @@ def find_file(data_dir: Path, meta: Meta, version: DownloadVersion) -> OntologyF
     Raises:
         DownloadNotFoundError: The version doesn't exist for this load, or its file is gone.
     """
-    if version is DownloadVersion.ONTOLOGY:
+    if version is DownloadVersion.SERVED:
         version = served_version(meta)
     directory = data_dir / UPLOADS_DIR / str(meta.generation)
     if version is DownloadVersion.REASONED:
@@ -228,11 +228,13 @@ def find_file(data_dir: Path, meta: Meta, version: DownloadVersion) -> OntologyF
         return _checked(data_dir, meta, version, directory / REASONED, Syntax.TURTLE, gzipped=False)
     upload = _find_upload(data_dir, meta.generation)
     if upload is None:
-        raise DownloadNotFoundError(f"The {version} file of this load is no longer on the server.")
-    if version is DownloadVersion.UPLOAD:
+        raise DownloadNotFoundError(f"The {version} version of this load is no longer on the server.")
+    if version is DownloadVersion.UPLOADED:
         return _checked(data_dir, meta, version, *upload)
     if upload[1] is not Syntax.OFN:
-        raise DownloadNotFoundError(f"Only an OWL Functional Syntax upload is converted, and this one is {upload[1]}.")
+        raise DownloadNotFoundError(
+            f"Only an OWL Functional Syntax upload is converted to Turtle, and this one is {upload[1]}."
+        )
     return _checked(data_dir, meta, version, directory / CONVERTED, Syntax.TURTLE, gzipped=False)
 
 
@@ -254,7 +256,7 @@ def _checked(
     Raises:
         DownloadNotFoundError: It isn't, or it's gone.
     """
-    gone = DownloadNotFoundError(f"The {version} file of this load is no longer on the server.")
+    gone = DownloadNotFoundError(f"The {version} version of this load is no longer on the server.")
     try:
         check_job_file(data_dir, path)
         resolved = path.resolve()
@@ -285,7 +287,7 @@ def find_downloads(data_dir: Path, meta: Meta) -> list[OntologyFile]:
 async def read_downloads(request: Request, meta: Meta) -> tuple[Download, ...]:
     """Return the versions the home page offers (`find_downloads`), with their links.
 
-    The ontology as served links to the `ontology` routes, which keep their URL from load to load; the others link to
+    The ontology as served links to the `served` routes, which keep their URL from load to load; the others link to
     their version's.
     """
     settings: Settings = request.app.state.settings
@@ -293,7 +295,7 @@ async def read_downloads(request: Request, meta: Meta) -> tuple[Download, ...]:
     served = served_version(meta)
     downloads = []
     for file in found:
-        route = DownloadVersion.ONTOLOGY if file.version is served else file.version
+        route = DownloadVersion.SERVED if file.version is served else file.version
         link = href(request, download_path(settings.reserved_prefix, route))
         downloads.append(
             Download(
@@ -314,8 +316,8 @@ async def read_downloads(request: Request, meta: Meta) -> tuple[Download, ...]:
 def download_path(prefix: str, version: DownloadVersion, gzipped: bool = False) -> str:
     """Return a version's download path, from the app's root, given the reserved prefix.
 
-    >>> download_path("_browl", DownloadVersion.UPLOAD, gzipped=True)
-    '/_browl/download/upload.gz'
+    >>> download_path("_browl", DownloadVersion.UPLOADED, gzipped=True)
+    '/_browl/download/uploaded.gz'
     """
     return f"/{prefix}/{DOWNLOAD_PATH}/{version}{GZIP_SUFFIX if gzipped else ''}"
 
@@ -387,8 +389,8 @@ async def download(request: Request, version: DownloadVersion) -> Response:
     A client that accepts gzip (`Accept-Encoding`) gets it gzipped, with `Content-Encoding: gzip`, which it undoes;
     else a gzipped upload is decompressed as it's sent, without a `Content-Length` or ranges. `Vary: Accept-Encoding`
     says the response depends on it. Range requests are answered otherwise, as for the gzipped form. `HEAD` gets the
-    headers alone. `ETag` and `Last-Modified` change with each load. The `ontology` version is the reasoned one if a
-    reasoner ran, else the upload.
+    headers alone. `ETag` and `Last-Modified` change with each load. The `served` version is the reasoned one if a
+    reasoner ran, else the file as uploaded.
     """
     file, meta = await _find(request, version)
     headers = {"Vary": "Accept-Encoding", "Content-Disposition": _disposition(file.name)}
