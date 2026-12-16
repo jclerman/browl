@@ -2395,8 +2395,9 @@ CSS nesting gets the one-page view, without the toggle. _(P-16d)_
     a positive number is ignored. Without JS, the handle is only a line.
   - **Shape:** the entity's ancestors as one merged tree, each drawn once. A node with several parents goes under its
     first parent, by display name. Under each other parent it's a one-line reference to it, which links to its page:
-    "organ (also above)", or "(also below)" where it's drawn further down. The entity is highlighted, with its
-    direct children closed below it, paged as on the tree pages (`CHILD_PAGE`). So the column's size grows with the
+    "organ (also above)", or "(also below)" where it's drawn further down. The entity is highlighted, in bold, with its
+    direct children closed below it, and each reference to it is highlighted too, not bold, so each path down to it
+    stands out; paged as on the tree pages (`CHILD_PAGE`). So the column's size grows with the
     number of ancestors, not with the number of paths, which multiplies at every join. Each tree is headed "Local
     hierarchy", as it shows the ancestors but not their siblings, then a "Full tree" link to its tree page, on a line
     of its own if the heading doesn't fit the column, as a punned IRI's longer headings may not.
