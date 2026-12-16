@@ -1271,7 +1271,7 @@ code {
 /* The entity's own place, where its children are, is bold; a reference to it elsewhere in the column has its name
    marked, not its muted "(also …)", which the mark would take below AA, so each path down to it stands out. */
 .tree-current,
-.tree-current-reference > bdi {
+.tree-current-reference bdi {
   background: var(--mark-bg);
 }
 

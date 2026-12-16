@@ -4468,6 +4468,17 @@ def hierarchy_column(page: Page) -> Locator:
     return page.get_by_role("navigation", name="Hierarchy")
 
 
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_deprecated_reference_marked(page: Page, live_server: Callable[[FastAPI], LiveServer], scheme: str) -> None:
+    """Check that a reference to a deprecated entity in its column has its struck-through name marked, not its note."""
+    server = serve_trees(live_server, deprecated=[f"{EX}/Bottom"])
+    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.goto(f"{server.url}/Bottom")
+    reference = hierarchy_column(page).locator(".tree-current-reference")
+    expect(reference.locator("s bdi")).to_have_css("background-color", token_color(page, "mark-bg"))
+    expect(reference.locator("small")).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+
+
 @pytest.mark.parametrize("size", [WIDE, MEDIUM], ids=["wide", "medium"])
 def test_column_beside_panels(page: Page, trees: LiveServer, size: dict[str, int]) -> None:
     """Check that the column is on the left of the tabs and the panel, and that folding it gives them its room.
