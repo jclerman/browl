@@ -7,6 +7,7 @@ They drive headless Chromium, or WebKit (`make test-webkit`), through Playwright
 import asyncio
 import contextlib
 import dataclasses
+import gzip
 import itertools
 import json
 import re
@@ -43,7 +44,7 @@ from browl.hierarchy import CHILD_PAGE
 from browl.hierarchy_column import MAX_COLUMN_DEPTH, IndividualTypes
 from browl.home import Home
 from browl.jobs import JobContext, JobState, Stage, StageFunction
-from browl.jobtypes import ImportResult, StageError
+from browl.jobtypes import ImportResult, Reasoner, StageError
 from browl.links import EntityLink
 from browl.overview import ReadAxioms
 from browl.precache.usage_table import Progress
@@ -7008,6 +7009,48 @@ def test_tall_name_folded(page: Page, server: LiveServer, monkeypatch: pytest.Mo
     assert next_name["y"] == pytest.approx(name["y"] + name["height"] + gap, abs=1)
 
 
+def serve_downloads(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
+    """Return a live server like `serve_routing`'s, its load reasoned over a gzipped OFN upload, with its files kept.
+
+    Its home page offers all three versions to download (U-37): the reasoned one, served, the upload and its Turtle.
+    """
+    server = live_server(make_app(BASE_URL="http://localhost:8000/", **AUTH_ON))
+    ontology, entities = routing_entities()
+    build = derived_stage(entities, ontology, title=TITLE)
+
+    async def stage(context: JobContext) -> None:
+        directory = context.settings.data_dir / "uploads" / str(context.generation)
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "ontology.ofn.gz").write_bytes(gzip.compress(f"Ontology(<{ontology}>)\n".encode()))
+        (directory / "converted.ttl").write_bytes(f"<{ontology}> a <{OWL}Ontology> .\n".encode())
+        (directory / "reasoned.ttl").write_bytes(DOWNLOADED)
+        await build(context)
+
+    server.app.state.jobs.register(Stage.PRE_CACHING, stage)
+    server.call(server.app.state.jobs.start(Reasoner.HERMIT))
+    server.call(server.app.state.jobs.wait())
+    return server
+
+
+DOWNLOADED = b"<http://example.org/onto> a <http://www.w3.org/2002/07/owl#Ontology> .\n"
+"""`serve_downloads`'s reasoned ontology."""
+
+
+@NO_JS
+def test_download(page: Page, live_server: Callable[[FastAPI], LiveServer], tmp_path: Path) -> None:
+    """Check that the home page's link downloads the ontology as served, named for it, without JavaScript (U-37)."""
+    page.goto(f"{serve_downloads(live_server).url}/example.org/onto")
+    panel = page.get_by_role("region", name="Ontology")
+    links = panel.get_by_role("link", name=re.compile(r"^onto"))
+    expect(links).to_have_text(["onto-reasoned.ttl", "onto.ofn.gz", "onto.ttl"])
+    with page.expect_download() as download:
+        links.first.click()
+    assert download.value.suggested_filename == "onto-reasoned.ttl"
+    saved = tmp_path / "saved.ttl"
+    download.value.save_as(saved)
+    assert saved.read_bytes() == DOWNLOADED
+
+
 # Accessibility: an axe-core scan of every page and state (P-55, U-17)
 
 AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]
@@ -7088,6 +7131,13 @@ def open_home_unfolded(page: Page, serve: Callable[[FastAPI], LiveServer], monke
     for summary in page.locator("main summary").all():
         summary.click()
     expect(page.locator("main details:not([open])")).to_have_count(0)
+
+
+@scans("home, downloads")
+def open_home_downloads(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the ontology's home page, offering three versions of the ontology to download (U-37)."""
+    page.goto(f"{serve_downloads(serve).url}/example.org/onto")
+    expect(page.get_by_role("region", name="Ontology").get_by_role("link", name=re.compile(r"^onto"))).to_have_count(3)
 
 
 @scans("overview, values folded")
