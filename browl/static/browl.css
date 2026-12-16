@@ -2113,7 +2113,7 @@ a.pager-arrow:focus-visible,
 }
 
 .tree-toggle svg {
-  vertical-align: -0.1em;
+  vertical-align: 0;
   transition: rotate 0.15s ease-out;
 }
 

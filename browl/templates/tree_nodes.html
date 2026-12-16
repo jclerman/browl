@@ -27,10 +27,11 @@
 {%- if node.more_equivalents %} ≡ … <small>(+{{ "{:,}".format(node.more_equivalents) }})</small>{% endif %}
 {%- endmacro %}
 
-{# A toggle's chevron, pointing right, which `browl.css` turns down while its node is open. #}
+{# A toggle's chevron, a solid triangle with rounded corners pointing right, which `browl.css` turns down while its
+   node is open. Filled, and smaller than the text, so it reads as a control rather than a letter. #}
 {% macro chevron() -%}
-<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2"
-  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3 11 8l-5 5"/></svg>
+<svg viewBox="0 0 16 16" width="10" height="10" fill="currentColor" aria-hidden="true">
+  {#- #}<path d="M4.9 3.2v9.6a.9.9 0 0 0 1.47.7l5.9-4.8a.9.9 0 0 0 0-1.4l-5.9-4.8a.9.9 0 0 0-1.47.7Z"/></svg>
 {%- endmacro %}
 
 {# The start of a toggle's hidden name: what it does, which `static/tree.js` keeps in step with its node's state. #}

@@ -2667,12 +2667,13 @@ too (P-38), and the JSON API's (P-33).
   knob slides to the end, the track taking the accent when on. Off, the track is 3:1 or more against the page, the cards
   and its knob (WCAG 1.4.11). In forced-colors mode it's the native checkbox again. The filters stay checkboxes: they
   choose, rather than turn something on.
-- **Tree toggles** (#289): a chevron icon, inline SVG as the pager's arrows are, in `--muted`, pointing right while its
+- **Tree toggles** (#289): a chevron icon, a solid triangle with rounded corners, inline SVG as the pager's arrows
+  are, in `--muted`, pointing right while its
   node is closed and turned down while it's open (a short rotation, none under reduced motion), on the tree pages and
   in the hierarchy column, sticky rows and the "… N levels hidden" row included. Its box is an indent wide and a row
   high, the hover tint's square; it takes clicks a half indent further left, over the indent, and across the gaps
   between rows, so it's easier to hit without widening the indent. Chosen over the text glyphs ▸ and ▾, which were
-  small and looked unlike a control.
+  small and looked unlike a control, and over an open chevron as tall as the text, which was too like a letter.
 - **Indent guides** (#290): an open node's children hang from a faint 1px line down from the middle of its toggle, so
   a deep row's ancestors can be followed up, on the tree pages and in the hierarchy column. It's the group's left
   border, set within the indent, so nothing moves, in `--muted` at 35%, 1.6 / 1.9:1 on a card (light / dark); in
