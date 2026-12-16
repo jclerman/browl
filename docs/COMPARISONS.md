@@ -53,8 +53,8 @@ browl's and OLS4's grades were checked on 2026-12-14, on S-5b's stacks ([setup](
 browl at `a777f5a`, OLS4 at `972777b`), in Chromium driven by Playwright, with curl, and for OLS4's dataload by running
 its steps from its own image. Screenshots and the accessibility audit's results are in `research/S-5/grading/`.
 browl's P2 was checked again on 2026-12-15, at `05ef040`, after P-55 fixed what the audit found. The FAIR rows
-(FA1–FA3) were graded on 2026-12-15, browl at `05ef040`. browl's D4 was regraded on 2026-12-16, after P-61 added
-downloads.
+(FA1–FA3) were graded on 2026-12-15, browl at `05ef040`. browl's D4 and E9 were regraded on 2026-12-16, after P-61
+added downloads and P-39 marked deprecated entities.
 
 ### Search
 
@@ -116,7 +116,7 @@ downloads.
 | E6 | Axioms without a single subject[^14] | General class axioms, and disjointness among three or more classes, are shown on the page of every class they mention. | U-26 | ● Under "General class axioms" on each class they mention | ○ Not shown | |
 | E7 | Usage[^15] | Every axiom in which another entity refers to this one, grouped by that entity. | U-26 | ● Usage tab: every referring axiom, grouped by entity | ◐ "Related from": only entities with `SubClassOf(P some X)`, not the axioms | |
 | E8 | Class members[^16] | A class page lists the named individuals asserted (or inferred) to be its members. | U-18 | ● Individuals tab, paged | ● Instances section, paged | |
-| E9 | Deprecation[^17] | Deprecated entities are marked on their pages and in trees and search, with their replacement linked. | U-46 | ◐ Shown only as its annotations, replacement linked. Planned (U-46) | ● A banner with the replacement linked; hidden from trees and search unless chosen | |
+| E9 | Deprecation[^17] | Deprecated entities are marked on their pages and in trees and search, with their replacement linked. | U-46 | ● A badge on its page, struck through in trees, search and links, replacement linked; ranked after current entities in search, not hidden | ● A banner with the replacement linked; hidden from trees and search unless chosen | |
 | E10 | Linked mentions in text[^18] | Entity IDs mentioned in definitions and comments link to those entities. | U-53 (Later) | ○ Text shown as is. Planned (U-53) | ● CURIEs and IRIs in text linked | |
 | E11 | Similar entities[^19] | A class page lists similar classes. | U-41 (Later) | ○ Not offered. Planned (U-41) | ◐ Built, from text embeddings, but needs an embedding service the S-5b stack lacks | |
 | E12 | RDF per entity[^20] | An entity's RDF (e.g. Turtle or RDF/XML) is available both by content negotiation at its URL and by a download link on its page; either alone is partial. | U-23 (Later) | ○ HTML only; no link. Planned (U-23) | ○ JSON only; no link | |
@@ -162,10 +162,18 @@ downloads.
 [^16]: Uberon's Homo sapiens (NCBITaxon_9606): 49 members in both. OLS4 names them by their ORCID IDs
     (0000-0001-5208-3432), not their labels. No reasoner ran, so inferred members weren't checked.
 
-[^17]: Uberon UBERON_0000027: browl lists `owl:deprecated true` and `term replaced by` pedal digit (linked) among its
-    annotations, with no mark in trees or search; OLS4 shows "This class is deprecated. Replaced by" the replacement's
-    IRI (linked) and a DEPRECATED badge, and its trees and search have switches for obsolete terms
-    ([browl](../research/S-5/grading/browl-e9-deprecated.png), [OLS4](../research/S-5/grading/ols4-e9-deprecated.png)).
+[^17]: Uberon UBERON_0000027: OLS4 shows "This class is deprecated. Replaced by" with the replacement's IRI (linked)
+    and a DEPRECATED badge, and its trees and search have switches for obsolete terms
+    ([OLS4](../research/S-5/grading/ols4-e9-deprecated.png)). browl, before P-39, listed `owl:deprecated true` and
+    `term replaced by` pedal digit (linked) among the annotations, with no mark in trees or search
+    ([browl at `a777f5a`](../research/S-5/grading/browl-e9-deprecated.png)). browl (P-39, regraded on 2026-12-16 on the
+    local Uberon stack at `d37405a`): a DEPRECATED badge by the page's type, and the name struck through, with a
+    visually hidden "(deprecated)", in the local hierarchy, the class tree, search results and links; the replacement
+    is linked from `term replaced by`, not a banner
+    ([page](../research/S-5/grading/browl-e9-deprecated-page-d37405a.png),
+    [tree](../research/S-5/grading/browl-e9-deprecated-tree-d37405a.png),
+    [search](../research/S-5/grading/browl-e9-deprecated-search-d37405a.png)). Search ranks deprecated entities after
+    current ones that match as well; hiding them from trees and search is planned (U-56, U-57).
 
 [^18]: Uberon heart: OLS4 shows `UBERON:0003081`, in axiom_lost_from_external_ontology, as a link labeled lateral plate
     mesoderm, and links other CURIEs out ([screenshot](../research/S-5/grading/ols4-e10-linked-mention.png),
