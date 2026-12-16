@@ -4,11 +4,13 @@ Starlette's own form parser spools a file to a temporary file before the handler
 ontology would mean writing it twice; this parser writes each chunk to the jobs volume as it arrives. The job is
 claimed only once the file's name has been checked and its first bytes found to look like the syntax the name says
 (`check_syntax`), so a malformed request, or a mislabelled file, leaves the served ontology alone. A gzipped file is
-checked and limited as DESIGN.md §2.4 "Gzipped files" says.
+checked and limited as DESIGN.md §2.4 "Gzipped files" says. The file is hashed (SHA-256) as it's written, and a
+gzipped one's decompressed content too, for its downloads (`browl.download`).
 """
 
 import asyncio
 import errno
+import hashlib
 import logging
 import re
 import shutil
@@ -140,6 +142,12 @@ def check_job_file(data_dir: Path, path: Path) -> None:
     if not in_a_job or directory.is_relative_to(uploads / OUTBOX_DIR):
         raise StageError(f"{path.name} isn't in a job's directory on the jobs volume")
     check_regular(path)
+
+
+def file_sha256(path: Path) -> str:
+    """Return a file's SHA-256, in hex, read in chunks, never held in memory whole; run it in a thread."""
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
 
 
 def file_syntax(filename: str) -> tuple[Syntax, bool]:
@@ -340,7 +348,8 @@ class _Upload:
         self.settings: Settings = request.app.state.settings
         self.reasoner: Reasoner | None = None
         self.syntax: Syntax | None = None  # the syntax the file's name says, once its part has started
-        self.gunzip: Gunzip | None = None  # a gzipped file's decompression, which counts its size
+        self.gunzip: Gunzip | None = None  # a gzipped file's decompression, which counts its size and hashes it
+        self.sha256 = hashlib.sha256()  # the file's, as stored
         self.name: str | None = None  # the file's name, without any directory a browser sent
         self.context: JobContext | None = None
         self.file: IO[bytes] | None = None
@@ -385,7 +394,7 @@ class _Upload:
             length = self.request.headers.get("content-length", "")
             if length.isdigit():  # checked against MAX_UPLOAD_BYTES already; now against the gzipped limit
                 _check_limit(int(length), self.settings.max_upload_bytes, gzipped=True)
-            self.gunzip = Gunzip(self.settings.max_upload_bytes, SNIFF_BYTES)
+            self.gunzip = Gunzip(self.settings.max_upload_bytes, SNIFF_BYTES, digest=True)
         self.syntax = syntax
         self.name = "".join(char for char in name if char.isprintable())[:MAX_NAME_CHARS]
 
@@ -450,7 +459,7 @@ class _Upload:
         if self.buffer and self.file is not None:
             buffer, self.buffer = self.buffer, bytearray()
             sniffed, self.sniffed = self.sniffed, 0
-            await self._in_thread(_write, self.file, buffer, self.gunzip, sniffed)
+            await self._in_thread(_write, self.file, buffer, self.sha256, self.gunzip, sniffed)
 
     async def finish(self) -> JobContext:
         if not self.ended:
@@ -464,8 +473,12 @@ class _Upload:
                 raise _refusal(error) from None
         await self._in_thread(self.file.close)
         logger.info("Load job %d: stored %d bytes", self.context.generation, self.context.upload_bytes)
+        assert self.context.upload is not None  # set with `file`
+        self.context.sha256[self.context.upload.name] = self.sha256.hexdigest()
         if self.gunzip is not None:
             logger.info("Load job %d: the upload decompresses to %d bytes", self.context.generation, self.gunzip.size)
+            assert self.gunzip.sha256 is not None  # made with `digest`
+            self.context.sha256[plain_path(self.context.upload).name] = self.gunzip.sha256.hexdigest()
         return self.context
 
     async def _in_thread[**P, T](self, function: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
@@ -497,8 +510,8 @@ class _Upload:
         await asyncio.to_thread(_remove, directory, self.file)
 
 
-def _write(file: IO[bytes], data: bytearray, gunzip: Gunzip | None, sniffed: int = 0) -> None:
-    """Write to the file and flush it, so a write smaller than the file's buffer (128 KiB in Python 3.14) isn't held.
+def _write(file: IO[bytes], data: bytearray, sha256: "hashlib._Hash", gunzip: Gunzip | None, sniffed: int = 0) -> None:
+    """Write to the file and hash it, and flush it, so a write smaller than the file's buffer (128 KiB) isn't held.
 
     A gzipped file's data, past the `sniffed` bytes decompressed already, is decompressed first, only to count it, so
     one that decompresses past its limit isn't written.
@@ -508,6 +521,7 @@ def _write(file: IO[bytes], data: bytearray, gunzip: Gunzip | None, sniffed: int
     """
     if gunzip is not None:
         gunzip.feed(memoryview(data)[sniffed:])
+    sha256.update(data)
     file.write(data)
     file.flush()
 

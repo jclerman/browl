@@ -71,7 +71,7 @@ def schema_version(path: Path) -> int:
 def test_store_migrates_new_database(data_dir: Path) -> None:
     """Check that a new database is created at the latest schema version, with no job."""
     store = JobStore(data_dir / "sub" / STATE_DB)
-    assert schema_version(store.path) == len(browl.jobs.MIGRATIONS) == 11
+    assert schema_version(store.path) == len(browl.jobs.MIGRATIONS) == 12
     assert store.read() == JobState()
 
 
@@ -327,6 +327,22 @@ def test_store_migrates_version_3(data_dir: Path) -> None:
     assert (state.imports, state.triples) == ((ImportResult("http://a/", triples=3),), 9)
     assert state.prefixes == {}
     assert schema_version(path) == len(browl.jobs.MIGRATIONS)
+
+
+def test_store_migrates_version_11(data_dir: Path) -> None:
+    """Check that a version 11 database migrates, its job with no hashes, as recorded before them (P-61)."""
+    path = data_dir / STATE_DB
+    with closing(sqlite3.connect(path)) as connection:
+        connection.executescript(
+            f"BEGIN;\n{';'.join(browl.jobs.MIGRATIONS[:11])}\nPRAGMA user_version = 11;\n"
+            "INSERT INTO job (id, generation, stage, started_at, ready_generation)"
+            " VALUES (1, 4, 'ready', '2026-01-02T03:04:05+00:00', 4);\nCOMMIT;"
+        )
+    state = JobStore(path).read()
+    assert (state.generation, state.sha256) == (4, {})
+    assert schema_version(path) == len(browl.jobs.MIGRATIONS)
+    JobStore(path).write(replace(state, sha256={"ontology.ttl": "0" * 64}))
+    assert JobStore(path).read().sha256 == {"ontology.ttl": "0" * 64}
 
 
 def test_store_migrates_version_6(data_dir: Path) -> None:
@@ -1004,6 +1020,7 @@ READY = JobState(
     triples=5,
     prefixes={"ex": "http://example.org/"},
     declared_annotation_properties=frozenset({"http://example.org/note"}),
+    sha256={"ontology.ttl": "0" * 64},
 )
 """A job that reached ready, whose pre-caching a restart may re-run."""
 
@@ -1055,8 +1072,18 @@ async def test_rebuild(data_dir: Path) -> None:
         context.triples,
         context.prefixes,
         context.declared_annotation_properties,
+        context.sha256,
         context.started_at,
-    ) == (3, Reasoner.ELK, list(READY.imports), 5, READY.prefixes, READY.declared_annotation_properties, STARTED)
+    ) == (
+        3,
+        Reasoner.ELK,
+        list(READY.imports),
+        5,
+        READY.prefixes,
+        READY.declared_annotation_properties,
+        READY.sha256,
+        STARTED,
+    )
     for state in runner.state, JobStore(data_dir / STATE_DB).read():
         assert (state.generation, state.stage, state.started_at, state.ready_generation, state.site) == (
             3,
@@ -1081,6 +1108,7 @@ async def test_rebuild(data_dir: Path) -> None:
         Site.AVAILABLE,
     )
     assert (state.started_at, state.upload_name, state.imports, state.triples) == (STARTED, "o.ttl", READY.imports, 5)
+    assert state.sha256 == READY.sha256  # kept: a rebuild writes no file to download
     assert JobStore(data_dir / STATE_DB).read() == state
     assert (await run_job(runner)).ready_generation == 4
 

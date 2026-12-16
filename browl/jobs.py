@@ -165,13 +165,18 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE job ADD COLUMN declared_annotation_properties TEXT;
     """,
+    # Version 12 (P-61): the SHA-256 of each file the job kept to download, as a JSON object; empty for a job stored
+    # before, whose downloads have no checksums.
+    """
+    ALTER TABLE job ADD COLUMN sha256 TEXT NOT NULL DEFAULT '{}';
+    """,
 ]
 """The persistent database's schema migrations: entry n migrates from version n to n + 1."""
 
 _COLUMNS = (
     "generation, stage, started_at, finished_at, failed_stage, reason, ready_generation, reasoner,"
     " upload_name, upload_syntax, upload_bytes, imports, triples, prefixes, stage_started_at, stage_seconds, detail,"
-    " fraction, detail_iri, declared_annotation_properties"
+    " fraction, detail_iri, declared_annotation_properties, sha256"
 )
 """The job table's columns but its id, in `JobState`'s order."""
 
@@ -237,6 +242,8 @@ class JobState:
             "loading" page is public; None if none.
         declared_annotation_properties: The IRIs the upload and its imports declare annotation properties, as
             uploaded, once the imports stage has listed them (`JobContext.declared_annotation_properties`).
+        sha256: The SHA-256 of each file it kept to download, by name (`JobContext.sha256`); empty for a job stored
+            before they were recorded.
     """
 
     generation: int | None = None
@@ -259,6 +266,7 @@ class JobState:
     fraction: float | None = None
     detail_iri: str | None = None
     declared_annotation_properties: frozenset[str] | None = None
+    sha256: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def dropped_imports(self) -> list[ImportResult]:
@@ -431,6 +439,7 @@ class JobStore:
             fraction,
             detail_iri,
             declared,
+            sha256,
         ) = row
         return JobState(
             generation=generation,
@@ -453,6 +462,7 @@ class JobStore:
             fraction=fraction,
             detail_iri=detail_iri,
             declared_annotation_properties=None if declared is None else frozenset(json.loads(declared)),
+            sha256=json.loads(sha256),
         )
 
     @staticmethod
@@ -484,6 +494,7 @@ class JobStore:
                 None
                 if state.declared_annotation_properties is None
                 else json.dumps(sorted(state.declared_annotation_properties)),
+                json.dumps(state.sha256),
             ),
         )
 
@@ -545,6 +556,9 @@ class JobContext:
         declared_annotation_properties: The IRIs the upload and its imports declare annotation properties, as uploaded,
             before a reasoning run declares every entity, listed by the imports stage; None if it hasn't run, or they're
             too many (`browl.ofn.MAX_DECLARED`). The entities hook marks the others undeclared (U-55).
+        sha256: The SHA-256 of each file kept to download, in hex, by its name in the generation's directory: the upload
+            (hashed as it's stored), `converted.ttl` and `reasoned.ttl` (once written); a gzipped upload's decompressed
+            content under its name without `.gz`.
         on_progress: Records the running stage's progress (`report`); the job runner sets it.
     """
 
@@ -563,6 +577,7 @@ class JobContext:
     started_at: datetime = field(default_factory=_now)
     triple_counts: dict[Path, int] = field(default_factory=dict)
     declared_annotation_properties: frozenset[str] | None = None
+    sha256: dict[str, str] = field(default_factory=dict)
     on_progress: Callable[[str, float | None, str | None], None] | None = field(default=None, repr=False)
 
     def report(self, detail: str, fraction: float | None = None, iri: str | None = None) -> None:
@@ -823,6 +838,7 @@ class JobRunner:
             triples=state.triples,
             prefixes=dict(state.prefixes),
             declared_annotation_properties=state.declared_annotation_properties,
+            sha256=dict(state.sha256),
             started_at=state.started_at,
             on_progress=self._report,
         )
@@ -1046,13 +1062,14 @@ class JobRunner:
             self._record_end(self._state.failed(INTERRUPTED_BY_SHUTDOWN if self._closing else STOPPED_UNRECORDED))
 
     def _with_results(self, context: JobContext) -> JobState:
-        """Return the state with what the stages have found so far: imports, triples, prefixes and declarations."""
+        """Return the state with what the stages have found so far: imports, triples, prefixes, declarations, hashes."""
         return replace(
             self._state,
             imports=tuple(context.imports),
             triples=context.triples,
             prefixes=dict(context.prefixes),
             declared_annotation_properties=context.declared_annotation_properties,
+            sha256=dict(context.sha256),
         )
 
     async def _run(self, context: JobContext, stages: Mapping[Stage, StageFunction] | None = None) -> None:

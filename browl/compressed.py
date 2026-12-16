@@ -1,6 +1,7 @@
 """Gzipped load files (P-29a, DESIGN.md §2.4 "Gzipped files"): their names, and checking them as they stream in."""
 
 import gzip
+import hashlib
 import io
 import os
 import zlib
@@ -64,13 +65,15 @@ class Gunzip:
     Args:
         limit: The most the stream may decompress to.
         sample_bytes: How much of the decompressed start to keep (`sample`).
+        digest: Whether to hash what it decompresses to (`sha256`).
 
     Attributes:
         size: How many bytes it has decompressed to so far.
         sample: The decompressed stream's start, up to `sample_bytes`.
+        sha256: The SHA-256 of what it has decompressed to so far, if `digest`; else None.
     """
 
-    def __init__(self, limit: int, sample_bytes: int = 0) -> None:
+    def __init__(self, limit: int, sample_bytes: int = 0, digest: bool = False) -> None:
         """Start a stream."""
         self._limit = limit
         self._sample_bytes = sample_bytes
@@ -81,6 +84,7 @@ class Gunzip:
         self._fed = 0
         self.size = 0
         self.sample = bytearray()
+        self.sha256 = hashlib.sha256() if digest else None
 
     def feed(self, data: Buffer) -> None:
         """Decompress the stream's next piece.
@@ -128,5 +132,7 @@ class Gunzip:
         self.size += len(output)
         if self.size > self._limit:
             raise GunzipLimitError(f"it decompresses to more than {self._limit:,} bytes")
+        if self.sha256 is not None:
+            self.sha256.update(output)
         if len(self.sample) < self._sample_bytes:
             self.sample += output[: self._sample_bytes - len(self.sample)]

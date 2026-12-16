@@ -63,6 +63,10 @@ comments:
         The IRIs the upload and its imports declare annotation properties, as uploaded, before a reasoner declares
         every entity, as a JSON list, for the entities pre-caching hook to mark the others undeclared (P-51); NULL
         until the imports stage has listed them, or if they're more than 10,000.
+      sha256: >-
+        The SHA-256 of each file the job kept to download (P-61), in hex, as a JSON object keyed by the file's name in
+        the generation's directory, a gzipped upload's decompressed content under its name without '.gz'; '{}' for a
+        job stored before they were recorded, and until the upload is stored.
   - table: admin
     tableComment: >-
       Admins added in the UI (DESIGN.md 2.11): a signed-in user whose verified email is here, or in SEED_ADMINS, is an

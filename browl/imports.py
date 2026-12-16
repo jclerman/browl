@@ -48,6 +48,7 @@ from browl.upload import (
     SNIFF_BYTES,
     STORED_SUFFIXES,
     Syntax,
+    file_sha256,
     sniff_syntax,
     stored_suffix,
     stored_syntax,
@@ -675,7 +676,8 @@ class _Closure:
 async def imports_stage(context: JobContext, allowed: AddressCheck | None = None) -> None:
     """Fetch the upload's imports, recursively, and write the catalog that maps every one of them to a local file.
 
-    Sets the context's `catalog`, `imports` and `import_files`, and `converted` for an OFN upload, the triples in each
+    Sets the context's `catalog`, `imports` and `import_files`, and `converted` for an OFN upload, and its SHA-256
+    (`JobContext.sha256`), for its download; the triples in each
     RDF file read (`JobContext.triple_counts`), and the annotation properties the files declare
     (`JobContext.declared_annotation_properties`). An import that can't be fetched or read, or is past a limit, is
     dropped, and listed as such. Reports the document being fetched or read, and the count so far.
@@ -701,6 +703,9 @@ async def imports_stage(context: JobContext, allowed: AddressCheck | None = None
     await asyncio.to_thread(write_catalog, catalog, entries)
     context.catalog = catalog
     context.converted = upload.path if upload.path != context.upload else None
+    if context.converted is not None:
+        context.report("Hashing the converted Turtle")
+        context.sha256[context.converted.name] = await asyncio.to_thread(file_sha256, context.converted)
     context.imports = list(closure.results.values())
     context.import_files = {iri: document.path for iri, document in closure.files.items()}
     context.triple_counts = closure.counts
