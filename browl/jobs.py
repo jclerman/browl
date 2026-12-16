@@ -165,10 +165,11 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE job ADD COLUMN declared_annotation_properties TEXT;
     """,
-    # Version 12 (P-61): the SHA-256 of each file the job kept to download, as a JSON object; empty for a job stored
-    # before, whose downloads have no checksums.
+    # Version 12 (P-61): the SHA-256 of each file the job kept to download, as a JSON object, and whether a gzipped
+    # upload is one gzip member; '{}' and 0 for a job stored before, whose downloads have no checksums.
     """
     ALTER TABLE job ADD COLUMN sha256 TEXT NOT NULL DEFAULT '{}';
+    ALTER TABLE job ADD COLUMN single_gzip_member INTEGER NOT NULL DEFAULT 0;
     """,
 ]
 """The persistent database's schema migrations: entry n migrates from version n to n + 1."""
@@ -176,7 +177,7 @@ MIGRATIONS: list[str] = [
 _COLUMNS = (
     "generation, stage, started_at, finished_at, failed_stage, reason, ready_generation, reasoner,"
     " upload_name, upload_syntax, upload_bytes, imports, triples, prefixes, stage_started_at, stage_seconds, detail,"
-    " fraction, detail_iri, declared_annotation_properties, sha256"
+    " fraction, detail_iri, declared_annotation_properties, sha256, single_gzip_member"
 )
 """The job table's columns but its id, in `JobState`'s order."""
 
@@ -244,6 +245,8 @@ class JobState:
             uploaded, once the imports stage has listed them (`JobContext.declared_annotation_properties`).
         sha256: The SHA-256 of each file it kept to download, by name (`JobContext.sha256`); empty for a job stored
             before they were recorded.
+        single_gzip_member: Whether the upload is gzipped as one member (`JobContext.single_gzip_member`); False for a
+            job stored before it was recorded.
     """
 
     generation: int | None = None
@@ -267,6 +270,7 @@ class JobState:
     detail_iri: str | None = None
     declared_annotation_properties: frozenset[str] | None = None
     sha256: Mapping[str, str] = field(default_factory=dict)
+    single_gzip_member: bool = False
 
     @property
     def dropped_imports(self) -> list[ImportResult]:
@@ -440,6 +444,7 @@ class JobStore:
             detail_iri,
             declared,
             sha256,
+            single_gzip_member,
         ) = row
         return JobState(
             generation=generation,
@@ -463,6 +468,7 @@ class JobStore:
             detail_iri=detail_iri,
             declared_annotation_properties=None if declared is None else frozenset(json.loads(declared)),
             sha256=json.loads(sha256),
+            single_gzip_member=bool(single_gzip_member),
         )
 
     @staticmethod
@@ -495,6 +501,7 @@ class JobStore:
                 if state.declared_annotation_properties is None
                 else json.dumps(sorted(state.declared_annotation_properties)),
                 json.dumps(state.sha256),
+                state.single_gzip_member,
             ),
         )
 
@@ -559,6 +566,8 @@ class JobContext:
         sha256: The SHA-256 of each file kept to download, in hex, by its name in the generation's directory: the upload
             (hashed as it's stored), `converted.ttl` and `reasoned.ttl` (once written); a gzipped upload's decompressed
             content under its name without `.gz`.
+        single_gzip_member: Whether the upload is gzipped as one gzip member with no padding after it, which HTTP
+            clients decode whole, so its download may be sent as stored with `Content-Encoding: gzip`.
         on_progress: Records the running stage's progress (`report`); the job runner sets it.
     """
 
@@ -578,6 +587,7 @@ class JobContext:
     triple_counts: dict[Path, int] = field(default_factory=dict)
     declared_annotation_properties: frozenset[str] | None = None
     sha256: dict[str, str] = field(default_factory=dict)
+    single_gzip_member: bool = False
     on_progress: Callable[[str, float | None, str | None], None] | None = field(default=None, repr=False)
 
     def report(self, detail: str, fraction: float | None = None, iri: str | None = None) -> None:
@@ -839,6 +849,7 @@ class JobRunner:
             prefixes=dict(state.prefixes),
             declared_annotation_properties=state.declared_annotation_properties,
             sha256=dict(state.sha256),
+            single_gzip_member=state.single_gzip_member,
             started_at=state.started_at,
             on_progress=self._report,
         )
@@ -1070,6 +1081,7 @@ class JobRunner:
             prefixes=dict(context.prefixes),
             declared_annotation_properties=context.declared_annotation_properties,
             sha256=dict(context.sha256),
+            single_gzip_member=context.single_gzip_member,
         )
 
     async def _run(self, context: JobContext, stages: Mapping[Stage, StageFunction] | None = None) -> None:

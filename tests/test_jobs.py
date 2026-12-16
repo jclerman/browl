@@ -339,10 +339,10 @@ def test_store_migrates_version_11(data_dir: Path) -> None:
             " VALUES (1, 4, 'ready', '2026-01-02T03:04:05+00:00', 4);\nCOMMIT;"
         )
     state = JobStore(path).read()
-    assert (state.generation, state.sha256) == (4, {})
+    assert (state.generation, state.sha256, state.single_gzip_member) == (4, {}, False)
     assert schema_version(path) == len(browl.jobs.MIGRATIONS)
-    JobStore(path).write(replace(state, sha256={"ontology.ttl": "0" * 64}))
-    assert JobStore(path).read().sha256 == {"ontology.ttl": "0" * 64}
+    JobStore(path).write(replace(state, sha256={"ontology.ttl.gz": "0" * 64}, single_gzip_member=True))
+    assert JobStore(path).read() == replace(state, sha256={"ontology.ttl.gz": "0" * 64}, single_gzip_member=True)
 
 
 def test_store_migrates_version_6(data_dir: Path) -> None:
@@ -1021,6 +1021,7 @@ READY = JobState(
     prefixes={"ex": "http://example.org/"},
     declared_annotation_properties=frozenset({"http://example.org/note"}),
     sha256={"ontology.ttl": "0" * 64},
+    single_gzip_member=True,
 )
 """A job that reached ready, whose pre-caching a restart may re-run."""
 
@@ -1073,6 +1074,7 @@ async def test_rebuild(data_dir: Path) -> None:
         context.prefixes,
         context.declared_annotation_properties,
         context.sha256,
+        context.single_gzip_member,
         context.started_at,
     ) == (
         3,
@@ -1082,6 +1084,7 @@ async def test_rebuild(data_dir: Path) -> None:
         READY.prefixes,
         READY.declared_annotation_properties,
         READY.sha256,
+        True,
         STARTED,
     )
     for state in runner.state, JobStore(data_dir / STATE_DB).read():
@@ -1108,7 +1111,7 @@ async def test_rebuild(data_dir: Path) -> None:
         Site.AVAILABLE,
     )
     assert (state.started_at, state.upload_name, state.imports, state.triples) == (STARTED, "o.ttl", READY.imports, 5)
-    assert state.sha256 == READY.sha256  # kept: a rebuild writes no file to download
+    assert (state.sha256, state.single_gzip_member) == (READY.sha256, True)  # kept: a rebuild writes no such file
     assert JobStore(data_dir / STATE_DB).read() == state
     assert (await run_job(runner)).ready_generation == 4
 

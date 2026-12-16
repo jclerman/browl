@@ -148,7 +148,8 @@ def test_upload_page(client: TestClient) -> None:
 def test_upload(client: TestClient, app: FastAPI, data_dir: Path, filename: str, content: bytes, suffix: str) -> None:
     """Check that an upload is stored with the suffix for its format, and starts a job that reaches ready.
 
-    Its SHA-256 is recorded, as stored, and a gzipped one's decompressed content's too, under its name without `.gz`.
+    Its SHA-256 is recorded, as stored, and a gzipped one's decompressed content's too, under its name without `.gz`;
+    and whether it's a single gzip member, with no padding.
     """
     response = post(client, filename, content)
     assert response.status_code == 303
@@ -165,6 +166,7 @@ def test_upload(client: TestClient, app: FastAPI, data_dir: Path, filename: str,
         decompressed = gzip.GzipFile(fileobj=io.BytesIO(content)).read()  # every member, and past the padding
         hashes[f"ontology{suffix.removesuffix('.gz')}"] = hashlib.sha256(decompressed).hexdigest()
     assert state.sha256 == hashes
+    assert state.single_gzip_member is (filename in {"onto.ttl.gz", "uberon.OWL.GZ", "onto.ofn.gz", "big.ttl.gz"})
 
 
 @pytest.mark.parametrize("gzipped", [False, True], ids=["plain", "gzipped"])

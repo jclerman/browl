@@ -146,6 +146,25 @@ def test_gunzip_padding(split: bool) -> None:
 
 
 @pytest.mark.parametrize(
+    ("data", "single"),
+    [
+        (gz(b"data"), True),
+        (gz(b"data") + gz(b"more"), False),
+        (gz(b"") + gz(b"data"), False),
+        (gz(b"data") + bytes(1), False),
+    ],
+    ids=["one", "two", "empty-first", "padded"],
+)
+def test_gunzip_single_member(data: bytes, single: bool) -> None:
+    """A stream is a single member only if it has one, with no padding after it: what HTTP clients decode whole."""
+    gunzip = Gunzip(1000)
+    for piece in pieces(data, 7):
+        gunzip.feed(piece)
+    gunzip.finish()
+    assert gunzip.single_member is single
+
+
+@pytest.mark.parametrize(
     "data",
     [gz(b"data") + bytes(10) + gz(b"data"), gz(b"data") + bytes(10) + b"junk"],
     ids=["member", "junk"],

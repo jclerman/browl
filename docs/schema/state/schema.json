@@ -143,6 +143,13 @@
           "nullable": false,
           "default": "'{}'",
           "comment": "The SHA-256 of each file the job kept to download (P-61), in hex, as a JSON object keyed by the file's name in the generation's directory, a gzipped upload's decompressed content under its name without '.gz'; '{}' for a job stored before they were recorded, and until the upload is stored."
+        },
+        {
+          "name": "single_gzip_member",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": "0",
+          "comment": "1 if the upload is gzipped as one gzip member with no padding after it, which HTTP clients decode whole, so its download may be sent as stored with Content-Encoding: gzip (P-61); else 0, as for a job stored before it was recorded."
         }
       ],
       "constraints": [
@@ -165,7 +172,7 @@
           ]
         }
       ],
-      "def": "CREATE TABLE job (\n        id INTEGER PRIMARY KEY CHECK (id = 1),\n        generation INTEGER NOT NULL,\n        stage TEXT NOT NULL,\n        started_at TEXT NOT NULL,\n        finished_at TEXT,\n        failed_stage TEXT,\n        reason TEXT,\n        ready_generation INTEGER\n    , reasoner TEXT NOT NULL DEFAULT 'none', upload_name TEXT, upload_syntax TEXT, upload_bytes INTEGER, imports TEXT NOT NULL DEFAULT '[]', triples INTEGER, prefixes TEXT NOT NULL DEFAULT '{}', stage_started_at TEXT, stage_seconds TEXT NOT NULL DEFAULT '{}', detail TEXT, fraction REAL, detail_iri TEXT, declared_annotation_properties TEXT, sha256 TEXT NOT NULL DEFAULT '{}')"
+      "def": "CREATE TABLE job (\n        id INTEGER PRIMARY KEY CHECK (id = 1),\n        generation INTEGER NOT NULL,\n        stage TEXT NOT NULL,\n        started_at TEXT NOT NULL,\n        finished_at TEXT,\n        failed_stage TEXT,\n        reason TEXT,\n        ready_generation INTEGER\n    , reasoner TEXT NOT NULL DEFAULT 'none', upload_name TEXT, upload_syntax TEXT, upload_bytes INTEGER, imports TEXT NOT NULL DEFAULT '[]', triples INTEGER, prefixes TEXT NOT NULL DEFAULT '{}', stage_started_at TEXT, stage_seconds TEXT NOT NULL DEFAULT '{}', detail TEXT, fraction REAL, detail_iri TEXT, declared_annotation_properties TEXT, sha256 TEXT NOT NULL DEFAULT '{}', single_gzip_member INTEGER NOT NULL DEFAULT 0)"
     },
     {
       "name": "admin",

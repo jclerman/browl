@@ -479,6 +479,7 @@ class _Upload:
             logger.info("Load job %d: the upload decompresses to %d bytes", self.context.generation, self.gunzip.size)
             assert self.gunzip.sha256 is not None  # made with `digest`
             self.context.sha256[plain_path(self.context.upload).name] = self.gunzip.sha256.hexdigest()
+            self.context.single_gzip_member = self.gunzip.single_member
         return self.context
 
     async def _in_thread[**P, T](self, function: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:

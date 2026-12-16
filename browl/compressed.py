@@ -13,6 +13,10 @@ GZIP_SUFFIX = ".gz"
 GZIP_MAGIC = b"\x1f\x8b"
 """How a gzip stream starts."""
 
+GZIP_WBITS = 16 + zlib.MAX_WBITS
+"""zlib's window bits for a gzip header and trailer. Compressing with them writes a header with no file name and a time
+of 0, so a fixed level gives the same bytes every time (`browl.download.COMPRESS_LEVEL`)."""
+
 INPUT_SLACK_BYTES = 1 << 20
 """How far a stream's input may run ahead of its output. gzip adds about 20 bytes a member, and at most 0.03% to data
 that doesn't compress, so a real ontology never gets this far ahead; huge header fields, empty members or padding would,
@@ -20,9 +24,6 @@ costing storage and time that the decompressed size doesn't count."""
 
 _OUTPUT_BYTES = 1 << 20
 """The most decompressed output held at once, however much one piece of input expands to."""
-
-_GZIP_WBITS = 16 + zlib.MAX_WBITS
-"""zlib's window bits for a gzip header and trailer."""
 
 
 def is_gzipped(path: Path | str) -> bool:
@@ -77,7 +78,7 @@ class Gunzip:
         """Start a stream."""
         self._limit = limit
         self._sample_bytes = sample_bytes
-        self._member = zlib.decompressobj(_GZIP_WBITS)
+        self._member = zlib.decompressobj(GZIP_WBITS)
         self._in_member = False  # whether the current member has had any input
         self._members = 0  # members ended
         self._padded = False  # whether zero padding has started, after the last member
@@ -109,7 +110,7 @@ class Gunzip:
             self._count(output)
             if self._member.eof:
                 view = memoryview(self._member.unused_data)
-                self._member = zlib.decompressobj(_GZIP_WBITS)
+                self._member = zlib.decompressobj(GZIP_WBITS)
                 self._in_member = False
                 self._members += 1
             elif self._member.unconsumed_tail or len(output) == _OUTPUT_BYTES:
@@ -127,6 +128,11 @@ class Gunzip:
         """
         if self._in_member or not self._members:
             raise GunzipError("its gzip stream is cut short")
+
+    @property
+    def single_member(self) -> bool:
+        """Whether the stream so far is one gzip member, with no padding: what HTTP clients decode whole."""
+        return self._members == 1 and not self._in_member and not self._padded
 
     def _count(self, output: bytes) -> None:
         self.size += len(output)

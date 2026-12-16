@@ -17,7 +17,7 @@ CREATE TABLE job (
         failed_stage TEXT,
         reason TEXT,
         ready_generation INTEGER
-    , reasoner TEXT NOT NULL DEFAULT 'none', upload_name TEXT, upload_syntax TEXT, upload_bytes INTEGER, imports TEXT NOT NULL DEFAULT '[]', triples INTEGER, prefixes TEXT NOT NULL DEFAULT '{}', stage_started_at TEXT, stage_seconds TEXT NOT NULL DEFAULT '{}', detail TEXT, fraction REAL, detail_iri TEXT, declared_annotation_properties TEXT, sha256 TEXT NOT NULL DEFAULT '{}')
+    , reasoner TEXT NOT NULL DEFAULT 'none', upload_name TEXT, upload_syntax TEXT, upload_bytes INTEGER, imports TEXT NOT NULL DEFAULT '[]', triples INTEGER, prefixes TEXT NOT NULL DEFAULT '{}', stage_started_at TEXT, stage_seconds TEXT NOT NULL DEFAULT '{}', detail TEXT, fraction REAL, detail_iri TEXT, declared_annotation_properties TEXT, sha256 TEXT NOT NULL DEFAULT '{}', single_gzip_member INTEGER NOT NULL DEFAULT 0)
 ```
 
 </details>
@@ -48,6 +48,7 @@ CREATE TABLE job (
 | detail_iri                     | TEXT    |         | true     |          |         | The IRI the running stage is working on, e.g. the import being fetched (P-31), kept apart from detail because only the admin status shows it, as the "loading" page is public; NULL if none, and once the stage ends.                                                                             |
 | declared_annotation_properties | TEXT    |         | true     |          |         | The IRIs the upload and its imports declare annotation properties, as uploaded, before a reasoner declares every entity, as a JSON list, for the entities pre-caching hook to mark the others undeclared (P-51); NULL until the imports stage has listed them, or if they're more than 10,000.    |
 | sha256                         | TEXT    | '{}'    | false    |          |         | The SHA-256 of each file the job kept to download (P-61), in hex, as a JSON object keyed by the file's name in the generation's directory, a gzipped upload's decompressed content under its name without '.gz'; '{}' for a job stored before they were recorded, and until the upload is stored. |
+| single_gzip_member             | INTEGER | 0       | false    |          |         | 1 if the upload is gzipped as one gzip member with no padding after it, which HTTP clients decode whole, so its download may be sent as stored with Content-Encoding: gzip (P-61); else 0, as for a job stored before it was recorded.                                                            |
 
 ## Constraints
 
@@ -85,6 +86,7 @@ erDiagram
   TEXT detail_iri
   TEXT declared_annotation_properties
   TEXT sha256
+  INTEGER single_gzip_member
 }
 ```
 
