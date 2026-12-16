@@ -261,6 +261,7 @@ at startup and refuses to start, naming the variable, if one is missing or inval
 | `RENDER_WORKER_HEAP` | `64m` | Each render worker's JVM heap |
 | `RENDER_WORKER_MAX_RSS` | `300m` | A render worker whose memory is past this after a render is replaced. It must be at least `RENDER_WORKER_HEAP` plus `192m` |
 | `MAX_UPLOAD_BYTES` | `20000000000` | The largest upload accepted (20 GB), decompressed; a gzipped upload may be a fifth of it as sent |
+| `MAX_DOWNLOAD_STREAMS` | `32` | The most downloads sent at once that browl compresses or decompresses as it sends them (a gzipped upload to a client that doesn't take gzip, or any version gzipped when the jobs volume has no room for its copy), each holding up to about 0.5 MB while its client reads it. More get 503 with `Retry-After`. Files sent as stored aren't limited |
 | `PAGE_CACHE_SIZE` | `100` | Reserved for the page cache, which isn't in 0.1.0; it has no effect yet |
 
 Compose itself reads a few more from `.env`, which aren't browl settings:

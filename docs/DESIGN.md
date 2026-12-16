@@ -562,22 +562,27 @@ the files are the ones the load kept.
   job state doesn't record it, is compressed afresh, as a plain file is (below). Its `.gz` form is still the file as
   uploaded: nothing decodes `application/gzip`.
 - **Compressing once:** a version's gzipped bytes, when they aren't the upload's, are written once per generation, to
-  `downloads/{file}.gz` in the generation's directory, by the first request that streams them: compressed in 1 MiB
-  chunks (gzip's default level, 6; a header with no name or time, so every run gives the same bytes), each chunk sent
-  and written to a temporary file, renamed into place, synced, once complete. Later requests serve that file, with its
-  length and ranges, which a stream lacks; and compressing NCBITaxon's 1.56 GB of Turtle takes about 6 s of a core
-  ([P-29a findings](../research/P-29a/README.md)), which compressing at load time would charge every load. The copy is
-  written only if the jobs volume has room for a file as large as the source, besides the upload's margin
-  (`FREE_SPACE_MARGIN_BYTES`). A failed write, such as a full disk, gives up the copy, not the response; a client that
-  disconnects stops the stream, and its temporary file is removed. One request in a process writes a copy at a time:
-  others that come first meanwhile compress as they send, without writing. Compressing and decompressing streams run
-  in threads of their own (4, `STREAM_THREADS`), not those pages use. The copies go with the generation's other files
-  when the next upload deletes them. Decompressing is cheap, so a gzipped upload's plain form isn't kept.
+  `downloads/{file}.gz` in the generation's directory, by the first `GET` for them, before it's answered: compressed in
+  1 MiB chunks (gzip's default level, 6; a header with no name or time, so every run gives the same bytes) to a
+  temporary file, renamed into place, synced, once complete. That request, and any others for the copy that come
+  meanwhile to the same process, wait for it, then get the file, with its length and ranges. The wait is a few seconds
+  for a large ontology (about 6 s of a core for NCBITaxon's 1.56 GB of Turtle, [P-29a
+  findings](../research/P-29a/README.md)), once; compressing at load time would charge it to every load. Writing before
+  sending, not while, keeps a client that reads slowly from holding up the copy. Without room on the jobs volume for a
+  file as large as the source, besides the upload's margin (`FREE_SPACE_MARGIN_BYTES`), or if the write fails (a full
+  disk), the version is compressed as it's sent, and a later request tries the copy again. A writer holds its temporary
+  file locked (`flock`), so each write's start removes those a process killed mid-write left unlocked. `HEAD` writes
+  nothing. Compressing and decompressing run in threads of their own (4, `STREAM_THREADS`), not those pages use. The
+  copies go with the generation's other files when the next upload deletes them. Decompressing is cheap, so a gzipped
+  upload's plain form isn't kept.
 - **Streaming and headers:** files are streamed, never read into memory whole: Starlette's `FileResponse` for a file
-  on disk, in 64 KiB chunks, with `Content-Length`, `Accept-Ranges` and range requests (`If-Range` included); a
-  stream that's compressed or decompressed as it's sent has neither, and its `HEAD` sends the headers without
-  compressing anything. `Last-Modified` is the load's start. `Cache-Control: no-cache` has a client check the
-  validators before reusing a copy, as a new load can come at any time.
+  on disk, in 64 KiB chunks, with `Content-Length`, `Accept-Ranges` and range requests (`If-Range` included). A
+  version compressed or decompressed as it's sent (a gzipped upload's plain form, to a client that doesn't take gzip,
+  or a gzipped form without room for its copy) has neither, and its `HEAD` sends the headers without compressing
+  anything. It's read in 64 KiB chunks too, so each holds up to about 0.5 MB, with zlib's state, while its client
+  reads; at most `MAX_DOWNLOAD_STREAMS` (32) are sent at once, so stalled clients can't pin memory without bound, and
+  more get 503 with `Retry-After`. `Last-Modified` is the load's start. `Cache-Control: no-cache` has a client check
+  the validators before reusing a copy, as a new load can come at any time.
 - **Hashes:** the SHA-256 of each file kept to download is computed once per load, never per request, and stored with
   the job state (`job.sha256`, a JSON object keyed by the file's name in the generation's directory;
   `JobContext.sha256`). The upload is hashed as it streams to disk, as stored, gzipped or not; a gzipped upload's

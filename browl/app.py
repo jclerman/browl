@@ -162,6 +162,7 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         forbid_inspection()  # before any worker starts, so none can read this process's secrets (DESIGN.md §2.1)
         app.state.download_streams = anyio.CapacityLimiter(download.STREAM_THREADS)
+        app.state.open_streams = anyio.CapacityLimiter(settings.max_download_streams)
         app.state.renderer = renderer or RenderPool.from_settings(settings)
         await app.state.renderer.start()
         try:

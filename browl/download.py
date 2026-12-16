@@ -3,21 +3,21 @@
 import base64
 import contextlib
 import errno
+import fcntl
 import functools
 import hashlib
 import logging
 import os
 import string
 import tempfile
-import threading
 import zlib
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from email.utils import formatdate
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from stat import S_ISDIR
-from typing import IO, Annotated, Any, Protocol
+from typing import Annotated, Any, Protocol
 from urllib.parse import urlsplit
 
 import anyio
@@ -30,7 +30,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.staticfiles import StaticFiles
 from starlette.types import Receive, Scope, Send
 
-from browl.compressed import GZIP_SUFFIX, GZIP_WBITS, is_gzipped, open_file, plain_path
+from browl.compressed import GZIP_SUFFIX, GZIP_WBITS, OPEN_FLAGS, is_gzipped, open_file, plain_path
 from browl.derived import Meta, NotCurrentError, read_meta
 from browl.documented import Documented
 from browl.durable import replace_durably
@@ -82,11 +82,21 @@ NOT_MODIFIED_HEADERS = ("ETag", "Last-Modified", "Cache-Control", "Vary")
 """The headers a 304 Not Modified response repeats from the 200 it stands for."""
 
 CHUNK_BYTES = 1 << 20
-"""How much of a file is read at a time to compress or decompress it while it's streamed."""
+"""How much of a file is read at a time to write its gzipped copy (`_write_copy`), in one thread."""
+
+STREAM_CHUNK_BYTES = 64 << 10
+"""How much of a file is read at a time to compress or decompress it as it's sent: what a stream holds while its client
+is slow to read. As Starlette's `FileResponse` reads a file; each read is a trip to a thread."""
 
 STREAM_THREADS = 4
-"""How many threads may compress or decompress streamed downloads at once (`app.state.download_streams`); they don't
-take anyio's default threads, which pages use."""
+"""How many threads may compress or decompress downloads at once, writing copies or streaming
+(`app.state.download_streams`); they don't take anyio's default threads, which pages use."""
+
+STREAM_RETRY_AFTER_S = 30
+"""The `Retry-After` of a download refused because `MAX_DOWNLOAD_STREAMS` are streamed already, in seconds."""
+
+PART_SUFFIX = ".part"
+"""The suffix of a gzipped copy's temporary file, while it's written (`_write_copy`)."""
 
 DEFAULT_STEM = "ontology"
 """A download's name without its suffixes when the ontology's IRI doesn't give one (`download_name`)."""
@@ -105,11 +115,8 @@ _CONDITIONS = StaticFiles(check_dir=False)
 """Starlette's static files app, serving nothing, for its check of `If-None-Match` and `If-Modified-Since`
 (`StaticFiles.is_not_modified`)."""
 
-_writing: set[Path] = set()
-"""The gzipped copies a request in this process is writing (`_CachingCompressor`): one writer per copy."""
-
-_writing_lock = threading.Lock()
-"""Guards `_writing`, which the threads that open streams change."""
+_writes: dict[Path, "_Write"] = {}
+"""The gzipped copies a request in this process is writing, by path (`_copy`): one writer per copy."""
 
 
 class DownloadVersion(Documented, StrEnum):
@@ -469,7 +476,9 @@ def _responses(media_types: list[str]) -> dict[int | str, dict[str, Any]]:
             ' its file is gone; `{"detail": …}` says which.'
         },
         503: {
-            "description": 'No ontology is loaded, or one is loading: the site\'s "loading" or "not available" page.'
+            "description": 'No ontology is loaded, or one is loading: the site\'s "loading" or "not available" page. Or'
+            " too many downloads are being compressed or decompressed as they're sent (`MAX_DOWNLOAD_STREAMS`):"
+            ' `{"detail": …}` says so, and `Retry-After` when to try again.'
         },
     }
 
@@ -495,8 +504,9 @@ VersionParameter = Annotated[
 async def download_gzipped(request: Request, version: VersionParameter) -> Response:
     """Return a version of the served ontology gzipped, as `application/gzip`, its file name ending in `.gz`.
 
-    A gzipped upload is sent as it was uploaded. Range requests are answered, except while a plain file's gzipped form
-    is first written, when it's compressed as it's sent, without a `Content-Length`. `HEAD` gets the headers alone.
+    A gzipped upload is sent as it was uploaded; else the server's gzipped copy, which the first request writes. Range
+    requests are answered, unless the server has no room for the copy; it's then compressed as it's sent, without a
+    `Content-Length`. `HEAD` gets the headers alone, without a `Content-Length` until the copy is written.
     `ETag` is the SHA-256 of a gzipped upload, which `Repr-Digest` gives too, else of the plain file and `+gzip`;
     `If-None-Match` or `If-Modified-Since` gets 304 Not Modified if it matches.
     """
@@ -540,7 +550,7 @@ async def download(request: Request, version: VersionParameter) -> Response:
         headers["Content-Encoding"] = "gzip"
         return await _gzipped(request, file, as_stored, headers, media_type)
     if file.gzipped:
-        return _StreamedResponse(functools.partial(_Decompressor, file.path), _gone(file.version), headers, media_type)
+        return _StreamedResponse(functools.partial(open_file, file.path), _gone(file.version), headers, media_type)
     return FileResponse(file.path, headers=headers, media_type=media_type, stat_result=file.stat)
 
 
@@ -613,143 +623,162 @@ def _disposition(name: str) -> str:
 async def _gzipped(
     request: Request, file: OntologyFile, as_stored: bool, headers: dict[str, str], media_type: str
 ) -> Response:
-    """Return a version gzipped: the file `as_stored`; else its gzipped copy if written, or compressed as it's sent."""
+    """Return a version gzipped: the file `as_stored`; else its gzipped copy, written first if it isn't yet (`_copy`).
+
+    If the copy isn't kept, as without room for it, the version is compressed as it's sent; so is it for `HEAD`, which
+    writes nothing.
+    """
     if as_stored:
         return FileResponse(file.path, headers=headers, media_type=media_type, stat_result=file.stat)
     cache = file.path.parent / CACHE_DIR / f"{plain_path(file.path).name}{GZIP_SUFFIX}"
-    data_dir = request.app.state.settings.data_dir
-
-    def cached() -> os.stat_result | None:
+    stat = await anyio.to_thread.run_sync(_cached, request.app.state.settings.data_dir, cache)
+    if stat is None and request.method != "HEAD":
         try:
-            return check_job_file(data_dir, cache) if _is_directory(cache.parent) else None
-        except StageError:
-            return None
-
-    stat = await anyio.to_thread.run_sync(cached)
+            stat = await _copy(request.app.state.download_streams, file, cache)
+        except OSError as error:
+            return _not_found(error, _gone(file.version))
     if stat is not None:
         return FileResponse(cache, headers=headers, media_type=media_type, stat_result=stat)
-    opener = functools.partial(_CachingCompressor, file.path, cache)
-    return _StreamedResponse(opener, _gone(file.version), headers, media_type)
+    return _StreamedResponse(functools.partial(_Compressor, file.path), _gone(file.version), headers, media_type)
 
 
-class _Stream(Protocol):
-    """A file transformed as it's read, in chunks."""
-
-    def read(self) -> bytes:
-        """Return the next chunk; empty at the end."""
-
-    def close(self) -> None:
-        """Close the file."""
+def _cached(data_dir: Path, cache: Path) -> os.stat_result | None:
+    """Return a gzipped copy's `lstat` result if it's written, in a `downloads/` directory that isn't a symlink."""
+    try:
+        return check_job_file(data_dir, cache) if _is_directory(cache.parent) else None
+    except StageError:
+        return None
 
 
-class _Decompressor:
-    """A gzipped file read in chunks, decompressed."""
+@dataclass
+class _Write:
+    """A gzipped copy being written by a request (`_copy`).
 
-    def __init__(self, source: Path) -> None:
-        """Open the file."""
-        self._file = open_file(source)
-
-    def read(self) -> bytes:
-        """Return the next chunk; empty at the end."""
-        return self._file.read(CHUNK_BYTES)
-
-    def close(self) -> None:
-        """Close the file."""
-        self._file.close()
-
-
-class _CachingCompressor:
-    """A file read in chunks, gzipped (decompressed first if its name ends in `.gz`), and kept as a copy if it can be.
-
-    The copy is written to a temporary file beside it, renamed into place once complete, by one request at a time in a
-    process (`_writing`); the others only compress. A failed write, e.g. a full disk, gives up the copy, not the stream.
-
-    Args:
-        source: The file.
-        cache: Where to keep the copy.
+    Attributes:
+        done: Set once it's in place, or given up.
+        stat: Its `stat` result once it's in place; None until then, or if it's given up.
     """
 
-    def __init__(self, source: Path, cache: Path) -> None:
-        """Open the file, and the copy's temporary file if no other request is writing it and there's room for it."""
-        self._file = open_file(source)
-        self._compressor = zlib.compressobj(COMPRESS_LEVEL, zlib.DEFLATED, GZIP_WBITS)
-        self._done = False
-        self._cache = cache
-        self._temp: IO[bytes] | None = None
-        self._temp_path: Path | None = None
-        with _writing_lock:
-            self._writer = cache not in _writing
-            _writing.add(cache)
-        if not self._writer:
-            return
+    done: anyio.Event = field(default_factory=anyio.Event)
+    stat: os.stat_result | None = None
+
+
+async def _copy(limiter: anyio.CapacityLimiter, file: OntologyFile, cache: Path) -> os.stat_result | None:
+    """Write a file's gzipped copy (`_write_copy`), or wait for the request writing it; return its `stat` result.
+
+    One request in a process writes a copy; others that come meanwhile wait for it. Each gets None if it isn't kept.
+
+    Raises:
+        OSError: The file couldn't be opened, as for `_write_copy`; requests that waited get None.
+    """
+    if (write := _writes.get(cache)) is not None:
+        await write.done.wait()
+        return write.stat
+    write = _writes[cache] = _Write()
+    try:
+        write.stat = await anyio.to_thread.run_sync(_write_copy, file.path, file.stat.st_size, cache, limiter=limiter)
+    finally:
+        del _writes[cache]
+        write.done.set()
+    return write.stat
+
+
+def _write_copy(source: Path, size: int, cache: Path) -> os.stat_result | None:
+    """Write a file's gzipped copy, of `size` bytes as stored, to a temporary file renamed into place once complete.
+
+    Return the copy's `stat` result, or None if it isn't kept: its directory is a symlink, the jobs volume hasn't room
+    for a file of `size` besides the upload's margin, or writing it failed, as on a full disk. Each temporary file
+    another writer left as it was killed is removed first (`_remove_stale`).
+
+    Raises:
+        OSError: The file couldn't be opened: e.g. it's gone, or is a symlink (`ELOOP`).
+    """
+    with contextlib.closing(_Compressor(source)) as stream:
         try:
             cache.parent.mkdir(exist_ok=True)
             if not _is_directory(cache.parent):
                 logger.warning("Not keeping %s: %s isn't a directory", cache, cache.parent)
-                self._drop_cache()
-            elif free_bytes(cache.parent) - FREE_SPACE_MARGIN_BYTES >= source.stat().st_size:
-                self._temp, self._temp_path = _temporary(cache)
-            else:
+                return None
+            _remove_stale(cache.parent)
+            if free_bytes(cache.parent) - FREE_SPACE_MARGIN_BYTES < size:
                 logger.warning("Not keeping %s: the jobs volume is short of space", cache)
-                self._drop_cache()
+                return None
+            with tempfile.NamedTemporaryFile(
+                dir=cache.parent, prefix=f".{cache.name}.", suffix=PART_SUFFIX, delete_on_close=False
+            ) as temp:
+                fcntl.flock(temp, fcntl.LOCK_EX)  # held until it's closed, renamed (`_remove_stale`)
+                while chunk := stream.read(CHUNK_BYTES):
+                    temp.write(chunk)
+                temp.flush()
+                stat = os.fstat(temp.fileno())
+                replace_durably(Path(temp.name), cache)
         except OSError:
-            logger.exception("Couldn't start writing %s", cache)
-            self._drop_cache()
+            logger.exception("Couldn't write %s", cache)
+            return None
+    logger.info("Wrote %s", cache)
+    return stat
 
-    def read(self) -> bytes:
-        """Return the next chunk; empty at the end, once the copy, if kept, is in place."""
+
+def _remove_stale(directory: Path) -> None:
+    """Remove each temporary file of a gzipped copy that no writer holds locked: one a writer left as it was killed."""
+    for path in directory.glob(f".*{PART_SUFFIX}"):
+        try:
+            with open(os.open(path, OPEN_FLAGS), "rb") as file:
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                path.unlink()
+        except BlockingIOError:
+            continue  # being written
+        except OSError:
+            logger.warning("Couldn't remove %s", path, exc_info=True)
+            continue
+        logger.info("Removed %s, left by a writer that stopped", path)
+
+
+def _not_found(error: OSError, gone: str) -> Response:
+    """Return the 404 for a file that couldn't be opened as it's gone, or was swapped for a symlink, since it was found.
+
+    Raises:
+        OSError: The error, if it's another.
+    """
+    if error.errno == errno.ELOOP:
+        logger.warning("Not serving %s, which isn't a regular file on the jobs volume", error.filename)
+    elif not isinstance(error, FileNotFoundError):  # else deleted since, as a new upload deletes it
+        raise error
+    return JSONResponse({"detail": gone}, status.HTTP_404_NOT_FOUND)
+
+
+class _Stream(Protocol):
+    """A file transformed as it's read, in pieces."""
+
+    def read(self, size: int, /) -> bytes:
+        """Return the next piece, made from about `size` bytes of the file; empty at the end."""
+
+    def close(self) -> None:
+        """Close the file."""
+
+
+class _Compressor:
+    """A file read gzipped, decompressed first if its name ends in `.gz` (`browl.compressed.open_file`)."""
+
+    def __init__(self, source: Path) -> None:
+        """Open the file."""
+        self._file = open_file(source)
+        self._compressor = zlib.compressobj(COMPRESS_LEVEL, zlib.DEFLATED, GZIP_WBITS)
+        self._done = False
+
+    def read(self, size: int, /) -> bytes:
+        """Return the next piece, compressed from `size` bytes of the file or more; empty at the end."""
         while not self._done:
-            data = self._file.read(CHUNK_BYTES)
-            if data:
-                output = self._compressor.compress(data)
-            else:
-                output, self._done = self._compressor.flush(), True
-            self._write(output)
-            if self._done:
-                self._finish()
+            data = self._file.read(size)
+            output = self._compressor.compress(data) if data else self._compressor.flush()
+            self._done = not data
             if output:
                 return output
         return b""
 
     def close(self) -> None:
-        """Close the file, and remove the copy's temporary file unless it was renamed into place."""
+        """Close the file."""
         self._file.close()
-        self._drop_cache()
-
-    def _write(self, data: bytes) -> None:
-        if self._temp is not None and data:
-            try:
-                self._temp.write(data)
-            except OSError:
-                logger.exception("Couldn't write %s", self._cache)
-                self._drop_cache()
-
-    def _finish(self) -> None:
-        if self._temp is None or self._temp_path is None:
-            return
-        try:
-            self._temp.close()
-            replace_durably(self._temp_path, self._cache)
-        except OSError:
-            logger.exception("Couldn't put %s in place", self._cache)
-            self._drop_cache()
-            return
-        logger.info("Wrote %s", self._cache)
-        self._temp = self._temp_path = None
-        self._drop_cache()
-
-    def _drop_cache(self) -> None:
-        """Stop writing the copy, removing its temporary file, if any, and let another request write it."""
-        if self._temp is not None:
-            with contextlib.suppress(OSError):
-                self._temp.close()
-        if self._temp_path is not None:
-            self._temp_path.unlink(missing_ok=True)
-        self._temp = self._temp_path = None
-        if self._writer:
-            with _writing_lock:
-                _writing.discard(self._cache)
-            self._writer = False
 
 
 def _is_directory(path: Path) -> bool:
@@ -760,18 +789,13 @@ def _is_directory(path: Path) -> bool:
         return False
 
 
-def _temporary(path: Path) -> tuple[IO[bytes], Path]:
-    """Open a new temporary file to write beside a path, hidden and named for it; return it and its path."""
-    descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".part")
-    return os.fdopen(descriptor, "wb"), Path(name)
-
-
 class _StreamedResponse(Response):
     """A response whose body is a file transformed as it's sent (`_Stream`), without a length or ranges.
 
     Not Starlette's `StreamingResponse`, which sends the body for `HEAD` too, and doesn't close a sync iterator when
     the client disconnects. Here `HEAD` gets the headers alone, and a disconnect stops the stream, closing it. The
-    stream's work runs in the threads of the app's `download_streams` limiter (`STREAM_THREADS`).
+    stream's work runs in the threads of the app's `download_streams` limiter (`STREAM_THREADS`). At most
+    `MAX_DOWNLOAD_STREAMS` are sent at once (`app.state.open_streams`); past that, a request gets 503, to retry.
 
     Args:
         open_stream: Opens the stream, in a thread.
@@ -795,22 +819,39 @@ class _StreamedResponse(Response):
             await send({"type": "http.response.start", "status": self.status_code, "headers": self.raw_headers})
             await send({"type": "http.response.body", "body": b"", "more_body": False})
             return
+        open_streams: anyio.CapacityLimiter = scope["app"].state.open_streams
+        try:
+            open_streams.acquire_nowait()
+        except anyio.WouldBlock:
+            logger.warning(
+                "Refused a download: %d are streamed already (MAX_DOWNLOAD_STREAMS)", open_streams.total_tokens
+            )
+            busy = JSONResponse(
+                {"detail": "Too many downloads are being sent at once; try again shortly."},
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                headers={"Retry-After": str(STREAM_RETRY_AFTER_S)},
+            )
+            await busy(scope, receive, send)
+            return
+        try:
+            await self._send(scope, receive, send)
+        finally:
+            open_streams.release()
+
+    async def _send(self, scope: Scope, receive: Receive, send: Send) -> None:
         limiter: anyio.CapacityLimiter = scope["app"].state.download_streams
         try:
             stream = await anyio.to_thread.run_sync(self._open, limiter=limiter)
         except OSError as error:
-            if error.errno == errno.ELOOP:  # swapped for a symlink since it was found
-                logger.warning("Not serving %s, which isn't a regular file on the jobs volume", error.filename)
-            elif not isinstance(error, FileNotFoundError):  # else deleted since, as a new upload deletes it
-                raise
-            await JSONResponse({"detail": self._gone}, status.HTTP_404_NOT_FOUND)(scope, receive, send)
+            await _not_found(error, self._gone)(scope, receive, send)
             return
+        read = functools.partial(stream.read, STREAM_CHUNK_BYTES)
         try:
             await send({"type": "http.response.start", "status": self.status_code, "headers": self.raw_headers})
             async with anyio.create_task_group() as group:
 
                 async def body() -> None:
-                    while chunk := await anyio.to_thread.run_sync(stream.read, limiter=limiter):
+                    while chunk := await anyio.to_thread.run_sync(read, limiter=limiter):
                         await send({"type": "http.response.body", "body": chunk, "more_body": True})
                     await send({"type": "http.response.body", "body": b"", "more_body": False})
                     group.cancel_scope.cancel()

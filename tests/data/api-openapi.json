@@ -5821,7 +5821,7 @@
             "description": "Validation Error"
           },
           "503": {
-            "description": "No ontology is loaded, or one is loading: the site's \"loading\" or \"not available\" page."
+            "description": "No ontology is loaded, or one is loading: the site's \"loading\" or \"not available\" page. Or too many downloads are being compressed or decompressed as they're sent (`MAX_DOWNLOAD_STREAMS`): `{\"detail\": \u2026}` says so, and `Retry-After` when to try again."
           }
         },
         "summary": "Download a version of the ontology",
@@ -5832,7 +5832,7 @@
     },
     "/_browl/download/{version}.gz": {
       "get": {
-        "description": "Return a version of the served ontology gzipped, as `application/gzip`, its file name ending in `.gz`.\n\nA gzipped upload is sent as it was uploaded. Range requests are answered, except while a plain file's gzipped form\nis first written, when it's compressed as it's sent, without a `Content-Length`. `HEAD` gets the headers alone.\n`ETag` is the SHA-256 of a gzipped upload, which `Repr-Digest` gives too, else of the plain file and `+gzip`;\n`If-None-Match` or `If-Modified-Since` gets 304 Not Modified if it matches.",
+        "description": "Return a version of the served ontology gzipped, as `application/gzip`, its file name ending in `.gz`.\n\nA gzipped upload is sent as it was uploaded; else the server's gzipped copy, which the first request writes. Range\nrequests are answered, unless the server has no room for the copy; it's then compressed as it's sent, without a\n`Content-Length`. `HEAD` gets the headers alone, without a `Content-Length` until the copy is written.\n`ETag` is the SHA-256 of a gzipped upload, which `Repr-Digest` gives too, else of the plain file and `+gzip`;\n`If-None-Match` or `If-Modified-Since` gets 304 Not Modified if it matches.",
         "operationId": "download_gzipped__browl_download__version__gz_get",
         "parameters": [
           {
@@ -5877,7 +5877,7 @@
             "description": "Validation Error"
           },
           "503": {
-            "description": "No ontology is loaded, or one is loading: the site's \"loading\" or \"not available\" page."
+            "description": "No ontology is loaded, or one is loading: the site's \"loading\" or \"not available\" page. Or too many downloads are being compressed or decompressed as they're sent (`MAX_DOWNLOAD_STREAMS`): `{\"detail\": \u2026}` says so, and `Retry-After` when to try again."
           }
         },
         "summary": "Download a version of the ontology, gzipped",

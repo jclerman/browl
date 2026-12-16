@@ -4,11 +4,13 @@ import base64
 import contextlib
 import dataclasses
 import errno
+import fcntl
 import gzip
 import hashlib
-import io
 import logging
 import os
+import tempfile
+import threading
 import tracemalloc
 import zlib
 from collections.abc import Iterator
@@ -24,7 +26,8 @@ from browl.compressed import GZIP_WBITS, Gunzip, plain_path
 from browl.download import (
     CACHE_DIR,
     DownloadVersion,
-    _CachingCompressor,
+    _Compressor,
+    _write_copy,
     accepts_gzip,
     download_name,
     kept_hashes,
@@ -32,7 +35,7 @@ from browl.download import (
 from browl.jobs import JOB_LOCK, STATE_DB, JobLock, JobState, JobStore, Stage, StageFunction
 from browl.jobtypes import ImportResult, Reasoner
 from browl.upload import Syntax
-from tests.helpers import TestClient, derived_stage, make_app
+from tests.helpers import WAIT_S, TestClient, derived_stage, make_app, until_sync
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -371,16 +374,16 @@ def test_gzipped_upload_recompressed(stored: bytes) -> None:
 
 
 def test_plain_file_gzipped() -> None:
-    """Check that a plain file's gzipped form is compressed as it's first sent, kept beside it, then served from there.
+    """Check that a plain file's gzipped form is written beside it by its first request, then served from there.
 
-    The copy sent and the copy kept are the same bytes, so ranges of the kept one are of what the client has.
+    Each request so gets the copy, with its length and ranges.
     """
     with serving({"ontology.ttl": TURTLE}) as client:
         cache = uploads(client) / CACHE_DIR / "ontology.ttl.gz"
         first, streamed = raw(client, f"{DOWNLOAD}/served.gz")
         assert gzip.decompress(streamed) == TURTLE
-        assert "content-length" not in first.headers
-        assert "accept-ranges" not in first.headers
+        assert first.headers["content-length"] == str(len(streamed))
+        assert first.headers["accept-ranges"] == "bytes"
         assert first.headers["content-type"] == "application/gzip"
         assert first.headers["content-disposition"] == 'attachment; filename="uberon.ttl.gz"'
         check_validators(first, tag(TURTLE, "+gzip"))
@@ -411,8 +414,7 @@ def test_accept_encoding() -> None:
         assert response.headers["content-disposition"] == 'attachment; filename="uberon.ttl"'
         assert "Accept-Encoding" in response.headers["vary"]
         check_validators(response, tag(TURTLE, "+gzip"))
-    assert "content-length" not in first.headers
-    assert second.headers["content-length"] == str(len(kept))
+    assert first.headers["content-length"] == second.headers["content-length"] == str(len(kept))
     assert gzip.decompress(streamed) == TURTLE
     assert kept == streamed == gzipped.content
     assert decoded.content == TURTLE
@@ -429,7 +431,10 @@ def test_accept_encoding() -> None:
     ],
 )
 def test_head(path: str, headers: dict[str, str], length: int | None) -> None:
-    """Check that `HEAD` gets a GET's headers, without a body, and doesn't write a gzipped form."""
+    """Check that `HEAD` gets a GET's headers, without a body, and doesn't write a gzipped form.
+
+    So until a GET writes it, `HEAD` of a plain file's gzipped form has no length.
+    """
     with serving({"ontology.ttl": TURTLE}) as client:
         head = client.head(f"{DOWNLOAD}/{path}", headers=headers)
         assert not (uploads(client) / CACHE_DIR).exists()
@@ -456,14 +461,25 @@ def test_ranges() -> None:
         etag = client.head(f"{DOWNLOAD}/served", headers=IDENTITY).headers["etag"]
         ranged = client.get(f"{DOWNLOAD}/served", headers={**IDENTITY, "Range": "bytes=10-19", "If-Range": etag})
         stale = client.get(f"{DOWNLOAD}/served", headers={**IDENTITY, "Range": "bytes=10-19", "If-Range": '"0-0"'})
-        streamed = client.get(f"{DOWNLOAD}/served.gz", headers={"Range": "bytes=0-9"})
+        gzipped = client.get(f"{DOWNLOAD}/served.gz", headers={"Range": "bytes=0-9"})
+        copy = (uploads(client) / CACHE_DIR / "ontology.ttl.gz").read_bytes()
     assert ranged.status_code == 206
     assert ranged.content == TURTLE[10:20]
     assert ranged.headers["content-range"] == f"bytes 10-19/{len(TURTLE)}"
     assert stale.status_code == 200
     assert stale.content == TURTLE
-    assert streamed.status_code == 200  # compressed as it's sent: no ranges
-    assert gzip.decompress(streamed.content) == TURTLE
+    assert gzipped.status_code == 206  # the copy, written first
+    assert gzipped.content == copy[:10]
+
+
+def test_ranges_without_room(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a gzipped form compressed as it's sent, as without room for its copy, ignores a range: 200, whole."""
+    monkeypatch.setattr(browl.download, "free_bytes", lambda path: 0)
+    with serving({"ontology.ttl": TURTLE}) as client:
+        response = client.get(f"{DOWNLOAD}/served.gz", headers={"Range": "bytes=0-9"})
+    assert response.status_code == 200
+    assert "content-length" not in response.headers
+    assert gzip.decompress(response.content) == TURTLE
 
 
 def test_files_gone() -> None:
@@ -525,29 +541,26 @@ def test_no_room_for_gzipped_form(monkeypatch: pytest.MonkeyPatch, caplog: pytes
 
 def test_failed_write(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     """Check that a failed write of a gzipped form, e.g. a full disk, gives up the copy, not the response."""
-    temporary = browl.download._temporary
+    temporary = tempfile.NamedTemporaryFile
 
-    def full(path: Path) -> tuple[Any, Path]:
-        file, name = temporary(path)
-        file.close()
-        return FullFile(name, "wb"), name
+    def full(**kwargs: Any) -> Any:
+        file = temporary(**kwargs)
+        file.write = disk_full
+        return file
 
-    monkeypatch.setattr(browl.download, "_temporary", full)
+    monkeypatch.setattr(browl.download.tempfile, "NamedTemporaryFile", full)
     with serving({"ontology.ttl": TURTLE}) as client:
         with caplog.at_level(logging.ERROR, logger="browl.download"):
             response = client.get(f"{DOWNLOAD}/served.gz")
         directory = uploads(client) / CACHE_DIR
     assert gzip.decompress(response.content) == TURTLE
-    assert list(directory.iterdir()) == []
+    assert list(directory.iterdir()) == []  # nor its temporary file
     assert [record.getMessage() for record in caplog.records] == [f"Couldn't write {directory / 'ontology.ttl.gz'}"]
 
 
-class FullFile(io.FileIO):
-    """A file on a full disk."""
-
-    def write(self, data: Any) -> int:
-        """Fail, as the disk is full."""
-        raise OSError(errno.ENOSPC, "No space left on device")
+def disk_full(*args: Any, **kwargs: Any) -> Any:
+    """Fail, as a write to a full disk does."""
+    raise OSError(errno.ENOSPC, "No space left on device")
 
 
 @pytest.mark.parametrize("path", ["other", "other.gz", "upload", "converted", "upload.gz", "SERVED"])
@@ -650,16 +663,22 @@ CHUNK = 1 << 20
 
 
 @pytest.mark.parametrize(
-    ("name", "path", "headers"),
+    ("name", "path", "headers", "room"),
     [
-        ("ontology.ttl", "served", IDENTITY),
-        ("ontology.ttl", "served", GZIP),
-        ("ontology.ttl", "served.gz", {}),
-        ("ontology.ttl.gz", "served", IDENTITY),
+        ("ontology.ttl", "served", IDENTITY, True),
+        ("ontology.ttl", "served", GZIP, True),
+        ("ontology.ttl", "served.gz", {}, True),
+        ("ontology.ttl", "served.gz", {}, False),
+        ("ontology.ttl.gz", "served", IDENTITY, True),
     ],
+    ids=["plain", "content-encoding", "copy", "compressed", "decompressed"],
 )
-def test_large_file_streamed(name: str, path: str, headers: dict[str, str]) -> None:
-    """Check that a large file is streamed, as it is, compressed or decompressed as it's sent, holding little of it."""
+def test_large_file_streamed(
+    monkeypatch: pytest.MonkeyPatch, name: str, path: str, headers: dict[str, str], room: bool
+) -> None:
+    """Check that a large file is sent holding little of it: as it is, as its copy, or (de)compressed as it's sent."""
+    if not room:
+        monkeypatch.setattr(browl.download, "free_bytes", lambda path: 0)
     with serving({name: gzip.compress(b"") if name.endswith(".gz") else b""}) as client:
         if name.endswith(".gz"):
             with gzip.open(uploads(client) / name, "wb") as file:
@@ -683,16 +702,36 @@ def test_large_file_streamed(name: str, path: str, headers: dict[str, str]) -> N
         assert 0 < length < LARGE_BYTES // 100  # zeros compress well
 
 
-def test_disconnect_removes_partial_copy(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that a client disconnecting while a gzipped form is first sent stops it, removing its partial copy."""
-    monkeypatch.setattr(browl.download, "CHUNK_BYTES", 16)
+def test_disconnect_stops_stream(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a client disconnecting from a stream stops it, freeing its place (`MAX_DOWNLOAD_STREAMS`)."""
+    monkeypatch.setattr(browl.download, "free_bytes", lambda path: 0)
+    monkeypatch.setattr(browl.download, "STREAM_CHUNK_BYTES", 16)
     random = os.urandom(1 << 20)  # doesn't compress, so its output comes in many chunks
     with serving({"ontology.ttl": random}) as client:
         status, _, length = client.portal.call(_send_get, client.app, f"{DOWNLOAD}/served.gz", {}, True)
         directory = uploads(client) / CACHE_DIR
+        assert client.app.state.open_streams.borrowed_tokens == 0
     assert status == 200
     assert 0 < length < len(random)
     assert list(directory.iterdir()) == []
+
+
+def test_copy_written_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a plain file's gzipped copy is written whole before it's sent (C1).
+
+    So a client that stops reading leaves it in place for later requests, and holds up none of them.
+    """
+    monkeypatch.setattr(browl.download, "STREAM_CHUNK_BYTES", 16)
+    random = os.urandom(1 << 20)
+    with serving({"ontology.ttl": random}) as client:
+        status, _, length = client.portal.call(_send_get, client.app, f"{DOWNLOAD}/served.gz", {}, True)
+        cache = uploads(client) / CACHE_DIR / "ontology.ttl.gz"
+        assert gzip.decompress(cache.read_bytes()) == random
+        assert [path.name for path in cache.parent.iterdir()] == [cache.name]
+        response = client.get(f"{DOWNLOAD}/served.gz")
+    assert status == 200
+    assert length > 0
+    assert response.headers["content-length"] == str(cache.stat().st_size)
 
 
 # Hashes, `ETag`s and 304 Not Modified
@@ -752,8 +791,8 @@ def test_not_modified(
         kept = sorted(cache.iterdir()) if cache.exists() else None
         with monkeypatch.context() as patched:
             patched.setattr(browl.download, "FileResponse", refused)
-            patched.setattr(browl.download, "_CachingCompressor", refused)
-            patched.setattr(browl.download, "_Decompressor", refused)
+            patched.setattr(browl.download, "open_file", refused)
+            patched.setattr(browl.download, "_copy", refused)
             response = client.request(method, f"{DOWNLOAD}/{path}", headers={**headers, "If-None-Match": etag})
         assert (sorted(cache.iterdir()) if cache.exists() else None) == kept
         mismatch = client.request(method, f"{DOWNLOAD}/{path}", headers={**headers, "If-None-Match": '"other"'})
@@ -1001,15 +1040,17 @@ def test_deterministic_gzip(tmp_path: Path) -> None:
     source = tmp_path / "ontology.ttl"
     source.write_bytes(os.urandom(1 << 16) + TURTLE)
 
-    def compress() -> bytes:
-        stream = _CachingCompressor(source, tmp_path / CACHE_DIR / "ontology.ttl.gz")
+    def compress(size: int) -> bytes:
+        stream = _Compressor(source)
         try:
-            return b"".join(iter(stream.read, b""))
+            return b"".join(iter(lambda: stream.read(size), b""))
         finally:
             stream.close()
 
-    first, second = compress(), compress()
-    assert first == second
+    first, second = compress(1000), compress(1 << 20)
+    cache = tmp_path / CACHE_DIR / "ontology.ttl.gz"
+    assert _write_copy(source, source.stat().st_size, cache) is not None
+    assert first == second == cache.read_bytes()  # whatever the chunks, so a stream and the copy are the same bytes
     assert first[:4] == b"\x1f\x8b\x08\x00"  # gzip, deflate, no flags: no file name or comment
     assert first[4:8] == bytes(4)  # no modification time
     assert gzip.decompress(first) == source.read_bytes()
@@ -1067,37 +1108,38 @@ def test_new_bytes_reloaded() -> None:
             assert (gzip.decompress(body) if path.endswith(".gz") or headers == GZIP else body) == REASONED
 
 
-def test_concurrent_first_gzip_requests(tmp_path: Path) -> None:
-    """Check that of two requests compressing a file at once, one writes its copy, and both send the same bytes.
+def test_concurrent_first_gzip_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that of two first requests for a gzipped form at once, one writes its copy, and the other waits for it.
 
-    Once the writer has closed, another request may write it.
+    Both then send the copy.
     """
-    source = tmp_path / "ontology.ttl"
-    source.write_bytes(os.urandom(1 << 16) + TURTLE)
-    cache = tmp_path / CACHE_DIR / "ontology.ttl.gz"
-    first, second = _CachingCompressor(source, cache), _CachingCompressor(source, cache)
-    outputs: list[list[bytes]] = [[], []]
-    try:
-        assert len(list(cache.parent.glob("*.part"))) == 1
-        while True:  # in turns, as two threads might
-            chunks = [first.read(), second.read()]
-            for output, chunk in zip(outputs, chunks, strict=True):
-                output.append(chunk)
-            if not any(chunks):
-                break
-    finally:
-        first.close()
-        second.close()
-    sent = [b"".join(output) for output in outputs]
-    assert sent[0] == sent[1] == cache.read_bytes()
-    assert [path.name for path in cache.parent.iterdir()] == [cache.name]
-    cache.unlink()
-    third = _CachingCompressor(source, cache)
-    try:
-        assert b"".join(iter(third.read, b"")) == sent[0]
-    finally:
-        third.close()
-    assert cache.read_bytes() == sent[0]
+    write = browl.download._write_copy
+    writing, release = threading.Event(), threading.Event()
+    calls = []
+
+    def held(*args: Any) -> Any:
+        calls.append(args)
+        writing.set()
+        release.wait(WAIT_S)
+        return write(*args)
+
+    monkeypatch.setattr(browl.download, "_write_copy", held)
+    with serving({"ontology.ttl": TURTLE}) as client:
+        cache = uploads(client) / CACHE_DIR / "ontology.ttl.gz"
+        first = client.portal.start_task_soon(_send_get, client.app, f"{DOWNLOAD}/served.gz", {})
+        until_sync(writing.is_set, "the first request to write the copy")
+        second = client.portal.start_task_soon(_send_get, client.app, f"{DOWNLOAD}/served.gz", {})
+        until_sync(
+            lambda: browl.download._writes[cache].done.statistics().tasks_waiting == 1, "the second request to wait"
+        )
+        release.set()
+        results = [first.result(), second.result()]
+        size = cache.stat().st_size
+        assert browl.download._writes == {}
+    assert len(calls) == 1
+    assert [(status, headers["content-length"], length) for status, headers, length in results] == [
+        (200, str(size), size)
+    ] * 2
 
 
 @pytest.mark.parametrize("step", ["start", "finish"])
@@ -1106,22 +1148,18 @@ def test_copy_not_kept(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptur
 
     A later request can try again.
     """
-
-    def failing(*args: Any) -> Any:
-        raise OSError(errno.EIO, "Input/output error")
-
     with serving({"ontology.ttl": TURTLE}) as client:
         directory = uploads(client) / CACHE_DIR
         with monkeypatch.context() as patched:
-            patched.setattr(browl.download, "_temporary" if step == "start" else "replace_durably", failing)
+            if step == "start":
+                patched.setattr(browl.download.tempfile, "NamedTemporaryFile", disk_full)
+            else:
+                patched.setattr(browl.download, "replace_durably", disk_full)
             with caplog.at_level(logging.ERROR, logger="browl.download"):
                 response = client.get(f"{DOWNLOAD}/served.gz")
         assert gzip.decompress(response.content) == TURTLE
         assert list(directory.iterdir()) == []
-        message = "Couldn't start writing" if step == "start" else "Couldn't put"
-        assert [record.getMessage() for record in caplog.records] == [
-            f"{message} {directory / 'ontology.ttl.gz'}" + ("" if step == "start" else " in place")
-        ]
+        assert [record.getMessage() for record in caplog.records] == [f"Couldn't write {directory / 'ontology.ttl.gz'}"]
         client.get(f"{DOWNLOAD}/served.gz")
         assert [path.name for path in directory.iterdir()] == ["ontology.ttl.gz"]
 
@@ -1233,3 +1271,43 @@ def test_stream_open_fails(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(browl.download, "open_file", refused)
         with pytest.raises(PermissionError):
             client.get(f"{DOWNLOAD}/served", headers=GZIP)
+
+
+def test_stale_temporary_files_removed(caplog: pytest.LogCaptureFixture) -> None:
+    """Check that writing a copy removes temporary files a killed writer left, but not one another writer holds (C5)."""
+    with serving({"ontology.ttl": TURTLE}) as client:
+        directory = uploads(client) / CACHE_DIR
+        directory.mkdir()
+        stale = directory / ".reasoned.ttl.gz.abc.part"
+        stale.write_bytes(b"left")
+        held = directory / ".ontology.ttl.gz.def.part"
+        with held.open("wb") as file:
+            fcntl.flock(file, fcntl.LOCK_EX)
+            with caplog.at_level(logging.INFO, logger="browl.download"):
+                response = client.get(f"{DOWNLOAD}/served.gz")
+            assert sorted(path.name for path in directory.iterdir()) == [held.name, "ontology.ttl.gz"]
+    assert gzip.decompress(response.content) == TURTLE
+    assert f"Removed {stale}, left by a writer that stopped" in caplog.messages
+
+
+def test_too_many_streams() -> None:
+    """Check that a stream past `MAX_DOWNLOAD_STREAMS` is refused, 503 with `Retry-After`, until one ends (C2).
+
+    A file sent from disk, or `HEAD`, which streams nothing, isn't.
+    """
+    app = make_app(MAX_DOWNLOAD_STREAMS="1")
+    with serving({"ontology.ttl.gz": GZIPPED_TURTLE}, app=app) as client:
+        open_streams: anyio.CapacityLimiter = app.state.open_streams
+        other = object()
+        client.portal.call(open_streams.acquire_on_behalf_of, other)
+        refused = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
+        head = client.head(f"{DOWNLOAD}/served", headers=IDENTITY)
+        stored = client.get(f"{DOWNLOAD}/served.gz")
+        client.portal.call(open_streams.release_on_behalf_of, other)
+        sent = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
+        assert open_streams.borrowed_tokens == 0
+    assert refused.status_code == 503
+    assert refused.headers["retry-after"] == "30"
+    assert refused.json() == {"detail": "Too many downloads are being sent at once; try again shortly."}
+    assert (head.status_code, stored.status_code, sent.status_code) == (200, 200, 200)
+    assert sent.content == TURTLE

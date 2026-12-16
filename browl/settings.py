@@ -101,6 +101,8 @@ class Settings(BaseSettings):
         fuseki_base: Fuseki's base directory as the app mounts it; the loader builds each store under its `databases`.
         data_dir: Mounted volume for data that survives restarts (O-9).
         max_upload_bytes: The largest ontology upload accepted, in bytes (A-2).
+        max_download_streams: The most downloads sent at once that are compressed or decompressed as they're sent
+            (`browl.download`); more get 503, to retry.
         sandbox_socket: The tool sandbox's socket (`browl.sandbox`), where ROBOT and the OFN lister run (P-30); without
             it, they run in the app's container.
         oidc_client_id: Google OAuth client ID (O-6).
@@ -136,6 +138,7 @@ class Settings(BaseSettings):
     fuseki_base: Path = Path("/fuseki")
     data_dir: Path = Path("/data")
     max_upload_bytes: int = Field(default=20 * 10**9, gt=0)
+    max_download_streams: int = Field(default=32, gt=0)
     sandbox_socket: Path | None = None
     oidc_client_id: str | None = None
     oidc_client_secret: SecretStr | None = None

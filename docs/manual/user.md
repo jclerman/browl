@@ -70,9 +70,9 @@ their addresses, formats and sizes. For example:
 curl -OJ https://your.site/_browl/download/served.gz
 ```
 
-The addresses answer `HEAD`, and range requests, so an interrupted download can resume (`curl -C -`), except the first
-time a file's gzipped form is asked for, when it's compressed as it's sent. While a new ontology is loading, they get
-the "loading" page instead.
+The addresses answer `HEAD`, and range requests, so an interrupted download can resume (`curl -C -`). The first
+request for a file's gzipped form may take a few seconds to start, as the server compresses it first. While a new
+ontology is loading, the addresses get the "loading" page instead.
 
 ### Checking a download
 
