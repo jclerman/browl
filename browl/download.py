@@ -189,8 +189,9 @@ class Download:
         gzipped: Whether it's stored gzipped, as only an upload can be. Its gzipped form is then the file as stored.
         size: Its size in bytes as stored: gzipped if `gzipped`.
         sha256: The SHA-256 of its plain form, in hex, as `shasum -a 256` gives it: of the file as `href` sends it,
-            decompressed if `gzipped`, and after undoing any `Content-Encoding`. None for a moment when it isn't
-            known: as another load starts, or while the server records the hashes of an older load at startup.
+            decompressed if `gzipped`, and after undoing any `Content-Encoding`. None if it isn't known: for a moment
+            as another load starts, or while the server records an older load's hashes at startup, or if the file
+            couldn't be read then.
         gzip_sha256: The SHA-256 of its gzipped form, at `gzip_href`, if `gzipped`: of the file as uploaded. None for a
             plain file, whose gzipped form is compressed by the server, or as for `sha256`.
     """
@@ -501,13 +502,13 @@ def _responses(media_types: list[str]) -> dict[int | str, dict[str, Any]]:
         200: {"description": "The file, streamed.", "content": {media_type: {} for media_type in media_types}},
         304: {"description": "Not modified: the `If-None-Match` or `If-Modified-Since` header matches; no body."},
         404: {
-            "description": "The version isn't one, or doesn't exist for the ontology loaded (e.g. no reasoner ran), or"
-            ' its file is gone; `{"detail": …}` says which.'
+            "description": "No such version, or the loaded ontology doesn't have it (e.g. no reasoner ran), or its file"
+            ' is gone; `{"detail": …}` says which.'
         },
         503: {
-            "description": 'No ontology is loaded, or one is loading: the site\'s "loading" or "not available" page. Or'
-            " too many downloads are being compressed or decompressed as they're sent (`MAX_DOWNLOAD_STREAMS`):"
-            ' `{"detail": …}` says so, and `Retry-After` when to try again.'
+            "description": 'No ontology is loaded, or one is loading: the site\'s "loading" or "not available" page.'
+            " Also when too many downloads are being compressed or decompressed as they're sent"
+            ' (`MAX_DOWNLOAD_STREAMS`): `{"detail": …}` then says so, and `Retry-After` says when to try again.'
         },
     }
 
@@ -516,7 +517,7 @@ VersionParameter = Annotated[
     str,
     PathParameter(
         description="The version: the ontology as served, the file as uploaded, an OWL Functional Syntax upload"
-        " converted to Turtle, or the reasoned ontology. Another name is 404, as is a version the load doesn't have.",
+        " converted to Turtle, or the reasoned ontology.",
         json_schema_extra={"enum": [str(version) for version in DownloadVersion]},
     ),
 ]
@@ -533,11 +534,13 @@ VersionParameter = Annotated[
 async def download_gzipped(request: Request, version: VersionParameter) -> Response:
     """Return a version of the served ontology gzipped, as `application/gzip`, its file name ending in `.gz`.
 
-    A gzipped upload is sent as it was uploaded; else the server's gzipped copy, which the first request writes. Range
-    requests are answered, unless the server has no room for the copy; it's then compressed as it's sent, without a
-    `Content-Length`. `HEAD` gets the headers alone, without a `Content-Length` until the copy is written.
-    `ETag` is the SHA-256 of a gzipped upload, which `Repr-Digest` gives too, else of the plain file and `+gzip`;
-    `If-None-Match` or `If-Modified-Since` gets 304 Not Modified if it matches.
+    A gzipped upload is sent as it was uploaded. Any other file is sent as a gzipped copy that the server writes on the
+    first request, which may take a few seconds. Range requests are answered, unless the server has no room for the
+    copy; it then compresses the file as it's sent, without a `Content-Length`. `HEAD` gets the headers alone, without
+    a `Content-Length` until the copy is written.
+
+    The `ETag` is a gzipped upload's SHA-256, which `Repr-Digest` also gives; for any other file, the file's SHA-256
+    followed by `+gzip`. A request whose `If-None-Match` or `If-Modified-Since` matches gets 304 Not Modified.
     """
     file, meta = await _find(request, version)
     headers = _gzip_headers(meta, file, as_stored=file.gzipped)
@@ -557,13 +560,16 @@ async def download_gzipped(request: Request, version: VersionParameter) -> Respo
 async def download(request: Request, version: VersionParameter) -> Response:
     """Return a version of the served ontology, in its syntax's media type.
 
-    A client that accepts gzip (`Accept-Encoding`) gets it gzipped, with `Content-Encoding: gzip`, which it undoes;
-    else a gzipped upload is decompressed as it's sent, without a `Content-Length` or ranges. `Vary: Accept-Encoding`
-    says the response depends on it. Range requests are answered otherwise, as for the gzipped form. `HEAD` gets the
-    headers alone. `ETag` is the file's SHA-256 (decompressed, for a gzipped upload); sent gzipped, that of the bytes
-    sent: a gzipped upload's if it's one gzip member, else the file's and `+gzip`. A bare hash is in `Repr-Digest` too.
-    `If-None-Match` or `If-Modified-Since` gets 304 Not Modified if it matches. The `served` version is the reasoned
-    one if a reasoner ran, else the file as uploaded.
+    The `served` version is the reasoned ontology if a reasoner ran, else the file as uploaded. A client that accepts
+    gzip (`Accept-Encoding`) gets the file gzipped, as the `.gz` route sends it, with `Content-Encoding: gzip`, which
+    the client undoes; `Vary: Accept-Encoding` says the response depends on that header. A client that doesn't accept
+    gzip gets a gzipped upload decompressed as it's sent, without a `Content-Length` or ranges. Range requests are
+    answered otherwise. `HEAD` gets the headers alone.
+
+    The `ETag` is the file's SHA-256 (of its decompressed content, for a gzipped upload). Sent gzipped, it's the
+    SHA-256 of the bytes sent: a gzipped upload's own if the upload is one gzip member, else the file's SHA-256
+    followed by `+gzip`. `Repr-Digest` gives the SHA-256 too, unless it's followed by `+gzip`. A request whose
+    `If-None-Match` or `If-Modified-Since` matches gets 304 Not Modified.
     """
     file, meta = await _find(request, version)
     gzipped = accepts_gzip(request.headers.get("Accept-Encoding"))
