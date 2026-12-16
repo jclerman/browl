@@ -27,8 +27,9 @@
 {%- if node.more_equivalents %} ≡ … <small>(+{{ "{:,}".format(node.more_equivalents) }})</small>{% endif %}
 {%- endmacro %}
 
-{# A toggle's chevron, a solid triangle with rounded corners pointing right, which `browl.css` turns down while its
-   node is open. Filled, and smaller than the text, so it reads as a control rather than a letter. #}
+{# A toggle's chevron, a solid triangle with rounded corners pointing right, which `browl.css` sizes, and turns down
+   while its node is open; the tree lines' ends follow from its path. Filled, and smaller than the text, so it reads as
+   a control rather than a letter. Its size here is for a page without the stylesheet. #}
 {% macro chevron() -%}
 <svg viewBox="0 0 16 16" width="10" height="10" fill="currentColor" aria-hidden="true">
   {#- #}<path d="M4.9 3.2v9.6a.9.9 0 0 0 1.47.7l5.9-4.8a.9.9 0 0 0 0-1.4l-5.9-4.8a.9.9 0 0 0-1.47.7Z"/></svg>
