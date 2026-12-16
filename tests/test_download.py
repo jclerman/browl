@@ -918,14 +918,14 @@ def test_restart_records_hashes(
 ) -> None:
     """Check that a restart records the hashes of a load stored before they were, as the load would have, for downloads.
 
-    Its `single_gzip_member` stays False, so a gzipped upload is compressed afresh for `Content-Encoding`.
+    Of a gzipped upload too whether it's one gzip member (C6), as `gzip.compress` writes it, so it's sent as stored.
     """
     with serving(files, reasoner, hashed=False) as client:
         assert client.app.state.jobs.state.sha256 == {}
     with caplog.at_level(logging.INFO, logger="browl.jobs"), TestClient(make_app()) as client:
         state: JobState = client.app.state.jobs.state
         assert state.sha256 == recorded(files)
-        assert not state.single_gzip_member
+        assert state.single_gzip_member is any(name.endswith(".gz") for name in files)
         response = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
         assert response.content == served
         check_validators(response, tag(served))
@@ -957,7 +957,7 @@ def test_kept_hashes_unreadable(data_dir: Path, tmp_path: Path, caplog: pytest.L
     (tmp_path / "secret.txt").write_bytes(b"secret")
     (directory / "reasoned.ttl").symlink_to(tmp_path / "secret.txt")
     with caplog.at_level(logging.WARNING, logger="browl.download"):
-        assert kept_hashes(data_dir, JobState(generation=1, reasoner=Reasoner.ELK)) == {}
+        assert kept_hashes(data_dir, JobState(generation=1, reasoner=Reasoner.ELK)).sha256 == {}
     assert [record.getMessage() for record in caplog.records] == [
         f"Couldn't hash {directory / 'ontology.ttl.gz'}",
         f"Not hashing {directory / 'reasoned.ttl'}: reasoned.ttl is a symlink, not a regular file",
@@ -976,10 +976,24 @@ def test_restart_keeps_hashes() -> None:
         assert client.app.state.jobs.state.sha256 == {"ontology.ttl": sha(TURTLE)}
 
 
-def test_restart_lock_held() -> None:
+def test_restart_records_missing_hash(caplog: pytest.LogCaptureFixture) -> None:
+    """Check that a restart records a hash the served load lacks though it has others (S2), hashing only that file.
+
+    As for a file that couldn't be read at the last start.
+    """
+    with serving({"ontology.ttl": TURTLE, "reasoned.ttl": REASONED}, Reasoner.ELK) as client:
+        store = JobStore(client.app.state.settings.data_dir / STATE_DB)
+        store.write(dataclasses.replace(client.app.state.jobs.state, sha256={"ontology.ttl": sha(b"other")}))
+    with caplog.at_level(logging.INFO, logger="browl.jobs"), TestClient(make_app()) as client:
+        assert client.app.state.jobs.state.sha256 == {"ontology.ttl": sha(b"other"), "reasoned.ttl": sha(REASONED)}
+        assert client.get(f"{DOWNLOAD}/served", headers=IDENTITY).headers["etag"] == tag(REASONED)
+    assert "Recorded the SHA-256 of load job 1's reasoned.ttl" in caplog.messages
+
+
+def test_restart_lock_held(caplog: pytest.LogCaptureFixture) -> None:
     """Check that a worker that can't take the job lock records no hashes; the next start that takes it does.
 
-    Meanwhile its downloads are "loading", as while another worker records them.
+    Meanwhile its downloads are sent without their hashes (S2), as while another worker records them, and logged.
     """
     with serving({"ontology.ttl": TURTLE}, hashed=False) as client:
         data_dir = client.app.state.settings.data_dir
@@ -988,9 +1002,16 @@ def test_restart_lock_held() -> None:
     try:
         with TestClient(make_app()) as client:
             assert client.app.state.jobs.state.sha256 == {}
-            response = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
-            assert response.status_code == 503
-            assert "text/html" in response.headers["content-type"]
+            with caplog.at_level(logging.WARNING, logger="browl.download"):
+                response = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
+            assert response.status_code == 200
+            assert response.content == TURTLE
+            assert response.headers["etag"] != tag(TURTLE)  # `FileResponse`'s, of the file's time and size
+            assert "repr-digest" not in response.headers
+            path = uploads(client) / "ontology.ttl"
+            assert caplog.messages == [
+                f"Sending {path} without its SHA-256, which isn't recorded; a restart records it"
+            ]
     finally:
         other.release()
     with TestClient(make_app()) as client:
@@ -999,15 +1020,16 @@ def test_restart_lock_held() -> None:
 
 @pytest.mark.parametrize("path", ["served", "served.gz"])
 @pytest.mark.parametrize(
-    "other",
-    [{"generation": 2, "sha256": {"ontology.ttl": sha(b"other")}}, {"sha256": {}}],
+    ("other", "status"),
+    [({"generation": 2, "sha256": {"ontology.ttl": sha(b"other")}}, 503), ({"sha256": {}}, 200)],
     ids=["another-job", "unrecorded"],
 )
-def test_hashes_of_another_job(monkeypatch: pytest.MonkeyPatch, path: str, other: dict[str, Any]) -> None:
-    """Check that a download is "loading" if the job state has no hash of the served generation's file.
+def test_hashes_of_another_job(monkeypatch: pytest.MonkeyPatch, path: str, other: dict[str, Any], status: int) -> None:
+    """Check that a download is "loading" if the job state is another job's; without its hash if there's none (S2).
 
-    The home page then offers the files without hashes. That happens for a moment when another job has started since
-    a request passed the site's gate, or while another server worker records a load's hashes at startup.
+    The home page then offers the files without hashes. Another job's state is seen for a moment when it has started
+    since a request passed the site's gate; a state without hashes while another server worker records a load's hashes
+    at startup, or if a file couldn't be read then.
     """
     with serving({"ontology.ttl": TURTLE}) as client:
         state = dataclasses.replace(client.app.state.jobs.state, **other)
@@ -1019,9 +1041,10 @@ def test_hashes_of_another_job(monkeypatch: pytest.MonkeyPatch, path: str, other
         response = client.get(f"{DOWNLOAD}/{path}", headers=IDENTITY)
         assert [(each["sha256"], each["gzip_sha256"]) for each in downloads(client)] == [(None, None)]
         assert "SHA-256" not in client.get(PAGE).text
-    assert response.status_code == 503
-    assert response.headers["retry-after"]
-    assert "etag" not in response.headers
+    assert response.status_code == status
+    assert ("retry-after" in response.headers) is (status == 503)
+    assert "repr-digest" not in response.headers
+    assert response.headers.get("etag") != tag(TURTLE)
 
 
 def test_ranges_with_hash_etag() -> None:

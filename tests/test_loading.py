@@ -5,6 +5,7 @@ import gzip
 import hashlib
 from collections.abc import AsyncIterator, Callable
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
 import httpx2
@@ -515,7 +516,7 @@ def test_app_loads_each_syntax(
             assert client.get("/_browl/download/uploaded-turtle", headers=headers).status_code == 304
     state = app.state.jobs.state
     assert (state.stage, state.reason, state.triples) == (Stage.READY, None, triples)
-    assert kept_hashes(settings.data_dir, state) == state.sha256  # as a restart records for a load stored without them
+    assert kept_hashes(settings.data_dir, replace(state, sha256={}, single_gzip_member=False)) == state  # as a restart
     assert state.prefixes["ex"] == EX
     assert state.ready_generation is not None
     with closing(derived.connect(settings.data_dir, state.ready_generation, build_keys(settings, HOOKS))) as connection:
@@ -560,7 +561,7 @@ def test_app_reasons_gzipped_upload(java: None, settings: Settings, fuseki_url: 
         ]
     state = app.state.jobs.state
     assert (state.stage, state.reason) == (Stage.READY, None)
-    assert kept_hashes(settings.data_dir, state) == state.sha256
+    assert kept_hashes(settings.data_dir, replace(state, sha256={}, single_gzip_member=False)) == state
     assert [result.dropped for result in state.imports] == [True]
     assert state.ready_generation is not None
     directory = settings.data_dir / "uploads" / str(state.ready_generation)

@@ -9,10 +9,11 @@ import hashlib
 import logging
 import os
 import string
+import sys
 import tempfile
 import zlib
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from email.utils import formatdate
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
@@ -30,7 +31,16 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.staticfiles import StaticFiles
 from starlette.types import Receive, Scope, Send
 
-from browl.compressed import GZIP_SUFFIX, GZIP_WBITS, OPEN_FLAGS, is_gzipped, open_file, plain_path
+from browl.compressed import (
+    GZIP_SUFFIX,
+    GZIP_WBITS,
+    OPEN_FLAGS,
+    Gunzip,
+    GunzipError,
+    is_gzipped,
+    open_file,
+    plain_path,
+)
 from browl.derived import Meta, NotCurrentError, read_meta
 from browl.documented import Documented
 from browl.durable import replace_durably
@@ -282,16 +292,16 @@ def _recorded(state: JobState, meta: Meta) -> JobState | None:
     return state if state.generation == meta.generation else None
 
 
-def kept_hashes(data_dir: Path, state: JobState) -> dict[str, str]:
-    """Return the SHA-256 of each file the job state's load kept to download, by name, as the load records them.
+def kept_hashes(data_dir: Path, state: JobState) -> JobState:
+    """Return the job state with the SHA-256 of each file its load kept to download that it lacks, as the load records.
 
-    For a load stored before they were recorded (`JobContext.sha256`), at startup (`browl.jobs._recover`): the upload,
-    and a gzipped one's decompressed content under its name without `.gz`; an OWL Functional Syntax upload's Turtle;
-    and the reasoned ontology if a reasoner ran. A file that's gone, or isn't a regular file on the jobs volume, or
-    can't be read, is left out. It reads the files whole, so run it in a thread.
+    At startup (`browl.jobs._recover`), for a load stored before they were recorded (`JobContext.sha256`), or whose
+    file couldn't be read when it was: the upload, and a gzipped one's decompressed content under its name without
+    `.gz`, read in one pass that also records whether it's one gzip member (`JobContext.single_gzip_member`); an OWL
+    Functional Syntax upload's Turtle; and the reasoned ontology if a reasoner ran. A file that's gone, or isn't a
+    regular file on the jobs volume, or can't be read, is left out. It reads the files whole, so run it in a thread.
     """
-    if state.generation is None:
-        return {}
+    assert state.generation is not None  # a job's (`browl.jobs._needs_hashes`)
     directory = data_dir / UPLOADS_DIR / str(state.generation)
     paths = []
     if (upload := _find_upload(data_dir, state.generation)) is not None:
@@ -301,23 +311,42 @@ def kept_hashes(data_dir: Path, state: JobState) -> dict[str, str]:
             paths.append(directory / CONVERTED)
     if state.reasoner is not Reasoner.NONE:
         paths.append(directory / REASONED)
-    hashes = {}
+    hashes = dict(state.sha256)
+    single_gzip_member = state.single_gzip_member
     for path in paths:
+        if {path.name, plain_path(path).name} <= hashes.keys():
+            continue
         try:
             check_job_file(data_dir, path)
-            found = {path.name: file_sha256(path)}
             if is_gzipped(path):
-                with open_file(path) as file:
-                    found[plain_path(path).name] = hashlib.file_digest(file, "sha256").hexdigest()
+                stored, plain, single_gzip_member = _gzip_hashes(path)
+                hashes |= {path.name: stored, plain_path(path).name: plain}
+            else:
+                hashes[path.name] = file_sha256(path)
         except StageError as error:
             if os.path.lexists(path):
                 logger.warning("Not hashing %s: %s", path, error)
-            continue
-        except (OSError, EOFError, zlib.error):
+        except (OSError, GunzipError):
             logger.warning("Couldn't hash %s", path, exc_info=True)
-            continue
-        hashes.update(found)
-    return hashes
+    return replace(state, sha256=hashes, single_gzip_member=single_gzip_member)
+
+
+def _gzip_hashes(path: Path) -> tuple[str, str, bool]:
+    """Return a gzipped file's SHA-256 as stored and decompressed, in hex, and whether it's one gzip member.
+
+    Raises:
+        OSError: It can't be read, or is a symlink.
+        GunzipError: It isn't valid gzip, or is cut short.
+    """
+    stored = hashlib.sha256()
+    gunzip = Gunzip(sys.maxsize, digest=True)
+    with open(os.open(path, OPEN_FLAGS), "rb") as file:
+        while chunk := file.read(CHUNK_BYTES):
+            stored.update(chunk)
+            gunzip.feed(chunk)
+    gunzip.finish()
+    assert gunzip.sha256 is not None  # `digest`
+    return stored.hexdigest(), gunzip.sha256.hexdigest(), gunzip.single_member
 
 
 def _file(
@@ -559,8 +588,9 @@ async def _find(request: Request, name: str) -> tuple[OntologyFile, Meta]:
 
     Raises:
         HTTPException: 404, the name isn't a version, or the version doesn't exist for the load, or its file is gone.
-        NotCurrentError: No generation is ready, or its derived database isn't current (`read_derived`); the app then
-            serves "loading".
+        NotCurrentError: No generation is ready, or its derived database isn't current (`read_derived`), or the job
+            state is another job's, as for a moment when one has started since the request passed the site's gate; the
+            app then serves "loading".
     """
     try:
         version = DownloadVersion(name)
@@ -571,30 +601,30 @@ async def _find(request: Request, name: str) -> tuple[OntologyFile, Meta]:
         ) from None
     state = await request.app.state.jobs.current()
     meta = await read_derived(request, read_meta, state)
+    if _recorded(state, meta) is None:
+        raise NotCurrentError("the job state is another job's than the ready generation's")
     settings: Settings = request.app.state.settings
     try:
         file = await anyio.to_thread.run_sync(find_file, settings.data_dir, meta, version, state)
     except DownloadNotFoundError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from None
+    if file.sha256 is None or (file.gzipped and file.gzip_sha256 is None):
+        logger.warning("Sending %s without its SHA-256, which isn't recorded; a restart records it", file.path)
     return file, meta
 
 
 def _headers(meta: Meta, sha256: str | None, suffix: str = "") -> dict[str, str]:
     """Return a response's validators and caching, given the hash its bytes are, or are made from, with a `suffix`.
 
-    Raises:
-        NotCurrentError: There's no hash (`OntologyFile.sha256`), as for a moment when another job has started since
-            the request passed the site's gate, or while another server worker records a load's hashes at startup;
-            the app then serves "loading".
+    Without a hash (`OntologyFile.sha256`), there's no `Repr-Digest`, and no `ETag` but the one `FileResponse` makes of
+    a file's time and size: as while another server worker records an older load's hashes at startup, or if a file
+    couldn't be read then.
     """
-    if sha256 is None:
-        raise NotCurrentError("the job state has no hash of the ready generation's file")
     loaded = meta.loaded_at.timestamp()
-    headers = {
-        "Last-Modified": formatdate(loaded, usegmt=True),
-        "Cache-Control": "no-cache",
-        "ETag": f'"{sha256}{suffix}"',
-    }
+    headers = {"Last-Modified": formatdate(loaded, usegmt=True), "Cache-Control": "no-cache"}
+    if sha256 is None:
+        return headers
+    headers["ETag"] = f'"{sha256}{suffix}"'
     if not suffix:
         headers["Repr-Digest"] = f"sha-256=:{base64.b64encode(bytes.fromhex(sha256)).decode()}:"
     return headers

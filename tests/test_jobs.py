@@ -1,7 +1,9 @@
 """Tests for the load job: its persistent state, schema migrations, and the runner."""
 
 import asyncio
+import errno
 import itertools
+import logging
 import sqlite3
 import threading
 import time
@@ -1611,10 +1613,10 @@ async def test_restart_records_hashes_of_served_load(data_dir: Path, state: JobS
     found: dict[str, str] = {}
     hashed_for: list[int | None] = []
 
-    def kept_hashes(directory: Path, kept: JobState) -> dict[str, str]:
+    def kept_hashes(directory: Path, kept: JobState) -> JobState:
         assert directory == data_dir
         hashed_for.append(kept.generation)
-        return found
+        return replace(kept, sha256={**kept.sha256, **found})
 
     runner = await JobRunner.open(make_settings(), kept_hashes=kept_hashes)
     assert runner.state.sha256 == {}  # its files are gone
@@ -1622,3 +1624,21 @@ async def test_restart_records_hashes_of_served_load(data_dir: Path, state: JobS
     runner = await JobRunner.open(make_settings(), kept_hashes=kept_hashes)
     assert hashed_for == ([state.generation] * 2 if hashed else [])
     assert runner.state.sha256 == store.read().sha256 == (found if hashed else {})
+
+
+async def test_restart_hash_failure(data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Check that a failure to record a served load's hashes at startup is logged, and the app starts all the same (S1).
+
+    As with a jobs volume whose directory can't be listed.
+    """
+    store = JobStore(data_dir / STATE_DB)
+    store.write(replace(READY, sha256={}))
+
+    def kept_hashes(directory: Path, kept: JobState) -> JobState:
+        raise PermissionError(errno.EACCES, "Permission denied", str(directory))
+
+    with caplog.at_level(logging.ERROR, logger="browl.jobs"):
+        runner = await JobRunner.open(make_settings(), kept_hashes=kept_hashes)
+    assert runner.state == store.read()
+    assert runner.state.sha256 == {}
+    assert caplog.messages == [f"Couldn't record the SHA-256 of load job {READY.generation}'s files"]

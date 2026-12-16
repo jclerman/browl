@@ -591,15 +591,14 @@ the files are the ones the load kept.
   imports stage, and `reasoned.ttl` at the end of the reasoning stage, each read once more in 1 MiB chunks
   (`file_sha256`): about 1–2 GB/s, a few seconds for NCBITaxon's reasoned Turtle. A rebuild after a restart keeps them,
   as it writes none of these files. A gzipped copy browl writes isn't hashed: its bytes follow from the file's (below).
-  A load stored before they were recorded (before schema version 12, as by 0.2.1) gets them at startup, before the app
-  serves anything: the worker that takes the job lock hashes the files the load kept, as the load would have, and
-  records them (`download.kept_hashes`), if the latest job is the served load, or failed in pre-caching (as a restart
-  may record it ready, App restart). The job state is the latest job's alone, so after a later job fails, the served
-  load's hashes can't be recorded; the site isn't available then anyway. A gzipped upload is then taken not to be one
-  gzip member, so it's compressed afresh for `Content-Encoding` (below). In a worker that read the state before they
-  were recorded, a download whose hash the state lacks, as also for a moment when another job has started since a
-  request passed the site's gate, serves "loading" (`NotCurrentError`), and the home page offers the files without
-  hashes.
+  At startup, before the app serves anything, the worker that takes the job lock hashes any kept file of the served
+  load whose hash the job state lacks (`download.kept_hashes`), as for a load stored before schema version 12 (by
+  0.2.1), and records it: a gzipped upload in one pass, which also records whether it's one gzip member. A file it
+  can't read is tried again at the next start, and a failure is logged without stopping the app. With several server
+  workers, an upload is refused meanwhile, as the job lock is held. A download whose hash the state lacks, as in a
+  worker that read the state before it was recorded, is sent without it (no `Repr-Digest`, and `FileResponse`'s own
+  `ETag`), with a warning; the home page then offers it without a hash. The job state is the latest job's alone, so
+  after a later job fails, the served load's hashes can't be recorded; the site isn't available then anyway.
 - **`ETag`s:** each is a strong tag naming the exact bytes sent, so a load that keeps a file with the same bytes keeps
   its tag, and a client's copy stays current across loads: a file sent as stored has its SHA-256 (`"<sha256>"`); bytes
   browl compresses, in a `.gz` form or with `Content-Encoding`, have the SHA-256 of what it compresses and `+gzip`

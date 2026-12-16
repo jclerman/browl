@@ -66,12 +66,12 @@ comments:
       sha256: >-
         The SHA-256 of each file the job kept to download (P-61), in hex, as a JSON object keyed by the file's name in
         the generation's directory, a gzipped upload's decompressed content under its name without '.gz'; '{}' until
-        the upload is stored. A served load stored before they were recorded gets them at startup (DESIGN.md 2.4,
-        Downloads).
+        the upload is stored. A served load that lacks one, as one stored before they were recorded, gets it at
+        startup (DESIGN.md 2.4, Downloads).
       single_gzip_member: >-
         1 if the upload is gzipped as one gzip member with no padding after it, which HTTP clients decode whole, so its
-        download may be sent as stored with Content-Encoding: gzip (P-61); else 0, as for a job stored before it was
-        recorded.
+        download may be sent as stored with Content-Encoding: gzip (P-61); else 0, as until it's recorded, with the
+        upload's SHA-256.
   - table: admin
     tableComment: >-
       Admins added in the UI (DESIGN.md 2.11): a signed-in user whose verified email is here, or in SEED_ADMINS, is an

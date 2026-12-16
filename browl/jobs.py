@@ -615,9 +615,10 @@ ReadyFunction = Callable[[JobContext], Awaitable[None]]
 """Work after a job is recorded ready, while the job lock is still held, e.g. deleting the previous generation's files.
 Its failure is logged; the job stays ready."""
 
-KeptHashes = Callable[[Path, JobState], Mapping[str, str]]
-"""Returns the SHA-256 of each file a load kept to download, by name (`JobContext.sha256`), given `DATA_DIR` and its job
-state (`browl.download.kept_hashes`)."""
+KeptHashes = Callable[[Path, JobState], JobState]
+"""Returns a load's job state with what it lacks of the SHA-256 of each file the load kept to download recorded
+(`JobContext.sha256`, and `JobContext.single_gzip_member` with the upload's), given `DATA_DIR` and the job state
+(`browl.download.kept_hashes`)."""
 
 
 class JobRunningError(RuntimeError):
@@ -1176,8 +1177,8 @@ def _recover(store: JobStore, lock: JobLock, data_dir: Path, kept_hashes: KeptHa
 
     The stage it was interrupted in gets no time: it ended at some unknown point before the restart, which would
     count the app's downtime. The tools' outbox is cleared of what the job left, so the next upload's space check
-    doesn't count it. A load stored before its files' hashes were recorded, by browl 0.2.1 or earlier, gets them from
-    `kept_hashes`, if given, so downloads have them (`_needs_hashes`).
+    doesn't count it. A served load that lacks a hash of a file it kept, as one stored by browl 0.2.1 or earlier, gets
+    it from `kept_hashes`, if given, so downloads have it (`_record_hashes`).
     """
     if not lock.acquire():
         return store.read()  # another server worker is running the job, or recovering it
@@ -1190,22 +1191,39 @@ def _recover(store: JobStore, lock: JobLock, data_dir: Path, kept_hashes: KeptHa
             seconds = {stage: time for stage, time in state.stage_seconds.items() if stage != state.stage}
             state = replace(state, stage_seconds=seconds)
             store.write(state)
-        if kept_hashes is not None and _needs_hashes(state) and (hashes := kept_hashes(data_dir, state)):
-            state = replace(state, sha256=dict(hashes))
-            store.write(state)
-            logger.info("Recorded the SHA-256 of load job %d's %s", state.generation, ", ".join(sorted(hashes)))
+        if kept_hashes is not None and _needs_hashes(state):
+            state = _record_hashes(store, state, data_dir, kept_hashes)
         return state
     finally:
         lock.release()
 
 
 def _needs_hashes(state: JobState) -> bool:
-    """Return whether the latest job has no hashes recorded, and its files are served, or may be after a restart.
+    """Return whether the latest job's files are served, or may be after a restart, so their hashes are needed.
 
     They are if it's the ready generation's job, or if it failed in pre-caching, which `_restart_state` may record
     ready. While another job is the latest, the ready generation's hashes can't be recorded: the state kept is the
     latest job's alone.
     """
-    if state.sha256 or state.generation is None:
+    if state.generation is None:
         return False
     return state.generation == state.ready_generation or state.failed_stage == Stage.PRE_CACHING
+
+
+def _record_hashes(store: JobStore, state: JobState, data_dir: Path, kept_hashes: KeptHashes) -> JobState:
+    """Return the job state with the hashes it lacked of its load's files (`kept_hashes`), storing it if there are any.
+
+    A file whose hash is missing (one that couldn't be read) is tried again at the next start. A failure is logged and
+    leaves the state as it was: the downloads lack those hashes, but the site starts.
+    """
+    try:
+        recorded = kept_hashes(data_dir, state)
+        if recorded == state:
+            return state
+        store.write(recorded)
+    except Exception:
+        logger.exception("Couldn't record the SHA-256 of load job %d's files", state.generation)
+        return state
+    added = ", ".join(sorted(recorded.sha256.keys() - state.sha256.keys()))
+    logger.info("Recorded the SHA-256 of load job %d's %s", state.generation, added)
+    return recorded
