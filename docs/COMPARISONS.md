@@ -51,7 +51,8 @@ Each cell gets a grade and a short description: what the tool does, in a few wor
 Rules:
 
 - **Built only.** A grade reflects the version measured (listed at the top), not plans. Where browl plans a feature,
-  the cell says "Planned" with its requirement ID (from [`DESIGN.md`](DESIGN.md)), after the grade.
+  the cell says "Planned" with its requirement or plan item's ID (from [`DESIGN.md`](DESIGN.md) or its issue), after
+  the grade.
 - **Actually tested.** Each grade is checked on the S-5b instances (a page, an API call, a screenshot), not taken from
   documentation alone. Each row links its evidence in one footnote, after the feature's name.
 - **Judgment calls are footnoted.** Where a grade could reasonably be one step higher or lower, the footnote says why
@@ -128,7 +129,7 @@ Screenshots and the accessibility audit's results are in `research/S-5/grading/`
 | <a id="e11"></a>E11 | Similar entities[^19] | A class page lists similar classes. | U-41 (Later) | ○ Not offered. Planned (U-41) | ◐ Built, from text embeddings, but needs an embedding service the S-5b stack lacks | |
 | <a id="e12"></a>E12 | RDF per entity[^20] | An entity's RDF (e.g. Turtle or RDF/XML) is available both by content negotiation at its URL and by a download link on its page; either alone is partial. | U-23 (Later) | ○ HTML only; no link. Planned (U-23) | ○ JSON only; no link | |
 | <a id="e13"></a>E13 | Ontology home page[^21] | The ontology's metadata, imports, counts, and how it was reasoned over. | U-1 | ● Metadata, annotations, imports, entity, axiom and triple counts, reasoner | ◐ Metadata, annotations and counts; no reasoning to report, and pizza's class count is wrong | |
-| <a id="e14"></a>E14 | License shown[^22] | The ontology's license (e.g. `dcterms:license`) is shown as its license on the home page, and returned by the API. | FAIR R1.1 | ◐ One annotation among the others, labeled "license" by its property; in the API by property IRI | ◐ One annotation among the others, labeled "license" by its property; in API v2 by property IRI, not in v1 | |
+| <a id="e14"></a>E14 | License shown[^22] | The ontology's license (e.g. `dcterms:license`) is shown as its license on the home page, and returned by the API. | FAIR R1.1 | ◐ One annotation among the others, labeled "license" by its property; in the API by property IRI. Planned (P-62) | ◐ One annotation among the others, labeled "license" by its property; in API v2 by property IRI, not in v1 | |
 
 [^9]: Uberon heart: browl at `/purl.obolibrary.org/obo/UBERON_0000948` under its `BASE_URL` (at the IRI itself when
     `BASE_URL` is the IRIs' base: O9); OLS4 at
@@ -372,7 +373,7 @@ Screenshots and the accessibility audit's results are in `research/S-5/grading/`
 | <a id="p3"></a>P3 | Light and dark themes[^45] | Both, following the system setting, with a switch. | browl | ● Light, dark or the system's, with a switch | ○ Light only | |
 | <a id="p4"></a>P4 | Small screens and print[^46] | Entity pages are usable on a phone and print legibly. | U-44 | ● A phone layout; prints in about 3 pages | ◐ Usable on a phone; prints the whole interface, about 14 pages | |
 | <a id="p5"></a>P5 | Language preference[^47] | Names are chosen by a configurable language ranking. | O-5 | ● `LANGUAGE_RANKING`, set by the operator | ◐ A visitor picks one language; no ranking or fallback | |
-| <a id="p6"></a>P6 | Indexable by search engines[^48] | Entity pages carry machine-readable markup (e.g. schema.org `DefinedTerm` as JSON-LD), and the site has a sitemap, so web search can find entities. | FAIR F4 | ○ No markup or sitemap; pages are server-rendered HTML, with titles | ○ No markup or sitemap; pages are built by JavaScript, then get titles and descriptions | |
+| <a id="p6"></a>P6 | Indexable by search engines[^48] | Entity pages carry machine-readable markup (e.g. schema.org `DefinedTerm` as JSON-LD), and the site has a sitemap, so web search can find entities. | FAIR F4 | ○ No markup or sitemap; pages are server-rendered HTML, with titles. Planned (P-63) | ○ No markup or sitemap; pages are built by JavaScript, then get titles and descriptions | |
 
 [^43]: Chromium with JavaScript off: browl's Uberon heart page, search results (193 for `heart`) and class tree all
     work, a node opening through its link; pizza's hash IRIs (`…/pizza.owl#Margherita`) need JavaScript, as U-17 allows.
