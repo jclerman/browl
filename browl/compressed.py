@@ -36,17 +36,39 @@ def plain_path(path: Path) -> Path:
     return path.with_suffix("") if is_gzipped(path) else path
 
 
-def open_file(path: Path) -> io.BufferedIOBase:
-    """Open a file to read, decompressing it if its name says it's gzipped.
+OPEN_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+"""How a job's file is opened to read (`open_file`)."""
 
-    A plain file may be one a tool wrote, such as an OFN upload converted to Turtle, or its imports listing; only the
-    app writes a gzipped one. So a plain file is opened refusing a symlink (`O_NOFOLLOW`), as defense in depth behind
-    the check of each output (`browl.outbox.move_output`), and with `O_NONBLOCK`, so a FIFO in its place fails the read
-    rather than blocking the open; it changes nothing for a regular file.
+
+def open_file(path: Path) -> io.BufferedIOBase:
+    """Open a job's file to read, decompressing it if its name says it's gzipped.
+
+    It's opened refusing a symlink (`O_NOFOLLOW`), as defense in depth behind the check of each tool's output
+    (`browl.outbox.move_output`) and of each download (`browl.download.find_file`), so a file swapped for a symlink
+    since its check isn't followed; and with `O_NONBLOCK`, so a FIFO in its place fails the read rather than blocking
+    the open. It changes nothing for a regular file.
+
+    Raises:
+        OSError: `ELOOP`, it's a symlink; or it can't be opened.
     """
-    if is_gzipped(path):
-        return gzip.open(path, "rb")
-    return open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb")
+    descriptor = os.open(path, OPEN_FLAGS)
+    return _GzipReader(descriptor) if is_gzipped(path) else open(descriptor, "rb")
+
+
+class _GzipReader(gzip.GzipFile):
+    """A gzipped file read decompressed, closing the file it reads when it's closed, as `GzipFile` doesn't."""
+
+    def __init__(self, descriptor: int) -> None:
+        """Read the file open at `descriptor`, which it takes over."""
+        self._raw = io.FileIO(descriptor)
+        super().__init__(fileobj=self._raw, mode="rb")
+
+    def close(self) -> None:
+        """Close it, and the file it reads."""
+        try:
+            super().close()
+        finally:
+            self._raw.close()
 
 
 class GunzipError(ValueError):

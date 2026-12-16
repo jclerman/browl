@@ -530,9 +530,11 @@ the files are the ones the load kept.
   the admin chose, and `converted.ttl` is a file the OWLAPI wrote, offered as its own version. Its URL stays the same
   from load to load, so it's the one to link to. A version the load doesn't have (`reasoned` without a reasoner,
   `uploaded-turtle` for an RDF upload), or whose file is gone, is 404, with a JSON `{"detail": …}` saying which. A file
-  that's a symlink off the jobs volume isn't served, as the stages don't load one (`check_job_file`), since the sandbox
-  writes there. A gzipped upload is looked for first: a plain file beside it is the reasoning stage's decompressed copy,
-  left if the app stopped before deleting it.
+  that's a symlink, or off the jobs volume, isn't served, as the stages don't load one (`check_job_file`); nor is a
+  `downloads/` directory that's a symlink read or written; and files are opened with `O_NOFOLLOW`, so one swapped
+  for a symlink since its check isn't followed. Only the app writes the jobs' directories (2.4, "The sandbox"), so
+  these are defense in depth. A gzipped upload is looked for first: a plain file beside it is the reasoning stage's
+  decompressed copy, left if the app stopped before deleting it.
 - **Imports** aren't bundled: a version keeps its `owl:imports`, which the home page lists. Merging them in, and
   converting a version to another syntax on request (closer to U-23's content negotiation), are out of scope; so are
   earlier generations' files, which each upload deletes, and downloads during a load, when the site serves "loading"
@@ -835,8 +837,8 @@ past the listing reaches no network and nothing secret; the job fails, naming it
     with one link. It moves it into the job's directory with `rename()`: atomic, no copy, so peak disk use doesn't
     grow, and nothing followed. Then, where only the app writes, it checks it again, as the sandbox could have swapped
     it in between. Anything else fails the stage, naming the file, and is removed, so nothing is loaded or served from
-    it. Python opens of a job's plain files (the imports listing, the prefixes read from a converted upload) add
-    `O_NOFOLLOW`, as defense in depth.
+    it. Python opens of a job's files (the imports listing, the prefixes read from a converted upload, downloads)
+    add `O_NOFOLLOW`, as defense in depth.
   - The app empties `outbox/` (storage table) but never removes it: the sandbox's mount would then hold a directory no
     longer on the volume. It also empties it at startup after an interrupted job. As the sandbox runs as the app's
     user, it can set modes that stop the removal; the app restores them, removing relative to directory descriptors

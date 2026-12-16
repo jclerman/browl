@@ -2,6 +2,7 @@
 
 import base64
 import contextlib
+import errno
 import functools
 import logging
 import os
@@ -9,11 +10,12 @@ import string
 import tempfile
 import threading
 import zlib
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from email.utils import formatdate
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
+from stat import S_ISDIR, S_ISREG
 from typing import IO, Annotated, Any, Protocol
 from urllib.parse import urlsplit
 
@@ -27,7 +29,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.staticfiles import StaticFiles
 from starlette.types import Receive, Scope, Send
 
-from browl.compressed import GZIP_SUFFIX, GZIP_WBITS, is_gzipped, open_file, plain_path
+from browl.compressed import GZIP_SUFFIX, GZIP_WBITS, OPEN_FLAGS, is_gzipped, open_file, plain_path
 from browl.derived import Meta, read_meta
 from browl.documented import Documented
 from browl.durable import replace_durably
@@ -237,8 +239,8 @@ def served_version(meta: Meta) -> DownloadVersion:
 def find_file(data_dir: Path, meta: Meta, version: DownloadVersion, state: JobState | None = None) -> OntologyFile:
     """Return a version's file of the ready generation's load, with what the load recorded of it, given the job state.
 
-    Like the stages, it follows no symlink off the jobs volume (`browl.upload.check_job_file`), as the sandbox writes
-    there. It reads the file system, so run it in a thread.
+    Like the stages, it refuses a symlink, or a file off the jobs volume (`browl.upload.check_job_file`), as defense in
+    depth: only the app writes the jobs' directories. It reads the file system, so run it in a thread.
 
     Raises:
         DownloadNotFoundError: The version doesn't exist for this load, or its file is gone.
@@ -338,8 +340,10 @@ def _checked(
     """
     try:
         check_job_file(data_dir, path)
-        resolved = path.resolve()
-        stat = resolved.stat()
+        resolved = path.parent.resolve() / path.name  # following no symlink the file is swapped for since its check
+        stat = resolved.lstat()
+        if not S_ISREG(stat.st_mode):
+            raise StageError(f"{path.name} isn't a regular file")
     except StageError:
         if path.is_symlink():
             logger.warning("Not serving %s, which isn't a regular file on the jobs volume", path)
@@ -576,6 +580,8 @@ async def _gzipped(
 
     def cached() -> os.stat_result | None:
         try:
+            if not _is_directory(cache.parent):
+                return None
             check_job_file(data_dir, cache)
             return cache.stat()
         except (StageError, FileNotFoundError):
@@ -640,7 +646,10 @@ class _CachingCompressor:
             return
         try:
             cache.parent.mkdir(exist_ok=True)
-            if free_bytes(cache.parent) - FREE_SPACE_MARGIN_BYTES >= source.stat().st_size:
+            if not _is_directory(cache.parent):
+                logger.warning("Not keeping %s: %s isn't a directory", cache, cache.parent)
+                self._drop_cache()
+            elif free_bytes(cache.parent) - FREE_SPACE_MARGIN_BYTES >= source.stat().st_size:
                 self._temp, self._temp_path = _temporary(cache)
             else:
                 logger.warning("Not keeping %s: the jobs volume is short of space", cache)
@@ -705,14 +714,53 @@ class _CachingCompressor:
             self._writer = False
 
 
+def _is_directory(path: Path) -> bool:
+    """Return whether a path is a directory, not a symlink to one."""
+    try:
+        return S_ISDIR(path.lstat().st_mode)
+    except FileNotFoundError:
+        return False
+
+
+def _open_no_follow(path: str, flags: int) -> int:
+    """Open a file as `open()`'s opener, refusing a symlink (`browl.compressed.OPEN_FLAGS`)."""
+    return os.open(path, flags | OPEN_FLAGS)
+
+
+_PATHSEND = "http.response.pathsend"
+"""The ASGI extension by which a server sends a file given its path, opening it itself."""
+
+
 class _FileResponse(FileResponse):
-    """Starlette's `FileResponse` without its own `ETag`, made from the file's time and size: only browl's, if any."""
+    """Starlette's `FileResponse` without its own `ETag`, made from the file's time and size: only browl's, if any.
+
+    It opens the file refusing a symlink, as `browl.compressed.open_file` does, so a file swapped for one since it was
+    checked isn't followed; the error then ends the response, as for a file deleted since. For the same reason it never
+    hands the path to the server to send (`_PATHSEND`).
+    """
 
     def __init__(self, path: Path, headers: dict[str, str], media_type: str, stat_result: os.stat_result) -> None:
         """Make the response."""
         super().__init__(path, headers=headers, media_type=media_type, stat_result=stat_result)
         if "ETag" not in headers:
             del self.headers["etag"]
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Send the response, without offering the server the path."""
+        extensions = scope.get("extensions") or {}
+        if _PATHSEND in extensions:
+            scope = {**scope, "extensions": {name: value for name, value in extensions.items() if name != _PATHSEND}}
+        await super().__call__(scope, receive, send)
+
+    @contextlib.asynccontextmanager
+    async def _open_file(self) -> AsyncIterator[anyio.AsyncFile[bytes]]:
+        """Open the file as Starlette does, but refusing a symlink."""
+        file = await anyio.open_file(self.path, "rb", opener=_open_no_follow)
+        try:
+            yield file
+        finally:
+            with anyio.CancelScope(shield=True):
+                await file.aclose()
 
     def _should_use_range(self, http_if_range: str) -> bool:
         """Return whether `If-Range` matches, as Starlette's check does, but allowing for no `ETag`."""
@@ -735,7 +783,7 @@ class _StreamedResponse(Response):
 
     Args:
         open_stream: Opens the stream, in a thread.
-        gone: The 404's detail if the file is gone when it's opened.
+        gone: The 404's detail if the file is gone, or is a symlink, when it's opened.
         headers: The response's headers.
         media_type: Its media type.
     """
@@ -758,7 +806,11 @@ class _StreamedResponse(Response):
         limiter: anyio.CapacityLimiter = scope["app"].state.download_streams
         try:
             stream = await anyio.to_thread.run_sync(self._open, limiter=limiter)
-        except FileNotFoundError:  # deleted since it was found, as a new upload deletes it
+        except OSError as error:
+            if error.errno == errno.ELOOP:  # swapped for a symlink since it was found
+                logger.warning("Not serving %s, which isn't a regular file on the jobs volume", error.filename)
+            elif not isinstance(error, FileNotFoundError):  # else deleted since, as a new upload deletes it
+                raise
             await JSONResponse({"detail": self._gone}, status.HTTP_404_NOT_FOUND)(scope, receive, send)
             return
         try:

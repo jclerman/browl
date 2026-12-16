@@ -1087,3 +1087,143 @@ def test_copy_deleted_before_opened(monkeypatch: pytest.MonkeyPatch) -> None:
         response = client.get(f"{DOWNLOAD}/served.gz")
     assert response.status_code == 200
     assert gzip.decompress(response.content) == TURTLE
+
+
+def swap_for_symlink(path: Path) -> None:
+    """Replace a file with a symlink to a secret beside it, as code with write access could between check and open."""
+    secret = path.with_name("secret")
+    secret.write_bytes(b"secret")
+    path.unlink()
+    path.symlink_to(secret)
+
+
+@pytest.mark.parametrize(
+    ("files", "path", "headers"),
+    [
+        ({"ontology.ttl.gz": gzip.compress(TURTLE)}, "served", IDENTITY),  # decompressed as it's sent
+        ({"ontology.ttl": TURTLE}, "served", GZIP),  # compressed as it's sent
+    ],
+    ids=["decompressed", "compressed"],
+)
+def test_streamed_symlink_after_check(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, files: dict[str, bytes], path: str, headers: Any
+) -> None:
+    """Check that a file swapped for a symlink between its check and its open isn't followed (M1): 404, logged."""
+    found = browl.download.find_file
+
+    def find_then_swap(*args: Any) -> Any:
+        file = found(*args)
+        swap_for_symlink(file.path)
+        return file
+
+    with serving(files) as client:
+        monkeypatch.setattr(browl.download, "find_file", find_then_swap)
+        with caplog.at_level(logging.WARNING, logger="browl.download"):
+            response = client.get(f"{DOWNLOAD}/{path}", headers=headers)
+        name = uploads(client) / next(iter(files))
+    assert response.status_code == 404
+    assert response.json() == {"detail": "The uploaded version of this load is no longer on the server."}
+    assert [record.getMessage() for record in caplog.records] == [
+        f"Not serving {name}, which isn't a regular file on the jobs volume"
+    ]
+
+
+@pytest.mark.parametrize("cached", [False, True], ids=["file", "copy"])
+def test_sent_symlink_after_check(monkeypatch: pytest.MonkeyPatch, cached: bool) -> None:
+    """Check that a file sent as it is, or a kept gzipped copy, swapped for a symlink since its check, isn't followed.
+
+    As for a file deleted since (`test_deleted_before_opened`), the error ends the response, which has started.
+    """
+    with serving({"ontology.ttl": TURTLE}) as client:
+        client.get(f"{DOWNLOAD}/served.gz")  # keeps the copy
+        copy = uploads(client) / CACHE_DIR / "ontology.ttl.gz"
+        if cached:
+            checked = browl.download.check_job_file
+
+            def check_then_swap(data_dir: Path, path: Path) -> None:
+                checked(data_dir, path)
+                if path == copy:
+                    swap_for_symlink(path)
+
+            monkeypatch.setattr(browl.download, "check_job_file", check_then_swap)
+        else:
+            found = browl.download.find_file
+            monkeypatch.setattr(browl.download, "find_file", lambda *args: swap(found(*args)))
+        with pytest.raises(OSError) as raised:
+            client.get(f"{DOWNLOAD}/served{'.gz' if cached else ''}", headers=IDENTITY)
+    assert raised.value.errno == errno.ELOOP
+    assert copy.is_symlink() is cached
+
+
+def test_symlink_while_checked(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """Check that a file swapped for a symlink just after its check isn't resolved to the symlink's target: 404."""
+    checked = browl.download.check_job_file
+
+    def check_then_swap(data_dir: Path, path: Path) -> None:
+        checked(data_dir, path)
+        swap_for_symlink(path)
+
+    with serving({"ontology.ttl": TURTLE}) as client:
+        monkeypatch.setattr(browl.download, "check_job_file", check_then_swap)
+        with caplog.at_level(logging.WARNING, logger="browl.download"):
+            response = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
+        name = uploads(client) / "ontology.ttl"
+    assert response.status_code == 404
+    assert [record.getMessage() for record in caplog.records] == [
+        f"Not serving {name}, which isn't a regular file on the jobs volume"
+    ]
+
+
+def swap(file: Any) -> Any:
+    """Swap a found file for a symlink (`swap_for_symlink`), returning it."""
+    swap_for_symlink(file.path)
+    return file
+
+
+def test_symlinked_copies_directory(caplog: pytest.LogCaptureFixture) -> None:
+    """Check that a `downloads/` directory that's a symlink is neither read nor written (S1, C4): compressed afresh."""
+    with serving({"ontology.ttl": TURTLE}) as client:
+        directory = uploads(client)
+        elsewhere = directory.parent / "elsewhere"  # on the jobs volume, so only the directory's own check stops it
+        elsewhere.mkdir()
+        (elsewhere / "ontology.ttl.gz").write_bytes(gzip.compress(b"planted"))
+        (directory / CACHE_DIR).symlink_to(elsewhere)
+        with caplog.at_level(logging.WARNING, logger="browl.download"):
+            response = client.get(f"{DOWNLOAD}/served.gz")
+    assert gzip.decompress(response.content) == TURTLE
+    assert [path.name for path in elsewhere.iterdir()] == ["ontology.ttl.gz"]  # nothing written there
+    assert gzip.decompress((elsewhere / "ontology.ttl.gz").read_bytes()) == b"planted"
+    assert [record.getMessage() for record in caplog.records] == [
+        f"Not keeping {directory / CACHE_DIR / 'ontology.ttl.gz'}: {directory / CACHE_DIR} isn't a directory"
+    ]
+
+
+def test_no_pathsend(tmp_path: Path) -> None:
+    """Check that a file sent as it is is read by the app, refusing a symlink, never handed to the server by path."""
+    path = tmp_path / "ontology.ttl"
+    path.write_bytes(TURTLE)
+    response = browl.download._FileResponse(path, {}, "text/turtle", path.stat())
+    scope = {"type": "http", "method": "GET", "headers": [], "extensions": {"http.response.pathsend": {}}}
+    sent: list[Any] = []
+
+    async def receive() -> Any:
+        await anyio.sleep_forever()
+
+    async def send(message: Any) -> None:
+        sent.append(message)
+
+    anyio.run(response, scope, receive, send)
+    assert [message["type"] for message in sent] == ["http.response.start", "http.response.body"]
+    assert sent[1]["body"] == TURTLE
+
+
+def test_stream_open_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a stream's file that can't be opened, other than being gone or a symlink, is an error, not 404."""
+
+    def refused(path: Path) -> Any:
+        raise PermissionError(errno.EACCES, "Permission denied", str(path))
+
+    with serving({"ontology.ttl": TURTLE}) as client:
+        monkeypatch.setattr(browl.download, "open_file", refused)
+        with pytest.raises(PermissionError):
+            client.get(f"{DOWNLOAD}/served", headers=GZIP)
