@@ -22,7 +22,7 @@ from fastapi import FastAPI, Request
 from rdflib import Graph
 
 import browl.precache.stage
-from browl import derived, usage_tables
+from browl import derived, durable, usage_tables
 from browl.annotation_properties import ANNOTATION_PROPERTY
 from browl.derived import EntityType, Meta, NotCurrentError, derived_path, entities_at, read_meta
 from browl.fuseki import END_VARIABLE, TSV, UNION_GRAPHS, FusekiClient, SparqlError
@@ -486,7 +486,7 @@ async def test_build_cancelled_at_end(
     So the end can't outlive the job lock. The database it swapped in is whole; if the end fails, that's logged.
     """
     renaming, release = threading.Event(), threading.Event()
-    rename = derived.os.replace
+    rename = durable.os.replace
 
     def blocked(source: Path, target: Path) -> None:
         renaming.set()
@@ -495,7 +495,7 @@ async def test_build_cancelled_at_end(
             raise OSError("disk gone")
         rename(source, target)
 
-    monkeypatch.setattr(derived.os, "replace", blocked)
+    monkeypatch.setattr(durable.os, "replace", blocked)
 
     async def run() -> None:
         async with build(settings.data_dir, Meta(2, Reasoner.NONE, LOADED_AT), build_keys(settings, HOOKS)):
@@ -524,7 +524,7 @@ async def test_build_failure_at_swap(settings: Settings, monkeypatch: pytest.Mon
     def fail(*args: object) -> None:
         raise OSError("disk gone")
 
-    monkeypatch.setattr(derived.os, "replace", fail)
+    monkeypatch.setattr(durable.os, "replace", fail)
     with pytest.raises(OSError, match="disk gone"):
         async with build(settings.data_dir, Meta(2, Reasoner.NONE, LOADED_AT), build_keys(settings, HOOKS)):
             pass
@@ -957,14 +957,14 @@ async def test_restart_rebuild_shutdown_during_swap(settings: Settings, monkeypa
     """
     JobStore(settings.data_dir / STATE_DB).write(READY)
     renaming, release = threading.Event(), threading.Event()
-    rename = derived.os.replace
+    rename = durable.os.replace
 
     def blocked(source: Path, target: Path) -> None:
         renaming.set()
         release.wait(10)
         rename(source, target)
 
-    monkeypatch.setattr(derived.os, "replace", blocked)
+    monkeypatch.setattr(durable.os, "replace", blocked)
     current = functools.partial(derived.is_current, settings.data_dir, keys=build_keys(settings, HOOKS))
     async with fuseki() as http:
         function = functools.partial(pre_cache, http=http)

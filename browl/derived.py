@@ -9,7 +9,6 @@ code computes (`connect`, `browl.precache.keys`); otherwise it's rebuilt. On Lin
 
 import asyncio
 import logging
-import os
 import sqlite3
 import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -21,6 +20,7 @@ from typing import TYPE_CHECKING
 
 from pydantic.dataclasses import dataclass as validated_dataclass
 
+from browl.durable import replace_durably
 from browl.jobtypes import Reasoner
 
 if TYPE_CHECKING:
@@ -451,12 +451,10 @@ def build(data_dir: Path, meta: Meta, keys: Mapping[str, str]) -> Iterator[sqlit
             for group in INDEXES:
                 create_indexes(connection, group)
             connection.executescript("PRAGMA analysis_limit = 1000; ANALYZE;")
-        _fsync(temp)
-        os.replace(temp, path)
+        replace_durably(temp, path)
     except BaseException:
         temp.unlink(missing_ok=True)
         raise
-    _fsync(path.parent)
     logger.info("Built the derived database for generation %d", meta.generation)
 
 
@@ -476,14 +474,6 @@ def create_indexes(connection: sqlite3.Connection, group: str) -> None:
             raise ValueError(f"the derived database has no table {group!r}")
     for statement in INDEXES.get(group, ()):
         connection.execute(statement)  # IF NOT EXISTS: the build creates any not yet created at its end
-
-
-def _fsync(path: Path) -> None:
-    descriptor = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
 
 
 def remove_others(data_dir: Path, keep: int) -> None:

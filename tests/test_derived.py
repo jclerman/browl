@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 import browl.derived
+import browl.durable
 from browl.derived import (
     DERIVED_DIR,
     DerivedReader,
@@ -312,7 +313,7 @@ def test_failed_rename_leaves_no_temp(tmp_path: Path, monkeypatch: pytest.Monkey
     def fail(*args: object) -> None:
         raise OSError("rename failed")
 
-    monkeypatch.setattr(browl.derived.os, "replace", fail)
+    monkeypatch.setattr(browl.durable.os, "replace", fail)
     with pytest.raises(OSError, match="rename failed"):
         make(tmp_path, 1)
     assert list((tmp_path / DERIVED_DIR).iterdir()) == []
