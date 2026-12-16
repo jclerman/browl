@@ -27,8 +27,9 @@ from browl.download import (
     _CachingCompressor,
     accepts_gzip,
     download_name,
+    kept_hashes,
 )
-from browl.jobs import JobState, Stage, StageFunction
+from browl.jobs import JOB_LOCK, STATE_DB, JobLock, JobState, JobStore, Stage, StageFunction
 from browl.jobtypes import ImportResult, Reasoner
 from browl.upload import Syntax
 from tests.helpers import TestClient, derived_stage, make_app
@@ -494,9 +495,8 @@ def test_symlink_not_followed(tmp_path: Path, caplog: pytest.LogCaptureFixture) 
     """Check that a symlink off the jobs volume, as the sandbox could plant, isn't served, and is logged."""
     secret = tmp_path / "secret.txt"
     secret.write_bytes(b"secret")
-    with serving({}, Reasoner.ELK) as client:
+    with serving({"ontology.ttl": TURTLE}, Reasoner.ELK) as client:
         directory = uploads(client)
-        (directory / "ontology.ttl").write_bytes(TURTLE)
         (directory / "reasoned.ttl").symlink_to(secret)
         (directory / CACHE_DIR).mkdir()
         (directory / CACHE_DIR / "ontology.ttl.gz").symlink_to(secret)
@@ -849,55 +849,140 @@ def test_published_hashes() -> None:
     assert [each["gzipped"] for each in offered] == [False, True, False]
 
 
-def test_no_hashes() -> None:
-    """Check that a load stored before hashes were recorded still serves, with no `ETag` of browl's, and none published.
+def recorded(files: dict[str, bytes]) -> dict[str, str]:
+    """Return the hashes a load that kept these files records (`files_stage`), a gzipped one's decompressed too."""
+    hashes = {name: sha(content) for name, content in files.items()}
+    hashes |= {
+        plain_path(Path(name)).name: sha(gzip.decompress(content))
+        for name, content in files.items()
+        if name.endswith(".gz")
+    }
+    return hashes
 
-    A file sent from disk has Starlette's `ETag`, from its time and size, which `If-Range` matches but browl's
-    `If-None-Match` check doesn't; a streamed one has none. `If-Modified-Since` still gets 304; `If-None-Match` gets
-    200, but `*` matches. A gzipped upload, not recorded as a single gzip member, is compressed afresh for
-    `Content-Encoding`, then its kept copy is sent.
+
+@pytest.mark.parametrize(
+    ("files", "reasoner", "served"),
+    [
+        ({"ontology.ttl": TURTLE}, Reasoner.NONE, TURTLE),
+        ({"ontology.rdf.gz": gzip.compress(RDF_XML)}, Reasoner.NONE, RDF_XML),
+        ({"ontology.ofn": OFN, "converted.ttl": TURTLE}, Reasoner.NONE, OFN),
+        (
+            {"ontology.ofn.gz": gzip.compress(OFN), "converted.ttl": TURTLE, "reasoned.ttl": REASONED},
+            Reasoner.ELK,
+            REASONED,
+        ),
+    ],
+    ids=["turtle", "gzipped", "ofn", "reasoned"],
+)
+def test_restart_records_hashes(
+    caplog: pytest.LogCaptureFixture, files: dict[str, bytes], reasoner: Reasoner, served: bytes
+) -> None:
+    """Check that a restart records the hashes of a load stored before they were, as the load would have, for downloads.
+
+    Its `single_gzip_member` stays False, so a gzipped upload is compressed afresh for `Content-Encoding`.
     """
-    stored = gzip.compress(TURTLE, mtime=0)
-    since = {"If-Modified-Since": "Tue, 17 Nov 2026 00:00:00 GMT"}
-    with serving({"ontology.ttl.gz": stored}, hashed=False) as client:
+    with serving(files, reasoner, hashed=False) as client:
         assert client.app.state.jobs.state.sha256 == {}
-        for path, headers, sent, from_disk in [
-            ("served", IDENTITY, TURTLE, False),  # decompressed as it's sent
-            ("served", GZIP, None, False),  # compressed as it's sent, keeping a copy
-            ("served", GZIP, None, True),  # the kept copy
-            ("served.gz", {}, stored, True),  # as stored
-        ]:
-            response, body = raw(client, f"{DOWNLOAD}/{path}", headers)
-            assert body == sent if sent is not None else gzip.decompress(body) == TURTLE
-            assert ("etag" in response.headers) is from_disk
-            assert "repr-digest" not in response.headers
-            assert response.headers["last-modified"] == "Tue, 17 Nov 2026 00:00:00 GMT"
-            assert client.get(f"{DOWNLOAD}/{path}", headers={**headers, **since}).status_code == 304
-            for match, status in [('"other"', 200), (response.headers.get("etag", '"none"'), 200), ("*", 304)]:
-                conditions = {**headers, **since, "If-None-Match": match}
-                assert client.get(f"{DOWNLOAD}/{path}", headers=conditions).status_code == status
-        etag = client.head(f"{DOWNLOAD}/served.gz").headers["etag"]
-        for validator, status in [("Tue, 17 Nov 2026 00:00:00 GMT", 206), (etag, 206), ('"other"', 200)]:
-            ranged = client.get(f"{DOWNLOAD}/served.gz", headers={"Range": "bytes=0-9", "If-Range": validator})
-            assert ranged.status_code == status
-            assert ranged.headers["etag"] == etag
-        assert [(each["sha256"], each["gzip_sha256"]) for each in downloads(client)] == [(None, None)]
-        assert "SHA-256" not in client.get(PAGE).text
-
-
-def test_hashes_of_another_job(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that the job state's hashes are used only if it's the served generation's."""
-    with serving({"ontology.ttl": TURTLE}) as client:
+    with caplog.at_level(logging.INFO, logger="browl.jobs"), TestClient(make_app()) as client:
         state: JobState = client.app.state.jobs.state
-        other = dataclasses.replace(state, generation=2, sha256={"ontology.ttl": sha(b"other")})
+        assert state.sha256 == recorded(files)
+        assert not state.single_gzip_member
+        response = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
+        assert response.content == served
+        check_validators(response, tag(served))
+        assert (
+            response.headers["repr-digest"] == f"sha-256=:{base64.b64encode(hashlib.sha256(served).digest()).decode()}:"
+        )
+        offered = downloads(client)
+        assert offered[0]["sha256"] == sha(served)
+        assert {each["sha256"] for each in offered} <= set(recorded(files).values())
+    names = ", ".join(sorted(recorded(files)))
+    assert f"Recorded the SHA-256 of load job 1's {names}" in caplog.messages
+
+
+def test_restart_records_hashes_of_files_left() -> None:
+    """Check that a restart records the hashes of the load's files that are left; a missing one's download is 404."""
+    with serving({"ontology.ttl": TURTLE, "reasoned.ttl": REASONED}, Reasoner.ELK, hashed=False) as client:
+        (uploads(client) / "reasoned.ttl").unlink()
+    with TestClient(make_app()) as client:
+        assert client.app.state.jobs.state.sha256 == {"ontology.ttl": sha(TURTLE)}
+        assert client.get(f"{DOWNLOAD}/served").status_code == 404
+        assert client.get(f"{DOWNLOAD}/uploaded", headers=IDENTITY).headers["etag"] == tag(TURTLE)
+
+
+def test_kept_hashes_unreadable(data_dir: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Check that a file that isn't a regular file, or can't be read whole, isn't hashed, and is logged."""
+    directory = data_dir / "uploads" / "1"
+    directory.mkdir(parents=True)
+    (directory / "ontology.ttl.gz").write_bytes(GZIPPED_TURTLE[:-10])  # cut short
+    (tmp_path / "secret.txt").write_bytes(b"secret")
+    (directory / "reasoned.ttl").symlink_to(tmp_path / "secret.txt")
+    with caplog.at_level(logging.WARNING, logger="browl.download"):
+        assert kept_hashes(data_dir, JobState(generation=1, reasoner=Reasoner.ELK)) == {}
+    assert [record.getMessage() for record in caplog.records] == [
+        f"Couldn't hash {directory / 'ontology.ttl.gz'}",
+        f"Not hashing {directory / 'reasoned.ttl'}: reasoned.ttl is a symlink, not a regular file",
+    ]
+
+
+def test_restart_keeps_hashes() -> None:
+    """Check that a restart leaves the hashes a load recorded, and records them only for one that recorded none."""
+    with serving({"ontology.ttl": TURTLE}) as client:
+        store = JobStore(client.app.state.settings.data_dir / STATE_DB)
+        store.write(dataclasses.replace(client.app.state.jobs.state, sha256={"ontology.ttl": sha(b"other")}))
+    with TestClient(make_app()) as client:
+        assert client.app.state.jobs.state.sha256 == {"ontology.ttl": sha(b"other")}
+        store.write(dataclasses.replace(client.app.state.jobs.state, sha256={}))
+    with TestClient(make_app()) as client:
+        assert client.app.state.jobs.state.sha256 == {"ontology.ttl": sha(TURTLE)}
+
+
+def test_restart_lock_held() -> None:
+    """Check that a worker that can't take the job lock records no hashes; the next start that takes it does.
+
+    Meanwhile its downloads are "loading", as while another worker records them.
+    """
+    with serving({"ontology.ttl": TURTLE}, hashed=False) as client:
+        data_dir = client.app.state.settings.data_dir
+    other = JobLock(data_dir / JOB_LOCK)
+    assert other.acquire()
+    try:
+        with TestClient(make_app()) as client:
+            assert client.app.state.jobs.state.sha256 == {}
+            response = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
+            assert response.status_code == 503
+            assert "text/html" in response.headers["content-type"]
+    finally:
+        other.release()
+    with TestClient(make_app()) as client:
+        assert client.get(f"{DOWNLOAD}/served", headers=IDENTITY).headers["etag"] == tag(TURTLE)
+
+
+@pytest.mark.parametrize("path", ["served", "served.gz"])
+@pytest.mark.parametrize(
+    "other",
+    [{"generation": 2, "sha256": {"ontology.ttl": sha(b"other")}}, {"sha256": {}}],
+    ids=["another-job", "unrecorded"],
+)
+def test_hashes_of_another_job(monkeypatch: pytest.MonkeyPatch, path: str, other: dict[str, Any]) -> None:
+    """Check that a download is "loading" if the job state has no hash of the served generation's file.
+
+    The home page then offers the files without hashes. That happens for a moment when another job has started since
+    a request passed the site's gate, or while another server worker records a load's hashes at startup.
+    """
+    with serving({"ontology.ttl": TURTLE}) as client:
+        state = dataclasses.replace(client.app.state.jobs.state, **other)
 
         async def current() -> JobState:
-            return other
+            return state
 
         monkeypatch.setattr(client.app.state.jobs, "current", current)
-        response = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
-    assert response.headers["etag"] not in (tag(TURTLE), tag(b"other"))  # Starlette's, from the file's time and size
-    assert "repr-digest" not in response.headers
+        response = client.get(f"{DOWNLOAD}/{path}", headers=IDENTITY)
+        assert [(each["sha256"], each["gzip_sha256"]) for each in downloads(client)] == [(None, None)]
+        assert "SHA-256" not in client.get(PAGE).text
+    assert response.status_code == 503
+    assert response.headers["retry-after"]
+    assert "etag" not in response.headers
 
 
 def test_ranges_with_hash_etag() -> None:

@@ -453,9 +453,9 @@ server worker reports it consistently. _(Q7b, Q14a)_ It's kept in `DATA_DIR/stat
 separate from the derived one, which records its schema version and migrates forward from it (its tables are in
 [`SCHEMA.md`](SCHEMA.md)); the `admin` table ([2.11](#211-authentication-and-admins)) goes there too. Each job gets the
 next generation number, and the database also records the generation of the last job that reached ready. No job
-survives a restart: at startup, a job recorded as running is marked failed ("interrupted by restart"). The upload
-handler starts the job and streams the file within the uploading stage; the remaining stages then run in the
-background (P-5).
+survives a restart: at startup, a job recorded as running is marked failed ("interrupted by restart"). Startup also
+records the download hashes of a load stored before they were (Downloads, Hashes). The upload handler starts the job
+and streams the file within the uploading stage; the remaining stages then run in the background (P-5).
 
 The database is the job state's source of truth, so nothing here ties browl to one worker (P-5):
 
@@ -586,6 +586,15 @@ the files are the ones the load kept.
   imports stage, and `reasoned.ttl` at the end of the reasoning stage, each read once more in 1 MiB chunks
   (`file_sha256`): about 1–2 GB/s, a few seconds for NCBITaxon's reasoned Turtle. A rebuild after a restart keeps them,
   as it writes none of these files. A gzipped copy browl writes isn't hashed: its bytes follow from the file's (below).
+  A load stored before they were recorded (before schema version 12, as by 0.2.1) gets them at startup, before the app
+  serves anything: the worker that takes the job lock hashes the files the load kept, as the load would have, and
+  records them (`download.kept_hashes`), if the latest job is the served load, or failed in pre-caching (as a restart
+  may record it ready, App restart). The job state is the latest job's alone, so after a later job fails, the served
+  load's hashes can't be recorded; the site isn't available then anyway. A gzipped upload is then taken not to be one
+  gzip member, so it's compressed afresh for `Content-Encoding` (below). In a worker that read the state before they
+  were recorded, a download whose hash the state lacks, as also for a moment when another job has started since a
+  request passed the site's gate, serves "loading" (`NotCurrentError`), and the home page offers the files without
+  hashes.
 - **`ETag`s:** each is a strong tag naming the exact bytes sent, so a load that keeps a file with the same bytes keeps
   its tag, and a client's copy stays current across loads: a file sent as stored has its SHA-256 (`"<sha256>"`); bytes
   browl compresses, in a `.gz` form or with `Content-Encoding`, have the SHA-256 of what it compresses and `+gzip`
@@ -594,10 +603,7 @@ the files are the ones the load kept.
   (a `.gz` form, and its plain form with `Content-Encoding`) have the same one. `+gzip` needs compressing to be
   deterministic, so it is: a fixed level and header, from zlib. A zlib upgrade that changed its output could make a
   tag name other bytes only for a stream whose copy couldn't be kept. When the sent bytes are a file's own,
-  `Repr-Digest` (RFC 9530) gives their SHA-256 too, for a client to check. A load whose job state records no hashes
-  (one stored before schema version 12) has no `ETag`s of browl's and publishes no hash; `Last-Modified` still gives
-  304s, and the next load records them. Meanwhile a file sent from disk has `FileResponse`'s own `ETag`, from its time
-  and size, which `If-Range` matches but browl's `If-None-Match` check doesn't; a streamed one has none.
+  `Repr-Digest` (RFC 9530) gives their SHA-256 too, for a client to check.
 - **304 Not Modified:** for every version and form, `GET` and `HEAD`, a request whose `If-None-Match` matches the `ETag`
   gets 304, with no body and the 200's `ETag`, `Last-Modified`, `Cache-Control` and `Vary`. The check is Starlette's
   (`StaticFiles.is_not_modified`), so browl parses no header itself: `If-None-Match` takes precedence over

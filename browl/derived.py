@@ -376,7 +376,10 @@ def is_hash_prefix(connection: sqlite3.Connection, path: str) -> bool:
 
 
 class NotCurrentError(Exception):
-    """The derived database for a generation is missing, unreadable, or built for another generation or build keys."""
+    """The derived database for a generation is missing, unreadable, or built for another generation or build keys.
+
+    A download raises it too, for a file whose hash the job state lacks (`browl.download`).
+    """
 
 
 def ready_generation(state: "JobState") -> int:

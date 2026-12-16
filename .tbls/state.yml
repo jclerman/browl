@@ -65,8 +65,9 @@ comments:
         until the imports stage has listed them, or if they're more than 10,000.
       sha256: >-
         The SHA-256 of each file the job kept to download (P-61), in hex, as a JSON object keyed by the file's name in
-        the generation's directory, a gzipped upload's decompressed content under its name without '.gz'; '{}' for a
-        job stored before they were recorded, and until the upload is stored.
+        the generation's directory, a gzipped upload's decompressed content under its name without '.gz'; '{}' until
+        the upload is stored. A served load stored before they were recorded gets them at startup (DESIGN.md 2.4,
+        Downloads).
       single_gzip_member: >-
         1 if the upload is gzipped as one gzip member with no padding after it, which HTTP clients decode whole, so its
         download may be sent as stored with Content-Encoding: gzip (P-61); else 0, as for a job stored before it was

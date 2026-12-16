@@ -1587,3 +1587,38 @@ def test_state_entering_and_failed() -> None:
         Stage.IMPORTS,
         Stage.REASONING,
     }  # ready's time isn't recorded, so Publish shows none
+
+
+@pytest.mark.parametrize(
+    ("state", "hashed"),
+    [
+        pytest.param(READY, True, id="ready"),
+        pytest.param(FAILED_LOAD, True, id="failed in pre-caching"),
+        pytest.param(replace(FAILED_LOAD, stage=Stage.LOADING, failed_stage=Stage.LOADING), False, id="failed before"),
+        pytest.param(replace(READY, generation=4, stage=Stage.LOADING, finished_at=None), False, id="interrupted"),
+        pytest.param(JobState(), False, id="no job"),
+    ],
+)
+async def test_restart_records_hashes_of_served_load(data_dir: Path, state: JobState, hashed: bool) -> None:
+    """Check that a restart records hashes for a load stored before they were, if its files are or may be served.
+
+    Not for a later job that failed before pre-caching, whose state is the only one kept, so they'd be its own, not
+    the served load's. A load whose files are gone gets none.
+    """
+    store = JobStore(data_dir / STATE_DB)
+    if state.generation is not None:
+        store.write(replace(state, sha256={}))
+    found: dict[str, str] = {}
+    hashed_for: list[int | None] = []
+
+    def kept_hashes(directory: Path, kept: JobState) -> dict[str, str]:
+        assert directory == data_dir
+        hashed_for.append(kept.generation)
+        return found
+
+    runner = await JobRunner.open(make_settings(), kept_hashes=kept_hashes)
+    assert runner.state.sha256 == {}  # its files are gone
+    found["ontology.ttl"] = "1" * 64
+    runner = await JobRunner.open(make_settings(), kept_hashes=kept_hashes)
+    assert hashed_for == ([state.generation] * 2 if hashed else [])
+    assert runner.state.sha256 == store.read().sha256 == (found if hashed else {})

@@ -1584,7 +1584,7 @@
                 "type": "null"
               }
             ],
-            "description": "The SHA-256 of its gzipped form, at `gzip_href`, if `gzipped`: of the file as uploaded. None for a plain file, whose gzipped form is compressed by the server, or if its load didn't record it.",
+            "description": "The SHA-256 of its gzipped form, at `gzip_href`, if `gzipped`: of the file as uploaded. None for a plain file, whose gzipped form is compressed by the server, or as for `sha256`.",
             "title": "Gzip Sha256"
           },
           "gzipped": {
@@ -1621,7 +1621,7 @@
                 "type": "null"
               }
             ],
-            "description": "The SHA-256 of its plain form, in hex, as `shasum -a 256` gives it: of the file as `href` sends it, decompressed if `gzipped`, and after undoing any `Content-Encoding`. None if its load didn't record it.",
+            "description": "The SHA-256 of its plain form, in hex, as `shasum -a 256` gives it: of the file as `href` sends it, decompressed if `gzipped`, and after undoing any `Content-Encoding`. None for a moment when it isn't known: as another load starts, or while the server records the hashes of an older load at startup.",
             "title": "Sha256"
           },
           "size": {

@@ -615,6 +615,10 @@ ReadyFunction = Callable[[JobContext], Awaitable[None]]
 """Work after a job is recorded ready, while the job lock is still held, e.g. deleting the previous generation's files.
 Its failure is logged; the job stays ready."""
 
+KeptHashes = Callable[[Path, JobState], Mapping[str, str]]
+"""Returns the SHA-256 of each file a load kept to download, by name (`JobContext.sha256`), given `DATA_DIR` and its job
+state (`browl.download.kept_hashes`)."""
+
 
 class JobRunningError(RuntimeError):
     """A job was started while another one runs."""
@@ -716,18 +720,19 @@ class JobRunner:
         settings: Settings,
         stages: Mapping[Stage, StageFunction] | None = None,
         on_ready: ReadyFunction | None = None,
+        kept_hashes: KeptHashes | None = None,
     ) -> Self:
         """Open the persistent database and job lock in `DATA_DIR`, mark failed an interrupted job, and return a runner.
 
         A job recorded as running is interrupted unless another process holds the job lock, as another server
-        worker running it would.
+        worker running it would. `kept_hashes` records the hashes of a load stored before they were (`_recover`).
 
         Raises:
             RuntimeError: The database's schema is newer than this version of browl knows.
         """
         store = await asyncio.to_thread(JobStore, settings.data_dir / STATE_DB)
         lock = JobLock(settings.data_dir / JOB_LOCK)
-        state = await asyncio.to_thread(_recover, store, lock, settings.data_dir)
+        state = await asyncio.to_thread(_recover, store, lock, settings.data_dir, kept_hashes)
         return cls(store, lock, settings, state, stages, on_ready)
 
     @property
@@ -1166,15 +1171,16 @@ def _restart_state(state: JobState, current: Callable[[int], bool]) -> JobState 
     return replace(state.entering(Stage.PRE_CACHING, _now()), finished_at=None, failed_stage=None, reason=None)
 
 
-def _recover(store: JobStore, lock: JobLock, data_dir: Path) -> JobState:
+def _recover(store: JobStore, lock: JobLock, data_dir: Path, kept_hashes: KeptHashes | None = None) -> JobState:
     """Return the stored job state, failing a job recorded as running unless another process holds the job lock.
 
     The stage it was interrupted in gets no time: it ended at some unknown point before the restart, which would
     count the app's downtime. The tools' outbox is cleared of what the job left, so the next upload's space check
-    doesn't count it.
+    doesn't count it. A load stored before its files' hashes were recorded, by browl 0.2.1 or earlier, gets them from
+    `kept_hashes`, if given, so downloads have them (`_needs_hashes`).
     """
     if not lock.acquire():
-        return store.read()  # another server worker is running the job
+        return store.read()  # another server worker is running the job, or recovering it
     try:
         state = store.read()
         if state.running:
@@ -1184,6 +1190,22 @@ def _recover(store: JobStore, lock: JobLock, data_dir: Path) -> JobState:
             seconds = {stage: time for stage, time in state.stage_seconds.items() if stage != state.stage}
             state = replace(state, stage_seconds=seconds)
             store.write(state)
+        if kept_hashes is not None and _needs_hashes(state) and (hashes := kept_hashes(data_dir, state)):
+            state = replace(state, sha256=dict(hashes))
+            store.write(state)
+            logger.info("Recorded the SHA-256 of load job %d's %s", state.generation, ", ".join(sorted(hashes)))
         return state
     finally:
         lock.release()
+
+
+def _needs_hashes(state: JobState) -> bool:
+    """Return whether the latest job has no hashes recorded, and its files are served, or may be after a restart.
+
+    They are if it's the ready generation's job, or if it failed in pre-caching, which `_restart_state` may record
+    ready. While another job is the latest, the ready generation's hashes can't be recorded: the state kept is the
+    latest job's alone.
+    """
+    if state.sha256 or state.generation is None:
+        return False
+    return state.generation == state.ready_generation or state.failed_stage == Stage.PRE_CACHING

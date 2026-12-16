@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Checks an upgrade from the latest release (P-64): starts its published images with its own packaged compose file,
 # loads the demo ontology with ELK, then switches the same Compose project, volumes kept, to the images under test with
-# this checkout's packaged compose file, and checks that the ontology is still served and that a new upload, reasoned in
-# the sandbox, loads. Usage: scripts/check-upgrade.sh TAG PORT: TAG names the images under test,
+# this checkout's packaged compose file, and checks that the ontology is still served, with a download whose ETag is
+# its SHA-256, and that a new upload, reasoned in the sandbox, loads. Usage: scripts/check-upgrade.sh TAG PORT: TAG names the images under test,
 # ghcr.io/jclerman/browl:TAG and ghcr.io/jclerman/browl-fuseki:TAG, which must be present locally; PORT is the app's
 # host port. The release is the one GitHub marks latest (not a draft or pre-release), found with gh. It removes its
 # Compose project and volumes at the end, so it stops if they exist already. CI runs it after a push to main.
@@ -95,6 +95,20 @@ check_pets() {
         <<< "$(curl -fsS "$base/_browl/api/v1/entity/axioms?iri=$pets/Dog")"
 }
 
+# The served ontology's download, whose ETag is the SHA-256 of its bytes: for the release's load, as startup records
+# it for a load stored before hashes were (P-61).
+check_download() {
+    local etag sum hasher=(sha256sum)
+    curl -fsS -D "$work/headers" -o "$work/served" -H 'Accept-Encoding: identity' "$base/_browl/download/served"
+    etag=$(tr -d '\r' < "$work/headers" | sed -n 's/^[Ee][Tt][Aa][Gg]: *//p')
+    if ! command -v sha256sum > /dev/null; then hasher=(shasum -a 256); fi  # macOS's
+    sum=$("${hasher[@]}" < "$work/served" | cut -d' ' -f1)
+    if ! grep -Eq '^"[0-9a-f]{64}"$' <<< "$etag" || [ "$etag" != "\"$sum\"" ]; then
+        echo "The served ontology's ETag, $etag, isn't the SHA-256 of its bytes, $sum" >&2
+        return 1
+    fi
+}
+
 echo "== Start $release and load the demo ontology"
 BROWL_IMAGE_TAG=$release compose "$work/old.yml" pull --quiet
 BROWL_IMAGE_TAG=$release compose "$work/old.yml" up -d --pull never --wait --wait-timeout 180
@@ -105,6 +119,7 @@ echo "== Switch to the images tagged $tag, keeping the volumes"
 BROWL_IMAGE_TAG=$tag compose "$new_file" up -d --pull never --wait --wait-timeout 180
 compose "$new_file" exec -T app test -d /data/uploads/outbox
 check_pets
+check_download
 
 echo "== Load another ontology"
 upload "$work/upgrade.ttl"

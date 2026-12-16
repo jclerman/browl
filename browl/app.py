@@ -197,7 +197,9 @@ def create_app(
                         logger.exception("Couldn't start the usage table build of generation %d", context.generation)
                 await precache_stage.remove_previous(context)
 
-            app.state.jobs = await JobRunner.open(settings, functions, on_ready=on_ready)
+            app.state.jobs = await JobRunner.open(
+                settings, functions, on_ready=on_ready, kept_hashes=download.kept_hashes
+            )
             await _remove_orphan_tokens(app.state.api_tokens, settings)
             app.state.derived = DerivedReader(settings.data_dir, keys)
             app.state.search = search.BACKEND(app.state.derived)
