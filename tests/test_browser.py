@@ -67,6 +67,7 @@ from tests.helpers import (
     session_cookie,
 )
 from tests.stress import scaled
+from tests.test_frame import contrast
 from tests.test_pages import FakeTables
 from tests.test_search_page import LABEL, SYNONYM, search_stage
 from tests.test_search_page import MANY as MANY_ITEMS
@@ -2631,36 +2632,18 @@ STUCK_ROW = ".tree li:has(> [role='group']:not([hidden])) > .tree-row"
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-@pytest.mark.parametrize(
-    ("path", "selector"),
-    [
-        ("/Bottom", ".panel h2"),
-        ("/Bottom", ".hierarchy-column h2"),
-        ("/Bottom", f".hierarchy-column {STUCK_ROW}"),
-        (f"/_browl/tree/classes?open={urllib.parse.quote(EX + '/Top')}", f".tree-page {STUCK_ROW}"),
-    ],
-    ids=["panel-heading", "column-heading", "column-row", "tree-page-row"],
-)
-def test_sticky_on_card_surface(page: Page, trees: LiveServer, scheme: str, path: str, selector: str) -> None:
-    """Check that what sticks within a card has its surface, so what scrolls under it isn't seen through it.
-
-    A stuck tree row's surface starts past where its own tick runs in (#290), a strip nothing under it reaches.
-    """
+@pytest.mark.parametrize("selector", [".panel h2", ".hierarchy-column h2"], ids=["panel-heading", "column-heading"])
+def test_sticky_on_card_surface(page: Page, trees: LiveServer, scheme: str, selector: str) -> None:
+    """Check that what sticks within a card has its surface, so what scrolls under it isn't seen through it."""
     page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
     page.set_viewport_size(WIDE)
-    page.goto(f"{trees.url}{path}")
+    page.goto(f"{trees.url}/Bottom")
     stuck = page.locator(selector)
     expect(stuck.first).to_be_visible()
     surface = token_color(page, "surface")
     for each in stuck.all():
         assert each.evaluate("(each) => getComputedStyle(each).position") == "sticky"
-        if "tree-row" in selector:
-            image = each.evaluate("(each) => getComputedStyle(each).backgroundImage")
-            surface_layer = image.rsplit("linear-gradient(", 1)[-1]  # the bottom layer; its line's is above it
-            assert surface_layer.startswith("to right, rgba(0, 0, 0, 0)")
-            assert surface_layer.endswith(f"{surface} 0px)")
-        else:
-            assert each.evaluate("(each) => getComputedStyle(each).backgroundColor") == surface
+        assert each.evaluate("(each) => getComputedStyle(each).backgroundColor") == surface
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
@@ -4093,101 +4076,311 @@ def test_tree_opens_in_place(page: Page, trees: LiveServer) -> None:
     assert violations(page) == []
 
 
-def test_tree_toggle(page: Page, trees: LiveServer) -> None:
+@pytest.mark.parametrize(
+    "path", ["/_browl/tree/classes", f"/_browl/tree/classes?open={urllib.parse.quote(EX + '/Top')}"]
+)
+def test_tree_toggle(page: Page, trees: LiveServer, path: str) -> None:
     """Check that a toggle's chevron and hidden name follow its node's state, and that only its box takes clicks.
 
     The chevron points right while the node is closed and down while it's open, and the name says what a click does
-    (#160). A click a little left of the toggle's box, over the indent, doesn't toggle (#289).
+    (#160). A click a little left of the toggle's box, over the indent, doesn't toggle (#289): a root's, and a child's,
+    beside its parent's line.
     """
-    page.goto(f"{trees.url}/_browl/tree/classes")
-    toggle = tree_toggle(page, "Top")
+    page.goto(f"{trees.url}{path}")
+    name = "Big" if "open=" in path else "Top"
+    requests = record_fragments(page)
+    toggle = tree_toggle(page, name)
     chevron = toggle.locator("svg")
-    expect(toggle).to_have_text("Open Top")
+    expect(toggle).to_have_text(f"Open {name}")
     expect(chevron).to_have_css("rotate", "none")
     at = box(toggle)
     page.mouse.click(at["x"] - 4, at["y"] + at["height"] / 2)
-    expect(tree_item(page, "Top")).to_have_attribute("aria-expanded", "false")
     toggle.click()
-    expect(tree_item(page, "Top")).to_have_attribute("aria-expanded", "true")
-    expect(toggle).to_have_text("Close Top")
+    expect(tree_item(page, name)).to_have_attribute("aria-expanded", "true")
+    assert len(requests) == 1  # the toggle's alone: a click beside it, before, would have sent one too
+    expect(toggle).to_have_text(f"Close {name}")
     expect(chevron).to_have_css("rotate", "90deg")
     toggle.click()
-    expect(tree_item(page, "Top")).to_have_attribute("aria-expanded", "false")
-    expect(toggle).to_have_text("Open Top")
+    expect(tree_item(page, name)).to_have_attribute("aria-expanded", "false")
+    expect(toggle).to_have_text(f"Open {name}")
     expect(chevron).to_have_css("rotate", "none")
 
 
-GUIDE_LINES = """(toggle) => {
-    const group = toggle.closest("li").querySelector(':scope > [role="group"]');
+def test_tree_toggle_hover(page: Page, trees: LiveServer) -> None:
+    """Check that a toggle, an icon control, takes the accent on a tint of it when hovered (#289)."""
+    page.goto(f"{trees.url}/_browl/tree/classes")
+    toggle = tree_toggle(page, "Top")
+    expect(toggle).not_to_have_css("color", token_color(page, "accent"))
+    toggle.hover()
+    expect(toggle).to_have_css("color", token_color(page, "accent"))
+    expect(toggle).not_to_have_css("background-color", "rgba(0, 0, 0, 0)")
+
+
+@pytest.mark.parametrize(("motion", "duration"), [("no-preference", "0.15s"), ("reduce", "0s")])
+def test_tree_toggle_motion(page: Page, trees: LiveServer, motion: str, duration: str) -> None:
+    """Check that a chevron turns in a short rotation, and at once under reduced motion (#289)."""
+    page.emulate_media(reduced_motion=motion)  # type: ignore[arg-type]
+    page.goto(f"{trees.url}/_browl/tree/classes")
+    chevron = tree_toggle(page, "Top").locator("svg")
+    expect(chevron).to_have_css("transition-duration", duration)
+
+
+TREE_LINES = """(toggle) => {
+    const li = toggle.closest("li");
+    const row = li.querySelector(":scope > .tree-row").getBoundingClientRect();
     const at = toggle.getBoundingClientRect();
     const middle = at.left + at.width / 2;
-    return [...group.children].map((li) => {
-        const item = li.getBoundingClientRect();
-        const row = (li.querySelector(":scope > .tree-row") ?? li).getBoundingClientRect();
-        const before = getComputedStyle(li, "::before");
-        const after = getComputedStyle(li, "::after");
+    const chevron = toggle.querySelector("path").getBoundingClientRect();
+    const first = getComputedStyle(li.querySelector(":scope > .tree-row"), "::after");
+    const children = [...li.querySelector(':scope > [role="group"]').children].map((child) => {
+        const item = child.getBoundingClientRect();
+        const childRow = (child.querySelector(":scope > .tree-row") ?? child).getBoundingClientRect();
+        const before = getComputedStyle(child, "::before");
+        const after = getComputedStyle(child, "::after");
         const width = parseFloat(before.borderLeftWidth);
         const top = item.top + parseFloat(before.top);
         const tick = top + parseFloat(before.height) - width / 2;
+        const glyph = child.querySelector(":scope > .tree-row > .tree-toggle path");
+        const open = child.matches(':has(> [role="group"]:not([hidden]))');
+        const meets = (glyph ?? child.querySelector('[role="treeitem"]')).getBoundingClientRect();
         return {
             x: item.left + parseFloat(before.left) + width / 2 - middle,
             top,
-            tick: tick - (row.top + row.height / 2),
-            reaches: item.left + parseFloat(before.left) + parseFloat(before.width) - item.left,
+            tick: tick - (childRow.top + childRow.height / 2),
+            gap: glyph && open ? null : meets.left - item.left - parseFloat(before.left) - parseFloat(before.width),
+            centered: glyph && !open ? tick - (meets.top + meets.height / 2) : null,
+            name: !glyph,
             end: after.content === "none" ? null : item.bottom - parseFloat(after.bottom),
         };
     });
+    return {
+        first: {
+            style: first.borderLeftStyle,
+            x: row.left + parseFloat(first.left) + parseFloat(first.borderLeftWidth) / 2 - middle,
+            gap: row.top + parseFloat(first.top) - chevron.bottom,
+            end: row.top + parseFloat(first.top) + parseFloat(first.height) - row.bottom,
+        },
+        bottom: row.bottom,
+        rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+        children,
+    };
 }"""
-"""Return, for each child of an open node, its line's geometry, measured from its parent's toggle: how far right of the
-toggle's middle its vertical's middle is, where the vertical starts, how far below the row's middle its tick's middle
-is, how far right of the row's left the tick reaches, and where the vertical goes on to past it, if it does."""
+"""Return an open node's lines, measured from its toggle.
+
+`first` is the line's first part, in the node's row: its border style, how far right of the toggle's middle its middle
+is, how far below the chevron it starts, and how far below the row's foot it ends. `bottom` is the row's foot, and
+`rem` the root's font size. For each
+child: how far right of the toggle's middle its vertical's middle is, where the vertical starts, how far below the row's
+middle its tick's middle is, how far left of what it meets (a closed chevron, or the name) the tick ends, or None into
+an open chevron, how far below a closed chevron's middle the tick is, whether it meets a name, and where the vertical
+goes on to past it, if it does."""
 
 
-def check_guides(toggle: Locator) -> None:
+def check_lines(toggle: Locator) -> None:
     """Check that an open node's children hang from L-shaped lines (#290), down from the middle of its toggle.
 
-    The vertical runs on from the parent's row, past each child, and stops at the last's tick; each tick is at its
-    row's middle.
+    The line starts 0.1rem under the chevron, in the node's row, runs on past each child, and stops at the last's
+    tick. Each tick is at its row's middle, and ends 0.1rem short of a closed chevron, at its middle, or 0.3rem short of
+    a name, whose letter's side bearing adds the rest.
     """
-    lines = toggle.evaluate(GUIDE_LINES)
-    assert lines
-    parent = box(toggle)
-    assert abs(lines[0]["top"] - (parent["y"] + parent["height"])) < 0.5
-    for line, after in itertools.pairwise(lines):
+    lines = toggle.evaluate(TREE_LINES)
+    first, children, rem = lines["first"], lines["children"], lines["rem"]
+    assert first["style"] == "solid"
+    assert abs(first["x"]) < 0.5
+    assert 0.07 * rem < first["gap"] < 0.13 * rem  # the stylesheet's 0.1rem
+    assert abs(first["end"]) < 0.5
+    assert children
+    assert abs(children[0]["top"] - lines["bottom"]) < 0.5
+    for line, after in itertools.pairwise(children):
         assert line["end"] is not None
         assert abs(line["end"] - after["top"]) < 0.5
-    for line in lines:
+    for line in children:
         assert abs(line["x"]) < 0.5
         assert abs(line["tick"]) < 0.5
-        assert line["reaches"] >= 0
-    assert lines[-1]["end"] is None
+        if line["gap"] is not None:
+            assert (0.25 * rem < line["gap"] < 0.35 * rem) if line["name"] else (0.07 * rem < line["gap"] < 0.13 * rem)
+        if line["centered"] is not None:
+            assert abs(line["centered"]) < 0.5
+    assert children[-1]["end"] is None
 
 
-def test_tree_guides(page: Page, trees: LiveServer) -> None:
+def row_covering(page: Page, x: float, y: float) -> str | None:
+    """Return the text of the tree row drawn at a point, if any, its whitespace collapsed."""
+    found: str | None = page.evaluate(
+        "([x, y]) => document.elementFromPoint(x, y).closest('.tree-row')?.textContent", [x, y]
+    )
+    return None if found is None else " ".join(found.split())
+
+
+def check_stuck_rows(page: Page, names: Sequence[str]) -> None:
+    """Check that the rows of these open nodes, stuck from the top, are whole pixels high and meet exactly (#290).
+
+    And that each covers the line of the last's children, which scrolls under it.
+    """
+    rows = [box(page.locator(".tree-row", has=tree_item(page, name)).last) for name in names]
+    deepest = box(tree_toggle(page, names[-1]))
+    assert all(row["height"] == round(row["height"]) for row in rows)
+    for row, below in itertools.pairwise(rows):
+        assert abs(below["y"] - (row["y"] + row["height"])) < 0.01
+    for name, row in zip(names[:-1], rows, strict=False):
+        covering = row_covering(page, deepest["x"] + deepest["width"] / 2, row["y"] + row["height"] / 2)
+        assert covering is not None
+        assert name in covering
+
+
+def test_tree_lines(page: Page, trees: LiveServer) -> None:
     """Check that an open node's children hang from L-shaped lines under the middle of its toggle (#290).
 
-    So on a tree page, a paging row last, and in the hierarchy column, and a stuck row covers the lines of what scrolls
-    under it.
+    On a tree page, as loaded, with a paging row last, after "Show the next 500", and when opened later; and in the
+    hierarchy column, with a reference row. Stuck rows meet with no gap, and cover the lines of what scrolls under them.
     """
+    page.emulate_media(reduced_motion="reduce")  # so a chevron opened is measured turned
     page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
     for name in ("Top", "Big"):
-        check_guides(tree_toggle(page, name))
-    top = page.locator(".tree-row", has=tree_item(page, "Top"))
-    big_guide = box(tree_toggle(page, "Big"))
+        check_lines(tree_toggle(page, name))
     page.mouse.wheel(0, 400)
     page.wait_for_function("() => window.scrollY >= 400")
-    at = box(top)
-    covering = page.evaluate(
-        "([x, y]) => document.elementFromPoint(x, y).closest('.tree-row')?.textContent",
-        [big_guide["x"] + big_guide["width"] / 2, at["y"] + at["height"] / 2],
+    check_stuck_rows(page, ["Top", "Big"])
+    page.get_by_role("treeitem", name=re.compile(r"^Show the next 500")).click()
+    expect(tree_item(page, kid(CHILD_PAGE))).to_be_focused()
+    page.evaluate("window.scrollTo(0, 0)")  # so Big's row is above its first child, not stuck
+    check_lines(tree_toggle(page, "Big"))
+    page.goto(f"{trees.url}/_browl/tree/classes")
+    tree_toggle(page, "Top").click()
+    expect(tree_item(page, "Left")).to_be_visible()
+    check_lines(tree_toggle(page, "Top"))
+    for path in ("/Left", "/Bottom"):
+        page.goto(f"{trees.url}{path}")
+        toggles = hierarchy_column(page).locator('.tree-toggle:has(+ [aria-expanded="true"])').all()
+        assert toggles
+        for toggle in toggles:
+            check_lines(toggle)
+    expect(hierarchy_column(page).locator(".tree-reference")).to_have_count(1)
+
+
+@pytest.mark.parametrize("root", ["12px", "20px"])
+def test_tree_lines_scale(page: Page, trees: LiveServer, root: str) -> None:
+    """Check that the tree lines still meet the chevrons, a gap short, with the browser's font size other than 16px.
+
+    The chevron is sized in rem, as the offsets from it are, and centered on its row's first line, not the baseline.
+    """
+    page.emulate_media(reduced_motion="reduce")
+    for path, scope in [(f"/_browl/tree/classes?{TOP_AND_BIG}", ".tree-page"), ("/Bottom", ".hierarchy-column")]:
+        page.goto(f"{trees.url}{path}")
+        page.add_style_tag(content=f":root {{ font-size: {root}; }}")
+        toggles = page.locator(f'{scope} .tree-toggle:has(+ [aria-expanded="true"])').all()
+        assert toggles
+        for toggle in toggles:
+            check_lines(toggle)
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_tree_line_color(page: Page, trees: LiveServer, scheme: str) -> None:
+    """Check that the tree lines are faint on a card, 1.6 to 1.9:1, in each theme (#290)."""
+    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
+    line = tree_toggle(page, "Big").evaluate("""(toggle) => getComputedStyle(toggle.closest("li"), "::before")
+        .borderLeftColor""")
+    surface = token_color(page, "surface")
+    assert 1.5 < contrast(painted(page, surface, line), painted(page, surface)) < 2
+
+
+def painted(page: Page, *colors: str) -> str:
+    """Return the color that these CSS colors, painted one over another, give, as `#rrggbb`."""
+    channels = page.evaluate(
+        """(colors) => { const context = document.createElement("canvas").getContext("2d");
+        for (const color of colors) { context.fillStyle = color; context.fillRect(0, 0, 1, 1); }
+        return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)]; }""",
+        colors,
     )
-    assert covering is not None
-    assert "Top" in covering
-    page.goto(f"{trees.url}/Left")
-    toggles = hierarchy_column(page).locator('.tree-toggle:has(+ [aria-expanded="true"])').all()
-    assert toggles
-    for toggle in toggles:
-        check_guides(toggle)
+    return "#" + "".join(f"{each:02x}" for each in channels)
+
+
+def system_color(page: Page, name: str) -> str:
+    """Return a CSS system color, such as `GrayText`, as the browser computes it."""
+    result: str = page.evaluate(
+        """(name) => { const probe = document.createElement('span'); probe.style.color = name;
+        document.body.append(probe); const value = getComputedStyle(probe).color; probe.remove(); return value; }""",
+        name,
+    )
+    return result
+
+
+@pytest.mark.chromium_only(reason="Playwright's WebKit doesn't emulate forced colors")
+def test_tree_lines_in_forced_colors(page: Page, trees: LiveServer) -> None:
+    """Check that in forced-colors mode the tree lines are whole, in `GrayText`, and stuck rows still cover (#290).
+
+    Forced colors drop gradients and give backgrounds the system's colors, so the lines and the stuck rows' clear strips
+    are drawn without them. The page's entity, and references to it, are marked in the system's colors.
+    """
+    page.emulate_media(forced_colors="active", reduced_motion="reduce")
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
+    gray, canvas = system_color(page, "GrayText"), system_color(page, "Canvas")
+    for name in ("Top", "Big"):
+        toggle = tree_toggle(page, name)
+        check_lines(toggle)
+        colors = toggle.evaluate("""(toggle) => {
+            const li = toggle.closest("li");
+            return [getComputedStyle(li.querySelector(":scope > .tree-row"), "::after").borderLeftColor,
+                getComputedStyle(li.querySelector(':scope > [role="group"] > li'), "::before").borderLeftColor];
+        }""")
+        assert colors == [gray, gray]
+    page.mouse.wheel(0, 400)
+    page.wait_for_function("() => window.scrollY >= 400")
+    check_stuck_rows(page, ["Top", "Big"])
+    for name in ("Top", "Big"):
+        row = page.locator(".tree-row", has=tree_item(page, name)).evaluate(STUCK_ROW_SURFACE)
+        assert (row["color"], row["clip"]) == (canvas, "content-box")
+    page.goto(f"{trees.url}/Bottom")
+    mark = system_color(page, "Mark")
+    for selector in (".tree-current bdi", ".tree-current-reference bdi"):
+        expect(hierarchy_column(page).locator(selector)).to_have_css("background-color", mark)
+
+
+STUCK_ROW_SURFACE = """(row) => {
+    const style = getComputedStyle(row);
+    const li = row.parentElement;
+    const before = getComputedStyle(li, "::before");
+    const at = row.getBoundingClientRect();
+    const tickEnd = before.content === "none" ? at.left : li.getBoundingClientRect().left + parseFloat(before.left)
+        + parseFloat(before.width);
+    return {
+        position: style.position,
+        color: style.backgroundColor,
+        clip: style.backgroundClip,
+        strip: at.left + parseFloat(style.paddingLeft) - tickEnd,
+        width: parseFloat(style.paddingLeft),
+        content: row.firstElementChild.getBoundingClientRect().left - at.left,
+    };
+}"""
+"""Return a stuck tree row's surface: its position, background color and clip, how far its surface's left is from
+where its own tick ends, the clear strip's width, and how far right of its left its content starts."""
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+@pytest.mark.parametrize(
+    ("path", "scope"),
+    [("/Bottom", ".hierarchy-column"), (f"/_browl/tree/classes?{TOP_AND_BIG}", ".tree-page")],
+    ids=["column", "tree-page"],
+)
+def test_stuck_tree_row_surface(page: Page, trees: LiveServer, scheme: str, path: str, scope: str) -> None:
+    """Check that a stuck tree row has a card's surface, but clear where its own tick runs in (#290).
+
+    Nothing scrolling under it reaches that strip, as deeper lines are further right; its content still starts at its
+    left.
+    """
+    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.set_viewport_size(WIDE)
+    page.goto(f"{trees.url}{path}")
+    stuck = page.locator(f"{scope} {STUCK_ROW}")
+    expect(stuck.first).to_be_visible()
+    surface = token_color(page, "surface")
+    rows = [each.evaluate(STUCK_ROW_SURFACE) for each in stuck.all()]
+    for row in rows:
+        assert (row["position"], row["color"], row["clip"]) == ("sticky", surface, "content-box")
+        assert abs(row["strip"]) < 0.5
+        assert abs(row["content"]) < 0.5
+    assert any(row["width"] > 0 for row in rows)  # a row that isn't a root's
 
 
 def test_tree_keyboard(page: Page, trees: LiveServer) -> None:
@@ -4637,6 +4830,19 @@ def test_column_siblings_click_focus(page: Page, trees: LiveServer) -> None:
     expect(bottom).to_have_attribute("tabindex", "0")
     page.keyboard.press("ArrowUp")
     expect(column.get_by_role("treeitem", name="Alias ≡ Alias2 ≡ Alias3 ≡ … (+1)", exact=True)).to_be_focused()
+
+
+def test_column_siblings_toggle_name(page: Page, trees: LiveServer) -> None:
+    """Check that a sibling shown by "Show its sibling", once opened, has a toggle named "Close …" (#160)."""
+    page.set_viewport_size(WIDE)
+    page.goto(f"{trees.url}/Bottom")
+    column = hierarchy_column(page)
+    column.get_by_role("treeitem", name="Show its sibling (1)").click()
+    toggle = tree_toggle(page, "Alias ≡ Alias2 ≡ Alias3 ≡ … (+1)")
+    expect(toggle).to_have_text("Open Alias")
+    toggle.click()
+    expect(column.get_by_role("treeitem", name="Sub", exact=True)).to_be_visible()
+    expect(toggle).to_have_text("Close Alias")
 
 
 SIBLINGS = re.compile(r"[?&]siblings-of=")
@@ -5190,13 +5396,17 @@ def test_column_elided(page: Page, deep: LiveServer) -> None:
     page.keyboard.press("ArrowRight")
     expect(current).to_be_visible()
     toggle = tree_toggle(page, ELIDED)
+    chevron = toggle.locator("svg")
     expect(toggle).to_have_text("Close the hidden levels")
+    expect(chevron).to_have_css("rotate", "90deg")
     toggle.click()
     expect(row).to_have_attribute("aria-expanded", "false")
     expect(tree_item(page, bottom[0])).to_be_hidden()
     expect(toggle).to_have_text("Open the hidden levels")
+    expect(chevron).to_have_css("rotate", "none")
     toggle.click()
     expect(row).to_have_attribute("aria-expanded", "true")
+    expect(chevron).to_have_css("rotate", "90deg")
     expect(current).to_be_visible()
     assert requests == []
     row.click()
@@ -5206,7 +5416,10 @@ def test_column_elided(page: Page, deep: LiveServer) -> None:
 
 
 def test_column_elided_rows_stick(page: Page, deep: LiveServer) -> None:
-    """Check that the open rows above the entity's children stack as they scroll past, the "…" row among them."""
+    """Check that the open rows above the entity's children stack as they scroll past, the "…" row among them.
+
+    They meet with no gap, and cover the lines that scroll under them (#290).
+    """
     page.set_viewport_size(WIDE)
     page.goto(f"{deep.url}/d{DEEP - 1}")
     column = hierarchy_column(page)
@@ -5220,11 +5433,15 @@ def test_column_elided_rows_stick(page: Page, deep: LiveServer) -> None:
     for slot, row in enumerate(rows[:8]):
         assert abs(row["y"] - (top + slot * height)) < 2
     assert abs(rows[-1]["y"] - rows[7]["y"]) < 2  # deeper rows share the last place
-    hit = page.evaluate(
-        "([x, y]) => document.elementFromPoint(x, y).closest('.tree-row').textContent",
-        [rows[3]["x"] + 30, top + 3.5 * height],
-    )
-    assert ELIDED in " ".join(hit.split())
+    covering = row_covering(page, rows[3]["x"] + 30, top + 3.5 * height)
+    assert covering is not None
+    assert ELIDED in covering
+    check_stuck_rows(page, above[:8])
+    line = box(tree_toggle(page, names[-1]))  # the entity's children's, which scroll under the rows above
+    for name, row in zip(above[:7], rows, strict=False):
+        covering = row_covering(page, line["x"] + line["width"] / 2, row["y"] + row["height"] / 2)
+        assert covering is not None
+        assert name in covering
 
 
 # The search box (P-20, U-10, U-17, DESIGN.md §2.9 "Search")
