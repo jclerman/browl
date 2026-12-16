@@ -759,6 +759,12 @@ past the listing reaches no network and nothing secret; the job fails, naming it
     The runner (`python -m browl.sandbox SOCKET /data/uploads`) refuses to start unless the volume is read-only, the
     outbox writable, and the two different directories (`check_jobs_volume`); `browl` refuses Docker Engine before 26
     and Compose before 2.26.
+  - The runner also checks that the outbox is the volume's own `outbox/`, not another volume or a tmpfs an override
+    mounts there, where every tool stage would fail with "wasn't written": the inode the read-only root's listing gives
+    for `outbox` is the directory under any mount, and must match the mounted outbox's device and inode. It needs no
+    write. Its limit: it trusts the listing's inodes. Where the listing gives none for `outbox`, it can't tell, and
+    only logs a warning. A file system whose listing gives other inodes than `stat`, as overlayfs can, would be
+    refused; Docker's volumes aren't on one, as `overlay2` can't run on overlayfs.
   - Without `SANDBOX_SOCKET` (tests, development), the tools write to the same outbox and the same moves and checks run.
 - Checked in CI's Compose job (`docker/sandbox-check.py`): an import missing from the catalog, by `http:` from the
   app's container and by `file:` of the job database, fails the run naming it, with no request received and the file

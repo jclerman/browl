@@ -172,26 +172,45 @@ async def serve(socket: Path) -> None:
     logger.info("Stopped")
 
 
+def outbox_entry_inode(jobs: Path) -> int | None:
+    """Return the inode the listing of `jobs` gives for `outbox`: the volume's own directory, under any mount on it.
+
+    None if there's no such entry, or its inode is reported as 0.
+    """
+    with os.scandir(jobs) as entries:
+        for entry in entries:
+            if entry.name == OUTBOX_DIR:
+                return entry.inode() or None
+    return None
+
+
 def check_jobs_volume(jobs: Path) -> None:
     """Check that the runner can't write to the jobs volume, mounted at `jobs`, but can write to its outbox.
 
-    The outbox must also be a directory other than the volume's root, which an engine that ignores the outbox's
-    subpath mount could mount in its place (DESIGN.md §2.4, "The sandbox").
+    The outbox must be the volume's own `outbox/` directory: not the volume's root, which an engine that ignores the
+    outbox's subpath mount could mount in its place, nor another volume or a tmpfs (DESIGN.md §2.4, "The sandbox").
+    Where the volume's listing gives no inode for `outbox`, that can't be checked, and only a warning is logged.
 
     Raises:
-        SystemExit: It can write to the volume, or not to its outbox, or the outbox is the volume's root.
+        SystemExit: It can write to the volume, or not to its outbox, or the outbox is the volume's root or another
+            directory than the volume's `outbox/`.
     """
     outbox = jobs / OUTBOX_DIR
     if os.access(jobs, os.W_OK):
         raise SystemExit(f"The jobs volume, {jobs}, must be mounted read-only in the sandbox")
     try:
         volume, mounted = jobs.stat(), outbox.stat()
+        listed = outbox_entry_inode(jobs)
     except OSError as error:
         raise SystemExit(f"The outbox, {outbox}, can't be found: {error}") from error
     if (volume.st_dev, volume.st_ino) == (mounted.st_dev, mounted.st_ino):
         raise SystemExit(
             f"{outbox} is the jobs volume itself, not its outbox/ subpath: Docker Engine 26 or later is needed"
         )
+    if listed is None:
+        logger.warning("The jobs volume's listing gives no inode for outbox/, so %s wasn't checked to be it", outbox)
+    elif (mounted.st_dev, mounted.st_ino) != (volume.st_dev, listed):
+        raise SystemExit(f"{outbox} isn't the jobs volume's outbox/ directory, but another volume or file system")
     if not os.access(outbox, os.W_OK):
         raise SystemExit(f"The outbox, {outbox}, must be mounted read-write in the sandbox")
 

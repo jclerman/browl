@@ -23,7 +23,7 @@ from browl.jobtypes import Reasoner, StageError
 from browl.outbox import OUTBOX_DIR
 from browl.process import run_process
 from browl.robot import reasoning_stage
-from browl.sandbox import Runner, check_jobs_volume
+from browl.sandbox import Runner, check_jobs_volume, outbox_entry_inode
 from browl.settings import Settings
 from tests.conftest import find_robot_jar
 from tests.helpers import (
@@ -255,9 +255,11 @@ def jobs_volume(short_dir: Path) -> Iterator[Path]:
         jobs.chmod(0o755)
 
 
-def test_check_jobs_volume_passes(jobs_volume: Path) -> None:
-    """A read-only volume with a writable outbox passes."""
-    check_jobs_volume(jobs_volume)
+def test_check_jobs_volume_passes(jobs_volume: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """A read-only volume with a writable outbox, the directory its listing names, passes, with no warning."""
+    with caplog.at_level(logging.WARNING, "browl.sandbox"):
+        check_jobs_volume(jobs_volume)
+    assert caplog.records == []
 
 
 @pytest.mark.parametrize(
@@ -288,6 +290,35 @@ def test_check_jobs_volume_refuses(jobs_volume: Path, layout: str, message: str)
     finally:
         if layout == "outbox read-only":
             outbox.chmod(0o755)
+
+
+def test_outbox_entry_inode(short_dir: Path) -> None:
+    """The listing's inode for `outbox` is its directory's, and there's none without it."""
+    assert outbox_entry_inode(short_dir) is None
+    (short_dir / OUTBOX_DIR).mkdir()
+    assert outbox_entry_inode(short_dir) == (short_dir / OUTBOX_DIR).stat().st_ino
+
+
+def test_check_jobs_volume_refuses_another_directory(jobs_volume: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An outbox other than the one the volume's listing gives, as another volume mounted there, is refused (C3)."""
+    other = (jobs_volume / OUTBOX_DIR).stat().st_ino + 1
+    monkeypatch.setattr(browl.sandbox, "outbox_entry_inode", lambda jobs: other)
+    with pytest.raises(
+        SystemExit, match="isn't the jobs volume's outbox/ directory, but another volume or file system"
+    ):
+        check_jobs_volume(jobs_volume)
+
+
+def test_check_jobs_volume_warns_when_unsure(
+    jobs_volume: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """With no inode for `outbox` in the volume's listing, the runner warns, and starts."""
+    monkeypatch.setattr(browl.sandbox, "outbox_entry_inode", lambda jobs: None)
+    with caplog.at_level(logging.WARNING, "browl.sandbox"):
+        check_jobs_volume(jobs_volume)
+    assert [record.getMessage() for record in caplog.records] == [
+        f"The jobs volume's listing gives no inode for outbox/, so {jobs_volume / OUTBOX_DIR} wasn't checked to be it"
+    ]
 
 
 def test_runner_needs_the_jobs_volume(short_dir: Path) -> None:
