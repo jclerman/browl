@@ -20,9 +20,10 @@ import browl.process
 import browl.robot
 import browl.sandbox
 from browl.jobtypes import Reasoner, StageError
+from browl.outbox import OUTBOX_DIR
 from browl.process import run_process
 from browl.robot import reasoning_stage
-from browl.sandbox import Runner
+from browl.sandbox import Runner, check_jobs_volume
 from browl.settings import Settings
 from tests.conftest import find_robot_jar
 from tests.helpers import (
@@ -238,7 +239,65 @@ class RunnerProcess(NamedTuple):
 
 
 @pytest.fixture
-def runner_process(short_dir: Path) -> Iterator[RunnerProcess]:
+def jobs_volume(short_dir: Path) -> Iterator[Path]:
+    """Return a jobs directory laid out as the sandbox mounts the volume: read-only, but for a writable `outbox/`."""
+    jobs = short_dir / "jobs"
+    (jobs / OUTBOX_DIR).mkdir(parents=True)
+    jobs.chmod(0o555)
+    try:
+        yield jobs
+    finally:
+        jobs.chmod(0o755)
+
+
+def test_check_jobs_volume_passes(jobs_volume: Path) -> None:
+    """A read-only volume with a writable outbox passes."""
+    check_jobs_volume(jobs_volume)
+
+
+@pytest.mark.parametrize(
+    ("layout", "message"),
+    [
+        ("writable", "must be mounted read-only in the sandbox"),
+        ("no outbox", "can't be found"),
+        ("outbox is the volume", "is the jobs volume itself, not its outbox/ subpath: Docker Engine 26 or later"),
+        ("outbox read-only", "must be mounted read-write in the sandbox"),
+    ],
+)
+def test_check_jobs_volume_refuses(jobs_volume: Path, layout: str, message: str) -> None:
+    """The runner refuses a writable volume, a missing or read-only outbox, and an outbox that's the volume's root."""
+    outbox = jobs_volume / OUTBOX_DIR
+    jobs_volume.chmod(0o755)
+    if layout == "no outbox":
+        outbox.rmdir()
+    elif layout == "outbox is the volume":  # as an engine that ignores the subpath mounts it
+        outbox.rmdir()
+        outbox.symlink_to(".")
+    elif layout == "outbox read-only":
+        outbox.chmod(0o555)
+    if layout != "writable":
+        jobs_volume.chmod(0o555)
+    try:
+        with pytest.raises(SystemExit, match=message):
+            check_jobs_volume(jobs_volume)
+    finally:
+        if layout == "outbox read-only":
+            outbox.chmod(0o755)
+
+
+def test_runner_refuses_a_writable_volume(short_dir: Path) -> None:
+    """`python -m browl.sandbox` exits, saying why, before serving anything, if it can write to the jobs volume."""
+    (short_dir / "jobs" / OUTBOX_DIR).mkdir(parents=True)
+    socket = short_dir / "socket"
+    command = [sys.executable, "-m", "browl.sandbox", str(socket), str(short_dir / "jobs")]
+    result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=60)
+    assert result.returncode == 1
+    assert "must be mounted read-only in the sandbox" in result.stderr
+    assert not socket.exists()
+
+
+@pytest.fixture
+def runner_process(short_dir: Path, jobs_volume: Path) -> Iterator[RunnerProcess]:
     """Start the runner as the sandbox does, `python -m browl.sandbox`, with an environment of its own.
 
     It starts over a socket left by a runner that was killed, and is ready once it accepts a connection, as the
@@ -251,7 +310,8 @@ def runner_process(short_dir: Path) -> Iterator[RunnerProcess]:
         stale.bind(str(socket))
     env = {**os.environ, "LANG": "runner-lang", "BROWL_SECRET": "runner-secret"}
     with log.open("wb") as stderr:
-        process = subprocess.Popen([sys.executable, "-m", "browl.sandbox", str(socket)], env=env, stderr=stderr)
+        command = [sys.executable, "-m", "browl.sandbox", str(socket), str(jobs_volume)]
+        process = subprocess.Popen(command, env=env, stderr=stderr)
     try:
         deadline = time.monotonic() + STARTUP_S
         while True:

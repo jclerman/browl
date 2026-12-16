@@ -51,6 +51,11 @@ check "Check the sandbox's isolation"
 docker inspect "$(docker compose ps -q sandbox)" | jq -e '.[0] | .Config.User == "10001:10001"
   and (.HostConfig | .NetworkMode == "none" and .ReadonlyRootfs and .CapDrop == ["ALL"]
     and .SecurityOpt == ["no-new-privileges:true"] and .PidsLimit > 0 and .Tmpfs["/tmp"] != null)'
+# P-64: the jobs volume read-only, but for its outbox/, a read-write subpath mount, which jobs-init created.
+docker inspect "$(docker compose ps -q sandbox)" | jq -e '.[0].Mounts
+  | (map(select(.Destination == "/data/uploads")) | length == 1 and .[0].RW == false)
+  and (map(select(.Destination == "/data/uploads/outbox")) | length == 1 and .[0].RW == true)'
+test "$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$(docker compose ps -aq jobs-init)")" = "exited 0"
 docker compose exec -T sandbox python -c '
 import socket
 try:

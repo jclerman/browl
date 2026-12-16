@@ -26,7 +26,8 @@ services:
       - "${BROWL_PORT:-8000}:8000"
     volumes:
       - data:/data
-      # Each job's files, on a volume of their own, which the sandbox shares (DATA_DIR/uploads).
+      # Each job's files, on a volume of their own, which the sandbox shares (DATA_DIR/uploads). One mount of the whole
+      # volume, so the app moves the sandbox's outputs out of its outbox/ with rename() (DESIGN.md §2.4).
       - jobs:/data/uploads
       - sandbox:/sandbox
       # The app's loader builds each new TDB2 store under /fuseki/databases, where Fuseki opens it (§2.4).
@@ -61,12 +62,31 @@ services:
       <<: *healthcheck-timing
     restart: unless-stopped
 
+  # Creates the jobs volume's outbox/, which the sandbox mounts, before it starts: Docker mounts only a subpath that
+  # exists. A fresh volume and one from before P-64 both get it; once there, it stays, as the app only empties it.
+  jobs-init:
+    image: *app-image
+    command: ["mkdir", "-p", "/data/uploads/outbox"]
+    network_mode: none
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - jobs:/data/uploads
+    # It runs once, at `up`; after a reboot Docker restarts the sandbox without it, as outbox/ is already there.
+    restart: "no"
+
   # Runs ROBOT and the OFN lister for the app (P-30; DESIGN.md §2.4): the app's image, with no network, a read-only
-  # file system, the jobs volume, and only the image's environment. The app sends the absolute paths of its jobs volume,
-  # so the volume is mounted at the same path in both. Both run as the image's user, the only one the socket admits.
+  # file system, the jobs volume read-only but for its outbox/ (P-64), and only the image's environment. The app sends
+  # the absolute paths of its jobs volume, so the volume is mounted at the same path in both. Both run as the image's
+  # user, the only one the socket admits. The runner refuses to start unless the volume is read-only and the outbox
+  # writable, as a Docker Engine older than 26 could mount the whole volume in the outbox's place.
   sandbox:
     image: *app-image
-    command: ["python", "-m", "browl.sandbox", *sandbox-socket]
+    command: ["python", "-m", "browl.sandbox", *sandbox-socket, "/data/uploads"]
     network_mode: none
     # The image's user, set here too so a change to the image can't make the sandbox root.
     user: "10001:10001"
@@ -91,8 +111,20 @@ services:
     # No memory limit unless SANDBOX_MEM_LIMIT is set (0 means none). A limit must hold REASONER_MAX_HEAP, which ROBOT
     # runs with here, plus about 0.5 GiB, and be raised with it (DESIGN.md §2.12).
     mem_limit: ${SANDBOX_MEM_LIMIT:-0}
+    depends_on:
+      jobs-init:
+        condition: service_completed_successfully
     volumes:
-      - jobs:/data/uploads
+      # The tools read the job's files, and write only to outbox/, which the app moves their outputs out of.
+      - type: volume
+        source: jobs
+        target: /data/uploads
+        read_only: true
+      - type: volume
+        source: jobs
+        target: /data/uploads/outbox
+        volume:
+          subpath: outbox
       - sandbox:/sandbox
     # Connects, as a socket a killed runner left would pass `test -S`; the runner ignores a connection with no request.
     healthcheck:
@@ -104,7 +136,8 @@ services:
 volumes:
   # DATA_DIR: the derived database, job state.
   data:
-  # DATA_DIR/uploads: the current job's upload, fetched imports, catalog and outputs; shared with the sandbox.
+  # DATA_DIR/uploads: the current job's upload, fetched imports, catalog and outputs, and the sandbox's outbox/;
+  # shared with the sandbox, which can write only to outbox/.
   jobs:
   # The sandbox's socket.
   sandbox:

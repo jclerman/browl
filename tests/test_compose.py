@@ -67,6 +67,7 @@ def images(tag: str) -> dict[str, str]:
         "app": f"ghcr.io/jclerman/browl:{tag}",
         "fuseki": f"ghcr.io/jclerman/browl-fuseki:{tag}",
         "sandbox": f"ghcr.io/jclerman/browl:{tag}",
+        "jobs-init": f"ghcr.io/jclerman/browl:{tag}",
     }
 
 
@@ -254,12 +255,12 @@ def test_development_file_builds_the_same_services(compose: None, tmp_path: Path
 
 
 def test_development_file_bakes_the_images(buildx: None, tmp_path: Path) -> None:
-    """Bake, as `make images` and CI run it on the repo's file, builds the three services' images from source."""
+    """Bake, as `make images` and CI run it on the repo's file, builds the services' images from source."""
     command = ["docker", "buildx", "bake", "-f", "docker-compose.yml", "--print"]
     result = subprocess.run(command, check=False, capture_output=True, text=True, env=environment(), cwd=repo(tmp_path))
     assert result.returncode == 0, result.stderr
     targets = json.loads(result.stdout)["target"]
-    assert targets.keys() == {"app", "fuseki", "sandbox"}
+    assert targets.keys() == {"app", "fuseki", "sandbox", "jobs-init"}
     for target in targets.values():
         assert target["context"]
         assert not [tag for tag in target.get("tags", []) if "ghcr.io" in tag]

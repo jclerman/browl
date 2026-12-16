@@ -44,8 +44,12 @@ OVERRIDE_FILE = "docker-compose.override.yml"
 """A deployment's own changes to the packaged file, such as images pinned by digest, if its directory has one. Compose
 reads a file of this name by itself only without `-f`, so browl adds it."""
 
-MIN_COMPOSE: tuple[int, int, int] = (2, 24, 4)
-"""The oldest Compose that reads the compose files: `env_file`'s `required` needs 2.24.0, and `!override` 2.24.4."""
+MIN_COMPOSE: tuple[int, int, int] = (2, 26, 0)
+"""The oldest Compose that runs the compose files: `env_file`'s `required` needs 2.24.0, `!override` 2.24.4, and the
+sandbox's `volume.subpath` mount 2.26.0 (P-64)."""
+MIN_ENGINE: tuple[int, int, int] = (26, 0, 0)
+"""The oldest Docker Engine that runs the compose files: the first with volume subpath mounts. An older one could
+ignore a subpath, mounting the whole jobs volume read-write in the sandbox (the runner then refuses to start)."""
 WAIT_TIMEOUT_S: int = 300
 """How long `up` waits for the services to be healthy, once their images are pulled."""
 POLL_S = 1.0
@@ -142,11 +146,13 @@ def demo_stack(port: int) -> ComposeStack:
 
 
 def compose_version(text: str) -> tuple[int, ...] | None:
-    r"""Return the version `docker compose version --short` printed, or None if it isn't one.
+    r"""Return the version `docker compose version --short`, or the engine's from `docker info`, printed; else None.
 
     Examples:
         >>> compose_version("v2.24.4\n"), compose_version("5.7.0"), compose_version("dev")
         ((2, 24, 4), (5, 7, 0), None)
+        >>> compose_version("26.1.5+dfsg1\n")
+        (26, 1, 5)
     """
     match = re.match(r"v?(\d+)\.(\d+)\.(\d+)", text.strip())
     return None if match is None else tuple(int(part) for part in match.groups())
@@ -161,7 +167,7 @@ def check_docker() -> None:
     """Check that Docker, Compose and Docker's daemon are there, before anything starts.
 
     Raises:
-        CliError: One is missing, or Compose is too old.
+        CliError: One is missing, or Compose or the engine is too old.
     """
     if shutil.which("docker") is None:
         raise CliError(f"browl runs in Docker, but there's no `docker` command: install Docker ({GET_DOCKER})")
@@ -176,6 +182,9 @@ def check_docker() -> None:
     if result.returncode:
         reason = (result.stderr.strip().splitlines() or ["no reason given"])[-1]
         raise CliError(f"Docker isn't running, or browl can't reach it: start Docker and try again ({reason})")
+    engine = compose_version(result.stdout)
+    if engine is not None and engine < MIN_ENGINE:
+        raise CliError(f"browl needs Docker Engine {MIN_ENGINE[0]} or later, not {result.stdout.strip()}")
 
 
 def check_images(env_file: Path | None = None) -> None:

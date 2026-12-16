@@ -126,7 +126,16 @@ elif ! docker info >/dev/null 2>&1; then
 elif ! docker compose version >/dev/null 2>&1; then
     warn "Docker Compose: the app can't be run with \`docker compose up\`"
 else
-    ok "$(docker --version | sed 's/,.*//'), with Compose"
+    # The compose files' sandbox mounts a volume subpath (P-64).
+    engine=$(docker info --format '{{.ServerVersion}}' | sed -n 's/^\([0-9][0-9.]*\).*/\1/p')
+    compose=$(docker compose version --short | sed -n 's/^v\{0,1\}\([0-9][0-9.]*\).*/\1/p')
+    if ! at_least "$engine" 26; then
+        warn "Docker Engine 26+ (found $engine): the app can't be run with \`docker compose up\`"
+    elif ! at_least "$compose" 2.26; then
+        warn "Docker Compose 2.26+ (found $compose): the app can't be run with \`docker compose up\`"
+    else
+        ok "Docker Engine $engine, with Compose $compose"
+    fi
 fi
 
 # Whether Playwright can launch a browser type, e.g. chromium.

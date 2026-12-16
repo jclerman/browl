@@ -205,7 +205,7 @@ jobs:
 
       # Built with Bake from docker-compose.yml so the layers are cached in GitHub's cache, one scope per image. The
       # tags are Compose's own image names, so `docker compose up` uses these images instead of building them again.
-      # The sandbox's image is built from the app's Dockerfile, so it reads the app's cache.
+      # The sandbox's and jobs-init's images are built from the app's Dockerfile, so they read the app's cache.
       - name: Build the images
         uses: docker/bake-action@v7
         with:
@@ -216,11 +216,13 @@ jobs:
             app.tags=browl-app
             fuseki.tags=browl-fuseki
             sandbox.tags=browl-sandbox
+            jobs-init.tags=browl-jobs-init
             app.cache-from=type=gha,scope=app
             app.cache-to=type=gha,scope=app,mode=max
             fuseki.cache-from=type=gha,scope=fuseki
             fuseki.cache-to=type=gha,scope=fuseki,mode=max
             sandbox.cache-from=type=gha,scope=app
+            jobs-init.cache-from=type=gha,scope=app
 
       - name: Start and check the services
         run: scripts/run-stack-checks.sh "$BROWL_VERSION"

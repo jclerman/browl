@@ -133,6 +133,7 @@ jobs:
             fuseki.output=type=docker,name=browl-fuseki
             fuseki.output=type=image,name=${{ env.FUSEKI_IMAGE }},push-by-digest=true,name-canonical=true,push=true
             sandbox.output=type=docker,name=browl-sandbox
+            jobs-init.output=type=docker,name=browl-jobs-init
             app.cache-from=type=gha,scope=app
             fuseki.cache-from=type=gha,scope=fuseki
 

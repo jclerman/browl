@@ -67,6 +67,7 @@ class Docker:
         commands: Each command run, and the variables it added to the environment.
         missing: Whether there's no `docker` command.
         compose_version: What `docker compose version --short` prints; None for a failure, as without Compose.
+        engine_version: What `docker info --format {{.ServerVersion}}` prints.
         daemon: Whether `docker info` succeeds.
         demo_port: The port of the demo's app, if it's running.
     """
@@ -75,7 +76,8 @@ class Docker:
         """Stub Docker for `browl.cli`, with `monkeypatch`."""
         self.commands: list[tuple[list[str], dict[str, str]]] = []
         self.missing = False
-        self.compose_version: str | None = "2.24.4\n"
+        self.compose_version: str | None = "2.26.0\n"
+        self.engine_version = "26.0.0\n"
         self.daemon = True
         self.demo_port: int | None = None
         monkeypatch.setenv("BROWL_IMAGE_TAG", "0.2.0")  # a source checkout's own images, 0.0.0's, don't exist
@@ -90,7 +92,7 @@ class Docker:
         if command[:3] == ["docker", "compose", "version"]:
             out, code = self.compose_version or "", int(self.compose_version is None)
         elif command[:2] == ["docker", "info"]:
-            code = int(not self.daemon)
+            out, code = self.engine_version, int(not self.daemon)
         elif "port" in command:
             out, code = (f"127.0.0.1:{self.demo_port}\n", 0) if self.demo_port else ("", 1)
         return subprocess.CompletedProcess(command, code, out, "Cannot connect to the Docker daemon\n")
@@ -255,7 +257,8 @@ def test_version(argv: list[str]) -> None:
     [
         ({"missing": True}, "there's no `docker` command: install Docker"),
         ({"compose_version": None}, "browl needs Docker Compose (`docker compose`), which isn't installed"),
-        ({"compose_version": "v2.24.3\n"}, "browl needs Docker Compose 2.24.4 or later, not v2.24.3"),
+        ({"compose_version": "v2.25.9\n"}, "browl needs Docker Compose 2.26.0 or later, not v2.25.9"),
+        ({"engine_version": "25.0.5\n"}, "browl needs Docker Engine 26 or later, not 25.0.5"),
         (
             {"daemon": False},
             (
@@ -682,7 +685,7 @@ def test_wait_for_load_gives_up_on_an_app_that_stays_down(app: App, monkeypatch:
 
 DOCKER_STUB = """#!/usr/bin/env bash
 case "$*" in
-    "compose version --short") echo 2.24.4 ;;
+    "compose version --short") echo 2.26.0 ;;
     info*) echo 27.0.0 ;;
     *" logs -f")
         trap 'sleep 0.5; echo stopped; exit 7' INT
@@ -749,9 +752,9 @@ def test_nothing_in_the_demo_restarts_with_docker(compose: None, tmp_path: Path)
         "services"
     ]
     assert {name: service.get("restart") for name, service in services.items()} == dict.fromkeys(services, "no")
-    assert {service["restart"] for service in config(tmp_path, cli.COMPOSE_FILE)["services"].values()} == {
-        "unless-stopped"
-    }
+    services = config(tmp_path, cli.COMPOSE_FILE)["services"]
+    assert services.pop("jobs-init")["restart"] == "no"  # it runs once, at `up`
+    assert {service["restart"] for service in services.values()} == {"unless-stopped"}
 
 
 def test_the_demos_port_comes_from_browl(compose: None, tmp_path: Path) -> None:
