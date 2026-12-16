@@ -2396,11 +2396,12 @@ CSS nesting gets the one-page view, without the toggle. _(P-16d)_
   - **Shape:** the entity's ancestors as one merged tree, each drawn once. A node with several parents goes under its
     first parent, by display name. Under each other parent it's a one-line reference to it, which links to its page:
     "organ (also above)", or "(also below)" where it's drawn further down. The entity is highlighted, in bold, with its
-    direct children closed below it, and each reference to it is highlighted too, not bold, so each path down to it
-    stands out; paged as on the tree pages (`CHILD_PAGE`). So the column's size grows with the
-    number of ancestors, not with the number of paths, which multiplies at every join. Each tree is headed "Local
-    hierarchy", as it shows the ancestors but not their siblings, then a "Full tree" link to its tree page, on a line
-    of its own if the heading doesn't fit the column, as a punned IRI's longer headings may not.
+    direct children closed below it, paged as on the tree pages (`CHILD_PAGE`). So the column's size grows with the
+    number of ancestors, not with the number of paths, which multiplies at every join. Each reference to the entity is
+    highlighted too, its name only and not bold, so each path down to it stands out; in forced colors, the highlights
+    take the system's mark colors. Each tree is headed "Local hierarchy", as it shows the ancestors but not their
+    siblings, then a "Full tree" link to its tree page, on a line of its own if the heading doesn't fit the column, as a
+    punned IRI's longer headings may not.
   - **Siblings:** after the entity's first parent's children shown (for a root, after the roots shown), "Show its
     siblings (12)" fetches that parent's children, or the roots, in their place: the page of them that holds the
     entity, which is shown open and marked, after a link to those before it (`siblings-of=` on the tree route's
@@ -2669,26 +2670,20 @@ too (P-38), and the JSON API's (P-33).
   and its knob (WCAG 1.4.11). In forced-colors mode it's the native checkbox again. The filters stay checkboxes: they
   choose, rather than turn something on.
 - **Tree toggles** (#289): a chevron icon, a solid triangle with rounded corners, inline SVG as the pager's arrows
-  are, in `--muted`, pointing right while its
-  node is closed and turned down while it's open (a short rotation, none under reduced motion), on the tree pages and
-  in the hierarchy column, sticky rows and the "… N levels hidden" row included. Its box, an indent wide and a row
-  high, is what takes clicks, and the hover tint fills it; a wider target reaching over the indent was tried and
-  dropped, as a click beside a toggle shouldn't toggle. Chosen over the text glyphs ▸ and ▾, which were
-  small and looked unlike a control, and over an open chevron as tall as the text, which was too like a letter.
-- **Indent guides** (#290): an open node's children hang from faint L-shaped lines, as in Protégé's class tree, so a
-  deep row's ancestors can be followed up, on the tree pages and in the hierarchy column: a 1px line down from the
-  middle of its toggle, and a tick into each child's row at its first line's middle, the line stopping at the last
-  child's (├ and └). A tick ends short of a toggle's chevron; into a leaf, a reference, a paging row or "Show its
-  siblings", it runs on through the empty toggle slot to just short of the name. Each item draws its own part, as
-  borders a level's indent left of it, so nothing moves and children loaded later get theirs; in `--muted` at 35%,
-  1.6 / 1.9:1 on a card (light / dark); in forced-colors mode, `GrayText`. Decorative only. They're drawn beneath the
-  rows, so a toggle's hover tint covers a tick's end; the lines of the levels above a stuck row run on beside it, and
-  those below scroll under it, covered by its background, which starts past where its own tick runs in (nothing
-  scrolling under it reaches that strip; deeper lines are further right), so an open row's tick isn't cut short. The
-  top of an open row's line, from just under its chevron to the row's foot, is drawn in that row's background, over
-  its surface, so it stays when the row is stuck. Both ends of a line stop about 1.5px short of the chevron they meet.
-  Stuck rows' height is rounded to whole pixels, so stacked ones meet with no gap for a line to show through. Straight
-  guides, the group's left border, were tried first; the ticks tie each row to its line.
+  are, in `--muted`, pointing right while its node is closed and turned down while it's open (a short rotation, none
+  under reduced motion), on the tree pages and in the hierarchy column, sticky rows and the "… N levels hidden" row
+  included. Its box, an indent wide and a row high, is what takes clicks, and the hover tint fills it; a wider target
+  reaching over the indent was tried and dropped, as a click beside a toggle shouldn't toggle. Chosen over the text
+  glyphs ▸ and ▾, which were small and looked unlike a control, and over an open chevron as tall as the text, which was
+  too like a letter.
+- **Tree lines** (#290): an open node's children hang from faint L-shaped lines, as in Protégé's class tree, so a deep
+  row's ancestors can be followed up, on the tree pages and in the hierarchy column: a 1px line down from just under
+  its toggle's chevron, with a tick into each child's row at its first line's middle, ending at the last child's (├
+  and └). A tick ends just short of a chevron, or in a row without one, of the name. In `--muted` at 35%, 1.6 / 1.9:1
+  on a card (light / dark), and `GrayText` in forced colors; decorative only. Each item draws its own part, as
+  borders, so nothing moves, children loaded later get theirs, and print and forced colors keep them. A stuck row
+  covers the lines of what scrolls under it, but not its own tick. Straight guides, the group's left border, were
+  tried first; the ticks tie each row to its line.
 - **Cards**: structure comes from surfaces, type and spacing rather than nested borders. What's read sits on a card, a
   surface a little lighter than the page, with a faint edge drawn inside it (`--card-ring`, an inset outline that
   scrolling parents can't clip and that takes no room) and shadow (`--card-shadow`) but no border, radius `--radius-lg`;
