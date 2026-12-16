@@ -1166,23 +1166,6 @@ def test_deleted_before_opened(monkeypatch: pytest.MonkeyPatch, headers: dict[st
     assert response.json() == {"detail": "The uploaded version of this load is no longer on the server."}
 
 
-def test_copy_deleted_before_opened(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that a kept copy deleted between being found and its `stat` is compressed afresh, not an error."""
-    checked = browl.download.check_job_file
-
-    def check_then_delete(data_dir: Path, path: Path) -> None:
-        checked(data_dir, path)
-        if path.parent.name == CACHE_DIR:
-            path.unlink()
-
-    with serving({"ontology.ttl": TURTLE}) as client:
-        client.get(f"{DOWNLOAD}/served.gz")
-        monkeypatch.setattr(browl.download, "check_job_file", check_then_delete)
-        response = client.get(f"{DOWNLOAD}/served.gz")
-    assert response.status_code == 200
-    assert gzip.decompress(response.content) == TURTLE
-
-
 def swap_for_symlink(path: Path) -> None:
     """Replace a file with a symlink to a secret beside it, as code with write access could between check and open."""
     secret = path.with_name("secret")
@@ -1217,25 +1200,6 @@ def test_streamed_symlink_after_check(
         name = uploads(client) / next(iter(files))
     assert response.status_code == 404
     assert response.json() == {"detail": "The uploaded version of this load is no longer on the server."}
-    assert [record.getMessage() for record in caplog.records] == [
-        f"Not serving {name}, which isn't a regular file on the jobs volume"
-    ]
-
-
-def test_symlink_while_checked(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """Check that a file swapped for a symlink just after its check isn't resolved to the symlink's target: 404."""
-    checked = browl.download.check_job_file
-
-    def check_then_swap(data_dir: Path, path: Path) -> None:
-        checked(data_dir, path)
-        swap_for_symlink(path)
-
-    with serving({"ontology.ttl": TURTLE}) as client:
-        monkeypatch.setattr(browl.download, "check_job_file", check_then_swap)
-        with caplog.at_level(logging.WARNING, logger="browl.download"):
-            response = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
-        name = uploads(client) / "ontology.ttl"
-    assert response.status_code == 404
     assert [record.getMessage() for record in caplog.records] == [
         f"Not serving {name}, which isn't a regular file on the jobs volume"
     ]

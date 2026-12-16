@@ -36,6 +36,7 @@ from browl.upload import (
     check_job_file,
     check_space,
     check_syntax,
+    file_sha256,
     receive_upload,
     sniff_syntax,
     upload_path,
@@ -306,7 +307,7 @@ def test_check_job_file(data_dir: Path, tmp_path: Path) -> None:
     job = data_dir / UPLOADS_DIR / "1"
     job.mkdir(parents=True)
     (job / "ontology.ttl").write_text("x")
-    check_job_file(data_dir, job / "ontology.ttl")
+    assert check_job_file(data_dir, job / "ontology.ttl") == (job / "ontology.ttl").lstat()
     (tmp_path / "secret").write_text("x")
     (job / "inside.ttl").symlink_to(job / "ontology.ttl")
     (job / "outside.ttl").symlink_to(tmp_path / "secret")
@@ -329,6 +330,16 @@ def test_check_job_file(data_dir: Path, tmp_path: Path) -> None:
     ]:
         with pytest.raises(StageError, match=f"^{path.name} {reason}$"):
             check_job_file(data_dir, path)
+
+
+def test_file_sha256_refuses_symlink(tmp_path: Path) -> None:
+    """Check that `file_sha256` opens a file as `open_file` does, so it hashes a regular file but not a symlink."""
+    (tmp_path / "secret").write_bytes(b"secret")
+    (tmp_path / "link").symlink_to(tmp_path / "secret")
+    assert file_sha256(tmp_path / "secret") == hashlib.sha256(b"secret").hexdigest()
+    with pytest.raises(OSError, match="Too many levels of symbolic links") as raised:
+        file_sha256(tmp_path / "link")
+    assert raised.value.errno == errno.ELOOP
 
 
 def test_upload_large(client: TestClient, app: FastAPI, data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:

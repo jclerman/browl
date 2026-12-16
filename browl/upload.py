@@ -12,6 +12,7 @@ import asyncio
 import errno
 import hashlib
 import logging
+import os
 import re
 import shutil
 from collections.abc import AsyncGenerator, Callable
@@ -23,7 +24,16 @@ from typing import IO, Any
 from python_multipart.multipart import MultipartParser, parse_options_header
 from starlette.requests import ClientDisconnect, Request
 
-from browl.compressed import GZIP_MAGIC, GZIP_SUFFIX, Gunzip, GunzipError, GunzipLimitError, is_gzipped, plain_path
+from browl.compressed import (
+    GZIP_MAGIC,
+    GZIP_SUFFIX,
+    OPEN_FLAGS,
+    Gunzip,
+    GunzipError,
+    GunzipLimitError,
+    is_gzipped,
+    plain_path,
+)
 from browl.jobs import JobContext, JobRunner
 from browl.jobtypes import Reasoner, StageError
 from browl.outbox import OUTBOX_DIR, UPLOADS_DIR, check_regular, clear_outbox, remove_entry
@@ -128,8 +138,10 @@ def stored_syntax(path: Path) -> Syntax:
     return FORMATS[plain_path(path).suffix]
 
 
-def check_job_file(data_dir: Path, path: Path) -> None:
+def check_job_file(data_dir: Path, path: Path) -> os.stat_result:
     """Check that a job's file is in the uploads directory, and a regular file with one link, not a symlink.
+
+    Returns its `lstat` result.
 
     Defense in depth: the sandbox writes only to the outbox, and its outputs are checked as they're moved out of it
     (`browl.outbox.move_output`), so a job's directory holds only what the app wrote.
@@ -141,12 +153,18 @@ def check_job_file(data_dir: Path, path: Path) -> None:
     in_a_job = directory.is_relative_to(uploads) and directory != uploads  # the jobs' directories, only the app writes
     if not in_a_job or directory.is_relative_to(uploads / OUTBOX_DIR):
         raise StageError(f"{path.name} isn't in a job's directory on the jobs volume")
-    check_regular(path)
+    return check_regular(path)
 
 
 def file_sha256(path: Path) -> str:
-    """Return a file's SHA-256, in hex, read in chunks, never held in memory whole; run it in a thread."""
-    with path.open("rb") as file:
+    """Return a job's file's SHA-256, in hex, read in chunks, never held in memory whole; run it in a thread.
+
+    It's opened as `browl.compressed.open_file` opens one, refusing a symlink.
+
+    Raises:
+        OSError: `ELOOP`, it's a symlink; or it can't be read.
+    """
+    with open(os.open(path, OPEN_FLAGS), "rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 

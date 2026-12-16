@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from email.utils import formatdate
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
-from stat import S_ISDIR, S_ISREG
+from stat import S_ISDIR
 from typing import IO, Annotated, Any, Protocol
 from urllib.parse import urlsplit
 
@@ -134,7 +134,7 @@ class OntologyFile:
 
     Attributes:
         version: Which version it is; never `DownloadVersion.SERVED`, which names one of the others.
-        path: Where it is, on the jobs volume, without symlinks.
+        path: Where it is, on the jobs volume.
         syntax: Its syntax.
         gzipped: Whether it's stored gzipped, as only an upload can be.
         stat: Its `os.stat` result, so a response's length is the size the home page showed.
@@ -380,21 +380,15 @@ def _checked(
         DownloadNotFoundError: It isn't, or it's gone.
     """
     try:
-        check_job_file(data_dir, path)
-        resolved = path.parent.resolve() / path.name  # following no symlink the file is swapped for since its check
-        stat = resolved.lstat()
-        if not S_ISREG(stat.st_mode):
-            raise StageError(f"{path.name} isn't a regular file")
+        stat = check_job_file(data_dir, path)
     except StageError:
         if path.is_symlink():
             logger.warning("Not serving %s, which isn't a regular file on the jobs volume", path)
         raise DownloadNotFoundError(_gone(version)) from None
-    except FileNotFoundError:  # deleted since it was checked, as a new upload deletes it
-        raise DownloadNotFoundError(_gone(version)) from None
     hashes = recorded.sha256 if recorded is not None else {}
     return OntologyFile(
         version,
-        resolved,
+        path,
         syntax,
         gzipped,
         stat,
@@ -627,11 +621,8 @@ async def _gzipped(
 
     def cached() -> os.stat_result | None:
         try:
-            if not _is_directory(cache.parent):
-                return None
-            check_job_file(data_dir, cache)
-            return cache.stat()
-        except (StageError, FileNotFoundError):
+            return check_job_file(data_dir, cache) if _is_directory(cache.parent) else None
+        except StageError:
             return None
 
     stat = await anyio.to_thread.run_sync(cached)
