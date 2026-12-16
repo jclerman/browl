@@ -552,27 +552,29 @@ the files are the ones the load kept.
   `Content-Encoding` is undone by the client: a program that wants the gzipped file itself, to store or pass on,
   can't get it that way, and one that doesn't decompress (curl without `--compressed`) would save gzip under the
   plain name if it were sent unasked.
-- **Compressing once:** a plain version's gzipped bytes, for either form, are written once per generation, to
-  `downloads/{file}.gz` in the generation's directory, by the first request that streams them: the file is compressed
-  in 1 MiB chunks (gzip's default level, 6; a header with no name or time, so every run gives the same bytes), each
-  chunk sent and written to a temporary file, which is renamed into place, after an `fsync`, once complete. Later
-  requests serve that file, with its length and ranges. Compressing as each request streams would be affordable:
-  gzip's default level compresses NCBITaxon's 1.56 GB of Turtle in about 6 s of one core, to 73 MB
-  ([P-29a findings](../research/P-29a/README.md)). But a stream has no length, so a client can't show progress, and
-  no ranges, so an interrupted download can't resume, which matter most for the largest files; and every request
-  would pay the CPU again. Compressing at load time would give the same file, but cost every load that time and
-  space, downloaded or not. Writing the copy while the first request streams costs that request nothing extra, and
-  nothing at all until someone asks; and the copy is small, 6–30× smaller than the file. It's written only if the
-  jobs volume has room for a file as large as the plain one, besides the upload's margin
-  (`FREE_SPACE_MARGIN_BYTES`); a failed write, such as a full disk, gives up the copy, not the response, and a client
-  that disconnects stops the stream, whose temporary file is removed. Concurrent first requests each write one, and
-  the last rename wins, with the same bytes. The copies go with the generation's other files when the next upload
-  deletes them. Decompressing is cheap, so a gzipped upload's plain form isn't kept.
+- **Single members:** a gzipped upload is sent as stored with `Content-Encoding` only if it's one gzip member with no
+  padding after it, as the upload records (`Gunzip.single_member`, `job.single_gzip_member`). Many HTTP clients
+  (browsers among them) decode only a first member and drop the rest without an error, so an upload of several
+  (`bgzip`, `cat a.gz b.gz`), which browl accepts, would arrive cut short. Any other gzipped upload, and one whose
+  job state doesn't record it, is compressed afresh, as a plain file is (below). Its `.gz` form is still the file as
+  uploaded: nothing decodes `application/gzip`.
+- **Compressing once:** a version's gzipped bytes, when they aren't the upload's, are written once per generation, to
+  `downloads/{file}.gz` in the generation's directory, by the first request that streams them: compressed in 1 MiB
+  chunks (gzip's default level, 6; a header with no name or time, so every run gives the same bytes), each chunk sent
+  and written to a temporary file, renamed into place, synced, once complete. Later requests serve that file, with its
+  length and ranges, which a stream lacks; and compressing NCBITaxon's 1.56 GB of Turtle takes about 6 s of a core
+  ([P-29a findings](../research/P-29a/README.md)), which compressing at load time would charge every load. The copy is
+  written only if the jobs volume has room for a file as large as the source, besides the upload's margin
+  (`FREE_SPACE_MARGIN_BYTES`). A failed write, such as a full disk, gives up the copy, not the response; a client that
+  disconnects stops the stream, and its temporary file is removed. One request in a process writes a copy at a time:
+  others that come first meanwhile compress as they send, without writing. Compressing and decompressing streams run
+  in threads of their own (4, `STREAM_THREADS`), not those pages use. The copies go with the generation's other files
+  when the next upload deletes them. Decompressing is cheap, so a gzipped upload's plain form isn't kept.
 - **Streaming and headers:** files are streamed, never read into memory whole: Starlette's `FileResponse` for a file
   on disk, in 64 KiB chunks, with `Content-Length`, `Accept-Ranges` and range requests (`If-Range` included); a
-  stream that's compressed or decompressed as it's sent has neither length nor ranges, and its `HEAD` sends the
-  headers without compressing anything. `Last-Modified` is the load's start. `Cache-Control: no-cache` has a client
-  check the validators before reusing a copy, as a new load can come at any time. `HEAD` gets a GET's headers.
+  stream that's compressed or decompressed as it's sent has neither, and its `HEAD` sends the headers without
+  compressing anything. `Last-Modified` is the load's start. `Cache-Control: no-cache` has a client check the
+  validators before reusing a copy, as a new load can come at any time.
 - **Hashes:** the SHA-256 of each file kept to download is computed once per load, never per request, and stored with
   the job state (`job.sha256`, a JSON object keyed by the file's name in the generation's directory;
   `JobContext.sha256`). The upload is hashed as it streams to disk, as stored, gzipped or not; a gzipped upload's
@@ -580,19 +582,18 @@ the files are the ones the load kept.
   second pass over the file, and it's keyed by the name without `.gz`. `converted.ttl` is hashed at the end of the
   imports stage, and `reasoned.ttl` at the end of the reasoning stage, each read once more in 1 MiB chunks
   (`file_sha256`): about 1–2 GB/s, a few seconds for NCBITaxon's reasoned Turtle. A rebuild after a restart keeps them,
-  as it writes none of these files. A plain file's gzipped copy isn't hashed: it's written by a request, not the load,
-  and its bytes follow from the file's (below).
+  as it writes none of these files. A gzipped copy browl writes isn't hashed: its bytes follow from the file's (below).
 - **`ETag`s:** each is a strong tag naming the exact bytes sent, so a load that keeps a file with the same bytes keeps
-  its tag, and a client's copy stays current across loads: a file sent as stored has its SHA-256 (`"<sha256>"`); a plain
-  file sent gzipped, in its `.gz` form or with `Content-Encoding`, has its SHA-256 and `+gzip` (`"<sha256>+gzip"`); a
-  gzipped upload sent decompressed has its decompressed content's (so a plain upload of the same content has the same
-  tag). Every representation of a URL so has its own tag; a URL's `.gz` form and its plain form sent with
-  `Content-Encoding` are the same bytes, with the same tag. `+gzip` is valid only if compressing is deterministic, so it
-  is: a fixed level (6) and a gzip header with no file name and a time of 0, from zlib, the same for the bytes streamed
-  and for the copy kept. If a zlib upgrade changed that output, a tag could name other bytes after it; that matters only
-  for a range resumed across the upgrade of a copy that couldn't be kept (a full disk), as a generation's copy, once
-  kept, is what's served. When the sent bytes are a file's own, `Repr-Digest` (RFC 9530) gives their SHA-256 too, for a
-  client to check.
+  its tag, and a client's copy stays current across loads: a file sent as stored has its SHA-256 (`"<sha256>"`); bytes
+  browl compresses, in a `.gz` form or with `Content-Encoding`, have the SHA-256 of what it compresses and `+gzip`
+  (`"<sha256>+gzip"`); a gzipped upload sent decompressed has its decompressed content's (so a plain upload of the
+  same content has the same tag). Every representation of a URL so has its own tag, and the same bytes at two URLs
+  (a `.gz` form, and its plain form with `Content-Encoding`) have the same one. `+gzip` needs compressing to be
+  deterministic, so it is: a fixed level and header, from zlib. A zlib upgrade that changed its output could make a
+  tag name other bytes only for a stream whose copy couldn't be kept. When the sent bytes are a file's own,
+  `Repr-Digest` (RFC 9530) gives their SHA-256 too, for a client to check. A load whose job state records no hashes
+  (one stored before schema version 12) has no `ETag`s and publishes no hash; `Last-Modified` still gives 304s, and
+  the next load records them.
 - **304 Not Modified:** for every version and form, `GET` and `HEAD`, a request whose `If-None-Match` matches the `ETag`
   gets 304, with no body and the 200's `ETag`, `Last-Modified`, `Cache-Control` and `Vary`. The check is Starlette's
   (`StaticFiles.is_not_modified`), so browl parses no header itself: `If-None-Match` takes precedence over
@@ -600,11 +601,6 @@ the files are the ones the load kept.
   several `If-None-Match` lines are joined into one list. `If-Modified-Since` matches if it's no earlier than the load's
   start. The check comes after the file is found (a `stat`), before it's opened or any compression starts. `If-Range` is
   `FileResponse`'s, so it compares the new tags.
-- **Old job states:** a job state stored before hashes were recorded (schema version 11 and before) has none (`{}`). Its
-  downloads keep the earlier `ETag`, the generation, the load's start, the version and the form (`"7-…-reasoned"`,
-  `…-reasoned.gz"`, `…-reasoned+gzip"`), still correct since a generation's files never change, and publish no hash.
-  Hashing them on a request instead would read a multi-gigabyte file in it, and write the job state from a request; the
-  next load records them anyway.
 - **Published hashes:** the API's `ontology` route gives each version's `sha256`, of its plain form, and a gzipped
   upload's `gzip_sha256`, of its `.gz` form, the file as uploaded: only for bytes a client receives exactly (a plain
   file's `.gz` form is the server's compression, so it isn't published). The home page shows the hash of the file each
