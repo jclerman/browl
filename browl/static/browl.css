@@ -60,7 +60,7 @@
   --radius-sm: 4px; /* a badge's, or a small button's */
   --frame-step: var(--sp-3); /* a level's indent in a stacked frame (DESIGN.md §2.8) */
   --frame-gap: 0.375rem; /* between a frame's groups: 6px, so the groups read as such but stay dense */
-  --tree-indent: 1.25rem; /* a tree level's indent: a toggle's width, so a child's toggle is under its parent's name */
+  --tree-indent: 1.25rem; /* a tree toggle's width, and a level's indent by default (`--tree-step`) */
   --measure: 75ch;
   --title-size: 1.375rem;
   --title-leading: 1.25;
@@ -1222,6 +1222,7 @@ code {
 
 .hierarchy-column .tree {
   --tree-stick: 1.75rem; /* below the heading */
+  --tree-step: var(--sp-3);
 
   width: max-content; /* so the rows' backgrounds span the widest */
   min-width: 100%;
@@ -1229,10 +1230,6 @@ code {
 
 .hierarchy-column .tree li {
   white-space: nowrap;
-}
-
-.hierarchy-column .tree [role="group"] {
-  padding-left: var(--sp-3);
 }
 
 @media screen {
@@ -1271,9 +1268,24 @@ code {
   margin-top: var(--sp-4);
 }
 
-.tree-current {
+/* The entity's own place, where its children are, is bold; a reference to it elsewhere in the column has its name
+   marked, not its muted "(also …)", which the mark would take below AA, so each path down to it stands out. */
+.tree-current,
+.tree-current-reference bdi {
   background: var(--mark-bg);
+}
+
+.tree-current {
   font-weight: bold;
+}
+
+/* Forced colors replace the background, so the marks take the system's. */
+@media (forced-colors: active) {
+  :is(.tree-current, .tree-current-reference) bdi {
+    background: Mark;
+    color: MarkText;
+    forced-color-adjust: none;
+  }
 }
 
 /* The fold control: a checkbox, so it works without JS, through `:has`; without `:has`, the column stays, without
@@ -1430,16 +1442,19 @@ code {
   display: none; /* without JS, which they need */
 }
 
-/* Icon controls (the copy buttons, the pager's arrows) share one hover and focus ring: the accent, on a tint of it. */
+/* Icon controls (the copy buttons, the pager's arrows, the trees' toggles) share one hover and focus ring: the
+   accent, on a tint of it. */
 .copy-button:hover,
 .copy-button:focus-visible,
-a.pager-arrow:hover {
+a.pager-arrow:hover,
+.tree-toggle:hover {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--accent);
 }
 
 .copy-button:focus-visible,
-a.pager-arrow:focus-visible {
+a.pager-arrow:focus-visible,
+.tree-toggle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 0;
 }
@@ -2055,8 +2070,9 @@ a.pager-arrow:focus-visible {
   appearance: none;
 }
 
-/* Hierarchy trees (U-7, U-17): nested lists, each level indented; a toggle before each node with children, ▸ closed
-   and ▾ open, and its counts after it in muted text. The trees may use the full width (§2.9). */
+/* Hierarchy trees (U-7, U-17): nested lists, each level indented; a toggle before each node with children, a chevron
+   pointing right when closed and down when open, and its counts after it in muted text. The trees may use the full
+   width (§2.9). */
 
 .tree,
 .tree [role="group"] {
@@ -2065,12 +2081,85 @@ a.pager-arrow:focus-visible {
   list-style: none;
 }
 
+/* A group's nodes hang from faint L-shaped lines (#290), as in Protégé, so a deep row's ancestors can be followed up:
+   one down from the middle of their parent's toggle, with a tick into each row at its first line's middle, ending at
+   the last's. Each item draws its part, a level's indent left of it, beneath the rows, so a toggle's tint and a stuck
+   row cover it. They're borders, which forced colors keep and print draws. Their ends stop a gap short of the chevron
+   they meet, at offsets from the chevron's size and its path in the 16-unit viewBox (`templates/tree_nodes.html`). */
+.tree {
+  --tree-row: 1.6em; /* an open row's height */
+  --tree-chevron: 0.625rem; /* in rem, as the offsets from it are */
+  --tree-line-width: 1px;
+  --tree-line-color: color-mix(in srgb, var(--muted) 35%, transparent); /* 1.6 / 1.9:1 on a card */
+  --tree-line-gap: 0.1rem; /* between a line's end and a chevron */
+  --tree-step: var(--tree-indent); /* a level's indent */
+}
+
+/* Whole pixels, so stuck rows meet with no gap for a line to show through */
+@supports (width: round(1em, 1px)) {
+  .tree {
+    --tree-row: round(1.6em, 1px);
+  }
+}
+
+@media (forced-colors: active) {
+  .tree {
+    --tree-line-color: GrayText;
+  }
+}
+
 .tree [role="group"] {
-  padding-left: var(--tree-indent);
+  padding-left: var(--tree-step);
 }
 
 .tree li {
+  --tree-mid: calc(var(--leading) * 1em / 2); /* its first line's middle */
+  --tree-tick-end: 0px; /* a root's: it has none */
   margin: var(--hairline) 0;
+}
+
+.tree li:has(> [role="group"]:not([hidden])) {
+  --tree-mid: calc(var(--tree-row) / 2);
+}
+
+.tree [role="group"] > li {
+  /* A closed chevron's left is 3.1 units left of its middle. */
+  --tree-tick-end: calc(var(--tree-indent) / 2 - var(--tree-chevron) * 3.1 / 16 - var(--tree-line-gap));
+  position: relative;
+}
+
+/* With no chevron, on through the empty slot, to 0.3rem short of the name: a letter's side bearing adds the rest. */
+.tree [role="group"] > :is(.tree-paging, .tree-siblings) {
+  --tree-tick-end: calc(var(--tree-indent) - 0.3rem);
+}
+
+.tree [role="group"] > li:has(> .tree-row > .tree-leaf) {
+  --tree-tick-end: calc(var(--tree-indent) - 0.3rem);
+}
+
+.tree [role="group"] > li::before,
+.tree [role="group"] > li:not(:last-child)::after {
+  position: absolute;
+  left: calc(var(--tree-indent) / 2 - var(--tree-line-width) / 2 - var(--tree-step));
+  z-index: -1;
+  box-sizing: border-box;
+  border: 0 solid var(--tree-line-color);
+  border-left-width: var(--tree-line-width);
+  content: "";
+}
+
+/* From the gap above it down to its tick, and the tick */
+.tree [role="group"] > li::before {
+  top: calc(-1 * var(--hairline));
+  width: calc(var(--tree-tick-end) + var(--tree-step) - var(--tree-indent) / 2 + var(--tree-line-width) / 2);
+  height: calc(var(--hairline) + var(--tree-mid) + var(--tree-line-width) / 2);
+  border-bottom-width: var(--tree-line-width);
+}
+
+/* On down past it, to the next */
+.tree [role="group"] > li:not(:last-child)::after {
+  top: calc(var(--tree-mid) + var(--tree-line-width) / 2);
+  bottom: 0;
 }
 
 .tree-toggle,
@@ -2082,12 +2171,28 @@ a.pager-arrow:focus-visible {
   color: var(--muted);
 }
 
-.tree-toggle::before {
-  content: "▸";
+/* A toggle takes clicks on its own box only, a row high and an indent wide, which its hover tint fills. */
+.tree-toggle {
+  border-radius: var(--radius-sm);
 }
 
-.tree-toggle:has(+ [aria-expanded="true"])::before {
-  content: "▾";
+/* Centered on its row's first line, not on the font's baseline, so the lines' ends follow from its size alone */
+.tree-toggle svg {
+  width: var(--tree-chevron);
+  height: var(--tree-chevron);
+  margin-top: calc(var(--tree-mid) - var(--tree-chevron) / 2);
+  vertical-align: top;
+  transition: rotate 0.15s ease-out;
+}
+
+.tree-toggle:has(+ [aria-expanded="true"]) svg {
+  rotate: 90deg;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tree-toggle svg {
+    transition: none;
+  }
 }
 
 .tree [role="treeitem"]:focus-visible {
@@ -2135,7 +2240,6 @@ a.pager-arrow:focus-visible {
    short. On a tree page they stick below the navigation bar, whose height `static/tree.js` measures. */
 
 .tree {
-  --tree-row: 1.6em;
   --tree-stick: 0px;
   isolation: isolate;
 }
@@ -2144,16 +2248,37 @@ a.pager-arrow:focus-visible {
   --tree-stick: var(--site-bar-height, 3.25rem);
 }
 
+/* Its surface starts past the strip its own tick runs into, which nothing scrolling under it reaches, as deeper lines
+   are further right: clipped to the content box, as forced colors drop gradients. The negative indent takes its
+   content back to the left. */
 .tree li:has(> [role="group"]:not([hidden])) > .tree-row {
   position: sticky;
   top: calc(var(--tree-stick) + var(--tree-slot, 7) * var(--tree-row));
   z-index: calc(8 - var(--tree-slot, 7));
   height: var(--tree-row);
   overflow: hidden;
+  padding-left: var(--tree-tick-end);
+  background: var(--layer) content-box;
   line-height: var(--tree-row);
   white-space: nowrap;
+  text-indent: calc(-1 * var(--tree-tick-end));
   text-overflow: ellipsis;
-  background: var(--layer);
+}
+
+.tree li:has(> [role="group"]:not([hidden])) > .tree-row > * {
+  text-indent: 0;
+}
+
+/* Its children's line starts just under its chevron, over its surface, so it stays when the row sticks. An open
+   chevron's tip is 4.6 units below its middle. */
+.tree li:has(> [role="group"]:not([hidden])) > .tree-row::after {
+  position: absolute;
+  top: calc(var(--tree-mid) + var(--tree-chevron) * 4.6 / 16 + var(--tree-line-gap));
+  bottom: 0;
+  left: calc(var(--tree-indent) / 2 - var(--tree-line-width) / 2);
+  z-index: -1;
+  border-left: var(--tree-line-width) solid var(--tree-line-color);
+  content: "";
 }
 
 .tree-row[data-depth="0"] { --tree-slot: 0; }

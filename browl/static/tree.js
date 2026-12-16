@@ -118,10 +118,13 @@
     item.focus();
   }
 
+  // A node's toggle's hidden name says what it does: "Close <name>" while it's open, "Open <name>" while it's closed.
   function setOpen(item, open) {
     groupOf(item).hidden = !open;
     item.setAttribute("aria-expanded", open ? "true" : "false");
-    relink(toggleOf(item), open);
+    const toggle = toggleOf(item);
+    toggle.querySelector(".tree-toggle-verb").textContent = open ? "Close" : "Open";
+    relink(toggle, open);
   }
 
   // A toggle's link (for a modifier-click, or a failed fetch) follows its node's state: once open, it leaves the

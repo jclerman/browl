@@ -498,7 +498,7 @@ def test_deprecated_struck_through(app: FastAPI) -> None:
         roots = client.get("/_browl/api/v1/tree/classes/roots").json()["items"]
     assert f"<bdi>A</bdi> ≡ {STRUCK.format('B')}</a>" in text
     assert re.search(rf'href="/c"[^>]*>{re.escape(STRUCK.format("C"))}</a>\s*<span class="tree-counts"', text)
-    assert f"Close\n     {STRUCK.format('C')}</span>" in text  # the toggle
+    assert f'<span class="tree-toggle-verb">Close</span> {STRUCK.format("C")}</span>' in text  # the toggle
     assert re.search(r'id="t-1-n">1 child ·\s+1 descendant</span>', text)
     assert re.search(r'href="/d"[^>]*><bdi>D</bdi></a>', text)
     assert text.count("(deprecated)") == 3

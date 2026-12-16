@@ -302,7 +302,7 @@ def _drawn(
 
     def reference(node: int, at: tuple[int, ...], element_id: str) -> ShownNode:
         drawn = "above" if places[node] < at else "below"
-        return ShownNode(by_id[node], element_id, None, None, drawn=drawn)
+        return ShownNode(by_id[node], element_id, None, None, drawn=drawn, refers_to_current=node == entity)
 
     def shown(node: int, at: tuple[int, ...], element_id: str) -> ShownNode:
         """Return a node drawn at a place, given its element id, its children shown open."""

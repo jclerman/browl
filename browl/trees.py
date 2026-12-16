@@ -126,6 +126,7 @@ class ShownNode:
         current: Whether it's the node of the page's entity, in the hierarchy column.
         drawn: For a reference in the hierarchy column to a node drawn elsewhere in it, where: "above" or "below";
             else None.
+        refers_to_current: Whether it's such a reference to the node of the page's entity.
     """
 
     node: TreeNode
@@ -135,6 +136,7 @@ class ShownNode:
     children: "ShownList | None" = None
     current: bool = False
     drawn: str | None = None
+    refers_to_current: bool = False
 
 
 @dataclass(frozen=True)
