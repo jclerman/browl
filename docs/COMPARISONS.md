@@ -52,22 +52,22 @@ Rules:
 browl's and OLS4's grades were checked on 2026-12-14, on S-5b's stacks ([setup](../research/S-5/README.md#s-5b-setup):
 browl at `a777f5a`, OLS4 at `972777b`), in Chromium driven by Playwright, with curl, and for OLS4's dataload by running
 its steps from its own image. Screenshots and the accessibility audit's results are in `research/S-5/grading/`.
-browl's P2 was checked again on 2026-12-15, at `05ef040`, after P-55 fixed what the audit found. The FAIR rows
-(FA1–FA3) were graded on 2026-12-15, browl at `05ef040`. browl's D4 and E9 were regraded on 2026-12-16, after P-61
-added downloads and P-39 marked deprecated entities.
+browl's P2 was checked again on 2026-12-15, at `05ef040`, after P-55 fixed what the audit found. D9, E14 and P6
+were graded on 2026-12-15, browl at `05ef040`. browl's D4 and E9 were regraded on 2026-12-16,
+after P-61 added downloads and P-39 marked deprecated entities.
 
 ### Search
 
 | # | Feature | Full means | Source | browl | OLS4 | BioPortal |
 | --- | --- | --- | --- | --- | --- | --- |
-| S1 | Autocomplete[^1] | Suggestions as you type, from names and synonyms, ranked with best matches first. | U-10–U-12 | ● Names, IDs and synonyms as you type; exact matches, then whole-value starts, first | ◐ Names and synonyms from 3 characters; exact matches first, but not whole-value starts | |
-| S2 | Word-start matching[^2] | A query matches the start of any word, not only the start of the whole term. | U-19 | ● The start of any word, after whole-value matches | ● Any word in a name | |
-| S3 | Search by ID[^3] | An exact CURIE or IRI finds its entity first; a partial CURIE is covered by autocomplete. | U-21 | ● An exact CURIE or IRI first; a partial CURIE completes | ● An exact CURIE or IRI first; a partial CURIE completes | |
-| S4 | Results page with filters[^4] | A full search-results page, filtered by entity type and by the property matched. | U-10, U-47 | ● Results page filtered by entity type and by property, each result's matched value shown | ◐ Results page with type and ontology facets; no filter by property, matched value not shown | |
-| S5 | Search any annotation property[^5] | Users can search over arbitrary annotation properties, not just names and synonyms. | U-47 | ● Any annotation property with literal values, chosen on the results page | ○ A fixed set: names, synonyms, IDs and definitions | |
-| S6 | Full-text search of definitions[^6] | Prose annotations are also searchable. | U-50 | ○ Prose properties aren't searchable. Planned (U-50) | ● Definitions searched with names, by default | |
-| S7 | Typo tolerance[^7] | A misspelled query still finds the entity. | U-20 (Later) | ○ A misspelling finds nothing. Planned (U-20) | ○ A misspelling finds nothing | |
-| S8 | Semantic search[^8] | Finds entities by meaning, e.g. from text embeddings, not only by matching text. | OLS4 | ○ Not offered | ◐ Built, from text embeddings, but needs an embedding service the S-5b stack lacks | |
+| <a id="s1"></a>S1 | Autocomplete[^1] | Suggestions as you type, from names and synonyms, ranked with best matches first. | U-10–U-12 | ● Names, IDs and synonyms as you type; exact matches, then whole-value starts, first | ◐ Names and synonyms from 3 characters; exact matches first, but not whole-value starts | |
+| <a id="s2"></a>S2 | Word-start matching[^2] | A query matches the start of any word, not only the start of the whole term. | U-19 | ● The start of any word, after whole-value matches | ● Any word in a name | |
+| <a id="s3"></a>S3 | Search by ID[^3] | An exact CURIE or IRI finds its entity first; a partial CURIE is covered by autocomplete. | U-21 | ● An exact CURIE or IRI first; a partial CURIE completes | ● An exact CURIE or IRI first; a partial CURIE completes | |
+| <a id="s4"></a>S4 | Results page with filters[^4] | A full search-results page, filtered by entity type and by the property matched. | U-10, U-47 | ● Results page filtered by entity type and by property, each result's matched value shown | ◐ Results page with type and ontology facets; no filter by property, matched value not shown | |
+| <a id="s5"></a>S5 | Search any annotation property[^5] | Users can search over arbitrary annotation properties, not just names and synonyms. | U-47 | ● Any annotation property with literal values, chosen on the results page | ○ A fixed set: names, synonyms, IDs and definitions | |
+| <a id="s6"></a>S6 | Full-text search of definitions[^6] | Prose annotations are also searchable. | U-50 | ○ Prose properties aren't searchable. Planned (U-50) | ● Definitions searched with names, by default | |
+| <a id="s7"></a>S7 | Typo tolerance[^7] | A misspelled query still finds the entity. | U-20 (Later) | ○ A misspelling finds nothing. Planned (U-20) | ○ A misspelling finds nothing | |
+| <a id="s8"></a>S8 | Semantic search[^8] | Finds entities by meaning, e.g. from text embeddings, not only by matching text. | OLS4 | ○ Not offered | ◐ Built, from text embeddings, but needs an embedding service the S-5b stack lacks | |
 
 [^1]: Uberon, in each tool's search box (typed in Playwright) and its search API. Both suggest heart for `cardium`, a
     related synonym. For `pericard`, browl lists pericardium, then pericardial fat, sac and fluid; OLS4's five
@@ -108,19 +108,20 @@ added downloads and P-39 marked deprecated entities.
 
 | # | Feature | Full means | Source | browl | OLS4 | BioPortal |
 | --- | --- | --- | --- | --- | --- | --- |
-| E1 | Entity at its own IRI[^9] | An entity's page is at the URL its IRI implies, so the IRI resolves to its page. | U-2, U-13 | ● At its IRI's path under `BASE_URL` | ○ At `/ontologies/<id>/classes/<IRI encoded twice>` | |
-| E2 | Every entity kind has pages[^10] | Classes, all properties, and named individuals each have pages. | U-2, U-18 | ● Classes, object, data and annotation properties, named individuals | ● Classes, properties and individuals | |
-| E3 | Annotations[^11] | Every annotation value is shown, with language tags, grouped by annotation property. | U-30, U-32 | ● Every value with its language tag, grouped by property | ◐ One language at a time, chosen per page; tags not shown | |
-| E4 | Axiom annotations[^12] | Annotations on an annotation or axiom (e.g. a synonym's source) are shown with it. | U-35 | ● Inline, after the value or axiom they annotate | ● In a tooltip on an icon after the value or axiom | |
-| E5 | Logical axioms[^13] | Every logical axiom whose subject is the entity, including equivalence definitions and disjointness, is shown in a standard syntax, with every entity in it linked. | U-3, U-4 | ● Manchester syntax, every entity linked | ● Manchester syntax with labels, every entity linked | |
-| E6 | Axioms without a single subject[^14] | General class axioms, and disjointness among three or more classes, are shown on the page of every class they mention. | U-26 | ● Under "General class axioms" on each class they mention | ○ Not shown | |
-| E7 | Usage[^15] | Every axiom in which another entity refers to this one, grouped by that entity. | U-26 | ● Usage tab: every referring axiom, grouped by entity | ◐ "Related from": only entities with `SubClassOf(P some X)`, not the axioms | |
-| E8 | Class members[^16] | A class page lists the named individuals asserted (or inferred) to be its members. | U-18 | ● Individuals tab, paged | ● Instances section, paged | |
-| E9 | Deprecation[^17] | Deprecated entities are marked on their pages and in trees and search, with their replacement linked. | U-46 | ● A badge on its page, struck through in trees, search and links, replacement linked; ranked after current entities in search, not hidden | ● A banner with the replacement linked; hidden from trees and search unless chosen | |
-| E10 | Linked mentions in text[^18] | Entity IDs mentioned in definitions and comments link to those entities. | U-53 (Later) | ○ Text shown as is. Planned (U-53) | ● CURIEs and IRIs in text linked | |
-| E11 | Similar entities[^19] | A class page lists similar classes. | U-41 (Later) | ○ Not offered. Planned (U-41) | ◐ Built, from text embeddings, but needs an embedding service the S-5b stack lacks | |
-| E12 | RDF per entity[^20] | An entity's RDF (e.g. Turtle or RDF/XML) is available both by content negotiation at its URL and by a download link on its page; either alone is partial. | U-23 (Later) | ○ HTML only; no link. Planned (U-23) | ○ JSON only; no link | |
-| E13 | Ontology home page[^21] | The ontology's metadata, imports, counts, and how it was reasoned over. | U-1 | ● Metadata, annotations, imports, entity, axiom and triple counts, reasoner | ◐ Metadata, annotations and counts; no reasoning to report, and pizza's class count is wrong | |
+| <a id="e1"></a>E1 | Entity at its own IRI[^9] | An entity's page is at the URL its IRI implies, so the IRI resolves to its page. | U-2, U-13 | ● At its IRI's path under `BASE_URL` | ○ At `/ontologies/<id>/classes/<IRI encoded twice>` | |
+| <a id="e2"></a>E2 | Every entity kind has pages[^10] | Classes, all properties, and named individuals each have pages. | U-2, U-18 | ● Classes, object, data and annotation properties, named individuals | ● Classes, properties and individuals | |
+| <a id="e3"></a>E3 | Annotations[^11] | Every annotation value is shown, with language tags, grouped by annotation property. | U-30, U-32 | ● Every value with its language tag, grouped by property | ◐ One language at a time, chosen per page; tags not shown | |
+| <a id="e4"></a>E4 | Axiom annotations[^12] | Annotations on an annotation or axiom (e.g. a synonym's source) are shown with it. | U-35 | ● Inline, after the value or axiom they annotate | ● In a tooltip on an icon after the value or axiom | |
+| <a id="e5"></a>E5 | Logical axioms[^13] | Every logical axiom whose subject is the entity, including equivalence definitions and disjointness, is shown in a standard syntax, with every entity in it linked. | U-3, U-4 | ● Manchester syntax, every entity linked | ● Manchester syntax with labels, every entity linked | |
+| <a id="e6"></a>E6 | Axioms without a single subject[^14] | General class axioms, and disjointness among three or more classes, are shown on the page of every class they mention. | U-26 | ● Under "General class axioms" on each class they mention | ○ Not shown | |
+| <a id="e7"></a>E7 | Usage[^15] | Every axiom in which another entity refers to this one, grouped by that entity. | U-26 | ● Usage tab: every referring axiom, grouped by entity | ◐ "Related from": only entities with `SubClassOf(P some X)`, not the axioms | |
+| <a id="e8"></a>E8 | Class members[^16] | A class page lists the named individuals asserted (or inferred) to be its members. | U-18 | ● Individuals tab, paged | ● Instances section, paged | |
+| <a id="e9"></a>E9 | Deprecation[^17] | Deprecated entities are marked on their pages and in trees and search, with their replacement linked. | U-46 | ● A badge on its page, struck through in trees, search and links, replacement linked; ranked after current entities in search, not hidden | ● A banner with the replacement linked; hidden from trees and search unless chosen | |
+| <a id="e10"></a>E10 | Linked mentions in text[^18] | Entity IDs mentioned in definitions and comments link to those entities. | U-53 (Later) | ○ Text shown as is. Planned (U-53) | ● CURIEs and IRIs in text linked | |
+| <a id="e11"></a>E11 | Similar entities[^19] | A class page lists similar classes. | U-41 (Later) | ○ Not offered. Planned (U-41) | ◐ Built, from text embeddings, but needs an embedding service the S-5b stack lacks | |
+| <a id="e12"></a>E12 | RDF per entity[^20] | An entity's RDF (e.g. Turtle or RDF/XML) is available both by content negotiation at its URL and by a download link on its page; either alone is partial. | U-23 (Later) | ○ HTML only; no link. Planned (U-23) | ○ JSON only; no link | |
+| <a id="e13"></a>E13 | Ontology home page[^21] | The ontology's metadata, imports, counts, and how it was reasoned over. | U-1 | ● Metadata, annotations, imports, entity, axiom and triple counts, reasoner | ◐ Metadata, annotations and counts; no reasoning to report, and pizza's class count is wrong | |
+| <a id="e14"></a>E14 | License shown[^22] | The ontology's license (e.g. `dcterms:license`) is shown as its license on the home page, and returned by the API. | FAIR R1.1 | ◐ One annotation among the others, labeled "license" by its property; in the API by property IRI | ◐ One annotation among the others, labeled "license" by its property; in API v2 by property IRI, not in v1 | |
 
 [^9]: Uberon heart: browl at `/purl.obolibrary.org/obo/UBERON_0000948` under its `BASE_URL` (at the IRI itself when
     `BASE_URL` is the IRIs' base: O9); OLS4 at
@@ -193,83 +194,98 @@ added downloads and P-39 marked deprecated entities.
     for pizza it counts 1,930 classes while listing 99. browl shows counts of entities, axioms and triples, "Reasoner:
     None", and imports (O4).
 
+[^22]: Uberon declares `dcterms:license <http://creativecommons.org/licenses/by/3.0/>`. browl's home page lists it in
+    its Annotations panel, labeled "license" (the property's label), in alphabetical order with the others; the API
+    returns it as the group whose `property` is `http://purl.org/dc/terms/license`. OLS4's ontology page lists it the
+    same way, among the annotations under "Ontology Information"; API v2 returns it under the key
+    `http://purl.org/dc/terms/license`, and v1 not at all. An OLS4 dataload config can hold a `license` object (label,
+    logo and URL), as OBO Foundry's do (e.g.
+    [`ado.json`](https://github.com/EBISPOT/ols4/blob/972777b/dataload/configs/ado.json#L32-L36)), which v2 would return
+    as a plain field; S-5b's config has none, and OLS4's frontend has no code that shows one (`frontend/src` mentions a
+    license only in the footer's link to EBI's licensing). ◐ for both: the license is shown and returned, but labeled as
+    such only because the property's label says "license"; neither tool recognizes it as the license (singling it out,
+    or finding it under `dc:rights` or `cc:license` too), which ● needs. browl's `main` after the version graded lists
+    `dcterms:license` among the annotations shown first (P-57, `db85d2d`); it's still one annotation among the others,
+    so the grade stands.
+
 ### Hierarchies and navigation
 
 | # | Feature | Full means | Source | browl | OLS4 | BioPortal |
 | --- | --- | --- | --- | --- | --- | --- |
-| H1 | Class tree[^22] | A browsable subclass tree: expanding a node shows its children, loaded on demand, and they can be folded away again. | U-7 | ● Children loaded on demand, foldable, also without JavaScript | ● Children loaded on demand, foldable | |
-| H2 | Tree counts[^23] | Each node shows its number of direct children and of all descendants, each descendant counted once. | U-7, U-8 | ● Direct children and distinct descendants | ◐ Descendants only, each counted once | |
-| H3 | Property trees[^24] | Browsable trees for object, data and annotation properties. | U-7 | ● A tree for each kind | ◐ One tree, all kinds mixed | |
-| H4 | Position on the entity page[^25] | An entity's page shows its ancestors and children, for every parent it has. | U-45 | ● Ancestors as one merged tree, each drawn once, with its children | ◐ Every path to a root drawn in full; its children folded | |
-| H5 | Equivalent classes[^26] | Equivalent classes appear once in the tree, and each one's page links the others. | U-9 | ● One node, "A ≡ B", counted once; each page links the other | ◐ Separate nodes; only the class that asserts it links the other | |
-| H6 | Relation trees[^27] | A tree along an object property such as `part_of`, including parents from equivalence definitions. | U-38 (Later) | ○ Not yet. Planned (U-38) | ◐ One configured property, merged into the class tree; misses equivalence definitions | |
-| H7 | Graph view[^28] | A visual graph of an entity's neighborhood. | OLS4 | ○ Not offered | ● A graph of an entity's relations, by relation type | |
-| H8 | Individuals list[^29] | A list of every named individual, by name. | U-18 | ● Paged list by name | ● Individuals tab, as a tree by type or a list | |
+| <a id="h1"></a>H1 | Class tree[^23] | A browsable subclass tree: expanding a node shows its children, loaded on demand, and they can be folded away again. | U-7 | ● Children loaded on demand, foldable, also without JavaScript | ● Children loaded on demand, foldable | |
+| <a id="h2"></a>H2 | Tree counts[^24] | Each node shows its number of direct children and of all descendants, each descendant counted once. | U-7, U-8 | ● Direct children and distinct descendants | ◐ Descendants only, each counted once | |
+| <a id="h3"></a>H3 | Property trees[^25] | Browsable trees for object, data and annotation properties. | U-7 | ● A tree for each kind | ◐ One tree, all kinds mixed | |
+| <a id="h4"></a>H4 | Position on the entity page[^26] | An entity's page shows its ancestors and children, for every parent it has. | U-45 | ● Ancestors as one merged tree, each drawn once, with its children | ◐ Every path to a root drawn in full; its children folded | |
+| <a id="h5"></a>H5 | Equivalent classes[^27] | Equivalent classes appear once in the tree, and each one's page links the others. | U-9 | ● One node, "A ≡ B", counted once; each page links the other | ◐ Separate nodes; only the class that asserts it links the other | |
+| <a id="h6"></a>H6 | Relation trees[^28] | A tree along an object property such as `part_of`, including parents from equivalence definitions. | U-38 (Later) | ○ Not yet. Planned (U-38) | ◐ One configured property, merged into the class tree; misses equivalence definitions | |
+| <a id="h7"></a>H7 | Graph view[^29] | A visual graph of an entity's neighborhood. | OLS4 | ○ Not offered | ● A graph of an entity's relations, by relation type | |
+| <a id="h8"></a>H8 | Individuals list[^30] | A list of every named individual, by name. | U-18 | ● Paged list by name | ● Individuals tab, as a tree by type or a list | |
 
-[^22]: Uberon: browl's `_browl/tree/classes` and OLS4's Classes tab. browl's nodes also open without JavaScript, through
+[^23]: Uberon: browl's `_browl/tree/classes` and OLS4's Classes tab. browl's nodes also open without JavaScript, through
     links (P1).
 
-[^23]: Uberon: browl shows, e.g., "organ 60 children · 3,418 descendants"; OLS4 shows one number. OLS4's subclass
+[^24]: Uberon: browl shows, e.g., "organ 60 children · 3,418 descendants"; OLS4 shows one number. OLS4's subclass
     descendant counts equal browl's distinct counts (organ 3,418, anatomical structure 15,056, from `numDescendants`),
     so a class under several parents counts once. Its tree shows the count over subclass and part_of edges together,
     organ (11,678), as its tree merges them (H6).
 
-[^24]: browl's navigation bar links trees for object, data and annotation properties. OLS4's Properties tab (Uberon,
+[^25]: browl's navigation bar links trees for object, data and annotation properties. OLS4's Properties tab (Uberon,
     556) is one tree that interleaves object and annotation properties (aboral to, actions_notes, ambiguous for taxon,
     …): all are browsable, but not by kind.
 
-[^25]: browl draws each ancestor once, marking repeats "(also above)" (Uberon heart, [print
+[^26]: browl draws each ancestor once, marking repeats "(also above)" (Uberon heart, [print
     view](../research/S-5/grading/browl-p4-print.png)), and lists the entity's children below it (pizza CheeseTopping:
     its 6). OLS4 draws heart's node 95 times, once for each path through its subclass and part_of parents, each folded,
     so its children take a click ([screenshot](../research/S-5/grading/ols4-h4-heart-tree.jpg)).
 
-[^26]: None of the S-5b ontologies has equivalent named classes, so a test ontology (A ≡ B under Top, C ⊑ A, D ⊑ B) was
+[^27]: None of the S-5b ontologies has equivalent named classes, so a test ontology (A ≡ B under Top, C ⊑ A, D ⊑ B) was
     loaded into browl's pizza stack, then pizza again, and run through OLS4's `rdf2json` step (its `ols4-dataload:dev`
     image). browl shows one node "A ≡ B" with C and D below it, and Top's 3 descendants
     ([screenshot](../research/S-5/grading/browl-h5-equivalents.png)). In OLS4's output, B is a root and A is under Top,
     each with its own child, and only A records the equivalence.
 
-[^27]: Uberon: OLS4's class tree takes part_of, its configured hierarchical property, as parent edges marked "P" (heart
+[^28]: Uberon: OLS4's class tree takes part_of, its configured hierarchical property, as parent edges marked "P" (heart
     under heart plus pericardium). Pizza, with hasTopping: `api/v2/…/CheeseTopping/hierarchicalChildren` lists its six
     subclasses but not CheeseyPizza, whose `hasTopping some CheeseTopping` is only in its equivalence definition, while
     MozzarellaTopping's lists 21 pizzas from `SubClassOf` axioms. As S-5a found.
 
-[^28]: Uberon heart, OLS4's Graph tab: heart and its neighbors along 18 relation types, each type switchable
+[^29]: Uberon heart, OLS4's Graph tab: heart and its neighbors along 18 relation types, each type switchable
     ([screenshot](../research/S-5/grading/ols4-h7-graph.png)).
 
-[^29]: Uberon: browl's `_browl/individuals` lists all 67, 50 a page; OLS4's Individuals (67) tab shows them under their
+[^30]: Uberon: browl's `_browl/individuals` lists all 67, 50 a page; OLS4's Individuals (67) tab shows them under their
     types (Homo sapiens (49), …), with a List view.
 
 ### Reasoning
 
 | # | Feature | Full means | Source | browl | OLS4 | BioPortal |
 | --- | --- | --- | --- | --- | --- | --- |
-| R1 | Reasoning on load[^30] | The hosted ontology can be classified by a reasoner (e.g. ELK, HermiT) when it's loaded. | A-3 | ● None, ELK or HermiT, chosen at upload | ○ No reasoning | |
-| R2 | Inferred marked[^31] | Inferred parents and axioms are marked as inferred. | U-39 (Later) | ○ Not yet. Planned (U-39) | ○ No reasoning | |
-| R3 | Explanations[^32] | An inferred axiom links to the asserted axioms that entail it. | U-40 (Later) | ○ Not yet. Planned (U-40) | ○ No reasoning | |
+| <a id="r1"></a>R1 | Reasoning on load[^31] | The hosted ontology can be classified by a reasoner (e.g. ELK, HermiT) when it's loaded. | A-3 | ● None, ELK or HermiT, chosen at upload | ○ No reasoning | |
+| <a id="r2"></a>R2 | Inferred marked[^32] | Inferred parents and axioms are marked as inferred. | U-39 (Later) | ○ Not yet. Planned (U-39) | ○ No reasoning | |
+| <a id="r3"></a>R3 | Explanations[^33] | An inferred axiom links to the asserted axioms that entail it. | U-40 (Later) | ○ Not yet. Planned (U-40) | ○ No reasoning | |
 
-[^30]: browl's upload page offers None, ELK and HermiT. Uploading pizza with HermiT ran it, and the load stopped at
+[^31]: browl's upload page offers None, ELK and HermiT. Uploading pizza with HermiT ran it, and the load stopped at
     pizza's two unsatisfiable classes, CheeseyVegetableTopping and IceCream
     ([screenshot](../research/S-5/grading/browl-o5-failed-load.png)). OLS4's dataload runs no reasoner.
 
-[^31]: Neither marks inferred parents or axioms, or explains them; OLS4 infers nothing (R1).
-
 [^32]: Neither marks inferred parents or axioms, or explains them; OLS4 infers nothing (R1).
+
+[^33]: Neither marks inferred parents or axioms, or explains them; OLS4 infers nothing (R1).
 
 ### Data access
 
 | # | Feature | Full means | Source | browl | OLS4 | BioPortal |
 | --- | --- | --- | --- | --- | --- | --- |
-| D1 | JSON API[^33] | Entities, search and metadata as JSON, matching what the pages show. | U-42 | ● Entities, usage, trees, search and metadata, from the pages' own functions | ● Entities, trees, search and metadata; the pages are built from it | |
-| D2 | API documentation[^34] | An interactive, machine-readable description of the API (e.g. OpenAPI). | browl | ● OpenAPI, with Swagger UI | ● OpenAPI, with Swagger UI | |
-| D3 | SPARQL endpoint[^35] | Read-only SPARQL over the hosted ontology. | U-36 (Later) | ○ Not yet. Planned (U-36) | ○ Not offered | |
-| D4 | Ontology download[^36] | The hosted ontology (after reasoning, if any) can be downloaded. | U-37 | ● The served ontology (reasoned, if a reasoner ran) and the upload, plain or gzipped, from the home page and stable URLs, with SHA-256 checksums | ◐ A link to the source file, where configured; no copy of its own | |
-| D5 | Mentions in text[^37] | The API finds entity mentions in submitted text, with their positions. | U-54 (Later), OLS4 | ○ Not yet. Planned (U-54) | ● Names and synonyms found in text, with offsets | |
-| D6 | MCP server[^38] | A Model Context Protocol server, shipped with the tool, that gives AI agents search and entity lookup as tools. | — | ○ Not offered | ● In the backend, with 12 tools | |
-| D7 | List all entities[^39] | Every entity, or every entity of a type, can be listed through the API, paged to the end, without a search query. | P-60 | ◐ Named individuals only; classes and properties only by walking the trees. Planned (P-60) | ● Classes, properties, individuals or all entities, paged, filterable by any field | |
-| D8 | No size caps[^40] | However many values, axioms or parents an entity has, the API returns them all, paged if need be. | P-59 | ◐ Over 1,000 annotations or axioms, none returned; parents stop at 300. Planned (P-59) | ● All returned; ancestors paged | |
+| <a id="d1"></a>D1 | JSON API[^34] | Entities, search and metadata as JSON, matching what the pages show. | U-42 | ● Entities, usage, trees, search and metadata, from the pages' own functions | ● Entities, trees, search and metadata; the pages are built from it | |
+| <a id="d2"></a>D2 | API documentation[^35] | An interactive, machine-readable description of the API (e.g. OpenAPI). | browl | ● OpenAPI, with Swagger UI | ● OpenAPI, with Swagger UI | |
+| <a id="d3"></a>D3 | SPARQL endpoint[^36] | Read-only SPARQL over the hosted ontology. | U-36 (Later) | ○ Not yet. Planned (U-36) | ○ Not offered | |
+| <a id="d4"></a>D4 | Ontology download[^37] | The hosted ontology (after reasoning, if any) can be downloaded. | U-37 | ● The served ontology (reasoned, if a reasoner ran) and the upload, plain or gzipped, from the home page and stable URLs, with SHA-256 checksums | ◐ A link to the source file, where configured; no copy of its own | |
+| <a id="d5"></a>D5 | Mentions in text[^38] | The API finds entity mentions in submitted text, with their positions. | U-54 (Later), OLS4 | ○ Not yet. Planned (U-54) | ● Names and synonyms found in text, with offsets | |
+| <a id="d6"></a>D6 | MCP server[^39] | A Model Context Protocol server, shipped with the tool, that gives AI agents search and entity lookup as tools. | — | ○ Not offered | ● In the backend, with 12 tools | |
+| <a id="d7"></a>D7 | List all entities[^40] | Every entity, or every entity of a type, can be listed through the API, paged to the end, without a search query. | P-60 | ◐ Named individuals only; classes and properties only by walking the trees. Planned (P-60) | ● Classes, properties, individuals or all entities, paged, filterable by any field | |
+| <a id="d8"></a>D8 | No size caps[^41] | However many values, axioms or parents an entity has, the API returns them all, paged if need be. | P-59 | ◐ Over 1,000 annotations or axioms, none returned; parents stop at 300. Planned (P-59) | ● All returned; ancestors paged | |
+| <a id="d9"></a>D9 | Standard metadata[^42] | The ontology's metadata is available in a standard vocabulary (e.g. DCAT, schema.org or MOD), machine-readable, from the home page or the API. | FAIR F2, R1.3 | ◐ The ontology's own annotations, by property IRI, in browl's JSON; no DCAT, schema.org or MOD | ◐ The ontology's own annotations, by property IRI, beside OLS4's own fields; no DCAT, schema.org or MOD | |
 
-[^33]: Uberon: browl's `_browl/api/v1/entity`, `…/entity/usage`, `…/search` and `…/ontology`; OLS4's
+[^34]: Uberon: browl's `_browl/api/v1/entity`, `…/entity/usage`, `…/search` and `…/ontology`; OLS4's
     `api/v2/ontologies/uberon/classes/…`, `api/v2/entities?search=…` and its older `api/` (v1). Fetched for heart
     from both, they differ in kind more than in grade:
 
@@ -288,12 +304,12 @@ added downloads and P-39 marked deprecated entities.
       children only.
     - **Listing and size:** D7 and D8.
 
-[^34]: browl: `_browl/api/v1/docs` and `…/openapi.json`; OLS4: `/swagger-ui/index.html` and `/v3/api-docs`, embedded in
+[^35]: browl: `_browl/api/v1/docs` and `…/openapi.json`; OLS4: `/swagger-ui/index.html` and `/v3/api-docs`, embedded in
     its API Docs page.
 
-[^35]: OLS4's backend has no SPARQL route: `sparql` appears nowhere in `backend/src/main`.
+[^36]: OLS4's backend has no SPARQL route: `sparql` appears nowhere in `backend/src/main`.
 
-[^36]: OLS4's ontology page has a Download button that links to the config's `ontology_purl` when `allow_download` is
+[^37]: OLS4's ontology page has a Download button that links to the config's `ontology_purl` when `allow_download` is
     set
     ([`OntologyPage.tsx`](https://github.com/EBISPOT/ols4/blob/972777b/frontend/src/pages/ontologies/OntologyPage.tsx#L187)).
     It serves no copy itself; the S-5b configs don't set it, so the button wasn't shown. browl (P-61, regraded on
@@ -304,44 +320,59 @@ added downloads and P-39 marked deprecated entities.
     was 404, as no reasoner ran. A reasoned load serving `reasoned.ttl` is covered by P-61's tests
     (`test_reasoned_served`, `test_app_reasons_gzipped_upload`).
 
-[^37]: Uberon: `POST api/v2/tag_text` with "The patient had an enlarged heart and a damaged pericardium
+[^38]: Uberon: `POST api/v2/tag_text` with "The patient had an enlarged heart and a damaged pericardium
     (UBERON:0002407)." returns heart at 28–33 and pericardium at 48–59, by label
     ([`V2TextTaggerController.java`](https://github.com/EBISPOT/ols4/blob/972777b/backend/src/main/java/uk/ac/ebi/spot/ols/controller/api/v2/V2TextTaggerController.java));
     the Tag Text page uses it. It also tags `ama` inside "damaged" as anterior mesenteric artery, and doesn't match the
     CURIE.
 
-[^38]: OLS4's backend serves MCP over HTTP at `/api/mcp`
+[^39]: OLS4's backend serves MCP over HTTP at `/api/mcp`
     ([`application.properties`](https://github.com/EBISPOT/ols4/blob/972777b/backend/src/main/resources/application.properties#L19-L25)).
     On the S-5b stack, `tools/list` returned 12 tools (search, fetch, getAncestors, getChildren, …), and `search` found
     pizza's Margherita.
 
-[^39]: browl: `_browl/api/v1/individuals` pages through every named individual; `…/search` needs a query (`q`), and
+[^40]: browl: `_browl/api/v1/individuals` pages through every named individual; `…/search` needs a query (`q`), and
     pages only 1,000 results deep; classes and properties are reached through `…/tree/{hierarchy}/roots` and
     `…/entity/children`, one call per node, an entity with several parents once under each. OLS4 (Uberon):
     `api/v2/ontologies/uberon/classes`, `…/properties`, `…/individuals` and `…/entities`, paged, with no query needed.
 
-[^40]: A test ontology ([generator](../research/S-5/captest.py)) with one class, Big: 1,001 comments, 350 named
+[^41]: A test ontology ([generator](../research/S-5/captest.py)) with one class, Big: 1,001 comments, 350 named
     parents, and 1,050 `SubClassOf` axioms in all. browl (at `05ef040`): `entity/annotations` and `entity/axioms` return
     `too_many: true` and no values (`groups` and `sections` are `null`), and the page says "too many … to show here";
     `entity/parents` returns 300, with `more: true`. OLS4: Big's document has all 1,001 comments, 1,050 `subClassOf`
     values and 350 `directParent`s, and `hierarchicalAncestors` pages through all 350.
 
+[^42]: Uberon. browl's `_browl/api/v1/ontology` gives the ontology's annotations as `annotations.groups`, each named by
+    its property's IRI (`http://purl.org/dc/terms/license`, `…/dc/elements/1.1/title`, DOAP's, FOAF's) with typed
+    values: Uberon's metadata in the vocabularies Uberon uses, in browl's own JSON, not RDF. Its home page has no
+    JSON-LD, microdata or RDFa, and its URL returns HTML whatever the `Accept` header asks for (`text/turtle`,
+    `application/ld+json`; E12). OLS4's `api/v2/ontologies/uberon` gives the same annotations as keys named by property
+    IRI, beside OLS4's own plain fields (`title`, `numberOfClasses`, `preferredPrefix`, and whatever the dataload config
+    holds:
+    [`OntologyGraph.java`](https://github.com/EBISPOT/ols4/blob/972777b/dataload/rdf2json/src/main/java/uk/ac/ebi/rdf2json/OntologyGraph.java#L437));
+    its older `api/ontologies/uberon` (v1) only plain fields (`title`, `description`, `versionIri`, …). Both return 406
+    for `Accept: application/ld+json` or `text/turtle`, and neither home page has markup (P6). ◐, not ○: the metadata
+    is machine-readable and keyed by standard property IRIs wherever the ontology uses them, as Uberon does (Dublin
+    Core, DOAP, FOAF). Not ●: neither gives it as RDF or maps it to a vocabulary such as DCAT, schema.org or MOD, so
+    what a client gets depends on the ontology's choices, in a format of the tool's own.
+
 ### Presentation and accessibility
 
 | # | Feature | Full means | Source | browl | OLS4 | BioPortal |
 | --- | --- | --- | --- | --- | --- | --- |
-| P1 | Works without JavaScript[^41] | Pages, search and trees work with JavaScript off. | U-17 | ● Pages, search and trees; hash IRIs need it | ○ A JavaScript app: blank without it | |
-| P2 | Keyboard and screen readers[^42] | No serious or critical issues in an automated audit (axe) of an entity page, search and a tree. | U-17 | ● No issues on the three pages, light or dark; CI scans every page and state | ◐ Four or five serious or critical rules failed on each page | |
-| P3 | Light and dark themes[^43] | Both, following the system setting, with a switch. | browl | ● Light, dark or the system's, with a switch | ○ Light only | |
-| P4 | Small screens and print[^44] | Entity pages are usable on a phone and print legibly. | U-44 | ● A phone layout; prints in about 3 pages | ◐ Usable on a phone; prints the whole interface, about 14 pages | |
-| P5 | Language preference[^45] | Names are chosen by a configurable language ranking. | O-5 | ● `LANGUAGE_RANKING`, set by the operator | ◐ A visitor picks one language; no ranking or fallback | |
+| <a id="p1"></a>P1 | Works without JavaScript[^43] | Pages, search and trees work with JavaScript off. | U-17 | ● Pages, search and trees; hash IRIs need it | ○ A JavaScript app: blank without it | |
+| <a id="p2"></a>P2 | Keyboard and screen readers[^44] | No serious or critical issues in an automated audit (axe) of an entity page, search and a tree. | U-17 | ● No issues on the three pages, light or dark; CI scans every page and state | ◐ Four or five serious or critical rules failed on each page | |
+| <a id="p3"></a>P3 | Light and dark themes[^45] | Both, following the system setting, with a switch. | browl | ● Light, dark or the system's, with a switch | ○ Light only | |
+| <a id="p4"></a>P4 | Small screens and print[^46] | Entity pages are usable on a phone and print legibly. | U-44 | ● A phone layout; prints in about 3 pages | ◐ Usable on a phone; prints the whole interface, about 14 pages | |
+| <a id="p5"></a>P5 | Language preference[^47] | Names are chosen by a configurable language ranking. | O-5 | ● `LANGUAGE_RANKING`, set by the operator | ◐ A visitor picks one language; no ranking or fallback | |
+| <a id="p6"></a>P6 | Indexable by search engines[^48] | Entity pages carry machine-readable markup (e.g. schema.org `DefinedTerm` as JSON-LD), and the site has a sitemap, so web search can find entities. | FAIR F4 | ○ No markup or sitemap; pages are server-rendered HTML, with titles | ○ No markup or sitemap; pages are built by JavaScript, then get titles and descriptions | |
 
-[^41]: Chromium with JavaScript off: browl's Uberon heart page, search results (193 for `heart`) and class tree all
+[^43]: Chromium with JavaScript off: browl's Uberon heart page, search results (193 for `heart`) and class tree all
     work, a node opening through its link; pizza's hash IRIs (`…/pizza.owl#Margherita`) need JavaScript, as U-17 allows.
     OLS4 shows only "You need to enable JavaScript to run this app."
     ([screenshot](../research/S-5/grading/ols4-p1-no-js.png)).
 
-[^42]: axe-core 4.10.2 in Chromium, on Uberon's heart page, the results for `heart` and the class tree
+[^44]: axe-core 4.10.2 in Chromium, on Uberon's heart page, the results for `heart` and the class tree
     ([results](../research/S-5/grading/axe-uberon.json)). browl at `a777f5a` had one critical issue: the hierarchy
     column's resize handle, a focusable `separator`, lacked `aria-valuenow`. P-55 (#279) fixed it, and browl's tests
     now scan every page and state with axe in CI, in both themes. At `05ef040`, the same scan with axe's default rules
@@ -352,127 +383,19 @@ added downloads and P-39 marked deprecated entities.
     it supports keyboards and screen readers, with gaps. An automated audit doesn't cover everything: the rest of
     browl's accessibility pass is P-25.
 
-[^43]: browl's navigation bar switches between automatic, light and dark
+[^45]: browl's navigation bar switches between automatic, light and dark
     ([dark](../research/S-5/grading/browl-p3-dark.jpg)). OLS4's pages look the same with the browser set to dark, and
     its stylesheet has no dark colors.
 
-[^44]: Uberon heart at 390 × 844 ([browl](../research/S-5/grading/browl-p4-phone.png),
+[^46]: Uberon heart at 390 × 844 ([browl](../research/S-5/grading/browl-p4-phone.png),
     [OLS4](../research/S-5/grading/ols4-p4-phone.jpg)), and with print styles at A4 width: browl's page is 2,989 px tall
     ([first page](../research/S-5/grading/browl-p4-print.png)), OLS4's 15,390 px, with its header, search box, 3-D
     models and all 95 tree paths ([first page](../research/S-5/grading/ols4-p4-print.jpg)).
 
-[^45]: Pizza: with browl's default ranking (en, then untagged), CheeseyPizza shows its pt label, PizzaComQueijo, as
+[^47]: Pizza: with browl's default ranking (en, then untagged), CheeseyPizza shows its pt label, PizzaComQueijo, as
     nothing ranks higher. OLS4's menu offers en and pt, and in en shows local names where labels are only in pt (E3).
 
-### Hosting and operations
-
-These rows are about running the tool, so they also cover what the speed and resource tables measure.
-
-| # | Feature | Full means | Source | browl | OLS4 | BioPortal |
-| --- | --- | --- | --- | --- | --- | --- |
-| O1 | Deployment[^46] | Published container images for amd64 and arm64, started with one command. | O-1 | ● Images for amd64 and arm64; `browl up` | ◐ Images for both, except Nextflow's (amd64); a load, then `docker compose up` | |
-| O2 | Loading an ontology[^47] | An admin loads or replaces the ontology from a web page, without a command line. | A-2, A-4 | ● Upload page | ○ Command line: `dataload.sh` with a config file | |
-| O3 | Input formats[^48] | RDF/XML, Turtle and OWL Functional Syntax, optionally compressed. | A-2 | ● All three, optionally gzipped | ◐ RDF/XML and Turtle, optionally gzipped; not OWL Functional Syntax | |
-| O4 | Imports[^49] | `owl:imports` are fetched and served with the ontology. | U-1 | ● Fetched and loaded; listed on the home page | ● Fetched and loaded; imported entities marked | |
-| O5 | Load progress and failures[^50] | The current stage while loading, and which stage failed and why. | A-5, A-6 | ● Stage boxes; the failed stage and why | ◐ Nextflow's steps in the terminal; a failed ontology isn't reported as a failure | |
-| O6 | Canceling a load[^51] | An admin can cancel a running load, leaving the served ontology as it was. | A-10 | ○ Not yet. Planned (A-10) | ◐ The dataload can be stopped in the terminal | |
-| O7 | Serving during a reload[^52] | The site keeps serving while a new version loads. | U-16 | ○ A "loading" page until the new version is ready | ◐ The dataload runs apart from the site; switching takes a restart | |
-| O8 | Admin sign-in[^53] | Admin pages require sign-in; browsing doesn't. | A-1, A-7 | ● Google sign-in, for admin pages only | n/a No admin pages: loading is done from the command line | |
-| O9 | Hosted at its own IRIs[^54] | The site can be served at the ontology's own base URL. | O-2 | ● IRIs under `BASE_URL` get their own paths | ○ Its own URL scheme | |
-| O10 | Several ontologies per site[^55] | One deployment serves several ontologies. | A-9 (Later), OLS4 | ○ One per site. Planned (A-9) | ● Many per site | |
-| O11 | License | The tool's license. Descriptive, not graded. | — | Apache 2.0 ([LICENSE](../LICENSE)) | Apache 2.0 ([LICENSE](https://github.com/EBISPOT/ols4/blob/972777b/LICENSE)) | |
-
-[^46]: `docker manifest inspect`: `ghcr.io/jclerman/browl:0.2.1` and `browl-fuseki:0.2.1` are built for amd64 and arm64,
-    as are OLS4's backend, frontend and dataload `:dev` images, but `ghcr.io/ebispot/ols4-nextflow:dev`, which runs
-    OLS4's dataload, is amd64 only; S-5a built an arm64 one. OLS4 is deployed by running `dataload.sh`, then `docker
-    compose up` ([README](https://github.com/EBISPOT/ols4/blob/972777b/README.md#deploying-ols4)).
-
-[^47]: browl's `_browl/admin/upload` replaced pizza several times while grading. OLS4 has no admin pages.
-
-[^48]: Pizza, converted with ROBOT: browl loaded `pizza.ofn.gz` (OWL Functional Syntax, gzipped) and a Turtle file (O4).
-    OLS4's `rdf2json` step read `pizza.ttl.gz` (99 classes) but failed on `pizza.ofn` with "Content is not allowed in
-    prolog": it parses with Jena, and reads anything it doesn't recognize as RDF/XML
-    ([`OntologyGraph.java`](https://github.com/EBISPOT/ols4/blob/972777b/dataload/rdf2json/src/main/java/uk/ac/ebi/rdf2json/OntologyGraph.java#L74-L119)).
-
-[^49]: A one-class Turtle ontology that imports pizza from GitHub: browl's home page lists the import, with its 2,332
-    triples, and the class's parent Pizza is linked; OLS4's `rdf2json` step fetched it too, giving 100 classes, 99 of
-    them marked imported.
-
-[^50]: browl, HermiT on pizza: "Inference Failed: 2 unsatisfiable classes: …"
-    ([screenshot](../research/S-5/grading/browl-o5-failed-load.png)). OLS4 runs `rdf2json` with errors ignored
-    ([`ols_dataload.nf`](https://github.com/EBISPOT/ols4/blob/972777b/dataload/nextflow/ols_dataload.nf#L221)), so in
-    S-5a NCBITaxon's out-of-memory failure ended with every step "Succeeded" and exit status 0; only
-    `out/loading_report.txt` said `FAILED_NO_FALLBACK` ([S-5a](../research/S-5/README.md#1-load)).
-
-[^51]: browl's status page has no cancel control. OLS4 has no admin page, but its dataload can be stopped in the
-    terminal (Ctrl-C, or `docker stop`). The database reaches `out` only at its last steps (`create_postgres` in
-    [`ols_dataload.nf`](https://github.com/EBISPOT/ols4/blob/972777b/dataload/nextflow/ols_dataload.nf#L362)), so a run
-    stopped earlier leaves it as it was; not tried on the instance. ◐ because stopping it is a command-line step,
-    without clean-up.
-
-[^52]: browl, pizza uploaded again while its home page and API were fetched every 0.3 s: both returned 503 "Loading"
-    until the load finished, as U-16 says; after the HermiT failure (R1), 503 "Not available" until the next upload.
-    OLS4's dataload builds a new database apart from the running site, but writes it to the `out` directory that its
-    PostgreSQL serves from ([`docker-compose.yml`](https://github.com/EBISPOT/ols4/blob/972777b/docker-compose.yml)), so
-    switching takes a restart: 8.8 s from `docker compose up` to serving, for Uberon (Resource requirements). S-5b's
-    script stops OLS4 before each load.
-
-[^53]: The S-5b stacks run with sign-in off ([`browl-s5.env`](../research/S-5/browl-s5.env)), so this was checked with
-    browl's tests: `test_admin_get_needs_sign_in`, `test_admin_post_and_poll_need_sign_in` and
-    `test_public_pages_need_no_sign_in` in `tests/test_auth.py` pass. OLS4 is run from the command line (O2).
-
-[^54]: browl gives IRIs under `BASE_URL` their own paths (`test_native_base` in `tests/test_urls.py`); the S-5b stacks
-    are at `http://localhost:8001/`, so IRIs map to `/<host>/<path>` (E1). OLS4's URLs don't follow IRIs (E1).
-
-[^55]: OLS4's dataload config lists ontologies; EBI's
-    [`ebi_ontologies.json`](https://github.com/EBISPOT/ols4/blob/972777b/ebi_ontologies.json) has 129. S-5b loaded one
-    per database. browl serves one at a time (A-4).
-
-### FAIR support
-
-The [FAIR principles](https://www.go-fair.org/fair-principles/) (Findable, Accessible, Interoperable, Reusable) are
-mostly about an ontology and its publisher: whether it has persistent IRIs, a license, provenance. A host can't supply
-those, but it can expose them or hide them. Most of what a host contributes is already graded in the rows above, so this
-section maps each principle to those rows. It adds rows only for what no other row covers, so nothing is counted twice.
-
-| Principle | What the host contributes | Rows |
-| --- | --- | --- |
-| F1 · Globally unique, persistent identifiers | Entities resolve at their IRIs. | E1, O9 |
-| F2 · Rich metadata | The ontology's and each entity's annotations, shown in full and in standard form. | E3, E4, E13, FA1 |
-| F3 · Metadata names the identifier | Home page and API give the ontology and version IRIs. | E13, D1 |
-| F4 · Indexed in a searchable resource | Search within the site, and pages that web search engines can index. | S1–S5, FA2 |
-| A1 · Retrievable by identifier, over a standard protocol | IRIs resolve over HTTP, to pages, RDF, JSON or the whole file. | E1, E12, D1, D4, O9 |
-| A1.2 · Authentication where needed | Pages need no sign-in. browl's API needs a token, except its `info` and `ontology` routes; OLS4's needs none. | O8, D1 |
-| A2 · Metadata outlives the data | Not graded: it's the publisher's archive, not a host of the current version. | — |
-| I1 · A formal, shared language | Axioms in a standard syntax; the ontology as RDF or by SPARQL. | E5, E12, D3, D4 |
-| I2 · Vocabularies that are FAIR | Not graded: it's about the ontology itself. | — |
-| I3 · Qualified references to other (meta)data | Imports loaded and listed; entity mentions linked. | O4, E5, E10 |
-| R1 · Many accurate, relevant attributes | Every annotation and axiom annotation shown. | E3, E4, E13 |
-| R1.1 · A clear usage license | The ontology's license shown as such. | FA3 |
-| R1.2 · Detailed provenance | Which version is served, how it was reasoned over, and when it was loaded. | E13 |
-| R1.3 · Community standards | Standard input formats, API description and metadata vocabularies. | O3, D2, FA1 |
-
-| # | Feature | Full means | Source | browl | OLS4 | BioPortal |
-| --- | --- | --- | --- | --- | --- | --- |
-| FA1 | Standard metadata[^56] | The ontology's metadata is available in a standard vocabulary (e.g. DCAT, schema.org or MOD), machine-readable, from the home page or the API. | FAIR F2, R1.3 | ◐ The ontology's own annotations, by property IRI, in browl's JSON; no DCAT, schema.org or MOD | ◐ The ontology's own annotations, by property IRI, beside OLS4's own fields; no DCAT, schema.org or MOD | |
-| FA2 | Indexable by search engines[^57] | Entity pages carry machine-readable markup (e.g. schema.org `DefinedTerm` as JSON-LD), and the site has a sitemap, so web search can find entities. | FAIR F4 | ○ No markup or sitemap; pages are server-rendered HTML, with titles | ○ No markup or sitemap; pages are built by JavaScript, then get titles and descriptions | |
-| FA3 | License shown[^58] | The ontology's license (e.g. `dcterms:license`) is shown as its license on the home page, and returned by the API. | FAIR R1.1 | ◐ One annotation among the others, labeled "license" by its property; in the API by property IRI | ◐ One annotation among the others, labeled "license" by its property; in API v2 by property IRI, not in v1 | |
-
-[^56]: Uberon. browl's `_browl/api/v1/ontology` gives the ontology's annotations as `annotations.groups`, each named by
-    its property's IRI (`http://purl.org/dc/terms/license`, `…/dc/elements/1.1/title`, DOAP's, FOAF's) with typed
-    values: Uberon's metadata in the vocabularies Uberon uses, in browl's own JSON, not RDF. Its home page has no
-    JSON-LD, microdata or RDFa, and its URL returns HTML whatever the `Accept` header asks for (`text/turtle`,
-    `application/ld+json`; E12). OLS4's `api/v2/ontologies/uberon` gives the same annotations as keys named by property
-    IRI, beside OLS4's own plain fields (`title`, `numberOfClasses`, `preferredPrefix`, and whatever the dataload config
-    holds:
-    [`OntologyGraph.java`](https://github.com/EBISPOT/ols4/blob/972777b/dataload/rdf2json/src/main/java/uk/ac/ebi/rdf2json/OntologyGraph.java#L437));
-    its older `api/ontologies/uberon` (v1) only plain fields (`title`, `description`, `versionIri`, …). Both return 406
-    for `Accept: application/ld+json` or `text/turtle`, and neither home page has markup (FA2). ◐, not ○: the metadata
-    is machine-readable and keyed by standard property IRIs wherever the ontology uses them, as Uberon does (Dublin
-    Core, DOAP, FOAF). Not ●: neither gives it as RDF or maps it to a vocabulary such as DCAT, schema.org or MOD, so
-    what a client gets depends on the ontology's choices, in a format of the tool's own.
-
-[^57]: Uberon's heart (`/purl.obolibrary.org/obo/UBERON_0000948` on browl) and home page, on both. browl's pages have a
+[^48]: Uberon's heart (`/purl.obolibrary.org/obo/UBERON_0000948` on browl) and home page, on both. browl's pages have a
     title, but no JSON-LD, microdata, RDFa or meta description; `/robots.txt` and `/sitemap.xml` return 404, and its
     source (`git grep` at `05ef040` and at `db85d2d`, today's `main`) has no sitemap or schema.org markup, only
     `noindex` on search results, admin pages, panels htmx loads, and pages also at another URL. Its pages are rendered
@@ -486,19 +409,98 @@ section maps each principle to those rows. It adds rows only for what no other r
     the same, as neither has markup or a sitemap. They differ in what a crawler that doesn't run JavaScript sees:
     browl's whole page, OLS4's empty shell.
 
-[^58]: Uberon declares `dcterms:license <http://creativecommons.org/licenses/by/3.0/>`. browl's home page lists it in
-    its Annotations panel, labeled "license" (the property's label), in alphabetical order with the others; the API
-    returns it as the group whose `property` is `http://purl.org/dc/terms/license`. OLS4's ontology page lists it the
-    same way, among the annotations under "Ontology Information"; API v2 returns it under the key
-    `http://purl.org/dc/terms/license`, and v1 not at all. An OLS4 dataload config can hold a `license` object (label,
-    logo and URL), as OBO Foundry's do (e.g.
-    [`ado.json`](https://github.com/EBISPOT/ols4/blob/972777b/dataload/configs/ado.json#L32-L36)), which v2 would return
-    as a plain field; S-5b's config has none, and OLS4's frontend has no code that shows one (`frontend/src` mentions a
-    license only in the footer's link to EBI's licensing). ◐ for both: the license is shown and returned, but labeled as
-    such only because the property's label says "license"; neither tool recognizes it as the license (singling it out,
-    or finding it under `dc:rights` or `cc:license` too), which ● needs. browl's `main` after the version graded lists
-    `dcterms:license` among the annotations shown first (P-57, `db85d2d`); it's still one annotation among the others,
-    so the grade stands.
+### Hosting and operations
+
+These rows are about running the tool, so they also cover what the speed and resource tables measure.
+
+| # | Feature | Full means | Source | browl | OLS4 | BioPortal |
+| --- | --- | --- | --- | --- | --- | --- |
+| <a id="o1"></a>O1 | Deployment[^49] | Published container images for amd64 and arm64, started with one command. | O-1 | ● Images for amd64 and arm64; `browl up` | ◐ Images for both, except Nextflow's (amd64); a load, then `docker compose up` | |
+| <a id="o2"></a>O2 | Loading an ontology[^50] | An admin loads or replaces the ontology from a web page, without a command line. | A-2, A-4 | ● Upload page | ○ Command line: `dataload.sh` with a config file | |
+| <a id="o3"></a>O3 | Input formats[^51] | RDF/XML, Turtle and OWL Functional Syntax, optionally compressed. | A-2 | ● All three, optionally gzipped | ◐ RDF/XML and Turtle, optionally gzipped; not OWL Functional Syntax | |
+| <a id="o4"></a>O4 | Imports[^52] | `owl:imports` are fetched and served with the ontology. | U-1 | ● Fetched and loaded; listed on the home page | ● Fetched and loaded; imported entities marked | |
+| <a id="o5"></a>O5 | Load progress and failures[^53] | The current stage while loading, and which stage failed and why. | A-5, A-6 | ● Stage boxes; the failed stage and why | ◐ Nextflow's steps in the terminal; a failed ontology isn't reported as a failure | |
+| <a id="o6"></a>O6 | Canceling a load[^54] | An admin can cancel a running load, leaving the served ontology as it was. | A-10 | ○ Not yet. Planned (A-10) | ◐ The dataload can be stopped in the terminal | |
+| <a id="o7"></a>O7 | Serving during a reload[^55] | The site keeps serving while a new version loads. | U-16 | ○ A "loading" page until the new version is ready | ◐ The dataload runs apart from the site; switching takes a restart | |
+| <a id="o8"></a>O8 | Admin sign-in[^56] | Admin pages require sign-in; browsing doesn't. | A-1, A-7 | ● Google sign-in, for admin pages only | n/a No admin pages: loading is done from the command line | |
+| <a id="o9"></a>O9 | Hosted at its own IRIs[^57] | The site can be served at the ontology's own base URL. | O-2 | ● IRIs under `BASE_URL` get their own paths | ○ Its own URL scheme | |
+| <a id="o10"></a>O10 | Several ontologies per site[^58] | One deployment serves several ontologies. | A-9 (Later), OLS4 | ○ One per site. Planned (A-9) | ● Many per site | |
+| <a id="o11"></a>O11 | License | The tool's license. Descriptive, not graded. | — | Apache 2.0 ([LICENSE](../LICENSE)) | Apache 2.0 ([LICENSE](https://github.com/EBISPOT/ols4/blob/972777b/LICENSE)) | |
+
+[^49]: `docker manifest inspect`: `ghcr.io/jclerman/browl:0.2.1` and `browl-fuseki:0.2.1` are built for amd64 and arm64,
+    as are OLS4's backend, frontend and dataload `:dev` images, but `ghcr.io/ebispot/ols4-nextflow:dev`, which runs
+    OLS4's dataload, is amd64 only; S-5a built an arm64 one. OLS4 is deployed by running `dataload.sh`, then `docker
+    compose up` ([README](https://github.com/EBISPOT/ols4/blob/972777b/README.md#deploying-ols4)).
+
+[^50]: browl's `_browl/admin/upload` replaced pizza several times while grading. OLS4 has no admin pages.
+
+[^51]: Pizza, converted with ROBOT: browl loaded `pizza.ofn.gz` (OWL Functional Syntax, gzipped) and a Turtle file (O4).
+    OLS4's `rdf2json` step read `pizza.ttl.gz` (99 classes) but failed on `pizza.ofn` with "Content is not allowed in
+    prolog": it parses with Jena, and reads anything it doesn't recognize as RDF/XML
+    ([`OntologyGraph.java`](https://github.com/EBISPOT/ols4/blob/972777b/dataload/rdf2json/src/main/java/uk/ac/ebi/rdf2json/OntologyGraph.java#L74-L119)).
+
+[^52]: A one-class Turtle ontology that imports pizza from GitHub: browl's home page lists the import, with its 2,332
+    triples, and the class's parent Pizza is linked; OLS4's `rdf2json` step fetched it too, giving 100 classes, 99 of
+    them marked imported.
+
+[^53]: browl, HermiT on pizza: "Inference Failed: 2 unsatisfiable classes: …"
+    ([screenshot](../research/S-5/grading/browl-o5-failed-load.png)). OLS4 runs `rdf2json` with errors ignored
+    ([`ols_dataload.nf`](https://github.com/EBISPOT/ols4/blob/972777b/dataload/nextflow/ols_dataload.nf#L221)), so in
+    S-5a NCBITaxon's out-of-memory failure ended with every step "Succeeded" and exit status 0; only
+    `out/loading_report.txt` said `FAILED_NO_FALLBACK` ([S-5a](../research/S-5/README.md#1-load)).
+
+[^54]: browl's status page has no cancel control. OLS4 has no admin page, but its dataload can be stopped in the
+    terminal (Ctrl-C, or `docker stop`). The database reaches `out` only at its last steps (`create_postgres` in
+    [`ols_dataload.nf`](https://github.com/EBISPOT/ols4/blob/972777b/dataload/nextflow/ols_dataload.nf#L362)), so a run
+    stopped earlier leaves it as it was; not tried on the instance. ◐ because stopping it is a command-line step,
+    without clean-up.
+
+[^55]: browl, pizza uploaded again while its home page and API were fetched every 0.3 s: both returned 503 "Loading"
+    until the load finished, as U-16 says; after the HermiT failure (R1), 503 "Not available" until the next upload.
+    OLS4's dataload builds a new database apart from the running site, but writes it to the `out` directory that its
+    PostgreSQL serves from ([`docker-compose.yml`](https://github.com/EBISPOT/ols4/blob/972777b/docker-compose.yml)), so
+    switching takes a restart: 8.8 s from `docker compose up` to serving, for Uberon (Resource requirements). S-5b's
+    script stops OLS4 before each load.
+
+[^56]: The S-5b stacks run with sign-in off ([`browl-s5.env`](../research/S-5/browl-s5.env)), so this was checked with
+    browl's tests: `test_admin_get_needs_sign_in`, `test_admin_post_and_poll_need_sign_in` and
+    `test_public_pages_need_no_sign_in` in `tests/test_auth.py` pass. OLS4 is run from the command line (O2).
+
+[^57]: browl gives IRIs under `BASE_URL` their own paths (`test_native_base` in `tests/test_urls.py`); the S-5b stacks
+    are at `http://localhost:8001/`, so IRIs map to `/<host>/<path>` (E1). OLS4's URLs don't follow IRIs (E1).
+
+[^58]: OLS4's dataload config lists ontologies; EBI's
+    [`ebi_ontologies.json`](https://github.com/EBISPOT/ols4/blob/972777b/ebi_ontologies.json) has 129. S-5b loaded one
+    per database. browl serves one at a time (A-4).
+
+### FAIR support
+
+The [FAIR principles](https://www.go-fair.org/fair-principles/) (Findable, Accessible, Interoperable, Reusable) are
+mostly about an ontology and its publisher: whether it has persistent IRIs, a license, provenance. A host can't supply
+those, but it can expose them or hide them. This table maps each principle to the rows above that grade what a host
+contributes to it. A tool's grade for a principle comes from those rows: ● if all are ●, ○ if all are ○, and ◐
+otherwise, followed in parentheses by the rows that fall short, each grade before its rows. Rows that don't apply to a
+tool are left out. The grades are computed by [`fair_rollup.py`](../research/S-5/fair_rollup.py); run it after
+regrading a row.
+
+| Principle | What the host contributes | Rows | browl | OLS4 | BioPortal |
+| --- | --- | --- | --- | --- | --- |
+| F1 · Globally unique, persistent identifiers | Entities resolve at their IRIs. | [E1](#e1), [O9](#o9) | ● | ○ | |
+| F2 · Rich metadata | The ontology's and each entity's annotations, shown in full and in standard form. | [E3](#e3), [E4](#e4), [E13](#e13), [D9](#d9) | ◐ (◐ [D9](#d9)) | ◐ (◐ [E3](#e3), [E13](#e13), [D9](#d9)) | |
+| F3 · Metadata names the identifier | Home page and API give the ontology and version IRIs. | [E13](#e13), [D1](#d1) | ● | ◐ (◐ [E13](#e13)) | |
+| F4 · Indexed in a searchable resource | Search within the site, and pages that web search engines can index. | [S1](#s1)–[S5](#s5), [P6](#p6) | ◐ (○ [P6](#p6)) | ◐ (◐ [S1](#s1), [S4](#s4); ○ [S5](#s5), [P6](#p6)) | |
+| A1 · Retrievable by identifier, over a standard protocol | IRIs resolve over HTTP, to pages, RDF, JSON or the whole file. | [E1](#e1), [E12](#e12), [D1](#d1), [D4](#d4), [O9](#o9) | ◐ (○ [E12](#e12)) | ◐ (◐ [D4](#d4); ○ [E1](#e1), [E12](#e12), [O9](#o9)) | |
+| A1.2 · Authentication where needed | Pages need no sign-in. browl's API needs a token, except its `info` and `ontology` routes; OLS4's needs none. | [O8](#o8), [D1](#d1) | ● | ● | |
+| A2 · Metadata outlives the data | Not graded: it's the publisher's archive, not a host of the current version. | — | — | — | — |
+| I1 · A formal, shared language | Axioms in a standard syntax; the ontology as RDF or by SPARQL. | [E5](#e5), [E12](#e12), [D3](#d3), [D4](#d4) | ◐ (○ [E12](#e12), [D3](#d3)) | ◐ (◐ [D4](#d4); ○ [E12](#e12), [D3](#d3)) | |
+| I2 · Vocabularies that are FAIR | Not graded: it's about the ontology itself. | — | — | — | — |
+| I3 · Qualified references to other (meta)data | Imports loaded and listed; entity mentions linked. | [O4](#o4), [E5](#e5), [E10](#e10) | ◐ (○ [E10](#e10)) | ● | |
+| R1 · Many accurate, relevant attributes | Every annotation and axiom annotation shown. | [E3](#e3), [E4](#e4), [E13](#e13) | ● | ◐ (◐ [E3](#e3), [E13](#e13)) | |
+| R1.1 · A clear usage license | The ontology's license shown as such. | [E14](#e14) | ◐ | ◐ | |
+| R1.2 · Detailed provenance | Which version is served, how it was reasoned over, and when it was loaded. | [E13](#e13) | ● | ◐ | |
+| R1.3 · Community standards | Standard input formats, API description and metadata vocabularies. | [O3](#o3), [D2](#d2), [D9](#d9) | ◐ (◐ [D9](#d9)) | ◐ (◐ [O3](#o3), [D9](#d9)) | |
+
+Principles at each grade (A2 and I2 aren't graded): browl 5 ●, 7 ◐, 0 ○; OLS4 2 ●, 9 ◐, 1 ○.
 
 ### Out of scope
 

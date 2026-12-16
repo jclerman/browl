@@ -6,3 +6,6 @@ config:
   MD041:
     # Allows a logo above a document's first heading.
     allow_preamble: true
+  MD033:
+    # Anchors on table rows, e.g. COMPARISONS.md's matrix, which other tables link to.
+    allowed_elements: [a]
