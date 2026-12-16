@@ -8,6 +8,7 @@ import pytest
 import browl.ofn
 from browl.jobtypes import StageError
 from browl.ofn import convert_ofn
+from browl.outbox import UPLOADS_DIR, outbox_dir
 from browl.process import Completed
 from browl.settings import Settings
 from tests.conftest import find_robot_jar
@@ -16,6 +17,12 @@ from tests.helpers import StaticServer, make_settings, turtle
 pytestmark = pytest.mark.anyio
 
 EX = "http://example.org/"
+
+
+def left(data_dir: Path) -> list[str]:
+    """Return the files a conversion left in `data_dir`, but the uploads directory, whose outbox must be empty."""
+    assert not list(outbox_dir(data_dir).iterdir())
+    return sorted(path.name for path in data_dir.iterdir() if path.name != UPLOADS_DIR)
 
 
 @pytest.fixture
@@ -62,7 +69,7 @@ async def test_lists_what_the_owlapi_reads(java: None, site: StaticServer, setti
     text = output.read_text()
     assert f"<{EX}A>" in text or ":A" in text
     assert f"{url}/a/../dotdot" in text
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["o.ofn", "o.ttl", "secret.ttl"]
+    assert left(tmp_path) == ["o.ofn", "o.ttl", "secret.ttl"]
 
 
 async def test_relative_import_left_out(java: None, settings: Settings, tmp_path: Path) -> None:
@@ -85,7 +92,7 @@ async def test_parse_error(java: None, settings: Settings, tmp_path: Path) -> No
     output = tmp_path / "o.ttl"
     with pytest.raises(StageError, match=r"^parse error: the OWLAPI couldn't read it as OWL Functional Syntax:\n"):
         await convert_ofn(source, output, settings)
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["o.ofn"]
+    assert left(tmp_path) == ["o.ofn"]
 
 
 async def test_time_limit(java: None, tmp_path: Path, data_dir: Path) -> None:
@@ -97,7 +104,7 @@ async def test_time_limit(java: None, tmp_path: Path, data_dir: Path) -> None:
         StageError, match=r"^time limit: the OFN conversion took longer than REASONER_TIMEOUT_S \(1 s\)$"
     ):
         await convert_ofn(source, tmp_path / "o.ttl", settings)
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["o.ofn"]
+    assert left(tmp_path) == ["o.ofn"]
 
 
 @pytest.mark.parametrize(
@@ -118,3 +125,36 @@ async def test_memory_reasons(
     monkeypatch.setattr(browl.ofn, "run_process", run_process)
     with pytest.raises(StageError, match=expected):
         await convert_ofn(tmp_path / "o.ofn", tmp_path / "o.ttl", make_settings())
+
+
+@pytest.mark.parametrize(
+    ("bad", "reason"),
+    [
+        ("o.ttl", "o.ttl is a symlink, not a regular file"),
+        ("o.imports.json", "o.imports.json is a symlink, not a regular file"),
+    ],
+)
+async def test_bad_output_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path, bad: str, reason: str
+) -> None:
+    """Check that an output that's a symlink, as a compromised sandbox could leave, fails, and nothing is read or kept.
+
+    The listing is the outputs' second, read only once moved and checked; a symlink to a file of the app's isn't read.
+    """
+    secret = tmp_path / "secret.json"
+    secret.write_text('{"imports": [], "names": [], "declared": []}')
+
+    async def run_process(command: list[str], **kwargs: object) -> Completed:
+        turtle_, listed = Path(command[-2]), Path(command[-1])
+        assert turtle_.parent == listed.parent == outbox_dir(data_dir)
+        for path, name in ((turtle_, "o.ttl"), (listed, "o.imports.json")):
+            if name == bad:
+                path.symlink_to(secret)
+            else:
+                path.write_text(secret.read_text())
+        return Completed(0)
+
+    monkeypatch.setattr(browl.ofn, "run_process", run_process)
+    with pytest.raises(StageError, match=f"^{reason}$"):
+        await convert_ofn(tmp_path / "o.ofn", tmp_path / "o.ttl", make_settings())
+    assert left(tmp_path) == ["secret.json"]

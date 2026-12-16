@@ -19,6 +19,7 @@ from browl.imports import CATALOG, imports_stage, write_catalog
 from browl.jobs import JobContext, Stage
 from browl.jobtypes import Reasoner, StageError
 from browl.ofn import Listing
+from browl.outbox import outbox_dir
 from browl.process import TAIL_LINES, Completed
 from browl.robot import (
     OUT_OF_MEMORY,
@@ -96,8 +97,9 @@ def job(settings: Settings, reasoner: Reasoner, path: Path) -> JobContext:
 
 
 def stored_files(context: JobContext) -> list[str]:
-    """Return the names of the files beside the upload, but the catalog."""
+    """Return the names of the files beside the upload, but the catalog, checking that the outbox is empty."""
     assert context.upload is not None
+    assert not list(outbox_dir(context.settings.data_dir).iterdir())
     return sorted(path.name for path in context.upload.parent.iterdir() if path.name != browl.imports.CATALOG)
 
 
@@ -381,6 +383,58 @@ async def test_failed_run_leaves_no_output(
     assert stored_files(context) == ["ontology.ofn"]
 
 
+@pytest.mark.parametrize(
+    ("script", "reason"),
+    [
+        ('ln -s "$(dirname "$out")/../1/ontology.ofn" "$out"', "is a symlink, not a regular file"),
+        ('mkdir "$out"', "isn't a regular file"),
+        ('echo x > "$out"; ln "$out" "$out.link"', "has 2 links, not one"),
+        (":", "wasn't written"),
+    ],
+)
+async def test_bad_output_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path, where: dict[str, str], script: str, reason: str
+) -> None:
+    """Check that ROBOT's output that isn't a regular file with one link fails the stage, naming it, and isn't kept."""
+    fake_java(tmp_path, monkeypatch, f"{OUTPUT_ARG}; {script}")
+    context = job(make_settings(**where), Reasoner.ELK, upload(data_dir, "ok.ofn"))
+    with pytest.raises(StageError, match=f"^{REASONED} {reason}$"):
+        await reasoning_stage(context)
+    assert context.reasoned is None
+    assert stored_files(context) == ["ontology.ofn"]
+
+
+async def test_output_written_to_outbox(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path, where: dict[str, str]
+) -> None:
+    """Check that ROBOT writes to the outbox, and its output is moved beside the upload (P-64)."""
+    fake_java(tmp_path, monkeypatch, f'{OUTPUT_ARG}; echo "$out" > "$out"')
+    context = job(make_settings(**where), Reasoner.ELK, upload(data_dir, "ok.ofn"))
+    await reasoning_stage(context)
+    assert context.reasoned == context.upload.with_name(REASONED)
+    written = Path(context.reasoned.read_text().strip())
+    assert written.parent == outbox_dir(data_dir)
+    assert written.name.endswith(f"-{REASONED}")
+    assert stored_files(context) == ["ontology.ofn", REASONED]
+
+
+async def test_cancelled_stage_leaves_no_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path, where: dict[str, str]
+) -> None:
+    """Check that a reasoning stage cancelled after ROBOT wrote its output leaves nothing in the outbox."""
+    pid_file = tmp_path / "pid"
+    fake_java(tmp_path, monkeypatch, f'{OUTPUT_ARG}; echo x > "$out"; sleep 60 & echo $$ > {pid_file}; wait')
+    monkeypatch.setattr(browl.process, "TERM_GRACE_S", 0.2)
+    context = job(make_settings(**where), Reasoner.ELK, upload(data_dir, "ok.ofn"))
+    task = asyncio.create_task(reasoning_stage(context))
+    with group_killed(pid_file):
+        await wait_for(pid_file, task)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert stored_files(context) == ["ontology.ofn"]
+
+
 async def test_time_limit_stops_group(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path, where: dict[str, str]
 ) -> None:
@@ -482,7 +536,7 @@ async def test_success(java: None, settings: Settings, data_dir: Path, tmp_path:
     """Check that a reasoned ontology replaces the upload as the one served, with inferred parents."""
     context = await reason(settings, data_dir, "ok.ofn", reasoner)
     assert context.reasoned == context.ontology == context.upload.with_name(REASONED)
-    assert context.upload.with_name(browl.robot.PARTIAL).exists() is False
+    assert not list(outbox_dir(data_dir).iterdir())
     assert "SubClassOf(Dog Pet)" in await axioms(context.reasoned, "http://example.org/s2/", settings, tmp_path)
 
 

@@ -25,6 +25,7 @@ import browl.upload
 from browl import routes
 from browl.jobs import JobContext, JobRunner, Stage
 from browl.jobtypes import Reasoner, StageError
+from browl.outbox import OUTBOX_DIR, outbox_dir
 from browl.upload import (
     SNIFF_BYTES,
     UPLOADS_DIR,
@@ -212,7 +213,7 @@ def test_upload_replaces(client: TestClient, app: FastAPI, data_dir: Path) -> No
     post(client, "onto.ofn", b"Ontology()")
     finish(client, app)
     assert app.state.jobs.state.generation == 2
-    assert [path.name for path in (data_dir / UPLOADS_DIR).iterdir()] == ["2"]
+    assert sorted(path.name for path in (data_dir / UPLOADS_DIR).iterdir()) == ["2", OUTBOX_DIR]
     assert upload_path(data_dir, 2, ".ofn").read_bytes() == b"Ontology()"
 
 
@@ -225,23 +226,65 @@ def test_upload_removes_symlinks(client: TestClient, app: FastAPI, data_dir: Pat
     (uploads / "planted").symlink_to(tmp_path / "kept")
     post(client)
     finish(client, app)
-    assert [path.name for path in uploads.iterdir()] == ["1"]
+    assert sorted(path.name for path in uploads.iterdir()) == ["1", OUTBOX_DIR]
     assert (tmp_path / "kept" / "file").read_text() == "x"
 
 
+def test_upload_clears_the_outbox(client: TestClient, app: FastAPI, data_dir: Path, tmp_path: Path) -> None:
+    """Check that an upload empties the outbox, without following a symlink in it, and keeps the directory itself.
+
+    The sandbox mounts the directory, so one made anew would be one its mount doesn't hold (P-64).
+    """
+    (tmp_path / "kept").mkdir()
+    (tmp_path / "kept" / "file").write_text("x")
+    outbox = outbox_dir(data_dir)
+    outbox.mkdir(parents=True)
+    (outbox / "left.ttl").write_text("x")
+    (outbox / "dir.ttl").mkdir()
+    (outbox / "dir.ttl" / "file").write_text("x")
+    (outbox / "link.ttl").symlink_to(tmp_path / "kept")
+    inode = outbox.stat().st_ino
+    post(client)
+    finish(client, app)
+    assert list(outbox.iterdir()) == []
+    assert outbox.stat().st_ino == inode
+    assert (tmp_path / "kept" / "file").read_text() == "x"
+
+
+def test_upload_makes_the_outbox(client: TestClient, app: FastAPI, data_dir: Path) -> None:
+    """Check that an upload makes the outbox if it's missing, as without the sandbox, where nothing else makes it."""
+    post(client)
+    finish(client, app)
+    assert outbox_dir(data_dir).is_dir()
+
+
 def test_check_job_file(data_dir: Path, tmp_path: Path) -> None:
-    """Check that only a regular file on the jobs volume passes, even through a symlink that stays on it."""
+    """Check that only a regular file with one link, in a job's directory on the jobs volume, passes."""
     job = data_dir / UPLOADS_DIR / "1"
     job.mkdir(parents=True)
     (job / "ontology.ttl").write_text("x")
+    check_job_file(data_dir, job / "ontology.ttl")
     (tmp_path / "secret").write_text("x")
     (job / "inside.ttl").symlink_to(job / "ontology.ttl")
     (job / "outside.ttl").symlink_to(tmp_path / "secret")
     (job / "dir").symlink_to(tmp_path)
-    for name in ("ontology.ttl", "inside.ttl"):
-        check_job_file(data_dir, job / name)
-    for path in (job / "outside.ttl", job / "dir" / "secret", job, job / "missing.ttl"):
-        with pytest.raises(StageError, match=f"^{path.name} isn't a regular file on the jobs volume$"):
+    (job / "linked.ttl").hardlink_to(job / "ontology.ttl")
+    (job / "sub.ttl").mkdir()
+    outbox = outbox_dir(data_dir)
+    outbox.mkdir()
+    (outbox / "out.ttl").write_text("x")
+    (data_dir / UPLOADS_DIR / "root.ttl").write_text("x")
+    for path, reason in [
+        (job / "inside.ttl", "is a symlink, not a regular file"),
+        (job / "outside.ttl", "is a symlink, not a regular file"),
+        (job / "ontology.ttl", "has 2 links, not one"),
+        (job / "sub.ttl", "isn't a regular file"),
+        (job / "missing.ttl", "wasn't written"),
+        (job / "dir" / "secret", "isn't in a job's directory on the jobs volume"),
+        (outbox / "out.ttl", "isn't in a job's directory on the jobs volume"),
+        (data_dir / UPLOADS_DIR / "root.ttl", "isn't in a job's directory on the jobs volume"),
+    ]:
+        with pytest.raises(StageError, match=f"^{path.name} {reason}$"):
             check_job_file(data_dir, path)
 
 

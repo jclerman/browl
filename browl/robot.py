@@ -20,6 +20,7 @@ from pathlib import Path
 from browl.compressed import plain_path
 from browl.jobs import JobContext
 from browl.jobtypes import Reasoner, StageError
+from browl.outbox import clear_outbox, move_output, outbox_path, remove_entry
 from browl.process import NO_NETWORK_JAVA_OPTIONS, Completed, free_bytes, java, run_process
 from browl.settings import Settings
 from browl.upload import FREE_SPACE_MARGIN_BYTES
@@ -36,10 +37,8 @@ the classes' equivalence is lost."""
 ROBOT_REASONERS = {Reasoner.ELK: "ELK", Reasoner.HERMIT: "HermiT"}
 
 REASONED = "reasoned.ttl"
-"""The reasoned ontology's file name, beside the upload."""
-
-PARTIAL = "reasoned.partial.ttl"
-"""ROBOT's output while it's written, renamed to `REASONED` once complete; ROBOT picks the syntax by its suffix."""
+"""The reasoned ontology's file name, beside the upload. ROBOT writes it to the outbox first (`browl.outbox`), under a
+name ending in this one, as ROBOT picks the syntax by its suffix."""
 
 DECOMPRESS_BYTES = 64 * 2**20
 """How much of a gzipped upload is decompressed between checks of the free space, in one thread call."""
@@ -213,8 +212,8 @@ async def run_robot(
 ) -> None:
     """Run ROBOT with the arguments, within the reasoner limits, in a process group stopped however this ends.
 
-    It runs in the sandbox, if there is one (`SANDBOX_SOCKET`), and is stopped if `directory`, which it writes into,
-    runs low on space. If `report` is given, it's called with each step ROBOT logs (`RobotProgress`).
+    It runs in the sandbox, if there is one (`SANDBOX_SOCKET`), and is stopped if `directory`, on the volume it writes
+    to, runs low on space. If `report` is given, it's called with each step ROBOT logs (`RobotProgress`).
 
     Raises:
         StageError: ROBOT failed; the reason says how (`failure_reason`).
@@ -257,17 +256,20 @@ async def robot_to_file(
     settings: Settings,
     report: Callable[[str, float | None], None] | None = None,
 ) -> None:
-    """Run ROBOT writing to `partial`, renamed to `output` once it succeeds, so a stopped run leaves no partial file.
+    """Run ROBOT writing to `partial` in the outbox, moved to `output` once it succeeds (`browl.outbox.move_output`).
+
+    The outbox is emptied after, so a run that fails or is stopped leaves nothing there, nor anything else a tool left
+    (one job runs at a time). The free-space watch is on `output`'s directory, on the jobs volume, as the outbox is.
 
     Raises:
-        StageError: ROBOT failed.
+        StageError: ROBOT failed, or its output isn't a regular file with one link.
     """
     try:
         await run_robot(args, output.parent, settings, report)
-        await asyncio.to_thread(partial.replace, output)
-    except BaseException:
-        await asyncio.to_thread(partial.unlink, missing_ok=True)
-        raise
+        await asyncio.to_thread(move_output, partial, output)
+    finally:
+        await asyncio.to_thread(remove_entry, partial)
+        await asyncio.to_thread(clear_outbox, settings.data_dir)
 
 
 async def reasoning_stage(context: JobContext) -> None:
@@ -286,7 +288,8 @@ async def reasoning_stage(context: JobContext) -> None:
         return
     if context.catalog is None:
         raise StageError("internal error: the imports stage wrote no catalog")
-    partial, reasoned = source.with_name(PARTIAL), source.with_name(REASONED)
+    reasoned = source.with_name(REASONED)
+    partial = await asyncio.to_thread(outbox_path, context.settings.data_dir, reasoned)
     plain = plain_path(source)
     try:
         if plain != source:

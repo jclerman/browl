@@ -2,6 +2,7 @@
 
 import gzip
 import io
+import os
 import zlib
 from collections.abc import Buffer
 from pathlib import Path
@@ -34,8 +35,14 @@ def plain_path(path: Path) -> Path:
 
 
 def open_file(path: Path) -> io.BufferedIOBase:
-    """Open a file to read, decompressing it if its name says it's gzipped."""
-    return gzip.open(path, "rb") if is_gzipped(path) else path.open("rb")
+    """Open a file to read, decompressing it if its name says it's gzipped.
+
+    A plain file is opened refusing a symlink (`O_NOFOLLOW`), as it may be one the sandbox wrote, such as an OFN upload
+    converted to Turtle (`browl.outbox`); only the app writes a gzipped one.
+    """
+    if is_gzipped(path):
+        return gzip.open(path, "rb")
+    return open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb")
 
 
 class GunzipError(ValueError):
