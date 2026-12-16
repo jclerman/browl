@@ -74,6 +74,33 @@ The addresses answer `HEAD`, and range requests, so an interrupted download can 
 time a file's gzipped form is asked for, when it's compressed as it's sent. While a new ontology is loading, they get
 the "loading" page instead.
 
+### Checking a download
+
+Each Download link has a **SHA-256** under it: open it to see the file's checksum, and click it to select it for
+copying. The API's `ontology` route gives the same, as each version's `sha256` (and, for an upload that was gzipped,
+`gzip_sha256`, of the `.gz` file). To check a file you downloaded, compute its checksum and compare:
+
+```sh
+shasum -a 256 uberon.owl      # macOS
+sha256sum uberon.owl          # Linux
+```
+
+A plain file's `.gz` form is compressed by the site, so it has no published checksum: check the file after
+decompressing it (`gunzip`).
+
+### Downloading again only when it changed
+
+Each download has an `ETag` that names its exact bytes, and stays the same from load to load while the file does. So
+fetching again is cheap: send the `ETag` you got, or the date of your copy, and an unchanged file gets the answer "Not
+Modified" (304), with nothing to download. With `curl`:
+
+```sh
+curl -o uberon.owl -z uberon.owl https://your.site/_browl/download/served   # by your copy's date
+curl -o uberon.owl --etag-save etag.txt --etag-compare etag.txt https://your.site/_browl/download/served
+```
+
+The date only says whether the site has loaded an ontology since; the `ETag` says whether the file itself changed.
+
 ## The navigation bar
 
 On every page:

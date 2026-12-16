@@ -313,7 +313,7 @@ containers' own file systems hold only what's lost harmlessly (last row).
 
 | Data | Path in the container | Held by | Mounted by | Authoritative? Losing it costs |
 | --- | --- | --- | --- | --- |
-| Job state: generation numbers, the latest job's stage, reason, imports, triple counts and the ontology file's prefixes | `DATA_DIR/state.sqlite3` (`/data`) | `data` volume | app | Authoritative. Lost, the site shows no ontology until an admin uploads again; Fuseki's store is then orphaned, and replaced by the next load (2.4) |
+| Job state: generation numbers, the latest job's stage, reason, imports, triple counts, the ontology file's prefixes, and the SHA-256 of each file kept to download | `DATA_DIR/state.sqlite3` (`/data`) | `data` volume | app | Authoritative. Lost, the site shows no ontology until an admin uploads again; Fuseki's store is then orphaned, and replaced by the next load (2.4) |
 | Job lock (`flock`) | `DATA_DIR/job.lock` | `data` volume | app | No; recreated |
 | Admins added in the UI (`admin` table, [2.11](#211-authentication-and-admins)) | `DATA_DIR/state.sqlite3` | `data` volume | app | Authoritative. Lost, only the seed admins remain, and must add the others again (P-23) |
 | When each account last signed out (`sign_out` table, [2.11](#211-authentication-and-admins)) | `DATA_DIR/state.sqlite3` | `data` volume | app | Authoritative. Lost, sessions signed out in the last 12 hours, on other devices or copied, work again until they expire |
@@ -571,14 +571,48 @@ the files are the ones the load kept.
 - **Streaming and headers:** files are streamed, never read into memory whole: Starlette's `FileResponse` for a file
   on disk, in 64 KiB chunks, with `Content-Length`, `Accept-Ranges` and range requests (`If-Range` included); a
   stream that's compressed or decompressed as it's sent has neither length nor ranges, and its `HEAD` sends the
-  headers without compressing anything. `ETag` is the generation, the load's start time, the version and the form
-  (`"7-…-reasoned"`, `…-reasoned.gz"`, `…-reasoned+gzip"` for `Content-Encoding`), and `Last-Modified` the load's
-  start: a generation's files never change, and a new load's are new files, so they change exactly when the content
-  does. `Cache-Control: no-cache` has a client check them before reusing a copy. `HEAD` gets a GET's headers.
+  headers without compressing anything. `Last-Modified` is the load's start. `Cache-Control: no-cache` has a client
+  check the validators before reusing a copy, as a new load can come at any time. `HEAD` gets a GET's headers.
+- **Hashes:** the SHA-256 of each file kept to download is computed once per load, never per request, and stored with
+  the job state (`job.sha256`, a JSON object keyed by the file's name in the generation's directory;
+  `JobContext.sha256`). The upload is hashed as it streams to disk, as stored, gzipped or not; a gzipped upload's
+  decompressed content is hashed too, from the decompression that already counts its size (`Gunzip`), so it costs no
+  second pass over the file, and it's keyed by the name without `.gz`. `converted.ttl` is hashed at the end of the
+  imports stage, and `reasoned.ttl` at the end of the reasoning stage, each read once more in 1 MiB chunks
+  (`file_sha256`): about 1–2 GB/s, a few seconds for NCBITaxon's reasoned Turtle. A rebuild after a restart keeps them,
+  as it writes none of these files. A plain file's gzipped copy isn't hashed: it's written by a request, not the load,
+  and its bytes follow from the file's (below).
+- **`ETag`s:** each is a strong tag naming the exact bytes sent, so a load that keeps a file with the same bytes keeps
+  its tag, and a client's copy stays current across loads: a file sent as stored has its SHA-256 (`"<sha256>"`); a plain
+  file sent gzipped, in its `.gz` form or with `Content-Encoding`, has its SHA-256 and `+gzip` (`"<sha256>+gzip"`); a
+  gzipped upload sent decompressed has its decompressed content's (so a plain upload of the same content has the same
+  tag). Every representation of a URL so has its own tag; a URL's `.gz` form and its plain form sent with
+  `Content-Encoding` are the same bytes, with the same tag. `+gzip` is valid only if compressing is deterministic, so it
+  is: a fixed level (6) and a gzip header with no file name and a time of 0, from zlib, the same for the bytes streamed
+  and for the copy kept. If a zlib upgrade changed that output, a tag could name other bytes after it; that matters only
+  for a range resumed across the upgrade of a copy that couldn't be kept (a full disk), as a generation's copy, once
+  kept, is what's served. When the sent bytes are a file's own, `Repr-Digest` (RFC 9530) gives their SHA-256 too, for a
+  client to check.
+- **304 Not Modified:** for every version and form, `GET` and `HEAD`, a request whose `If-None-Match` matches the `ETag`
+  gets 304, with no body and the 200's `ETag`, `Last-Modified`, `Cache-Control` and `Vary`. The check is Starlette's
+  (`StaticFiles.is_not_modified`), so browl parses no header itself: `If-None-Match` takes precedence over
+  `If-Modified-Since`, as RFC 9110 says; `*` matches; a list matches if any tag does, compared weakly (`W/` ignored);
+  several `If-None-Match` lines are joined into one list. `If-Modified-Since` matches if it's no earlier than the load's
+  start. The check comes after the file is found (a `stat`), before it's opened or any compression starts. `If-Range` is
+  `FileResponse`'s, so it compares the new tags.
+- **Old job states:** a job state stored before hashes were recorded (schema version 11 and before) has none (`{}`). Its
+  downloads keep the earlier `ETag`, the generation, the load's start, the version and the form (`"7-…-reasoned"`,
+  `…-reasoned.gz"`, `…-reasoned+gzip"`), still correct since a generation's files never change, and publish no hash.
+  Hashing them on a request instead would read a multi-gigabyte file in it, and write the job state from a request; the
+  next load records them anyway.
+- **Published hashes:** the API's `ontology` route gives each version's `sha256`, of its plain form, and a gzipped
+  upload's `gzip_sha256`, of its `.gz` form, the file as uploaded: only for bytes a client receives exactly (a plain
+  file's `.gz` form is the server's compression, so it isn't published). The home page shows the hash of the file each
+  link gets, folded under a "SHA-256" summary under the link, the hash selected whole by a click, to copy.
 - **Access:** public, as the home page is, with no token; gated as pages are, so while a load runs, a download gets
   the "loading" page (U-16). The API's `ontology` route lists the versions that exist, as the home page does, with
-  their links, syntax, media type and size, and the routes are in the API's docs, though not under `api/v1/`: they
-  serve files, not JSON, and their URLs needn't change with the API's version.
+  their links, syntax, media type, size and hashes, and the routes are in the API's docs, though not under `api/v1/`:
+  they serve files, not JSON, and their URLs needn't change with the API's version.
 
 **Progress** (P-31). The job state records when the current stage started, how long each stage that ended took, and what
 the running stage is doing: a short `detail`, and how far it has got (`fraction`, 0 to 1) when it can tell. Ready has no
@@ -2255,19 +2289,19 @@ as the whole language tag, so the Manchester rendering shows such a literal as w
   they declare though the ontology still lists them, and each one's IRI, what imports it if it's indirect, and why
   (the first line of the job state's `ImportResult.reason`, P-8, cut short; the rest, such as a parser's output, is
   for the status page). It comes first, so it's seen before anything it affects.
-- **An Ontology panel:** the ontology IRI; the version IRI, else `owl:versionInfo`; the reasoner applied
-  ("None" if none); the load time; the entities of each type, each linked to its tree page, from `type_count`
-  ([2.5](#25-derived-data-pre-caching)), which counts used built-in annotation properties but not undeclared
-  others (U-55); the ontology's own axioms, in all and as logical axioms, declarations,
-  annotation axioms and any datatype definitions, from `axiom_count` (below); and the triples loaded, the ontology's
-  own (the default graph) and its loaded imports' together, from the job state; and the versions of the ontology to
-  download (U-37, [2.4](#24-load-pipeline)'s Downloads): the one served first, linking to the `served` route, whose
-  URL stays the same from load to load, then the others the load kept, each with its file name, syntax, what it is
-  ("reasoned with HermiT", "as uploaded", "as uploaded, converted from OWL Functional Syntax") and size. A gzipped
-  upload links to its gzipped form, the file as uploaded; the others to their plain form, which a browser gets gzipped
-  and undoes. A note after them says the imports aren't included, when there are any. _(P-61)_ An IRI is a link only if
-  it's `http` or `https` and short enough to show whole, as an annotation's IRI value is (`links.html`'s `web_iri`): the
-  upload's IRIs are unchecked, and autoescaping doesn't stop a `javascript:` IRI in an `href`.
+- **An Ontology panel:** the ontology IRI; the version IRI, else `owl:versionInfo`; the reasoner applied ("None" if
+  none); the load time; the entities of each type, each linked to its tree page, from `type_count`
+  ([2.5](#25-derived-data-pre-caching)), which counts used built-in annotation properties but not undeclared others
+  (U-55); the ontology's own axioms, in all and as logical axioms, declarations, annotation axioms and any datatype
+  definitions, from `axiom_count` (below); and the triples loaded, the ontology's own (the default graph) and its loaded
+  imports' together, from the job state; and the versions of the ontology to download (U-37, [2.4](#24-load-pipeline)'s
+  Downloads): the one served first, linking to the `served` route, whose URL stays the same from load to load, then the
+  others the load kept, each with its file name, syntax, what it is ("reasoned with HermiT", "as uploaded", "as
+  uploaded, converted from OWL Functional Syntax"), size and SHA-256, folded. A gzipped upload links to its gzipped
+  form, the file as uploaded; the others to their plain form, which a browser gets gzipped and undoes. A note after them
+  says the imports aren't included, when there are any. _(P-61)_ An IRI is a link only if it's `http` or `https` and
+  short enough to show whole, as an annotation's IRI value is (`links.html`'s `web_iri`): the upload's IRIs are
+  unchecked, and autoescaping doesn't stop a `javascript:` IRI in an `href`.
 - **The Annotations panel**, as an entity's (above): the ontology IRI's annotation triples, by the same query, so
   `owl:imports` and `owl:versionIRI`, which aren't annotations, aren't in it. Its failure fails only the panel. A
   property's many values are folded, as on an entity page (U-58). Its properties come in the entity page's order but
@@ -3041,7 +3075,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | `iri?iri=…` | Fallback entity URLs (Q1b) |
 | `hash?path=…&fragment=…` | The page for a hash URL's path and fragment, for the hash-IRI script ([2.3](#23-iri--url-mapping), Lookup); marked `noindex`, as its pages are at their hash URLs |
 | `load-progress` | The "loading" page's progress, an HTML fragment its htmx polls (below); marked `noindex`. Public, so it shows only what the page shows; a poll that finds the site would no longer serve "loading" gets `HX-Refresh`, which reloads the page (P-55) |
-| `download/{version}`, `download/{version}.gz` | _(P-61)_ A version of the ontology to download (U-37): `served`, `uploaded`, `uploaded-turtle` (an OFN upload in Turtle) or `reasoned`; plain, or gzipped. Public, with no token, like the home page, and in the API's docs; 404 with JSON `{"detail": …}` for a version the load doesn't have, or whose file is gone. Streamed from the jobs volume, with `ETag` and `Last-Modified` from the generation and load time, `HEAD`, and ranges where the file is on disk. See [2.4](#24-load-pipeline), Downloads |
+| `download/{version}`, `download/{version}.gz` | _(P-61)_ A version of the ontology to download (U-37): `served`, `uploaded`, `uploaded-turtle` (an OFN upload in Turtle) or `reasoned`; plain, or gzipped. Public, with no token, like the home page, and in the API's docs; 404 with JSON `{"detail": …}` for a version the load doesn't have, or whose file is gone. Streamed from the jobs volume, with an `ETag` from the file's SHA-256, `Last-Modified` from the load time, 304 Not Modified for a matching `If-None-Match` or `If-Modified-Since`, `HEAD`, and ranges where the file is on disk. See [2.4](#24-load-pipeline), Downloads |
 | `usage-count?iri=…` | An entity's Usage tab label with its count, "Usage (128)", which its page fetches once it renders ([2.8](#28-entity-pages)); marked `noindex`; a 404 for an IRI with no entity (P-27b) |
 | `static/…` | CSS, htmx, hash-IRI script, page-tabs, tree and search-box scripts |
 | `admin/…` | Upload, status, admin list, sign-in and sign-out |
