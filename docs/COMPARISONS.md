@@ -14,9 +14,9 @@ Versions compared:
 
 | Tool | Version | What was graded or measured there |
 | --- | --- | --- |
-| browl | `a777f5a`, `main` on 2026-12-14 (0.2.1 plus 7 commits) | Every row and measurement, except those below |
-| | `05ef040`, `main` on 2026-12-15 | P2, regraded after P-55; D9, E14 and P6, graded on 2026-12-15 |
-| | `d37405a`, P-61's branch on 2026-12-15, merged as `b62f2f8` | D4 and E9, regraded on 2026-12-16 after P-61 and P-39 |
+| browl | `4255fad`, `main` on 2026-12-14 (0.2.1 plus 2 commits) | Every row and measurement, except those below |
+| | `05ef040`, `main` on 2026-12-15 (0.2.1 plus 3 commits) | P2, regraded after P-55; D9, E14 and P6, graded on 2026-12-15 |
+| | `b62f2f8`, `main` on 2026-12-16 (0.2.1 plus 8 commits) | D4 and E9, regraded on 2026-12-16 after P-61 and P-39 |
 | OLS4 | `972777b`, `main` on 2026-12-14 (its `:dev` images) | Everything |
 | BioPortal | — | To come with S-5c |
 
@@ -174,13 +174,13 @@ Screenshots and the accessibility audit's results are in `research/S-5/grading/`
     and a DEPRECATED badge, and its trees and search have switches for obsolete terms
     ([OLS4](../research/S-5/grading/ols4-e9-deprecated.png)). browl, before P-39, listed `owl:deprecated true` and
     `term replaced by` pedal digit (linked) among the annotations, with no mark in trees or search
-    ([browl at `a777f5a`](../research/S-5/grading/browl-e9-deprecated.png)). browl (P-39, regraded on 2026-12-16 on the
-    local Uberon stack at `d37405a`): a DEPRECATED badge by the page's type, and the name struck through, with a
+    ([browl at `4255fad`](../research/S-5/grading/browl-e9-deprecated.png)). browl (P-39, regraded on 2026-12-16 on the
+    local Uberon stack at `b62f2f8`): a DEPRECATED badge by the page's type, and the name struck through, with a
     visually hidden "(deprecated)", in the local hierarchy, the class tree, search results and links; the replacement
     is linked from `term replaced by`, not a banner
-    ([page](../research/S-5/grading/browl-e9-deprecated-page-d37405a.png),
-    [tree](../research/S-5/grading/browl-e9-deprecated-tree-d37405a.png),
-    [search](../research/S-5/grading/browl-e9-deprecated-search-d37405a.png)). Search ranks deprecated entities after
+    ([page](../research/S-5/grading/browl-e9-deprecated-page-b62f2f8.png),
+    [tree](../research/S-5/grading/browl-e9-deprecated-tree-b62f2f8.png),
+    [search](../research/S-5/grading/browl-e9-deprecated-search-b62f2f8.png)). Search ranks deprecated entities after
     current ones that match as well; hiding them from trees and search is planned (U-56, U-57).
 
 [^18]: Uberon heart: OLS4 shows `UBERON:0003081`, in axiom_lost_from_external_ontology, as a link labeled lateral plate
@@ -320,7 +320,7 @@ Screenshots and the accessibility audit's results are in `research/S-5/grading/`
     set
     ([`OntologyPage.tsx`](https://github.com/EBISPOT/ols4/blob/972777b/frontend/src/pages/ontologies/OntologyPage.tsx#L187)).
     It serves no copy itself; the S-5b configs don't set it, so the button wasn't shown. browl (P-61, regraded on
-    2026-12-16 on the local Uberon stack at `d37405a`, P-61's branch, merged as `b62f2f8`): the home page's Download
+    2026-12-16 on the local Uberon stack at `b62f2f8`): the home page's Download
     item and the API's `ontology` route list each version with its format, size and SHA-256.
     `/_browl/download/served` returned `uberon.ttl` (70,737,517 bytes) whose SHA-256 matched its `ETag`, and
     `served.gz` a 5,433,936-byte gzip that decompressed to the same bytes, with `ETag` `"<sha256>+gzip"`; `reasoned`
@@ -380,7 +380,7 @@ Screenshots and the accessibility audit's results are in `research/S-5/grading/`
     ([screenshot](../research/S-5/grading/ols4-p1-no-js.png)).
 
 [^44]: axe-core 4.10.2 in Chromium, on Uberon's heart page, the results for `heart` and the class tree
-    ([results](../research/S-5/grading/axe-uberon.json)). browl at `a777f5a` had one critical issue: the hierarchy
+    ([results](../research/S-5/grading/axe-uberon.json)). browl at `4255fad` had one critical issue: the hierarchy
     column's resize handle, a focusable `separator`, lacked `aria-valuenow`. P-55 (#279) fixed it, and browl's tests
     now scan every page and state with axe in CI, in both themes. At `05ef040`, the same scan with axe's default rules
     finds nothing on the three pages, light or dark
@@ -568,7 +568,7 @@ three-letter queries.
 ### Results
 
 So far: **Uberon** (1.17 million triples) and **RadLex** (0.67 million), on an Apple M3 Pro with Docker Desktop's VM
-at 12 CPUs and 7.65 GiB, each stack alone; browl at `a777f5a` with its default settings, OLS4 at `972777b` with its
+at 12 CPUs and 7.65 GiB, each stack alone; browl at `4255fad` with its default settings, OLS4 at `972777b` with its
 own. Times are p50 / p95 in milliseconds over 200 classes per ontology (5 hubs and 195 at random).
 
 #### One visitor
