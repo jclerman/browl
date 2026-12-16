@@ -166,7 +166,7 @@ MIGRATIONS: list[str] = [
     ALTER TABLE job ADD COLUMN declared_annotation_properties TEXT;
     """,
     # Version 12 (P-61): the SHA-256 of each file the job kept to download, as a JSON object, and whether a gzipped
-    # upload is one gzip member; '{}' and 0 for a job stored before, whose downloads have no checksums.
+    # upload is one gzip member; '{}' and 0 until recorded. Startup records a served older load's (`_recover`).
     """
     ALTER TABLE job ADD COLUMN sha256 TEXT NOT NULL DEFAULT '{}';
     ALTER TABLE job ADD COLUMN single_gzip_member INTEGER NOT NULL DEFAULT 0;
@@ -243,10 +243,10 @@ class JobState:
             "loading" page is public; None if none.
         declared_annotation_properties: The IRIs the upload and its imports declare annotation properties, as
             uploaded, once the imports stage has listed them (`JobContext.declared_annotation_properties`).
-        sha256: The SHA-256 of each file it kept to download, by name (`JobContext.sha256`); empty for a job stored
-            before they were recorded.
-        single_gzip_member: Whether the upload is gzipped as one member (`JobContext.single_gzip_member`); False for a
-            job stored before it was recorded.
+        sha256: The SHA-256 of each file it kept to download, by name (`JobContext.sha256`); empty until recorded.
+            Startup records a served load's, if it was stored before they were (`_recover`).
+        single_gzip_member: Whether the upload is gzipped as one member (`JobContext.single_gzip_member`); False until
+            recorded, as with `sha256`.
     """
 
     generation: int | None = None

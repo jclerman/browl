@@ -239,7 +239,7 @@ def served_version(meta: Meta) -> DownloadVersion:
     return DownloadVersion.REASONED if meta.reasoner is not Reasoner.NONE else DownloadVersion.UPLOADED
 
 
-def find_file(data_dir: Path, meta: Meta, version: DownloadVersion, state: JobState | None = None) -> OntologyFile:
+def find_file(data_dir: Path, meta: Meta, version: DownloadVersion, state: JobState) -> OntologyFile:
     """Return a version's file of the ready generation's load, with what the load recorded of it, given the job state.
 
     Like the stages, it refuses a symlink, or a file off the jobs volume (`browl.upload.check_job_file`), as defense in
@@ -254,8 +254,8 @@ def find_file(data_dir: Path, meta: Meta, version: DownloadVersion, state: JobSt
     return _file(data_dir, meta, version, upload, _recorded(state, meta))
 
 
-def find_downloads(data_dir: Path, meta: Meta, state: JobState | None = None) -> list[OntologyFile]:
-    """Return the versions the home page offers: the ontology as served first, then the other versions that exist.
+def find_downloads(data_dir: Path, meta: Meta, state: JobState) -> list[OntologyFile]:
+    """Return the versions the home page offers, given the job state: the ontology as served first, then the others.
 
     It reads the file system, so run it in a thread.
     """
@@ -270,9 +270,9 @@ def find_downloads(data_dir: Path, meta: Meta, state: JobState | None = None) ->
     return found
 
 
-def _recorded(state: JobState | None, meta: Meta) -> JobState | None:
+def _recorded(state: JobState, meta: Meta) -> JobState | None:
     """Return the job state if it's the ready generation's load's, whose hashes it records; else None."""
-    return state if state is not None and state.generation == meta.generation else None
+    return state if state.generation == meta.generation else None
 
 
 def kept_hashes(data_dir: Path, state: JobState) -> dict[str, str]:
