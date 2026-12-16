@@ -8,6 +8,7 @@ import asyncio
 import contextlib
 import dataclasses
 import gzip
+import hashlib
 import itertools
 import json
 import re
@@ -7012,7 +7013,8 @@ def test_tall_name_folded(page: Page, server: LiveServer, monkeypatch: pytest.Mo
 def serve_downloads(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     """Return a live server like `serve_routing`'s, its load reasoned over a gzipped OFN upload, with its files kept.
 
-    Its home page offers all three versions to download (U-37): the reasoned one, served, the upload and its Turtle.
+    Its home page offers all three versions to download (U-37): the reasoned one, served, the upload and its Turtle,
+    each with its SHA-256.
     """
     server = live_server(make_app(BASE_URL="http://localhost:8000/", **AUTH_ON))
     ontology, entities = routing_entities()
@@ -7021,9 +7023,14 @@ def serve_downloads(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     async def stage(context: JobContext) -> None:
         directory = context.settings.data_dir / "uploads" / str(context.generation)
         directory.mkdir(parents=True, exist_ok=True)
-        (directory / "ontology.ofn.gz").write_bytes(gzip.compress(f"Ontology(<{ontology}>)\n".encode()))
-        (directory / "converted.ttl").write_bytes(f"<{ontology}> a <{OWL}Ontology> .\n".encode())
-        (directory / "reasoned.ttl").write_bytes(DOWNLOADED)
+        files = {
+            "ontology.ofn.gz": gzip.compress(f"Ontology(<{ontology}>)\n".encode()),
+            "converted.ttl": f"<{ontology}> a <{OWL}Ontology> .\n".encode(),
+            "reasoned.ttl": DOWNLOADED,
+        }
+        for name, content in files.items():
+            (directory / name).write_bytes(content)
+            context.sha256[name] = hashlib.sha256(content).hexdigest()
         await build(context)
 
     server.app.state.jobs.register(Stage.PRE_CACHING, stage)
@@ -7049,6 +7056,10 @@ def test_download(page: Page, live_server: Callable[[FastAPI], LiveServer], tmp_
     saved = tmp_path / "saved.ttl"
     download.value.save_as(saved)
     assert saved.read_bytes() == DOWNLOADED
+    digest = panel.get_by_role("group").filter(has_text="SHA-256 of onto-reasoned.ttl")
+    expect(digest.locator("code")).to_be_hidden()  # folded
+    digest.get_by_text("SHA-256").click()
+    expect(digest.locator("code")).to_have_text(hashlib.sha256(DOWNLOADED).hexdigest())
 
 
 # Accessibility: an axe-core scan of every page and state (P-55, U-17)
@@ -7137,7 +7148,11 @@ def open_home_unfolded(page: Page, serve: Callable[[FastAPI], LiveServer], monke
 def open_home_downloads(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open the ontology's home page, offering three versions of the ontology to download (U-37)."""
     page.goto(f"{serve_downloads(serve).url}/example.org/onto")
-    expect(page.get_by_role("region", name="Ontology").get_by_role("link", name=re.compile(r"^onto"))).to_have_count(3)
+    panel = page.get_by_role("region", name="Ontology")
+    expect(panel.get_by_role("link", name=re.compile(r"^onto"))).to_have_count(3)
+    for summary in panel.locator(".digest summary").all():  # each SHA-256 shown
+        summary.click()
+    expect(panel.locator(".digest[open] code")).to_have_count(3)
 
 
 @scans("overview, values folded")

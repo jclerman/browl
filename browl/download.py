@@ -5,17 +5,20 @@ Routes under `/{RESERVED_PREFIX}/download/`, one per version (`DownloadVersion`)
 `reasoned`, a reasoner's output. Each also has a gzipped form, its path ending in `.gz`; the plain form is sent gzipped,
 with `Content-Encoding: gzip`, to a client that accepts it. Files are streamed from the jobs volume, never read into
 memory whole, and named from the ontology's IRI (`download_name`). A plain file's gzipped form is written once, beside
-it, by the first request that streams it (`_Transcoder`), and served from there after. The routes are public, as the
-home page is, and gated as it is: while a load runs, the site serves "loading" (U-16) in their place.
+it, by the first request that streams it (`_Transcoder`), and served from there after. Each file's SHA-256, computed
+once by the load (`browl.jobs.JobContext.sha256`), gives its `ETag`, and a request whose `If-None-Match` or
+`If-Modified-Since` matches gets 304 Not Modified, without the file being read. The routes are public, as the home page
+is, and gated as it is: while a load runs, the site serves "loading" (U-16) in their place.
 """
 
+import base64
 import contextlib
 import logging
 import os
 import string
 import tempfile
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from email.utils import formatdate
 from enum import StrEnum
@@ -27,13 +30,16 @@ import anyio
 import anyio.to_thread
 from fastapi import APIRouter, HTTPException, Request, status
 from python_multipart.multipart import parse_options_header
+from starlette.datastructures import Headers
 from starlette.responses import FileResponse, Response
+from starlette.staticfiles import StaticFiles
 from starlette.types import Receive, Scope, Send
 
-from browl.compressed import GZIP_SUFFIX, is_gzipped, open_file
+from browl.compressed import GZIP_SUFFIX, is_gzipped, open_file, plain_path
 from browl.derived import Meta, read_meta
 from browl.documented import Documented
 from browl.imports import CONVERTED
+from browl.jobs import JobState
 from browl.jobtypes import Reasoner, StageError
 from browl.pages import href, read_derived
 from browl.process import free_bytes
@@ -69,7 +75,15 @@ CACHE_DIR = "downloads"
 """The directory, in a generation's uploads directory, that holds its plain files' gzipped forms, once written."""
 
 COMPRESS_LEVEL = 6
-"""gzip's level for a plain file's gzipped form: gzip's own default, the usual balance of size and time."""
+"""gzip's level for a plain file's gzipped form: gzip's own default, the usual balance of size and time. It's fixed, as
+a gzipped form's `ETag` is the plain file's hash and `+gzip` (`GZIP_ETAG_SUFFIX`): the same file must always compress to
+the same bytes."""
+
+GZIP_ETAG_SUFFIX = "+gzip"
+"""What a plain file's gzipped form's `ETag` adds to the file's SHA-256, inside the quotes."""
+
+NOT_MODIFIED_HEADERS = ("ETag", "Last-Modified", "Cache-Control", "Vary")
+"""The headers a 304 Not Modified response repeats from the 200 it stands for."""
 
 CHUNK_BYTES = 1 << 20
 """How much of a file is read at a time to compress or decompress it while it's streamed."""
@@ -91,8 +105,13 @@ _VERSIONS = ("uploaded", "uploaded-turtle", "reasoned")
 """The versions that name a file of their own, in the order the home page lists them."""
 
 _GZIP_WBITS = 16 + zlib.MAX_WBITS
-"""zlib's window bits for a gzip header and trailer. Its header has no file name or time, so the output is the same
-every time, and a streamed copy matches the one written beside the file."""
+"""zlib's window bits for a gzip header and trailer. Its header has no file name, and a time of 0, so with a fixed
+level (`COMPRESS_LEVEL`) the output is the same every time, and a streamed copy matches the one written beside the
+file."""
+
+_CONDITIONS = StaticFiles(check_dir=False)
+"""Starlette's static files app, serving nothing, for its check of `If-None-Match` and `If-Modified-Since`
+(`StaticFiles.is_not_modified`)."""
 
 
 class DownloadVersion(Documented, StrEnum):
@@ -122,6 +141,9 @@ class OntologyFile:
         gzipped: Whether it's stored gzipped, as only an upload can be.
         stat: Its `os.stat` result, so a response's length is the size the home page showed.
         name: The name its plain form is downloaded as (`download_name`); its gzipped form's adds `.gz`.
+        sha256: The SHA-256 of its plain form, in hex: of the file, or of a gzipped one's decompressed content; None if
+            its load didn't record it, as one before hashes were recorded didn't.
+        gzip_sha256: A gzipped file's SHA-256, of the file as stored; None for a plain file, or if not recorded.
     """
 
     version: DownloadVersion
@@ -130,6 +152,8 @@ class OntologyFile:
     gzipped: bool
     stat: os.stat_result
     name: str
+    sha256: str | None = None
+    gzip_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -146,6 +170,10 @@ class Download:
         media_type: Its plain form's media type, e.g. `text/turtle`.
         gzipped: Whether it's stored gzipped, as only an upload can be. Its gzipped form is then the file as stored.
         size: Its size in bytes as stored: gzipped if `gzipped`.
+        sha256: The SHA-256 of its plain form, in hex, as `shasum -a 256` gives it: of the file as `href` sends it,
+            decompressed if `gzipped`, and after undoing any `Content-Encoding`. None if its load didn't record it.
+        gzip_sha256: The SHA-256 of its gzipped form, at `gzip_href`, if `gzipped`: of the file as uploaded. None for a
+            plain file, whose gzipped form is compressed by the server, or if its load didn't record it.
     """
 
     version: DownloadVersion
@@ -157,6 +185,8 @@ class Download:
     media_type: str
     gzipped: bool
     size: int
+    sha256: str | None
+    gzip_sha256: str | None
 
 
 class DownloadNotFoundError(Exception):
@@ -207,8 +237,10 @@ def served_version(meta: Meta) -> DownloadVersion:
     return DownloadVersion.REASONED if meta.reasoner is not Reasoner.NONE else DownloadVersion.UPLOADED
 
 
-def find_file(data_dir: Path, meta: Meta, version: DownloadVersion) -> OntologyFile:
-    """Return a version's file of the ready generation's load.
+def find_file(
+    data_dir: Path, meta: Meta, version: DownloadVersion, hashes: Mapping[str, str] | None = None
+) -> OntologyFile:
+    """Return a version's file of the ready generation's load, with its hashes, given its load's (`load_hashes`).
 
     The ontology as served is the reasoned one if the load ran a reasoner, never the upload in its place; else the
     upload, an OWL Functional Syntax one too, whose Turtle is the same ontology, written by the OWLAPI. A gzipped upload
@@ -225,17 +257,17 @@ def find_file(data_dir: Path, meta: Meta, version: DownloadVersion) -> OntologyF
     if version is DownloadVersion.REASONED:
         if meta.reasoner is Reasoner.NONE:
             raise DownloadNotFoundError("This load ran no reasoner, so there's no reasoned ontology.")
-        return _checked(data_dir, meta, version, directory / REASONED, Syntax.TURTLE, gzipped=False)
+        return _checked(data_dir, meta, version, directory / REASONED, Syntax.TURTLE, False, hashes)
     upload = _find_upload(data_dir, meta.generation)
     if upload is None:
         raise DownloadNotFoundError(f"The {version} version of this load is no longer on the server.")
     if version is DownloadVersion.UPLOADED:
-        return _checked(data_dir, meta, version, *upload)
+        return _checked(data_dir, meta, version, *upload, hashes)
     if upload[1] is not Syntax.OFN:
         raise DownloadNotFoundError(
             f"Only an OWL Functional Syntax upload is converted to Turtle, and this one is {upload[1]}."
         )
-    return _checked(data_dir, meta, version, directory / CONVERTED, Syntax.TURTLE, gzipped=False)
+    return _checked(data_dir, meta, version, directory / CONVERTED, Syntax.TURTLE, False, hashes)
 
 
 def _find_upload(data_dir: Path, generation: int) -> tuple[Path, Syntax, bool] | None:
@@ -249,9 +281,15 @@ def _find_upload(data_dir: Path, generation: int) -> tuple[Path, Syntax, bool] |
 
 
 def _checked(
-    data_dir: Path, meta: Meta, version: DownloadVersion, path: Path, syntax: Syntax, gzipped: bool
+    data_dir: Path,
+    meta: Meta,
+    version: DownloadVersion,
+    path: Path,
+    syntax: Syntax,
+    gzipped: bool,
+    hashes: Mapping[str, str] | None,
 ) -> OntologyFile:
-    """Return a file to download, once it's found to be a regular file on the jobs volume.
+    """Return a file to download, once it's found to be a regular file on the jobs volume, with its recorded hashes.
 
     Raises:
         DownloadNotFoundError: It isn't, or it's gone.
@@ -267,10 +305,25 @@ def _checked(
         raise gone from None
     except FileNotFoundError:  # deleted since it was checked, as a new upload deletes it
         raise gone from None
-    return OntologyFile(version, resolved, syntax, gzipped, stat, download_name(meta.ontology_iri, syntax, version))
+    hashes = hashes or {}
+    return OntologyFile(
+        version,
+        resolved,
+        syntax,
+        gzipped,
+        stat,
+        download_name(meta.ontology_iri, syntax, version),
+        sha256=hashes.get(plain_path(path).name),
+        gzip_sha256=hashes.get(path.name) if gzipped else None,
+    )
 
 
-def find_downloads(data_dir: Path, meta: Meta) -> list[OntologyFile]:
+def load_hashes(state: JobState, meta: Meta) -> Mapping[str, str]:
+    """Return the SHA-256 of each file the ready generation's load kept, by name; empty if the job state isn't its."""
+    return state.sha256 if state.generation == meta.generation else {}
+
+
+def find_downloads(data_dir: Path, meta: Meta, hashes: Mapping[str, str] | None = None) -> list[OntologyFile]:
     """Return the versions the home page offers: the ontology as served first, then the other versions that exist.
 
     It reads the file system, so run it in a thread.
@@ -280,18 +333,18 @@ def find_downloads(data_dir: Path, meta: Meta) -> list[OntologyFile]:
     others = [DownloadVersion(other) for other in _VERSIONS if other != served]
     for version in (served, *others):
         with contextlib.suppress(DownloadNotFoundError):
-            found.append(find_file(data_dir, meta, version))
+            found.append(find_file(data_dir, meta, version, hashes))
     return found
 
 
-async def read_downloads(request: Request, meta: Meta) -> tuple[Download, ...]:
-    """Return the versions the home page offers (`find_downloads`), with their links.
+async def read_downloads(request: Request, meta: Meta, state: JobState) -> tuple[Download, ...]:
+    """Return the versions the home page offers (`find_downloads`), with their links and hashes, given the job state.
 
     The ontology as served links to the `served` routes, which keep their URL from load to load; the others link to
     their version's.
     """
     settings: Settings = request.app.state.settings
-    found = await anyio.to_thread.run_sync(find_downloads, settings.data_dir, meta)
+    found = await anyio.to_thread.run_sync(find_downloads, settings.data_dir, meta, load_hashes(state, meta))
     served = served_version(meta)
     downloads = []
     for file in found:
@@ -308,6 +361,8 @@ async def read_downloads(request: Request, meta: Meta) -> tuple[Download, ...]:
                 media_type=MEDIA_TYPES[file.syntax],
                 gzipped=file.gzipped,
                 size=file.stat.st_size,
+                sha256=file.sha256,
+                gzip_sha256=file.gzip_sha256,
             )
         )
     return tuple(downloads)
@@ -345,6 +400,7 @@ def _responses(media_types: list[str]) -> dict[int | str, dict[str, Any]]:
     """Return a download route's responses, for the API's docs, given its file's media types."""
     return {
         200: {"description": "The file, streamed.", "content": {media_type: {} for media_type in media_types}},
+        304: {"description": "Not modified: the `If-None-Match` or `If-Modified-Since` header matches; no body."},
         404: {
             "description": "The version doesn't exist for the ontology loaded (e.g. no reasoner ran), or its file is"
             ' gone; `{"detail": …}` says which.'
@@ -367,10 +423,17 @@ async def download_gzipped(request: Request, version: DownloadVersion) -> Respon
 
     A gzipped upload is sent as it was uploaded. Range requests are answered, except while a plain file's gzipped form
     is first written, when it's compressed as it's sent, without a `Content-Length`. `HEAD` gets the headers alone.
-    `ETag` and `Last-Modified` change with each load.
+    `ETag` is the SHA-256 of a gzipped upload, which `Repr-Digest` gives too, else of the plain file and `+gzip`;
+    `If-None-Match` or `If-Modified-Since` gets 304 Not Modified if it matches.
     """
     file, meta = await _find(request, version)
-    headers = _headers(meta, file, ".gz") | {"Content-Disposition": _disposition(file.name + GZIP_SUFFIX)}
+    if file.gzipped:
+        headers = _headers(meta, file, ".gz", file.gzip_sha256)
+    else:
+        headers = _headers(meta, file, ".gz", file.sha256, GZIP_ETAG_SUFFIX)
+    if (not_modified := _not_modified(request, headers)) is not None:
+        return not_modified
+    headers["Content-Disposition"] = _disposition(file.name + GZIP_SUFFIX)
     if file.gzipped:
         return FileResponse(file.path, headers=headers, media_type=GZIP_MEDIA_TYPE, stat_result=file.stat)
     return await _compressed(request, file, headers, GZIP_MEDIA_TYPE)
@@ -389,18 +452,29 @@ async def download(request: Request, version: DownloadVersion) -> Response:
     A client that accepts gzip (`Accept-Encoding`) gets it gzipped, with `Content-Encoding: gzip`, which it undoes;
     else a gzipped upload is decompressed as it's sent, without a `Content-Length` or ranges. `Vary: Accept-Encoding`
     says the response depends on it. Range requests are answered otherwise, as for the gzipped form. `HEAD` gets the
-    headers alone. `ETag` and `Last-Modified` change with each load. The `served` version is the reasoned one if a
-    reasoner ran, else the file as uploaded.
+    headers alone. `ETag` is the file's SHA-256 (decompressed, for a gzipped upload); sent gzipped, that of the bytes
+    sent: a gzipped upload's, else the file's and `+gzip`. A bare hash is in `Repr-Digest` too. `If-None-Match` or
+    `If-Modified-Since` gets 304 Not Modified if it matches. The `served` version is the reasoned one if a reasoner
+    ran, else the file as uploaded.
     """
     file, meta = await _find(request, version)
-    headers = {"Vary": "Accept-Encoding", "Content-Disposition": _disposition(file.name)}
+    gzipped = accepts_gzip(request.headers.get("Accept-Encoding"))
+    if not gzipped:
+        headers = _headers(meta, file, "", file.sha256)
+    elif file.gzipped:
+        headers = _headers(meta, file, "+gzip", file.gzip_sha256)
+    else:
+        headers = _headers(meta, file, "+gzip", file.sha256, GZIP_ETAG_SUFFIX)
+    headers["Vary"] = "Accept-Encoding"
+    if (not_modified := _not_modified(request, headers)) is not None:
+        return not_modified
+    headers["Content-Disposition"] = _disposition(file.name)
     media_type = MEDIA_TYPES[file.syntax]
-    if accepts_gzip(request.headers.get("Accept-Encoding")):
-        headers |= _headers(meta, file, "+gzip") | {"Content-Encoding": "gzip"}
+    if gzipped:
+        headers["Content-Encoding"] = "gzip"
         if file.gzipped:
             return FileResponse(file.path, headers=headers, media_type=media_type, stat_result=file.stat)
         return await _compressed(request, file, headers, media_type)
-    headers |= _headers(meta, file, "")
     if file.gzipped:
         return _StreamedResponse(lambda: _Transcoder(file.path, compress=False), headers, media_type)
     return FileResponse(file.path, headers=headers, media_type=media_type, stat_result=file.stat)
@@ -417,24 +491,51 @@ async def _find(request: Request, version: DownloadVersion) -> tuple[OntologyFil
     meta = await read_derived(request, read_meta, state)
     settings: Settings = request.app.state.settings
     try:
-        file = await anyio.to_thread.run_sync(find_file, settings.data_dir, meta, version)
+        file = await anyio.to_thread.run_sync(find_file, settings.data_dir, meta, version, load_hashes(state, meta))
     except DownloadNotFoundError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from None
     return file, meta
 
 
-def _headers(meta: Meta, file: OntologyFile, form: str) -> dict[str, str]:
-    """Return a response's validators and caching: an `ETag` of the generation, its load's start, the version and form.
+def _headers(meta: Meta, file: OntologyFile, form: str, sha256: str | None, suffix: str = "") -> dict[str, str]:
+    """Return a response's validators and caching.
 
-    A generation's files never change, and a new load's are new files, so these change exactly when the content does.
+    The `ETag` is the SHA-256 the load recorded of the file its bytes come from, and a `suffix` if they aren't that
+    file's but are made from it (`+gzip`, compressed with a fixed level and header, so always the same bytes). So it
+    changes exactly when the bytes do, and stays the same when a load keeps a file with the same bytes. If the bytes
+    are the file's own, `Repr-Digest` (RFC 9530) gives its hash too. If the load recorded no hash, as one before hashes
+    were recorded didn't, the `ETag` is the generation, its load's start, the version and `form`, as it then was: a
+    generation's files never change, and a new load's are new files. `Last-Modified` is the load's start.
     `Cache-Control: no-cache` has a client check them before reusing a copy, as a new load can come at any time.
     """
     loaded = meta.loaded_at.timestamp()
-    return {
-        "ETag": f'"{meta.generation}-{round(loaded * 1_000_000)}-{file.version}{form}"',
+    if sha256 is None:
+        etag = f"{meta.generation}-{round(loaded * 1_000_000)}-{file.version}{form}"
+    else:
+        etag = sha256 + suffix
+    headers = {
+        "ETag": f'"{etag}"',
         "Last-Modified": formatdate(loaded, usegmt=True),
         "Cache-Control": "no-cache",
     }
+    if sha256 is not None and not suffix:
+        headers["Repr-Digest"] = f"sha-256=:{base64.b64encode(bytes.fromhex(sha256)).decode()}:"
+    return headers
+
+
+def _not_modified(request: Request, headers: dict[str, str]) -> Response | None:
+    """Return 304 Not Modified, with the 200's validators, caching and `Vary`, if the request's conditions match it.
+
+    Starlette's check (`StaticFiles.is_not_modified`) takes `If-None-Match` before `If-Modified-Since`, as RFC 9110
+    says: `*` matches, as does any tag in the list, compared weakly (`W/` ignored). Several `If-None-Match` lines are
+    one list. Nothing is opened or compressed.
+    """
+    conditions = {name: ", ".join(request.headers.getlist(name)) for name in ("If-None-Match", "If-Modified-Since")}
+    present = Headers({name: value for name, value in conditions.items() if value})
+    if not _CONDITIONS.is_not_modified(Headers(headers), present):
+        return None
+    kept = {name: headers[name] for name in NOT_MODIFIED_HEADERS if name in headers}
+    return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=kept)
 
 
 def _disposition(name: str) -> str:

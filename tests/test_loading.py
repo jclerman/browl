@@ -2,6 +2,7 @@
 
 import asyncio
 import gzip
+import hashlib
 from collections.abc import AsyncIterator, Callable
 from contextlib import closing
 from pathlib import Path
@@ -493,13 +494,24 @@ def test_app_loads_each_syntax(
         assert client.post("/_browl/admin/upload", data={"reasoner": "none"}, files=files).status_code == 200
         assert client.portal is not None
         client.portal.call(app.state.jobs.wait)
-        # The upload is served as uploaded (U-37), and an OFN one's Turtle is offered too.
-        download = client.get(f"/_browl/download/served{'.gz' if gzipped else ''}")
+        # The upload is served as uploaded (U-37), and an OFN one's Turtle is offered too, each with the SHA-256 of
+        # its bytes, which its `ETag` is (`If-None-Match` then gets 304).
+        identity = {"Accept-Encoding": "identity"}  # the test client accepts gzip, which would add `+gzip` to the tag
+        download = client.get(f"/_browl/download/served{'.gz' if gzipped else ''}", headers=identity)
         assert download.content == uploaded
-        versions = [each["version"] for each in client.get("/_browl/api/v1/ontology").json()["downloads"]]
+        assert download.headers["etag"] == f'"{hashlib.sha256(uploaded).hexdigest()}"'
+        offered = client.get("/_browl/api/v1/ontology").json()["downloads"]
+        versions = [each["version"] for each in offered]
         assert versions == (["uploaded", "uploaded-turtle"] if ".ofn" in name else ["uploaded"])
+        assert offered[0]["sha256"] == hashlib.sha256(data).hexdigest()
+        assert offered[0]["gzip_sha256"] == (hashlib.sha256(uploaded).hexdigest() if gzipped else None)
         if ".ofn" in name:
-            assert b"ex:A" in client.get("/_browl/download/uploaded-turtle").content
+            turtle = client.get("/_browl/download/uploaded-turtle", headers=identity)
+            assert b"ex:A" in turtle.content
+            assert offered[1]["sha256"] == hashlib.sha256(turtle.content).hexdigest()
+            assert turtle.headers["etag"] == f'"{offered[1]["sha256"]}"'
+            headers = {**identity, "If-None-Match": turtle.headers["etag"]}
+            assert client.get("/_browl/download/uploaded-turtle", headers=headers).status_code == 304
     state = app.state.jobs.state
     assert (state.stage, state.reason, state.triples) == (Stage.READY, None, triples)
     assert state.prefixes["ex"] == EX
@@ -539,6 +551,11 @@ def test_app_reasons_gzipped_upload(java: None, settings: Settings, fuseki_url: 
         assert client.get("/_browl/download/uploaded.gz").content == uploaded
         downloads = client.get("/_browl/api/v1/ontology").json()["downloads"]
         assert [(each["version"], each["served"]) for each in downloads] == [("reasoned", True), ("uploaded", False)]
+        # Each with the SHA-256 the load recorded: the reasoned ontology's, and the upload's, decompressed and stored.
+        assert [(each["sha256"], each["gzip_sha256"]) for each in downloads] == [
+            (hashlib.sha256(reasoned.read_bytes()).hexdigest(), None),
+            (hashlib.sha256(content.encode()).hexdigest(), hashlib.sha256(uploaded).hexdigest()),
+        ]
     state = app.state.jobs.state
     assert (state.stage, state.reason) == (Stage.READY, None)
     assert [result.dropped for result in state.imports] == [True]

@@ -142,7 +142,7 @@ async def read_home(request: Request, state: JobState, meta: Meta) -> Home:
         )
 
     counts, axioms, (prefixes, prefix_count), kept, links = await read_derived(request, read, state)
-    downloads = await read_downloads(request, meta)
+    downloads = await read_downloads(request, meta, state)
     counts.pop(EntityType.ONTOLOGY, None)
     # The job state's counts and imports are the latest job's: the ready generation's unless another job has started
     # since the page read the state (`browl.usages.ready_store`), when they're left out rather than shown wrongly.

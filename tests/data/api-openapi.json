@@ -1575,6 +1575,18 @@
             "title": "Gzip Href",
             "type": "string"
           },
+          "gzip_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The SHA-256 of its gzipped form, at `gzip_href`, if `gzipped`: of the file as uploaded. None for a plain file, whose gzipped form is compressed by the server, or if its load didn't record it.",
+            "title": "Gzip Sha256"
+          },
           "gzipped": {
             "description": "Whether it's stored gzipped, as only an upload can be. Its gzipped form is then the file as stored.",
             "title": "Gzipped",
@@ -1600,6 +1612,18 @@
             "title": "Served",
             "type": "boolean"
           },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The SHA-256 of its plain form, in hex, as `shasum -a 256` gives it: of the file as `href` sends it, decompressed if `gzipped`, and after undoing any `Content-Encoding`. None if its load didn't record it.",
+            "title": "Sha256"
+          },
           "size": {
             "description": "Its size in bytes as stored: gzipped if `gzipped`.",
             "title": "Size",
@@ -1624,7 +1648,9 @@
           "syntax",
           "media_type",
           "gzipped",
-          "size"
+          "size",
+          "sha256",
+          "gzip_sha256"
         ],
         "title": "Download",
         "type": "object"
@@ -5748,7 +5774,7 @@
     },
     "/_browl/download/{version}": {
       "get": {
-        "description": "Return a version of the served ontology, in its syntax's media type.\n\nA client that accepts gzip (`Accept-Encoding`) gets it gzipped, with `Content-Encoding: gzip`, which it undoes;\nelse a gzipped upload is decompressed as it's sent, without a `Content-Length` or ranges. `Vary: Accept-Encoding`\nsays the response depends on it. Range requests are answered otherwise, as for the gzipped form. `HEAD` gets the\nheaders alone. `ETag` and `Last-Modified` change with each load. The `served` version is the reasoned one if a\nreasoner ran, else the file as uploaded.",
+        "description": "Return a version of the served ontology, in its syntax's media type.\n\nA client that accepts gzip (`Accept-Encoding`) gets it gzipped, with `Content-Encoding: gzip`, which it undoes;\nelse a gzipped upload is decompressed as it's sent, without a `Content-Length` or ranges. `Vary: Accept-Encoding`\nsays the response depends on it. Range requests are answered otherwise, as for the gzipped form. `HEAD` gets the\nheaders alone. `ETag` is the file's SHA-256 (decompressed, for a gzipped upload); sent gzipped, that of the bytes\nsent: a gzipped upload's, else the file's and `+gzip`. A bare hash is in `Repr-Digest` too. `If-None-Match` or\n`If-Modified-Since` gets 304 Not Modified if it matches. The `served` version is the reasoned one if a reasoner\nran, else the file as uploaded.",
         "operationId": "download__browl_download__version__get",
         "parameters": [
           {
@@ -5768,6 +5794,9 @@
               "text/turtle": {}
             },
             "description": "The file, streamed."
+          },
+          "304": {
+            "description": "Not modified: the `If-None-Match` or `If-Modified-Since` header matches; no body."
           },
           "404": {
             "description": "The version doesn't exist for the ontology loaded (e.g. no reasoner ran), or its file is gone; `{\"detail\": \u2026}` says which."
@@ -5794,7 +5823,7 @@
     },
     "/_browl/download/{version}.gz": {
       "get": {
-        "description": "Return a version of the served ontology gzipped, as `application/gzip`, its file name ending in `.gz`.\n\nA gzipped upload is sent as it was uploaded. Range requests are answered, except while a plain file's gzipped form\nis first written, when it's compressed as it's sent, without a `Content-Length`. `HEAD` gets the headers alone.\n`ETag` and `Last-Modified` change with each load.",
+        "description": "Return a version of the served ontology gzipped, as `application/gzip`, its file name ending in `.gz`.\n\nA gzipped upload is sent as it was uploaded. Range requests are answered, except while a plain file's gzipped form\nis first written, when it's compressed as it's sent, without a `Content-Length`. `HEAD` gets the headers alone.\n`ETag` is the SHA-256 of a gzipped upload, which `Repr-Digest` gives too, else of the plain file and `+gzip`;\n`If-None-Match` or `If-Modified-Since` gets 304 Not Modified if it matches.",
         "operationId": "download_gzipped__browl_download__version__gz_get",
         "parameters": [
           {
@@ -5812,6 +5841,9 @@
               "application/gzip": {}
             },
             "description": "The file, streamed."
+          },
+          "304": {
+            "description": "Not modified: the `If-None-Match` or `If-Modified-Since` header matches; no body."
           },
           "404": {
             "description": "The version doesn't exist for the ontology loaded (e.g. no reasoner ran), or its file is gone; `{\"detail\": \u2026}` says which."
