@@ -164,6 +164,12 @@ def test_auth_on_serves_any_host() -> None:
     assert host_status("evil.example", **AUTH_ON) == 200
 
 
+def test_admin_docs_order(client: TestClient) -> None:
+    """Check that the admin docs list the untagged routes, then the downloads, then the API's other sections."""
+    tags = client.get("/_browl/admin/openapi.json").json()["tags"]
+    assert [tag["name"] for tag in tags] == ["default", "Download", "Public", "Ontology", "Admin"]
+
+
 def test_api_docs_show_title_and_version(client: TestClient) -> None:
     """Check that the OpenAPI schema, which the Swagger page shows, has browl's title and version.
 

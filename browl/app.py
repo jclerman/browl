@@ -229,6 +229,8 @@ def create_app(
         version=browl.__version__,
         lifespan=lifespan,
         openapi_url=None,
+        # Swagger UI's name for untagged routes (the pages and admin forms), kept first, then the API's sections.
+        openapi_tags=[{"name": name} for name in ("default", *api.TAG_ORDER)],
         docs_url=None,
         redoc_url=None,
     )
