@@ -4108,26 +4108,61 @@ def test_tree_toggle(page: Page, trees: LiveServer) -> None:
     expect(chevron).to_have_css("rotate", "none")
 
 
-def guide_offset(toggle: Locator) -> float:
-    """Return how far right of the middle of an open node's toggle its group's indent guide's middle is."""
-    return toggle.evaluate(
-        """(toggle) => {
-            const group = toggle.closest("li").querySelector(':scope > [role="group"]');
-            const line = group.getBoundingClientRect().left + parseFloat(getComputedStyle(group).borderLeftWidth) / 2;
-            const at = toggle.getBoundingClientRect();
-            return line - (at.left + at.width / 2);
-        }"""
-    )
+GUIDE_LINES = """(toggle) => {
+    const group = toggle.closest("li").querySelector(':scope > [role="group"]');
+    const at = toggle.getBoundingClientRect();
+    const middle = at.left + at.width / 2;
+    return [...group.children].map((li) => {
+        const item = li.getBoundingClientRect();
+        const row = (li.querySelector(":scope > .tree-row") ?? li).getBoundingClientRect();
+        const before = getComputedStyle(li, "::before");
+        const after = getComputedStyle(li, "::after");
+        const width = parseFloat(before.borderLeftWidth);
+        const top = item.top + parseFloat(before.top);
+        const tick = top + parseFloat(before.height) - width / 2;
+        return {
+            x: item.left + parseFloat(before.left) + width / 2 - middle,
+            top,
+            tick: tick - (row.top + row.height / 2),
+            reaches: item.left + parseFloat(before.left) + parseFloat(before.width) - item.left,
+            end: after.content === "none" ? null : item.bottom - parseFloat(after.bottom),
+        };
+    });
+}"""
+"""Return, for each child of an open node, its line's geometry, measured from its parent's toggle: how far right of the
+toggle's middle its vertical's middle is, where the vertical starts, how far below the row's middle its tick's middle
+is, how far right of the row's left the tick reaches, and where the vertical goes on to past it, if it does."""
+
+
+def check_guides(toggle: Locator) -> None:
+    """Check that an open node's children hang from L-shaped lines (#290), down from the middle of its toggle.
+
+    The vertical runs on from the parent's row, past each child, and stops at the last's tick; each tick is at its
+    row's middle.
+    """
+    lines = toggle.evaluate(GUIDE_LINES)
+    assert lines
+    parent = box(toggle)
+    assert abs(lines[0]["top"] - (parent["y"] + parent["height"])) < 0.5
+    for line, after in itertools.pairwise(lines):
+        assert line["end"] is not None
+        assert abs(line["end"] - after["top"]) < 0.5
+    for line in lines:
+        assert abs(line["x"]) < 0.5
+        assert abs(line["tick"]) < 0.5
+        assert line["reaches"] >= 0
+    assert lines[-1]["end"] is None
 
 
 def test_tree_guides(page: Page, trees: LiveServer) -> None:
-    """Check that an open node's children hang from an indent guide under the middle of its toggle (#290).
+    """Check that an open node's children hang from L-shaped lines under the middle of its toggle (#290).
 
-    So on a tree page and in the hierarchy column, and a stuck row covers the guides of what scrolls under it.
+    So on a tree page, a paging row last, and in the hierarchy column, and a stuck row covers the lines of what scrolls
+    under it.
     """
     page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
     for name in ("Top", "Big"):
-        assert abs(guide_offset(tree_toggle(page, name))) < 0.5
+        check_guides(tree_toggle(page, name))
     top = page.locator(".tree-row", has=tree_item(page, "Top"))
     big_guide = box(tree_toggle(page, "Big"))
     page.mouse.wheel(0, 400)
@@ -4143,7 +4178,7 @@ def test_tree_guides(page: Page, trees: LiveServer) -> None:
     toggles = hierarchy_column(page).locator('.tree-toggle:has(+ [aria-expanded="true"])').all()
     assert toggles
     for toggle in toggles:
-        assert abs(guide_offset(toggle)) < 0.5
+        check_guides(toggle)
 
 
 def test_tree_keyboard(page: Page, trees: LiveServer) -> None:

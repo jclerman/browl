@@ -2674,11 +2674,16 @@ too (P-38), and the JSON API's (P-33).
   high, is what takes clicks, and the hover tint fills it; a wider target reaching over the indent was tried and
   dropped, as a click beside a toggle shouldn't toggle. Chosen over the text glyphs ▸ and ▾, which were
   small and looked unlike a control, and over an open chevron as tall as the text, which was too like a letter.
-- **Indent guides** (#290): an open node's children hang from a faint 1px line down from the middle of its toggle, so
-  a deep row's ancestors can be followed up, on the tree pages and in the hierarchy column. It's the group's left
-  border, set within the indent, so nothing moves, in `--muted` at 35%, 1.6 / 1.9:1 on a card (light / dark); in
-  forced-colors mode, `GrayText`. Decorative only. The guides of the levels above a stuck row run on beside it, and
-  those below scroll under it, covered by its background.
+- **Indent guides** (#290): an open node's children hang from faint L-shaped lines, as in Protégé's class tree, so a
+  deep row's ancestors can be followed up, on the tree pages and in the hierarchy column: a 1px line down from the
+  middle of its toggle, and a tick into each child's row at its first line's middle, the line stopping at the last
+  child's (├ and └). A tick ends short of a toggle's chevron or a reference's ↳; into a leaf, a paging row or "Show its
+  siblings", it runs on through the empty toggle slot to just short of the name. Each item draws its own part, as
+  borders a level's indent left of it, so nothing moves and children loaded later get theirs; in `--muted` at 35%,
+  1.6 / 1.9:1 on a card (light / dark); in forced-colors mode, `GrayText`. Decorative only. They're drawn beneath the
+  rows, so a toggle's hover tint covers a tick's end; the lines of the levels above a stuck row run on beside it, and
+  those below scroll under it, covered by its background. Straight guides, the group's left border, were tried first;
+  the ticks tie each row to its line.
 - **Cards**: structure comes from surfaces, type and spacing rather than nested borders. What's read sits on a card, a
   surface a little lighter than the page, with a faint edge drawn inside it (`--card-ring`, an inset outline that
   scrolling parents can't clip and that takes no room) and shadow (`--card-shadow`) but no border, radius `--radius-lg`;
