@@ -4,7 +4,8 @@ Each value holds its axiom annotations (U-35), such as a definition's references
 (`fetch_value_annotations`).
 """
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+import re
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import cache
 from typing import Annotated, Literal
 
@@ -299,6 +300,37 @@ def _shown_value(value: owl.Node) -> AnnotationValue | None:
         return LiteralValue(lexical=value.lexical, datatype=value.datatype, language=language)
     except ValidationError:  # a tag the OWLAPI took but isn't one, shown without it
         return LiteralValue(lexical=value.lexical, datatype=value.datatype)
+
+
+_XSD_WHITESPACE = re.compile(r"[ \t\n\r]+")
+
+
+def any_uri(datatype: str, lexical: str) -> IRI | None:
+    """Return the IRI an `xsd:anyURI` literal names, if it's an absolute one, for a page to link (P-58); else None.
+
+    Its lexical form's whitespace is collapsed first, as XSD's whitespace facet for `anyURI` requires. Literals of
+    other datatypes are None, even when they look like URLs: only the datatype says that a value is one.
+
+    Examples:
+        >>> any_uri(rdf.XSD_ANY_URI, "  http://uberon.org "), any_uri(rdf.XSD_ANY_URI, "uberon.org")
+        ('http://uberon.org', None)
+        >>> any_uri(rdf.XSD_STRING, "http://uberon.org")
+    """
+    if datatype != rdf.XSD_ANY_URI:
+        return None
+    try:
+        return IRI(_XSD_WHITESPACE.sub(" ", lexical).strip(" "))
+    except rdf.RDFSyntaxError:  # relative, or with a space within
+        return None
+
+
+def annotation_uris(annotations: Iterable[owl.Annotation]) -> Iterator[IRI]:
+    """Yield the IRIs of the `xsd:anyURI` values (`any_uri`) in axiom annotations, nested ones included, for links."""
+    for annotation in annotations:
+        value = annotation.value
+        if isinstance(value, owl.Literal) and (uri := any_uri(value.datatype, value.lexical)) is not None:
+            yield uri
+        yield from annotation_uris(annotation.annotations)
 
 
 def group_annotations(

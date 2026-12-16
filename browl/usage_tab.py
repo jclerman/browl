@@ -34,6 +34,7 @@ from browl.fuseki import ResultTooLargeError, SparqlError, filled_query
 from browl.jobs import JobState
 from browl.links import LOOKUP_BATCH, EntityLink, read_entity_links
 from browl.names import sort_name
+from browl.overview import axiom_iris
 from browl.owlapi import FragmentError
 from browl.pager import page_count
 from browl.pages import link_root, read_derived
@@ -334,7 +335,7 @@ async def read_usage_tab(
     if sizes is not None:  # a group per subject, in order (`read_usage_page`)
         shown = [group.model_copy(update={"usages": size}) for group, size in zip(shown, sizes, strict=True)]
     mentioned: list[str] = [group.subject for group in shown if group.subject is not None]
-    mentioned += (each for group in shown for axiom in group.axioms for each in axiom.iris())
+    mentioned += axiom_iris(axiom for group in shown for axiom in group.axioms)
     prefix: str = request.app.state.settings.reserved_prefix
     root = link_root(request.scope)
     links = await read_derived(

@@ -1907,7 +1907,8 @@ the entity list; the others are added by the entities hook (`browl.annotation_pr
 ```
 
 - **Annotations panel:** from the entity's own triples, grouped by annotation property, with the property's display
-  name shown once and one line per value. Language tags are shown small and muted. IRI values are links. Long values,
+  name shown once and one line per value. Language tags are shown small and muted. IRI values are links, and so are
+  `xsd:anyURI` literals (below). Long values,
   such as definitions, wrap within the readable text width ([2.9](#29-page-layout)). Property order: the configured
   name properties first, in their configured order, then the others alphabetically.
   - **Many values** _(P-57, U-58)_: a property with more than 7 values shows its first 5, then a disclosure, a native
@@ -1943,6 +1944,12 @@ the entity list; the others are added by the entities hook (`browl.annotation_pr
     practical limit) isn't given as `lang`, and is shown cut short. An IRI with a page links to it; another `http` or
     `https` IRI links to itself (`rel="nofollow noreferrer"`, so a private deployment's host isn't sent to it) if it's
     short enough to show whole (`MAX_IRI_CHARS`), as a cut one could hide where it goes; any other is text.
+  - **`xsd:anyURI` literals** _(P-58)_: one whose lexical form, its whitespace collapsed as XSD's facet for `anyURI`
+    requires, is an absolute IRI is shown as that IRI value would be, if it would be a link: to the entity's page, by
+    its name, or to itself. Any other, relative, `mailto:` or too long, stays text, as a literal. So does a plain
+    string that only looks like a URL: only the datatype says a value is one, and linking by guess would turn text in
+    definitions and comments into links unpredictably. Everywhere values are shown: the annotations panels, on entity
+    pages and the home page, and axiom annotations. The JSON API gives the literal as it is, with its datatype.
   - **Limits:** an entity with more than 1,000 values (`MAX_ANNOTATIONS`), or whose values come to more than 4 Mi
     characters as Fuseki sends them (`MAX_ANNOTATIONS_CHARS`, so huge values can't exhaust the app's memory), gets a
     note instead, as for too many axioms. A failed query fails only this panel, as the axioms' does (below).
@@ -2310,8 +2317,8 @@ as the whole language tag, so the Manchester rendering shows such a literal as w
   uploaded, converted from OWL Functional Syntax"), size and SHA-256, folded. A gzipped upload links to its gzipped
   form, the file as uploaded; the others to their plain form, which a browser gets gzipped and undoes. A note after them
   says the imports aren't included, when there are any. _(P-61)_ An IRI is a link only if it's `http` or `https` and
-  short enough to show whole, as an annotation's IRI value is (`links.html`'s `web_iri`): the upload's IRIs are
-  unchecked, and autoescaping doesn't stop a `javascript:` IRI in an `href`.
+  short enough to show whole, as an annotation's IRI or `xsd:anyURI` value is (`links.html`'s `web_iri`): the upload's
+  IRIs are unchecked, and autoescaping doesn't stop a `javascript:` IRI in an `href`.
 - **The Annotations panel**, as an entity's (above): the ontology IRI's annotation triples, by the same query, so
   `owl:imports` and `owl:versionIRI`, which aren't annotations, aren't in it. Its failure fails only the panel. A
   property's many values are folded, as on an entity page (U-58). Its properties come in the entity page's order but
@@ -3395,6 +3402,7 @@ go into this document.
 | P-49 | Axiom annotations inline, in muted bordered boxes, after the annotation value or axiom they annotate: on the Overview's panels and every Usage tab line (2.8) | U-35 | P-16, P-27 | Done | [#163](https://github.com/jclerman/browl/issues/163) |
 | P-51 | Pages for every annotation property the ontology uses, declared or not: built-ins without a flag, other undeclared ones marked and warned about at load; links to them from the annotations panel, the Usage tab, search and the API; measure pre-caching and the Usage tab on NCBITaxon, where `rdfs:label` is on about 3 M classes (2.3, 2.5, 2.8) | U-2, U-55 | P-10, P-16, P-27 | Done | [#243](https://github.com/jclerman/browl/issues/243) |
 | P-57 | Fold long lists: an annotation property's many values, on the home page and entity pages, and the home page's prefixes and imports, the dropped imports never; native `<details>`, the rest in the page; home panels in two columns, the annotations alone on the right, the well-known ones first, each panel as tall as its content (2.8) | U-1, U-58 | P-16, P-17 | Done | [#283](https://github.com/jclerman/browl/issues/283) |
+| P-58 | Link `xsd:anyURI` annotation values, whitespace collapsed, as IRI values are: to an entity's page, or an `http` or `https` URL to itself; other values, and strings that only look like URLs, stay text (2.8) | U-1 | P-16, P-17 | To do | [#285](https://github.com/jclerman/browl/issues/285) |
 | P-61 | Download the served ontology from the home page, and each version its load kept (upload, an OFN upload's Turtle, the reasoned ontology), from stable URLs under the reserved prefix: streamed from disk, each also gzipped on request, a plain file's gzipped form written once per generation by its first download; listed by the API's `ontology` route (2.4, 2.8, 2.13) | U-37 | P-17, P-33 | Done | [#288](https://github.com/jclerman/browl/issues/288) |
 
 ### Phase 5: Search, caching, auth

@@ -18,6 +18,7 @@ from pydantic_core import CoreSchema, core_schema
 XSD = "http://www.w3.org/2001/XMLSchema#"
 XSD_STRING = f"{XSD}string"
 XSD_BOOLEAN = f"{XSD}boolean"
+XSD_ANY_URI = f"{XSD}anyURI"
 RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 RDFS = "http://www.w3.org/2000/01/rdf-schema#"
 OWL = "http://www.w3.org/2002/07/owl#"

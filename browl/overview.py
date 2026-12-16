@@ -19,9 +19,12 @@ from browl.annotations import (
     AnnotationGroup,
     AnnotationValue,
     IRIValue,
+    LiteralValue,
     TooManyAnnotationsError,
     TooManyAxiomAnnotationsError,
     annotated,
+    annotation_uris,
+    any_uri,
     fetch_annotations,
     fetch_value_annotations,
     group_annotations,
@@ -160,6 +163,7 @@ class ReadAxioms(NamedTuple):
 # Globals, so `named_iri` and the annotations' sort share one rule; this module is imported with the entity pages.
 templates.env.globals["shown_name"] = shown_name
 templates.env.globals["page_annotations"] = page_annotations
+templates.env.globals["any_uri"] = any_uri
 
 
 async def read_overview(request: Request, state: JobState, iri: str, *, individual: bool = False) -> Overview:
@@ -186,7 +190,7 @@ async def read_overview(request: Request, state: JobState, iri: str, *, individu
     annotations = annotations_task.result()
     read_axioms = axioms_task.result()
     axioms = read_axioms.axioms
-    mentioned = [each for axiom in axioms or () for each in axiom.iris()] + annotation_iris(annotations.pairs)
+    mentioned = axiom_iris(axioms) + annotation_iris(annotations.pairs)
     settings: Settings = request.app.state.settings
     prefix, root = links_root(request)
 
@@ -244,7 +248,7 @@ async def read_axioms_panel(
     generation, graphs = ready_store(state)
     read = await _read_axioms(request, generation, iri, graphs)
     prefix, root = links_root(request)
-    mentioned = [each for axiom in read.axioms or () for each in axiom.iris()]
+    mentioned = axiom_iris(read.axioms)
 
     def read_links(connection: sqlite3.Connection) -> tuple[dict[str, EntityLink], list[AxiomGroup] | None, bool]:
         return _frame(connection, iri, read.axioms, mentioned, prefix, root, individual)
@@ -357,14 +361,26 @@ def annotation_properties_kept(connection: sqlite3.Connection, read: ReadAnnotat
 
 
 def annotation_iris(annotations: Iterable[tuple[IRI, AnnotationValue]] | None) -> list[str]:
-    """Return the IRIs annotations mention, their properties', IRI values' and axiom annotations', for their links."""
+    """Return the IRIs annotations mention, for their links.
+
+    They're the properties', the IRI values', the `xsd:anyURI` values' (`browl.annotations.any_uri`, P-58), and the
+    axiom annotations'.
+    """
     mentioned: list[str] = []
     for property_, value in annotations or ():
         mentioned.append(property_)
         if isinstance(value, IRIValue):
             mentioned.append(value.iri)
+        elif isinstance(value, LiteralValue) and (uri := any_uri(value.datatype, value.lexical)) is not None:
+            mentioned.append(uri)
         mentioned += (each for annotation in value.annotations for each in annotation.iris())
+        mentioned += annotation_uris(value.annotations)
     return mentioned
+
+
+def axiom_iris(axioms: Iterable[AnyAxiom] | None) -> list[str]:
+    """Return the IRIs axioms mention, for their links: their own, and their annotations' `xsd:anyURI` values'."""
+    return [each for axiom in axioms or () for each in (*axiom.iris(), *annotation_uris(axiom.annotations))]
 
 
 def annotations_panel(

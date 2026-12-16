@@ -31,7 +31,7 @@ from browl.jobs import Stage
 from browl.links import EntityLink
 from browl.owl import prefixed_name
 from browl.pages import MAX_IRI_CHARS, MAX_LANGUAGE_CHARS, MAX_LITERAL_CHARS, VALUE_FOLD, templates
-from browl.rdf import IRI, OWL, RDF, RDFS, XSD
+from browl.rdf import IRI, OWL, RDF, RDFS, XSD, XSD_ANY_URI
 from tests.helpers import TestClient, derived_stage, fuseki_dataset, make_app, no_axioms, no_value_annotations
 
 NS = "http://example.org/ann#"
@@ -59,6 +59,9 @@ TRIPLES = f"""\
 <{A}> <{NS}related> <{NS}B> .
 <{A}> <{NS}seeAlsoPage> <https://example.org/heart?a=1&b=2> .
 <{A}> <{NS}code> <urn:example:1> .
+<{A}> <{NS}code> "https://example.org/plain" .
+<{A}> <{NS}seeAlsoPage> " https://example.org/lung\\n"^^<{XSD}anyURI> .
+<{A}> <{NS}seeAlsoPage> "{NS}B"^^<{XSD}anyURI> .
 <{A}> <{NS}code> <javascript:alert(1)> .
 <{A}> <{NS}arabic> "\\u0645\\u0631\\u062D\\u0628\\u0627"@ar--rtl .
 <{A}> <{OWL}deprecated> "true"^^<{XSD}boolean> .
@@ -167,6 +170,7 @@ def test_page(data_dir: Path, fuseki_url: str, dataset: str, monkeypatch: pytest
         client.portal.call(app.state.jobs.start)
         client.portal.call(app.state.jobs.wait)
         page = client.get("/_browl/hash", params=PANEL).text
+        served = client.get("/_browl/api/v1/entity/annotations", params={"iri": A}).json()
     terms = re.findall(r"<dt[^>]*>(.*?)</dt>", page)
     code = '<code dir="ltr">{}</code>'.format
 
@@ -202,6 +206,14 @@ def test_page(data_dir: Path, fuseki_url: str, dataset: str, monkeypatch: pytest
     assert f"<dd>{code('javascript:alert(1)')}</dd>" in page  # text, not a link
     assert f"<dd>{code('urn:example:1')}</dd>" in page
     assert '<dd><bdi class="value">true</bdi></dd>' in page
+    link = '<a href="https://example.org/lung" rel="nofollow noreferrer">'  # an anyURI literal, stripped (P-58)
+    assert f'<dd>{link}<code dir="ltr">https://example.org/lung</code></a></dd>' in page
+    see_also_page = page.split('<a href="/ann#seeAlsoPage">')[1].split("<dt")[0]
+    assert '<dd><a href="/ann#B"><bdi>Lung</bdi></a></dd>' in see_also_page  # an anyURI literal naming an entity
+    assert '<dd><bdi class="value">https://example.org/plain</bdi></dd>' in page  # a string, not a link
+    [see_also_values] = [group["values"] for group in served["groups"] if group["property"] == f"{NS}seeAlsoPage"]
+    lung = {"type": "literal", "lexical": " https://example.org/lung\n", "datatype": f"{XSD}anyURI"}
+    assert lung in [{key: value.get(key) for key in lung} for value in see_also_values]  # as stored, not stripped
     assert "weight" not in page and "subClassOf" not in page and "#note" not in page and "objectOwn" not in page
     assert "transitive" not in page
 
@@ -384,6 +396,87 @@ def test_iri_values() -> None:
     assert linked == f'<a href="{no_page}" rel="nofollow noreferrer"><code dir="ltr">{no_page}</code></a>'
     urn = f"urn:example:{'a' * MAX_IRI_CHARS}"
     assert rendered(IRIValue(iri=IRI(urn))) == f'<code dir="ltr">{urn[: MAX_IRI_CHARS - 1]}…</code>'
+
+
+def uri(lexical: str) -> LiteralValue:
+    """Return an `xsd:anyURI` literal."""
+    return LiteralValue(lexical=lexical, datatype=IRI(XSD_ANY_URI))
+
+
+@pytest.mark.parametrize(
+    ("lexical", "url"),
+    [
+        ("http://uberon.org", "http://uberon.org"),
+        ("https://github.com/obophenotype/uberon/issues/", "https://github.com/obophenotype/uberon/issues/"),
+        ("\t https://example.org/a\r\n", "https://example.org/a"),
+        ("HTTPS://EXAMPLE.ORG/x", "HTTPS://EXAMPLE.ORG/x"),
+    ],
+    ids=["http", "https", "whitespace", "upper-case"],
+)
+def test_any_uri_linked(lexical: str, url: str) -> None:
+    """Check that an `http` or `https` `xsd:anyURI` literal is a link, as an IRI value is, its whitespace stripped."""
+    assert rendered(uri(lexical)) == rendered(IRIValue(iri=IRI(url)))
+    assert rendered(uri(lexical)) == f'<a href="{url}" rel="nofollow noreferrer"><code dir="ltr">{url}</code></a>'
+
+
+@pytest.mark.parametrize(
+    "lexical",
+    [
+        "javascript:alert(1)",
+        "mailto:someone@example.org",
+        "urn:example:1",
+        "uberon.org",
+        "/relative/path",
+        "https://example.org/a b",
+        "",
+        f"https://example.org/{'a' * MAX_IRI_CHARS}",
+    ],
+    ids=["javascript", "mailto", "urn", "relative", "path", "space", "empty", "too-long"],
+)
+def test_any_uri_text(lexical: str) -> None:
+    """Check that an `xsd:anyURI` literal that isn't a whole `http` or `https` IRI stays text, as a literal."""
+    assert rendered(uri(lexical)) == rendered(literal(lexical))
+
+
+def test_string_url_text() -> None:
+    """Check that a URL in a string, not an `xsd:anyURI` literal, stays text: only the datatype says it's a URL."""
+    assert rendered(literal("https://example.org/a")) == '<bdi class="value">https://example.org/a</bdi>'
+
+
+def test_any_uri_entity() -> None:
+    """Check that an `xsd:anyURI` literal naming an entity with a page links to it, by name, as its IRI value would."""
+    links = {f"{NS}B": EntityLink(f"{NS}B", "Lung", "/ann#B")}
+    assert rendered(uri(f" {NS}B "), links) == '<a href="/ann#B"><bdi>Lung</bdi></a>'
+    long = f"{NS}{'b' * MAX_IRI_CHARS}"  # too long to link to itself, but shown by its name
+    links = {long: EntityLink(long, "Long", "/ann#long")}
+    assert rendered(uri(long), links) == '<a href="/ann#long"><bdi>Long</bdi></a>'
+
+
+def test_any_uri_axiom_annotation() -> None:
+    """Check that an `xsd:anyURI` literal in an axiom annotation, nested too, is a link, and its IRI is looked up."""
+    see_also = owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}source")
+    nested = owl.Annotation(property=see_also, value=owl.Literal(lexical=f"{NS}B", datatype=IRI(XSD_ANY_URI)))
+    source = owl.Annotation(
+        property=see_also,
+        value=owl.Literal(lexical="https://example.org/paper", datatype=IRI(XSD_ANY_URI)),
+        annotations=(nested,),
+    )
+    value = literal("a definition").model_copy(update={"annotations": (source,)})
+    mentioned = browl.overview.annotation_iris([(IRI(f"{NS}definition"), value), (IRI(f"{NS}page"), uri(f"{NS}C"))])
+    assert {"https://example.org/paper", f"{NS}B", f"{NS}C"} <= set(mentioned)
+    axiom = owl.SubClassOf(
+        sub=owl.Entity(kind=owl.EntityKind.CLASS, iri=A),
+        super=owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{NS}C"),
+        annotations=(source,),
+    )
+    assert {"https://example.org/paper", f"{NS}B"} <= set(browl.overview.axiom_iris([axiom]))
+    links = {f"{NS}B": EntityLink(f"{NS}B", "Lung", "/ann#B")}
+    template = templates.env.from_string(
+        '{% from "annotations.html" import axiom_annotations %}{{ axiom_annotations(annotations, links) }}'
+    )
+    html = template.render(annotations=(source,), links=links)
+    assert '<a href="https://example.org/paper" rel="nofollow noreferrer">' in html
+    assert '<a href="/ann#B"><bdi>Lung</bdi></a>' in html
 
 
 def test_long_literal_cut() -> None:
