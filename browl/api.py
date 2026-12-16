@@ -132,6 +132,9 @@ MAX_PAGE = 1_000_000_000
 UNGATED_PATHS = ("info", "docs", "openapi.json")
 """The routes under `VERSION_PATH` the site gate lets through while no ontology is ready."""
 
+TAG_ORDER = ("Download", "Public", "Ontology", "Admin")
+"""The order of the API docs' sections: the public downloads first, as what most visitors look for."""
+
 _PREFLIGHT_MAX_AGE_S = 600
 """How long a browser may keep a preflight request's answer."""
 
@@ -203,6 +206,7 @@ async def api_openapi(request: Request) -> JSONResponse:
                 " public downloads of the ontology's files. Routes but the public ones need an API token, which an"
                 " admin creates on the admin pages' API tokens page, sent as `Authorization: Bearer …`.",
                 routes=routes,
+                tags=[{"name": name} for name in TAG_ORDER],
             )
         )
     return JSONResponse(with_root_server(schema, request))

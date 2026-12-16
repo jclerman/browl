@@ -264,6 +264,7 @@ def test_openapi(client: TestClient) -> None:
             ),
         ]
     )
+    assert [tag["name"] for tag in schema["tags"]] == ["Download", "Public", "Ontology", "Admin"]
     models = schema["components"]["schemas"]
     kinds = [axiom.__name__ for axiom in get_args(get_args(owl.AnyAxiom)[0])]
     assert len(kinds) == 38
