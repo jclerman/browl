@@ -1793,6 +1793,29 @@ a.pager-arrow:focus-visible,
   margin-left: min(calc(var(--depth, 0) * var(--sp-3)), 50%);
 }
 
+/* A download's SHA-256 (U-37): a muted "SHA-256" under it, revealing the hash, which wraps anywhere, and which a
+   click selects whole, to copy. */
+.digest > summary {
+  width: fit-content;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.digest > summary:hover {
+  color: var(--accent);
+}
+
+.digest > code {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+/* Out of a frame value's hanging indent (`.frame dd`), as a list's fold is, so a wrapped hash lines up. */
+.frame dd > .digest {
+  margin-left: calc(-1 * var(--sp-5));
+  text-indent: 0;
+}
+
 /* A long list's fold (U-58): a muted line under the items shown, naming what it reveals, then the rest. */
 .list-fold > summary {
   width: fit-content;

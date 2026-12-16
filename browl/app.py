@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from typing import Literal
 
+import anyio
 import httpx2
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -24,6 +25,7 @@ from browl import (
     api_tokens,
     auth,
     derived,
+    download,
     imports,
     individuals,
     loading,
@@ -159,6 +161,8 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         forbid_inspection()  # before any worker starts, so none can read this process's secrets (DESIGN.md §2.1)
+        app.state.download_streams = anyio.CapacityLimiter(download.STREAM_THREADS)
+        app.state.open_streams = anyio.CapacityLimiter(settings.max_download_streams)
         app.state.renderer = renderer or RenderPool.from_settings(settings)
         await app.state.renderer.start()
         try:
@@ -194,7 +198,9 @@ def create_app(
                         logger.exception("Couldn't start the usage table build of generation %d", context.generation)
                 await precache_stage.remove_previous(context)
 
-            app.state.jobs = await JobRunner.open(settings, functions, on_ready=on_ready)
+            app.state.jobs = await JobRunner.open(
+                settings, functions, on_ready=on_ready, kept_hashes=download.kept_hashes
+            )
             await _remove_orphan_tokens(app.state.api_tokens, settings)
             app.state.derived = DerivedReader(settings.data_dir, keys)
             app.state.search = search.BACKEND(app.state.derived)
@@ -224,6 +230,8 @@ def create_app(
         version=browl.__version__,
         lifespan=lifespan,
         openapi_url=None,
+        # Swagger UI's name for untagged routes (the pages and admin forms), kept first, then the API's sections.
+        openapi_tags=[{"name": name} for name in ("default", *api.TAG_ORDER)],
         docs_url=None,
         redoc_url=None,
     )
@@ -245,6 +253,7 @@ def create_app(
     app.include_router(search_page.router, prefix=reserved)
     app.include_router(individuals.router, prefix=reserved)
     app.include_router(pages.router, prefix=reserved)
+    app.include_router(download.router, prefix=reserved)
     app.mount(f"{reserved}/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(lookup.catch_all_router)  # last, so every other route comes first (§2.3, Lookup)
     no_pages = [f"{reserved}/health", f"{reserved}/static"]
@@ -253,7 +262,7 @@ def create_app(
     # Outside the gate, so its "loading" and "not available" pages have the frame too. The API's JSON needs no link.
     app.add_middleware(
         PageFrame,
-        passthrough=[*no_pages, f"{reserved}/{API_PATH}"],
+        passthrough=[*no_pages, f"{reserved}/{API_PATH}", f"{reserved}/{download.DOWNLOAD_PATH}"],
         csp_exempt=[f"{reserved}/admin/docs", f"{reserved}/{api.VERSION_PATH}/docs"],
     )
     app.add_middleware(auth.AdminMark, passthrough=no_pages)

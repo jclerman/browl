@@ -47,8 +47,8 @@ def outbox_path(data_dir: Path, target: Path) -> Path:
     return outbox / f"{secrets.token_hex(8)}-{target.name}"
 
 
-def check_regular(path: Path, name: str | None = None) -> None:
-    """Check, without following a symlink, that `path` is a regular file with one link.
+def check_regular(path: Path, name: str | None = None) -> os.stat_result:
+    """Check, without following a symlink, that `path` is a regular file with one link, and return its `lstat` result.
 
     Raises:
         StageError: It isn't, naming it, or `name` if given, and saying what it is.
@@ -64,6 +64,7 @@ def check_regular(path: Path, name: str | None = None) -> None:
         raise StageError(f"{name} isn't a regular file")
     if status.st_nlink != 1:
         raise StageError(f"{name} has {status.st_nlink} links, not one")
+    return status
 
 
 def move_output(source: Path, target: Path) -> None:

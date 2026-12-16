@@ -2,6 +2,7 @@
 
 import asyncio
 import gzip
+import hashlib
 import ipaddress
 import socket
 import xml.etree.ElementTree as ET
@@ -735,6 +736,7 @@ async def test_ofn_upload_converted(java: None, settings: Settings, data_dir: Pa
     await imports_stage(context)
     assert context.converted == upload.with_name(browl.imports.CONVERTED)
     assert f"<{EX}A>" in context.converted.read_text()
+    assert context.sha256 == {context.converted.name: hashlib.sha256(context.converted.read_bytes()).hexdigest()}
 
 
 @pytest.mark.parametrize("reasoner", [Reasoner.ELK, Reasoner.NONE])

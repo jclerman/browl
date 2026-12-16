@@ -23,7 +23,7 @@ from browl.jobtypes import Reasoner, StageError
 from browl.outbox import clear_outbox, move_output, outbox_path
 from browl.process import NO_NETWORK_JAVA_OPTIONS, Completed, free_bytes, java, run_process
 from browl.settings import Settings
-from browl.upload import FREE_SPACE_MARGIN_BYTES
+from browl.upload import FREE_SPACE_MARGIN_BYTES, file_sha256
 
 logger = logging.getLogger(__name__)
 
@@ -272,7 +272,7 @@ async def robot_to_file(
 
 
 async def reasoning_stage(context: JobContext) -> None:
-    """Classify the ontology with the chosen reasoner, if any, setting the context's `reasoned` file.
+    """Classify the ontology with the chosen reasoner, if any, setting the context's `reasoned` file and its SHA-256.
 
     It reasons over the upload, or the Turtle an OFN upload was converted to (`JobContext.converted`); a gzipped RDF
     upload is decompressed beside it first, and the plain file deleted after (`decompress`). ROBOT resolves
@@ -299,6 +299,8 @@ async def reasoning_stage(context: JobContext) -> None:
         if plain != source:
             await asyncio.to_thread(plain.unlink, missing_ok=True)
     context.reasoned = reasoned
+    context.report("Hashing the reasoned ontology")
+    context.sha256[reasoned.name] = await asyncio.to_thread(file_sha256, reasoned)
 
 
 async def decompress(source: Path, target: Path) -> None:

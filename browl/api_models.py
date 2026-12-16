@@ -25,6 +25,7 @@ import browl.frames
 import browl.overview
 from browl import owl
 from browl.documented import Described, Documented
+from browl.download import Download
 from browl.frames import AxiomGroup
 from browl.hierarchy import TreeNode
 from browl.jobtypes import ImportResult
@@ -319,6 +320,10 @@ class Ontology(Documented, BaseModel):
         imports: Its imports, direct and indirect, each loaded, with its triple count, or dropped, with why; None if
             unknown.
         annotations: Its annotations panel.
+        downloads: The versions of it to download, as its home page offers them: the one served first, at the
+            `served` routes, whose URLs stay the same from load to load; then the others that exist, at their
+            version's routes. Each version's plain form, at `href`, is sent gzipped to a client that accepts gzip
+            (`Content-Encoding`); its gzipped form is at `gzip_href`.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -331,6 +336,7 @@ class Ontology(Documented, BaseModel):
     triples: int | None
     imports: list[Annotated[ImportResult, Described(ImportResult)]] | None
     annotations: AnnotationsPanel
+    downloads: list[Annotated[Download, Described(Download)]]
 
 
 class LinkedEntity(Documented, BaseModel):

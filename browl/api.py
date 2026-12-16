@@ -61,6 +61,7 @@ from browl.api_models import (
 )
 from browl.api_tokens import requester, require_admin_access, require_api_access
 from browl.derived import ALL_INDIVIDUALS, Entity, entities_with_iri, read_meta, ready_generation
+from browl.download import DOWNLOAD_PATH
 from browl.fuseki import SparqlError
 from browl.hierarchy import (
     CHILD_PAGE,
@@ -87,7 +88,7 @@ from browl.pages import (
     TreePage,
     clear_page_cache,
     is_api,
-    is_under,
+    is_under_any,
     links_root,
     read_derived,
 )
@@ -130,6 +131,9 @@ MAX_PAGE = 1_000_000_000
 
 UNGATED_PATHS = ("info", "docs", "openapi.json")
 """The routes under `VERSION_PATH` the site gate lets through while no ontology is ready."""
+
+TAG_ORDER = ("Download", "Public", "Ontology", "Admin")
+"""The order of the API docs' sections: the public downloads first, as what most visitors look for."""
 
 _PREFLIGHT_MAX_AGE_S = 600
 """How long a browser may keep a preflight request's answer."""
@@ -178,6 +182,7 @@ async def ontology(request: Request) -> Ontology:
         triples=home.triples,
         imports=None if home.imports is None else list(home.imports),
         annotations=annotations_panel(home.annotations, home.links),
+        downloads=list(home.downloads),
     )
 
 
@@ -186,20 +191,22 @@ async def api_openapi(request: Request) -> JSONResponse:
     """Return the OpenAPI schema of the API's routes alone."""
     schema: dict[str, Any] | None = getattr(request.app.state, "api_openapi", None)
     if schema is None:
-        prefix = f"/{request.app.state.settings.reserved_prefix}/{VERSION_PATH}"
+        reserved = request.app.state.settings.reserved_prefix
+        prefixes = [f"/{reserved}/{VERSION_PATH}", f"/{reserved}/{DOWNLOAD_PATH}"]
         routes = [
             context
             for context in iter_route_contexts(request.app.routes)
-            if context.path_format is not None and is_under(context.path_format, prefix)
+            if context.path_format is not None and is_under_any(context.path_format, prefixes)
         ]
         schema = request.app.state.api_openapi = named_unions(
             get_openapi(
                 title=API_TITLE,
                 version=browl.__version__,
-                description="Read-only JSON of what browl's pages show, and one admin route that clears caches. Routes"
-                " but the public ones need an API token, which an admin creates on the admin pages' API tokens page,"
-                " sent as `Authorization: Bearer …`.",
+                description="Read-only JSON of what browl's pages show, one admin route that clears caches, and the"
+                " public downloads of the ontology's files. Routes but the public ones need an API token, which an"
+                " admin creates on the admin pages' API tokens page, sent as `Authorization: Bearer …`.",
                 routes=routes,
+                tags=[{"name": name} for name in TAG_ORDER],
             )
         )
     return JSONResponse(with_root_server(schema, request))

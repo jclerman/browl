@@ -5,6 +5,7 @@ For anyone browsing an ontology on a browl site. No account or sign-in is needed
 **Contents:**
 
 - [The home page](#the-home-page)
+- [Downloading the ontology](#downloading-the-ontology)
 - [The navigation bar](#the-navigation-bar)
 - [Entity pages](#entity-pages)
 - [Hierarchy trees](#hierarchy-trees)
@@ -16,8 +17,9 @@ For anyone browsing an ontology on a browl site. No account or sign-in is needed
 ## The home page
 
 The ontology's own page: its title, IRI and version, whether a reasoner was applied, and which, when it was loaded, how
-many classes and properties of each kind it has, how many axioms and triples, its annotations, the CURIE prefixes the
-site uses, and its imports. An import that couldn't be loaded is listed in
+many classes and properties of each kind it has, how many axioms and triples, links to download it
+([Downloading the ontology](#downloading-the-ontology)), its annotations, the CURIE prefixes the site uses, and its
+imports. An import that couldn't be loaded is listed in
 red, with the reason, as its entities are missing from the site.
 
 In a wide window, the annotations take the right-hand column, with the well-known ones first: title, description,
@@ -34,7 +36,70 @@ They still have pages, marked "undeclared", as OWL 2 DL requires them to be decl
 
 The site's root, `/`, goes to the home page, unless one of the ontology's entities has that URL.
 
-![The home page of a small demo ontology, the Companion Animals Ontology: its IRI, version, reasoner, entity and axiom counts, annotations, prefixes and imports](screenshots/home.png)
+![The home page of a small demo ontology, the Companion Animals Ontology: its IRI, version, reasoner, entity and axiom counts, links to download the reasoned ontology and the upload, each with its folded SHA-256, annotations, prefixes and imports](screenshots/home.png)
+
+## Downloading the ontology
+
+The home page's **Download** links get the ontology as the site serves it, and any other version kept from its load,
+each with its file name, format and size:
+
+- **The served ontology**, first: after reasoning, if a reasoner was applied (Turtle, its name ending in
+  `-reasoned.ttl`); otherwise the file the admin uploaded.
+- **As uploaded**, if a reasoner changed it: the admin's file, in its own format, gzipped (`.gz`) if it was uploaded
+  that way.
+- **As uploaded, converted from OWL Functional Syntax**, for an `.ofn` upload: the same file in Turtle, as the site
+  loaded it.
+
+The files don't include the ontology's imports: they list them, as the home page's Imports panel does.
+
+Programs can download from fixed addresses, under `/_browl/download/`:
+
+| Address | What it gets |
+| --- | --- |
+| `/_browl/download/served` | The served ontology: the same address whatever is loaded |
+| `/_browl/download/uploaded` | The file as uploaded |
+| `/_browl/download/uploaded-turtle` | An `.ofn` upload in Turtle; "not found" for any other upload |
+| `/_browl/download/reasoned` | The reasoned ontology; "not found" if no reasoner was applied |
+
+Add `.gz` to any of them (`/_browl/download/served.gz`) for the file gzipped; an upload that was gzipped is then
+exactly the file uploaded. Without `.gz`, a client that accepts gzip, such as a browser, gets the file compressed on the
+way and saves it plain. The API's `ontology` route (`/_browl/api/v1/ontology`) lists the versions there are, with
+their addresses, formats and sizes. For example:
+
+```sh
+curl -OJ https://your.site/_browl/download/served.gz
+```
+
+The addresses answer `HEAD`, and range requests, so an interrupted download can resume (`curl -C -`). The first
+request for a file's gzipped form may take a few seconds to start, as the server compresses it first. While a new
+ontology is loading, the addresses get the "loading" page instead.
+
+### Checking a download
+
+Each Download link has a **SHA-256** under it: open it to see the file's checksum, and click it to select it for
+copying. The API's `ontology` route gives the same, as each version's `sha256` (and, for an upload that was gzipped,
+`gzip_sha256`, of the `.gz` file). To check a file you downloaded, compute its checksum and compare:
+
+```sh
+shasum -a 256 uberon.owl      # macOS
+sha256sum uberon.owl          # Linux
+```
+
+A plain file's `.gz` form is compressed by the site, so it has no published checksum: check the file after
+decompressing it (`gunzip`).
+
+### Downloading again only when it changed
+
+Each download has an `ETag` that names its exact bytes, and stays the same from load to load while the file does. So
+fetching again is cheap: send the `ETag` you got, or the date of your copy, and an unchanged file gets the answer "Not
+Modified" (304), with nothing to download. With `curl`:
+
+```sh
+curl -o uberon.owl -z uberon.owl https://your.site/_browl/download/served   # by your copy's date
+curl -o uberon.owl --etag-save etag.txt --etag-compare etag.txt https://your.site/_browl/download/served
+```
+
+The date only says whether the site has loaded an ontology since; the `ETag` says whether the file itself changed.
 
 ## The navigation bar
 

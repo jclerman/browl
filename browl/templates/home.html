@@ -93,6 +93,32 @@
     <dd>{{ "{:,}".format(home.import_triples) }} in its imports</dd>
     {% endif %}
     {% endif %}
+    {# The versions to download (U-37, `browl.download.Download`): the ontology as served first, then the others. A
+       gzipped upload links to its gzipped form, the file as uploaded. Each has the SHA-256 of the file it links to,
+       folded, if its load recorded it. #}
+    {% if home.downloads %}
+    <dt>Download</dt>
+    {% for download in home.downloads %}
+    <dd><a href="{{ download.gzip_href if download.gzipped else download.href }}">{{ download.name }}
+      {{- ".gz" if download.gzipped }}</a>: {{ download.syntax }}
+      {%- if download.gzipped %}, gzipped{% endif %}
+      {%- if download.version == "reasoned" %}, reasoned with {{ reasoners[meta.reasoner] }}
+      {%- elif not download.served %}, as uploaded
+        {%- if download.version == "uploaded-turtle" %}, converted from OWL Functional Syntax{% endif %}
+      {%- endif %},
+      <span title="{{ '{:,}'.format(download.size) }} bytes">{{ download.size | filesizeformat }}</span>
+      {%- set sha256 = download.gzip_sha256 if download.gzipped else download.sha256 %}
+      {%- if sha256 %}
+      <details class="digest">
+        <summary>SHA-256<span class="visually-hidden"> of {{ download.name }}{{ ".gz" if download.gzipped }}</span></summary>
+        <code>{{ sha256 }}</code>
+      </details>
+      {%- endif %}</dd>
+    {% endfor %}
+    {% if home.imports %}
+    <dd class="note">Without its imports, which it names, as the Imports panel lists them</dd>
+    {% endif %}
+    {% endif %}
   </dl>
 </section>
 {{ annotation_list(home.annotations, home.links) }}

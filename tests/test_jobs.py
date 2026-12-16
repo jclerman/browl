@@ -1,7 +1,9 @@
 """Tests for the load job: its persistent state, schema migrations, and the runner."""
 
 import asyncio
+import errno
 import itertools
+import logging
 import sqlite3
 import threading
 import time
@@ -71,7 +73,7 @@ def schema_version(path: Path) -> int:
 def test_store_migrates_new_database(data_dir: Path) -> None:
     """Check that a new database is created at the latest schema version, with no job."""
     store = JobStore(data_dir / "sub" / STATE_DB)
-    assert schema_version(store.path) == len(browl.jobs.MIGRATIONS) == 11
+    assert schema_version(store.path) == len(browl.jobs.MIGRATIONS) == 12
     assert store.read() == JobState()
 
 
@@ -327,6 +329,22 @@ def test_store_migrates_version_3(data_dir: Path) -> None:
     assert (state.imports, state.triples) == ((ImportResult("http://a/", triples=3),), 9)
     assert state.prefixes == {}
     assert schema_version(path) == len(browl.jobs.MIGRATIONS)
+
+
+def test_store_migrates_version_11(data_dir: Path) -> None:
+    """Check that a version 11 database migrates, its job with no hashes, as recorded before them (P-61)."""
+    path = data_dir / STATE_DB
+    with closing(sqlite3.connect(path)) as connection:
+        connection.executescript(
+            f"BEGIN;\n{';'.join(browl.jobs.MIGRATIONS[:11])}\nPRAGMA user_version = 11;\n"
+            "INSERT INTO job (id, generation, stage, started_at, ready_generation)"
+            " VALUES (1, 4, 'ready', '2026-01-02T03:04:05+00:00', 4);\nCOMMIT;"
+        )
+    state = JobStore(path).read()
+    assert (state.generation, state.sha256, state.single_gzip_member) == (4, {}, False)
+    assert schema_version(path) == len(browl.jobs.MIGRATIONS)
+    JobStore(path).write(replace(state, sha256={"ontology.ttl.gz": "0" * 64}, single_gzip_member=True))
+    assert JobStore(path).read() == replace(state, sha256={"ontology.ttl.gz": "0" * 64}, single_gzip_member=True)
 
 
 def test_store_migrates_version_6(data_dir: Path) -> None:
@@ -1004,6 +1022,8 @@ READY = JobState(
     triples=5,
     prefixes={"ex": "http://example.org/"},
     declared_annotation_properties=frozenset({"http://example.org/note"}),
+    sha256={"ontology.ttl": "0" * 64},
+    single_gzip_member=True,
 )
 """A job that reached ready, whose pre-caching a restart may re-run."""
 
@@ -1055,8 +1075,20 @@ async def test_rebuild(data_dir: Path) -> None:
         context.triples,
         context.prefixes,
         context.declared_annotation_properties,
+        context.sha256,
+        context.single_gzip_member,
         context.started_at,
-    ) == (3, Reasoner.ELK, list(READY.imports), 5, READY.prefixes, READY.declared_annotation_properties, STARTED)
+    ) == (
+        3,
+        Reasoner.ELK,
+        list(READY.imports),
+        5,
+        READY.prefixes,
+        READY.declared_annotation_properties,
+        READY.sha256,
+        True,
+        STARTED,
+    )
     for state in runner.state, JobStore(data_dir / STATE_DB).read():
         assert (state.generation, state.stage, state.started_at, state.ready_generation, state.site) == (
             3,
@@ -1081,6 +1113,7 @@ async def test_rebuild(data_dir: Path) -> None:
         Site.AVAILABLE,
     )
     assert (state.started_at, state.upload_name, state.imports, state.triples) == (STARTED, "o.ttl", READY.imports, 5)
+    assert (state.sha256, state.single_gzip_member) == (READY.sha256, True)  # kept: a rebuild writes no such file
     assert JobStore(data_dir / STATE_DB).read() == state
     assert (await run_job(runner)).ready_generation == 4
 
@@ -1556,3 +1589,56 @@ def test_state_entering_and_failed() -> None:
         Stage.IMPORTS,
         Stage.REASONING,
     }  # ready's time isn't recorded, so Publish shows none
+
+
+@pytest.mark.parametrize(
+    ("state", "hashed"),
+    [
+        pytest.param(READY, True, id="ready"),
+        pytest.param(FAILED_LOAD, True, id="failed in pre-caching"),
+        pytest.param(replace(FAILED_LOAD, stage=Stage.LOADING, failed_stage=Stage.LOADING), False, id="failed before"),
+        pytest.param(replace(READY, generation=4, stage=Stage.LOADING, finished_at=None), False, id="interrupted"),
+        pytest.param(JobState(), False, id="no job"),
+    ],
+)
+async def test_restart_records_hashes_of_served_load(data_dir: Path, state: JobState, hashed: bool) -> None:
+    """Check that a restart records hashes for a load stored before they were, if its files are or may be served.
+
+    Not for a later job that failed before pre-caching, whose state is the only one kept, so they'd be its own, not
+    the served load's. A load whose files are gone gets none.
+    """
+    store = JobStore(data_dir / STATE_DB)
+    if state.generation is not None:
+        store.write(replace(state, sha256={}))
+    found: dict[str, str] = {}
+    hashed_for: list[int | None] = []
+
+    def kept_hashes(directory: Path, kept: JobState) -> JobState:
+        assert directory == data_dir
+        hashed_for.append(kept.generation)
+        return replace(kept, sha256={**kept.sha256, **found})
+
+    runner = await JobRunner.open(make_settings(), kept_hashes=kept_hashes)
+    assert runner.state.sha256 == {}  # its files are gone
+    found["ontology.ttl"] = "1" * 64
+    runner = await JobRunner.open(make_settings(), kept_hashes=kept_hashes)
+    assert hashed_for == ([state.generation] * 2 if hashed else [])
+    assert runner.state.sha256 == store.read().sha256 == (found if hashed else {})
+
+
+async def test_restart_hash_failure(data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Check that a failure to record a served load's hashes at startup is logged, and the app starts all the same (S1).
+
+    As with a jobs volume whose directory can't be listed.
+    """
+    store = JobStore(data_dir / STATE_DB)
+    store.write(replace(READY, sha256={}))
+
+    def kept_hashes(directory: Path, kept: JobState) -> JobState:
+        raise PermissionError(errno.EACCES, "Permission denied", str(directory))
+
+    with caplog.at_level(logging.ERROR, logger="browl.jobs"):
+        runner = await JobRunner.open(make_settings(), kept_hashes=kept_hashes)
+    assert runner.state == store.read()
+    assert runner.state.sha256 == {}
+    assert caplog.messages == [f"Couldn't record the SHA-256 of load job {READY.generation}'s files"]

@@ -165,13 +165,19 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE job ADD COLUMN declared_annotation_properties TEXT;
     """,
+    # Version 12 (P-61): the SHA-256 of each file the job kept to download, as a JSON object, and whether a gzipped
+    # upload is one gzip member; '{}' and 0 until recorded. Startup records a served older load's (`_recover`).
+    """
+    ALTER TABLE job ADD COLUMN sha256 TEXT NOT NULL DEFAULT '{}';
+    ALTER TABLE job ADD COLUMN single_gzip_member INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 """The persistent database's schema migrations: entry n migrates from version n to n + 1."""
 
 _COLUMNS = (
     "generation, stage, started_at, finished_at, failed_stage, reason, ready_generation, reasoner,"
     " upload_name, upload_syntax, upload_bytes, imports, triples, prefixes, stage_started_at, stage_seconds, detail,"
-    " fraction, detail_iri, declared_annotation_properties"
+    " fraction, detail_iri, declared_annotation_properties, sha256, single_gzip_member"
 )
 """The job table's columns but its id, in `JobState`'s order."""
 
@@ -237,6 +243,10 @@ class JobState:
             "loading" page is public; None if none.
         declared_annotation_properties: The IRIs the upload and its imports declare annotation properties, as
             uploaded, once the imports stage has listed them (`JobContext.declared_annotation_properties`).
+        sha256: The SHA-256 of each file it kept to download, by name (`JobContext.sha256`); empty until recorded.
+            Startup records a served load's, if it was stored before they were (`_recover`).
+        single_gzip_member: Whether the upload is gzipped as one member (`JobContext.single_gzip_member`); False until
+            recorded, as with `sha256`.
     """
 
     generation: int | None = None
@@ -259,6 +269,8 @@ class JobState:
     fraction: float | None = None
     detail_iri: str | None = None
     declared_annotation_properties: frozenset[str] | None = None
+    sha256: Mapping[str, str] = field(default_factory=dict)
+    single_gzip_member: bool = False
 
     @property
     def dropped_imports(self) -> list[ImportResult]:
@@ -431,6 +443,8 @@ class JobStore:
             fraction,
             detail_iri,
             declared,
+            sha256,
+            single_gzip_member,
         ) = row
         return JobState(
             generation=generation,
@@ -453,6 +467,8 @@ class JobStore:
             fraction=fraction,
             detail_iri=detail_iri,
             declared_annotation_properties=None if declared is None else frozenset(json.loads(declared)),
+            sha256=json.loads(sha256),
+            single_gzip_member=bool(single_gzip_member),
         )
 
     @staticmethod
@@ -484,6 +500,8 @@ class JobStore:
                 None
                 if state.declared_annotation_properties is None
                 else json.dumps(sorted(state.declared_annotation_properties)),
+                json.dumps(state.sha256),
+                state.single_gzip_member,
             ),
         )
 
@@ -545,6 +563,11 @@ class JobContext:
         declared_annotation_properties: The IRIs the upload and its imports declare annotation properties, as uploaded,
             before a reasoning run declares every entity, listed by the imports stage; None if it hasn't run, or they're
             too many (`browl.ofn.MAX_DECLARED`). The entities hook marks the others undeclared (U-55).
+        sha256: The SHA-256 of each file kept to download, in hex, by its name in the generation's directory: the upload
+            (hashed as it's stored), `converted.ttl` and `reasoned.ttl` (once written); a gzipped upload's decompressed
+            content under its name without `.gz`.
+        single_gzip_member: Whether the upload is gzipped as one gzip member with no padding after it, which HTTP
+            clients decode whole, so its download may be sent as stored with `Content-Encoding: gzip`.
         on_progress: Records the running stage's progress (`report`); the job runner sets it.
     """
 
@@ -563,6 +586,8 @@ class JobContext:
     started_at: datetime = field(default_factory=_now)
     triple_counts: dict[Path, int] = field(default_factory=dict)
     declared_annotation_properties: frozenset[str] | None = None
+    sha256: dict[str, str] = field(default_factory=dict)
+    single_gzip_member: bool = False
     on_progress: Callable[[str, float | None, str | None], None] | None = field(default=None, repr=False)
 
     def report(self, detail: str, fraction: float | None = None, iri: str | None = None) -> None:
@@ -589,6 +614,11 @@ StageFunction = Callable[[JobContext], Awaitable[None]]
 ReadyFunction = Callable[[JobContext], Awaitable[None]]
 """Work after a job is recorded ready, while the job lock is still held, e.g. deleting the previous generation's files.
 Its failure is logged; the job stays ready."""
+
+KeptHashes = Callable[[Path, JobState], JobState]
+"""Returns a load's job state with what it lacks of the SHA-256 of each file the load kept to download recorded
+(`JobContext.sha256`, and `JobContext.single_gzip_member` with the upload's), given `DATA_DIR` and the job state
+(`browl.download.kept_hashes`)."""
 
 
 class JobRunningError(RuntimeError):
@@ -691,18 +721,19 @@ class JobRunner:
         settings: Settings,
         stages: Mapping[Stage, StageFunction] | None = None,
         on_ready: ReadyFunction | None = None,
+        kept_hashes: KeptHashes | None = None,
     ) -> Self:
         """Open the persistent database and job lock in `DATA_DIR`, mark failed an interrupted job, and return a runner.
 
         A job recorded as running is interrupted unless another process holds the job lock, as another server
-        worker running it would.
+        worker running it would. `kept_hashes` records the hashes of a load stored before they were (`_recover`).
 
         Raises:
             RuntimeError: The database's schema is newer than this version of browl knows.
         """
         store = await asyncio.to_thread(JobStore, settings.data_dir / STATE_DB)
         lock = JobLock(settings.data_dir / JOB_LOCK)
-        state = await asyncio.to_thread(_recover, store, lock, settings.data_dir)
+        state = await asyncio.to_thread(_recover, store, lock, settings.data_dir, kept_hashes)
         return cls(store, lock, settings, state, stages, on_ready)
 
     @property
@@ -823,6 +854,8 @@ class JobRunner:
             triples=state.triples,
             prefixes=dict(state.prefixes),
             declared_annotation_properties=state.declared_annotation_properties,
+            sha256=dict(state.sha256),
+            single_gzip_member=state.single_gzip_member,
             started_at=state.started_at,
             on_progress=self._report,
         )
@@ -1046,13 +1079,15 @@ class JobRunner:
             self._record_end(self._state.failed(INTERRUPTED_BY_SHUTDOWN if self._closing else STOPPED_UNRECORDED))
 
     def _with_results(self, context: JobContext) -> JobState:
-        """Return the state with what the stages have found so far: imports, triples, prefixes and declarations."""
+        """Return the state with what the stages have found so far: imports, triples, prefixes, declarations, hashes."""
         return replace(
             self._state,
             imports=tuple(context.imports),
             triples=context.triples,
             prefixes=dict(context.prefixes),
             declared_annotation_properties=context.declared_annotation_properties,
+            sha256=dict(context.sha256),
+            single_gzip_member=context.single_gzip_member,
         )
 
     async def _run(self, context: JobContext, stages: Mapping[Stage, StageFunction] | None = None) -> None:
@@ -1137,15 +1172,16 @@ def _restart_state(state: JobState, current: Callable[[int], bool]) -> JobState 
     return replace(state.entering(Stage.PRE_CACHING, _now()), finished_at=None, failed_stage=None, reason=None)
 
 
-def _recover(store: JobStore, lock: JobLock, data_dir: Path) -> JobState:
+def _recover(store: JobStore, lock: JobLock, data_dir: Path, kept_hashes: KeptHashes | None = None) -> JobState:
     """Return the stored job state, failing a job recorded as running unless another process holds the job lock.
 
     The stage it was interrupted in gets no time: it ended at some unknown point before the restart, which would
     count the app's downtime. The tools' outbox is cleared of what the job left, so the next upload's space check
-    doesn't count it.
+    doesn't count it. A served load that lacks a hash of a file it kept, as one stored by browl 0.2.1 or earlier, gets
+    it from `kept_hashes`, if given, so downloads have it (`_record_hashes`).
     """
     if not lock.acquire():
-        return store.read()  # another server worker is running the job
+        return store.read()  # another server worker is running the job, or recovering it
     try:
         state = store.read()
         if state.running:
@@ -1155,6 +1191,39 @@ def _recover(store: JobStore, lock: JobLock, data_dir: Path) -> JobState:
             seconds = {stage: time for stage, time in state.stage_seconds.items() if stage != state.stage}
             state = replace(state, stage_seconds=seconds)
             store.write(state)
+        if kept_hashes is not None and _needs_hashes(state):
+            state = _record_hashes(store, state, data_dir, kept_hashes)
         return state
     finally:
         lock.release()
+
+
+def _needs_hashes(state: JobState) -> bool:
+    """Return whether the latest job's files are served, or may be after a restart, so their hashes are needed.
+
+    They are if it's the ready generation's job, or if it failed in pre-caching, which `_restart_state` may record
+    ready. While another job is the latest, the ready generation's hashes can't be recorded: the state kept is the
+    latest job's alone.
+    """
+    if state.generation is None:
+        return False
+    return state.generation == state.ready_generation or state.failed_stage == Stage.PRE_CACHING
+
+
+def _record_hashes(store: JobStore, state: JobState, data_dir: Path, kept_hashes: KeptHashes) -> JobState:
+    """Return the job state with the hashes it lacked of its load's files (`kept_hashes`), storing it if there are any.
+
+    A file whose hash is missing (one that couldn't be read) is tried again at the next start. A failure is logged and
+    leaves the state as it was: the downloads lack those hashes, but the site starts.
+    """
+    try:
+        recorded = kept_hashes(data_dir, state)
+        if recorded == state:
+            return state
+        store.write(recorded)
+    except Exception:
+        logger.exception("Couldn't record the SHA-256 of load job %d's files", state.generation)
+        return state
+    added = ", ".join(sorted(recorded.sha256.keys() - state.sha256.keys()))
+    logger.info("Recorded the SHA-256 of load job %d's %s", state.generation, added)
+    return recorded

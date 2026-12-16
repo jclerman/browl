@@ -11,7 +11,6 @@ one built from another file of the generation's derived database, e.g. one rebui
 import asyncio
 import functools
 import logging
-import os
 import sqlite3
 import time
 from collections.abc import Callable, Iterator, Mapping
@@ -21,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from browl import derived
+from browl.durable import replace_durably
 from browl.fuseki import FusekiClient
 from browl.jobs import JobLock
 from browl.loading import dataset_name
@@ -109,22 +109,12 @@ def build_file(data_dir: Path, generation: int, key: str) -> Iterator[sqlite3.Co
                 connection.execute("COMMIT")
             connection.execute(f"DETACH {DERIVED}")
             connection.execute("DETACH scratch")
-        _fsync(temp)
-        os.replace(temp, path)
+        replace_durably(temp, path)
     except BaseException:
         temp.unlink(missing_ok=True)
         raise
     finally:
         scratch.unlink(missing_ok=True)
-    _fsync(path.parent)
-
-
-def _fsync(path: Path) -> None:
-    descriptor = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
 
 
 def derived_stamp(data_dir: Path, generation: int) -> str:

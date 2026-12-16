@@ -3,6 +3,9 @@
 import asyncio
 import errno
 import gzip
+import hashlib
+import io
+import logging
 import os
 import random
 import shutil
@@ -34,6 +37,7 @@ from browl.upload import (
     check_job_file,
     check_space,
     check_syntax,
+    file_sha256,
     receive_upload,
     sniff_syntax,
     upload_path,
@@ -144,7 +148,11 @@ def test_upload_page(client: TestClient) -> None:
     ],
 )
 def test_upload(client: TestClient, app: FastAPI, data_dir: Path, filename: str, content: bytes, suffix: str) -> None:
-    """Check that an upload is stored with the suffix for its format, and starts a job that reaches ready."""
+    """Check that an upload is stored with the suffix for its format, and starts a job that reaches ready.
+
+    Its SHA-256 is recorded, as stored, and a gzipped one's decompressed content's too, under its name without `.gz`;
+    and whether it's a single gzip member, with no padding.
+    """
     response = post(client, filename, content)
     assert response.status_code == 303
     assert response.headers["location"] == UPLOAD
@@ -155,6 +163,12 @@ def test_upload(client: TestClient, app: FastAPI, data_dir: Path, filename: str,
     assert (state.upload_name, state.upload_bytes) == (filename, len(content))
     syntaxes = {".ttl": "Turtle", ".rdf": "RDF/XML", ".ofn": "OWL Functional Syntax"}
     assert state.upload_syntax == syntaxes[suffix.removesuffix(".gz")]
+    hashes = {f"ontology{suffix}": hashlib.sha256(content).hexdigest()}
+    if suffix.endswith(".gz"):
+        decompressed = gzip.GzipFile(fileobj=io.BytesIO(content)).read()  # every member, and past the padding
+        hashes[f"ontology{suffix.removesuffix('.gz')}"] = hashlib.sha256(decompressed).hexdigest()
+    assert state.sha256 == hashes
+    assert state.single_gzip_member is (filename in {"onto.ttl.gz", "uberon.OWL.GZ", "onto.ofn.gz", "big.ttl.gz"})
 
 
 @pytest.mark.parametrize("gzipped", [False, True], ids=["plain", "gzipped"])
@@ -217,6 +231,35 @@ def test_upload_replaces(client: TestClient, app: FastAPI, data_dir: Path) -> No
     assert upload_path(data_dir, 2, ".ofn").read_bytes() == b"Ontology()"
 
 
+def test_upload_despite_leftovers(
+    client: TestClient, app: FastAPI, data_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Check that an earlier upload's file that can't be removed, as a download may be writing one, fails nothing.
+
+    It's logged (C4), and the next upload removes it.
+    """
+    leftover = data_dir / UPLOADS_DIR / "7"
+    (leftover / "downloads").mkdir(parents=True)
+    remove = browl.upload.remove_entry
+
+    def busy(path: Path) -> None:
+        if path == leftover:
+            raise OSError(errno.ENOTEMPTY, "Directory not empty", str(path))
+        remove(path)
+
+    monkeypatch.setattr(browl.upload, "remove_entry", busy)
+    with caplog.at_level(logging.WARNING, logger="browl.upload"):
+        post(client)
+    finish(client, app)
+    assert app.state.jobs.state.stage is Stage.READY
+    assert leftover.is_dir()
+    assert f"Couldn't remove all of {leftover}; the next upload tries again" in caplog.messages
+    monkeypatch.setattr(browl.upload, "remove_entry", remove)
+    post(client)
+    finish(client, app)
+    assert sorted(path.name for path in (data_dir / UPLOADS_DIR).iterdir()) == ["2", OUTBOX_DIR]
+
+
 def test_upload_removes_symlinks(client: TestClient, app: FastAPI, data_dir: Path, tmp_path: Path) -> None:
     """Check that an upload removes a symlink left among the earlier jobs' files, not what it leads to."""
     (tmp_path / "kept").mkdir()
@@ -267,7 +310,7 @@ def test_check_job_file(data_dir: Path, tmp_path: Path) -> None:
     job = data_dir / UPLOADS_DIR / "1"
     job.mkdir(parents=True)
     (job / "ontology.ttl").write_text("x")
-    check_job_file(data_dir, job / "ontology.ttl")
+    assert check_job_file(data_dir, job / "ontology.ttl") == (job / "ontology.ttl").lstat()
     (tmp_path / "secret").write_text("x")
     (job / "inside.ttl").symlink_to(job / "ontology.ttl")
     (job / "outside.ttl").symlink_to(tmp_path / "secret")
@@ -290,6 +333,16 @@ def test_check_job_file(data_dir: Path, tmp_path: Path) -> None:
     ]:
         with pytest.raises(StageError, match=f"^{path.name} {reason}$"):
             check_job_file(data_dir, path)
+
+
+def test_file_sha256_refuses_symlink(tmp_path: Path) -> None:
+    """Check that `file_sha256` opens a file as `open_file` does, so it hashes a regular file but not a symlink."""
+    (tmp_path / "secret").write_bytes(b"secret")
+    (tmp_path / "link").symlink_to(tmp_path / "secret")
+    assert file_sha256(tmp_path / "secret") == hashlib.sha256(b"secret").hexdigest()
+    with pytest.raises(OSError, match="Too many levels of symbolic links") as raised:
+        file_sha256(tmp_path / "link")
+    assert raised.value.errno == errno.ELOOP
 
 
 def test_upload_large(client: TestClient, app: FastAPI, data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:

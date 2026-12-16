@@ -1567,6 +1567,105 @@
         "title": "DisjointUnion",
         "type": "object"
       },
+      "Download": {
+        "description": "A version of the served ontology to download, as the home page offers it.",
+        "properties": {
+          "gzip_href": {
+            "description": "Its gzipped form's root-relative link: `href` and `.gz`.",
+            "title": "Gzip Href",
+            "type": "string"
+          },
+          "gzip_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The SHA-256 of its gzipped form, at `gzip_href`, if `gzipped`: of the file as uploaded. None for a plain file, whose gzipped form is compressed by the server, or as for `sha256`.",
+            "title": "Gzip Sha256"
+          },
+          "gzipped": {
+            "description": "Whether it's stored gzipped, as only an upload can be. Its gzipped form is then the file as stored.",
+            "title": "Gzipped",
+            "type": "boolean"
+          },
+          "href": {
+            "description": "Its plain form's root-relative link.",
+            "title": "Href",
+            "type": "string"
+          },
+          "media_type": {
+            "description": "Its plain form's media type, e.g. `text/turtle`.",
+            "title": "Media Type",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name its plain form is downloaded as; its gzipped form's adds `.gz`.",
+            "title": "Name",
+            "type": "string"
+          },
+          "served": {
+            "description": "Whether it's the ontology as served, at the `served` routes; the others are at their version's.",
+            "title": "Served",
+            "type": "boolean"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The SHA-256 of its plain form, in hex, as `shasum -a 256` gives it: of the file as `href` sends it, decompressed if `gzipped`, and after undoing any `Content-Encoding`. None if it isn't known: for a moment as another load starts, or while the server records an older load's hashes at startup, or if the file couldn't be read then.",
+            "title": "Sha256"
+          },
+          "size": {
+            "description": "Its size in bytes as stored: gzipped if `gzipped`.",
+            "title": "Size",
+            "type": "integer"
+          },
+          "syntax": {
+            "description": "Its syntax: \"Turtle\", \"RDF/XML\" or \"OWL Functional Syntax\".",
+            "title": "Syntax",
+            "type": "string"
+          },
+          "version": {
+            "$ref": "#/components/schemas/DownloadVersion",
+            "description": "Which version it is: `uploaded`, `uploaded-turtle` or `reasoned`."
+          }
+        },
+        "required": [
+          "version",
+          "served",
+          "href",
+          "gzip_href",
+          "name",
+          "syntax",
+          "media_type",
+          "gzipped",
+          "size",
+          "sha256",
+          "gzip_sha256"
+        ],
+        "title": "Download",
+        "type": "object"
+      },
+      "DownloadVersion": {
+        "description": "A version of the served ontology to download, its route's last path segment.",
+        "enum": [
+          "served",
+          "uploaded",
+          "uploaded-turtle",
+          "reasoned"
+        ],
+        "title": "DownloadVersion",
+        "type": "string"
+      },
       "Entity": {
         "description": "A named entity: a class, datatype, property or named individual.",
         "properties": {
@@ -3685,6 +3784,14 @@
             "title": "Axiom Counts",
             "type": "object"
           },
+          "downloads": {
+            "description": "The versions of it to download, as its home page offers them: the one served first, at the `served` routes, whose URLs stay the same from load to load; then the others that exist, at their version's routes. Each version's plain form, at `href`, is sent gzipped to a client that accepts gzip (`Content-Encoding`); its gzipped form is at `gzip_href`.",
+            "items": {
+              "$ref": "#/components/schemas/Download"
+            },
+            "title": "Downloads",
+            "type": "array"
+          },
           "entity_counts": {
             "additionalProperties": {
               "type": "integer"
@@ -3749,7 +3856,8 @@
           "prefix_count",
           "triples",
           "imports",
-          "annotations"
+          "annotations",
+          "downloads"
         ],
         "title": "Ontology",
         "type": "object"
@@ -4770,7 +4878,7 @@
     }
   },
   "info": {
-    "description": "Read-only JSON of what browl's pages show, and one admin route that clears caches. Routes but the public ones need an API token, which an admin creates on the admin pages' API tokens page, sent as `Authorization: Bearer \u2026`.",
+    "description": "Read-only JSON of what browl's pages show, one admin route that clears caches, and the public downloads of the ontology's files. Routes but the public ones need an API token, which an admin creates on the admin pages' API tokens page, sent as `Authorization: Bearer \u2026`.",
     "title": "browl JSON API",
     "version": "VERSION"
   },
@@ -5663,6 +5771,134 @@
           "Ontology"
         ]
       }
+    },
+    "/_browl/download/{version}": {
+      "get": {
+        "description": "Return a version of the served ontology, in its syntax's media type.\n\nThe `served` version is the reasoned ontology if a reasoner ran, else the file as uploaded. A client that accepts\ngzip (`Accept-Encoding`) gets the file gzipped, as the `.gz` route sends it, with `Content-Encoding: gzip`, which\nthe client undoes; `Vary: Accept-Encoding` says the response depends on that header. A client that doesn't accept\ngzip gets a gzipped upload decompressed as it's sent, without a `Content-Length` or ranges. Range requests are\nanswered otherwise. `HEAD` gets the headers alone.\n\nThe `ETag` is the file's SHA-256 (of its decompressed content, for a gzipped upload). Sent gzipped, it's the\nSHA-256 of the bytes sent: a gzipped upload's own if the upload is one gzip member, else the file's SHA-256\nfollowed by `+gzip`. `Repr-Digest` gives the SHA-256 too, unless it's followed by `+gzip`. A request whose\n`If-None-Match` or `If-Modified-Since` matches gets 304 Not Modified.",
+        "operationId": "download__browl_download__version__get",
+        "parameters": [
+          {
+            "description": "The version: the ontology as served, the file as uploaded, an OWL Functional Syntax upload converted to Turtle, or the reasoned ontology.",
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "description": "The version: the ontology as served, the file as uploaded, an OWL Functional Syntax upload converted to Turtle, or the reasoned ontology.",
+              "enum": [
+                "served",
+                "uploaded",
+                "uploaded-turtle",
+                "reasoned"
+              ],
+              "title": "Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/rdf+xml": {},
+              "text/owl-functional": {},
+              "text/turtle": {}
+            },
+            "description": "The file, streamed."
+          },
+          "304": {
+            "description": "Not modified: the `If-None-Match` or `If-Modified-Since` header matches; no body."
+          },
+          "404": {
+            "description": "No such version, or the loaded ontology doesn't have it (e.g. no reasoner ran), or its file is gone; `{\"detail\": \u2026}` says which."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "No ontology is loaded, or one is loading: the site's \"loading\" or \"not available\" page. Also when too many downloads are being compressed or decompressed as they're sent (`MAX_DOWNLOAD_STREAMS`): `{\"detail\": \u2026}` then says so, and `Retry-After` says when to try again."
+          }
+        },
+        "summary": "Download a version of the ontology",
+        "tags": [
+          "Download"
+        ]
+      }
+    },
+    "/_browl/download/{version}.gz": {
+      "get": {
+        "description": "Return a version of the served ontology gzipped, as `application/gzip`, its file name ending in `.gz`.\n\nA gzipped upload is sent as it was uploaded. Any other file is sent as a gzipped copy that the server writes on the\nfirst request, which may take a few seconds. Range requests are answered, unless the server has no room for the\ncopy; it then compresses the file as it's sent, without a `Content-Length`. `HEAD` gets the headers alone, without\na `Content-Length` until the copy is written.\n\nThe `ETag` is a gzipped upload's SHA-256, which `Repr-Digest` also gives; for any other file, the file's SHA-256\nfollowed by `+gzip`. A request whose `If-None-Match` or `If-Modified-Since` matches gets 304 Not Modified.",
+        "operationId": "download_gzipped__browl_download__version__gz_get",
+        "parameters": [
+          {
+            "description": "The version: the ontology as served, the file as uploaded, an OWL Functional Syntax upload converted to Turtle, or the reasoned ontology.",
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "description": "The version: the ontology as served, the file as uploaded, an OWL Functional Syntax upload converted to Turtle, or the reasoned ontology.",
+              "enum": [
+                "served",
+                "uploaded",
+                "uploaded-turtle",
+                "reasoned"
+              ],
+              "title": "Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/gzip": {}
+            },
+            "description": "The file, streamed."
+          },
+          "304": {
+            "description": "Not modified: the `If-None-Match` or `If-Modified-Since` header matches; no body."
+          },
+          "404": {
+            "description": "No such version, or the loaded ontology doesn't have it (e.g. no reasoner ran), or its file is gone; `{\"detail\": \u2026}` says which."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "No ontology is loaded, or one is loading: the site's \"loading\" or \"not available\" page. Also when too many downloads are being compressed or decompressed as they're sent (`MAX_DOWNLOAD_STREAMS`): `{\"detail\": \u2026}` then says so, and `Retry-After` says when to try again."
+          }
+        },
+        "summary": "Download a version of the ontology, gzipped",
+        "tags": [
+          "Download"
+        ]
+      }
     }
-  }
+  },
+  "tags": [
+    {
+      "name": "Download"
+    },
+    {
+      "name": "Public"
+    },
+    {
+      "name": "Ontology"
+    },
+    {
+      "name": "Admin"
+    }
+  ]
 }

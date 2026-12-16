@@ -47,13 +47,24 @@ def test_open_file(tmp_path: Path) -> None:
         assert file.read() == b"plain"
 
 
-def test_open_file_refuses_a_symlink(tmp_path: Path) -> None:
-    """A plain file, which may be one the sandbox wrote (P-64), is opened refusing a symlink."""
-    (tmp_path / "secret").write_bytes(b"secret")
-    (tmp_path / "converted.ttl").symlink_to(tmp_path / "secret")
+@pytest.mark.parametrize("name", ["converted.ttl", "ontology.ttl.gz"])
+def test_open_file_refuses_a_symlink(tmp_path: Path, name: str) -> None:
+    """A job's file, plain or gzipped, is opened refusing a symlink (P-64; M1 of P-61's review)."""
+    (tmp_path / "secret").write_bytes(gzip.compress(b"secret"))
+    (tmp_path / name).symlink_to(tmp_path / "secret")
     with pytest.raises(OSError) as raised:
-        open_file(tmp_path / "converted.ttl")
+        open_file(tmp_path / name)
     assert raised.value.errno == errno.ELOOP
+
+
+def test_gzipped_file_closed(tmp_path: Path) -> None:
+    """Closing a gzipped file read decompressed closes the file it reads, too."""
+    (tmp_path / "o.ttl.gz").write_bytes(gzip.compress(b"content"))
+    file = open_file(tmp_path / "o.ttl.gz")
+    assert isinstance(file, gzip.GzipFile)
+    raw = file.fileobj
+    file.close()
+    assert raw is not None and raw.closed
 
 
 @pytest.mark.parametrize("size", [1, 7777, 1 << 20, len(DATA)])
@@ -143,6 +154,25 @@ def test_gunzip_padding(split: bool) -> None:
         gunzip.feed(piece)
     gunzip.finish()
     assert gunzip.size == 4
+
+
+@pytest.mark.parametrize(
+    ("data", "single"),
+    [
+        (gz(b"data"), True),
+        (gz(b"data") + gz(b"more"), False),
+        (gz(b"") + gz(b"data"), False),
+        (gz(b"data") + bytes(1), False),
+    ],
+    ids=["one", "two", "empty-first", "padded"],
+)
+def test_gunzip_single_member(data: bytes, single: bool) -> None:
+    """A stream is a single member only if it has one, with no padding after it: what HTTP clients decode whole."""
+    gunzip = Gunzip(1000)
+    for piece in pieces(data, 7):
+        gunzip.feed(piece)
+    gunzip.finish()
+    assert gunzip.single_member is single
 
 
 @pytest.mark.parametrize(
