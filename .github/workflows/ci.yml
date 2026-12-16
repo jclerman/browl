@@ -245,6 +245,14 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install --quiet --require-hashes -r "$RUNNER_TEMP/click.txt"
           BROWL_IMAGE_TAG=ci scripts/check-demo.sh 8765 "$RUNNER_TEMP/venv/bin/browl"
 
+      # An upgrade from the latest release to these images, its volumes kept (scripts/check-upgrade.sh, P-64). Only
+      # after a merge, as it pulls that release's images; each run checks a missing outbox/ (run-stack-checks.sh).
+      - name: Check an upgrade from the latest release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/check-upgrade.sh ci 8766
+
   # The check that branch protection requires: one stable name, whatever the jobs above are. It must run even when a
   # job fails (a skipped required check counts as passing), so it checks the results explicitly.
   ci-result:

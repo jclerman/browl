@@ -73,6 +73,10 @@ images of the release `BROWL_TEST_DEMO_IMAGE_TAG` names (`BROWL_TEST_DEMO_IMAGE_
 CI runs the same check, `scripts/check-demo.sh`, on the images it builds. A source checkout's `browl` command refuses
 to start anything unless `BROWL_IMAGE_TAG` names a release.
 
+After a merge to `main`, CI also checks an upgrade from the latest release to the images it built, keeping the
+volumes: `scripts/check-upgrade.sh TAG PORT` runs it locally, on images tagged `ghcr.io/jclerman/browl:TAG` and
+`ghcr.io/jclerman/browl-fuseki:TAG`.
+
 ## Running the app
 
 ```sh
