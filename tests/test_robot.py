@@ -2,6 +2,7 @@
 
 import asyncio
 import gzip
+import hashlib
 import shutil
 import stat
 from collections.abc import AsyncIterator
@@ -537,6 +538,7 @@ async def test_success(java: None, settings: Settings, data_dir: Path, tmp_path:
     context = await reason(settings, data_dir, "ok.ofn", reasoner)
     assert context.reasoned == context.ontology == context.upload.with_name(REASONED)
     assert not list(outbox_dir(data_dir).iterdir())
+    assert context.sha256 == {REASONED: hashlib.sha256(context.reasoned.read_bytes()).hexdigest()}  # for its download
     assert "SubClassOf(Dog Pet)" in await axioms(context.reasoned, "http://example.org/s2/", settings, tmp_path)
 
 
