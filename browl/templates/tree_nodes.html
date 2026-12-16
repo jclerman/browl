@@ -40,16 +40,17 @@
 <span class="tree-toggle-verb">{{ "Close" if is_open else "Open" }}</span>
 {%- endmacro %}
 
-{# A node, or in the hierarchy column, a reference to one drawn elsewhere in it, which links to its page. A node's
-   line is a row, which sticks to the top, stacked by its depth, while its children scroll past (`browl.css`). An
-   individual's type is open above it even if it has no subclasses (`browl.hierarchy_column`). #}
+{# A node, or in the hierarchy column, a reference to one drawn elsewhere in it, which links to its page; marked if it's
+   to the page's entity, whose own node is marked as the page's. A node's line is a row, which sticks to the top,
+   stacked by its depth, while its children scroll past (`browl.css`). An individual's type is open above it even if it
+   has no subclasses (`browl.hierarchy_column`). #}
 {% macro tree_node(shown) -%}
 {%- set node = shown.node -%}
 {%- set is_open = shown.children is not none -%}
 {%- if shown.drawn is not none -%}
 <li role="none" class="tree-reference"><span class="tree-row"><span class="tree-leaf"></span>
   {#- #}<a role="treeitem" id="{{ shown.id }}" href="{{ node.link.href }}"
-     {%- if shown.current %} class="tree-current-reference"{% endif %}>{{ node_label(node) }}
+     {%- if shown.refers_to_current %} class="tree-current-reference"{% endif %}>{{ node_label(node) }}
   <small>(also {{ shown.drawn }})</small></a></span></li>
 {%- else -%}
 <li role="none"><span class="tree-row" data-depth="{{ shown.id.count('-') - 1 }}">

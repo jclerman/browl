@@ -126,7 +126,8 @@ def test_merged_tree(client: TestClient) -> None:
 def test_references_to_entity_highlighted(client: TestClient) -> None:
     """Check that a reference to the entity is highlighted, without the mark of its own place, and others aren't."""
     page = client.get("/Bottom").text
-    assert re.search(r'id="hc-0-1-0" href="/Bottom" class="tree-current-reference"><bdi>Bottom</bdi>', page)
+    assert 'href="/Bottom" class="tree-current-reference"><bdi>Bottom</bdi>' in page
+    assert page.count("tree-current-reference") == 1
     assert page.count('aria-current="page"') == 1
     assert "tree-current-reference" not in client.get("/Deep").text  # its column's reference is to Bottom
 
