@@ -2682,8 +2682,12 @@ too (P-38), and the JSON API's (P-33).
   borders a level's indent left of it, so nothing moves and children loaded later get theirs; in `--muted` at 35%,
   1.6 / 1.9:1 on a card (light / dark); in forced-colors mode, `GrayText`. Decorative only. They're drawn beneath the
   rows, so a toggle's hover tint covers a tick's end; the lines of the levels above a stuck row run on beside it, and
-  those below scroll under it, covered by its background. Straight guides, the group's left border, were tried first;
-  the ticks tie each row to its line.
+  those below scroll under it, covered by its background, which starts past where its own tick runs in (nothing
+  scrolling under it reaches that strip; deeper lines are further right), so an open row's tick isn't cut short. The
+  top of an open row's line, from just under its chevron to the row's foot, is drawn in that row's background, over
+  its surface, so it stays when the row is stuck. Both ends of a line stop about 1.5px short of the chevron they meet.
+  Stuck rows' height is rounded to whole pixels, so stacked ones meet with no gap for a line to show through. Straight
+  guides, the group's left border, were tried first; the ticks tie each row to its line.
 - **Cards**: structure comes from surfaces, type and spacing rather than nested borders. What's read sits on a card, a
   surface a little lighter than the page, with a faint edge drawn inside it (`--card-ring`, an inset outline that
   scrolling parents can't clip and that takes no room) and shadow (`--card-shadow`) but no border, radius `--radius-lg`;

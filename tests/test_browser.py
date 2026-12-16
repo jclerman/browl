@@ -2642,7 +2642,10 @@ STUCK_ROW = ".tree li:has(> [role='group']:not([hidden])) > .tree-row"
     ids=["panel-heading", "column-heading", "column-row", "tree-page-row"],
 )
 def test_sticky_on_card_surface(page: Page, trees: LiveServer, scheme: str, path: str, selector: str) -> None:
-    """Check that what sticks within a card has its surface, so what scrolls under it isn't seen through it."""
+    """Check that what sticks within a card has its surface, so what scrolls under it isn't seen through it.
+
+    A stuck tree row's surface starts past where its own tick runs in (#290), a strip nothing under it reaches.
+    """
     page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
     page.set_viewport_size(WIDE)
     page.goto(f"{trees.url}{path}")
@@ -2651,7 +2654,13 @@ def test_sticky_on_card_surface(page: Page, trees: LiveServer, scheme: str, path
     surface = token_color(page, "surface")
     for each in stuck.all():
         assert each.evaluate("(each) => getComputedStyle(each).position") == "sticky"
-        assert each.evaluate("(each) => getComputedStyle(each).backgroundColor") == surface
+        if "tree-row" in selector:
+            image = each.evaluate("(each) => getComputedStyle(each).backgroundImage")
+            surface_layer = image.rsplit("linear-gradient(", 1)[-1]  # the bottom layer; its line's is above it
+            assert surface_layer.startswith("to right, rgba(0, 0, 0, 0)")
+            assert surface_layer.endswith(f"{surface} 0px)")
+        else:
+            assert each.evaluate("(each) => getComputedStyle(each).backgroundColor") == surface
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])

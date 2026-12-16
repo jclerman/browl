@@ -2089,7 +2089,7 @@ a.pager-arrow:focus-visible,
 
 .tree [role="group"] > li {
   --tree-mid: calc(var(--leading) * 1em / 2); /* its first line's middle */
-  --tree-tick-end: 0.25rem;
+  --tree-tick-end: 0.42rem; /* into its toggle's box, to just short of the chevron */
   position: relative;
 }
 
@@ -2209,7 +2209,7 @@ a.pager-arrow:focus-visible,
    short. On a tree page they stick below the navigation bar, whose height `static/tree.js` measures. */
 
 .tree {
-  --tree-row: 1.6em;
+  --tree-row: round(1.6em, 1px); /* whole pixels, so stuck rows meet with no gap for a line to show through */
   --tree-stick: 0px;
   isolation: isolate;
 }
@@ -2227,8 +2227,18 @@ a.pager-arrow:focus-visible,
   line-height: var(--tree-row);
   white-space: nowrap;
   text-overflow: ellipsis;
-  background: var(--layer);
-  box-shadow: 0 var(--hairline) var(--layer); /* fills any rounding gap below, so no line shows through it */
+  /* Its children's line starts just under its chevron, drawn here, over the surface; the surface is clear where its
+     own tick runs into it, a strip nothing scrolling under it reaches, as deeper lines are further right. */
+  background:
+    linear-gradient(var(--tree-line), var(--tree-line)) calc(var(--tree-indent) / 2 - var(--tree-guide) / 2)
+      calc(1em + 0.1rem) / var(--tree-guide) 100% no-repeat,
+    linear-gradient(to right, transparent var(--tree-tick-end, 0px), var(--layer) 0);
+}
+
+@media (forced-colors: active) {
+  .tree li:has(> [role="group"]:not([hidden])) > .tree-row {
+    background: Canvas;
+  }
 }
 
 .tree-row[data-depth="0"] { --tree-slot: 0; }
