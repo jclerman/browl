@@ -7,6 +7,17 @@ name: browl
 # The sandbox's socket, on the `sandbox` volume.
 x-sandbox-socket: &sandbox-socket /sandbox/runner.sock
 
+# The confinement of the services that run the app's image on the jobs volume: jobs-init and the sandbox. The user is
+# the image's, set here too so a change to the image can't make them root.
+x-confined: &confined
+  network_mode: none
+  user: "10001:10001"
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
 # Every service's health check runs on the same schedule.
 x-healthcheck-timing: &healthcheck-timing
   interval: 30s
@@ -26,7 +37,8 @@ services:
       - "${BROWL_PORT:-8000}:8000"
     volumes:
       - data:/data
-      # Each job's files, on a volume of their own, which the sandbox shares (DATA_DIR/uploads).
+      # Each job's files, on a volume of their own, which the sandbox shares (DATA_DIR/uploads). One mount of the whole
+      # volume, so the app can move the sandbox's outputs out of its outbox/ (DESIGN.md §2.4, "The sandbox").
       - jobs:/data/uploads
       - sandbox:/sandbox
       # The app's loader builds each new TDB2 store under /fuseki/databases, where Fuseki opens it (§2.4).
@@ -61,16 +73,23 @@ services:
       <<: *healthcheck-timing
     restart: unless-stopped
 
-  # Runs ROBOT and the OFN lister for the app (P-30; DESIGN.md §2.4): the app's image, with no network, a read-only
-  # file system, the jobs volume, and only the image's environment. The app sends the absolute paths of its jobs volume,
-  # so the volume is mounted at the same path in both. Both run as the image's user, the only one the socket admits.
-  sandbox:
+  # Creates the jobs volume's outbox/ before the sandbox mounts it, as Docker mounts only a subpath that exists. It
+  # runs at each `up`, but not after a reboot, which restarts only the sandbox: outbox/ is there by then.
+  jobs-init:
+    <<: *confined
     image: *app-image
-    command: ["python", "-m", "browl.sandbox", *sandbox-socket]
-    network_mode: none
-    # The image's user, set here too so a change to the image can't make the sandbox root.
-    user: "10001:10001"
-    read_only: true
+    command: ["mkdir", "-p", "/data/uploads/outbox"]
+    volumes:
+      - jobs:/data/uploads
+
+  # Runs ROBOT and the OFN lister for the app (P-30; DESIGN.md §2.4): the app's image, with no network, a read-only
+  # file system, the jobs volume read-only but for its outbox/ (P-64), and only the image's environment. The app sends
+  # the absolute paths of its jobs volume, so the volume is mounted at the same path in both. Both run as the image's
+  # user, the only one the socket admits. The runner checks its mounts at start (`check_jobs_volume`).
+  sandbox:
+    <<: *confined
+    image: *app-image
+    command: ["python", "-m", "browl.sandbox", *sandbox-socket, "/data/uploads"]
     # The JVM's perf data (/tmp/hsperfdata_*); the tools run here, so a JVM crash log lands here too. Its size counts
     # against the memory limit.
     tmpfs:
@@ -80,10 +99,6 @@ services:
     pids_limit: 1024
     ulimits:
       nofile: 4096
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
     # Reaps the tools' orphaned processes.
     init: true
     environment:
@@ -91,8 +106,20 @@ services:
     # No memory limit unless SANDBOX_MEM_LIMIT is set (0 means none). A limit must hold REASONER_MAX_HEAP, which ROBOT
     # runs with here, plus about 0.5 GiB, and be raised with it (DESIGN.md §2.12).
     mem_limit: ${SANDBOX_MEM_LIMIT:-0}
+    depends_on:
+      jobs-init:
+        condition: service_completed_successfully
     volumes:
-      - jobs:/data/uploads
+      # The tools read the job's files, and write only to outbox/.
+      - type: volume
+        source: jobs
+        target: /data/uploads
+        read_only: true
+      - type: volume
+        source: jobs
+        target: /data/uploads/outbox
+        volume:
+          subpath: outbox
       - sandbox:/sandbox
     # Connects, as a socket a killed runner left would pass `test -S`; the runner ignores a connection with no request.
     healthcheck:
@@ -104,7 +131,8 @@ services:
 volumes:
   # DATA_DIR: the derived database, job state.
   data:
-  # DATA_DIR/uploads: the current job's upload, fetched imports, catalog and outputs; shared with the sandbox.
+  # DATA_DIR/uploads: the current job's upload, fetched imports, catalog and outputs, and the sandbox's outbox/;
+  # shared with the sandbox, which can write only to outbox/.
   jobs:
   # The sandbox's socket.
   sandbox:

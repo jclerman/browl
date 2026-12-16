@@ -44,8 +44,12 @@ OVERRIDE_FILE = "docker-compose.override.yml"
 """A deployment's own changes to the packaged file, such as images pinned by digest, if its directory has one. Compose
 reads a file of this name by itself only without `-f`, so browl adds it."""
 
-MIN_COMPOSE: tuple[int, int, int] = (2, 24, 4)
-"""The oldest Compose that reads the compose files: `env_file`'s `required` needs 2.24.0, and `!override` 2.24.4."""
+MIN_COMPOSE: tuple[int, int, int] = (2, 26, 0)
+"""The oldest Compose that runs the compose files: `env_file`'s `required` needs 2.24.0, `!override` 2.24.4, and the
+sandbox's `volume.subpath` mount 2.26.0 (P-64)."""
+MIN_ENGINE: tuple[int, int, int] = (26, 0, 0)
+"""The oldest Docker Engine that runs the compose files: the first with volume subpath mounts (DESIGN.md §2.4, "The
+sandbox")."""
 WAIT_TIMEOUT_S: int = 300
 """How long `up` waits for the services to be healthy, once their images are pulled."""
 POLL_S = 1.0
@@ -141,15 +145,35 @@ def demo_stack(port: int) -> ComposeStack:
     )
 
 
-def compose_version(text: str) -> tuple[int, ...] | None:
-    r"""Return the version `docker compose version --short` printed, or None if it isn't one.
+def docker_version(text: str) -> tuple[int, ...] | None:
+    r"""Return the version `docker compose version --short`, or the engine's from `docker info`, printed; else None.
 
     Examples:
-        >>> compose_version("v2.24.4\n"), compose_version("5.7.0"), compose_version("dev")
+        >>> docker_version("v2.24.4\n"), docker_version("5.7.0"), docker_version("dev")
         ((2, 24, 4), (5, 7, 0), None)
+        >>> docker_version("26.1.5+dfsg1\n"), docker_version("26.0.0-rc1"), docker_version("2.26.0-desktop.1")
+        ((26, 1, 5), (26, 0, 0), (2, 26, 0))
     """
     match = re.match(r"v?(\d+)\.(\d+)\.(\d+)", text.strip())
     return None if match is None else tuple(int(part) for part in match.groups())
+
+
+def _check_version(name: str, printed: str, minimum: tuple[int, int, int]) -> None:
+    """Check that the version of Docker's `name` that it `printed` is at least `minimum`; warn if it's unreadable.
+
+    A pre-release counts as its release. A version that isn't read, such as a development build's or another engine's,
+    is let through with a warning: Compose refuses what it can't run, and the sandbox what it can't trust.
+
+    Raises:
+        CliError: It's older.
+    """
+    version, wanted = docker_version(printed), ".".join(map(str, minimum))
+    if version is None:
+        click.echo(
+            f"Warning: browl can't read {name}'s version, {printed.strip()!r}; it needs {wanted} or later", err=True
+        )
+    elif version < minimum:
+        raise CliError(f"browl needs {name} {wanted} or later, not {printed.strip()}")
 
 
 def _run(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
@@ -161,21 +185,19 @@ def check_docker() -> None:
     """Check that Docker, Compose and Docker's daemon are there, before anything starts.
 
     Raises:
-        CliError: One is missing, or Compose is too old.
+        CliError: One is missing, or Compose or the engine is too old.
     """
     if shutil.which("docker") is None:
         raise CliError(f"browl runs in Docker, but there's no `docker` command: install Docker ({GET_DOCKER})")
     result = _run(["docker", "compose", "version", "--short"])
     if result.returncode:
         raise CliError(f"browl needs Docker Compose (`docker compose`), which isn't installed ({GET_DOCKER})")
-    minimum = ".".join(map(str, MIN_COMPOSE))
-    version = compose_version(result.stdout)
-    if version is not None and version < MIN_COMPOSE:
-        raise CliError(f"browl needs Docker Compose {minimum} or later, not {result.stdout.strip()}")
+    _check_version("Docker Compose", result.stdout, MIN_COMPOSE)
     result = _run(["docker", "info", "--format", "{{.ServerVersion}}"])
     if result.returncode:
         reason = (result.stderr.strip().splitlines() or ["no reason given"])[-1]
         raise CliError(f"Docker isn't running, or browl can't reach it: start Docker and try again ({reason})")
+    _check_version("Docker Engine", result.stdout, MIN_ENGINE)
 
 
 def check_images(env_file: Path | None = None) -> None:
@@ -319,7 +341,21 @@ def run_deployment(env_file: Path | None, *args: str, up: bool = False) -> None:
             )
         check_images(settings)
     check_docker()
-    stack.run(*args, check=True)
+    result = stack.run(*args)
+    if result.returncode:
+        if up:
+            show_sandbox_log(stack)
+        raise click.exceptions.Exit(result.returncode)
+
+
+def show_sandbox_log(stack: ComposeStack) -> None:
+    """Show the sandbox's last log line, if any: a runner that refuses its mounts says why there, and is restarted.
+
+    `up --wait` would otherwise report only that it timed out.
+    """
+    result = stack.run("logs", "--no-log-prefix", "--tail", "1", "sandbox", capture=True)
+    if result.returncode == 0 and (lines := result.stdout.strip().splitlines()):
+        click.echo(f"The sandbox's last log line: {lines[-1]}", err=True)
 
 
 env_file_option = click.option(
@@ -428,6 +464,7 @@ def demo(file: Path | None, port: int, reasoner: str, no_browser: bool, remove: 
         )
     click.echo(f"Starting browl's demo (Compose project {DEMO_PROJECT}); the first run downloads its images.")
     if stack.run("up", "--detach", "--wait", "--wait-timeout", str(WAIT_TIMEOUT_S)).returncode:
+        show_sandbox_log(stack)
         raise CliError(f"the demo didn't start: `docker compose -p {DEMO_PROJECT} logs` may say why")
     click.echo(f"Loading {ontology.name}…")
     try:

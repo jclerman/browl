@@ -18,7 +18,8 @@ is the supported deployment. For Kubernetes, or any other platform, read this pa
 
 ## What you're deploying
 
-browl runs as three containers, all running as uid 10001:
+browl runs as three containers, all running as uid 10001, and a one-shot `jobs-init`, which creates the jobs volume's
+`outbox/` at each start and exits:
 
 | Container | Image | Does | Needs network |
 | --- | --- | --- | --- |
@@ -32,7 +33,7 @@ And four volumes:
 | --- | --- | --- | --- | --- |
 | `data` | `/data` | app | Job state, the admins added in the UI, the session key, derived databases (search index, hierarchy counts) | **Back it up.** Admins added in the UI are gone, and the site shows no ontology until an admin uploads again |
 | `fuseki` | `/fuseki` | fuseki, app | The served ontology's TDB2 store | **Back it up**, or keep the ontology file: pages fail until an admin uploads again |
-| `jobs` | `/data/uploads` | app, sandbox | The latest load's files: the upload, fetched imports, reasoner output | Nothing; each upload replaces them |
+| `jobs` | `/data/uploads` | app; sandbox, read-only but for `outbox/`; jobs-init | The latest load's files: the upload, fetched imports, reasoner output; and `outbox/`, where the sandbox's tools write their outputs for the app to move in | Nothing; each upload replaces them, and `jobs-init` makes `outbox/` again at the next start |
 | `sandbox` | `/sandbox` | app, sandbox | The sandbox's socket | Nothing; recreated at start |
 
 The app's loader writes each new TDB2 store onto Fuseki's volume, and the app and sandbox share the jobs volume at the
@@ -43,8 +44,9 @@ derived database. [DESIGN.md](../DESIGN.md#data-and-persistence) has the details
 
 ## Requirements
 
-- **Docker Engine 25 or later, with Compose v2.24 or later**, on Linux, macOS or Windows. browl's images are built for
-  the host's architecture, and published for amd64 and arm64.
+- **Docker Engine 26 or later, with Compose v2.26 or later**, on Linux, macOS or Windows: the sandbox mounts a
+  subpath of the jobs volume, which older versions can't. `browl` refuses older ones. browl's images are built for the
+  host's architecture, and published for amd64 and arm64.
 - **Git, make and a POSIX shell**, with which `make up` builds the images and starts them, giving the app its version
   from the git checkout. On Windows, WSL has them. The [published images](#using-the-published-images) need **Python
   3.12 or later** (Debian 12's `python3` is 3.11), git and a shell instead.
@@ -192,6 +194,8 @@ services:
   app:
     image: ghcr.io/jclerman/browl:0.2.0@sha256:…
   sandbox:
+    image: ghcr.io/jclerman/browl:0.2.0@sha256:…
+  jobs-init:
     image: ghcr.io/jclerman/browl:0.2.0@sha256:…
   fuseki:
     image: ghcr.io/jclerman/browl-fuseki:0.2.0@sha256:…
@@ -349,6 +353,12 @@ A clone that ran the published images with a `docker-compose.images.yml` overrid
 (as this manual said before 0.2.0), must drop both on upgrading: delete that line and the file. With them, `make up`
 builds the images under the registry's names. Then build with `make up`, or switch to the packaged file.
 
+**Up to 0.2.1**, the sandbox mounted the jobs volume read-write. Upgrading from such a release needs Docker Engine 26
+and Compose v2.26 or later ([Requirements](#requirements)); check `docker version` and `docker compose version`, and
+upgrade Docker first if they're older. Nothing else: at `up`, `jobs-init` creates `outbox/` on the existing jobs
+volume, and the sandbox then mounts it. A Docker Engine too old for the sandbox's mounts makes the sandbox exit at
+start, saying so (see [Troubleshooting](#troubleshooting)).
+
 The volumes are kept. If the new release computes its derived data differently, the app rebuilds it from the served
 ontology at startup, with the site on its "loading" page meanwhile; that takes about as long as a load's Pre-Cache
 stage. Upgrade when no load is running, and don't restart the app during the rebuild ([Settings](#settings) says
@@ -419,6 +429,7 @@ health check, which `docker compose ps` shows.
 | --- | --- |
 | The app exits at startup with a validation error | A setting is missing or invalid; the error names it. Without sign-in configured, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `SEED_ADMINS` are required |
 | The app exits at startup, saying `session.key` is damaged | The session key file was emptied or cut short, perhaps by a bad restore; check the volume's other files too. Delete it (`docker compose run --rm --no-deps app rm /data/session.key`) and start again; everyone must sign in again |
+| The sandbox won't start: Docker says `cannot access path …/outbox`, or the sandbox's log says the jobs volume "must be mounted read-only" or "is the jobs volume itself" | `jobs-init` didn't run, or the Docker Engine is older than 26, which can't mount the volume's `outbox/` subpath. Upgrade Docker, and start with `browl up` or `docker compose up -d`, which run `jobs-init` first |
 | The log warns that `SANDBOX_SOCKET` is unset | The app runs ROBOT itself, unsandboxed. Expected only outside Compose and the manifests above; don't run like this in production |
 | Google says `redirect_uri_mismatch` | The OAuth client doesn't list this deployment's redirect URI exactly, as [Deploying with Docker Compose](#deploying-with-docker-compose), step 2, gives it |
 | A load fails, "interrupted by restart" or "interrupted by shutdown" | The app was restarted or recreated during the load. Upload again, and don't restart the app while a load runs |

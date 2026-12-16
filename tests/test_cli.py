@@ -67,17 +67,23 @@ class Docker:
         commands: Each command run, and the variables it added to the environment.
         missing: Whether there's no `docker` command.
         compose_version: What `docker compose version --short` prints; None for a failure, as without Compose.
+        engine_version: What `docker info --format {{.ServerVersion}}` prints.
         daemon: Whether `docker info` succeeds.
         demo_port: The port of the demo's app, if it's running.
+        up_status: The exit status of `docker compose up`.
+        sandbox_log: What the sandbox's log ends with.
     """
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Stub Docker for `browl.cli`, with `monkeypatch`."""
         self.commands: list[tuple[list[str], dict[str, str]]] = []
         self.missing = False
-        self.compose_version: str | None = "2.24.4\n"
+        self.compose_version: str | None = "2.26.0\n"
+        self.engine_version = "26.0.0\n"
         self.daemon = True
         self.demo_port: int | None = None
+        self.up_status = 0
+        self.sandbox_log = ""
         monkeypatch.setenv("BROWL_IMAGE_TAG", "0.2.0")  # a source checkout's own images, 0.0.0's, don't exist
         monkeypatch.setattr(cli.shutil, "which", lambda name: None if self.missing else f"/usr/bin/{name}")
         monkeypatch.setattr(cli.subprocess, "run", self.run)
@@ -90,7 +96,11 @@ class Docker:
         if command[:3] == ["docker", "compose", "version"]:
             out, code = self.compose_version or "", int(self.compose_version is None)
         elif command[:2] == ["docker", "info"]:
-            code = int(not self.daemon)
+            out, code = self.engine_version, int(not self.daemon)
+        elif "up" in command:
+            code = self.up_status
+        elif "--no-log-prefix" in command:
+            out = self.sandbox_log
         elif "port" in command:
             out, code = (f"127.0.0.1:{self.demo_port}\n", 0) if self.demo_port else ("", 1)
         return subprocess.CompletedProcess(command, code, out, "Cannot connect to the Docker daemon\n")
@@ -255,7 +265,8 @@ def test_version(argv: list[str]) -> None:
     [
         ({"missing": True}, "there's no `docker` command: install Docker"),
         ({"compose_version": None}, "browl needs Docker Compose (`docker compose`), which isn't installed"),
-        ({"compose_version": "v2.24.3\n"}, "browl needs Docker Compose 2.24.4 or later, not v2.24.3"),
+        ({"compose_version": "v2.25.9\n"}, "browl needs Docker Compose 2.26.0 or later, not v2.25.9"),
+        ({"engine_version": "25.0.5\n"}, "browl needs Docker Engine 26.0.0 or later, not 25.0.5"),
         (
             {"daemon": False},
             (
@@ -351,11 +362,46 @@ def test_a_releases_own_images_need_no_tag(
     assert result.exit_code == (0 if ok else 1), result.output
 
 
-def test_a_compose_version_it_cant_read_is_let_through(docker: Docker, deployment_dir: Path) -> None:
-    """A development build's version, say, isn't refused: Compose itself reports what it can't read."""
-    docker.compose_version = "dev\n"
+@pytest.mark.parametrize(
+    "versions",
+    [
+        {"compose_version": "2.26.0-desktop.1\n"},
+        {"compose_version": "v2.26.0\n"},
+        {"engine_version": "26.0.0-rc1\n"},  # a pre-release counts as its release
+        {"engine_version": "26.1.5+dfsg1\n"},
+    ],
+)
+def test_a_new_enough_docker_passes(docker: Docker, deployment_dir: Path, versions: dict[str, str]) -> None:
+    """Versions that distributions and pre-releases print are read, and pass from the minimums on."""
+    for name, version in versions.items():
+        setattr(docker, name, version)
     result = invoke(["status"])
     assert result.exit_code == 0, result.output
+    assert "Warning" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("versions", "warning"),
+    [
+        (
+            {"compose_version": "dev\n"},
+            "Warning: browl can't read Docker Compose's version, 'dev'; it needs 2.26.0 or later",
+        ),
+        (
+            {"engine_version": "dev\n"},
+            "Warning: browl can't read Docker Engine's version, 'dev'; it needs 26.0.0 or later",
+        ),
+    ],
+)
+def test_a_version_it_cant_read_is_let_through(
+    docker: Docker, deployment_dir: Path, versions: dict[str, str], warning: str
+) -> None:
+    """A development build's version, say, is warned of, not refused: Compose and the sandbox refuse what they must."""
+    for name, version in versions.items():
+        setattr(docker, name, version)
+    result = invoke(["status"])
+    assert result.exit_code == 0, result.output
+    assert result.stderr == f"{warning}\n"
 
 
 def demo_command(*args: str) -> list[str]:
@@ -467,20 +513,28 @@ def test_a_running_demo_keeps_its_port(docker: Docker, demo_steps: Demo) -> None
     assert demo_steps.steps == []
 
 
-def test_a_demo_that_doesnt_start_stops_there(
-    docker: Docker, demo_steps: Demo, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """If the stack doesn't start, browl says where to look, and uploads nothing."""
-    run = docker.run
-    monkeypatch.setattr(
-        cli.subprocess,
-        "run",
-        lambda command, **kwargs: subprocess.CompletedProcess([], 1) if "up" in command else run(command, **kwargs),
-    )
+@pytest.mark.parametrize(
+    "log", ["", "Started\nThe jobs volume, /data/uploads, must be mounted read-only in the sandbox\n"]
+)
+def test_a_demo_that_doesnt_start_stops_there(docker: Docker, demo_steps: Demo, log: str) -> None:
+    """If the stack doesn't start, browl says where to look, with the sandbox's last log line, and uploads nothing."""
+    docker.up_status, docker.sandbox_log = 1, log
     result = invoke(["demo"])
     assert result.exit_code == 1, result.output
     assert "the demo didn't start: `docker compose -p browl-demo logs` may say why" in result.stderr
+    shown = "The sandbox's last log line: The jobs volume, /data/uploads, must be mounted read-only in the sandbox"
+    assert (shown in result.stderr) == bool(log)
     assert demo_steps.steps == []
+
+
+def test_up_that_fails_shows_the_sandboxs_log(docker: Docker, deployment_dir: Path) -> None:
+    """If `up` fails, as when it times out waiting for a sandbox that refuses its mounts, the sandbox's log says why."""
+    (deployment_dir / ".env").write_text("BASE_URL=http://localhost:8000/\n")
+    docker.up_status, docker.sandbox_log = 1, "SystemExit: the outbox can't be found\n"
+    result = invoke(["up"])
+    assert result.exit_code == 1, result.output
+    assert result.stderr == "The sandbox's last log line: SystemExit: the outbox can't be found\n"
+    assert docker.compose_runs[-1][0][-5:] == ["logs", "--no-log-prefix", "--tail", "1", "sandbox"]
 
 
 def test_interrupting_says_what_keeps_running(
@@ -682,7 +736,7 @@ def test_wait_for_load_gives_up_on_an_app_that_stays_down(app: App, monkeypatch:
 
 DOCKER_STUB = """#!/usr/bin/env bash
 case "$*" in
-    "compose version --short") echo 2.24.4 ;;
+    "compose version --short") echo 2.26.0 ;;
     info*) echo 27.0.0 ;;
     *" logs -f")
         trap 'sleep 0.5; echo stopped; exit 7' INT
@@ -748,10 +802,11 @@ def test_nothing_in_the_demo_restarts_with_docker(compose: None, tmp_path: Path)
     services = config(tmp_path, cli.COMPOSE_FILE, cli.DEMO_FILE, name=cli.DEMO_PROJECT, BROWL_DEMO_PORT="9000")[
         "services"
     ]
-    assert {name: service.get("restart") for name, service in services.items()} == dict.fromkeys(services, "no")
-    assert {service["restart"] for service in config(tmp_path, cli.COMPOSE_FILE)["services"].values()} == {
-        "unless-stopped"
-    }
+    # Docker's default restart policy is "no".
+    assert {name: service.get("restart", "no") for name, service in services.items()} == dict.fromkeys(services, "no")
+    services = config(tmp_path, cli.COMPOSE_FILE)["services"]
+    assert services.pop("jobs-init").get("restart", "no") == "no"  # it runs once, at `up`
+    assert {service["restart"] for service in services.values()} == {"unless-stopped"}
 
 
 def test_the_demos_port_comes_from_browl(compose: None, tmp_path: Path) -> None:

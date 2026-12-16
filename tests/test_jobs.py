@@ -40,6 +40,7 @@ from browl.jobs import (
     time_limit,
 )
 from browl.jobtypes import ImportResult, Reasoner, StageError
+from browl.outbox import outbox_dir
 from browl.progress_text import format_duration
 from tests.helpers import make_settings, until
 
@@ -621,8 +622,11 @@ async def test_restart_fails_running_job(
 ) -> None:
     """Check that a job left running by a previous process is recorded as failed in its stage.
 
-    That stage gets no time, and the job's is its other stages', as when it stopped isn't known: not the downtime.
+    That stage gets no time, and the job's is its other stages', as when it stopped isn't known: not the downtime. A
+    tool's output it left in the outbox is removed.
     """
+    outbox_dir(data_dir).mkdir(parents=True)
+    (outbox_dir(data_dir) / "0123-reasoned.ttl").write_text("partial")
     JobStore(data_dir / STATE_DB).write(
         JobState(
             generation=3,
@@ -637,6 +641,7 @@ async def test_restart_fails_running_job(
     assert (state.failed_stage, state.reason, state.site) == (stage, INTERRUPTED_BY_RESTART, Site.NOT_AVAILABLE)
     assert state.stage_seconds == seconds
     assert job_elapsed(state, datetime.now(UTC)) == elapsed
+    assert list(outbox_dir(data_dir).iterdir()) == []
 
 
 async def test_close_cancels_job(data_dir: Path) -> None:

@@ -21,6 +21,7 @@ from typing import IO, Self
 import httpx2
 
 from browl.jobtypes import ImportResult, Reasoner, StageError
+from browl.outbox import clear_outbox
 from browl.settings import Settings
 from browl.tasks import wait_to_end
 
@@ -701,7 +702,7 @@ class JobRunner:
         """
         store = await asyncio.to_thread(JobStore, settings.data_dir / STATE_DB)
         lock = JobLock(settings.data_dir / JOB_LOCK)
-        state = await asyncio.to_thread(_recover, store, lock)
+        state = await asyncio.to_thread(_recover, store, lock, settings.data_dir)
         return cls(store, lock, settings, state, stages, on_ready)
 
     @property
@@ -1136,11 +1137,12 @@ def _restart_state(state: JobState, current: Callable[[int], bool]) -> JobState 
     return replace(state.entering(Stage.PRE_CACHING, _now()), finished_at=None, failed_stage=None, reason=None)
 
 
-def _recover(store: JobStore, lock: JobLock) -> JobState:
+def _recover(store: JobStore, lock: JobLock, data_dir: Path) -> JobState:
     """Return the stored job state, failing a job recorded as running unless another process holds the job lock.
 
     The stage it was interrupted in gets no time: it ended at some unknown point before the restart, which would
-    count the app's downtime.
+    count the app's downtime. The tools' outbox is cleared of what the job left, so the next upload's space check
+    doesn't count it.
     """
     if not lock.acquire():
         return store.read()  # another server worker is running the job
@@ -1149,6 +1151,7 @@ def _recover(store: JobStore, lock: JobLock) -> JobState:
         if state.running:
             logger.warning("Load job %d was interrupted by a restart in stage %s", state.generation, state.stage)
             state = state.failed(INTERRUPTED_BY_RESTART)
+            clear_outbox(data_dir)
             seconds = {stage: time for stage, time in state.stage_seconds.items() if stage != state.stage}
             state = replace(state, stage_seconds=seconds)
             store.write(state)

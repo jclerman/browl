@@ -24,13 +24,11 @@ from starlette.requests import ClientDisconnect, Request
 from browl.compressed import GZIP_MAGIC, GZIP_SUFFIX, Gunzip, GunzipError, GunzipLimitError, is_gzipped, plain_path
 from browl.jobs import JobContext, JobRunner
 from browl.jobtypes import Reasoner, StageError
+from browl.outbox import OUTBOX_DIR, UPLOADS_DIR, check_regular, clear_outbox, remove_entry
 from browl.pages import clear_page_cache
 from browl.settings import Settings
 
 logger = logging.getLogger(__name__)
-
-UPLOADS_DIR = "uploads"
-"""The uploads' directory in `DATA_DIR`; each job's file goes in a subdirectory named for its generation."""
 
 REASONER_FIELD = "reasoner"
 FILE_FIELD = "ontology"
@@ -129,17 +127,19 @@ def stored_syntax(path: Path) -> Syntax:
 
 
 def check_job_file(data_dir: Path, path: Path) -> None:
-    """Check that a job's file is a regular file on the jobs volume, not reached by a symlink that leads off it.
+    """Check that a job's file is in the uploads directory, and a regular file with one link, not a symlink.
 
-    The sandbox writes to the jobs volume, so a tool that ran code there could plant a symlink to a file that only the
-    app's container has, for the app to load and serve.
+    Defense in depth: the sandbox writes only to the outbox, and its outputs are checked as they're moved out of it
+    (`browl.outbox.move_output`), so a job's directory holds only what the app wrote.
 
     Raises:
         StageError: It isn't.
     """
-    resolved = path.resolve()
-    if not resolved.is_relative_to((data_dir / UPLOADS_DIR).resolve()) or not resolved.is_file():
-        raise StageError(f"{path.name} isn't a regular file on the jobs volume")
+    uploads, directory = (data_dir / UPLOADS_DIR).resolve(), path.parent.resolve()
+    in_a_job = directory.is_relative_to(uploads) and directory != uploads  # the jobs' directories, only the app writes
+    if not in_a_job or directory.is_relative_to(uploads / OUTBOX_DIR):
+        raise StageError(f"{path.name} isn't in a job's directory on the jobs volume")
+    check_regular(path)
 
 
 def file_syntax(filename: str) -> tuple[Syntax, bool]:
@@ -528,12 +528,16 @@ def _remove(path: Path, file: IO[bytes] | None) -> None:
 
 
 def _open(path: Path) -> IO[bytes]:
-    """Remove every earlier upload, which nothing needs once its job has ended, and open a new file for this one."""
+    """Remove every earlier upload, which nothing needs once its job has ended, and open a new file for this one.
+
+    The outbox (`browl.outbox`) is emptied, but kept: the sandbox mounts it.
+    """
     uploads = path.parent.parent
     if uploads.is_dir():
         for entry in uploads.iterdir():
-            if entry != path.parent:
-                shutil.rmtree(entry) if entry.is_dir() and not entry.is_symlink() else entry.unlink()
+            if entry not in {path.parent, uploads / OUTBOX_DIR}:
+                remove_entry(entry)
+    clear_outbox(uploads.parent)
     path.parent.mkdir(parents=True, exist_ok=True)
     return path.open("wb")
 

@@ -183,7 +183,8 @@ Tooling and code conventions are in [`CODING-STANDARDS.md`](CODING-STANDARDS.md)
    named volume   holds                                            mounted by
    data           DATA_DIR: job state, admins, derived SQLite      app
                   (aggregates, search index)
-   jobs           DATA_DIR/uploads: the current job's files        app, sandbox
+   jobs           DATA_DIR/uploads: the current job's files        app; sandbox (read-only
+                  and the tools' outbox/                           but for outbox/)
    fuseki         FUSEKI_BASE: registered datasets, TDB2 stores    fuseki, app (the loader)
    sandbox        the runner's socket                              app, sandbox
 ```
@@ -319,7 +320,8 @@ containers' own file systems hold only what's lost harmlessly (last row).
 | The key that signs session cookies ([2.11](#211-authentication-and-admins)) | `DATA_DIR/session.key` | `data` volume | app | No: made again at the next start. Lost, everyone signed in is signed out; emptied or cut short, startup fails until it's deleted |
 | Derived database: whole-ontology data and the ontology's `meta` row ([2.5](#25-derived-data-pre-caching)) | `DATA_DIR/derived/{generation}.sqlite3` | `data` volume | app | No: rebuilt from Fuseki's store. Lost, the next start rebuilds it, with the site on "loading" meanwhile (2.4) |
 | Usage tables: every usage of every entity, in the Usage tab's order ([2.5](#25-derived-data-pre-caching)) | `DATA_DIR/usages/{generation}.sqlite3` | `data` volume | app | No: rebuilt from Fuseki's store and the derived database. Lost, the next start builds it again in the background, with the largest entities' Usage tabs on "Preparing…" meanwhile |
-| The latest job's files: the upload, fetched imports, `catalog.xml`, converted and reasoned ontology | `DATA_DIR/uploads/{generation}/` | `jobs` volume | app, sandbox (both read-write) | No: nothing reads them once the job ends, and each upload deletes the previous job's. Lost, nothing changes |
+| The latest job's files: the upload, fetched imports, `catalog.xml`, converted and reasoned ontology | `DATA_DIR/uploads/{generation}/` | `jobs` volume | app (read-write: writes them all, moving the tools' outputs in from `outbox/`); sandbox (read-only) | No: nothing reads them once the job ends, and each upload deletes the previous job's. Lost, nothing changes |
+| The tools' outputs as they're written: ROBOT's reasoned ontology, the OFN conversion's Turtle and imports listing (P-64) | `DATA_DIR/uploads/outbox/` | `jobs` volume | sandbox (read-write, a subpath mount: the only place it writes); app (empties it, never removes it); `jobs-init` (creates it) | No: empty between runs; each tool stage and each upload empties it. Lost, `jobs-init` makes it again at the next `up` |
 | Registered datasets and their TDB2 stores | `FUSEKI_BASE` (`/fuseki`): `configuration/`, `databases/gen-N` | `fuseki` volume | fuseki; app, whose loader builds each store there | The served ontology; rebuilt only by uploading the ontology again. Lost, pages fail until an admin does |
 | The sandbox runner's socket | `/sandbox/runner.sock` | `sandbox` volume | sandbox (creates it), app (connects) | No; recreated when the runner starts |
 | JVM perf data and crash logs, logs | sandbox: `/tmp`; app, fuseki: their writable layer; logs to stdout | sandbox: a 256 MB tmpfs; else the container | | No. The tmpfs is emptied on every restart; the rest, and Docker's logs, go when the container is removed (`down`, or recreated after a rebuild) |
@@ -469,9 +471,9 @@ The database is the job state's source of truth, so nothing here ties browl to o
 
 | Stage | What happens |
 | --- | --- |
-| **uploading** | The file is streamed to the jobs volume, at `DATA_DIR/uploads/{generation}/ontology.{ttl,rdf,ofn}`, the suffix naming its format (an `.owl` file is taken to be RDF/XML), with `.gz` after it for a gzipped file (see Gzipped files, below); earlier uploads are deleted. A failed upload (e.g. the disk is full, or the client disconnects) deletes its partial file. An upload larger than `MAX_UPLOAD_BYTES` (a gzipped one, than a fifth of it), or than the free space less a margin (from `Content-Length`), is refused before the job starts; one that receives nothing for a minute fails. The form's reasoner choice is stored with the job, as are the file's name, syntax and size, recorded as it grows so the status shows progress. The site switches to the "loading" page (U-16) and the page cache is cleared (P-6). |
+| **uploading** | The file is streamed to the jobs volume, at `DATA_DIR/uploads/{generation}/ontology.{ttl,rdf,ofn}`, the suffix naming its format (an `.owl` file is taken to be RDF/XML), with `.gz` after it for a gzipped file (see Gzipped files, below); earlier uploads are deleted, and the tools' `outbox/` emptied (2.4, "The sandbox"). A failed upload (e.g. the disk is full, or the client disconnects) deletes its partial file. An upload larger than `MAX_UPLOAD_BYTES` (a gzipped one, than a fifth of it), or than the free space less a margin (from `Content-Length`), is refused before the job starts; one that receives nothing for a minute fails. The form's reasoner choice is stored with the job, as are the file's name, syntax and size, recorded as it grows so the status shows progress. The site switches to the "loading" page (U-16) and the page cache is cleared (P-6). |
 | **imports** | Imported ontologies are fetched, and a catalog written for ROBOT (see Imports, below). An `.ofn` upload, which the TDB2 loader can't read (it reads only RDF formats), is converted to Turtle here, as `converted.ttl`, by the same OWLAPI parse that lists its imports; the Turtle stands in for it from then on. |
-| **reasoning** (optional) | One ROBOT run (see Reasoning, below) classifies the upload with ELK or HermiT. Its output, `reasoned.ttl` beside the upload, replaces the uploaded file as the ontology that gets served; the upload is kept (P-7). (Later requirements U-39 and U-40 need the asserted axioms kept too; see [Later](#later).) It reasons over the upload, or over `converted.ttl` for an `.ofn` upload. Without reasoning, the upload, or `converted.ttl`, is loaded as it is. Of the RDF syntaxes ROBOT writes, Turtle and RDF/XML load equally fast, and Turtle is the smaller file, a quarter smaller on NCBITaxon (P-8, [findings](../research/P-8/README.md)). _(Q7a)_ |
+| **reasoning** (optional) | One ROBOT run (see Reasoning, below) classifies the upload with ELK or HermiT. Its output, `reasoned.ttl` beside the upload (written to `outbox/` and moved in, 2.4 "The sandbox"), replaces the uploaded file as the ontology that gets served; the upload is kept (P-7). (Later requirements U-39 and U-40 need the asserted axioms kept too; see [Later](#later).) It reasons over the upload, or over `converted.ttl` for an `.ofn` upload. Without reasoning, the upload, or `converted.ttl`, is loaded as it is. Of the RDF syntaxes ROBOT writes, Turtle and RDF/XML load equally fast, and Turtle is the smaller file, a quarter smaller on NCBITaxon (P-8, [findings](../research/P-8/README.md)). _(Q7a)_ |
 | **loading** | Jena's `tdb2.tdbloader` builds a new store from the built ontology, in the default graph, and loads each fetched import into a named graph, in a new directory on the Fuseki volume. The store's triples are counted with `tdb2.tdbquery`; Fuseki is then switched to it, the triples counted again through Fuseki, which must match, and the previous store deleted. The counts are kept with the job, for the status and the home page. Uberon loads in about 5 s, NCBITaxon in about 65 s ([P-8 findings](../research/P-8/README.md)). _(Q15)_ |
 | **pre-caching** | A few bulk SPARQL queries fetch the whole-ontology data, and the derived SQLite database is built from them ([2.5](#25-derived-data-pre-caching)). Each generation has its own file, `DATA_DIR/derived/{generation}.sqlite3`, written as a temporary file beside it and renamed into place once complete (after an `fsync`), so a file at its final name is always whole and never written again, and readers never see one change. If pre-caching fails, the temporary file is deleted and the previous generation's file stays (P-9). |
 | **ready** | The new generation number is recorded; pages are served again. Then, still under the job lock, every other generation's derived file, and any temporary file a build left, is deleted (P-9). |
@@ -732,10 +734,44 @@ past the listing reaches no network and nothing secret; the job fails, naming it
   jobs volume, the latter at `DATA_DIR/uploads` as in the app, so the paths the app sends hold there too. Each upload
   removes the earlier jobs' files, so it holds only the current job's: the upload, fetched imports, catalog and outputs.
   Not the data volume (job database, admins, derived database) nor Fuseki's.
+- **The outbox** (P-64): the sandbox mounts the jobs volume read-only, and only its `outbox/` directory read-write, a
+  second mount of the volume's subpath (`volume.subpath`, Docker Engine 26 and Compose 2.26 or later). So a tool that ran
+  code there can't create, replace or symlink anything the app wrote: the upload, the fetched imports, the catalog. The
+  app keeps one read-write mount of the whole volume, so `outbox/` and the job's directory are on one mount:
+  - ROBOT (`--output`) and the OFN conversion (its Turtle and imports listing) write to `outbox/`, each output under a
+    name of its own (`browl.outbox.outbox_path`).
+  - Once a tool has succeeded, the app checks each output with `lstat`: a regular file, not a symlink or directory,
+    with one link. It moves it into the job's directory with `rename()`: atomic, no copy, so peak disk use doesn't
+    grow, and nothing followed. Then, where only the app writes, it checks it again, as the sandbox could have swapped
+    it in between. Anything else fails the stage, naming the file, and is removed, so nothing is loaded or served from
+    it. Python opens of a job's plain files (the imports listing, the prefixes read from a converted upload) add
+    `O_NOFOLLOW`, as defense in depth.
+  - The app empties `outbox/` (storage table) but never removes it: the sandbox's mount would then hold a directory no
+    longer on the volume. It also empties it at startup after an interrupted job. As the sandbox runs as the app's
+    user, it can set modes that stop the removal; the app restores them, removing relative to directory descriptors
+    so no symlink is followed, and only logs a failure, so it doesn't fail an upload or hide a stage's own error.
+    The free-space watch while a tool runs is on the job's directory, on the same volume.
+  - Docker mounts only a subpath that exists, and the sandbox starts before the app, so a one-shot `jobs-init`
+    service (the app's image, the image's user, no network, read-only file system) creates `outbox/` first; the sandbox
+    `depends_on` its completing. A fresh volume and one from before P-64 both get it at `up`, with no manual step; once
+    there it stays, so a reboot, which restarts the sandbox without `jobs-init`, finds it.
+  - An engine older than 26 doesn't know subpaths, and could mount the whole volume read-write in the outbox's place.
+    The runner (`python -m browl.sandbox SOCKET /data/uploads`) refuses to start unless the volume is read-only, the
+    outbox writable, and the two different directories (`check_jobs_volume`); `browl` refuses Docker Engine before 26
+    and Compose before 2.26.
+  - The runner also checks that the outbox is the volume's own `outbox/`, not another volume or a tmpfs an override
+    mounts there, where every tool stage would fail with "wasn't written": the inode the read-only root's listing gives
+    for `outbox` is the directory under any mount, and must match the mounted outbox's device and inode. It needs no
+    write. Its limit: it trusts the listing's inodes. Where the listing gives none for `outbox`, it can't tell, and
+    only logs a warning. A file system whose listing gives other inodes than `stat`, as overlayfs can, would be
+    refused; Docker's volumes aren't on one, as `overlay2` can't run on overlayfs.
+  - Without `SANDBOX_SOCKET` (tests, development), the tools write to the same outbox and the same moves and checks run.
 - Checked in CI's Compose job (`docker/sandbox-check.py`): an import missing from the catalog, by `http:` from the
   app's container and by `file:` of the job database, fails the run naming it, with no request received and the file
   not found, with or without the JVM's no-network options. Run in the app's container instead, ROBOT read the file,
-  and without those options fetched the URL.
+  and without those options fetched the URL. The same check shows that the sandbox can't create, replace, remove or
+  symlink anything on the jobs volume outside `outbox/`, nor move or link a job's file into it, and that a symlink,
+  directory or file with two links left in `outbox/` as an output fails the move, naming it (P-64).
 - A container rather than Landlock in the app's container, which would be lighter: Landlock is unverified on Docker
   Desktop's kernel and under Docker's default seccomp profile, and Linux-only, while a container gives the same
   isolation wherever Compose runs.
@@ -2895,9 +2931,10 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `SEED_ADMINS` | none | required unless `AUTH_DISABLED`; O-6 |
 | `AUTH_DISABLED` | `false` | O-7 |
 
-**The Compose deployment**: three services, `app`, `fuseki` and `sandbox` (2.4), in a project named `browl`, and four
-named volumes: `data` (`DATA_DIR`: job state, admins, derived database), `jobs` (`DATA_DIR/uploads`: the current job's
-files, shared with the sandbox), `fuseki` (Fuseki's base, shared with the app's loader) and `sandbox` (the runner's
+**The Compose deployment**: three services, `app`, `fuseki` and `sandbox` (2.4), and a one-shot `jobs-init`, which
+creates the sandbox's `outbox/` (P-64), in a project named `browl`, and four named volumes: `data` (`DATA_DIR`: job
+state, admins, derived database), `jobs` (`DATA_DIR/uploads`: the current job's files, shared with the sandbox, which
+writes only to its `outbox/`), `fuseki` (Fuseki's base, shared with the app's loader) and `sandbox` (the runner's
 socket); what each holds and survives is in [Data and persistence](#data-and-persistence).
 
 They're defined once, in the compose file packaged with browl (`browl/deploy/docker-compose.yml`, in the wheel and the
@@ -3129,7 +3166,7 @@ Settled in P-33:
 | Fuseki pauses for full garbage collections under page load | Resolved by S-6: the `System.gc()` calls P-3 saw came from Fuseki 6.2.0 allocating an unpooled 5 MB direct output buffer per response (Jena GH-4084). Fuseki's `jetty.xml` pools a 2 MB buffer instead, which removed them; pages went from 302 to 528 a second at 1 client, and from 573 to 769 at 16 (2.4). |
 | JPype quirks: thread safety of concurrent OWLAPI calls; Python–Java call overhead | Resolved by S-1: concurrent calls were safe but gave no extra throughput, so OWLAPI calls run on one thread (2.1). Call overhead is small ([S-1 findings](../research/S-1/README.md)). P-4 found three more, each handled: the JVM must start on the main thread, its signal handlers bypassed Uvicorn's graceful shutdown (`-Xrs`), and the OWLAPI fetched a fragment's `owl:imports` from their IRIs, web or `file:`, so the bridge refuses every document load but the fragment's own (2.1). |
 | An upload's `owl:imports` make ROBOT read local files (`file:`) or send requests from the app container (`http:`), and its errors can quote what it read | Found in P-7's review; narrowed by P-8: browl lists every import, fetches only `http` and `https` from public addresses, and gives ROBOT a catalog covering every import (2.4). Tested with a `file:` import and one at a local address. P-8's review showed that a crafted file can get an import past the listing; P-30 runs ROBOT and the OFN lister in a sandbox with no network and nothing secret, so such an import fails the job (2.4, [load flow](LOAD-FLOW.md)), checked in CI. P-22 protects the upload. |
-| Code run by a tool in the sandbox (through a JVM or OWLAPI flaw) acts as the runner's user | Accepted residual risk of P-30, beyond its threat (an import browl didn't list): the tools run as the runner's uid, so such code could replace the socket, kill the runner, or leave its process group, and forge later runs' output and status. It still has no network, none of the app's settings or volumes but the jobs volume, and the app loads only regular files on that volume. Running the tools under a second uid would close it. |
+| Code run by a tool in the sandbox (through a JVM or OWLAPI flaw) acts as the runner's user | Accepted residual risk of P-30, beyond its threat (an import browl didn't list): the tools run as the runner's uid, so such code could replace the socket, kill the runner, or leave its process group, and forge later runs' output and status. It still has no network and none of the app's settings or volumes but the jobs volume, which it mounts read-only but for `outbox/` (P-64): it can't create, replace or symlink anything the app wrote, and the app moves each output out of `outbox/` with `rename()` and checks it, where only the app writes, before anything reads it (2.4, "The sandbox"). Still open, as the tools keep the app's uid: an output's content and size stay the sandbox's after the check, as code that keeps it open can change it, or grow it without limit while the loader reads it (but not what it is: a moved file stays a regular file in the job's directory, so it can't make the app read a file of its own); one link holds only at the check, as it can link the open file into `outbox/` again (`linkat` from `/proc/self/fd`), which the loader's own check then refuses (modes it sets to stop `outbox/`'s clearing aren't a risk: the app, owning the files, restores them). Predating P-64: it can fill the disk between jobs, which exhausts the `data` and `fuseki` volumes too where they share its file system, and millions of files in `outbox/` slow each upload's start, which clears it. Running the tools under a second uid would close the first two. |
 | Memory limit can't be reported reliably | Resolved by S-2: with `-XX:+ExitOnOutOfMemoryError`, a heap breach in any thread exits with status 3 and a fixed message; each other failure kind has its own ROBOT log line (2.4). |
 | Descendant counts too slow or memory-hungry at millions of classes | Resolved by S-3 for trees: roaring bitmaps, 4.2 s for NCBITaxon ([S-3 findings](../research/S-3/README.md)). |
 | A dense or adversarial hierarchy makes descendant counting hold too much memory | Found in P-12's review: merging a node's children only once it had them all held memory quadratic in a chain whose members all share one more parent, which a few MB of upload (or a host serving an import) can supply; the build runs in the app process, with no memory limit. P-12 merges each set into its parents as soon as it's complete, which makes that shape linear, and fails the stage once the sets hold more than `DESCENDANT_BUDGET` members (2.5, Distinct descendant counts). |
@@ -3277,6 +3314,7 @@ go into this document.
 | P-50 | Load step history on the admin status page: each stage's sub-steps kept with their times, in expandable stage boxes, and a box for the background builds after a load, with how long they took (2.13) | A-5 | P-31 | To do | [#155](https://github.com/jclerman/browl/issues/155) |
 | P-37 | Axioms broken across lines by their structure, where they have more than one set of parentheses: `and` and `or` leading their lines, opening parentheses ending theirs, indented by depth; axiom keywords and constructors each semibold in a color of its own; on the Overview's Logical axioms panel and the Usage tab (2.8, 2.9); amends U-32 | U-32 | P-15, P-16, P-27 | Done | [#114](https://github.com/jclerman/browl/issues/114) |
 | P-55 | Automated accessibility scan: axe-core's WCAG 2.1 A and AA rules on every page and interactive state, in both themes, in the browser tests and so in CI, with a reviewed list of exceptions (empty); fixes what it found: the hierarchy column's resize handle without `aria-valuenow` at the default width, autocomplete options that held links, and the "loading" page's timed refresh, now only without JS (it polls its progress instead) | U-17 | P-34 | Done | [#279](https://github.com/jclerman/browl/issues/279) |
+| P-64 | The sandbox writes only to an outbox: the jobs volume read-only in the sandbox but for `outbox/`, a subpath mount a one-shot `jobs-init` service creates; the app moves each output into the job's directory with `rename()` and checks it there (a regular file with one link), opening job files with `O_NOFOLLOW`; Docker Engine 26 and Compose 2.26 or later (2.4, "The sandbox"; found by P-61's review) | A-3, A-4 | P-30 | Done | [#296](https://github.com/jclerman/browl/issues/296) |
 | P-26 | Update README: remove Owlready2 and Fuseki (now the OWLAPI via JPype); replace "cached once built" with the bounded cache | | | Done | [#7](https://github.com/jclerman/browl/pull/7) |
 
 ### Later

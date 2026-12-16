@@ -1,6 +1,7 @@
 # For docker-compose.yml: builds browl/deploy/docker-compose.yml's images from source instead of pulling the published
-# ones. Each image is reset to Compose's own name for it (browl-app, browl-fuseki, browl-sandbox), which CI's and the
-# release workflow's builds tag. Relative paths are the repo's, docker-compose.yml's project directory.
+# ones. Each image is reset to Compose's own name for it (browl-app, browl-fuseki, browl-sandbox, browl-jobs-init),
+# which CI's and the release workflow's builds tag. Relative paths are the repo's, docker-compose.yml's project
+# directory.
 x-app-build: &app-build
   context: .
   # Passed only when set, as `make up` sets it; otherwise the Dockerfile's default (docs/CODING-STANDARDS.md).
@@ -15,5 +16,8 @@ services:
     image: !reset null
     build: docker/fuseki
   sandbox:
+    image: !reset null
+    build: *app-build
+  jobs-init:
     image: !reset null
     build: *app-build

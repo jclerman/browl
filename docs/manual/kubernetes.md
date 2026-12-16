@@ -37,18 +37,21 @@ against your cluster. Any platform must provide what Compose does:
    pod's NetworkPolicy, which admits ingress only to port 8000, is a second line of defense.
 5. **uid 10001 throughout.** The app writes stores that Fuseki opens and deletes, and the sandbox's socket admits only
    its own user. Set `runAsUser`, `runAsGroup` and `fsGroup` to 10001, so new volumes are writable.
-6. **The sandbox's other restrictions**: a read-only root file system with a 256 MiB in-memory `/tmp`, no capabilities,
+6. **The jobs volume read-only in the sandbox,** but for its `outbox/` directory, a read-write `subPath` mount, where
+   the tools write their outputs for the app to move into the job's directory (P-64). An init container creates
+   `outbox/` first. The runner refuses to start unless the volume is read-only and `outbox/` writable.
+7. **The sandbox's other restrictions**: a read-only root file system with a 256 MiB in-memory `/tmp`, no capabilities,
    no privilege escalation, no service account token and no service links. Compose's `init: true` reaps the tools'
    orphaned processes; `shareProcessNamespace: true` does the same here, since the pod's pause process is then PID 1.
    Compose also caps its processes and open files; in Kubernetes, the process limit is the kubelet's `podPidsLimit`,
    and the open-files limit the container runtime's, so the manifests can't set either. Kubernetes still sets
    `KUBERNETES_SERVICE_HOST` and `_PORT` in the sandbox, which is harmless: the tools run with a filtered environment,
    and the sandbox has no network.
-7. **No Kubernetes API access for the app either.** The app parses uploaded ontologies, so give its pod no service
+8. **No Kubernetes API access for the app either.** The app parses uploaded ontologies, so give its pod no service
    account token.
-8. **Probes that don't restart a container mid-load.** A restart fails a running load, and an interrupted rebuild
+9. **Probes that don't restart a container mid-load.** A restart fails a running load, and an interrupted rebuild
    isn't retried. Give probes Compose's 5 s timeout and room for a busy moment.
-9. **A reverse proxy that admits large uploads**, as in [HTTPS and reverse proxies](operator.md#https-and-reverse-proxies).
+10. **A reverse proxy that admits large uploads**, as in [HTTPS and reverse proxies](operator.md#https-and-reverse-proxies).
 
 ## Images
 
@@ -240,10 +243,21 @@ spec:
         fsGroup: 10001
         runAsNonRoot: true
         seccompProfile: {type: RuntimeDefault}
+      # Creates the jobs volume's outbox/, the only place the sandbox writes, before the sandbox mounts it.
+      initContainers:
+        - name: jobs-init
+          image: ghcr.io/jclerman/browl:0.2.0
+          command: [mkdir, -p, /data/uploads/outbox]
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: jobs, mountPath: /data/uploads}
       containers:
         - name: sandbox
           image: ghcr.io/jclerman/browl:0.2.0
-          command: [python, -m, browl.sandbox, /sandbox/runner.sock]
+          command: [python, -m, browl.sandbox, /sandbox/runner.sock, /data/uploads]
           workingDir: /tmp
           env:
             - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
@@ -256,7 +270,9 @@ spec:
             requests: {memory: 8704Mi}
             limits: {memory: 8704Mi}
           volumeMounts:
-            - {name: jobs, mountPath: /data/uploads}
+            # The job's files read-only; the tools write only to outbox/, which the app moves their outputs out of.
+            - {name: jobs, mountPath: /data/uploads, readOnly: true}
+            - {name: jobs, mountPath: /data/uploads/outbox, subPath: outbox}
             - {name: sandbox, mountPath: /sandbox}
             - {name: tmp, mountPath: /tmp}
           # Readiness only: a liveness failure would restart the runner, failing a load's reasoning.
@@ -373,8 +389,14 @@ own, build and push them first):
 
 ```sh
 kubectl set image deploy/browl fuseki=ghcr.io/jclerman/browl-fuseki:0.3.0 app=ghcr.io/jclerman/browl:0.3.0
-kubectl set image deploy/browl-sandbox sandbox=ghcr.io/jclerman/browl:0.3.0
+kubectl set image deploy/browl-sandbox jobs-init=ghcr.io/jclerman/browl:0.3.0 sandbox=ghcr.io/jclerman/browl:0.3.0
 ```
+
+**Up to 0.2.1**, the sandbox mounted the jobs volume read-write, with no `jobs-init`, and its command had no jobs
+directory. Upgrading from such a release, `kubectl set image` isn't enough: the runner would exit at start. Apply the
+sandbox's Deployment from [Manifests](#manifests) instead, with the new image in both containers, so it gets
+`jobs-init`, the read-only and `outbox` mounts and the new command (item 6 of
+[What the platform must provide](#what-the-platform-must-provide)).
 
 The `Recreate` strategy stops each old pod before its replacement starts. As with Compose
 ([Upgrading](operator.md#upgrading)), the app may rebuild its derived data at startup; don't restart it meanwhile.

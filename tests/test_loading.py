@@ -145,7 +145,7 @@ async def test_symlink_refused(settings: Settings, http: httpx2.AsyncClient, tmp
     path.unlink()
     (tmp_path / "secret.ttl").write_text(f"<{EX}s> <{EX}p> <{EX}b> .\n")
     path.symlink_to(tmp_path / "secret.ttl")
-    with pytest.raises(StageError, match=r"^0.ttl isn't a regular file on the jobs volume$"):
+    with pytest.raises(StageError, match=r"^0.ttl is a symlink, not a regular file$"):
         await loading_stage(context, http)
     assert dataset_name(generation) not in await browl_datasets(http)
 

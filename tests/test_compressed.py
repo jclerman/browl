@@ -1,5 +1,6 @@
 """Tests for gzipped load files' names and the streaming check of their content (P-29a)."""
 
+import errno
 import gzip
 import random
 from pathlib import Path
@@ -44,6 +45,15 @@ def test_open_file(tmp_path: Path) -> None:
         assert file.read() == b"content"
     with open_file(tmp_path / "o.ttl") as file:
         assert file.read() == b"plain"
+
+
+def test_open_file_refuses_a_symlink(tmp_path: Path) -> None:
+    """A plain file, which may be one the sandbox wrote (P-64), is opened refusing a symlink."""
+    (tmp_path / "secret").write_bytes(b"secret")
+    (tmp_path / "converted.ttl").symlink_to(tmp_path / "secret")
+    with pytest.raises(OSError) as raised:
+        open_file(tmp_path / "converted.ttl")
+    assert raised.value.errno == errno.ELOOP
 
 
 @pytest.mark.parametrize("size", [1, 7777, 1 << 20, len(DATA)])
