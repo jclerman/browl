@@ -33,7 +33,7 @@ And four volumes:
 | --- | --- | --- | --- | --- |
 | `data` | `/data` | app | Job state, the admins added in the UI, the session key, derived databases (search index, hierarchy counts) | **Back it up.** Admins added in the UI are gone, and the site shows no ontology until an admin uploads again |
 | `fuseki` | `/fuseki` | fuseki, app | The served ontology's TDB2 store | **Back it up**, or keep the ontology file: pages fail until an admin uploads again |
-| `jobs` | `/data/uploads` | app; sandbox, read-only but for `outbox/`; jobs-init | The latest load's files: the upload, fetched imports, reasoner output; and `outbox/`, where the sandbox's tools write their outputs for the app to move in | Nothing; each upload replaces them, and `jobs-init` makes `outbox/` again at the next start |
+| `jobs` | `/data/uploads` | app; sandbox, read-only but for `outbox/`; jobs-init | The latest load's files: the upload, fetched imports, reasoner output, which the site offers for download, and gzipped copies of them written when first downloaded; and `outbox/`, where the sandbox's tools write their outputs for the app to move in | The downloads, until the next upload; each upload replaces them, and `jobs-init` makes `outbox/` again at the next start |
 | `sandbox` | `/sandbox` | app, sandbox | The sandbox's socket | Nothing; recreated at start |
 
 The app's loader writes each new TDB2 store onto Fuseki's volume, and the app and sandbox share the jobs volume at the
@@ -64,7 +64,8 @@ derived database. [DESIGN.md](../DESIGN.md#data-and-persistence) has the details
 
   Fuseki's store is memory-mapped, so spare memory makes pages faster.
 - **Disk**, roughly: on the jobs volume, the upload (up to 20 GB by default), its fetched imports, and the reasoner's
-  output, which can be much larger, with 1 GB to spare; on the fuseki volume, the TDB2 store, a few times the
+  output, which can be much larger, with 1 GB to spare, and a gzipped copy of each file downloaded gzipped, 6–30×
+  smaller than it; on the fuseki volume, the TDB2 store, a few times the
   ontology's Turtle size (3.7 GB for NCBITaxon), twice over while a new upload replaces it; and on the data volume, the
   derived databases, also twice over during a load.
 

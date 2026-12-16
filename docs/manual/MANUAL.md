@@ -15,7 +15,7 @@ with [Operating browl](operator.md).
 | [Operating browl](operator.md) | **Operators**, who deploy and configure the service | Requirements, deploying with Docker Compose, settings, HTTPS, upgrades, backups, troubleshooting |
 | [Deploying on Kubernetes](kubernetes.md) | **Operators** using Kubernetes or another container orchestrator | What a platform must provide, images, example manifests, checking the sandbox's isolation |
 | [Administering browl](admin.md) | **Admins**, who sign in to manage the ontology | Signing in, uploading an ontology, reasoning, following a load, imports, managing admins |
-| [Using browl](user.md) | **Users**, who browse the ontology | Entity pages, hierarchy trees, search, URLs |
+| [Using browl](user.md) | **Users**, who browse the ontology | The home page, downloading the ontology, entity pages, hierarchy trees, search, URLs |
 
 Users need no account. Admins sign in with a Google account that an operator or another admin has listed. One person
 can of course be all three.

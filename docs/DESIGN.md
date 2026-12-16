@@ -76,6 +76,7 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 | **U-55** · Every annotation property the ontology or its imports use (in an annotation assertion, an axiom annotation or an annotation of the ontology itself, or at either end of a sub-property axiom) is an entity, with a page, its Usage tab, and a place in the annotation-property list, whether or not it's declared. An undeclared property's kind is the one the OWLAPI would give it: logical evidence elsewhere, such as a restriction on it, makes it an object or data property, with no page as an annotation property. OWL 2's built-in annotation properties (`rdfs:label`, `rdfs:comment`, `owl:versionInfo`, …) need no declaration, so they're never flagged. Any other undeclared one, which OWL 2 DL requires to be declared, is marked undeclared on its page and in the list, and loading warns about it, after a reasoning run too. Unused built-ins get no page. The home page's annotation-property count includes the used built-ins and leaves out the undeclared others. _(P-51)_ | v1 |
 | **U-21** · Search matches entities by their CURIE or IRI, always, in the autocomplete and on the results page: an exact CURIE (expanded with the site's prefixes, [2.7](#27-display-names); a prefix in the wrong case is taken if only one prefix matches it) or IRI finds its entity first, and a partial CURIE (`GO:0008`, `rdfs:com`) completes. Submitting one that names exactly one entity opens its page. _(Q12 had it optional and off by default; replaced, P-52)_ | v1 |
 | **U-58** · Long lists are folded, on the home page and entity pages: an annotation property with many values, the home page's prefixes and its imports show their first few, then a disclosure that names how many more there are and opens the rest. A short list isn't folded, nor is a list that would hide only one or two; imports that couldn't be loaded never are. Folded values stay in the page, so the JSON API, and find-in-page in browsers that search closed disclosures, see them all, and the disclosure works without JavaScript. _(Found on Uberon, with dozens of contributors and hundreds of prefixes; P-57)_ | v1 |
+| **U-37** · The served ontology (after reasoning, if a reasoner ran) can be downloaded from the home page and from a stable URL, as can each other version of it its load kept: the file as uploaded, an OWL Functional Syntax upload converted to Turtle, and the reasoned ontology. Each version can be downloaded gzipped too, and a client that accepts gzip gets it gzipped. Imports aren't bundled. _(was Later; found by S-5b; P-61)_ | v1 |
 | **U-49** · A visitor can choose the order in which properties rank search results, in place of the name properties' order. _(P-42 makes it possible)_ | Later |
 | **U-51** · A view of the individuals organized by their direct types, beside U-18's flat list. | Later |
 | **U-52** · Declared datatypes have pages, with their annotations and definitions (`DatatypeDefinition`), and are listed from the navigation bar, so no declared entity lacks a page. _(Q17 skipped them for v1)_ | Later |
@@ -89,7 +90,6 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 | **U-33** · An annotation property with many values shows them in multiple columns where the page width allows. | Later |
 | **U-34** · The Usage tab (U-26) can be filtered by axiom type (SubClass Of, Equivalent To, domain or range, annotation value, …) and by property. | Later |
 | **U-36** · A read-only SPARQL endpoint over the served ontology, with a query time limit. | Later |
-| **U-37** · The served ontology (after reasoning, if a reasoner ran) can be downloaded from the home page. | Later |
 | **U-38** · Relation trees: besides the subclass tree, a tree for each configured object property (O-12), e.g. `part_of`. A class's parents in it are the classes `D` in its `SubClassOf(P some D)` axioms, including those implied by its equivalence definitions. Counts follow U-8. | Later |
 | **U-39** · Where a reasoner ran, inferred parents and axioms are marked as inferred, on entity pages, in the Usage tab and in the trees. | Later |
 | **U-40** · An inferred parent or axiom has a "Why?" link that shows its explanation: the asserted axioms that entail it, in Manchester syntax. | Later |
@@ -320,7 +320,7 @@ containers' own file systems hold only what's lost harmlessly (last row).
 | The key that signs session cookies ([2.11](#211-authentication-and-admins)) | `DATA_DIR/session.key` | `data` volume | app | No: made again at the next start. Lost, everyone signed in is signed out; emptied or cut short, startup fails until it's deleted |
 | Derived database: whole-ontology data and the ontology's `meta` row ([2.5](#25-derived-data-pre-caching)) | `DATA_DIR/derived/{generation}.sqlite3` | `data` volume | app | No: rebuilt from Fuseki's store. Lost, the next start rebuilds it, with the site on "loading" meanwhile (2.4) |
 | Usage tables: every usage of every entity, in the Usage tab's order ([2.5](#25-derived-data-pre-caching)) | `DATA_DIR/usages/{generation}.sqlite3` | `data` volume | app | No: rebuilt from Fuseki's store and the derived database. Lost, the next start builds it again in the background, with the largest entities' Usage tabs on "Preparing…" meanwhile |
-| The latest job's files: the upload, fetched imports, `catalog.xml`, converted and reasoned ontology | `DATA_DIR/uploads/{generation}/` | `jobs` volume | app (read-write: writes them all, moving the tools' outputs in from `outbox/`); sandbox (read-only) | No: nothing reads them once the job ends, and each upload deletes the previous job's. Lost, nothing changes |
+| The latest job's files: the upload, fetched imports, `catalog.xml`, converted and reasoned ontology, and the gzipped copies of the plain ones that downloads write (`downloads/`, 2.4) | `DATA_DIR/uploads/{generation}/` | `jobs` volume | app (read-write: writes them all, moving the tools' outputs in from `outbox/`); sandbox (read-only) | No, but the ready generation's upload, converted and reasoned ontology are served as downloads (U-37); nothing else reads them once the job ends, and each upload deletes the previous job's. Lost, downloads are 404 until the next load; the gzipped copies are written again when next asked for |
 | The tools' outputs as they're written: ROBOT's reasoned ontology, the OFN conversion's Turtle and imports listing (P-64) | `DATA_DIR/uploads/outbox/` | `jobs` volume | sandbox (read-write, a subpath mount: the only place it writes); app (empties it, never removes it); `jobs-init` (creates it) | No: empty between runs; each tool stage and each upload empties it. Lost, `jobs-init` makes it again at the next `up` |
 | Registered datasets and their TDB2 stores | `FUSEKI_BASE` (`/fuseki`): `configuration/`, `databases/gen-N` | `fuseki` volume | fuseki; app, whose loader builds each store there | The served ontology; rebuilt only by uploading the ontology again. Lost, pages fail until an admin does |
 | The sandbox runner's socket | `/sandbox/runner.sock` | `sandbox` volume | sandbox (creates it), app (connects) | No; recreated when the runner starts |
@@ -518,6 +518,66 @@ doesn't give its syntax, and a file compressed twice.
   `MAX_UPLOAD_BYTES`. An OFN import is converted to plain Turtle.
 - **Not yet:** storing the other load files (an uncompressed upload, imports fetched uncompressed, `converted.ttl`,
   ROBOT's output) compressed is P-29b ([#208](https://github.com/jclerman/browl/issues/208)).
+
+**Downloads** (P-61, U-37). The ready generation's files are served from the jobs volume, for anyone to download, as
+the home page is public: under `/{RESERVED_PREFIX}/download/`, a route per version (2.13). Nothing is copied for it:
+the files are the ones the load kept.
+
+- **Versions:** `upload`, the file as uploaded, in its syntax; `converted`, an OFN upload converted to Turtle, as
+  loaded (only for an OFN upload); and `reasoned`, ROBOT's output, in Turtle (only if a reasoner ran). `ontology`
+  is the ontology as served: the reasoned one if a reasoner ran, else the upload. For an OFN upload that's the OFN,
+  not `converted.ttl`: it's the same ontology, the one the admin chose, and `converted.ttl` is a file the OWLAPI wrote,
+  offered as its own version. Its URL stays the same from load to load, so it's the one to link to. A version the load
+  doesn't have (`reasoned` without a reasoner, `converted` for an RDF upload), or whose file is gone, is 404, with a
+  JSON `{"detail": …}` saying which. A file that's a symlink off the jobs volume isn't served, as the stages don't
+  load one (`check_job_file`), since the sandbox writes there. A gzipped upload is looked for first: a plain file
+  beside it is the reasoning stage's decompressed copy, left if the app stopped before deleting it.
+- **Imports** aren't bundled: a version keeps its `owl:imports`, which the home page lists. Merging them in, and
+  converting a version to another syntax on request (closer to U-23's content negotiation), are out of scope; so are
+  earlier generations' files, which each upload deletes, and downloads during a load, when the site serves "loading"
+  (U-16).
+- **Names:** `Content-Disposition` names the file from the last path segment of the ontology's IRI
+  (`browl.download.download_name`), so Uberon's upload is `uberon.owl` and pizza's reasoned ontology
+  `pizza-reasoned.ttl`; marking the reasoned one keeps it from being saved over the upload. The upload keeps the
+  segment's suffix if that names its syntax (`.owl` for RDF/XML), else each version gets its syntax's (`.ttl`,
+  `.rdf`, `.ofn`). A segment that isn't a plain file name (letters, digits, `.`, `_` and `-`, at most 100) gives
+  `ontology`, so the header needs no escaping. `Content-Type` is the syntax's: `text/turtle`,
+  `application/rdf+xml`, or `text/owl-functional`, as OWL 2 names it.
+- **Gzip:** each version has a gzipped form, its path ending in `.gz` (`download/upload.gz`): `application/gzip`, its
+  name ending in `.gz`. A gzipped upload's is the file as uploaded, byte for byte, so the home page links it there.
+  The plain form is sent gzipped, with `Content-Encoding: gzip`, to a client whose `Accept-Encoding` names gzip
+  with a quality above 0 (browsers, and HTTP libraries, which undo it); its `Vary: Accept-Encoding` says so. A client
+  that doesn't accept gzip gets a gzipped upload decompressed as it's sent. The explicit `.gz` form exists because
+  `Content-Encoding` is undone by the client: a program that wants the gzipped file itself, to store or pass on,
+  can't get it that way, and one that doesn't decompress (curl without `--compressed`) would save gzip under the
+  plain name if it were sent unasked.
+- **Compressing once:** a plain version's gzipped bytes, for either form, are written once per generation, to
+  `downloads/{file}.gz` in the generation's directory, by the first request that streams them: the file is compressed
+  in 1 MiB chunks (gzip's default level, 6; a header with no name or time, so every run gives the same bytes), each
+  chunk sent and written to a temporary file, which is renamed into place, after an `fsync`, once complete. Later
+  requests serve that file, with its length and ranges. Compressing as each request streams would be affordable:
+  gzip's default level compresses NCBITaxon's 1.56 GB of Turtle in about 6 s of one core, to 73 MB
+  ([P-29a findings](../research/P-29a/README.md)). But a stream has no length, so a client can't show progress, and
+  no ranges, so an interrupted download can't resume, which matter most for the largest files; and every request
+  would pay the CPU again. Compressing at load time would give the same file, but cost every load that time and
+  space, downloaded or not. Writing the copy while the first request streams costs that request nothing extra, and
+  nothing at all until someone asks; and the copy is small, 6–30× smaller than the file. It's written only if the
+  jobs volume has room for a file as large as the plain one, besides the upload's margin
+  (`FREE_SPACE_MARGIN_BYTES`); a failed write, such as a full disk, gives up the copy, not the response, and a client
+  that disconnects stops the stream, whose temporary file is removed. Concurrent first requests each write one, and
+  the last rename wins, with the same bytes. The copies go with the generation's other files when the next upload
+  deletes them. Decompressing is cheap, so a gzipped upload's plain form isn't kept.
+- **Streaming and headers:** files are streamed, never read into memory whole: Starlette's `FileResponse` for a file
+  on disk, in 64 KiB chunks, with `Content-Length`, `Accept-Ranges` and range requests (`If-Range` included); a
+  stream that's compressed or decompressed as it's sent has neither length nor ranges, and its `HEAD` sends the
+  headers without compressing anything. `ETag` is the generation, the load's start time, the version and the form
+  (`"7-…-reasoned"`, `…-reasoned.gz"`, `…-reasoned+gzip"` for `Content-Encoding`), and `Last-Modified` the load's
+  start: a generation's files never change, and a new load's are new files, so they change exactly when the content
+  does. `Cache-Control: no-cache` has a client check them before reusing a copy. `HEAD` gets a GET's headers.
+- **Access:** public, as the home page is, with no token; gated as pages are, so while a load runs, a download gets
+  the "loading" page (U-16). The API's `ontology` route lists the versions that exist, as the home page does, with
+  their links, syntax, media type and size, and the routes are in the API's docs, though not under `api/v1/`: they
+  serve files, not JSON, and their URLs needn't change with the API's version.
 
 **Progress** (P-31). The job state records when the current stage started, how long each stage that ended took, and what
 the running stage is doing: a short `detail`, and how far it has got (`fraction`, 0 to 1) when it can tell. Ready has no
@@ -2199,9 +2259,14 @@ as the whole language tag, so the Manchester rendering shows such a literal as w
   ([2.5](#25-derived-data-pre-caching)), which counts used built-in annotation properties but not undeclared
   others (U-55); the ontology's own axioms, in all and as logical axioms, declarations,
   annotation axioms and any datatype definitions, from `axiom_count` (below); and the triples loaded, the ontology's
-  own (the default graph) and its loaded imports' together, from the job state. An IRI is a link only if it's `http`
-  or `https` and short enough to show whole, as an annotation's IRI value is (`links.html`'s `web_iri`): the upload's
-  IRIs are unchecked, and autoescaping doesn't stop a `javascript:` IRI in an `href`.
+  own (the default graph) and its loaded imports' together, from the job state; and the versions of the ontology to
+  download (U-37, [2.4](#24-load-pipeline)'s Downloads): the one served first, linking to the `ontology` route, whose
+  URL stays the same from load to load, then the others the load kept, each with its file name, syntax, what it is
+  ("reasoned with HermiT", "as uploaded", "converted from OWL Functional Syntax") and size. A gzipped upload links to
+  its gzipped form, the file as uploaded; the others to their plain form, which a browser gets gzipped and undoes. A
+  note after them says the imports aren't included, when there are any. _(P-61)_ An IRI is a link only if it's
+  `http` or `https` and short enough to show whole, as an annotation's IRI value is (`links.html`'s `web_iri`): the
+  upload's IRIs are unchecked, and autoescaping doesn't stop a `javascript:` IRI in an `href`.
 - **The Annotations panel**, as an entity's (above): the ontology IRI's annotation triples, by the same query, so
   `owl:imports` and `owl:versionIRI`, which aren't annotations, aren't in it. Its failure fails only the panel. A
   property's many values are folded, as on an entity page (U-58). Its properties come in the entity page's order but
@@ -2975,6 +3040,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | `iri?iri=…` | Fallback entity URLs (Q1b) |
 | `hash?path=…&fragment=…` | The page for a hash URL's path and fragment, for the hash-IRI script ([2.3](#23-iri--url-mapping), Lookup); marked `noindex`, as its pages are at their hash URLs |
 | `load-progress` | The "loading" page's progress, an HTML fragment its htmx polls (below); marked `noindex`. Public, so it shows only what the page shows; a poll that finds the site would no longer serve "loading" gets `HX-Refresh`, which reloads the page (P-55) |
+| `download/{version}`, `download/{version}.gz` | _(P-61)_ A version of the ontology to download (U-37): `ontology` (the one served), `upload`, `converted` or `reasoned`; plain, or gzipped. Public, with no token, like the home page, and in the API's docs; 404 with JSON `{"detail": …}` for a version the load doesn't have, or whose file is gone. Streamed from the jobs volume, with `ETag` and `Last-Modified` from the generation and load time, `HEAD`, and ranges where the file is on disk. See [2.4](#24-load-pipeline), Downloads |
 | `usage-count?iri=…` | An entity's Usage tab label with its count, "Usage (128)", which its page fetches once it renders ([2.8](#28-entity-pages)); marked `noindex`; a 404 for an IRI with no entity (P-27b) |
 | `static/…` | CSS, htmx, hash-IRI script, page-tabs, tree and search-box scripts |
 | `admin/…` | Upload, status, admin list, sign-in and sign-out |
@@ -3017,7 +3083,7 @@ parents and children mean.
 | Path | Returns | Access |
 | --- | --- | --- |
 | `api/v1/info` | browl's name and version (`browl.__version__`) | Public |
-| `api/v1/ontology` | The home page's metadata (U-1) | Public |
+| `api/v1/ontology` | The home page's metadata (U-1), with the versions to download and their links (U-37) | Public |
 | `api/v1/docs`, `api/v1/openapi.json` | Swagger UI and the OpenAPI schema of the `api/v1/` routes only | Public |
 | `api/v1/entity?iri=…` | The page header: IRI, CURIE, display name, entity types, equivalent entities | API |
 | `api/v1/entity/annotations?iri=…` | The annotations panel, grouped by property, with axiom annotations (P-49) | API |
@@ -3283,6 +3349,7 @@ go into this document.
 | P-49 | Axiom annotations inline, in muted bordered boxes, after the annotation value or axiom they annotate: on the Overview's panels and every Usage tab line (2.8) | U-35 | P-16, P-27 | Done | [#163](https://github.com/jclerman/browl/issues/163) |
 | P-51 | Pages for every annotation property the ontology uses, declared or not: built-ins without a flag, other undeclared ones marked and warned about at load; links to them from the annotations panel, the Usage tab, search and the API; measure pre-caching and the Usage tab on NCBITaxon, where `rdfs:label` is on about 3 M classes (2.3, 2.5, 2.8) | U-2, U-55 | P-10, P-16, P-27 | Done | [#243](https://github.com/jclerman/browl/issues/243) |
 | P-57 | Fold long lists: an annotation property's many values, on the home page and entity pages, and the home page's prefixes and imports, the dropped imports never; native `<details>`, the rest in the page; home panels in two columns, the annotations alone on the right, the well-known ones first, each panel as tall as its content (2.8) | U-1, U-58 | P-16, P-17 | Done | [#283](https://github.com/jclerman/browl/issues/283) |
+| P-61 | Download the served ontology from the home page, and each version its load kept (upload, an OFN upload's Turtle, the reasoned ontology), from stable URLs under the reserved prefix: streamed from disk, each also gzipped on request, a plain file's gzipped form written once per generation by its first download; listed by the API's `ontology` route (2.4, 2.8, 2.13) | U-37 | P-17, P-33 | Done | [#288](https://github.com/jclerman/browl/issues/288) |
 
 ### Phase 5: Search, caching, auth
 
@@ -3319,8 +3386,8 @@ go into this document.
 
 ### Later
 
-Requirements marked **Later** (U-20, U-22–U-25, U-33, U-34, U-36–U-41, U-43, U-49, U-51–U-54, A-8, A-9, O-12) are not yet
-broken into work items.
+Requirements marked **Later** (U-20, U-22–U-25, U-33, U-34, U-36, U-38–U-41, U-43, U-49, U-51–U-54, A-8, A-9, O-12) are
+not yet broken into work items.
 The exception is N-6, whose work item is written down so per-page code keeps it in mind (2.1):
 
 | ID | Work item | Delivers | Depends on | Status | Tracking |
@@ -3334,7 +3401,7 @@ Later requirements add features not yet offered by existing ontology browsers, b
 the load pipeline, and serving one ontology at a time. In rough priority order:
 
 1. Usage tab filters (U-34).
-2. SPARQL endpoint and download (U-36, U-37).
+2. SPARQL endpoint (U-36). Download (U-37) is done (P-61).
 3. Relation trees (U-38, O-12). Unlike OLS4's, their edges also come from equivalence definitions (below).
 4. Inferred axioms and their explanations (U-39, U-40).
 5. Similar classes by ontology structure (U-41). OLS4 offers similarity from text embeddings of labels and synonyms

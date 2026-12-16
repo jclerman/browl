@@ -5,6 +5,7 @@ For anyone browsing an ontology on a browl site. No account or sign-in is needed
 **Contents:**
 
 - [The home page](#the-home-page)
+- [Downloading the ontology](#downloading-the-ontology)
 - [The navigation bar](#the-navigation-bar)
 - [Entity pages](#entity-pages)
 - [Hierarchy trees](#hierarchy-trees)
@@ -16,8 +17,9 @@ For anyone browsing an ontology on a browl site. No account or sign-in is needed
 ## The home page
 
 The ontology's own page: its title, IRI and version, whether a reasoner was applied, and which, when it was loaded, how
-many classes and properties of each kind it has, how many axioms and triples, its annotations, the CURIE prefixes the
-site uses, and its imports. An import that couldn't be loaded is listed in
+many classes and properties of each kind it has, how many axioms and triples, links to download it
+([Downloading the ontology](#downloading-the-ontology)), its annotations, the CURIE prefixes the site uses, and its
+imports. An import that couldn't be loaded is listed in
 red, with the reason, as its entities are missing from the site.
 
 In a wide window, the annotations take the right-hand column, with the well-known ones first: title, description,
@@ -35,6 +37,41 @@ They still have pages, marked "undeclared", as OWL 2 DL requires them to be decl
 The site's root, `/`, goes to the home page, unless one of the ontology's entities has that URL.
 
 ![The home page of a small demo ontology, the Companion Animals Ontology: its IRI, version, reasoner, entity and axiom counts, annotations, prefixes and imports](screenshots/home.png)
+
+## Downloading the ontology
+
+The home page's **Download** links get the ontology as the site serves it, and any other version kept from its load,
+each with its file name, format and size:
+
+- **The served ontology**, first: after reasoning, if a reasoner was applied (Turtle, its name ending in
+  `-reasoned.ttl`); otherwise the file the admin uploaded.
+- **As uploaded**, if a reasoner changed it: the admin's file, in its own format, gzipped (`.gz`) if it was uploaded
+  that way.
+- **Converted from OWL Functional Syntax**, for an `.ofn` upload: the same ontology in Turtle, as the site loaded it.
+
+The files don't include the ontology's imports: they list them, as the home page's Imports panel does.
+
+Programs can download from fixed addresses, under `/_browl/download/`:
+
+| Address | What it gets |
+| --- | --- |
+| `/_browl/download/ontology` | The served ontology: the same address whatever is loaded |
+| `/_browl/download/upload` | The file as uploaded |
+| `/_browl/download/converted` | An `.ofn` upload in Turtle; "not found" for any other upload |
+| `/_browl/download/reasoned` | The reasoned ontology; "not found" if no reasoner was applied |
+
+Add `.gz` to any of them (`/_browl/download/ontology.gz`) for the file gzipped; an upload that was gzipped is then
+exactly the file uploaded. Without `.gz`, a client that accepts gzip, such as a browser, gets the file compressed on the
+way and saves it plain. The API's `ontology` route (`/_browl/api/v1/ontology`) lists the versions there are, with
+their addresses, formats and sizes. For example:
+
+```sh
+curl -OJ https://your.site/_browl/download/ontology.gz
+```
+
+The addresses answer `HEAD`, and range requests, so an interrupted download can resume (`curl -C -`), except the first
+time a file's gzipped form is asked for, when it's compressed as it's sent. While a new ontology is loading, they get
+the "loading" page instead.
 
 ## The navigation bar
 
