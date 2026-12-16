@@ -2673,6 +2673,11 @@ too (P-38), and the JSON API's (P-33).
   high, the hover tint's square; it takes clicks a half indent further left, over the indent, and across the gaps
   between rows, so it's easier to hit without widening the indent. Chosen over the text glyphs ▸ and ▾, which were
   small and looked unlike a control.
+- **Indent guides** (#290): an open node's children hang from a faint 1px line down from the middle of its toggle, so
+  a deep row's ancestors can be followed up, on the tree pages and in the hierarchy column. It's the group's left
+  border, set within the indent, so nothing moves, in `--muted` at 35%, 1.6 / 1.9:1 on a card (light / dark); in
+  forced-colors mode, `GrayText`. Decorative only. The guides of the levels above a stuck row run on beside it, and
+  those below scroll under it, covered by its background.
 - **Cards**: structure comes from surfaces, type and spacing rather than nested borders. What's read sits on a card, a
   surface a little lighter than the page, with a faint edge drawn inside it (`--card-ring`, an inset outline that
   scrolling parents can't clip and that takes no room) and shadow (`--card-shadow`) but no border, radius `--radius-lg`;

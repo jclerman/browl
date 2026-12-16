@@ -4106,6 +4106,44 @@ def test_tree_toggle(page: Page, trees: LiveServer) -> None:
     expect(chevron).to_have_css("rotate", "none")
 
 
+def guide_offset(toggle: Locator) -> float:
+    """Return how far right of the middle of an open node's toggle its group's indent guide's middle is."""
+    return toggle.evaluate(
+        """(toggle) => {
+            const group = toggle.closest("li").querySelector(':scope > [role="group"]');
+            const line = group.getBoundingClientRect().left + parseFloat(getComputedStyle(group).borderLeftWidth) / 2;
+            const at = toggle.getBoundingClientRect();
+            return line - (at.left + at.width / 2);
+        }"""
+    )
+
+
+def test_tree_guides(page: Page, trees: LiveServer) -> None:
+    """Check that an open node's children hang from an indent guide under the middle of its toggle (#290).
+
+    So on a tree page and in the hierarchy column, and a stuck row covers the guides of what scrolls under it.
+    """
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
+    for name in ("Top", "Big"):
+        assert abs(guide_offset(tree_toggle(page, name))) < 0.5
+    top = page.locator(".tree-row", has=tree_item(page, "Top"))
+    big_guide = box(tree_toggle(page, "Big"))
+    page.mouse.wheel(0, 400)
+    page.wait_for_function("() => window.scrollY >= 400")
+    at = box(top)
+    covering = page.evaluate(
+        "([x, y]) => document.elementFromPoint(x, y).closest('.tree-row')?.textContent",
+        [big_guide["x"] + big_guide["width"] / 2, at["y"] + at["height"] / 2],
+    )
+    assert covering is not None
+    assert "Top" in covering
+    page.goto(f"{trees.url}/Left")
+    toggles = hierarchy_column(page).locator('.tree-toggle:has(+ [aria-expanded="true"])').all()
+    assert toggles
+    for toggle in toggles:
+        assert abs(guide_offset(toggle)) < 0.5
+
+
 def test_tree_keyboard(page: Page, trees: LiveServer) -> None:
     """Check the WAI-ARIA tree pattern's keys: up, down, Home and End move; right opens, then enters; left leaves.
 
