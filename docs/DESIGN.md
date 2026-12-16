@@ -529,13 +529,12 @@ the files are the ones the load kept.
   ran, else the file as uploaded. For an OFN upload that's the OFN, not `converted.ttl`: it's the same ontology, the one
   the admin chose, and `converted.ttl` is a file the OWLAPI wrote, offered as its own version. Its URL stays the same
   from load to load, so it's the one to link to. A version the load doesn't have (`reasoned` without a reasoner,
-  `uploaded-turtle` for an RDF upload), or whose file is gone, is 404, with a JSON `{"detail": …}` saying which. A file
-  that's a symlink, or off the jobs volume, isn't served, as the stages don't load one (`check_job_file`); nor is a
-  `downloads/` directory that's a symlink read or written; and a file compressed or decompressed as it's sent is
-  opened with `O_NOFOLLOW`. Only the app writes the jobs' directories (2.4, "The sandbox"), so these are defense in
-  depth, and a file sent from disk uses Starlette's `FileResponse` as it is, without overriding its private methods
-  to refuse a symlink swapped in since the check. A gzipped upload is looked for first: a plain file beside it is the
-  reasoning stage's decompressed copy, left if the app stopped before deleting it.
+  `uploaded-turtle` for an RDF upload), or whose file is gone, is 404, with a JSON `{"detail": …}` saying which. As
+  defense in depth, since only the app writes the jobs' directories (2.4, "The sandbox"), a file that's a symlink or
+  off the jobs volume isn't served (`check_job_file`), a `downloads/` directory that's a symlink is neither read nor
+  written, and a file compressed or decompressed as it's sent is opened with `O_NOFOLLOW`. A gzipped upload is looked
+  for first: a plain file beside it is the reasoning stage's decompressed copy, left if the app stopped before
+  deleting it.
 - **Imports** aren't bundled: a version keeps its `owl:imports`, which the home page lists. Merging them in, and
   converting a version to another syntax on request (closer to U-23's content negotiation), are out of scope; so are
   earlier generations' files, which each upload deletes, and downloads during a load, when the site serves "loading"
@@ -543,86 +542,81 @@ the files are the ones the load kept.
 - **Names:** `Content-Disposition` names the file from the last path segment of the ontology's IRI
   (`browl.download.download_name`), so Uberon's upload is `uberon.owl` and pizza's reasoned ontology
   `pizza-reasoned.ttl`; marking the reasoned one keeps it from being saved over the upload. The upload keeps the
-  segment's suffix if that names its syntax (`.owl` for RDF/XML), else each version gets its syntax's (`.ttl`,
-  `.rdf`, `.ofn`). A segment that isn't a plain file name (letters, digits, `.`, `_` and `-`, at most 100) gives
-  `ontology`, so the header needs no escaping. `Content-Type` is the syntax's: `text/turtle`,
-  `application/rdf+xml`, or `text/owl-functional`, as OWL 2 names it.
+  segment's suffix if that names its syntax (`.owl` for RDF/XML), else each version gets its syntax's (`.ttl`, `.rdf`,
+  `.ofn`). A segment that isn't a plain file name (letters, digits, `.`, `_` and `-`, at most 100) gives `ontology`, so
+  the header needs no escaping. `Content-Type` is the syntax's: `text/turtle`, `application/rdf+xml`, or
+  `text/owl-functional`, as OWL 2 names it.
 - **Gzip:** each version has a gzipped form, its path ending in `.gz` (`download/uploaded.gz`): `application/gzip`, its
-  name ending in `.gz`. A gzipped upload's is the file as uploaded, byte for byte, so the home page links it there.
-  The plain form is sent gzipped, with `Content-Encoding: gzip`, to a client whose `Accept-Encoding` names gzip
-  with a quality above 0 (browsers, and HTTP libraries, which undo it); its `Vary: Accept-Encoding` says so. A client
-  that doesn't accept gzip gets a gzipped upload decompressed as it's sent. The explicit `.gz` form exists because
-  `Content-Encoding` is undone by the client: a program that wants the gzipped file itself, to store or pass on,
-  can't get it that way, and one that doesn't decompress (curl without `--compressed`) would save gzip under the
-  plain name if it were sent unasked.
+  name ending in `.gz`. A gzipped upload's is the file as uploaded, byte for byte, so the home page links it there. The
+  plain form is sent gzipped, with `Content-Encoding: gzip`, to a client whose `Accept-Encoding` names gzip with a
+  quality above 0 (browsers, and HTTP libraries, which undo it); its `Vary: Accept-Encoding` says so. A client that
+  doesn't accept gzip gets a gzipped upload decompressed as it's sent. The explicit `.gz` form exists because
+  `Content-Encoding` is undone by the client: a program that wants the gzipped file itself, to store or pass on, can't
+  get it that way, and one that doesn't decompress (curl without `--compressed`) would save gzip under the plain name
+  if it were sent unasked.
 - **Single members:** a gzipped upload is sent as stored with `Content-Encoding` only if it's one gzip member with no
-  padding after it, as the upload records (`Gunzip.single_member`, `job.single_gzip_member`). Many HTTP clients
+  padding after it, as the job state records (`Gunzip.single_member`, `job.single_gzip_member`). Many HTTP clients
   (browsers among them) decode only a first member and drop the rest without an error, so an upload of several
-  (`bgzip`, `cat a.gz b.gz`), which browl accepts, would arrive cut short. Any other gzipped upload, and one whose
-  job state doesn't record it, is compressed afresh, as a plain file is (below). Its `.gz` form is still the file as
-  uploaded: nothing decodes `application/gzip`.
+  (`bgzip`, `cat a.gz b.gz`), which browl accepts, would arrive cut short. Any other gzipped upload is compressed
+  afresh, as a plain file is (below). Its `.gz` form is still the file as uploaded: nothing decodes `application/gzip`.
 - **Compressing once:** a version's gzipped bytes, when they aren't the upload's, are written once per generation, to
-  `downloads/{file}.gz` in the generation's directory, by the first `GET` for them, before it's answered: compressed in
-  1 MiB chunks (gzip's default level, 6; a header with no name or time, so every run gives the same bytes) to a
-  temporary file, renamed into place, synced, once complete. That request, and any others for the copy that come
-  meanwhile to the same process, wait for it, then get the file, with its length and ranges. The wait is a few seconds
-  for a large ontology (about 6 s of a core for NCBITaxon's 1.56 GB of Turtle, [P-29a
-  findings](../research/P-29a/README.md)), once; compressing at load time would charge it to every load. Writing before
-  sending, not while, keeps a client that reads slowly from holding up the copy. Without room on the jobs volume for a
-  file as large as the source, besides the upload's margin (`FREE_SPACE_MARGIN_BYTES`), or if the write fails (a full
-  disk), the version is compressed as it's sent, and a later request tries the copy again. A writer holds its temporary
+  `downloads/{file}.gz` in the generation's directory, by the first `GET` for them, before it's answered, so a client
+  that reads slowly can't hold up the copy: compressed in 1 MiB chunks at gzip's default level, 6, with a header with
+  no name or time, so every run gives the same bytes, to a temporary file renamed into place, synced. Requests for it
+  that come meanwhile to the same process wait for that write; each then gets the file, with its length and ranges. The
+  wait is once per generation, a few seconds for a large ontology (about 6 s of a core for NCBITaxon's 1.56 GB of
+  Turtle, [P-29a findings](../research/P-29a/README.md)), which compressing at load time would charge every load.
+  Without room for a file as large as the source, besides the upload's margin (`FREE_SPACE_MARGIN_BYTES`), or if the
+  write fails, the version is compressed as it's sent, and a later request tries again. A writer holds its temporary
   file locked (`flock`), so each write's start removes those a process killed mid-write left unlocked. `HEAD` writes
   nothing. Compressing and decompressing run in threads of their own (4, `STREAM_THREADS`), not those pages use. The
-  copies go with the generation's other files when the next upload deletes them. Decompressing is cheap, so a gzipped
-  upload's plain form isn't kept.
-- **Streaming and headers:** files are streamed, never read into memory whole: Starlette's `FileResponse` for a file
-  on disk, in 64 KiB chunks, with `Content-Length`, `Accept-Ranges` and range requests (`If-Range` included). A
-  version compressed or decompressed as it's sent (a gzipped upload's plain form, to a client that doesn't take gzip,
-  or a gzipped form without room for its copy) has neither, and its `HEAD` sends the headers without compressing
-  anything. It's read in 64 KiB chunks too, so each holds up to about 0.5 MB, with zlib's state, while its client
-  reads; at most `MAX_DOWNLOAD_STREAMS` (32) are sent at once, so stalled clients can't pin memory without bound, and
-  more get 503 with `Retry-After`. `Last-Modified` is the load's start. `Cache-Control: no-cache` has a client check
-  the validators before reusing a copy, as a new load can come at any time.
+  next upload deletes the copies with the generation's other files. A gzipped upload's plain form isn't kept:
+  decompressing is cheap.
+- **Streaming and headers:** files are streamed, never read into memory whole: Starlette's `FileResponse` for a file on
+  disk, in 64 KiB chunks, with `Content-Length`, `Accept-Ranges` and range requests (`If-Range` included). A version
+  compressed or decompressed as it's sent (a gzipped upload's plain form, to a client that doesn't take gzip, or a
+  gzipped form without room for its copy) has neither, and its `HEAD` sends the headers without compressing anything.
+  It's read in 64 KiB chunks too, so it holds up to about 0.5 MB, with zlib's state, while its client reads; at most
+  `MAX_DOWNLOAD_STREAMS` (32) are sent at once, so stalled clients can't pin memory without bound, and more get 503
+  with `Retry-After`. `Last-Modified` is the load's start. `Cache-Control: no-cache` has a client check the validators
+  before reusing a copy, as a new load can come at any time.
 - **Hashes:** the SHA-256 of each file kept to download is computed once per load, never per request, and stored with
   the job state (`job.sha256`, a JSON object keyed by the file's name in the generation's directory;
-  `JobContext.sha256`). The upload is hashed as it streams to disk, as stored, gzipped or not; a gzipped upload's
-  decompressed content is hashed too, from the decompression that already counts its size (`Gunzip`), so it costs no
-  second pass over the file, and it's keyed by the name without `.gz`. `converted.ttl` is hashed at the end of the
-  imports stage, and `reasoned.ttl` at the end of the reasoning stage, each read once more in 1 MiB chunks
-  (`file_sha256`): about 1–2 GB/s, a few seconds for NCBITaxon's reasoned Turtle. A rebuild after a restart keeps them,
-  as it writes none of these files. A gzipped copy browl writes isn't hashed: its bytes follow from the file's (below).
-  At startup, before the app serves anything, the worker that takes the job lock hashes any kept file of the served
-  load whose hash the job state lacks (`download.kept_hashes`), as for a load stored before schema version 12 (by
-  0.2.1), and records it: a gzipped upload in one pass, which also records whether it's one gzip member. A file it
-  can't read is tried again at the next start, and a failure is logged without stopping the app. With several server
-  workers, an upload is refused meanwhile, as the job lock is held. A download whose hash the state lacks, as in a
-  worker that read the state before it was recorded, is sent without it (no `Repr-Digest`, and `FileResponse`'s own
-  `ETag`), with a warning; the home page then offers it without a hash. The job state is the latest job's alone, so
-  after a later job fails, the served load's hashes can't be recorded; the site isn't available then anyway.
+  `JobContext.sha256`). The upload is hashed as it streams to disk, and a gzipped one's decompressed content too, from
+  the decompression that already counts its size (`Gunzip`), keyed by the name without `.gz`. `converted.ttl` and
+  `reasoned.ttl` are hashed at the end of their stages, read once more (`file_sha256`, about 1–2 GB/s). A rebuild keeps
+  them; a gzipped copy browl writes isn't hashed, as its bytes follow from the file's. At startup, before the app
+  serves anything, the worker that takes the job lock hashes each kept file of the served load whose hash the job state
+  lacks, as for a load stored before schema version 12 (by 0.2.1), and records it (`download.kept_hashes`), with
+  whether a gzipped upload is one gzip member, from the same pass. A file it can't read is tried again at the next
+  start; a failure is logged, and the app starts all the same. With several server workers, an upload is refused
+  meanwhile, as the job lock is held. A download whose hash the state lacks, as in a worker that read the state before
+  it was recorded, is sent without it (no `Repr-Digest`, and `FileResponse`'s own `ETag`), with a warning, and the home
+  page offers it without one. The job state is the latest job's alone, so after a later job fails, the served load's
+  hashes can't be recorded; the site isn't available then anyway.
 - **`ETag`s:** each is a strong tag naming the exact bytes sent, so a load that keeps a file with the same bytes keeps
   its tag, and a client's copy stays current across loads: a file sent as stored has its SHA-256 (`"<sha256>"`); bytes
   browl compresses, in a `.gz` form or with `Content-Encoding`, have the SHA-256 of what it compresses and `+gzip`
   (`"<sha256>+gzip"`); a gzipped upload sent decompressed has its decompressed content's (so a plain upload of the
-  same content has the same tag). Every representation of a URL so has its own tag, and the same bytes at two URLs
-  (a `.gz` form, and its plain form with `Content-Encoding`) have the same one. `+gzip` needs compressing to be
-  deterministic, so it is: a fixed level and header, from zlib. A zlib upgrade that changed its output could make a
-  tag name other bytes only for a stream whose copy couldn't be kept. When the sent bytes are a file's own,
-  `Repr-Digest` (RFC 9530) gives their SHA-256 too, for a client to check.
+  same content has the same tag). Every representation of a URL so has its own tag, and the same bytes at two URLs (a
+  `.gz` form, and its plain form with `Content-Encoding`) have the same one. `+gzip` needs compressing to be
+  deterministic, so it is: a fixed level and header, from zlib, whatever the chunks. When the sent bytes are a file's
+  own, `Repr-Digest` (RFC 9530) gives their SHA-256 too, for a client to check.
 - **304 Not Modified:** for every version and form, `GET` and `HEAD`, a request whose `If-None-Match` matches the `ETag`
   gets 304, with no body and the 200's `ETag`, `Last-Modified`, `Cache-Control` and `Vary`. The check is Starlette's
   (`StaticFiles.is_not_modified`), so browl parses no header itself: `If-None-Match` takes precedence over
   `If-Modified-Since`, as RFC 9110 says; `*` matches; a list matches if any tag does, compared weakly (`W/` ignored);
-  several `If-None-Match` lines are joined into one list. `If-Modified-Since` matches if it's no earlier than the load's
-  start. The check comes after the file is found (a `stat`), before it's opened or any compression starts. `If-Range` is
-  `FileResponse`'s, so it compares the new tags.
+  several `If-None-Match` lines are joined into one list. `If-Modified-Since` matches if it's no earlier than the
+  load's start. The check comes after the file is found (an `lstat`), before it's opened or any compression starts.
+  `If-Range` is `FileResponse`'s, so it compares the new tags.
 - **Published hashes:** the API's `ontology` route gives each version's `sha256`, of its plain form, and a gzipped
   upload's `gzip_sha256`, of its `.gz` form, the file as uploaded: only for bytes a client receives exactly (a plain
   file's `.gz` form is the server's compression, so it isn't published). The home page shows the hash of the file each
   link gets, folded under a "SHA-256" summary under the link, the hash selected whole by a click, to copy.
-- **Access:** public, as the home page is, with no token; gated as pages are, so while a load runs, a download gets
-  the "loading" page (U-16). The API's `ontology` route lists the versions that exist, as the home page does, with
-  their links, syntax, media type, size and hashes, and the routes are in the API's docs, though not under `api/v1/`:
-  they serve files, not JSON, and their URLs needn't change with the API's version.
+- **Access:** public, as the home page is, with no token; gated as pages are, so while a load runs, a download gets the
+  "loading" page (U-16). The API's `ontology` route lists the versions that exist, as the home page does, with their
+  links, syntax, media type, size and hashes, and the routes are in the API's docs, though not under `api/v1/`: they
+  serve files, not JSON, and their URLs needn't change with the API's version.
 
 **Progress** (P-31). The job state records when the current stage started, how long each stage that ended took, and what
 the running stage is doing: a short `detail`, and how far it has got (`fraction`, 0 to 1) when it can tell. Ready has no

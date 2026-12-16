@@ -677,10 +677,10 @@ async def imports_stage(context: JobContext, allowed: AddressCheck | None = None
     """Fetch the upload's imports, recursively, and write the catalog that maps every one of them to a local file.
 
     Sets the context's `catalog`, `imports` and `import_files`, and `converted` for an OFN upload, and its SHA-256
-    (`JobContext.sha256`), for its download; the triples in each
-    RDF file read (`JobContext.triple_counts`), and the annotation properties the files declare
-    (`JobContext.declared_annotation_properties`). An import that can't be fetched or read, or is past a limit, is
-    dropped, and listed as such. Reports the document being fetched or read, and the count so far.
+    (`JobContext.sha256`), for its download; the triples in each RDF file read (`JobContext.triple_counts`), and the
+    annotation properties the files declare (`JobContext.declared_annotation_properties`). An import that can't be
+    fetched or read, or is past a limit, is dropped, and listed as such. Reports the document being fetched or read, and
+    the count so far.
 
     Args:
         context: The job.

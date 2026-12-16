@@ -151,9 +151,8 @@ CURIE or IRI (`matched_by`).
 
 `info` (browl's version), `ontology` (the home page's data, with the ontology's downloads) and the docs are public, as
 are the downloads themselves, under `/_browl/download/` ([Downloading the ontology](user.md#downloading-the-ontology)),
-which the docs list too. The other routes need an API
-token, sent as `Authorization: Bearer` and the token, or an admin signed in (so the docs' **Try it out** works for
-you):
+which the docs list too. The other routes need an API token, sent as `Authorization: Bearer` and the token, or an admin
+signed in (so the docs' **Try it out** works for you):
 
 ```sh
 curl -H "Authorization: Bearer browl_…" "https://your.site/_browl/api/v1/entity?iri=http://purl.obolibrary.org/obo/UBERON_0000948"

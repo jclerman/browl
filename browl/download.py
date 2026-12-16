@@ -655,7 +655,7 @@ async def _gzipped(
 ) -> Response:
     """Return a version gzipped: the file `as_stored`; else its gzipped copy, written first if it isn't yet (`_copy`).
 
-    If the copy isn't kept, as without room for it, the version is compressed as it's sent; so is it for `HEAD`, which
+    If the copy isn't kept, as without room for it, the version is compressed as it's sent, as it is for `HEAD`, which
     writes nothing.
     """
     if as_stored:

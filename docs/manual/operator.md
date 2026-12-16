@@ -65,9 +65,9 @@ derived database. [DESIGN.md](../DESIGN.md#data-and-persistence) has the details
   Fuseki's store is memory-mapped, so spare memory makes pages faster.
 - **Disk**, roughly: on the jobs volume, the upload (up to 20 GB by default), its fetched imports, and the reasoner's
   output, which can be much larger, with 1 GB to spare, and a gzipped copy of each file downloaded gzipped, 6–30×
-  smaller than it; on the fuseki volume, the TDB2 store, a few times the
-  ontology's Turtle size (3.7 GB for NCBITaxon), twice over while a new upload replaces it; and on the data volume, the
-  derived databases, also twice over during a load.
+  smaller than it; on the fuseki volume, the TDB2 store, a few times the ontology's Turtle size (3.7 GB for NCBITaxon),
+  twice over while a new upload replaces it; and on the data volume, the derived databases, also twice over during a
+  load.
 
 ## Deploying with Docker Compose
 

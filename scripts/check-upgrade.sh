@@ -2,10 +2,11 @@
 # Checks an upgrade from the latest release (P-64): starts its published images with its own packaged compose file,
 # loads the demo ontology with ELK, then switches the same Compose project, volumes kept, to the images under test with
 # this checkout's packaged compose file, and checks that the ontology is still served, with a download whose ETag is
-# its SHA-256, and that a new upload, reasoned in the sandbox, loads. Usage: scripts/check-upgrade.sh TAG PORT: TAG names the images under test,
-# ghcr.io/jclerman/browl:TAG and ghcr.io/jclerman/browl-fuseki:TAG, which must be present locally; PORT is the app's
-# host port. The release is the one GitHub marks latest (not a draft or pre-release), found with gh. It removes its
-# Compose project and volumes at the end, so it stops if they exist already. CI runs it after a push to main.
+# its SHA-256, and that a new upload, reasoned in the sandbox, loads. Usage: scripts/check-upgrade.sh TAG PORT: TAG
+# names the images under test, ghcr.io/jclerman/browl:TAG and ghcr.io/jclerman/browl-fuseki:TAG, which must be present
+# locally; PORT is the app's host port. The release is the one GitHub marks latest (not a draft or pre-release), found
+# with gh. It removes its Compose project and volumes at the end, so it stops if they exist already. CI runs it after a
+# push to main.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
