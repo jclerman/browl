@@ -5,6 +5,7 @@ import errno
 import gzip
 import hashlib
 import io
+import logging
 import os
 import random
 import shutil
@@ -231,11 +232,11 @@ def test_upload_replaces(client: TestClient, app: FastAPI, data_dir: Path) -> No
 
 
 def test_upload_despite_leftovers(
-    client: TestClient, app: FastAPI, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, app: FastAPI, data_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Check that an earlier upload's file that can't be removed, as a download may be writing one, fails nothing.
 
-    The next upload removes it.
+    It's logged (C4), and the next upload removes it.
     """
     leftover = data_dir / UPLOADS_DIR / "7"
     (leftover / "downloads").mkdir(parents=True)
@@ -247,10 +248,12 @@ def test_upload_despite_leftovers(
         remove(path)
 
     monkeypatch.setattr(browl.upload, "remove_entry", busy)
-    post(client)
+    with caplog.at_level(logging.WARNING, logger="browl.upload"):
+        post(client)
     finish(client, app)
     assert app.state.jobs.state.stage is Stage.READY
     assert leftover.is_dir()
+    assert f"Couldn't remove all of {leftover}; the next upload tries again" in caplog.messages
     monkeypatch.setattr(browl.upload, "remove_entry", remove)
     post(client)
     finish(client, app)
