@@ -5,19 +5,15 @@ Spike for [#299](https://github.com/jclerman/browl/issues/299). Is
 ELK and HermiT, and is it faster, in similar or less memory? SABRINA is a SROIQ(D) (OWL 2 DL) reasoner written in Lean
 4, with soundness and completeness proved in Lean. It's a standalone command, not an OWLAPI or ROBOT plugin.
 
-**Version tested: SABRINA commit
-[`106a460`](https://github.com/TheHugoHypothesis/sabrina-reasoner/commit/106a4600a7dffea1724164a6bb47d600310142a2)
-(2026-12-14, one commit after v1.4.8).** SABRINA is under very active development, with three releases in the three
-days before this study and v1.4.9 since, so these findings may not hold for later versions. Uberon was also rerun
-with [v1.4.9](https://github.com/TheHugoHypothesis/sabrina-reasoner/releases/tag/v1.4.9) (commit `6fda5ef`,
-2026-12-15); the other results are from `106a460` only.
+**Version tested: SABRINA [v1.4.9](https://github.com/TheHugoHypothesis/sabrina-reasoner/releases/tag/v1.4.9)**
+(commit `6fda5ef`, 2026-12-15). SABRINA is under very active development, with several releases a week, so these
+findings may not hold for later versions.
 
 HermiT ran through ROBOT built from the branch
 [`option-to-configure-hermit-strategy`](https://github.com/jclerman/robot/tree/option-to-configure-hermit-strategy)
 (jclerman/robot@5efe3ef), which adds the `--reasoner` values `hermit-creation-order` (HermiT's default) and
 `hermit-individual-reuse`. Every HermiT run logged the strategy it used (`HermiT existential strategy: …`), and it was
-always the one asked for. An earlier round (cl-basic, the ELK runs, SABRINA's Uberon run) used stock ROBOT v1.9.11
-from S-2.
+always the one asked for. ROBOT's cl-basic runs and its ELK runs on DOID used stock ROBOT v1.9.11 from S-2.
 
 ## Conclusion
 
@@ -26,14 +22,16 @@ from S-2.
 - **Correctness: as good as HermiT.** Its class hierarchies matched HermiT's exactly on cl-basic and DOID, with both
   HermiT strategies. On DOID it found 19 subclass links ELK misses, because they're outside the EL profile; HermiT
   found the same 19.
-- **Resources on DOID: about 4× faster than HermiT, 4–7× less memory, about 8× less CPU.** ROBOT's figures include
+- **Resources on DOID: about 4.5× faster than HermiT, 4–7× less memory, about 9× less CPU.** ROBOT's figures include
   JVM startup and writing the output, a large share on inputs this small.
-- **Uberon: no answer from SABRINA.** `106a460` stalled in saturation for 23 minutes on one core (it was asked for
-  8), at 3 GB and still growing. v1.4.9 got through saturation in 53 s, but ran out of the 6 GB container 1.5 minutes
-  in, while checking classes one at a time. ELK classifies Uberon in about 13 s in 0.65 GB (S-2).
+- **Uberon: no answer from SABRINA.** It got through saturation in 53 s, but ran out of the 6 GB container 1.5
+  minutes in, while checking classes one at a time. ELK classifies Uberon in about 13 s in 0.65 GB (S-2).
 - **Its output can't replace `reasoned.ttl` as is.** It drops all axiom annotations (the sources and xrefs on
   synonyms and definitions, which browl shows) and most of the ontology header. Using SABRINA would mean taking only
   its inferred links and adding them to the input.
+- **It adds shortcut `subPropertyOf` links, and no option turns that off.** For classes, SABRINA and ROBOT both add
+  only non-shortcut links; for properties, SABRINA writes the whole transitive closure. ROBOT can add inferred
+  property links without shortcuts ([Shortcut links](#shortcut-links-doid)).
 - **Individual reuse doesn't help HermiT on DOID**: the same output, byte for byte, at the same speed or a little
   slower, and about 60% more memory. **On Uberon neither strategy finished**: both ran out of a 5 GB heap, individual
   reuse after 13 minutes and creation order after 1.5. No reasoner here classified Uberon in 6 GB except ELK.
@@ -44,7 +42,7 @@ from S-2.
 
 One fresh container per run (`bench.sh`): 8 CPUs, 6 GB, no swap, no network, on an Apple M3 Mac (arm64). GNU
 `time -v` gives wall time, peak RSS and CPU time (user + system). SABRINA: `sabrina-query --classify --workers 8`,
-built from commit `106a460` with Lean 4.36.0 (the binary has no version flag). ROBOT:
+built from v1.4.9 with Lean 4.36.0 (the binary has no version flag). ROBOT:
 `java -Xmx4g -XX:+ExitOnOutOfMemoryError -jar robot.jar -vv reason --axiom-generators "SubClass EquivalentClass
 ClassAssertion"`. The axiom generators must be one quoted argument; unquoted, ROBOT fails with `UNKNOWN ARG ERROR`.
 
@@ -66,21 +64,21 @@ reasoned files themselves.
 
 | Reasoner | Wall time | Peak RSS | CPU time |
 | --- | --- | --- | --- |
-| SABRINA | 1.85–2.03 s | 0.23–0.24 GB | 2.6–2.9 s |
+| SABRINA | 1.74–1.76 s | 0.22–0.24 GB | 2.4–2.5 s |
 | HermiT, creation order | 7.75–8.18 s | 0.91–0.95 GB | 20.7–22.6 s |
 | HermiT, individual reuse | 8.53–11.84 s | 1.43–1.75 GB | 22.4–28.3 s |
 
-Three runs each, in turn. The earlier round with stock ROBOT gave SABRINA 2.8–3.3 s, HermiT 8–19 s at 1.0–1.4 GB,
-and ELK 8–19 s at 0.7–1.1 GB; SABRINA writing Turtle (`--materialize`) took 2.5 s at 0.26 GB.
+Three runs each. ELK, through stock ROBOT, took 8–19 s at 0.7–1.1 GB. SABRINA writing Turtle (`--materialize`) took
+2.3 s at 0.24 GB.
 
 Hierarchies: 154,501 subsumption pairs over 19,874 classes for SABRINA and both HermiT strategies, with none only on
 one side, and no unsatisfiable or equivalent classes. ELK has 19 fewer pairs.
 
-### cl-basic (earlier round, stock ROBOT)
+### cl-basic (ROBOT: stock v1.9.11)
 
 | Reasoner | Wall time | Peak RSS |
 | --- | --- | --- |
-| SABRINA | 0.26–0.41 s | 0.06 GB |
+| SABRINA | 0.23–0.33 s | 0.06 GB |
 | ELK | 5.9–10.0 s | 0.36–0.39 GB |
 | HermiT | 5.9–11.8 s | 0.59–0.60 GB |
 
@@ -90,8 +88,7 @@ Hierarchies: 41,442 pairs over 3,976 classes for all three, identical.
 
 | Reasoner | Result |
 | --- | --- |
-| SABRINA `106a460` | stopped after about 23 min, no answer: one core, 2.96 GB and growing |
-| SABRINA v1.4.9 | killed by the container out of memory (exit 137) after 1 min 36 s, at 5.98 GB; 222 CPU-s |
+| SABRINA | killed by the container out of memory (exit 137) after 1 min 36 s, at 5.98 GB; 222 CPU-s |
 | HermiT, individual reuse | out of memory (5 GB heap) after 13 min 11 s, 973 CPU-s, mostly on one core |
 | HermiT, creation order | out of memory (5 GB heap) after 1 min 33 s, 218 CPU-s |
 | ELK (S-2) | about 13 s, 0.65 GB |
@@ -102,14 +99,12 @@ HermiT ran with `-Xmx5g` here, so that the heap, not the container, sets the lim
 runs logged the strategy asked for, and both failed in ROBOT's unsatisfiable-class check, which classifies the
 whole ontology, with `Terminating due to java.lang.OutOfMemoryError: Java heap space` (exit status 3).
 
-SABRINA ran on `uberon.ofn` with `--trace`, which logs each stage with its time. Both versions parsed the 98,183
-axioms in 2 s and took the general ("coupled") classifier, over 152,849 concepts. v1.4.9's new modular path for large,
-mostly-EL ontologies wasn't used. `106a460` printed nothing after building the core, so it stalled in saturation, the
-stage SABRINA's roadmap blames for its own `uberon-ext` timeout. v1.4.9, whose changes include a fix that makes
-saturation much faster on large ontologies, got through it in 53 s. But saturation left 50,057 of 56,919 nodes
-undecided, and SABRINA built none of its shared models for them. It ran out of memory seconds into checking them class
-by class, after warming 512 cached models. Docker here had about 8 GB in all, so it wasn't tried with more; memory was
-still rising fast when it was killed.
+SABRINA ran on `uberon.ofn` with `--trace`, which logs each stage with its time. It parsed the 98,183 axioms in 2 s
+and took its general ("coupled") classifier, over 152,849 concepts; its modular path for large, mostly-EL ontologies
+wasn't used. Saturation took 53 s, but left 50,057 of 56,919 nodes undecided, and SABRINA built none of its shared
+models for them. It ran out of memory seconds into checking them class by class, after warming 512 cached models.
+Docker here had about 8 GB in all, so it wasn't tried with more; memory was still rising fast when it was killed.
+SABRINA's own roadmap lists `uberon-ext` as a timeout.
 
 ### Output files (DOID)
 
@@ -129,13 +124,34 @@ SABRINA's `--materialize` Turtle against ROBOT's `reasoned.ttl`, from `compare_o
 - SABRINA adds 17 `subPropertyOf` links, all between object properties from RO. Each follows from a chain of 2 or 3
   asserted ones, for example `has symptom` → `has phenotype` → `has phenotype or disease`. Together with the asserted
   links, they make the whole transitive closure of the property hierarchy, except for the trivial links to
-  `owl:topObjectProperty`. HermiT entails them too, but ROBOT writes none: its axiom generators here cover classes
-  only, and ROBOT drops redundant axioms.
+  `owl:topObjectProperty`.
+
+### Shortcut links (DOID)
+
+A shortcut is a link already implied by a longer path. Ideally a reasoner adds the inferred links that aren't
+shortcuts, and no shortcuts. `count_shortcuts.py` counts them; ROBOT was also run with the `SubObjectProperty` axiom
+generator added (`"SubClass EquivalentClass SubObjectProperty"`).
+
+| Output | New `subClassOf` (shortcuts) | New `subPropertyOf` (shortcuts) | Asserted shortcuts |
+| --- | --- | --- | --- |
+| ROBOT + HermiT, class generators only | 11 (0) | 0 (0) | 188 `subClassOf` removed, 2 `subPropertyOf` kept |
+| ROBOT + HermiT, with `SubObjectProperty` | 11 (0) | 0 (0) | the same |
+| ROBOT + ELK, with `SubObjectProperty` | 0 (0) | 0 (0) | the same |
+| SABRINA `--materialize` | 11 (0) | **17 (17)** | all kept |
+| SABRINA `--materialize --inferred-only` | 11 (0) | **17 (17)** | 20 asserted `subPropertyOf` repeated |
+
+- **Classes:** both add only the 11 non-shortcut links (ELK none, since all 11 are outside EL). ROBOT also removes
+  shortcuts already asserted; `--remove-redundant-subclass-axioms false` keeps them.
+- **Properties:** ROBOT asks the reasoner for direct superproperties only, so it never adds shortcuts. DOID's property
+  hierarchy has no non-shortcut links left to infer, so ROBOT adds none, and all 17 of SABRINA's are shortcuts.
+- **SABRINA has no option for this.** `--all-inferred` writes the whole `subClassOf` closure instead of direct
+  parents; `--inferred-only` and `--types-only` don't change the property hierarchy. Matching ROBOT would need a
+  post-processing step that drops new links implied by longer paths.
 
 ## Reproducing
 
 `fetch.sh` downloads cl-basic and DOID, builds the image (`Dockerfile`, with the 3.85 GB Lean toolchain) and builds
-SABRINA (about 4 minutes) and the ROBOT branch, all in Docker. Uberon comes from S-1 and P-29a. Then `run_onto.sh
+SABRINA v1.4.9 (about 4 minutes) and the ROBOT branch, all in Docker. Uberon comes from S-1 and P-29a. Then `run_onto.sh
 doid-merged`, `run_onto.sh cl-basic` and `run_uberon.sh`; `table.sh 'rep*-doid-merged'` makes the tables. The scripts
 were adapted from the scratch copies the runs used, to paths relative to this directory; they haven't been rerun
 from here.
