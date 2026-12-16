@@ -6,7 +6,9 @@ OWLAPI, which converts the file to Turtle in the same parse, and adds a sandbox 
 [DESIGN.md §2.4](DESIGN.md#24-load-pipeline) and §2.14.
 
 Steps marked **[sandbox]** run in the Compose deployment's `sandbox` container, which has no network and of the app's
-files only the current job's ([DESIGN.md §2.4](DESIGN.md#24-load-pipeline), "The sandbox").
+files only the current job's, read-only ([DESIGN.md §2.4](DESIGN.md#24-load-pipeline), "The sandbox"). Each writes its
+output to the jobs volume's `outbox/`, the only place the sandbox can write; the app then moves it into the job's
+directory with `rename()` and checks that it's a regular file with one link, or fails the job, naming it (P-64).
 
 ## Flow
 
@@ -21,7 +23,8 @@ IMPORTS STAGE: a breadth-first walk over the import closure, starting from the u
   │     LIST its imports
   │        RDF  →  riot, streaming (app container)
   │        OFN  →  OWLAPI with every load refused; the same parse writes Turtle,  [sandbox]
-  │                which stands in for the OFN file from then on (the upload's: converted.ttl)
+  │                which stands in for the OFN file from then on (the upload's: converted.ttl;
+  │                written to outbox/, then moved and checked)
   │        can't be parsed ──► DROPPED  (the upload: the job FAILS)
   │     for each new import IRI but the upload's own   (≤ 100 attempts; deadline for the whole stage)
   │        POLICY   http/https only; public address; no port browsers block;
@@ -33,8 +36,8 @@ IMPORTS STAGE: a breadth-first walk over the import closure, starting from the u
   │   WRITE CATALOG    fetched IRI → its file;  dropped IRI → an empty ontology
   ▼
 Reasoner chosen? ── yes ──►  REASON   ROBOT reason over the upload or converted.ttl,  ──► reasoned.ttl
-  │ no                                with the catalog  [sandbox]; a gzipped RDF upload is
-  │                                   decompressed beside it first, and that copy deleted after
+  │ no                                with the catalog  [sandbox]; a gzipped RDF upload is     (written to outbox/,
+  │                                   decompressed beside it first, and that copy deleted after  then moved and checked)
   ▼
 the upload as it is, or converted.ttl for an OFN upload
   │
