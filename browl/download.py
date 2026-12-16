@@ -594,9 +594,8 @@ async def _find(request: Request, name: str) -> tuple[OntologyFile, Meta]:
 
     Raises:
         HTTPException: 404, the name isn't a version, or the version doesn't exist for the load, or its file is gone.
-        NotCurrentError: No generation is ready, or its derived database isn't current (`read_derived`), or the job
-            state is another job's, as for a moment when one has started since the request passed the site's gate; the
-            app then serves "loading".
+        NotCurrentError: No generation is ready, or its derived database isn't current (`read_derived`); the app then
+            serves "loading".
     """
     try:
         version = DownloadVersion(name)
@@ -607,30 +606,30 @@ async def _find(request: Request, name: str) -> tuple[OntologyFile, Meta]:
         ) from None
     state = await request.app.state.jobs.current()
     meta = await read_derived(request, read_meta, state)
-    if _recorded(state, meta) is None:
-        raise NotCurrentError("the job state is another job's than the ready generation's")
     settings: Settings = request.app.state.settings
     try:
         file = await anyio.to_thread.run_sync(find_file, settings.data_dir, meta, version, state)
     except DownloadNotFoundError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from None
-    if file.sha256 is None or (file.gzipped and file.gzip_sha256 is None):
-        logger.warning("Sending %s without its SHA-256, which isn't recorded; a restart records it", file.path)
     return file, meta
 
 
 def _headers(meta: Meta, sha256: str | None, suffix: str = "") -> dict[str, str]:
     """Return a response's validators and caching, given the hash its bytes are, or are made from, with a `suffix`.
 
-    Without a hash (`OntologyFile.sha256`), there's no `Repr-Digest`, and no `ETag` but the one `FileResponse` makes of
-    a file's time and size: as while another server worker records an older load's hashes at startup, or if a file
-    couldn't be read then.
+    Raises:
+        NotCurrentError: There's no hash (`OntologyFile.sha256`): for a moment when another job has started since the
+            request passed the site's gate, or while another server worker records a load's hashes at startup; or if a
+            file couldn't be read then, which each start retries. The app then serves "loading".
     """
-    loaded = meta.loaded_at.timestamp()
-    headers = {"Last-Modified": formatdate(loaded, usegmt=True), "Cache-Control": "no-cache"}
     if sha256 is None:
-        return headers
-    headers["ETag"] = f'"{sha256}{suffix}"'
+        raise NotCurrentError("the job state has no hash of the ready generation's file")
+    loaded = meta.loaded_at.timestamp()
+    headers = {
+        "Last-Modified": formatdate(loaded, usegmt=True),
+        "Cache-Control": "no-cache",
+        "ETag": f'"{sha256}{suffix}"',
+    }
     if not suffix:
         headers["Repr-Digest"] = f"sha-256=:{base64.b64encode(bytes.fromhex(sha256)).decode()}:"
     return headers

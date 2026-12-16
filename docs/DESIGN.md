@@ -585,15 +585,16 @@ the files are the ones the load kept.
   `JobContext.sha256`). The upload is hashed as it streams to disk, and a gzipped one's decompressed content too, from
   the decompression that already counts its size (`Gunzip`), keyed by the name without `.gz`. `converted.ttl` and
   `reasoned.ttl` are hashed at the end of their stages, read once more (`file_sha256`, about 1–2 GB/s). A rebuild keeps
-  them; a gzipped copy browl writes isn't hashed, as its bytes follow from the file's. At startup, before the app
-  serves anything, the worker that takes the job lock hashes each kept file of the served load whose hash the job state
-  lacks, as for a load stored before schema version 12 (by 0.2.1), and records it (`download.kept_hashes`), with
-  whether a gzipped upload is one gzip member, from the same pass. A file it can't read is tried again at the next
-  start; a failure is logged, and the app starts all the same. With several server workers, an upload is refused
-  meanwhile, as the job lock is held. A download whose hash the state lacks, as in a worker that read the state before
-  it was recorded, is sent without it (no `Repr-Digest`, and `FileResponse`'s own `ETag`), with a warning, and the home
-  page offers it without one. The job state is the latest job's alone, so after a later job fails, the served load's
-  hashes can't be recorded; the site isn't available then anyway.
+  them; a gzipped copy browl writes isn't hashed, as its bytes follow from the file's. At startup, before the app serves
+  anything, the worker that takes the job lock hashes each kept file of the served load whose hash the job state lacks,
+  as for a load stored before schema version 12 (by 0.2.1), and records it (`download.kept_hashes`), with whether a
+  gzipped upload is one gzip member, from the same pass. A file it can't read is tried again at the next start; a
+  failure is logged, and the app starts all the same. With several server workers, an upload is refused meanwhile, as
+  the job lock is held. A download whose hash the state lacks serves "loading" (`NotCurrentError`), so every download
+  sent has its hash `ETag`. It lacks one for a moment when another job has started since a request passed the site's
+  gate, or in a worker that read the state before the hashes were recorded (up to `STATE_TTL_S`), or until a start can
+  read the file. The home page then offers it without a hash. The job state is the latest job's alone, so after a later
+  job fails, the served load's hashes can't be recorded; the site isn't available then anyway.
 - **`ETag`s:** each is a strong tag naming the exact bytes sent, so a load that keeps a file with the same bytes keeps
   its tag, and a client's copy stays current across loads: a file sent as stored has its SHA-256 (`"<sha256>"`); bytes
   browl compresses, in a `.gz` form or with `Content-Encoding`, have the SHA-256 of what it compresses and `+gzip`

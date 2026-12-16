@@ -991,10 +991,10 @@ def test_restart_records_missing_hash(caplog: pytest.LogCaptureFixture) -> None:
     assert "Recorded the SHA-256 of load job 1's reasoned.ttl" in caplog.messages
 
 
-def test_restart_lock_held(caplog: pytest.LogCaptureFixture) -> None:
+def test_restart_lock_held() -> None:
     """Check that a worker that can't take the job lock records no hashes; the next start that takes it does.
 
-    Meanwhile its downloads are sent without their hashes (S2), as while another worker records them, and logged.
+    Meanwhile its downloads are "loading", as while another worker records them.
     """
     with serving({"ontology.ttl": TURTLE}, hashed=False) as client:
         data_dir = client.app.state.settings.data_dir
@@ -1003,16 +1003,9 @@ def test_restart_lock_held(caplog: pytest.LogCaptureFixture) -> None:
     try:
         with TestClient(make_app()) as client:
             assert client.app.state.jobs.state.sha256 == {}
-            with caplog.at_level(logging.WARNING, logger="browl.download"):
-                response = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
-            assert response.status_code == 200
-            assert response.content == TURTLE
-            assert response.headers["etag"] != tag(TURTLE)  # `FileResponse`'s, of the file's time and size
-            assert "repr-digest" not in response.headers
-            path = uploads(client) / "ontology.ttl"
-            assert caplog.messages == [
-                f"Sending {path} without its SHA-256, which isn't recorded; a restart records it"
-            ]
+            response = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
+            assert response.status_code == 503
+            assert "text/html" in response.headers["content-type"]
     finally:
         other.release()
     with TestClient(make_app()) as client:
@@ -1021,16 +1014,20 @@ def test_restart_lock_held(caplog: pytest.LogCaptureFixture) -> None:
 
 @pytest.mark.parametrize("path", ["served", "served.gz"])
 @pytest.mark.parametrize(
-    ("other", "status"),
-    [({"generation": 2, "sha256": {"ontology.ttl": sha(b"other")}}, 503), ({"sha256": {}}, 200)],
-    ids=["another-job", "unrecorded"],
+    "other",
+    [
+        {"generation": 2, "sha256": {"ontology.ttl": sha(b"other")}},
+        {"sha256": {}},
+        {"sha256": {"reasoned.ttl": sha(REASONED)}},
+    ],
+    ids=["another-job", "unrecorded", "gap"],
 )
-def test_hashes_of_another_job(monkeypatch: pytest.MonkeyPatch, path: str, other: dict[str, Any], status: int) -> None:
-    """Check that a download is "loading" if the job state is another job's; without its hash if there's none (S2).
+def test_hashes_of_another_job(monkeypatch: pytest.MonkeyPatch, path: str, other: dict[str, Any]) -> None:
+    """Check that a download is "loading" if the job state has no hash of the served generation's file (S2).
 
-    The home page then offers the files without hashes. Another job's state is seen for a moment when it has started
-    since a request passed the site's gate; a state without hashes while another server worker records a load's hashes
-    at startup, or if a file couldn't be read then.
+    The home page then offers the files without hashes. That happens for a moment when another job has started since
+    a request passed the site's gate, or while another server worker records a load's hashes at startup; or for good
+    if a file couldn't be read then, until a start can.
     """
     with serving({"ontology.ttl": TURTLE}) as client:
         state = dataclasses.replace(client.app.state.jobs.state, **other)
@@ -1042,10 +1039,10 @@ def test_hashes_of_another_job(monkeypatch: pytest.MonkeyPatch, path: str, other
         response = client.get(f"{DOWNLOAD}/{path}", headers=IDENTITY)
         assert [(each["sha256"], each["gzip_sha256"]) for each in downloads(client)] == [(None, None)]
         assert "SHA-256" not in client.get(PAGE).text
-    assert response.status_code == status
-    assert ("retry-after" in response.headers) is (status == 503)
-    assert "repr-digest" not in response.headers
-    assert response.headers.get("etag") != tag(TURTLE)
+    assert response.status_code == 503
+    assert response.headers["retry-after"]
+    assert "text/html" in response.headers["content-type"]
+    assert "etag" not in response.headers
 
 
 def test_ranges_with_hash_etag() -> None:
