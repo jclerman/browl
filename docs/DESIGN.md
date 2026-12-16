@@ -2670,9 +2670,9 @@ too (P-38), and the JSON API's (P-33).
 - **Tree toggles** (#289): a chevron icon, a solid triangle with rounded corners, inline SVG as the pager's arrows
   are, in `--muted`, pointing right while its
   node is closed and turned down while it's open (a short rotation, none under reduced motion), on the tree pages and
-  in the hierarchy column, sticky rows and the "… N levels hidden" row included. Its box is an indent wide and a row
-  high, the hover tint's square; it takes clicks a half indent further left, over the indent, and across the gaps
-  between rows, so it's easier to hit without widening the indent. Chosen over the text glyphs ▸ and ▾, which were
+  in the hierarchy column, sticky rows and the "… N levels hidden" row included. Its box, an indent wide and a row
+  high, is what takes clicks, and the hover tint fills it; a wider target reaching over the indent was tried and
+  dropped, as a click beside a toggle shouldn't toggle. Chosen over the text glyphs ▸ and ▾, which were
   small and looked unlike a control, and over an open chevron as tall as the text, which was too like a letter.
 - **Indent guides** (#290): an open node's children hang from a faint 1px line down from the middle of its toggle, so
   a deep row's ancestors can be followed up, on the tree pages and in the hierarchy column. It's the group's left

@@ -4085,10 +4085,10 @@ def test_tree_opens_in_place(page: Page, trees: LiveServer) -> None:
 
 
 def test_tree_toggle(page: Page, trees: LiveServer) -> None:
-    """Check that a toggle's chevron and hidden name follow its node's state, and that it takes a click beside it.
+    """Check that a toggle's chevron and hidden name follow its node's state, and that only its box takes clicks.
 
     The chevron points right while the node is closed and down while it's open, and the name says what a click does
-    (#160). A click a little left of the toggle's box, over the indent, also toggles (#289).
+    (#160). A click a little left of the toggle's box, over the indent, doesn't toggle (#289).
     """
     page.goto(f"{trees.url}/_browl/tree/classes")
     toggle = tree_toggle(page, "Top")
@@ -4097,6 +4097,8 @@ def test_tree_toggle(page: Page, trees: LiveServer) -> None:
     expect(chevron).to_have_css("rotate", "none")
     at = box(toggle)
     page.mouse.click(at["x"] - 4, at["y"] + at["height"] / 2)
+    expect(tree_item(page, "Top")).to_have_attribute("aria-expanded", "false")
+    toggle.click()
     expect(tree_item(page, "Top")).to_have_attribute("aria-expanded", "true")
     expect(toggle).to_have_text("Close Top")
     expect(chevron).to_have_css("rotate", "90deg")
