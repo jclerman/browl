@@ -6,6 +6,8 @@ and they leave request bodies alone, so admin uploads stream through them untouc
 Pages read whole-ontology data only from the derived database (N-4), through `read_derived`.
 """
 
+import functools
+import hashlib
 import logging
 import re
 import sqlite3
@@ -17,11 +19,13 @@ from pathlib import Path
 from time import monotonic
 from typing import Any, NamedTuple
 
+import anyio
 import jinja2
 from fastapi import APIRouter, HTTPException, status
-from starlette.datastructures import MutableHeaders
+from starlette.datastructures import MutableHeaders, QueryParams
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
+from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -74,6 +78,68 @@ class Fold:
 
 PACKAGE_DIR = Path(__file__).parent
 STATIC_DIR = PACKAGE_DIR / "static"
+
+STATIC_VERSION = "v"
+"""The query parameter of a static file's versioned URL (`static_url`): its content's version (`file_version`)."""
+
+VERSION_CHARS = 12
+"""How many hex digits of a file's SHA-256 its version keeps: 48 bits, so two contents practically never share one."""
+
+IMMUTABLE = "public, max-age=31536000, immutable"
+"""The `Cache-Control` of a static file asked for by its current version: a year, and never revalidated."""
+
+REVALIDATE = "no-cache"
+"""The `Cache-Control` of a static file asked for without its current version: kept, but checked by its `ETag`."""
+
+
+def file_version(file: Path) -> str:
+    """Return a file's version: the start of its content's SHA-256, in hex.
+
+    Hashed once per process for each size and modification time, so a file edited while the app runs, as in
+    development, gets a new version.
+    """
+    stat = file.stat()
+    return _digest(file, stat.st_mtime_ns, stat.st_size)
+
+
+@functools.lru_cache(maxsize=256)
+def _digest(file: Path, mtime_ns: int, size: int) -> str:
+    """Return `file_version`'s version of a file, for its modification time and size."""
+    with file.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()[:VERSION_CHARS]
+
+
+@jinja2.pass_context
+def static_url(context: jinja2.runtime.Context, path: str) -> str:
+    """Return a static file's root-relative URL, versioned by its content, for templates to link.
+
+    The version changes with the file, so a deploy's new file gets a new URL, and the browser can keep each one for good
+    (`VersionedStaticFiles`, DESIGN.md §2.9).
+    """
+    request: Request = context["request"]
+    return f"{request.url_for('static', path=path).path}?{STATIC_VERSION}={file_version(STATIC_DIR / path)}"
+
+
+class VersionedStaticFiles(StaticFiles):
+    """Static files, cached for good when asked for by their current version (`static_url`), else revalidated.
+
+    A request with another version, as from a page rendered before a deploy, gets the current file, but revalidated:
+    marked immutable, it would be kept under a URL that names other content, and served from the cache if a rollback
+    linked that URL again.
+    """
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        """Return the file's response, or Starlette's error, with the file's `Cache-Control`."""
+        response = await super().get_response(path, scope)
+        if response.status_code in {status.HTTP_200_OK, status.HTTP_304_NOT_MODIFIED}:
+            assert self.directory is not None  # else Starlette would have raised
+            asked = QueryParams(scope["query_string"]).get(STATIC_VERSION)
+            current = asked is not None and asked == await anyio.to_thread.run_sync(
+                file_version, Path(self.directory, path)
+            )
+            response.headers["Cache-Control"] = IMMUTABLE if current else REVALIDATE
+        return response
+
 
 RETRY_AFTER_S = 10
 """How soon a client should retry while a load runs: the loading page's `Retry-After` and its refresh interval."""
@@ -373,6 +439,7 @@ templates.env.filters["cut_text"] = cut_text
 templates.env.filters["bidi_encoded"] = bidi_encoded
 templates.env.tests["linkable_web_iri"] = is_linkable_web_iri
 templates.env.globals.update(
+    static_url=static_url,
     manchester_lines=manchester_lines,
     MAX_IRI_CHARS=MAX_IRI_CHARS,
     MAX_LITERAL_CHARS=MAX_LITERAL_CHARS,

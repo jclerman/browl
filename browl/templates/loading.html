@@ -2,7 +2,7 @@
 {# With JS, htmx polls the progress in place, and reloads the page once the load has ended; without JS (U-17), the page
    refreshes itself instead, as the admin status does. A refresh for everyone would fail WCAG 2.2.1 (P-55). #}
 {% block head %}<noscript><meta http-equiv="refresh" content="{{ refresh_s }}"></noscript>
-  <script src="{{ url_for('static', path='job-status.js').path }}" defer></script>{% endblock %}
+  <script src="{{ static_url('job-status.js') }}" defer></script>{% endblock %}
 {% block title %}Loading{% endblock %}
 {% block content %}
 <h1>Loading the ontology</h1>

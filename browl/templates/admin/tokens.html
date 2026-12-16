@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {# The admin's own API tokens (DESIGN.md §2.11): a new one shown once, then the list, each with Revoke, which asks first
    (`static/confirm.js`); without JS (U-17), the form posts at once. #}
-{% block head %}<script src="{{ url_for('static', path='confirm.js').path }}" defer></script>{% endblock %}
+{% block head %}<script src="{{ static_url('confirm.js') }}" defer></script>{% endblock %}
 {% block title %}API tokens{% endblock %}
 {% block content %}
 {% set current = "tokens_page" %}{% include "admin/_nav.html" %}

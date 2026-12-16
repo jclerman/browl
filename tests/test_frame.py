@@ -4,6 +4,7 @@ import asyncio
 import html.parser
 import logging
 import re
+import shutil
 import sqlite3
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -15,17 +16,22 @@ import tinycss2
 import tinycss2.ast
 from fastapi import FastAPI
 
+import browl.app
 import browl.pages
 from browl.auth import SESSION_COOKIE
 from browl.derived import EntityType, NotCurrentError
 from browl.jobs import JobContext, Stage
 from browl.pages import (
     CONTENT_SECURITY_POLICY,
+    IMMUTABLE,
     MAX_NAME_CHARS,
     PROJECT_URL,
+    REVALIDATE,
     SECURITY_HEADERS,
     STATIC_DIR,
     TREES,
+    VERSION_CHARS,
+    file_version,
 )
 from tests.helpers import (
     AUTH_ON,
@@ -42,6 +48,7 @@ from tests.helpers import (
     rule_declarations,
     session_cookie,
     significant,
+    static_href,
     stylesheet,
 )
 
@@ -303,7 +310,7 @@ def test_theme_switch_markup(client: TestClient, path: str) -> None:
     assert all(radio.parent is not None and radio.parent.parent is switch for radio in radios)
     assert [radio.parent.words for radio in radios if radio.parent] == list(THEME_NAMES.values())  # their labels
     assert ["checked" in radio.attrs for radio in radios] == [True, False, False]
-    (script,) = [each for each in page.all if each.tag == "script" and each.attrs.get("src", "").endswith("/theme.js")]
+    (script,) = [each for each in page.all if each.tag == "script" and each.attrs.get("src") == static_href("theme.js")]
     assert script.in_head
     assert "defer" not in script.attrs
     assert "async" not in script.attrs
@@ -475,17 +482,95 @@ def test_htmx_served_locally(client: TestClient) -> None:
     """Check that htmx comes from the app's static files, and that pages load no script from elsewhere."""
     assert client.get("/_browl/static/htmx.min.js").status_code == 200
     page = client.get("/onto").text
-    assert '<script src="/_browl/static/htmx.min.js"' in page
+    assert f'<script src="{static_href("htmx.min.js")}"' in page
     assert not re.search(r"<script[^>]*src=\"(https?:)?//", page)
 
 
 def test_favicon(client: TestClient) -> None:
     """Check that pages name the logo as their icon, and that the app serves it as SVG."""
     page = client.get("/onto").text
-    assert '<link rel="icon" type="image/svg+xml" href="/_browl/static/browl-logo.svg">' in page
+    assert f'<link rel="icon" type="image/svg+xml" href="{static_href("browl-logo.svg")}">' in page
     response = client.get("/_browl/static/browl-logo.svg")
     assert response.status_code == 200
     assert response.headers["Content-Type"].startswith("image/svg+xml")
+
+
+STATIC_PREFIX = "/_browl/static/"
+
+
+def test_static_links_versioned(data_dir: Path) -> None:
+    """Check that every static file the site's pages and the admin pages link has its versioned URL (#192)."""
+    with TestClient(make_app(**AUTH_ON)) as client:
+        run(client, client.app)  # type: ignore[arg-type]
+        client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, AUTH_ON["SEED_ADMINS"][0]))
+        paths = ["/onto", "/_browl/search", "/_browl/admin/upload", "/_browl/admin/status", "/_browl/admin/admins"]
+        pages = [client.get(path).text for path in [*paths, "/_browl/admin/tokens", "/_browl/admin/docs"]]
+    links = [
+        value
+        for page in pages
+        for element in Elements(page).all
+        for name, value in element.attrs.items()
+        if name in {"href", "src"} and value is not None and STATIC_PREFIX in value
+    ]
+    assert links == [static_href(link.removeprefix(STATIC_PREFIX).partition("?")[0]) for link in links]
+    linked = {link.removeprefix(STATIC_PREFIX).partition("?")[0] for link in links}
+    assert {"browl.css", "htmx.min.js", "job-status.js", "upload.js", "confirm.js", "browl-logo.svg"} <= linked
+
+
+def test_static_version_follows_content(tmp_path: Path) -> None:
+    """Check that a file's version changes with its content, and is the same for the same content."""
+    file = tmp_path / "browl.css"
+    file.write_text("a { color: red; }")
+    first = file_version(file)
+    file.write_text("a { color: blue; }")
+    second = file_version(file)
+    other = tmp_path / "other.css"
+    other.write_text("a { color: red; }")
+    assert len(first) == VERSION_CHARS and first != second
+    assert file_version(other) == first
+
+
+def test_static_url_follows_deploy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that pages link a changed static file by a new URL, which the browser may keep for good.
+
+    The old URL still serves the file, but revalidated, as it names other content (#192).
+    """
+    static = tmp_path / "static"
+    shutil.copytree(STATIC_DIR, static)
+    monkeypatch.setattr(browl.pages, "STATIC_DIR", static)
+    monkeypatch.setattr(browl.app, "STATIC_DIR", static)
+    with TestClient(make_app()) as client:
+        run(client, client.app)  # type: ignore[arg-type]
+
+        def stylesheet_url() -> str:
+            (link,) = [each for each in Elements(client.get("/onto").text).all if each.attrs.get("rel") == "stylesheet"]
+            return link.attrs["href"] or ""
+
+        old = stylesheet_url()
+        (static / "browl.css").write_text("body { color: red; }")
+        new = stylesheet_url()
+        assert old != new and new.startswith(f"{STATIC_PREFIX}browl.css?v=")
+        assert client.get(new).headers["Cache-Control"] == IMMUTABLE
+        response = client.get(old)
+        assert (response.text, response.headers["Cache-Control"]) == ("body { color: red; }", REVALIDATE)
+
+
+@pytest.mark.parametrize(
+    ("query", "cache_control"),
+    [("", REVALIDATE), ("?v=current", IMMUTABLE), ("?v=0123456789ab", REVALIDATE), ("?v=", REVALIDATE)],
+)
+def test_static_cache_control(client: TestClient, query: str, cache_control: str) -> None:
+    """Check that a static file asked for by its current version may be kept for good, and otherwise is revalidated.
+
+    A 304 Not Modified response says the same; a missing file gets no `Cache-Control`.
+    """
+    url = f"{STATIC_PREFIX}browl.css" + query.replace("current", file_version(STATIC_DIR / "browl.css"))
+    response = client.get(url)
+    assert (response.status_code, response.headers["Cache-Control"]) == (200, cache_control)
+    unchanged = client.get(url, headers={"If-None-Match": response.headers["ETag"]})
+    assert (unchanged.status_code, unchanged.headers["Cache-Control"]) == (304, cache_control)
+    missing = client.get(f"{STATIC_PREFIX}missing.css{query}")
+    assert missing.status_code == 404 and "Cache-Control" not in missing.headers
 
 
 WORDMARK_THEMES = ("light", "dark")
@@ -503,7 +588,7 @@ def test_credit(client: TestClient) -> None:
     assert (link.tag, link.attrs["href"], link.words) == ("a", PROJECT_URL, "hosted with")
     images = [each for each in page.all if each.parent is link]
     assert [(each.tag, each.attrs["class"], each.attrs["src"], each.attrs["alt"]) for each in images] == [
-        ("img", f"wordmark-{theme}", f"/_browl/static/browl-wordmark-{theme}.svg", "browl") for theme in WORDMARK_THEMES
+        ("img", f"wordmark-{theme}", static_href(f"browl-wordmark-{theme}.svg"), "browl") for theme in WORDMARK_THEMES
     ]
     assert not [each for each in images if "loading" in each.attrs]  # both fetched, so switching needs no wait
     for theme in WORDMARK_THEMES:

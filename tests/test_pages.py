@@ -39,7 +39,17 @@ from browl.pages import (
     templates,
 )
 from browl.precache.usage_table import Progress
-from tests.helpers import AUTH_ON, TEST_URL, TestClient, derived_stage, make_app, session_cookie, until, until_sync
+from tests.helpers import (
+    AUTH_ON,
+    TEST_URL,
+    TestClient,
+    derived_stage,
+    make_app,
+    session_cookie,
+    static_href,
+    until,
+    until_sync,
+)
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -461,7 +471,7 @@ def test_exempt_under_root_path(app: FastAPI) -> None:
         assert client.get("/site/_browl/health").status_code == 200
         response = client.get("/site/example.org/onto")
         assert response.status_code == 503
-        assert 'href="/site/_browl/static/browl.css"' in response.text
+        assert f'href="{static_href("browl.css", root_path="/site")}"' in response.text
 
 
 def test_links_ignore_request_host(data_dir: Path) -> None:
@@ -482,7 +492,7 @@ def test_links_ignore_request_host(data_dir: Path) -> None:
     assert [response.status_code for response in pages] == [503, 200, 200]
     for response in pages:
         assert "evil.example" not in response.text
-    assert 'href="/_browl/static/browl.css"' in pages[0].text
+    assert f'href="{static_href("browl.css")}"' in pages[0].text
     assert 'hx-get="/_browl/admin/status"' in pages[2].text
 
 

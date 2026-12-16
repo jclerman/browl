@@ -12,7 +12,6 @@ import anyio
 import httpx2
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -40,7 +39,15 @@ from browl.admins import AdminStore
 from browl.derived import DerivedReader, NotCurrentError
 from browl.fuseki import FusekiClient, dataset_graphs, ping
 from browl.jobs import STATE_DB, JobContext, JobRunner, JobState, Stage, StageFunction
-from browl.pages import API_PATH, LOAD_PROGRESS_PATH, STATIC_DIR, PageFrame, SiteGate, derived_not_current
+from browl.pages import (
+    API_PATH,
+    LOAD_PROGRESS_PATH,
+    STATIC_DIR,
+    PageFrame,
+    SiteGate,
+    VersionedStaticFiles,
+    derived_not_current,
+)
 from browl.prctl import forbid_inspection
 from browl.precache import keys as precache_keys
 from browl.precache import stage as precache_stage
@@ -254,7 +261,7 @@ def create_app(
     app.include_router(individuals.router, prefix=reserved)
     app.include_router(pages.router, prefix=reserved)
     app.include_router(download.router, prefix=reserved)
-    app.mount(f"{reserved}/static", StaticFiles(directory=STATIC_DIR), name="static")
+    app.mount(f"{reserved}/static", VersionedStaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(lookup.catch_all_router)  # last, so every other route comes first (§2.3, Lookup)
     no_pages = [f"{reserved}/health", f"{reserved}/static"]
     ungated = [f"{reserved}/admin", f"{reserved}/{LOAD_PROGRESS_PATH}", *api.ungated_paths(reserved)]
