@@ -36,7 +36,7 @@ They still have pages, marked "undeclared", as OWL 2 DL requires them to be decl
 
 The site's root, `/`, goes to the home page, unless one of the ontology's entities has that URL.
 
-![The home page of a small demo ontology, the Companion Animals Ontology: its IRI, version, reasoner, entity and axiom counts, links to download the reasoned ontology and the upload, annotations, prefixes and imports](screenshots/home.png)
+![The home page of a small demo ontology, the Companion Animals Ontology: its IRI, version, reasoner, entity and axiom counts, links to download the reasoned ontology and the upload, each with its folded SHA-256, annotations, prefixes and imports](screenshots/home.png)
 
 ## Downloading the ontology
 
