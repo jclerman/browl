@@ -1298,20 +1298,26 @@ def test_stream_open_fails(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_stale_temporary_files_removed(caplog: pytest.LogCaptureFixture) -> None:
-    """Check that writing a copy removes temporary files a killed writer left, but not one another writer holds (C5)."""
+    """Check that writing a copy removes temporary files a killed writer left, but not one another writer holds (C5).
+
+    Nor a symlink, which it doesn't open, and logs.
+    """
     with serving({"ontology.ttl": TURTLE}) as client:
         directory = uploads(client) / CACHE_DIR
         directory.mkdir()
         stale = directory / ".reasoned.ttl.gz.abc.part"
         stale.write_bytes(b"left")
         held = directory / ".ontology.ttl.gz.def.part"
+        link = directory / ".ontology.ttl.gz.ghi.part"
+        link.symlink_to(stale.with_name("elsewhere"))
         with held.open("wb") as file:
             fcntl.flock(file, fcntl.LOCK_EX)
             with caplog.at_level(logging.INFO, logger="browl.download"):
                 response = client.get(f"{DOWNLOAD}/served.gz")
-            assert sorted(path.name for path in directory.iterdir()) == [held.name, "ontology.ttl.gz"]
+            assert sorted(path.name for path in directory.iterdir()) == [held.name, link.name, "ontology.ttl.gz"]
     assert gzip.decompress(response.content) == TURTLE
     assert f"Removed {stale}, left by a writer that stopped" in caplog.messages
+    assert f"Couldn't remove {link}" in caplog.messages
 
 
 def test_too_many_streams() -> None:
