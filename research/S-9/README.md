@@ -104,7 +104,11 @@ SABRINA's `--materialize` Turtle against ROBOT's `reasoned.ttl`, from `compare_o
 - Both add the same 11 inferred subclass links.
 - SABRINA keeps all 188 asserted links that are redundant (implied by others); ROBOT removes them.
 - ROBOT adds `subClassOf owl:Thing` to the 2,539 top-level classes.
-- SABRINA adds 17 `subPropertyOf` links (probably inferred superproperties; not checked).
+- SABRINA adds 17 `subPropertyOf` links, all between object properties from RO. Each follows from a chain of 2 or 3
+  asserted ones, for example `has symptom` → `has phenotype` → `has phenotype or disease`. Together with the asserted
+  links, they make the whole transitive closure of the property hierarchy, except for the trivial links to
+  `owl:topObjectProperty`. HermiT entails them too, but ROBOT writes none: its axiom generators here cover classes
+  only, and ROBOT drops redundant axioms.
 
 ## Reproducing
 
