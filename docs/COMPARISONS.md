@@ -10,6 +10,16 @@ speed (loading and in use) and resource requirements. The measurements, and how 
 > The speed and resource sections have S-5b's results for **Uberon** and **RadLex**, both tools; NCBITaxon is still to
 > come, and so is the summary.
 
+Versions compared:
+
+| Tool | Version | What was graded or measured there |
+| --- | --- | --- |
+| browl | `a777f5a`, `main` on 2026-12-14 (0.2.1 plus 7 commits) | Every row and measurement, except those below |
+| | `05ef040`, `main` on 2026-12-15 | P2, regraded after P-55; D9, E14 and P6, graded on 2026-12-15 |
+| | `d37405a`, P-61's branch on 2026-12-15, merged as `b62f2f8` | D4 and E9, regraded on 2026-12-16 after P-61 and P-39 |
+| OLS4 | `972777b`, `main` on 2026-12-14 (its `:dev` images) | Everything |
+| BioPortal | — | To come with S-5c |
+
 ## Summary
 
 To come with S-5b.
@@ -40,8 +50,8 @@ Each cell gets a grade and a short description: what the tool does, in a few wor
 
 Rules:
 
-- **Built only.** A grade reflects the released version measured, not plans. Where browl plans a feature, the cell says
-  "Planned" with its requirement ID (from [`DESIGN.md`](DESIGN.md)), after the grade.
+- **Built only.** A grade reflects the version measured (listed at the top), not plans. Where browl plans a feature,
+  the cell says "Planned" with its requirement ID (from [`DESIGN.md`](DESIGN.md)), after the grade.
 - **Actually tested.** Each grade is checked on the S-5b instances (a page, an API call, a screenshot), not taken from
   documentation alone. Each row links its evidence in one footnote, after the feature's name.
 - **Judgment calls are footnoted.** Where a grade could reasonably be one step higher or lower, the footnote says why
@@ -49,12 +59,9 @@ Rules:
 - **Same ontologies.** Grades come from the S-5b ontologies (Uberon, RadLex, pizza). Where a feature depends on the
   ontology (for example relation trees, which only matter if it has `part_of`), the footnote names the one used.
 
-browl's and OLS4's grades were checked on 2026-12-14, on S-5b's stacks ([setup](../research/S-5/README.md#s-5b-setup):
-browl at `a777f5a`, OLS4 at `972777b`), in Chromium driven by Playwright, with curl, and for OLS4's dataload by running
-its steps from its own image. Screenshots and the accessibility audit's results are in `research/S-5/grading/`.
-browl's P2 was checked again on 2026-12-15, at `05ef040`, after P-55 fixed what the audit found. D9, E14 and P6
-were graded on 2026-12-15, browl at `05ef040`. browl's D4 and E9 were regraded on 2026-12-16,
-after P-61 added downloads and P-39 marked deprecated entities.
+Grades were checked on S-5b's stacks ([setup](../research/S-5/README.md#s-5b-setup)), at the versions listed at the
+top, in Chromium driven by Playwright, with curl, and for OLS4's dataload by running its steps from its own image.
+Screenshots and the accessibility audit's results are in `research/S-5/grading/`.
 
 ### Search
 
