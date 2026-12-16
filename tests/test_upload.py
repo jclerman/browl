@@ -229,6 +229,33 @@ def test_upload_replaces(client: TestClient, app: FastAPI, data_dir: Path) -> No
     assert upload_path(data_dir, 2, ".ofn").read_bytes() == b"Ontology()"
 
 
+def test_upload_despite_leftovers(
+    client: TestClient, app: FastAPI, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Check that an earlier upload's file that can't be removed, as a download may be writing one, fails nothing.
+
+    The next upload removes it.
+    """
+    leftover = data_dir / UPLOADS_DIR / "7"
+    (leftover / "downloads").mkdir(parents=True)
+    remove = browl.upload.remove_entry
+
+    def busy(path: Path) -> None:
+        if path == leftover:
+            raise OSError(errno.ENOTEMPTY, "Directory not empty", str(path))
+        remove(path)
+
+    monkeypatch.setattr(browl.upload, "remove_entry", busy)
+    post(client)
+    finish(client, app)
+    assert app.state.jobs.state.stage is Stage.READY
+    assert leftover.is_dir()
+    monkeypatch.setattr(browl.upload, "remove_entry", remove)
+    post(client)
+    finish(client, app)
+    assert sorted(path.name for path in (data_dir / UPLOADS_DIR).iterdir()) == ["2", OUTBOX_DIR]
+
+
 def test_upload_removes_symlinks(client: TestClient, app: FastAPI, data_dir: Path, tmp_path: Path) -> None:
     """Check that an upload removes a symlink left among the earlier jobs' files, not what it leads to."""
     (tmp_path / "kept").mkdir()

@@ -545,13 +545,16 @@ def _remove(path: Path, file: IO[bytes] | None) -> None:
 def _open(path: Path) -> IO[bytes]:
     """Remove every earlier upload, which nothing needs once its job has ended, and open a new file for this one.
 
-    The outbox (`browl.outbox`) is emptied, but kept: the sandbox mounts it.
+    The outbox (`browl.outbox`) is emptied, but kept: the sandbox mounts it. A removal that fails, e.g. as a download
+    still streaming writes its gzipped copy (`browl.download`), doesn't fail the upload: what's left is removed with the
+    next one.
     """
     uploads = path.parent.parent
     if uploads.is_dir():
         for entry in uploads.iterdir():
             if entry not in {path.parent, uploads / OUTBOX_DIR}:
-                remove_entry(entry)
+                with suppress(OSError):
+                    remove_entry(entry)
     clear_outbox(uploads.parent)
     path.parent.mkdir(parents=True, exist_ok=True)
     return path.open("wb")
