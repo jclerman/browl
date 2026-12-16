@@ -1,5 +1,6 @@
 """Tests for the OWL Functional Syntax lister and converter (`browl.ofn`): exact imports, no loads, limits."""
 
+import asyncio
 import os
 from pathlib import Path
 
@@ -127,19 +128,23 @@ async def test_memory_reasons(
         await convert_ofn(tmp_path / "o.ofn", tmp_path / "o.ttl", make_settings())
 
 
-@pytest.mark.parametrize(
-    ("bad", "reason"),
-    [
-        ("o.ttl", "o.ttl is a symlink, not a regular file"),
-        ("o.imports.json", "o.imports.json is a symlink, not a regular file"),
-    ],
-)
-async def test_bad_output_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path, bad: str, reason: str
-) -> None:
-    """Check that an output that's a symlink, as a compromised sandbox could leave, fails, and nothing is read or kept.
+BAD_OUTPUTS = {
+    "symlink": "is a symlink, not a regular file",
+    "directory": "isn't a regular file",
+    "linked": "has 2 links, not one",
+}
+"""What a compromised sandbox could leave as an output, and why it fails."""
 
-    The listing is the outputs' second, read only once moved and checked; a symlink to a file of the app's isn't read.
+
+@pytest.mark.parametrize("kind", BAD_OUTPUTS)
+@pytest.mark.parametrize("bad", ["o.ttl", "o.imports.json"])
+async def test_bad_output_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path, bad: str, kind: str
+) -> None:
+    """Check that an output that isn't a regular file with one link, as a compromised sandbox could leave, fails.
+
+    Nothing is read or kept. The listing is the outputs' second, read only once moved and checked; a symlink to a file
+    of the app's isn't read.
     """
     secret = tmp_path / "secret.json"
     secret.write_text('{"imports": [], "names": [], "declared": []}')
@@ -148,13 +153,58 @@ async def test_bad_output_fails(
         turtle_, listed = Path(command[-2]), Path(command[-1])
         assert turtle_.parent == listed.parent == outbox_dir(data_dir)
         for path, name in ((turtle_, "o.ttl"), (listed, "o.imports.json")):
-            if name == bad:
+            if name != bad:
+                path.write_text(secret.read_text())
+            elif kind == "symlink":
                 path.symlink_to(secret)
+            elif kind == "directory":
+                path.mkdir()
             else:
                 path.write_text(secret.read_text())
+                path.with_name(f"{path.name}.link").hardlink_to(path)
         return Completed(0)
 
     monkeypatch.setattr(browl.ofn, "run_process", run_process)
-    with pytest.raises(StageError, match=f"^{reason}$"):
+    with pytest.raises(StageError, match=f"^{bad} {BAD_OUTPUTS[kind]}$"):
         await convert_ofn(tmp_path / "o.ofn", tmp_path / "o.ttl", make_settings())
     assert left(tmp_path) == ["secret.json"]
+
+
+@pytest.mark.parametrize("when", ["running", "moved"])
+async def test_cancelled_conversion_leaves_no_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path, when: str
+) -> None:
+    """Check that a conversion cancelled while it runs, or once its Turtle is moved in, leaves no output anywhere.
+
+    The Turtle is moved before the listing is read, so cancelled then, it's removed from beside the upload.
+    """
+    running = asyncio.Event()
+
+    async def run_process(command: list[str], **kwargs: object) -> Completed:
+        for path in command[-2:]:
+            Path(path).write_text('{"imports": [], "names": [], "declared": []}')
+        if when == "running":
+            running.set()
+            await asyncio.Event().wait()
+        return Completed(0)
+
+    moved: list[str] = []
+    move_output = browl.ofn.move_output
+    loop = asyncio.get_running_loop()
+
+    def cancelling_move(source: Path, target: Path) -> None:
+        move_output(source, target)
+        moved.append(target.name)
+        loop.call_soon_threadsafe(task.cancel)
+
+    monkeypatch.setattr(browl.ofn, "run_process", run_process)
+    if when == "moved":
+        monkeypatch.setattr(browl.ofn, "move_output", cancelling_move)
+    task = asyncio.create_task(convert_ofn(tmp_path / "o.ofn", tmp_path / "o.ttl", make_settings()))
+    if when == "running":
+        await running.wait()
+        task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert moved == ([] if when == "running" else ["o.ttl"])
+    assert left(tmp_path) == []

@@ -20,7 +20,7 @@ from pathlib import Path
 from browl.compressed import plain_path
 from browl.jobs import JobContext
 from browl.jobtypes import Reasoner, StageError
-from browl.outbox import clear_outbox, move_output, outbox_path, remove_entry
+from browl.outbox import clear_outbox, move_output, outbox_path
 from browl.process import NO_NETWORK_JAVA_OPTIONS, Completed, free_bytes, java, run_process
 from browl.settings import Settings
 from browl.upload import FREE_SPACE_MARGIN_BYTES
@@ -268,7 +268,6 @@ async def robot_to_file(
         await run_robot(args, output.parent, settings, report)
         await asyncio.to_thread(move_output, partial, output)
     finally:
-        await asyncio.to_thread(remove_entry, partial)
         await asyncio.to_thread(clear_outbox, settings.data_dir)
 
 

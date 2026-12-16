@@ -15,9 +15,9 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from browl.compressed import is_gzipped
+from browl.compressed import is_gzipped, open_file
 from browl.jobtypes import StageError
-from browl.outbox import clear_outbox, move_output, open_job_file, outbox_path, remove_entry
+from browl.outbox import clear_outbox, move_output, outbox_path, remove_entry
 from browl.process import NO_NETWORK_JAVA_OPTIONS, run_process
 from browl.robot import KILLED_STATUS, OUT_OF_MEMORY_STATUS, killed_reason
 from browl.settings import Settings
@@ -100,8 +100,7 @@ async def convert_ofn(source: Path, output: Path, settings: Settings) -> Listing
         await asyncio.to_thread(remove_entry, output)
         raise
     finally:
-        for path in (partial, listed_partial, listed):
-            await asyncio.to_thread(remove_entry, path)
+        await asyncio.to_thread(remove_entry, listed)
         await asyncio.to_thread(clear_outbox, settings.data_dir)
     declared = found["declared"]
     return Listing(
@@ -110,8 +109,8 @@ async def convert_ofn(source: Path, output: Path, settings: Settings) -> Listing
 
 
 def _read(path: Path) -> bytes:
-    """Read a job's file, refusing a symlink (`browl.outbox.open_job_file`)."""
-    with open(open_job_file(path), "rb") as file:
+    """Read a job's file, refusing a symlink (`browl.compressed.open_file`)."""
+    with open_file(path) as file:
         return file.read()
 
 

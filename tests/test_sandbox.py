@@ -240,7 +240,12 @@ class RunnerProcess(NamedTuple):
 
 @pytest.fixture
 def jobs_volume(short_dir: Path) -> Iterator[Path]:
-    """Return a jobs directory laid out as the sandbox mounts the volume: read-only, but for a writable `outbox/`."""
+    """Return a jobs directory laid out as the sandbox mounts the volume: read-only, but for a writable `outbox/`.
+
+    Skips the test as root, who can write to it anyway, so the runner's self-check refuses it.
+    """
+    if os.geteuid() == 0:
+        pytest.skip("root ignores the modes")
     jobs = short_dir / "jobs"
     (jobs / OUTBOX_DIR).mkdir(parents=True)
     jobs.chmod(0o555)
@@ -283,6 +288,14 @@ def test_check_jobs_volume_refuses(jobs_volume: Path, layout: str, message: str)
     finally:
         if layout == "outbox read-only":
             outbox.chmod(0o755)
+
+
+def test_runner_needs_the_jobs_volume(short_dir: Path) -> None:
+    """`python -m browl.sandbox` with only the socket, as before P-64, exits saying what the command lacks."""
+    command = [sys.executable, "-m", "browl.sandbox", str(short_dir / "socket")]
+    result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=60)
+    assert result.returncode == 1
+    assert "usage: python -m browl.sandbox SOCKET JOBS: after the socket, name the jobs volume's mount" in result.stderr
 
 
 def test_runner_refuses_a_writable_volume(short_dir: Path) -> None:

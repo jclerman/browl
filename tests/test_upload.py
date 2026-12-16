@@ -233,7 +233,8 @@ def test_upload_removes_symlinks(client: TestClient, app: FastAPI, data_dir: Pat
 def test_upload_clears_the_outbox(client: TestClient, app: FastAPI, data_dir: Path, tmp_path: Path) -> None:
     """Check that an upload empties the outbox, without following a symlink in it, and keeps the directory itself.
 
-    The sandbox mounts the directory, so one made anew would be one its mount doesn't hold (P-64).
+    The sandbox mounts the directory, so one made anew would be one its mount doesn't hold (P-64). A directory whose
+    mode stops its removal, as the sandbox can set, is removed too.
     """
     (tmp_path / "kept").mkdir()
     (tmp_path / "kept" / "file").write_text("x")
@@ -243,6 +244,9 @@ def test_upload_clears_the_outbox(client: TestClient, app: FastAPI, data_dir: Pa
     (outbox / "dir.ttl").mkdir()
     (outbox / "dir.ttl" / "file").write_text("x")
     (outbox / "link.ttl").symlink_to(tmp_path / "kept")
+    (outbox / "locked.ttl").mkdir()
+    (outbox / "locked.ttl" / "file").write_text("x")
+    (outbox / "locked.ttl").chmod(0o500)
     inode = outbox.stat().st_ino
     post(client)
     finish(client, app)

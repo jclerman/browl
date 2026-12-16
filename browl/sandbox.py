@@ -175,9 +175,8 @@ async def serve(socket: Path) -> None:
 def check_jobs_volume(jobs: Path) -> None:
     """Check that the runner can't write to the jobs volume, mounted at `jobs`, but can write to its outbox.
 
-    The compose file mounts the volume read-only, and its `outbox/` read-write as a subpath of it. An engine older than
-    Docker Engine 26 doesn't know subpaths, and could mount the whole volume read-write in the outbox's place; then the
-    outbox is the volume's root.
+    The outbox must also be a directory other than the volume's root, which an engine that ignores the outbox's
+    subpath mount could mount in its place (DESIGN.md §2.4, "The sandbox").
 
     Raises:
         SystemExit: It can write to the volume, or not to its outbox, or the outbox is the volume's root.
@@ -200,6 +199,11 @@ def check_jobs_volume(jobs: Path) -> None:
 def main() -> None:
     """Check the jobs volume's mounts (`check_jobs_volume`), then serve runs on the socket the command line names."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    if len(sys.argv) != 3:
+        raise SystemExit(
+            "usage: python -m browl.sandbox SOCKET JOBS: after the socket, name the jobs volume's mount, "
+            "/data/uploads, as the compose file and the Kubernetes manual's manifest do"
+        )
     [socket, jobs] = sys.argv[1:]
     check_jobs_volume(Path(jobs))
     asyncio.run(serve(Path(socket)))

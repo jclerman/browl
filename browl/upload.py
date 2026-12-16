@@ -135,8 +135,9 @@ def check_job_file(data_dir: Path, path: Path) -> None:
     Raises:
         StageError: It isn't.
     """
-    uploads, directory = (data_dir / UPLOADS_DIR).resolve(), path.parent.resolve()  # directories only the app writes
-    if not directory.is_relative_to(uploads) or directory.relative_to(uploads).parts[:1] in {(), (OUTBOX_DIR,)}:
+    uploads, directory = (data_dir / UPLOADS_DIR).resolve(), path.parent.resolve()
+    in_a_job = directory.is_relative_to(uploads) and directory != uploads  # the jobs' directories, only the app writes
+    if not in_a_job or directory.is_relative_to(uploads / OUTBOX_DIR):
         raise StageError(f"{path.name} isn't in a job's directory on the jobs volume")
     check_regular(path)
 

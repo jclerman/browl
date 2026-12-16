@@ -37,12 +37,14 @@ def plain_path(path: Path) -> Path:
 def open_file(path: Path) -> io.BufferedIOBase:
     """Open a file to read, decompressing it if its name says it's gzipped.
 
-    A plain file is opened refusing a symlink (`O_NOFOLLOW`), as it may be one the sandbox wrote, such as an OFN upload
-    converted to Turtle (`browl.outbox`); only the app writes a gzipped one.
+    A plain file may be one a tool wrote, such as an OFN upload converted to Turtle, or its imports listing; only the
+    app writes a gzipped one. So a plain file is opened refusing a symlink (`O_NOFOLLOW`), as defense in depth behind
+    the check of each output (`browl.outbox.move_output`), and with `O_NONBLOCK`, so a FIFO in its place fails the read
+    rather than blocking the open; it changes nothing for a regular file.
     """
     if is_gzipped(path):
         return gzip.open(path, "rb")
-    return open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb")
+    return open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb")
 
 
 class GunzipError(ValueError):
