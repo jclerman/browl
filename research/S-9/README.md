@@ -146,7 +146,8 @@ generator added (`"SubClass EquivalentClass SubObjectProperty"`).
   hierarchy has no non-shortcut links left to infer, so ROBOT adds none, and all 17 of SABRINA's are shortcuts.
 - **SABRINA has no option for this.** `--all-inferred` writes the whole `subClassOf` closure instead of direct
   parents; `--inferred-only` and `--types-only` don't change the property hierarchy. Matching ROBOT would need a
-  post-processing step that drops new links implied by longer paths.
+  post-processing step that drops new links implied by longer paths. Reported upstream as
+  [sabrina-reasoner#1](https://github.com/TheHugoHypothesis/sabrina-reasoner/issues/1).
 
 ## Reproducing
 
