@@ -237,26 +237,32 @@ def test_ontology_without_iri(app: FastAPI) -> None:
 
 
 def test_openapi(client: TestClient) -> None:
-    """Check that the API's schema has its routes alone, every axiom kind's model, and the bearer scheme."""
+    """Check that the API's schema has its routes and the downloads alone, every axiom kind's model, and bearer auth."""
     schema = get(client, "openapi.json")
     assert sorted(schema["paths"]) == sorted(
-        f"/_browl/api/v1/{path}"
-        for path in (
-            "info",
-            "ontology",
-            "entity",
-            "entity/annotations",
-            "entity/axioms",
-            "entity/parents",
-            "entity/children",
-            "tree/{hierarchy}/roots",
-            "entity/usage",
-            "class/individuals",
-            "individuals",
-            "individual/types",
-            "search",
-            "caches",
-        )
+        [
+            "/_browl/download/{version}",
+            "/_browl/download/{version}.gz",
+            *(
+                f"/_browl/api/v1/{path}"
+                for path in (
+                    "info",
+                    "ontology",
+                    "entity",
+                    "entity/annotations",
+                    "entity/axioms",
+                    "entity/parents",
+                    "entity/children",
+                    "tree/{hierarchy}/roots",
+                    "entity/usage",
+                    "class/individuals",
+                    "individuals",
+                    "individual/types",
+                    "search",
+                    "caches",
+                )
+            ),
+        ]
     )
     models = schema["components"]["schemas"]
     kinds = [axiom.__name__ for axiom in get_args(get_args(owl.AnyAxiom)[0])]

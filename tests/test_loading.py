@@ -487,10 +487,19 @@ def test_app_loads_each_syntax(
     app = make_app(real_stages=True, **overrides)
     with TestClient(app) as client:
         data = content.encode()
-        files = {"ontology": (name, gzip.compress(data) if name.endswith(".gz") else data)}
+        gzipped = name.endswith(".gz")
+        uploaded = gzip.compress(data) if gzipped else data
+        files = {"ontology": (name, uploaded)}
         assert client.post("/_browl/admin/upload", data={"reasoner": "none"}, files=files).status_code == 200
         assert client.portal is not None
         client.portal.call(app.state.jobs.wait)
+        # The upload is served as uploaded (U-37), and an OFN one's Turtle is offered too.
+        download = client.get(f"/_browl/download/ontology{'.gz' if gzipped else ''}")
+        assert download.content == uploaded
+        versions = [each["version"] for each in client.get("/_browl/api/v1/ontology").json()["downloads"]]
+        assert versions == (["upload", "converted"] if ".ofn" in name else ["upload"])
+        if ".ofn" in name:
+            assert b"ex:A" in client.get("/_browl/download/converted").content
     state = app.state.jobs.state
     assert (state.stage, state.reason, state.triples) == (Stage.READY, None, triples)
     assert state.prefixes["ex"] == EX
@@ -518,10 +527,18 @@ def test_app_reasons_gzipped_upload(java: None, settings: Settings, fuseki_url: 
     )
     app = make_app(real_stages=True, **overrides)
     with TestClient(app) as client:
-        files = {"ontology": ("o.ttl.gz", gzip.compress(content.encode()))}
+        uploaded = gzip.compress(content.encode())
+        files = {"ontology": ("o.ttl.gz", uploaded)}
         assert client.post("/_browl/admin/upload", data={"reasoner": "elk"}, files=files).status_code == 200
         assert client.portal is not None
         client.portal.call(app.state.jobs.wait)
+        # The reasoned ontology is served (U-37), and the upload offered as uploaded.
+        reasoned = settings.data_dir / "uploads" / str(app.state.jobs.state.ready_generation) / "reasoned.ttl"
+        identity = {"Accept-Encoding": "identity"}  # not gzipped, which would keep a gzipped copy in the directory
+        assert client.get("/_browl/download/ontology", headers=identity).content == reasoned.read_bytes()
+        assert client.get("/_browl/download/upload.gz").content == uploaded
+        downloads = client.get("/_browl/api/v1/ontology").json()["downloads"]
+        assert [(each["version"], each["served"]) for each in downloads] == [("reasoned", True), ("upload", False)]
     state = app.state.jobs.state
     assert (state.stage, state.reason) == (Stage.READY, None)
     assert [result.dropped for result in state.imports] == [True]

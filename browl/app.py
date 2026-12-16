@@ -24,6 +24,7 @@ from browl import (
     api_tokens,
     auth,
     derived,
+    download,
     imports,
     individuals,
     loading,
@@ -245,6 +246,7 @@ def create_app(
     app.include_router(search_page.router, prefix=reserved)
     app.include_router(individuals.router, prefix=reserved)
     app.include_router(pages.router, prefix=reserved)
+    app.include_router(download.router, prefix=reserved)
     app.mount(f"{reserved}/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(lookup.catch_all_router)  # last, so every other route comes first (§2.3, Lookup)
     no_pages = [f"{reserved}/health", f"{reserved}/static"]
@@ -253,7 +255,7 @@ def create_app(
     # Outside the gate, so its "loading" and "not available" pages have the frame too. The API's JSON needs no link.
     app.add_middleware(
         PageFrame,
-        passthrough=[*no_pages, f"{reserved}/{API_PATH}"],
+        passthrough=[*no_pages, f"{reserved}/{API_PATH}", f"{reserved}/{download.DOWNLOAD_PATH}"],
         csp_exempt=[f"{reserved}/admin/docs", f"{reserved}/{api.VERSION_PATH}/docs"],
     )
     app.add_middleware(auth.AdminMark, passthrough=no_pages)

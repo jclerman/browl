@@ -1,8 +1,9 @@
 """The ontology's home page (U-1, DESIGN.md §2.8, The home page).
 
 Its metadata from the derived database's `meta` row, its entity and axiom counts from `type_count` and `axiom_count`,
-and its prefixes from `prefix`; its triple counts and imports, the dropped ones with why, from the job state (P-8); and
-its annotations from Fuseki, as an entity page's annotations panel reads them (`browl.overview.read_annotations`).
+and its prefixes from `prefix`; its triple counts and imports, the dropped ones with why, from the job state (P-8); its
+annotations from Fuseki, as an entity page's annotations panel reads them (`browl.overview.read_annotations`); and its
+downloads from the files its load kept (`browl.download`).
 """
 
 import sqlite3
@@ -11,6 +12,7 @@ from fastapi import Request
 from pydantic import BaseModel, ConfigDict
 
 from browl.derived import AxiomKind, EntityType, Meta, read_axiom_counts, read_type_counts
+from browl.download import Download, read_downloads
 from browl.jobs import JobState
 from browl.jobtypes import ImportResult
 from browl.links import EntityLink, read_entity_links
@@ -66,6 +68,7 @@ class Home(BaseModel):
             None if unknown.
         annotations: The ontology's annotations panel.
         links: Each IRI the annotations mention, their properties included (`browl.links.read_entity_links`).
+        downloads: The versions of the ontology to download, the one served first (`browl.download.read_downloads`).
     """
 
     model_config = ConfigDict(frozen=True)
@@ -79,6 +82,7 @@ class Home(BaseModel):
     imports: tuple[ImportResult, ...] | None
     annotations: AnnotationsPanel
     links: dict[str, EntityLink]
+    downloads: tuple[Download, ...]
 
     @property
     def dropped_imports(self) -> list[ImportResult]:
@@ -138,6 +142,7 @@ async def read_home(request: Request, state: JobState, meta: Meta) -> Home:
         )
 
     counts, axioms, (prefixes, prefix_count), kept, links = await read_derived(request, read, state)
+    downloads = await read_downloads(request, meta)
     counts.pop(EntityType.ONTOLOGY, None)
     # The job state's counts and imports are the latest job's: the ready generation's unless another job has started
     # since the page read the state (`browl.usages.ready_store`), when they're left out rather than shown wrongly.
@@ -152,6 +157,7 @@ async def read_home(request: Request, state: JobState, meta: Meta) -> Home:
         imports=state.imports if current else None,
         annotations=annotations_panel(kept, links, settings, WELL_KNOWN_FIRST),
         links=links,
+        downloads=downloads,
     )
 
 
