@@ -1,8 +1,9 @@
 # S-9: the SABRINA reasoner compared with ELK and HermiT — findings
 
-Is [SABRINA](https://github.com/TheHugoHypothesis/sabrina-reasoner) worth adding to browl: is it at least as correct
-as ELK and HermiT, and is it faster, in similar or less memory? SABRINA is a SROIQ(D) (OWL 2 DL) reasoner written in
-Lean 4, with soundness and completeness proved in Lean. It's a standalone command, not an OWLAPI or ROBOT plugin.
+Spike for [#299](https://github.com/jclerman/browl/issues/299). Is
+[SABRINA](https://github.com/TheHugoHypothesis/sabrina-reasoner) worth adding to browl: is it at least as correct as
+ELK and HermiT, and is it faster, in similar or less memory? SABRINA is a SROIQ(D) (OWL 2 DL) reasoner written in Lean
+4, with soundness and completeness proved in Lean. It's a standalone command, not an OWLAPI or ROBOT plugin.
 
 **Version tested: SABRINA commit
 [`106a460`](https://github.com/TheHugoHypothesis/sabrina-reasoner/commit/106a4600a7dffea1724164a6bb47d600310142a2)

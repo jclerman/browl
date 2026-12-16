@@ -702,6 +702,11 @@ Measured in S-2 ([findings](../research/S-2/README.md)): ELK classifies Uberon i
 about 6.5 min, needing a 16 GB heap. HermiT can't classify Uberon: it ran out of 16 GB after 8 minutes (and HermiT
 with individual reuse, the change in a pending ROBOT PR, hit a 1-hour limit), so the limits are what stop it.
 
+SABRINA, a proof-checked OWL 2 DL reasoner, isn't offered (S-9, [findings](../research/S-9/README.md)). On cl-basic and
+DOID it matched HermiT's class hierarchy in about a quarter of the time and memory, but it couldn't classify Uberon in
+6 GB (v1.4.9 ran out of memory), and its output drops axiom annotations. In the same study HermiT, with either
+existential strategy, also ran out of memory on Uberon with a 5 GB heap.
+
 On failure the job records the stage and reason (A-6), and the site stays on a "not available" page until an admin
 uploads again. Downtime during a replace is accepted. _(Q14a)_ A timeout's reason names what timed out and the limit
 (e.g. "Fuseki HTTP request POST /$/datasets timed out after 60 s"); a job cancelled at shutdown records "interrupted by
@@ -3337,6 +3342,7 @@ go into this document.
 | S-5 | Compare browl with OLS4 on Uberon and NCBITaxon: load time, store size, memory, page speed, and how each shows an entity's usage and relation trees. S-5a: best effort now, browl's figures as lower bounds; S-5b: like for like once browl renders pages. | informs positioning and the Later requirements U-34–U-40 | P-3 | In progress (S-5a done) | [#54](https://github.com/jclerman/browl/issues/54) (S-5a [#55](https://github.com/jclerman/browl/issues/55), S-5b [#56](https://github.com/jclerman/browl/issues/56)) |
 | S-6 | Keep Fuseki's container memory limited: measure container memory and page throughput against the direct-buffer limit, other JVM settings, heap size and a Compose memory limit; recommend Fuseki's JVM options and a container memory figure | de-risks O-1, N-1–N-4 | P-3 | Done | [#59](https://github.com/jclerman/browl/issues/59) |
 | S-7 | Usage tab timings: the blank-node owner map's build and correctness against the OWLAPI; counts, stream-and-sort and the walk in name order against usage size; the threshold between them; the usage cache's build time and size; on NCBITaxon, Uberon and HPO | de-risks U-26, N-3 | S-4 | Done | [#106](https://github.com/jclerman/browl/issues/106) |
+| S-9 | SABRINA as an additional reasoner: its correctness, speed and memory against ELK and HermiT (both existential strategies) on cl-basic, DOID and Uberon, and whether its output can replace ROBOT's | informs A-3 | S-2 | Done | [#299](https://github.com/jclerman/browl/issues/299) |
 
 ### Phase 1: Foundation
 
