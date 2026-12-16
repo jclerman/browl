@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from typing import Literal
 
+import anyio
 import httpx2
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -160,6 +161,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         forbid_inspection()  # before any worker starts, so none can read this process's secrets (DESIGN.md §2.1)
+        app.state.download_streams = anyio.CapacityLimiter(download.STREAM_THREADS)
         app.state.renderer = renderer or RenderPool.from_settings(settings)
         await app.state.renderer.start()
         try:

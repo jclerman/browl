@@ -5774,15 +5774,24 @@
     },
     "/_browl/download/{version}": {
       "get": {
-        "description": "Return a version of the served ontology, in its syntax's media type.\n\nA client that accepts gzip (`Accept-Encoding`) gets it gzipped, with `Content-Encoding: gzip`, which it undoes;\nelse a gzipped upload is decompressed as it's sent, without a `Content-Length` or ranges. `Vary: Accept-Encoding`\nsays the response depends on it. Range requests are answered otherwise, as for the gzipped form. `HEAD` gets the\nheaders alone. `ETag` is the file's SHA-256 (decompressed, for a gzipped upload); sent gzipped, that of the bytes\nsent: a gzipped upload's, else the file's and `+gzip`. A bare hash is in `Repr-Digest` too. `If-None-Match` or\n`If-Modified-Since` gets 304 Not Modified if it matches. The `served` version is the reasoned one if a reasoner\nran, else the file as uploaded.",
+        "description": "Return a version of the served ontology, in its syntax's media type.\n\nA client that accepts gzip (`Accept-Encoding`) gets it gzipped, with `Content-Encoding: gzip`, which it undoes;\nelse a gzipped upload is decompressed as it's sent, without a `Content-Length` or ranges. `Vary: Accept-Encoding`\nsays the response depends on it. Range requests are answered otherwise, as for the gzipped form. `HEAD` gets the\nheaders alone. `ETag` is the file's SHA-256 (decompressed, for a gzipped upload); sent gzipped, that of the bytes\nsent: a gzipped upload's if it's one gzip member, else the file's and `+gzip`. A bare hash is in `Repr-Digest` too.\n`If-None-Match` or `If-Modified-Since` gets 304 Not Modified if it matches. The `served` version is the reasoned\none if a reasoner ran, else the file as uploaded.",
         "operationId": "download__browl_download__version__get",
         "parameters": [
           {
+            "description": "The version: the ontology as served, the file as uploaded, an OWL Functional Syntax upload converted to Turtle, or the reasoned ontology. Another name is 404, as is a version the load doesn't have.",
             "in": "path",
             "name": "version",
             "required": true,
             "schema": {
-              "$ref": "#/components/schemas/DownloadVersion"
+              "description": "The version: the ontology as served, the file as uploaded, an OWL Functional Syntax upload converted to Turtle, or the reasoned ontology. Another name is 404, as is a version the load doesn't have.",
+              "enum": [
+                "served",
+                "uploaded",
+                "uploaded-turtle",
+                "reasoned"
+              ],
+              "title": "Version",
+              "type": "string"
             }
           }
         ],
@@ -5799,7 +5808,7 @@
             "description": "Not modified: the `If-None-Match` or `If-Modified-Since` header matches; no body."
           },
           "404": {
-            "description": "The version doesn't exist for the ontology loaded (e.g. no reasoner ran), or its file is gone; `{\"detail\": \u2026}` says which."
+            "description": "The version isn't one, or doesn't exist for the ontology loaded (e.g. no reasoner ran), or its file is gone; `{\"detail\": \u2026}` says which."
           },
           "422": {
             "content": {
@@ -5827,11 +5836,20 @@
         "operationId": "download_gzipped__browl_download__version__gz_get",
         "parameters": [
           {
+            "description": "The version: the ontology as served, the file as uploaded, an OWL Functional Syntax upload converted to Turtle, or the reasoned ontology. Another name is 404, as is a version the load doesn't have.",
             "in": "path",
             "name": "version",
             "required": true,
             "schema": {
-              "$ref": "#/components/schemas/DownloadVersion"
+              "description": "The version: the ontology as served, the file as uploaded, an OWL Functional Syntax upload converted to Turtle, or the reasoned ontology. Another name is 404, as is a version the load doesn't have.",
+              "enum": [
+                "served",
+                "uploaded",
+                "uploaded-turtle",
+                "reasoned"
+              ],
+              "title": "Version",
+              "type": "string"
             }
           }
         ],
@@ -5846,7 +5864,7 @@
             "description": "Not modified: the `If-None-Match` or `If-Modified-Since` header matches; no body."
           },
           "404": {
-            "description": "The version doesn't exist for the ontology loaded (e.g. no reasoner ran), or its file is gone; `{\"detail\": \u2026}` says which."
+            "description": "The version isn't one, or doesn't exist for the ontology loaded (e.g. no reasoner ran), or its file is gone; `{\"detail\": \u2026}` says which."
           },
           "422": {
             "content": {

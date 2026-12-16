@@ -10,6 +10,7 @@ import io
 import logging
 import os
 import tracemalloc
+import zlib
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -19,18 +20,18 @@ import pytest
 from fastapi import FastAPI
 
 import browl.download
-from browl.compressed import plain_path
+from browl.compressed import GZIP_WBITS, Gunzip, plain_path
 from browl.download import (
     CACHE_DIR,
     DownloadVersion,
-    _Transcoder,
+    _CachingCompressor,
     accepts_gzip,
     download_name,
 )
 from browl.jobs import JobState, Stage, StageFunction
-from browl.jobtypes import Reasoner
+from browl.jobtypes import ImportResult, Reasoner
 from browl.upload import Syntax
-from tests.helpers import LOADED_AT, TestClient, derived_stage, make_app
+from tests.helpers import TestClient, derived_stage, make_app
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -65,8 +66,8 @@ def tag(data: bytes, suffix: str = "") -> str:
 def files_stage(files: dict[str, bytes], iri: str = IRI, hashed: bool = True) -> StageFunction:
     """Return a pre-caching stage that puts these files in the job's uploads directory, then builds its database.
 
-    If `hashed`, it records their SHA-256, as the load's stages do (a gzipped one's decompressed content's too); else
-    none, as a load before they were recorded.
+    If `hashed`, it records their SHA-256, as the load's stages do (a gzipped one's decompressed content's too), and
+    whether a gzipped one is a single gzip member; else none, as a load before they were recorded.
     """
     build = derived_stage([], iri, title="Uberon")
 
@@ -79,6 +80,9 @@ def files_stage(files: dict[str, bytes], iri: str = IRI, hashed: bool = True) ->
                 context.sha256[name] = sha(content)
                 if name.endswith(".gz"):
                     context.sha256[plain_path(Path(name)).name] = sha(gzip.decompress(content))
+                    gunzip = Gunzip(1 << 30)
+                    gunzip.feed(content)
+                    context.single_gzip_member = gunzip.single_member
         await build(context)
 
     return stage
@@ -123,16 +127,16 @@ def raw(client: TestClient, path: str, headers: dict[str, str] | None = None) ->
         return response, b"".join(response.iter_raw())
 
 
+def squeezed(text: str) -> str:
+    """Return text with each run of whitespace made one space, so a page's checks don't depend on its indentation."""
+    return " ".join(text.split())
+
+
 def check_validators(response: Any, etag: str) -> None:
     """Check a download's `ETag`, `Last-Modified` (the load's start) and `Cache-Control`."""
     assert response.headers["etag"] == etag
     assert response.headers["last-modified"] == "Tue, 17 Nov 2026 00:00:00 GMT"
     assert response.headers["cache-control"] == "no-cache"
-
-
-def legacy_tag(version: str, form: str) -> str:
-    """Return a download's `ETag` when its load recorded no hashes: its generation, load's start, version and form."""
-    return f'"1-{int(LOADED_AT.timestamp() * 1_000_000)}-{version}{form}"'
 
 
 @pytest.mark.parametrize(
@@ -177,6 +181,9 @@ def test_download_name(iri: str | None, syntax: Syntax, version: DownloadVersion
         ("gzip; q=0.000", False),
         ("gzip;q=nonsense", False),
         ("gzipped", False),
+        ("x-gzip;q=0, gzip", False),  # the first that names gzip decides
+        ("gzip, x-gzip;q=0", True),
+        ("gzip;q=0, gzip", False),
     ],
 )
 def test_accepts_gzip(header: str | None, accepted: bool) -> None:
@@ -214,13 +221,13 @@ def test_upload_served(caplog: pytest.LogCaptureFixture) -> None:
                 "gzip_sha256": None,
             }
         ]
-        text = client.get(PAGE).text
-    expected = f'<dt>Download</dt>\n    \n    <dd><a href="{DOWNLOAD}/served">uberon.owl</a>: RDF/XML,\n'
-    assert expected in text
-    assert f'<span title="{len(RDF_XML)} bytes">{len(RDF_XML)} Bytes</span>\n      <details class="digest">' in text
+        text = squeezed(client.get(PAGE).text)
+    assert f'<dt>Download</dt> <dd><a href="{DOWNLOAD}/served">uberon.owl</a>: RDF/XML, ' in text
+    assert f'<span title="{len(RDF_XML)} bytes">{len(RDF_XML)} Bytes</span> <details class="digest">' in text
     summary = '<summary>SHA-256<span class="visually-hidden"> of uberon.owl</span></summary>'
-    assert f"{summary}\n        <code>{sha(RDF_XML)}</code>\n      </details></dd>" in text
+    assert f"{summary} <code>{sha(RDF_XML)}</code> </details></dd>" in text
     assert "as uploaded" not in text
+    assert "Without its imports" not in text
 
 
 @pytest.mark.parametrize(
@@ -232,11 +239,13 @@ def test_upload_served(caplog: pytest.LogCaptureFixture) -> None:
 )
 @pytest.mark.parametrize("gzipped", [False, True])
 def test_version_absent(version: str, detail: str, gzipped: bool) -> None:
-    """Check that a version that doesn't exist for the load is 404, saying why."""
+    """Check that a version that doesn't exist for the load is 404, saying why; to `HEAD` too."""
     with serving({"ontology.ttl": TURTLE}) as client:
         response = client.get(f"{DOWNLOAD}/{version}{'.gz' if gzipped else ''}")
-    assert response.status_code == 404
+        head = client.head(f"{DOWNLOAD}/{version}{'.gz' if gzipped else ''}")
+    assert response.status_code == head.status_code == 404
     assert response.json() == {"detail": detail}
+    assert head.content == b""
 
 
 def test_reasoned_served() -> None:
@@ -329,7 +338,35 @@ def test_gzipped_upload() -> None:
         ] == [("uberon.ttl", True, len(stored), sha(TURTLE), sha(stored))]
         text = client.get(PAGE).text
     assert f'<a href="{DOWNLOAD}/served.gz">uberon.ttl.gz</a>: Turtle, gzipped,' in text
-    assert f"uberon.ttl.gz</span></summary>\n        <code>{sha(stored)}</code>" in text  # the file it links to
+    assert f"uberon.ttl.gz</span></summary> <code>{sha(stored)}</code>" in squeezed(text)  # the file it links to
+
+
+def first_member(data: bytes) -> bytes:
+    """Return what a gzip stream's first member decompresses to, as many HTTP clients decode `Content-Encoding`."""
+    return zlib.decompressobj(GZIP_WBITS).decompress(data)
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [gzip.compress(TURTLE[:100], mtime=0) + gzip.compress(TURTLE[100:], mtime=0), gzip.compress(TURTLE) + bytes(64)],
+    ids=["members", "padded"],
+)
+def test_gzipped_upload_recompressed(stored: bytes) -> None:
+    """Check that a gzipped upload of several members, or padded, is recompressed for `Content-Encoding`, kept so.
+
+    Many HTTP clients decode only a first member, so sent as stored, it would be cut short without an error. Its `.gz`
+    form is still the file as uploaded.
+    """
+    with serving({"ontology.ttl.gz": stored}) as client:
+        for _ in range(2):  # compressed as it's sent, then from the copy kept
+            response, body = raw(client, f"{DOWNLOAD}/uploaded", GZIP)
+            assert response.headers["content-encoding"] == "gzip"
+            assert first_member(body) == TURTLE
+            check_validators(response, tag(TURTLE, "+gzip"))
+        assert (uploads(client) / CACHE_DIR / "ontology.ttl.gz").read_bytes() == body
+        response, body = raw(client, f"{DOWNLOAD}/uploaded.gz")
+    assert body == stored
+    check_validators(response, tag(stored))
 
 
 def test_plain_file_gzipped() -> None:
@@ -513,10 +550,16 @@ class FullFile(io.FileIO):
         raise OSError(errno.ENOSPC, "No space left on device")
 
 
-def test_unknown_version() -> None:
-    """Check that a version that isn't one is refused."""
+@pytest.mark.parametrize("path", ["other", "other.gz", "upload", "converted", "upload.gz", "SERVED"])
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_unknown_version(path: str, method: str) -> None:
+    """Check that a version that isn't one, such as an old name, is 404, saying which there are."""
     with serving({"ontology.ttl": TURTLE}) as client:
-        assert client.get(f"{DOWNLOAD}/other").status_code == 422
+        response = client.request(method, f"{DOWNLOAD}/{path}")
+        assert response.status_code == 404
+        if method == "GET":
+            detail = "There's no such version; the versions are served, uploaded, uploaded-turtle, reasoned."
+            assert response.json() == {"detail": detail}
         assert client.get(f"{DOWNLOAD}/").status_code == 404
 
 
@@ -602,13 +645,29 @@ LARGE_BYTES = 128 << 20
 MAX_HELD_BYTES = 16 << 20
 """The most memory a large file's download may use at once, compressed as it's sent or not."""
 
+CHUNK = 1 << 20
+"""How much of a large gzipped file is written at a time."""
 
-@pytest.mark.parametrize(("path", "headers"), [("served", IDENTITY), ("served", GZIP), ("served.gz", {})])
-def test_large_file_streamed(path: str, headers: dict[str, str]) -> None:
-    """Check that a large file is streamed, as it is or compressed as it's sent, holding little of it in memory."""
-    with serving({"ontology.ttl": b""}) as client:
-        with (uploads(client) / "ontology.ttl").open("wb") as file:
-            file.truncate(LARGE_BYTES)  # sparse: it takes no space
+
+@pytest.mark.parametrize(
+    ("name", "path", "headers"),
+    [
+        ("ontology.ttl", "served", IDENTITY),
+        ("ontology.ttl", "served", GZIP),
+        ("ontology.ttl", "served.gz", {}),
+        ("ontology.ttl.gz", "served", IDENTITY),
+    ],
+)
+def test_large_file_streamed(name: str, path: str, headers: dict[str, str]) -> None:
+    """Check that a large file is streamed, as it is, compressed or decompressed as it's sent, holding little of it."""
+    with serving({name: gzip.compress(b"") if name.endswith(".gz") else b""}) as client:
+        if name.endswith(".gz"):
+            with gzip.open(uploads(client) / name, "wb") as file:
+                for _ in range(LARGE_BYTES // CHUNK):
+                    file.write(bytes(CHUNK))
+        else:
+            with (uploads(client) / name).open("wb") as file:
+                file.truncate(LARGE_BYTES)  # sparse: it takes no space
         tracemalloc.start()
         try:
             status, response_headers, length = client.portal.call(_send_get, client.app, f"{DOWNLOAD}/{path}", headers)
@@ -617,8 +676,9 @@ def test_large_file_streamed(path: str, headers: dict[str, str]) -> None:
             tracemalloc.stop()
     assert status == 200
     assert peak < MAX_HELD_BYTES
-    if path == "served" and headers == IDENTITY:
-        assert length == LARGE_BYTES == int(response_headers["content-length"])
+    if headers == IDENTITY:
+        assert length == LARGE_BYTES
+        assert response_headers.get("content-length") == (None if name.endswith(".gz") else str(LARGE_BYTES))
     else:
         assert 0 < length < LARGE_BYTES // 100  # zeros compress well
 
@@ -692,7 +752,8 @@ def test_not_modified(
         kept = sorted(cache.iterdir()) if cache.exists() else None
         with monkeypatch.context() as patched:
             patched.setattr(browl.download, "FileResponse", refused)
-            patched.setattr(browl.download, "_Transcoder", refused)
+            patched.setattr(browl.download, "_CachingCompressor", refused)
+            patched.setattr(browl.download, "_Decompressor", refused)
             response = client.request(method, f"{DOWNLOAD}/{path}", headers={**headers, "If-None-Match": etag})
         assert (sorted(cache.iterdir()) if cache.exists() else None) == kept
         mismatch = client.request(method, f"{DOWNLOAD}/{path}", headers={**headers, "If-None-Match": '"other"'})
@@ -788,19 +849,30 @@ def test_published_hashes() -> None:
     assert [each["gzipped"] for each in offered] == [False, True, False]
 
 
-def test_no_hashes(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that a load stored before hashes were recorded still serves, with the old `ETag`s, and none published."""
+def test_no_hashes() -> None:
+    """Check that a load stored before hashes were recorded still serves, without `ETag`s, and none published.
+
+    `If-Modified-Since` still gets 304; `If-None-Match`, with no tag to match, gets 200, but `*` matches. A gzipped
+    upload, not recorded as a single gzip member, is compressed afresh for `Content-Encoding`.
+    """
     stored = gzip.compress(TURTLE, mtime=0)
+    since = {"If-Modified-Since": "Tue, 17 Nov 2026 00:00:00 GMT"}
     with serving({"ontology.ttl.gz": stored}, hashed=False) as client:
         assert client.app.state.jobs.state.sha256 == {}
-        forms = [("served", IDENTITY, ""), ("served", GZIP, "+gzip"), ("served.gz", {}, ".gz")]
-        for path, headers, form in forms:
+        for path, headers, sent in [("served", IDENTITY, TURTLE), ("served", GZIP, None), ("served.gz", {}, stored)]:
             response, body = raw(client, f"{DOWNLOAD}/{path}", headers)
-            assert body == (TURTLE if form == "" else stored)
-            check_validators(response, legacy_tag("uploaded", form))
+            assert body == sent if sent is not None else gzip.decompress(body) == TURTLE
+            assert "etag" not in response.headers
             assert "repr-digest" not in response.headers
-            etag = response.headers["etag"]
-            assert client.get(f"{DOWNLOAD}/{path}", headers={**headers, "If-None-Match": etag}).status_code == 304
+            assert response.headers["last-modified"] == "Tue, 17 Nov 2026 00:00:00 GMT"
+            assert client.get(f"{DOWNLOAD}/{path}", headers={**headers, **since}).status_code == 304
+            for match, status in [('"other"', 200), ("*", 304)]:
+                conditions = {**headers, **since, "If-None-Match": match}
+                assert client.get(f"{DOWNLOAD}/{path}", headers=conditions).status_code == status
+        for validator, status in [("Tue, 17 Nov 2026 00:00:00 GMT", 206), ('"other"', 200)]:
+            ranged = client.get(f"{DOWNLOAD}/served.gz", headers={"Range": "bytes=0-9", "If-Range": validator})
+            assert ranged.status_code == status
+            assert "etag" not in ranged.headers
         assert [(each["sha256"], each["gzip_sha256"]) for each in downloads(client)] == [(None, None)]
         assert "SHA-256" not in client.get(PAGE).text
 
@@ -816,7 +888,7 @@ def test_hashes_of_another_job(monkeypatch: pytest.MonkeyPatch) -> None:
 
         monkeypatch.setattr(client.app.state.jobs, "current", current)
         response = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
-    check_validators(response, legacy_tag("uploaded", ""))
+    assert "etag" not in response.headers
 
 
 def test_ranges_with_hash_etag() -> None:
@@ -836,7 +908,7 @@ def test_deterministic_gzip(tmp_path: Path) -> None:
     source.write_bytes(os.urandom(1 << 16) + TURTLE)
 
     def compress() -> bytes:
-        stream = _Transcoder(source, compress=True)
+        stream = _CachingCompressor(source, tmp_path / CACHE_DIR / "ontology.ttl.gz")
         try:
             return b"".join(iter(stream.read, b""))
         finally:
@@ -847,3 +919,171 @@ def test_deterministic_gzip(tmp_path: Path) -> None:
     assert first[:4] == b"\x1f\x8b\x08\x00"  # gzip, deflate, no flags: no file name or comment
     assert first[4:8] == bytes(4)  # no modification time
     assert gzip.decompress(first) == source.read_bytes()
+
+
+def test_gzipped_upload_found_first() -> None:
+    """Check that a gzipped upload is served, not a plain copy beside it, as the reasoning stage may leave."""
+    stale = b"@prefix ex: <http://example.org/> .\nex:Stale a ex:Copy .\n"
+    with serving({"ontology.ttl": stale, "ontology.ttl.gz": GZIPPED_TURTLE}) as client:  # the upload's hashes last
+        body = raw(client, f"{DOWNLOAD}/uploaded.gz")[1]
+        plain = client.get(f"{DOWNLOAD}/uploaded", headers=IDENTITY).content
+        offered = downloads(client)
+    assert body == GZIPPED_TURTLE
+    assert plain == TURTLE
+    assert [(each["gzipped"], each["sha256"], each["gzip_sha256"]) for each in offered] == [
+        (True, sha(TURTLE), sha(GZIPPED_TURTLE))
+    ]
+
+
+def test_imports_note() -> None:
+    """Check that the note that a download is without its imports is shown next to the links, when there are some."""
+    app = make_app()
+    with TestClient(app) as client:
+        stage = files_stage({"ontology.ttl": TURTLE})
+
+        async def with_imports(context: Any) -> None:
+            context.imports = [ImportResult("http://example.org/imported.owl", triples=3)]
+            await stage(context)
+
+        app.state.jobs.register(Stage.PRE_CACHING, with_imports)
+        client.portal.call(app.state.jobs.start, Reasoner.NONE)
+        client.portal.call(app.state.jobs.wait)
+        text = squeezed(client.get(PAGE).text)
+    note = '<dd class="note">Without its imports, which it names, as the Imports panel lists them</dd>'
+    assert f"</details></dd> {note} </dl>" in text
+
+
+def test_new_bytes_reloaded() -> None:
+    """Check that a new load with other bytes changes each form's `ETag`, so a client's old copy isn't current: 200.
+
+    The job state then has only the new load's hashes.
+    """
+    paths = [("served", IDENTITY), ("served", GZIP), ("served.gz", {})]
+    app = make_app()
+    with serving({"ontology.ttl.gz": GZIPPED_TURTLE}, app=app) as client:
+        before = [client.head(f"{DOWNLOAD}/{path}", headers=headers).headers["etag"] for path, headers in paths]
+        app.state.jobs.register(Stage.PRE_CACHING, files_stage({"ontology.ttl": REASONED}))
+        client.portal.call(app.state.jobs.start, Reasoner.NONE)
+        client.portal.call(app.state.jobs.wait)
+        assert app.state.jobs.state.sha256 == {"ontology.ttl": sha(REASONED)}
+        for (path, headers), etag in zip(paths, before, strict=True):
+            response, body = raw(client, f"{DOWNLOAD}/{path}", {**headers, "If-None-Match": etag})
+            assert response.status_code == 200
+            assert response.headers["etag"] not in before
+            assert (gzip.decompress(body) if path.endswith(".gz") or headers == GZIP else body) == REASONED
+
+
+def test_concurrent_first_gzip_requests(tmp_path: Path) -> None:
+    """Check that of two requests compressing a file at once, one writes its copy, and both send the same bytes.
+
+    Once the writer has closed, another request may write it.
+    """
+    source = tmp_path / "ontology.ttl"
+    source.write_bytes(os.urandom(1 << 16) + TURTLE)
+    cache = tmp_path / CACHE_DIR / "ontology.ttl.gz"
+    first, second = _CachingCompressor(source, cache), _CachingCompressor(source, cache)
+    outputs: list[list[bytes]] = [[], []]
+    try:
+        assert len(list(cache.parent.glob("*.part"))) == 1
+        while True:  # in turns, as two threads might
+            chunks = [first.read(), second.read()]
+            for output, chunk in zip(outputs, chunks, strict=True):
+                output.append(chunk)
+            if not any(chunks):
+                break
+    finally:
+        first.close()
+        second.close()
+    sent = [b"".join(output) for output in outputs]
+    assert sent[0] == sent[1] == cache.read_bytes()
+    assert [path.name for path in cache.parent.iterdir()] == [cache.name]
+    cache.unlink()
+    third = _CachingCompressor(source, cache)
+    try:
+        assert b"".join(iter(third.read, b"")) == sent[0]
+    finally:
+        third.close()
+    assert cache.read_bytes() == sent[0]
+
+
+@pytest.mark.parametrize("step", ["start", "finish"])
+def test_copy_not_kept(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, step: str) -> None:
+    """Check that a copy that can't be started, or put in place, is given up, leaving no file, but the response isn't.
+
+    A later request can try again.
+    """
+
+    def failing(*args: Any) -> Any:
+        raise OSError(errno.EIO, "Input/output error")
+
+    with serving({"ontology.ttl": TURTLE}) as client:
+        directory = uploads(client) / CACHE_DIR
+        with monkeypatch.context() as patched:
+            patched.setattr(browl.download, "_temporary" if step == "start" else "replace_durably", failing)
+            with caplog.at_level(logging.ERROR, logger="browl.download"):
+                response = client.get(f"{DOWNLOAD}/served.gz")
+        assert gzip.decompress(response.content) == TURTLE
+        assert list(directory.iterdir()) == []
+        message = "Couldn't start writing" if step == "start" else "Couldn't put"
+        assert [record.getMessage() for record in caplog.records] == [
+            f"{message} {directory / 'ontology.ttl.gz'}" + ("" if step == "start" else " in place")
+        ]
+        client.get(f"{DOWNLOAD}/served.gz")
+        assert [path.name for path in directory.iterdir()] == ["ontology.ttl.gz"]
+
+
+@pytest.mark.parametrize(
+    ("files", "path", "body"),
+    [
+        ({"ontology.ttl": TURTLE}, "served", lambda: gzip.compress(TURTLE, mtime=0)),  # from the copy kept
+        ({"ontology.ttl.gz": GZIPPED_TURTLE}, "served", lambda: GZIPPED_TURTLE),  # the upload as stored
+    ],
+    ids=["copy", "upload"],
+)
+def test_ranges_with_content_encoding(files: dict[str, bytes], path: str, body: Any) -> None:
+    """Check that a range of a body sent with `Content-Encoding: gzip` is of the gzipped bytes, once they're a file."""
+    with serving(files) as client:
+        whole, sent = raw(client, f"{DOWNLOAD}/{path}", GZIP)  # writes the copy of a plain file
+        response, ranged = raw(client, f"{DOWNLOAD}/{path}", {**GZIP, "Range": "bytes=0-9"})
+    assert response.status_code == 206
+    assert response.headers["content-encoding"] == "gzip"
+    assert response.headers["etag"] == whole.headers["etag"]
+    assert ranged == sent[:10]
+    assert gzip.decompress(sent) == TURTLE
+
+
+@pytest.mark.parametrize("headers", [IDENTITY, GZIP], ids=["decompressed", "recompressed"])
+def test_deleted_before_opened(monkeypatch: pytest.MonkeyPatch, headers: dict[str, str]) -> None:
+    """Check that a file deleted between being found and opened to stream, as a new upload deletes it, is 404.
+
+    Not so for a file sent as it is, which Starlette's `FileResponse` opens once it has started the response.
+    """
+    found = browl.download.find_file
+
+    def find_then_delete(*args: Any) -> Any:
+        file = found(*args)
+        file.path.unlink()
+        return file
+
+    with serving({"ontology.ttl.gz": gzip.compress(TURTLE[:100]) + gzip.compress(TURTLE[100:])}) as client:
+        monkeypatch.setattr(browl.download, "find_file", find_then_delete)
+        response = client.get(f"{DOWNLOAD}/served", headers=headers)
+    assert response.status_code == 404
+    assert response.json() == {"detail": "The uploaded version of this load is no longer on the server."}
+
+
+def test_copy_deleted_before_opened(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a kept copy deleted between being found and its `stat` is compressed afresh, not an error."""
+    checked = browl.download.check_job_file
+
+    def check_then_delete(data_dir: Path, path: Path) -> None:
+        checked(data_dir, path)
+        if path.parent.name == CACHE_DIR:
+            path.unlink()
+
+    with serving({"ontology.ttl": TURTLE}) as client:
+        client.get(f"{DOWNLOAD}/served.gz")
+        monkeypatch.setattr(browl.download, "check_job_file", check_then_delete)
+        response = client.get(f"{DOWNLOAD}/served.gz")
+    assert response.status_code == 200
+    assert gzip.decompress(response.content) == TURTLE
