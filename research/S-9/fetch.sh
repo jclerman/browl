@@ -11,8 +11,9 @@ curl -sSfL -o "$D/data/doid-merged.owl" http://purl.obolibrary.org/obo/doid/rele
 # Image with GNU time, rdflib and the Lean toolchain SABRINA needs (3.85 GB).
 docker build -t sabrina-bench "$D"
 
-# SABRINA: the note's runs used main as of 2026-12-14 (latest release then v1.4.8).
+# SABRINA at the commit the note tested: v1.4.8 plus one commit.
 [ -d "$D/src/sabrina" ] || git clone -q https://github.com/TheHugoHypothesis/sabrina-reasoner.git "$D/src/sabrina"
+git -C "$D/src/sabrina" checkout -q 106a4600a7dffea1724164a6bb47d600310142a2
 docker run --rm -v "$D/src/sabrina:/home/bench/repo" -v "$D/bin:/out" -w /home/bench/repo sabrina-bench \
   bash -c 'lake build sabrina-query && cp .lake/build/bin/sabrina-query /out/'
 

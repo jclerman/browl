@@ -4,6 +4,11 @@ Is [SABRINA](https://github.com/TheHugoHypothesis/sabrina-reasoner) worth adding
 as ELK and HermiT, and is it faster, in similar or less memory? SABRINA is a SROIQ(D) (OWL 2 DL) reasoner written in
 Lean 4, with soundness and completeness proved in Lean. It's a standalone command, not an OWLAPI or ROBOT plugin.
 
+**Version tested: SABRINA commit
+[`106a460`](https://github.com/TheHugoHypothesis/sabrina-reasoner/commit/106a4600a7dffea1724164a6bb47d600310142a2)
+(2026-12-14, one commit after v1.4.8).** SABRINA is under very active development, with three releases in the three
+days before this study and v1.4.9 since, so these findings may not hold for later versions.
+
 HermiT ran through ROBOT built from the branch
 [`option-to-configure-hermit-strategy`](https://github.com/jclerman/robot/tree/option-to-configure-hermit-strategy)
 (jclerman/robot@5efe3ef), which adds the `--reasoner` values `hermit-creation-order` (HermiT's default) and
@@ -34,7 +39,7 @@ from S-2.
 
 One fresh container per run (`bench.sh`): 8 CPUs, 6 GB, no swap, no network, on an Apple M3 Mac (arm64). GNU
 `time -v` gives wall time, peak RSS and CPU time (user + system). SABRINA: `sabrina-query --classify --workers 8`,
-built from `main` on 2026-12-14 (its latest release then was v1.4.8; the binary has no version flag). ROBOT:
+built from commit `106a460` with Lean 4.36.0 (the binary has no version flag). ROBOT:
 `java -Xmx4g -XX:+ExitOnOutOfMemoryError -jar robot.jar -vv reason --axiom-generators "SubClass EquivalentClass
 ClassAssertion"`. The axiom generators must be one quoted argument; unquoted, ROBOT fails with `UNKNOWN ARG ERROR`.
 
