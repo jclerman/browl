@@ -57,13 +57,14 @@ test-contexts: $(if $(ROBOT_JAR),,$(ROBOT_JAR_CACHE)) $(if $(JENA_HOME),,$(JENA_
 	COVERAGE_CORE=ctrace poetry run pytest --cov --cov-context=test --numprocesses $(TEST_WORKERS) --dist $(TEST_DIST)
 
 # Without --cov: the browser tests cover only part of the package. Chromium too: some tests run it in an inner pytest.
+# Without robot.jar or Jena: no browser test needs Java or Fuseki.
 .PHONY: test-webkit
-test-webkit: $(if $(ROBOT_JAR),,$(ROBOT_JAR_CACHE)) $(if $(JENA_HOME),,$(JENA_STAMP)) browser webkit  ## Run the browser tests in WebKit, Safari's engine, in parallel (TEST_WORKERS)
+test-webkit: browser webkit  ## Run the browser tests in WebKit, Safari's engine, in parallel (TEST_WORKERS)
 	poetry run pytest -m browser --browser webkit --numprocesses $(TEST_WORKERS) --dist $(TEST_DIST)
 
 # As test-webkit, in Firefox.
 .PHONY: test-firefox
-test-firefox: $(if $(ROBOT_JAR),,$(ROBOT_JAR_CACHE)) $(if $(JENA_HOME),,$(JENA_STAMP)) browser firefox  ## Run the browser tests in Firefox, in parallel (TEST_WORKERS)
+test-firefox: browser firefox  ## Run the browser tests in Firefox, in parallel (TEST_WORKERS)
 	poetry run pytest -m browser --browser firefox --numprocesses $(TEST_WORKERS) --dist $(TEST_DIST)
 
 # Runs tests repeatedly under harsher conditions, to find flaky ones (docs/STRESS-TESTING.md): TESTS selects them, as

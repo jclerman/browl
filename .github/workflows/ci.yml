@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The required check's tests: the linters and every test, browser tests in Chromium, with coverage (test.yml).
+  # The linters and every test, browser tests in Chromium, with coverage (test.yml).
   lint-and-test:
     name: Lint and test (Python ${{ matrix.python-version }})
     strategy:
@@ -27,8 +27,7 @@ jobs:
       python-version: ${{ matrix.python-version }}
       browser: chromium
 
-  # The browser tests in the other engines Playwright has (#263): engines differ in ways the tests catch. Not yet
-  # needed by the required check below.
+  # The browser tests in the other engines Playwright has (#263): engines differ in ways the tests catch.
   browser-engines:
     name: Browser tests (${{ matrix.browser }})
     strategy:
@@ -127,7 +126,7 @@ jobs:
   ci-result:
     name: Lint and test
     if: always()
-    needs: [lint-and-test, images]
+    needs: [lint-and-test, browser-engines, images]
     runs-on: ubuntu-latest
     steps:
       - name: Require every job to pass

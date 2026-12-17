@@ -84,14 +84,15 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   WCAG 2.1 A and AA, in both themes (P-55). A new page, popup or panel state gets a scan added there in the same PR. Fix
   what it finds; an entry in `AXE_EXCEPTIONS`, naming the rule, the page and the reason, is a decision for review, not
   a way to make CI pass.
-- **WebKit and Firefox:** CI runs the browser tests in WebKit, Safari's engine, and in Firefox too (#226, #263); `make
-  test-webkit` and `make test-firefox` run them locally. CI's WebKit is Linux's port, without some of macOS's
-  behaviors; to check one of those, run `make test-webkit` on macOS. The engines differ in ways that matter here: in
-  WebKit, as in Safari, a click doesn't focus a link or button (on macOS only), Tab skips links and buttons (`tab_key` in
-  `tests/test_browser.py`), and some characters in URLs are escaped differently; in Firefox, a script's `focus()` after
-  a click doesn't show as from the keyboard, and print media can't be clicked. Make a test that fails in one pass in
-  all, unless the engine can't do what it needs (CDP sessions) or differs on purpose, as Safari does; then mark it
-  `chromium_only(reason=...)`, or, for a bug in browl, `xfail` it there with the bug's issue.
+- **WebKit and Firefox:** CI runs the browser tests in WebKit, Safari's engine, and in Firefox too, as part of the
+  required check (#226, #263); `make test-webkit` and `make test-firefox` run them locally. CI's WebKit is Linux's port,
+  without some of macOS's behaviors; to check one of those, run `make test-webkit` on macOS. The engines differ in ways
+  that matter here: in WebKit, as in Safari, a click doesn't focus a link or button (on macOS only), Tab skips links and
+  buttons (`tab_key` in `tests/test_browser.py`), and some characters in URLs are escaped differently; in Firefox, a
+  script's `focus()` after a click doesn't show as from the keyboard, and print media can't be clicked. Make a test that
+  fails in one pass in all, unless the engine can't do what it needs (CDP sessions) or differs on purpose, as Safari
+  does; then mark it `chromium_only(reason=...)`, or `not_in("webkit", reason=...)` to skip it only in the engines
+  named, or, for a bug in browl, `xfail` it there with the bug's issue.
 - Request a fixture as a parameter (`java: None`), even one used only for its side effect, so it's a reference that
   rename and navigation follow. Use `pytest.mark.usefixtures("…")` only for a whole module (`pytestmark`).
 - **Marks:** a test that uses a fixture of `FIXTURE_MARKS` (`tests/conftest.py`), directly or through another, gets
