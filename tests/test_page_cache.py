@@ -40,7 +40,7 @@ def client(app: FastAPI) -> Iterator[TestClient]:
 
 def info(client: TestClient) -> CacheInfo:
     """Return the page cache's statistics."""
-    return client.app.state.page_cache.info()  # type: ignore[attr-defined,no-any-return]
+    return client.app.state.page_cache.cache_info()  # type: ignore[attr-defined,no-any-return]
 
 
 @pytest.fixture

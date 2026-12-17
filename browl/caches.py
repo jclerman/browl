@@ -2,7 +2,7 @@
 
 A module-level function is cached with `lru_cache` or `cache` here, in place of `functools`' own, which wraps it with
 `functools.lru_cache` and registers it under its module and qualified name, so `GET api/v1/caches` reports it with no
-more code. Each cache is reported by its `CacheInfo`, `functools`' fields: hits, misses, maxsize and current size.
+more code. The registry holds each cache itself (`Cache`), so its statistics can be read (`info`) and it can be cleared.
 
 Only caches the app's own process fills are registered: a function cached in render workers (P-35), such as the JVM's
 class lookups (`browl.owlapi`, `browl.axioms`), keeps plain `functools.cache`, as the app's copy would always be empty.
@@ -12,7 +12,7 @@ The page cache (`browl.page_cache`) is the app's, not the module's, so the repor
 import functools
 from collections import OrderedDict
 from collections.abc import Callable, Hashable
-from typing import NamedTuple
+from typing import NamedTuple, Protocol
 
 
 class CacheInfo(NamedTuple):
@@ -31,24 +31,41 @@ class CacheInfo(NamedTuple):
     currsize: int
 
 
-_REGISTRY: dict[str, Callable[[], CacheInfo]] = {}
-"""Each registered cache's name and statistics."""
+class Cache(Protocol):
+    """A cache with `functools.lru_cache`'s methods: a function it wraps, or an `LRUCache`."""
+
+    def cache_info(self) -> tuple[int, int, int | None, int]:
+        """Return its statistics: hits, misses, maxsize and current size (`CacheInfo`'s fields)."""
+        ...
+
+    def cache_clear(self) -> None:
+        """Remove every entry, and reset the statistics."""
+        ...
 
 
-def register(name: str, info: Callable[[], CacheInfo]) -> None:
-    """Register a cache's statistics under a name, for the cache report.
+_REGISTRY: dict[str, Cache] = {}
+"""Each registered cache, by name."""
+
+
+def register(name: str, cache: Cache) -> None:
+    """Register a cache under a name, for the cache report.
 
     Raises:
         ValueError: Another cache has the name.
     """
     if name in _REGISTRY:
         raise ValueError(f"a cache named {name!r} is registered already")
-    _REGISTRY[name] = info
+    _REGISTRY[name] = cache
 
 
-def registered() -> dict[str, CacheInfo]:
-    """Return each registered cache's statistics, by name, sorted."""
-    return {name: _REGISTRY[name]() for name in sorted(_REGISTRY)}
+def registered() -> dict[str, Cache]:
+    """Return each registered cache, by name, sorted."""
+    return {name: _REGISTRY[name] for name in sorted(_REGISTRY)}
+
+
+def info(cache: Cache) -> CacheInfo:
+    """Return a cache's statistics, with their fields named."""
+    return CacheInfo(*cache.cache_info())
 
 
 def lru_cache[T](
@@ -63,7 +80,7 @@ def lru_cache[T](
 
     def decorator(function: Callable[..., T]) -> "functools._lru_cache_wrapper[T]":
         wrapper = functools.lru_cache(maxsize)(function)
-        register(name or f"{function.__module__}.{function.__qualname__}", lambda: CacheInfo(*wrapper.cache_info()))
+        register(name or f"{function.__module__}.{function.__qualname__}", wrapper)
         return wrapper
 
     return decorator
@@ -110,11 +127,11 @@ class LRUCache[K: Hashable, V]:
         while len(self._entries) > self.maxsize:
             self._entries.popitem(last=False)
 
-    def clear(self) -> None:
+    def cache_clear(self) -> None:
         """Remove every entry, and reset the statistics, as `functools`' `cache_clear()` does."""
         self._entries.clear()
         self._hits = self._misses = 0
 
-    def info(self) -> CacheInfo:
+    def cache_info(self) -> CacheInfo:
         """Return its statistics."""
         return CacheInfo(self._hits, self._misses, self.maxsize, len(self._entries))

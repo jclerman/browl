@@ -105,4 +105,4 @@ async def cached_page(request: Request, key: Hashable, render: Callable[[], Awai
 def clear_page_cache(app: Starlette) -> None:
     """Empty an app's page cache, and reset its statistics: when a load job starts (DESIGN.md §2.4), or on request."""
     cache: PageCache = app.state.page_cache
-    cache.clear()
+    cache.cache_clear()

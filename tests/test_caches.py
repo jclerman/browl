@@ -3,7 +3,7 @@
 import pytest
 
 import browl.caches
-from browl.caches import CacheInfo, LRUCache, cache, lru_cache, registered
+from browl.caches import CacheInfo, LRUCache, cache, info, lru_cache, registered
 
 
 @pytest.fixture(autouse=True)
@@ -21,9 +21,10 @@ def test_lru_cache() -> None:
 
     assert [double(each) for each in (1, 1, 2, 3, 1)] == [2, 2, 4, 6, 2]
     name = f"{__name__}.test_lru_cache.<locals>.double"
-    assert registered() == {name: CacheInfo(hits=1, misses=4, maxsize=2, currsize=2)}
-    double.cache_clear()
-    assert registered()[name] == CacheInfo(hits=0, misses=0, maxsize=2, currsize=0)
+    assert registered() == {name: double}
+    assert info(double) == CacheInfo(hits=1, misses=4, maxsize=2, currsize=2)
+    registered()[name].cache_clear()  # the registry's entry is the function's cache itself
+    assert info(double) == CacheInfo(hits=0, misses=0, maxsize=2, currsize=0)
 
 
 def test_cache() -> None:
@@ -38,7 +39,7 @@ def test_cache() -> None:
         return 2
 
     assert (one(), one(), two()) == (1, 1, 2)
-    assert registered() == {
+    assert {name: info(each) for name, each in registered().items()} == {
         f"{__name__}.test_cache.<locals>.one": CacheInfo(hits=1, misses=1, maxsize=None, currsize=1),
         "two": CacheInfo(hits=0, misses=1, maxsize=None, currsize=1),
     }
@@ -59,13 +60,13 @@ def test_lru() -> None:
     assert lru.get("a") == 1  # now more recently used than b
     lru.put("c", 3)
     assert (lru.get("b"), lru.get("a"), lru.get("c")) == (None, 1, 3)
-    assert lru.info() == CacheInfo(hits=3, misses=1, maxsize=2, currsize=2)
-    lru.clear()
-    assert lru.info() == CacheInfo(hits=0, misses=0, maxsize=2, currsize=0)
+    assert lru.cache_info() == CacheInfo(hits=3, misses=1, maxsize=2, currsize=2)
+    lru.cache_clear()
+    assert lru.cache_info() == CacheInfo(hits=0, misses=0, maxsize=2, currsize=0)
 
 
 def test_lru_off() -> None:
     """Check that an `LRUCache` of size 0 keeps nothing."""
     lru: LRUCache[str, int] = LRUCache(0)
     lru.put("a", 1)
-    assert (lru.get("a"), lru.info()) == (None, CacheInfo(hits=0, misses=1, maxsize=0, currsize=0))
+    assert (lru.get("a"), lru.cache_info()) == (None, CacheInfo(hits=0, misses=1, maxsize=0, currsize=0))

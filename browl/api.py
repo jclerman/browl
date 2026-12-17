@@ -664,7 +664,7 @@ async def cache_stats(request: Request) -> list[CacheStats]:
     are reset when it's cleared, by a load or by `DELETE caches`, so a benchmark can start from zero.
     """
     page_cache: PageCache = request.app.state.page_cache
-    infos = {PAGE_CACHE: page_cache.info(), **caches.registered()}
+    infos = {name: caches.info(cache) for name, cache in {PAGE_CACHE: page_cache, **caches.registered()}.items()}
     return [
         CacheStats(name=name, hits=info.hits, misses=info.misses, maxsize=info.maxsize, size=info.currsize)
         for name, info in infos.items()
