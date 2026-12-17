@@ -18,7 +18,8 @@ import browl.pages
 from browl.derived import EntityType, NotCurrentError, read_meta
 from browl.jobs import JobState, Stage
 from browl.lookup import request_path
-from browl.pages import MAX_NAME_CHARS, NO_LINK, STATIC_DIR, OntologyLink, PageFrame
+from browl.pages import MAX_NAME_CHARS, NO_LINK, OntologyLink, PageFrame
+from browl.static import STATIC_DIR
 from browl.usage_tab import PageNotFoundError, UsageTab
 from tests.helpers import TestClient, derived_stage, iso, make_app, static_href
 

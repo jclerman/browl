@@ -39,13 +39,14 @@ from browl.admins import AdminStore
 from browl.derived import DerivedReader, NotCurrentError
 from browl.fuseki import FusekiClient, dataset_graphs, ping
 from browl.jobs import STATE_DB, JobContext, JobRunner, JobState, Stage, StageFunction
-from browl.pages import API_PATH, LOAD_PROGRESS_PATH, PageFrame, SiteGate, VersionedStaticFiles, derived_not_current
+from browl.pages import API_PATH, LOAD_PROGRESS_PATH, PageFrame, SiteGate, derived_not_current
 from browl.prctl import forbid_inspection
 from browl.precache import keys as precache_keys
 from browl.precache import stage as precache_stage
 from browl.precache.core import has_loaded_imports
 from browl.render import Renderer, RenderPool
 from browl.settings import Settings, load_settings
+from browl.static import VersionedStaticFiles
 from browl.usage_tables import UsageTables
 from browl.usages import UsageCounts, ready_store
 

@@ -28,7 +28,6 @@ from browl.jobs import (
 )
 from browl.jobtypes import StageError
 from browl.pages import (
-    IMMUTABLE,
     LIST_FOLD,
     RETRY_AFTER_S,
     VALUE_FOLD,
@@ -40,6 +39,7 @@ from browl.pages import (
     templates,
 )
 from browl.precache.usage_table import Progress
+from browl.static import IMMUTABLE
 from tests.helpers import (
     AUTH_ON,
     TEST_URL,

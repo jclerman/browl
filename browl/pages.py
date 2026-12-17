@@ -1,4 +1,4 @@
-"""Templates, the page frame, static files, the "loading" and "not available" pages (U-16), and derived reads.
+"""Templates, the page frame, the "loading" and "not available" pages (U-16), and derived reads.
 
 The gate and the frame are plain ASGI middleware, not route dependencies, so they also cover paths no route matches,
 and they leave request bodies alone, so admin uploads stream through them untouched.
@@ -6,27 +6,22 @@ and they leave request bodies alone, so admin uploads stream through them untouc
 Pages read whole-ontology data only from the derived database (N-4), through `read_derived`.
 """
 
-import functools
-import hashlib
 import logging
-import os
 import re
 import sqlite3
 import urllib.parse
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from os import PathLike
 from pathlib import Path
 from time import monotonic
 from typing import Any, NamedTuple
 
 import jinja2
 from fastapi import APIRouter, HTTPException, status
-from starlette.datastructures import Headers, MutableHeaders, QueryParams
+from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response
-from starlette.staticfiles import NotModifiedResponse, StaticFiles
+from starlette.responses import JSONResponse, Response
 from starlette.templating import Jinja2Templates
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -35,6 +30,7 @@ from browl.job_view import progress_context
 from browl.jobs import JobState, Site
 from browl.owl import manchester_lines
 from browl.search import MAX_QUERY_CHARS
+from browl.static import static_url
 
 logger = logging.getLogger(__name__)
 
@@ -78,79 +74,6 @@ class Fold:
 
 
 PACKAGE_DIR = Path(__file__).parent
-STATIC_DIR = PACKAGE_DIR / "static"
-
-VERSION_PARAM = "v"
-"""The query parameter that names a static file's version (`static_url`)."""
-
-VERSION_CHARS = 12
-"""How many hex digits of a file's SHA-256 its version keeps: 48 bits, so two contents practically never share one."""
-
-IMMUTABLE = "public, max-age=31536000, immutable"
-"""The `Cache-Control` of a static file asked for by its current version: a year, and never revalidated."""
-
-REVALIDATE = "no-cache"
-"""The `Cache-Control` of a static file asked for without its current version: kept, but checked by its `ETag`."""
-
-
-def file_version(file: Path) -> str:
-    """Return a file's version: the start of its content's SHA-256, in hex (DESIGN.md §2.9)."""
-    stat = file.stat()
-    return _digest(file, stat.st_mtime_ns, stat.st_size)
-
-
-@functools.lru_cache(maxsize=256)  # far more than the static files, so edits while the app runs don't evict them
-def _digest(file: Path, mtime_ns: int, size: int) -> str:
-    """Return a file's version, hashed once for each modification time and size, the cache's keys."""
-    with file.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()[:VERSION_CHARS]
-
-
-@jinja2.pass_context
-def static_url(context: jinja2.runtime.Context, path: str) -> str:
-    """Return a static file's root-relative URL, versioned by its content, for templates to link (DESIGN.md §2.9).
-
-    Runs on the event loop: `VersionedStaticFiles` hashes every file at startup, which leaves a `stat` of microseconds.
-    Raises `ValueError` for a path outside the static files, and `FileNotFoundError` for a missing file.
-    """
-    directory = STATIC_DIR.resolve()
-    file = (directory / path).resolve()
-    if not file.is_relative_to(directory):
-        raise ValueError(f"not a static file: {path!r}")
-    if not file.is_file():
-        raise FileNotFoundError(f"no static file {path!r} in {directory}")
-    request: Request = context["request"]
-    return f"{request.url_for('static', path=path).path}?{VERSION_PARAM}={file_version(file)}"
-
-
-class VersionedStaticFiles(StaticFiles):
-    """The static files (`STATIC_DIR`), kept for good when asked for by their current version, else revalidated.
-
-    Each file's `ETag` is its version, so revalidation compares content (DESIGN.md §2.9).
-    """
-
-    def __init__(self) -> None:
-        """Serve `STATIC_DIR`, hashing every file now, so neither pages nor responses hash on the event loop."""
-        directory = STATIC_DIR.resolve()
-        super().__init__(directory=directory)
-        for file in directory.rglob("*"):
-            if file.is_file():
-                file_version(file)
-
-    def file_response(
-        self, full_path: PathLike[str] | str, stat_result: os.stat_result, scope: Scope, status_code: int = 200
-    ) -> Response:
-        """Return the file, or 304 Not Modified, with its version as `ETag` and its `Cache-Control`."""
-        version = _digest(Path(full_path), stat_result.st_mtime_ns, stat_result.st_size)
-        response = FileResponse(full_path, status_code=status_code, stat_result=stat_result)
-        response.headers["ETag"] = f'"{version}"'
-        current = QueryParams(scope["query_string"]).get(VERSION_PARAM) == version
-        response.headers["Cache-Control"] = IMMUTABLE if current else REVALIDATE
-        if self.is_not_modified(response.headers, Headers(scope=scope)):
-            return NotModifiedResponse(response.headers)
-        return response
-
-
 RETRY_AFTER_S = 10
 """How soon a client should retry while a load runs: the loading page's `Retry-After` and its refresh interval."""
 

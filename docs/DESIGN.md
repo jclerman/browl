@@ -2474,7 +2474,7 @@ way to set them. Swagger UI (`admin/docs`), which has an inline script, is exemp
 included, gets `X-Frame-Options: DENY` and `X-Content-Type-Options: nosniff`.
 
 **Static files** (#192): pages link each static file by a URL versioned by its content,
-`static/browl.css?v=<version>`, through one template helper (`browl.pages.static_url`); the version is the start of
+`static/browl.css?v=<version>`, through one template helper (`browl.static.static_url`); the version is the start of
 the file's SHA-256, so a deploy's changed file gets a new URL with no build step. Every file is hashed when the app
 starts, and again only if its size or modification time changes, as in development. A request with the file's current
 version gets `Cache-Control: public, max-age=31536000, immutable`, so the browser never asks again; one without, or

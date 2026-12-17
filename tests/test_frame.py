@@ -19,23 +19,12 @@ import tinycss2.ast
 from fastapi import FastAPI
 
 import browl.pages
+import browl.static
 from browl.auth import SESSION_COOKIE
 from browl.derived import EntityType, NotCurrentError
 from browl.jobs import JobContext, Stage
-from browl.pages import (
-    CONTENT_SECURITY_POLICY,
-    IMMUTABLE,
-    MAX_NAME_CHARS,
-    PROJECT_URL,
-    REVALIDATE,
-    SECURITY_HEADERS,
-    STATIC_DIR,
-    TREES,
-    VERSION_CHARS,
-    VERSION_PARAM,
-    file_version,
-    templates,
-)
+from browl.pages import CONTENT_SECURITY_POLICY, MAX_NAME_CHARS, PROJECT_URL, SECURITY_HEADERS, TREES, templates
+from browl.static import IMMUTABLE, REVALIDATE, STATIC_DIR, VERSION_CHARS, VERSION_PARAM, file_version
 from tests.helpers import (
     AUTH_ON,
     LOADED_AT,
@@ -574,7 +563,7 @@ def static_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Return a copy of the static files, which the app serves and pages link."""
     static = tmp_path / "static"
     shutil.copytree(STATIC_DIR, static)
-    monkeypatch.setattr(browl.pages, "STATIC_DIR", static)
+    monkeypatch.setattr(browl.static, "STATIC_DIR", static)
     return static
 
 
@@ -609,7 +598,7 @@ def test_static_etag_follows_content(static_dir: Path) -> None:
     assert old == f'"{file_version(file)}"'
     file.write_text("a { color: tan; }")
     os.utime(file, ns=(1, 1))
-    browl.pages._digest.cache_clear()  # as in a new process
+    browl.static._digest.cache_clear()  # as in a new process
     with TestClient(make_app()) as client:
         response = client.get(f"{STATIC_PREFIX}browl.css", headers={"If-None-Match": old})
     assert (response.status_code, response.text) == (200, "a { color: tan; }")
@@ -617,14 +606,14 @@ def test_static_etag_follows_content(static_dir: Path) -> None:
 
 def test_static_hashed_at_startup(static_dir: Path) -> None:
     """Check that the static files are hashed when the app is made, so pages and responses don't hash them."""
-    browl.pages._digest.cache_clear()
+    browl.static._digest.cache_clear()
     app = make_app()
-    hashed = browl.pages._digest.cache_info().misses
+    hashed = browl.static._digest.cache_info().misses
     with TestClient(app) as client:
         run(client, app)
         links = static_links(client.get("/onto").text)
         assert all(client.get(link).status_code == 200 for link in links)
-    assert links and browl.pages._digest.cache_info().misses == hashed
+    assert links and browl.static._digest.cache_info().misses == hashed
 
 
 @pytest.mark.parametrize(
