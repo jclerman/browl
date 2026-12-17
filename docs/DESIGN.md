@@ -128,7 +128,7 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 | **O-7** · A development mode turns authentication off. It must be enabled explicitly and is never the default. _(Q16)_ | v1 |
 | **O-8** · Reasoner time and memory limits are configurable. _(Q7)_ | v1 |
 | **O-9** · Data that must survive restarts (the loaded ontology, derived data, the admin list) lives on mounted volumes. _(Q16a)_ | v1 |
-| **O-10** · The page cache size is configurable (default 100 pages). _(Q13)_ | v1 |
+| **O-10** · The page cache size is configurable (default 2,000 pages). _(Q13)_ | v1 |
 | **O-11** · Extra CURIE prefix mappings are configurable and override the ontology's own and the built-in ones. _(Q18b)_ | v1 |
 | **O-13** · The name properties, the language ranking (O-4, O-5) and the properties search leaves out (U-47) set in the environment are defaults. An admin's changes (A-11) override them for the ontology they were made for, by its IRI, and survive restarts. Ideally they're also kept for later uploads of the same ontology IRI; P-44 may leave that for later. _(P-44)_ | v1 |
 | **O-12** · The object properties that get relation trees (U-38) are configurable. | Later |
@@ -2923,8 +2923,9 @@ and suggestions. Each name goes through one macro, `link_name` in `templates/lin
 ### 2.10 Page cache
 
 An in-memory LRU of rendered HTML, keyed by `(generation, page, tab, panel only)`, with a configurable size
-(default 100). The page is the URL path plus the query parameters that name the entity, `iri` on the fallback route
-and `path` and `fragment` on the hash route, but no others, so junk queries can't fill the cache. The tab is the one
+(default 2,000, from P-21's measurements: [`research/P-21`](../research/P-21/README.md)). The page is the URL path
+plus the query parameters that name the entity, `iri` on the fallback route and `path` and `fragment` on the hash
+route, but no others, so junk queries can't fill the cache. The tab is the one
 the page shows, not the query's `tab`, which some pages ignore (2.9), with the Usage tab's `page` (2.8); `panel only`
 is whether the response is a tab panel alone (`panel=1`, 2.9). A Usage tab showing "Preparing…" (its count over T
 before the usage table is ready, P-27c) isn't cached, as it changes once the table is ready.
@@ -3087,7 +3088,7 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `NAME_PROPERTIES` | `[rdfs:label]` | ordered; O-4; proposed: a default an admin can override per ontology (O-13, P-44) |
 | `LANGUAGE_RANKING` | `[en]` | Untagged is the reserved entry `none`, added at the end if not listed; O-5; proposed: a default an admin can override per ontology (O-13, P-44) |
 | `EXTRA_PREFIXES` | `{}` | O-11 |
-| `PAGE_CACHE_SIZE` | `100` | `0` turns the cache off; O-10 |
+| `PAGE_CACHE_SIZE` | `2000` | `0` turns the cache off; about 50 KiB of memory a page; O-10 |
 | `REASONER_TIMEOUT_S`, `REASONER_MAX_HEAP` | `3600`, `8g` (S-2) | O-8; ELK needs 1 GB for Uberon and 16 GB for NCBITaxon, so set `16g` for ontologies of that size |
 | `MATERIALIZE_PROPERTIES` | `[]` | object property IRIs, or CURIEs with ROBOT's default prefixes (e.g. `obo:BFO_0000050`), for which reasoning materializes `SubClassOf(C, P some D)` (2.4) |
 | `RENDER_WORKERS` | `3` (P-35) | how many render workers (2.1, Isolating page work) |

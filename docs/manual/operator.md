@@ -262,7 +262,7 @@ at startup and refuses to start, naming the variable, if one is missing or inval
 | `RENDER_WORKER_MAX_RSS` | `300m` | A render worker whose memory is past this after a render is replaced. It must be at least `RENDER_WORKER_HEAP` plus `192m` |
 | `MAX_UPLOAD_BYTES` | `20000000000` | The largest upload accepted (20 GB), decompressed; a gzipped upload may be a fifth of it as sent |
 | `MAX_DOWNLOAD_STREAMS` | `32` | The most downloads sent at once that browl compresses or decompresses as it sends them (a gzipped upload to a client that doesn't take gzip, or any version gzipped when the jobs volume has no room for its copy), each holding up to about 0.5 MB while its client reads it. More get 503 with `Retry-After`. Files sent as stored aren't limited |
-| `PAGE_CACHE_SIZE` | `100` | How many rendered pages and tab panels browl keeps in memory, so a page viewed again isn't built again until the next load. `0` turns the cache off. The [JSON API's `caches` route](admin.md#the-json-api-and-its-tokens) reports how often pages are found in it |
+| `PAGE_CACHE_SIZE` | `2000` | How many rendered pages and tab panels browl keeps in memory, so a page viewed again isn't built again until the next load. Each takes about 50 KiB, so the default takes about 100 MiB when full. `0` turns the cache off. The [JSON API's `caches` route](admin.md#the-json-api-and-its-tokens) reports how often pages are found in it |
 
 Compose itself reads a few more from `.env`, which aren't browl settings:
 

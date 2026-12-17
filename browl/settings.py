@@ -122,7 +122,7 @@ class Settings(BaseSettings):
     name_properties: list[str] = Field(default=["rdfs:label"], min_length=1)
     language_ranking: list[str] = ["en"]
     extra_prefixes: dict[str, str] = {}
-    page_cache_size: int = Field(default=100, ge=0)
+    page_cache_size: int = Field(default=2000, ge=0)
     reasoner_timeout_s: int = Field(default=3600, gt=0)
     reasoner_max_heap: str = "8g"
     materialize_properties: list[str] = []

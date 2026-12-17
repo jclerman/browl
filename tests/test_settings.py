@@ -26,7 +26,7 @@ DEFAULTS = [
     ("name_properties", ["rdfs:label"]),
     ("language_ranking", ["en", UNTAGGED]),
     ("extra_prefixes", {}),
-    ("page_cache_size", 100),
+    ("page_cache_size", 2000),
     ("reasoner_timeout_s", 3600),
     ("reasoner_max_heap", "8g"),
     ("materialize_properties", []),
@@ -198,8 +198,8 @@ def test_load_settings_warns_without_sandbox(
 @pytest.mark.parametrize(
     ("variables", "expected"),
     [
-        ({"page_cache_size": "7"}, 100),
-        ({"Page_Cache_Size": "7"}, 100),
+        ({"page_cache_size": "7"}, 2000),
+        ({"Page_Cache_Size": "7"}, 2000),
         ({"page_cache_size": "7", "PAGE_CACHE_SIZE": "8"}, 8),
     ],
 )

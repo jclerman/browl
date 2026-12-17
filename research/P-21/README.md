@@ -413,6 +413,10 @@ miss, so the time saved is the hit rate times the hit pages' miss cost.
 
 **Make 1,000 the default `PAGE_CACHE_SIZE`**, in place of 100.
 
+**Adopted: 2,000** (decided on review, 2026-12-17), one step further for about 100 MiB when full. Simulated hit rates
+at 2,000 (not measured under load): 33.9% on Uberon at α = 0.8 (15.2% at α = 0.6, 61.1% at α = 1.0), against 25.8%
+at 1,000; and 7.9% at 3 M entities (0.6%, 38.0%), against 5.8%.
+
 - **Cost**: about 50 MiB of the app process's memory (the app container goes from about 585 to 635 MiB), held from
   when the cache fills until restart.
 - **Gain on Uberon** (27 K entities), under the assumptions below: 26% of requests hit, saving about 4.9 ms of 16 per
