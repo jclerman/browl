@@ -158,6 +158,12 @@ else
     warn "Playwright's WebKit (run \`make webkit\`; on Linux, also its system libraries, CONTRIBUTING.md): \`make test-webkit\` can't run"
 fi
 
+if launches firefox; then
+    ok "Playwright's Firefox"
+else
+    warn "Playwright's Firefox (run \`make firefox\`; on Linux, also its system libraries, CONTRIBUTING.md): \`make test-firefox\` can't run"
+fi
+
 if command -v shellcheck >/dev/null 2>&1; then
     ok "ShellCheck"
 else

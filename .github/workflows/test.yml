@@ -1,0 +1,199 @@
+# The tests, which ci.yml runs: in Chromium, with the linters and coverage (`make ci`), and the browser tests alone in
+# WebKit or Firefox (`make test-webkit`, `make test-firefox`, #263). One workflow, so both get the same setup.
+name: Test
+
+on:
+  workflow_call:
+    inputs:
+      python-version:
+        description: The Python version to test with
+        required: true
+        type: string
+      browser:
+        description: "chromium: lint and run every test; webkit or firefox: run the browser tests in that browser"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ inputs.browser == 'chromium' && 'Lint and test' || 'Browser tests' }}
+    runs-on: ubuntu-latest
+    env:
+      BROWL_TEST_FUSEKI_IMAGE: browl-fuseki-ci
+      # `make test`'s test processes. The runner has 4 vCPUs, which the tests' JVM and Docker work also needs.
+      TEST_WORKERS: 3
+    steps:
+      # With the history and tags, from which the versioning plugin sets the installed browl's version.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Installed before setup-python so setup-python can cache Poetry's venvs.
+      - name: Install Poetry
+        run: pipx install poetry==2.5.1
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ inputs.python-version }}
+          cache: poetry
+
+      # Reuse pre-commit's hook environments between runs.
+      - uses: actions/cache@v6
+        if: inputs.browser == 'chromium'
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-py${{ inputs.python-version }}-${{ hashFiles('.pre-commit-config.yaml') }}
+
+      # Java for the tests marked java; `make test` downloads robot.jar for them, and those marked fuseki start browl's
+      # Fuseki image, built below. GitHub sets CI, so tests whose needs are missing fail instead of being skipped
+      # (tests/conftest.py).
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # The robot.jar that `make test` downloads, keyed by the Dockerfile that pins it.
+      - name: Cache robot.jar
+        id: robot-jar
+        uses: actions/cache@v6
+        with:
+          path: .cache/robot.jar
+          key: robot-jar-${{ hashFiles('Dockerfile') }}
+
+      # Checkout gives the Dockerfile the current time, so a restored jar looks older than it, and make would download
+      # it again. The key matched the Dockerfile, so the jar is current.
+      - name: Mark the restored robot.jar as current
+        if: steps.robot-jar.outputs.cache-hit == 'true'
+        run: touch .cache/robot.jar
+
+      # Jena's tools, which `make test` downloads for the tests that load stores; cached and marked current alike.
+      - name: Cache Jena
+        id: jena
+        uses: actions/cache@v6
+        with:
+          path: .cache/jena
+          key: jena-${{ hashFiles('Dockerfile') }}
+
+      - name: Mark the restored Jena as current
+        if: steps.jena.outputs.cache-hit == 'true'
+        run: touch .cache/jena/bin/tdb2.tdbloader
+
+      # tbls, which `make ci` downloads to check the schema docs, keyed by the version the Makefile pins. It's installed
+      # in a directory named for that version, which make checks only for existence, so a restored copy needs no touch.
+      - name: Read the pinned tbls version
+        if: inputs.browser == 'chromium'
+        id: tbls-version
+        run: echo "version=$(make -s tbls-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache tbls
+        if: inputs.browser == 'chromium'
+        uses: actions/cache@v6
+        with:
+          path: .cache/tbls
+          key: tbls-${{ steps.tbls-version.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+
+      # The Fuseki image for the tests marked fuseki, built here because only an action can read the layers the images
+      # job caches in GitHub's cache; the tests use it through BROWL_TEST_FUSEKI_IMAGE (job env). The tests mustn't
+      # build it themselves after setup-buildx: its builder keeps a plain `docker build`'s image out of Docker's store.
+      # Only the images job writes the cache, so the matrix's jobs don't race to write it.
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build the Fuseki image for the tests
+        uses: docker/build-push-action@v7
+        with:
+          context: docker/fuseki
+          load: true
+          tags: ${{ env.BROWL_TEST_FUSEKI_IMAGE }}
+          cache-from: type=gha,scope=fuseki
+
+      - name: Install dependencies
+        run: make install
+
+      # The browsers that Playwright installs: headless Chromium (`make browser`), which every run needs, as some tests
+      # run it in an inner pytest, and the browser tested, if another. Playwright's apt package names them apart.
+      - name: Read the locked Playwright version, and the browsers
+        id: playwright
+        env:
+          BROWSER: ${{ inputs.browser }}
+        run: |
+          version=$(poetry run playwright --version | cut -d ' ' -f 2)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "cache-key=playwright-$version-$BROWSER-$RUNNER_OS-$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
+          if [ "$BROWSER" = chromium ]; then
+            echo "packages=chromium-headless-shell" >> "$GITHUB_OUTPUT"
+          else
+            echo "packages=chromium-headless-shell $BROWSER" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Cache the browsers, keyed by the Playwright version that pins them, and the browser tested.
+      - name: Cache Playwright's browsers
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.playwright.outputs.cache-key }}
+
+      # The browsers' system libraries and fonts, which apt installs. Installing them can't be cached, but their
+      # packages can: apt skips downloading a package already in its archive directory, so a slow mirror can't stall the
+      # job (it once took 3.5 min to fetch 22 MB). The directory is root's, so the cache keeps a copy. The key adds the
+      # runner image's version, whose packages may change; on a new image the previous copy is restored, apt downloads
+      # only what changed, and autoclean drops the packages the mirror no longer has, so the copy doesn't grow.
+      - name: Read the runner image
+        id: runner-image
+        env:
+          PLAYWRIGHT: ${{ steps.playwright.outputs.version }}
+          BROWSER: ${{ inputs.browser }}
+        run: |
+          echo "prefix=apt-playwright-$PLAYWRIGHT-$BROWSER-$ImageOS-$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
+          echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the browsers' system packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/apt-archives
+          key: ${{ steps.runner-image.outputs.prefix }}-${{ steps.runner-image.outputs.version }}
+          restore-keys: ${{ steps.runner-image.outputs.prefix }}-
+
+      - name: Install the browsers' system libraries
+        env:
+          PACKAGES: ${{ steps.playwright.outputs.packages }}
+        run: |
+          mkdir -p ~/.cache/apt-archives
+          find ~/.cache/apt-archives -name '*.deb' -exec sudo cp --target-directory=/var/cache/apt/archives {} +
+          read -ra packages <<< "$PACKAGES"
+          poetry run playwright install-deps "${packages[@]}"
+          sudo apt-get autoclean --quiet
+          rm -f ~/.cache/apt-archives/*.deb
+          cd /var/cache/apt/archives
+          find . -maxdepth 1 -name '*.deb' -exec cp --target-directory="$HOME/.cache/apt-archives" {} +
+          echo "Cached $(find ~/.cache/apt-archives -name '*.deb' | wc -l) packages"
+
+      - name: Lint and test
+        if: inputs.browser == 'chromium'
+        run: make ci
+        env:
+          # A Playwright trace of each browser test that fails, for `playwright show-trace`.
+          PYTEST_ADDOPTS: --tracing retain-on-failure
+
+      # Without coverage or the linters, which the Chromium runs cover.
+      - name: Run the browser tests in ${{ inputs.browser }}
+        if: inputs.browser != 'chromium'
+        run: make "test-$BROWSER"
+        env:
+          BROWSER: ${{ inputs.browser }}
+          PYTEST_ADDOPTS: --tracing retain-on-failure
+
+      # And the logs of the tests' Fuseki containers, one per worker, e.g. to tell a Fuseki crash from a browl failure.
+      - name: Upload the failed browser tests' traces and the Fuseki logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results-${{ inputs.browser }}-python-${{ inputs.python-version }}
+          path: |
+            test-results/
+            test-logs/
+          if-no-files-found: ignore
+          retention-days: 14

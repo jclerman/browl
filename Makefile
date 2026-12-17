@@ -61,6 +61,11 @@ test-contexts: $(if $(ROBOT_JAR),,$(ROBOT_JAR_CACHE)) $(if $(JENA_HOME),,$(JENA_
 test-webkit: $(if $(ROBOT_JAR),,$(ROBOT_JAR_CACHE)) $(if $(JENA_HOME),,$(JENA_STAMP)) browser webkit  ## Run the browser tests in WebKit, Safari's engine, in parallel (TEST_WORKERS)
 	poetry run pytest -m browser --browser webkit --numprocesses $(TEST_WORKERS) --dist $(TEST_DIST)
 
+# As test-webkit, in Firefox.
+.PHONY: test-firefox
+test-firefox: $(if $(ROBOT_JAR),,$(ROBOT_JAR_CACHE)) $(if $(JENA_HOME),,$(JENA_STAMP)) browser firefox  ## Run the browser tests in Firefox, in parallel (TEST_WORKERS)
+	poetry run pytest -m browser --browser firefox --numprocesses $(TEST_WORKERS) --dist $(TEST_DIST)
+
 # Runs tests repeatedly under harsher conditions, to find flaky ones (docs/STRESS-TESTING.md): TESTS selects them, as
 # pytest's arguments (all by default), each run COUNT times (tests/stress.py's default unless set). The switches are
 # off unless set: LATENCY, NAV_DELAY, CPU_THROTTLE, TIME_SCALE and SHUFFLE.
@@ -81,10 +86,15 @@ browser:  ## Install the headless Chromium the browser tests use, unless already
 	poetry run playwright install --only-shell chromium || { \
 		test -z "$$CI" && echo "warning: Chromium not installed; the browser tests will be skipped" >&2; }
 
-# Playwright's WebKit, as for Chromium above, for `make test-webkit` only, so `make test` doesn't download it.
+# Playwright's WebKit and Firefox, as for Chromium above, for `make test-webkit` and `make test-firefox` only, so
+# `make test` doesn't download them.
 .PHONY: webkit
 webkit:  ## Install the WebKit that make test-webkit uses, unless already present
 	poetry run playwright install webkit
+
+.PHONY: firefox
+firefox:  ## Install the Firefox that make test-firefox uses, unless already present
+	poetry run playwright install firefox
 
 .PHONY: robot-jar
 robot-jar: $(ROBOT_JAR_CACHE)  ## Download the pinned robot.jar for the tests, unless already present
