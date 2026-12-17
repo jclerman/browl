@@ -444,10 +444,10 @@ def test_paging_without_javascript(page: Page, server: LiveServer, first: str) -
 @PAGED
 @pytest.mark.parametrize("font", PHONE_FONTS)
 @pytest.mark.parametrize("width", PHONE_WIDTHS)
-def test_list_fits_phone_width(page: Page, server: LiveServer, first: str, width: int, font: int) -> None:
+def test_list_fits_phone_width(font_page: Page, server: LiveServer, first: str, width: int, font: int) -> None:
     """Check that the tab and the list, with their pagers, fit a phone's width (#221)."""
-    assert_fits_phone(page, f"{server.url}{first}", width, font)
-    expect(pager(page)).to_be_visible()
+    assert_fits_phone(font_page, f"{server.url}{first}", width, font)
+    expect(pager(font_page)).to_be_visible()
 
 
 def test_list_one_page(app: FastAPI) -> None:

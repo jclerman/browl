@@ -8,8 +8,9 @@
   saved in `test-logs/`. `fuseki_base` also needs Jena's tools (`JENA_HOME`, else
   `make jena`'s) and the Fuseki's base directory: a temporary one for a Fuseki the tests start, else
   `BROWL_TEST_FUSEKI_BASE`.
-- `browser`, which pytest-playwright's `page` uses: Playwright's headless Chromium (`make browser`), or WebKit under
-  `--browser webkit` (`make test-webkit`). A test marked `chromium_only` is skipped in WebKit.
+- `browser`, which pytest-playwright's `page` uses: Playwright's headless Chromium (`make browser`), or WebKit or
+  Firefox under `--browser webkit` or `--browser firefox` (`make test-webkit`, `make test-firefox`). A test marked
+  `chromium_only` is skipped in the others, and one marked `not_in(browser, …, reason=…)` in the browsers named.
 
 `tests/stress.py`'s switches, off by default, shuffle the tests' order and slow `page`'s browser down here.
 
@@ -62,7 +63,11 @@ pytest_plugins = ["pytester", "tests.leaks", "tests.fuseki_guard"]
 
 
 STRAY_MARKS = pytest.StashKey[str]()
-"""Why a test fails: it has a mark of `FIXTURE_MARKS` without the fixture that gives it, or misuses `chromium_only`."""
+"""Why a test fails: it has a mark of `FIXTURE_MARKS` without the fixture that gives it, or misuses `chromium_only` or
+`not_in`."""
+
+BROWSERS = ("chromium", "webkit", "firefox")
+"""The browsers pytest-playwright's `--browser` takes, which `not_in` can name."""
 CALL_REPORT = pytest.StashKey[pytest.TestReport]()
 """The report of a test's call (`pytest_runtest_makereport`)."""
 
@@ -73,7 +78,8 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> Generator[None]:
 
     Marks: a test that uses a fixture of `FIXTURE_MARKS`, directly or through another fixture, gets that fixture's
     mark, so `pytest -m "not fuseki"` and the like can select or skip it. A test given one of these marks by hand,
-    without the fixture, is an error, as is a `chromium_only` mark without a reason or the `browser` fixture. It's
+    without the fixture, is an error, as is a `chromium_only` or `not_in` mark without a reason or the `browser`
+    fixture, or a `not_in` mark naming no browser, or one `BROWSERS` lacks. It's
     recorded here, and the test fails when it runs (`pytest_runtest_setup`), reported under its own name. Failing
     here, during collection, would crash an xdist worker with an internal error that names some other test.
 
@@ -99,6 +105,13 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> Generator[None]:
                 problems.append("marked `chromium_only` without the `browser` fixture")
             if not chromium_only_reason(mark):
                 problems.append("marked `chromium_only` without a reason")
+        for mark in item.iter_markers("not_in"):
+            if "browser" not in fixtures:
+                problems.append("marked `not_in` without the `browser` fixture")
+            if not mark.kwargs.get("reason"):
+                problems.append("marked `not_in` without a reason")
+            if not mark.args or not set(mark.args) <= set(BROWSERS):
+                problems.append(f"marked `not_in` without browsers of {', '.join(BROWSERS)}: {mark.args}")
         if problems:
             item.stash[STRAY_MARKS] = "; ".join(problems)
     yield
@@ -131,13 +144,16 @@ def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestR
 
 @pytest.hookimpl(tryfirst=True)  # before its fixtures are set up
 def pytest_runtest_setup(item: pytest.Item) -> None:
-    """Fail a test whose marks are misused (`STRAY_MARKS`); skip one marked `chromium_only` in another browser."""
+    """Fail a test whose marks are misused (`STRAY_MARKS`); skip one marked `chromium_only` or `not_in` as marked."""
     if reason := item.stash.get(STRAY_MARKS, None):
         pytest.fail(reason, pytrace=False)
     callspec = getattr(item, "callspec", None)
     browser = callspec.params.get("browser_name") if callspec else None  # pytest-playwright's
     if (mark := item.get_closest_marker("chromium_only")) and browser not in (None, "chromium"):
         pytest.skip(f"Chromium only: {chromium_only_reason(mark)}")
+    for mark in item.iter_markers("not_in"):
+        if browser in mark.args:
+            pytest.skip(f"Not in {browser}: {mark.kwargs['reason']}")
 
 
 def chromium_only_reason(mark: pytest.Mark) -> str | None:
@@ -267,7 +283,7 @@ def browser(launch_browser: Callable[[], Browser], browser_name: str) -> Iterato
     except PlaywrightError as error:
         if not any(text in error.message for text in BROWSER_MISSING):
             raise
-        run = "make webkit" if browser_name == "webkit" else "make browser"
+        run = "make browser" if browser_name == "chromium" else f"make {browser_name}"
         skip_or_fail(f"no {browser_name} for Playwright (run `{run}`; see CONTRIBUTING.md): {error.message[:200]}")
     try:
         yield launched
@@ -305,6 +321,34 @@ def page(page: Page, browser_name: str, request: pytest.FixtureRequest) -> Itera
     call = request.node.stash.get(CALL_REPORT, None)
     if aborted and not (call and call.failed):
         pytest.fail(f"navigations aborted, likely by another started while they were under way (#203): {aborted}")
+
+
+DEFAULT_FONT = 16
+"""Browsers' default font size, in pixels, which `font_page` keeps."""
+
+
+@pytest.fixture
+def font_page(page: Page, font: int, launch_browser: Callable[..., Browser]) -> Iterator[Page]:
+    """Yield a page whose browser's default font size, which every size in rem follows, media queries' too, is `font`.
+
+    `font` is the test's parameter. Chromium sets it on `page`, through a CDP session; Firefox only at launch, so
+    another Firefox is launched with it. WebKit can't set it, so there `font` must be the default.
+    """
+    assert page.context.browser is not None
+    name = page.context.browser.browser_type.name
+    if font == DEFAULT_FONT:
+        yield page
+    elif name == "chromium":
+        page.context.new_cdp_session(page).send("Page.setFontSizes", {"fontSizes": {"standard": font}})
+        yield page
+    elif name == "firefox":
+        other = launch_browser(firefox_user_prefs={"font.size.variable.x-western": font})
+        try:
+            yield other.new_page()
+        finally:
+            other.close()
+    else:
+        pytest.fail(f"{name} can't set its default font size to {font}", pytrace=False)
 
 
 def chromium_switches() -> list[str]:

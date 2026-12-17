@@ -1,7 +1,7 @@
 """Browser tests: what only a browser running browl's scripts shows (the hash-IRI script, htmx, no-JS fallbacks).
 
-They drive headless Chromium, or WebKit (`make test-webkit`), through Playwright against the app on a live server
-(`live_server`).
+They drive headless Chromium, or WebKit or Firefox (`make test-webkit`, `make test-firefox`), through Playwright
+against the app on a live server (`live_server`).
 """
 
 import asyncio
@@ -1293,7 +1293,7 @@ def test_theme_printed_light(page: Page, server: LiveServer, scheme: str, theme:
     expect(page.locator("body")).to_have_css("color", TEXT_COLORS["light"])
 
 
-@pytest.mark.chromium_only(reason="Playwright's WebKit doesn't emulate forced colors")
+@pytest.mark.not_in("webkit", reason="Playwright's WebKit doesn't emulate forced colors")
 def test_theme_chosen_in_forced_colors(page: Page, server: LiveServer) -> None:
     """Check that in forced-colors mode the chosen theme's icon stands out, on the system's selection color."""
     page.emulate_media(forced_colors="active")
@@ -1380,14 +1380,23 @@ def test_narrow_bar_one_row(page: Page, server: LiveServer) -> None:
     assert abs(panel["x"] + panel["width"] - box(button)["x"] - box(button)["width"]) < 2
 
 
+def engine(page: Page) -> str:
+    """Return the name of a page's browser: chromium, or webkit or firefox (`make test-webkit`, `make test-firefox`)."""
+    assert page.context.browser is not None
+    return page.context.browser.browser_type.name
+
+
 def in_webkit(page: Page) -> bool:
-    """Return whether a page is WebKit's (`make test-webkit`), rather than Chromium's."""
-    return page.context.browser is not None and page.context.browser.browser_type.name == "webkit"
+    """Return whether a page is WebKit's (`make test-webkit`)."""
+    return engine(page) == "webkit"
 
 
 def clicks_focus(page: Page) -> bool:
-    """Return whether a click focuses the link or button clicked: not in WebKit, as in Safari on macOS."""
-    return not in_webkit(page)
+    """Return whether a click focuses the link or button clicked: not in WebKit on macOS, as in Safari.
+
+    WebKit's Linux ports focus it, as Chromium and Firefox do; CI runs WebKit on macOS.
+    """
+    return not (in_webkit(page) and page.evaluate("navigator.platform").startswith("Mac"))
 
 
 def tab_key(page: Page) -> str:
@@ -1406,9 +1415,10 @@ def link_states(page: Page, link: Locator, script: str) -> list[Any]:
     link.hover()
     hovered = link.evaluate(script)
     page.mouse.move(0, 0)
-    # A key, so the focus that follows shows as from the keyboard. Not a modifier: WebKit counts one only if no element
-    # has the focus, but it may, e.g. the narrow menu's button, clicked to open it. Nothing here handles Escape.
-    page.keyboard.press("Escape")
+    # A key that moves the focus, so the focus that follows shows as from the keyboard. Not a modifier: WebKit counts
+    # one only if no element has the focus, but it may, e.g. the narrow menu's button, clicked to open it. Nor a key
+    # that doesn't move the focus, such as Escape: Firefox then still shows a focus after a click as from the mouse.
+    page.keyboard.press(tab_key(page))
     link.focus()
     assert link.evaluate("(each) => each.matches(':focus-visible')")
     focused = link.evaluate(script)
@@ -1937,7 +1947,8 @@ def test_annotations_grid_wide(page: Page, annotated: LiveServer) -> None:
         assert abs(term["y"] - value["y"]) < 2  # a group's first value is on its label's row
         assert value["x"] > term["x"] + term["width"]
     value_boxes = [box(values.nth(index)) for index in range(6)]
-    assert value_boxes[1]["y"] >= value_boxes[0]["y"] + value_boxes[0]["height"]  # one line per value
+    # One line per value; a hair's leeway, as Firefox's sums of fractional pixels can be off in the last few digits.
+    assert value_boxes[1]["y"] > value_boxes[0]["y"] + value_boxes[0]["height"] - 0.01
     assert len({round(each["x"]) for each in value_boxes}) == 1  # one value column for every group
     assert box(terms.nth(1))["width"] <= 12 * rem(page) + 1  # the long label wraps at 12rem
     comment = value_boxes[3]
@@ -2460,7 +2471,7 @@ def test_switch_drawn(page: Page, varied: LiveServer) -> None:
     expect(toggle).not_to_be_checked()
 
 
-@pytest.mark.chromium_only(reason="Playwright's WebKit doesn't emulate forced colors")
+@pytest.mark.not_in("webkit", reason="Playwright's WebKit doesn't emulate forced colors")
 def test_switch_native_in_forced_colors(page: Page, varied: LiveServer) -> None:
     """Check that in forced-colors mode a switch is the native checkbox again, as its drawing would be lost (#223)."""
     page.emulate_media(forced_colors="active")
@@ -2749,16 +2760,25 @@ def test_hash_entity_framed(page: Page, varied: LiveServer) -> None:
 def test_print_one_page(page: Page, varied: LiveServer) -> None:
     """Check that printing gets the one-page view, whatever the window size, and without the toggle.
 
-    An opened IRI takes its own room rather than covering what's below it.
+    An IRI opened on screen, as before printing, takes its own room rather than covering what's below it.
     """
     page.set_viewport_size(WIDE)
-    page.emulate_media(media="print")
     page.goto(f"{varied.url}/example.org/{MANY}")
+    open_iri_then_print(page)
     expect_one_page(page)
     expect(one_page_toggle(page)).to_be_hidden()
-    page.locator(".entity-iri summary").click()
     details, tab_bar = box(page.locator(".entity-iri dl")), box(page.locator(".tab-bar"))
     assert details["y"] + details["height"] <= tab_bar["y"]
+
+
+def open_iri_then_print(page: Page) -> None:
+    """Open the header's IRI by a click on screen, as a visitor would before printing, then show the page for print.
+
+    Not clicked in print media: Firefox finds no `<summary>` under the mouse there, as nothing on paper is clicked.
+    """
+    page.locator(".entity-iri summary").click()
+    expect(page.locator(".entity-iri dl")).to_be_visible()
+    page.emulate_media(media="print")
 
 
 def test_toggle_remembered(page: Page, varied: LiveServer) -> None:
@@ -3025,9 +3045,8 @@ def test_long_curie_cut(page: Page, headed: LiveServer) -> None:
 def test_header_printed(page: Page, headed: LiveServer) -> None:
     """Check that printed, the CURIE stays on the opened IRI's line, not beside its box, without copy buttons."""
     page.set_viewport_size(WIDE)
-    page.emulate_media(media="print")
     page.goto(f"{headed.url}/example.org/{PUN}")
-    page.locator(".entity-iri summary").click()
+    open_iri_then_print(page)
     expect(page.locator(".entity-iri dd code")).to_be_visible()
     summary = box(page.locator(".entity-iri summary"))
     assert box(page.locator(".entity-id"))["y"] < summary["y"] + summary["height"]
@@ -3081,9 +3100,21 @@ def copy_button(page: Page, label: str) -> Locator:
     return page.locator(f".copy-button[data-label='{label}']")
 
 
+CLIPBOARD_PERMISSIONS = {
+    "chromium": ["clipboard-read", "clipboard-write"],
+    "webkit": ["clipboard-read"],
+    "firefox": [],
+}
+"""The permissions each browser needs to let a page read and write the clipboard.
+
+WebKit lets it write without a permission, which it doesn't know; Firefox knows neither, and on a local page needs
+neither.
+"""
+
+
 def allow_clipboard(page: Page) -> None:
-    """Let the page read and write the clipboard; WebKit lets it write without a permission, which it doesn't know."""
-    page.context.grant_permissions(["clipboard-read"] if in_webkit(page) else ["clipboard-read", "clipboard-write"])
+    """Let the page read and write the clipboard."""
+    page.context.grant_permissions(CLIPBOARD_PERMISSIONS[engine(page)])
 
 
 def clipboard(page: Page) -> str:
@@ -3491,13 +3522,13 @@ USAGE_NO_POLL_MS = USAGE_POLL_S * 2.5 * 1000
 def test_usage_preparing_polls(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that "Preparing…" polls its page's panel, and is replaced by it once the usage table is ready.
 
-    The poll keeps the tab selected and the page's URL, and the label keeps its count.
+    The poll keeps the tab selected and the page's URL, and the label keeps its count. The table is ready only once
+    the test has seen "Preparing…": a slow page load could otherwise outlast a poll that already got it.
     """
-    calls: list[int] = []
+    seen: list[bool] = []
 
     async def read_usage_tab(request: object, state: object, iri: str, number: int) -> UsageTab:
-        calls.append(number)
-        if len(calls) < 3:  # the page, then the first poll
+        if not seen:
             return UsageTab(count=30_000, page=number, pages=600, groups=None, preparing=True, remaining_s=90)
         subject = IRI(f"{EX}/subject")
         axiom = owl.SubClassOf(
@@ -3512,12 +3543,13 @@ def test_usage_preparing_polls(page: Page, server: LiveServer, monkeypatch: pyte
     page.on("request", lambda request: polls.append(request.url) if "panel=1" in request.url else None)
     page.goto(f"{server.url}/example.org/plain?tab=usage&page=2")
     expect(page.locator("#usage-preparing")).to_have_text("30,000 usages. Preparing… Ready in about 2 minutes.")
+    seen.append(True)
     expect(page.locator(".usage-frame dt")).to_have_count(1)
     expect(page.locator("#usage-preparing")).to_have_count(0)
     assert query_of(polls[0]) == {"tab": ["usage"], "page": ["2"], "panel": ["1"]}
-    assert len(polls) == 2  # it stops once the table is ready
+    polled = len(polls)
     page.wait_for_timeout(USAGE_NO_POLL_MS)
-    assert len(polls) == 2
+    assert len(polls) == polled  # it stops once the table is ready
     expect(tab(page, "Usage (30,000)")).to_have_attribute("aria-selected", "true")
     expect(page).to_have_url(f"{server.url}/example.org/plain?tab=usage&page=2")
 
@@ -3589,7 +3621,7 @@ def test_usage_next_swaps_panel(page: Page, paged: LiveServer) -> None:
     """Check that Next fetches only the next page's panel, swaps it in and pushes its URL, without a page load.
 
     The panel scrolls to its top, and the focus stays on Next, or goes to the panel if the last page has none. In
-    WebKit, where a click doesn't focus the link, the panel has the focus throughout.
+    WebKit on macOS, where a click doesn't focus the link, the panel has the focus throughout.
     """
     page.goto(f"{paged.url}{THING}?tab=usage&page=3")
     mark(page)
@@ -3840,7 +3872,7 @@ def test_usage_next_while_back_loads(page: Page, paged: LiveServer) -> None:
 ALT_CLICK = pytest.param(
     "Alt",
     marks=pytest.mark.chromium_only(
-        reason="Playwright's WebKit follows an Alt-click as a plain click; Safari downloads"
+        reason="Playwright's WebKit and Firefox don't download on an Alt-click, though Safari does"
     ),
 )
 
@@ -4308,7 +4340,7 @@ def system_color(page: Page, name: str) -> str:
     return result
 
 
-@pytest.mark.chromium_only(reason="Playwright's WebKit doesn't emulate forced colors")
+@pytest.mark.not_in("webkit", reason="Playwright's WebKit doesn't emulate forced colors")
 def test_tree_lines_in_forced_colors(page: Page, trees: LiveServer) -> None:
     """Check that in forced-colors mode the tree lines are whole, in `GrayText`, and stuck rows still cover (#290).
 
@@ -6779,14 +6811,15 @@ PHONE_FONTS = [
     pytest.param(16, id="default-font"),
     pytest.param(
         24,
-        marks=pytest.mark.chromium_only(
-            reason="WebKit can't set its default font size without CDP, and a root font size doesn't move media "
-            "queries' breakpoints"
+        marks=pytest.mark.not_in(
+            "webkit",
+            reason="WebKit can't set its default font size, and a root font size doesn't move media queries' "
+            "breakpoints",
         ),
         id="large-font",
     ),
 ]
-"""Font sizes to check pages at: the browser's default, and a raised one (`assert_fits_phone`)."""
+"""Font sizes to check pages at: the browser's default, and a raised one (`font_page`)."""
 
 PHONE_PAGES = [
     "/example.org/onto",
@@ -6807,7 +6840,7 @@ Paged search results and the Individuals list need fixtures of their own: `test_
 @pytest.mark.parametrize("font", PHONE_FONTS)
 @pytest.mark.parametrize("width", PHONE_WIDTHS)
 @pytest.mark.parametrize("path", PHONE_PAGES)
-def test_fits_phone_width(page: Page, server: LiveServer, path: str, width: int, font: int) -> None:
+def test_fits_phone_width(font_page: Page, server: LiveServer, path: str, width: int, font: int) -> None:
     """Check that each kind of page fits a phone's width, also with the menu open (review S4).
 
     It's signed in as an admin, with long addresses listed: the admins table once pushed its Remove buttons off screen.
@@ -6815,18 +6848,15 @@ def test_fits_phone_width(page: Page, server: LiveServer, path: str, width: int,
     """
     long = "a.very.long.local.part.for.an.address"
     server.app.state.admins.add(f"{long}@a-long-subdomain.example.org", f"{long}@example.org", datetime.now(UTC))
-    sign_in(page, server)
-    assert_fits_phone(page, f"{server.url}{path}", width, font)
+    sign_in(font_page, server)
+    assert_fits_phone(font_page, f"{server.url}{path}", width, font)
 
 
 def assert_fits_phone(page: Page, url: str, width: int, font: int) -> None:
-    """Open a page at a phone's width and a font size, and check that it fits, also with the menu open.
+    """Open a page at a phone's width, and check that it fits, also with the menu open.
 
-    The font size is the browser's default, which every size in rem, media queries' too, follows. It's set through a
-    CDP session, so in WebKit only the default, 16, can be checked (`PHONE_FONTS`).
+    The page's browser has `font` as its default font size (`font_page`).
     """
-    if not in_webkit(page):
-        page.context.new_cdp_session(page).send("Page.setFontSizes", {"fontSizes": {"standard": font}})
     page.set_viewport_size({"width": width, "height": 700})
     page.goto(url)
     assert rem(page) == font
@@ -6837,10 +6867,10 @@ def assert_fits_phone(page: Page, url: str, width: int, font: int) -> None:
 
 @pytest.mark.parametrize("font", PHONE_FONTS)
 @pytest.mark.parametrize("width", PHONE_WIDTHS)
-def test_paged_search_fits_phone_width(page: Page, searchable: LiveServer, width: int, font: int) -> None:
+def test_paged_search_fits_phone_width(font_page: Page, searchable: LiveServer, width: int, font: int) -> None:
     """Check that a results page with a pager fits a phone's width (#221)."""
-    assert_fits_phone(page, f"{searchable.url}/_browl/search?q=item&type=class", width, font)
-    expect(page.get_by_role("navigation", name="Result pages")).to_be_visible()
+    assert_fits_phone(font_page, f"{searchable.url}/_browl/search?q=item&type=class", width, font)
+    expect(font_page.get_by_role("navigation", name="Result pages")).to_be_visible()
 
 
 # Long lists folded (U-58)
@@ -6985,8 +7015,9 @@ def test_wrapped_name_no_gap(page: Page, server: LiveServer, monkeypatch: pytest
     first, second, third = (box(panel.locator("dd").nth(i)) for i in range(3))
     assert name["height"] > 2 * first["height"]  # it wraps
     assert first["y"] == name["y"]
-    assert second["y"] == first["y"] + first["height"]
-    assert third["y"] == second["y"] + second["height"]
+    # Approximately: Firefox's sums of fractional pixels can be off in the last few digits.
+    assert second["y"] == pytest.approx(first["y"] + first["height"])
+    assert third["y"] == pytest.approx(second["y"] + second["height"])
 
 
 def test_tall_name_folded(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:

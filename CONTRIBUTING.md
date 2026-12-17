@@ -64,9 +64,10 @@ poetry run pytest -m browser
 poetry run pytest -m browser --headed --slowmo 500
 ```
 
-`make test-webkit` runs them in WebKit, Safari's engine, instead, installing it first (`make webkit`, about 70 MB); run
-it on macOS before merging a UI change ([`docs/CODING-STANDARDS.md`](docs/CODING-STANDARDS.md)). On Linux, WebKit
-needs its own system libraries: `poetry run playwright install-deps webkit`.
+`make test-webkit` runs them in WebKit, Safari's engine, instead, installing it first (`make webkit`, about 70 MB), and
+`make test-firefox` in Firefox (`make firefox`, about 110 MB). CI runs them in both, WebKit on macOS, besides Chromium
+([`docs/CODING-STANDARDS.md`](docs/CODING-STANDARDS.md)). On Linux, each needs its own system libraries: `poetry run
+playwright install-deps webkit` or `firefox`.
 
 One test is opt-in, as it pulls images: `test_demo_in_docker` runs `browl demo` in real Docker, with the published
 images of the release `BROWL_TEST_DEMO_IMAGE_TAG` names (`BROWL_TEST_DEMO_IMAGE_TAG=0.2.0 poetry run pytest -m demo`);
