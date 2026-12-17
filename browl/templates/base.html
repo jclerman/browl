@@ -8,16 +8,16 @@
   {% block head %}{% endblock %}
   {% if noindex is defined and noindex %}<meta name="robots" content="noindex">{% endif %}
   <title>{% block title %}{% endblock %}{% block title_suffix %} · {{ frame.title_end }}{% endblock %}</title>
-  <link rel="stylesheet" href="{{ url_for('static', path='browl.css').path }}">
+  <link rel="stylesheet" href="{{ static_url('browl.css') }}">
   {# Not deferred, so a remembered theme is applied before the page is first drawn. #}
-  <script src="{{ url_for('static', path='theme.js').path }}"></script>
-  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', path='browl-logo.svg').path }}">
-  <script src="{{ url_for('static', path='htmx.min.js').path }}" defer></script>
-  <script src="{{ url_for('static', path='links.js').path }}" defer></script>
-  <script src="{{ url_for('static', path='tabs.js').path }}" defer></script>
-  <script src="{{ url_for('static', path='tree.js').path }}" defer></script>
+  <script src="{{ static_url('theme.js') }}"></script>
+  <link rel="icon" type="image/svg+xml" href="{{ static_url('browl-logo.svg') }}">
+  <script src="{{ static_url('htmx.min.js') }}" defer></script>
+  <script src="{{ static_url('links.js') }}" defer></script>
+  <script src="{{ static_url('tabs.js') }}" defer></script>
+  <script src="{{ static_url('tree.js') }}" defer></script>
   {% if hash_script is defined and hash_script %}
-  <script src="{{ url_for('static', path='hash.js').path }}" data-lookup="{{ hash_script.lookup }}"
+  <script src="{{ static_url('hash.js') }}" data-lookup="{{ hash_script.lookup }}"
           data-path="{{ hash_script.path }}" data-prefix-only="{{ hash_script.prefix_only }}"
           {%- if hash_script.home %} data-home="{{ hash_script.home }}"{% endif %} defer></script>
   {% endif %}
@@ -118,7 +118,7 @@
            for the browser's setting, not the page's `color-scheme`. #}
         <a class="hosted-with" href="{{ frame.project }}">hosted with
           {%- for theme in ("light", "dark") %}
-          <img class="wordmark-{{ theme }}" src="{{ url_for('static', path='browl-wordmark-' ~ theme ~ '.svg').path }}"
+          <img class="wordmark-{{ theme }}" src="{{ static_url('browl-wordmark-' ~ theme ~ '.svg') }}"
                alt="browl" width="43" height="18">
           {%- endfor %}</a>
       </div>
@@ -129,7 +129,7 @@
   </main>
   {# Not deferred, so the search settings and a remembered "Scroll as one page" are applied before the page is first
      drawn. #}
-  <script src="{{ url_for('static', path='search.js').path }}"></script>
-  <script src="{{ url_for('static', path='entity-page.js').path }}"></script>
+  <script src="{{ static_url('search.js') }}"></script>
+  <script src="{{ static_url('entity-page.js') }}"></script>
 </body>
 </html>

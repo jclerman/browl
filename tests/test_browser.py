@@ -1160,7 +1160,7 @@ def test_theme_switch_in_first_paint(page: Page, server: LiveServer) -> None:
     assert height is not None and without is not None
     assert height["height"] == without["height"]
     held: list[Route] = []
-    page.route("**/entity-page.js", held.append)  # the body's last script, held so the page can't finish loading
+    page.route("**/entity-page.js*", held.append)  # the body's last script, held so the page can't finish loading
     page.goto(f"{server.url}/example.org/thing", wait_until="commit")
     page.wait_for_selector("#site-search-list", state="attached")  # the bar is parsed
     expect(theme_switch(page)).to_be_visible()
@@ -2894,7 +2894,7 @@ def test_toggle_restored_while_parsing(page: Page, varied: LiveServer) -> None:
     """Check that the toggle is restored before the page has been parsed, so a framed page isn't drawn first."""
     page.add_init_script(f"localStorage.setItem('{ONE_PAGE_KEY}', 'true')")
     held: list[Route] = []
-    page.route("**/entity-page.js", lambda route: held.append(route))
+    page.route("**/entity-page.js*", lambda route: held.append(route))
     page.set_viewport_size(WIDE)
     page.goto(f"{varied.url}/example.org/{MANY}", wait_until="commit")
     page_until(page, lambda: bool(held), "the script's request")
@@ -5757,11 +5757,11 @@ def test_shortcut_setting_before_drawn(page: Page, searchable: LiveServer) -> No
     """Check that the setting is applied before the page has been parsed, so the hint isn't drawn first."""
     page.add_init_script(f"localStorage.setItem('{SHORTCUT_KEY}', 'false')")
     held: list[Route] = []
-    page.route("**/search.js", lambda route: held.append(route))
+    page.route("**/search.js*", lambda route: held.append(route))
     page.goto(f"{searchable.url}/_browl/search", wait_until="commit")
     page_until(page, lambda: bool(held), "the script's request")
     # The parser waits for the script: it hasn't gone past it, to entity-page.js's.
-    assert page.evaluate("document.querySelector('script[src$=\"/entity-page.js\"]')") is None
+    assert page.evaluate("document.querySelector('script[src*=\"/entity-page.js?\"]')") is None
     held[0].continue_()
     expect(shortcut_setting(page)).not_to_be_checked()
     expect(hint(page)).to_be_hidden()

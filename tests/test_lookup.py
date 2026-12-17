@@ -18,9 +18,10 @@ import browl.pages
 from browl.derived import EntityType, NotCurrentError, read_meta
 from browl.jobs import JobState, Stage
 from browl.lookup import request_path
-from browl.pages import MAX_NAME_CHARS, NO_LINK, STATIC_DIR, OntologyLink, PageFrame
+from browl.pages import MAX_NAME_CHARS, NO_LINK, OntologyLink, PageFrame
+from browl.static import STATIC_DIR
 from browl.usage_tab import PageNotFoundError, UsageTab
-from tests.helpers import TestClient, derived_stage, iso, make_app
+from tests.helpers import TestClient, derived_stage, iso, make_app, static_href
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -47,7 +48,7 @@ ENTITIES = [
 ]
 """Proxied entities, under http://other.org/; fallback URNs, one punned; one whose URL would be under the prefix."""
 
-HASH_SCRIPT = '<script src="/_browl/static/hash.js"'
+HASH_SCRIPT = f'<script src="{static_href("hash.js")}"'
 CODE = '<code dir="ltr">'
 """How pages open an IRI or CURIE, isolated left to right."""
 ONTO_TITLE = iso("The &lt;Onto&gt;")

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {# The admins (A-7): seed admins, who can't be removed here, then those added here. Removing asks first
    (`static/confirm.js`); without JS (U-17), the form posts at once. #}
-{% block head %}<script src="{{ url_for('static', path='confirm.js').path }}" defer></script>{% endblock %}
+{% block head %}<script src="{{ static_url('confirm.js') }}" defer></script>{% endblock %}
 {% block title %}Admins{% endblock %}
 {% block content %}
 {% set current = "admins_page" %}{% include "admin/_nav.html" %}

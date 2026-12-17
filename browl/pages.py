@@ -1,4 +1,4 @@
-"""Templates, the page frame, static files, the "loading" and "not available" pages (U-16), and derived reads.
+"""Templates, the page frame, the "loading" and "not available" pages (U-16), and derived reads.
 
 The gate and the frame are plain ASGI middleware, not route dependencies, so they also cover paths no route matches,
 and they leave request bodies alone, so admin uploads stream through them untouched.
@@ -30,6 +30,7 @@ from browl.job_view import progress_context
 from browl.jobs import JobState, Site
 from browl.owl import manchester_lines
 from browl.search import MAX_QUERY_CHARS
+from browl.static import static_url
 
 logger = logging.getLogger(__name__)
 
@@ -73,8 +74,6 @@ class Fold:
 
 
 PACKAGE_DIR = Path(__file__).parent
-STATIC_DIR = PACKAGE_DIR / "static"
-
 RETRY_AFTER_S = 10
 """How soon a client should retry while a load runs: the loading page's `Retry-After` and its refresh interval."""
 
@@ -373,6 +372,7 @@ templates.env.filters["cut_text"] = cut_text
 templates.env.filters["bidi_encoded"] = bidi_encoded
 templates.env.tests["linkable_web_iri"] = is_linkable_web_iri
 templates.env.globals.update(
+    static_url=static_url,
     manchester_lines=manchester_lines,
     MAX_IRI_CHARS=MAX_IRI_CHARS,
     MAX_LITERAL_CHARS=MAX_LITERAL_CHARS,

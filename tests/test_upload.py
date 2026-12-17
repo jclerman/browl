@@ -42,7 +42,7 @@ from browl.upload import (
     sniff_syntax,
     upload_path,
 )
-from tests.helpers import TestClient, make_app, make_settings, until
+from tests.helpers import TestClient, make_app, make_settings, static_href, until
 
 UPLOAD = routes.route_path("upload")
 UPLOAD_WAIT = "A load is running; you can upload once it ends."
@@ -126,7 +126,7 @@ def test_upload_page(client: TestClient) -> None:
     assert 'value="elk"' in text and 'value="hermit"' in text
     assert 'accept=".ofn,.owl,.rdf,.ttl,.gz"' in text
     assert 'id="job-status"' in text
-    assert "/_browl/static/htmx.min.js" in text
+    assert f'src="{static_href("htmx.min.js")}"' in text
 
 
 @pytest.mark.parametrize(

@@ -2473,6 +2473,16 @@ name, for the `--rows` it spans when it wraps (`.frame dt` in `browl.css`), so t
 way to set them. Swagger UI (`admin/docs`), which has an inline script, is exempt; every response, it
 included, gets `X-Frame-Options: DENY` and `X-Content-Type-Options: nosniff`.
 
+**Static files** (#192): pages link each static file by a URL versioned by its content,
+`static/browl.css?v=<version>`, through one template helper (`browl.static.static_url`); the version is the start of
+the file's SHA-256, so a deploy's changed file gets a new URL with no build step. Every file is hashed when the app
+starts, and again only if its size or modification time changes, as in development. A request with the file's current
+version gets `Cache-Control: public, max-age=31536000, immutable`, so the browser never asks again; one without, or
+with another version, as from a page rendered before the deploy, gets the current file with `no-cache`, revalidated by
+its `ETag`, which is its version. Marking that one immutable would keep the new content under a URL naming other
+content, and a rollback would link that URL again. A CDN or proxy in front must key `static/` on the full query
+string. The page cache (2.10) is in memory, so a deploy's restart empties it, and no cached page links an old version.
+
 **Page tabs** (U-28): inside the content area, below the page header.
 
 - Styled as underlined text tabs, not as a second bar, so they don't look like part of the navigation. The navigation
@@ -3101,7 +3111,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | `load-progress` | The "loading" page's progress, an HTML fragment its htmx polls (below); marked `noindex`. Public, so it shows only what the page shows; a poll that finds the site would no longer serve "loading" gets `HX-Refresh`, which reloads the page (P-55) |
 | `download/{version}`, `download/{version}.gz` | _(P-61)_ A version of the ontology to download (U-37): `served`, `uploaded`, `uploaded-turtle` (an OFN upload in Turtle) or `reasoned`; plain, or gzipped. Public, with no token, like the home page, and in the API's docs; 404 with JSON `{"detail": …}` for a version the load doesn't have, or whose file is gone. Streamed from the jobs volume, with an `ETag` from the file's SHA-256, `Last-Modified` from the load time, 304 Not Modified for a matching `If-None-Match` or `If-Modified-Since`, `HEAD`, and ranges where the file is on disk. See [2.4](#24-load-pipeline), Downloads |
 | `usage-count?iri=…` | An entity's Usage tab label with its count, "Usage (128)", which its page fetches once it renders ([2.8](#28-entity-pages)); marked `noindex`; a 404 for an IRI with no entity (P-27b) |
-| `static/…` | CSS, htmx, hash-IRI script, page-tabs, tree and search-box scripts |
+| `static/…` | CSS, htmx, hash-IRI script, page-tabs, tree and search-box scripts; pages link them versioned by content, `?v=…`, kept for good, and revalidated without it ([2.9](#29-page-layout), Static files) |
 | `admin/…` | Upload, status, admin list, sign-in and sign-out |
 | `admin/sign-in?next=…`, `admin/oidc-callback`, `admin/sign-out` | Sign-in with Google, Google's redirect back, and sign-out (a POST): the admin routes anyone may use ([2.11](#211-authentication-and-admins), P-22) |
 | `admin/upload` | The upload form (A-2, A-3) and the load job's status. The form is parsed as it streams in, the file written straight to the jobs volume, never held whole in memory or spooled to a temporary file; its reasoner field must come before its file. The job is claimed only once the file's name has been checked and its first 8 KiB found to look like the syntax the name says, so a malformed request or a mislabelled, OWL/XML or non-gzip compressed file leaves the served ontology alone; a gzipped file's start is decompressed for the check (P-29a). A post a browser sent from another site's page (by `Sec-Fetch-Site`) is refused, against CSRF (P-6). While a job runs, the form is disabled, and a post (e.g. from a page loaded earlier) is refused with 409. With JS, `static/upload.js` sends the form from the page (an `XMLHttpRequest`, for its upload progress; htmx's swaps don't fit a response that's a redirect or a whole refusal page): under the form, a progress bar and the bytes sent of the file's size, and the Upload button disabled from the click until the response, so a large upload can't be sent twice (a second post would be refused, and the browser would abandon the first). The response's redirect is then followed, as by the plain form; a refused upload's page takes the place of the page's content, polling while a job runs. The status doesn't poll while the form is sent, so a poll can't find a refused upload's job ended and load the page afresh, losing the refusal. Without JS (U-17), the plain form posts (P-31). A client that accepts JSON and not HTML, such as the `browl` command (#241), gets a refused upload's reason as JSON, `{"detail": …}`, with the same status |
