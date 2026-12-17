@@ -1392,8 +1392,11 @@ def in_webkit(page: Page) -> bool:
 
 
 def clicks_focus(page: Page) -> bool:
-    """Return whether a click focuses the link or button clicked: not in WebKit, as in Safari on macOS."""
-    return not in_webkit(page)
+    """Return whether a click focuses the link or button clicked: not in WebKit on macOS, as in Safari.
+
+    WebKit's Linux ports, which CI runs, focus it, as Chromium and Firefox do.
+    """
+    return not (in_webkit(page) and page.evaluate("navigator.platform").startswith("Mac"))
 
 
 def tab_key(page: Page) -> str:
@@ -3617,7 +3620,7 @@ def test_usage_next_swaps_panel(page: Page, paged: LiveServer) -> None:
     """Check that Next fetches only the next page's panel, swaps it in and pushes its URL, without a page load.
 
     The panel scrolls to its top, and the focus stays on Next, or goes to the panel if the last page has none. In
-    WebKit, where a click doesn't focus the link, the panel has the focus throughout.
+    WebKit on macOS, where a click doesn't focus the link, the panel has the focus throughout.
     """
     page.goto(f"{paged.url}{THING}?tab=usage&page=3")
     mark(page)

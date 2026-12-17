@@ -87,7 +87,7 @@ instructions specific to coding agents. Requirements and architecture are in [`D
 - **WebKit and Firefox:** CI runs the browser tests in WebKit, Safari's engine, and in Firefox too (#226, #263); `make
   test-webkit` and `make test-firefox` run them locally. CI's WebKit is Linux's port, without some of macOS's
   behaviors; to check one of those, run `make test-webkit` on macOS. The engines differ in ways that matter here: in
-  WebKit, as in Safari, a click doesn't focus a link or button, Tab skips links and buttons (`tab_key` in
+  WebKit, as in Safari, a click doesn't focus a link or button (on macOS only), Tab skips links and buttons (`tab_key` in
   `tests/test_browser.py`), and some characters in URLs are escaped differently; in Firefox, a script's `focus()` after
   a click doesn't show as from the keyboard, and print media can't be clicked. Make a test that fails in one pass in
   all, unless the engine can't do what it needs (CDP sessions) or differs on purpose, as Safari does; then mark it
