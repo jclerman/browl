@@ -2760,24 +2760,25 @@ def test_hash_entity_framed(page: Page, varied: LiveServer) -> None:
 def test_print_one_page(page: Page, varied: LiveServer) -> None:
     """Check that printing gets the one-page view, whatever the window size, and without the toggle.
 
-    An opened IRI takes its own room rather than covering what's below it.
+    An IRI opened on screen, as before printing, takes its own room rather than covering what's below it.
     """
     page.set_viewport_size(WIDE)
-    page.emulate_media(media="print")
     page.goto(f"{varied.url}/example.org/{MANY}")
+    open_iri_then_print(page)
     expect_one_page(page)
     expect(one_page_toggle(page)).to_be_hidden()
-    open_printed_iri(page)
     details, tab_bar = box(page.locator(".entity-iri dl")), box(page.locator(".tab-bar"))
     assert details["y"] + details["height"] <= tab_bar["y"]
 
 
-def open_printed_iri(page: Page) -> None:
-    """Open the header's IRI in a page shown for print, as a visitor would before printing.
+def open_iri_then_print(page: Page) -> None:
+    """Open the header's IRI by a click on screen, as a visitor would before printing, then show the page for print.
 
-    Not by a click: Firefox doesn't find a `<summary>` under the mouse in print media, as nothing on paper is clicked.
+    Not clicked in print media: Firefox finds no `<summary>` under the mouse there, as nothing on paper is clicked.
     """
-    page.locator(".entity-iri").evaluate("(each) => { each.open = true; }")
+    page.locator(".entity-iri summary").click()
+    expect(page.locator(".entity-iri dl")).to_be_visible()
+    page.emulate_media(media="print")
 
 
 def test_toggle_remembered(page: Page, varied: LiveServer) -> None:
@@ -3044,9 +3045,8 @@ def test_long_curie_cut(page: Page, headed: LiveServer) -> None:
 def test_header_printed(page: Page, headed: LiveServer) -> None:
     """Check that printed, the CURIE stays on the opened IRI's line, not beside its box, without copy buttons."""
     page.set_viewport_size(WIDE)
-    page.emulate_media(media="print")
     page.goto(f"{headed.url}/example.org/{PUN}")
-    open_printed_iri(page)
+    open_iri_then_print(page)
     expect(page.locator(".entity-iri dd code")).to_be_visible()
     summary = box(page.locator(".entity-iri summary"))
     assert box(page.locator(".entity-id"))["y"] < summary["y"] + summary["height"]
