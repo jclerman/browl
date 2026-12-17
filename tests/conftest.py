@@ -323,6 +323,34 @@ def page(page: Page, browser_name: str, request: pytest.FixtureRequest) -> Itera
         pytest.fail(f"navigations aborted, likely by another started while they were under way (#203): {aborted}")
 
 
+DEFAULT_FONT = 16
+"""Browsers' default font size, in pixels, which `font_page` keeps."""
+
+
+@pytest.fixture
+def font_page(page: Page, font: int, launch_browser: Callable[..., Browser]) -> Iterator[Page]:
+    """Yield a page whose browser's default font size, which every size in rem follows, media queries' too, is `font`.
+
+    `font` is the test's parameter. Chromium sets it on `page`, through a CDP session; Firefox only at launch, so
+    another Firefox is launched with it. WebKit can't set it, so there `font` must be the default.
+    """
+    assert page.context.browser is not None
+    name = page.context.browser.browser_type.name
+    if font == DEFAULT_FONT:
+        yield page
+    elif name == "chromium":
+        page.context.new_cdp_session(page).send("Page.setFontSizes", {"fontSizes": {"standard": font}})
+        yield page
+    elif name == "firefox":
+        other = launch_browser(firefox_user_prefs={"font.size.variable.x-western": font})
+        try:
+            yield other.new_page()
+        finally:
+            other.close()
+    else:
+        pytest.fail(f"{name} can't set its default font size to {font}", pytrace=False)
+
+
 def chromium_switches() -> list[str]:
     """Return the stress switches set that need Chromium: its CDP sessions, or its `net::ERR_ABORTED`."""
     switches = {

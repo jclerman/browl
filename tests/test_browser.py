@@ -6810,14 +6810,15 @@ PHONE_FONTS = [
     pytest.param(16, id="default-font"),
     pytest.param(
         24,
-        marks=pytest.mark.chromium_only(
-            reason="only Chromium can set its default font size, through CDP, and a root font size doesn't move "
-            "media queries' breakpoints"
+        marks=pytest.mark.not_in(
+            "webkit",
+            reason="WebKit can't set its default font size, and a root font size doesn't move media queries' "
+            "breakpoints",
         ),
         id="large-font",
     ),
 ]
-"""Font sizes to check pages at: the browser's default, and a raised one (`assert_fits_phone`)."""
+"""Font sizes to check pages at: the browser's default, and a raised one (`font_page`)."""
 
 PHONE_PAGES = [
     "/example.org/onto",
@@ -6838,7 +6839,7 @@ Paged search results and the Individuals list need fixtures of their own: `test_
 @pytest.mark.parametrize("font", PHONE_FONTS)
 @pytest.mark.parametrize("width", PHONE_WIDTHS)
 @pytest.mark.parametrize("path", PHONE_PAGES)
-def test_fits_phone_width(page: Page, server: LiveServer, path: str, width: int, font: int) -> None:
+def test_fits_phone_width(font_page: Page, server: LiveServer, path: str, width: int, font: int) -> None:
     """Check that each kind of page fits a phone's width, also with the menu open (review S4).
 
     It's signed in as an admin, with long addresses listed: the admins table once pushed its Remove buttons off screen.
@@ -6846,18 +6847,15 @@ def test_fits_phone_width(page: Page, server: LiveServer, path: str, width: int,
     """
     long = "a.very.long.local.part.for.an.address"
     server.app.state.admins.add(f"{long}@a-long-subdomain.example.org", f"{long}@example.org", datetime.now(UTC))
-    sign_in(page, server)
-    assert_fits_phone(page, f"{server.url}{path}", width, font)
+    sign_in(font_page, server)
+    assert_fits_phone(font_page, f"{server.url}{path}", width, font)
 
 
 def assert_fits_phone(page: Page, url: str, width: int, font: int) -> None:
-    """Open a page at a phone's width and a font size, and check that it fits, also with the menu open.
+    """Open a page at a phone's width, and check that it fits, also with the menu open.
 
-    The font size is the browser's default, which every size in rem, media queries' too, follows. It's set through a
-    CDP session, so in WebKit and Firefox only the default, 16, can be checked (`PHONE_FONTS`).
+    The page's browser has `font` as its default font size (`font_page`).
     """
-    if engine(page) == "chromium":
-        page.context.new_cdp_session(page).send("Page.setFontSizes", {"fontSizes": {"standard": font}})
     page.set_viewport_size({"width": width, "height": 700})
     page.goto(url)
     assert rem(page) == font
@@ -6868,10 +6866,10 @@ def assert_fits_phone(page: Page, url: str, width: int, font: int) -> None:
 
 @pytest.mark.parametrize("font", PHONE_FONTS)
 @pytest.mark.parametrize("width", PHONE_WIDTHS)
-def test_paged_search_fits_phone_width(page: Page, searchable: LiveServer, width: int, font: int) -> None:
+def test_paged_search_fits_phone_width(font_page: Page, searchable: LiveServer, width: int, font: int) -> None:
     """Check that a results page with a pager fits a phone's width (#221)."""
-    assert_fits_phone(page, f"{searchable.url}/_browl/search?q=item&type=class", width, font)
-    expect(page.get_by_role("navigation", name="Result pages")).to_be_visible()
+    assert_fits_phone(font_page, f"{searchable.url}/_browl/search?q=item&type=class", width, font)
+    expect(font_page.get_by_role("navigation", name="Result pages")).to_be_visible()
 
 
 # Long lists folded (U-58)
