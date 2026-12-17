@@ -1507,7 +1507,9 @@ def test_cache_stats(secured: TestClient, data_dir: Path) -> None:
     response = secured.get(f"{API}/caches", headers=SAME_SITE)
     assert response.status_code == 200
     stats = response.json()
-    assert stats[0] == {"name": "page", "hits": 0, "misses": 0, "maxsize": 0, "size": 0}  # off in tests
+    page = {"name": "page", "hits": 0, "misses": 0, "maxsize": 0, "size": 0, "maxbytes": 64 * 1024 * 1024, "bytes": 0}
+    assert stats[0] == page  # off in tests
+    assert {(each["maxbytes"], each["bytes"]) for each in stats[1:]} == {(None, None)}
     names = [each["name"] for each in stats[1:]]
     assert names == sorted(names)
     # Static files are hashed on startup, and pages link them.

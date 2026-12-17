@@ -10,6 +10,7 @@ from starlette.responses import Response, StreamingResponse
 
 import browl.lookup
 import browl.overview
+import browl.page_cache
 import browl.usage_tab
 from browl.auth import SESSION_COOKIE
 from browl.axioms import Fragment, LeftOut
@@ -18,7 +19,7 @@ from browl.derived import EntityType
 from browl.fuseki import SparqlError
 from browl.jobs import JobState
 from browl.lookup import POLL_ID
-from browl.page_cache import cached_page
+from browl.page_cache import MAX_CACHED_PAGE_BYTES, CachedPage, cached_page, max_page_bytes, page_size
 from browl.pages import NO_LINK, PANEL_HEADERS, OntologyLink, PageFrame
 from browl.render import NoWorkerError
 from browl.usage_tab import PageNotFoundError, UsageTab
@@ -323,6 +324,20 @@ def test_not_cached_poll_past_last(client: TestClient, monkeypatch: pytest.Monke
     assert info(client).currsize == 0
 
 
+def test_not_cached_too_large(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a page larger than `MAX_CACHED_PAGE_BYTES`, with its headers, isn't kept, and one of that size is."""
+    client.get(ENTITY)
+    size = client.app.state.page_cache.currbytes  # type: ignore[attr-defined]
+    assert size > len(client.get(ENTITY).content)
+    client.delete("/_browl/api/v1/caches")
+    monkeypatch.setattr(browl.page_cache, "MAX_CACHED_PAGE_BYTES", size - 1)
+    client.get(ENTITY)
+    assert info(client).currsize == 0
+    monkeypatch.setattr(browl.page_cache, "MAX_CACHED_PAGE_BYTES", size)
+    client.get(ENTITY)
+    assert info(client).currsize == 1
+
+
 def test_not_cached_gated(data_dir: Path) -> None:
     """Check that the loading page, and admin pages, aren't cached, and that an entity's page is, once loaded."""
     app = make_app(PAGE_CACHE_SIZE=10)
@@ -391,8 +406,26 @@ def test_stats_route(client: TestClient) -> None:
     client.get(ENTITY)
     client.get(ENTITY)
     response = client.get("/_browl/api/v1/caches")
-    assert response.json()[0] == {"name": "page", "hits": 1, "misses": 1, "maxsize": 10, "size": 1}
+    size = client.app.state.page_cache.currbytes  # type: ignore[attr-defined]
+    stats = {"name": "page", "hits": 1, "misses": 1, "maxsize": 10, "size": 1, "maxbytes": 64 * 1024 * 1024}
+    assert response.json()[0] == stats | {"bytes": size}
+    assert size > 0
     assert response.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize(
+    ("max_mb", "maxbytes", "max_page"),
+    [(64, 64 * 1024 * 1024, MAX_CACHED_PAGE_BYTES), (1, 1024 * 1024, 256 * 1024), (0, None, MAX_CACHED_PAGE_BYTES)],
+)
+def test_byte_limit(data_dir: Path, max_mb: int, maxbytes: int | None, max_page: int) -> None:
+    """Check that `PAGE_CACHE_MAX_MB` limits the cache's bytes, 0 not at all, and a page to a quarter at most."""
+    cache = make_app(PAGE_CACHE_MAX_MB=max_mb).state.page_cache
+    assert (cache.maxbytes, max_page_bytes(cache)) == (maxbytes, max_page)
+
+
+def test_page_size() -> None:
+    """Check that a page's size is its body's and its headers' bytes."""
+    assert page_size(CachedPage(b"page", [(b"a", b"bc"), (b"d", b"")])) == 8
 
 
 def test_cleared_by_admin_route(client: TestClient) -> None:

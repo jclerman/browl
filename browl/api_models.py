@@ -160,6 +160,9 @@ class CacheStats(Documented, BaseModel):
         misses: How many didn't.
         maxsize: The most entries it keeps; null if it has no limit, 0 if it's off.
         size: How many entries it has.
+        maxbytes: The most bytes its entries take in all; null if it has no byte limit, as a cached function hasn't.
+        bytes: How many bytes its entries take: the page cache's pages' bodies and headers; null for a cached
+            function, whose entries aren't sized.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -169,6 +172,8 @@ class CacheStats(Documented, BaseModel):
     misses: int
     maxsize: int | None
     size: int
+    maxbytes: int | None = None
+    bytes: int | None = None
 
 
 class Page[T](Documented, BaseModel):

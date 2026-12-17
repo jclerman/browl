@@ -665,11 +665,13 @@ async def cache_stats(request: Request, response: Response) -> list[CacheStats]:
     """
     response.headers["Cache-Control"] = "no-store"
     page_cache: PageCache = request.app.state.page_cache
-    return [
+    stats = [
         CacheStats(name=name, hits=info.hits, misses=info.misses, maxsize=info.maxsize, size=info.currsize)
         for name, cache in {PAGE_CACHE: page_cache, **caches.registered()}.items()
         for info in [cache.cache_info()]
     ]
+    stats[0] = stats[0].model_copy(update={"maxbytes": page_cache.maxbytes, "bytes": page_cache.currbytes})
+    return stats
 
 
 @admin.delete("/caches", status_code=status.HTTP_204_NO_CONTENT)

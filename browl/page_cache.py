@@ -4,8 +4,9 @@
 from the cache, or renders it and keeps it. The key gains, from the request, the frame's ontology link
 (`browl.pages.PageFrame`) and per-user part (`browl.pages.frame_role`), and the app's root path.
 
-A page isn't kept unless it's a 200 with a body, its frame has the ontology's link, and nothing while it rendered
-called `not_cached`: a panel that failed, or a Usage tab still preparing, shows what changes before the next load.
+A page isn't kept unless it's a 200 of at most `max_page_bytes` with a body, its frame has the ontology's link, and
+nothing while it rendered called `not_cached`: a panel that failed, or a Usage tab still preparing, shows what
+changes before the next load.
 """
 
 import logging
@@ -20,6 +21,7 @@ from starlette.responses import Response
 
 from browl.caches import LRUCache
 from browl.pages import NO_LINK, OntologyLink, frame_role, link_root
+from browl.settings import Settings
 
 logger = logging.getLogger(__name__)
 
@@ -44,11 +46,31 @@ class _Rendering:
     cacheable: bool = True
 
 
+MAX_CACHED_PAGE_BYTES = 512 * 1024
+"""The largest page kept, as `page_size` gives it, so one page can't evict many (DESIGN.md §2.10); less if a quarter of
+`PAGE_CACHE_MAX_MB` is less (`max_page_bytes`)."""
+
 PageCache = LRUCache[Hashable, CachedPage]
-"""The page cache, an app's (`app.state.page_cache`), of `PAGE_CACHE_SIZE` entries."""
+"""The page cache, an app's (`app.state.page_cache`), of `PAGE_CACHE_SIZE` entries and `PAGE_CACHE_MAX_MB` MiB."""
 
 _RENDERING: ContextVar[_Rendering | None] = ContextVar("rendering", default=None)
 """The page `cached_page` is rendering, if any; the tasks and threads it starts get it too, copying the context."""
+
+
+def page_size(page: CachedPage) -> int:
+    """Return a cached page's size in bytes: its body's and its headers'."""
+    return len(page.body) + sum(len(name) + len(value) for name, value in page.headers)
+
+
+def page_cache(settings: Settings) -> PageCache:
+    """Return a new page cache, of `PAGE_CACHE_SIZE` entries and `PAGE_CACHE_MAX_MB` MiB, if that isn't 0."""
+    maxbytes = settings.page_cache_max_mb * 1024 * 1024 or None
+    return PageCache(settings.page_cache_size, maxbytes, page_size)
+
+
+def max_page_bytes(cache: PageCache) -> int:
+    """Return the largest page a page cache keeps: `MAX_CACHED_PAGE_BYTES`, or a quarter of its byte limit if less."""
+    return MAX_CACHED_PAGE_BYTES if cache.maxbytes is None else min(MAX_CACHED_PAGE_BYTES, cache.maxbytes // 4)
 
 
 def not_cached() -> None:
@@ -97,7 +119,9 @@ async def cached_page(request: Request, key: Hashable, render: Callable[[], Awai
         and hasattr(response, "body")  # not a streamed response
         and link is not NO_LINK  # else the frame lacks the ontology's name
     ):
-        cache.put(key, CachedPage(bytes(response.body), list(response.raw_headers)))
+        page = CachedPage(bytes(response.body), list(response.raw_headers))
+        if page_size(page) <= max_page_bytes(cache):
+            cache.put(key, page)
     return response
 
 

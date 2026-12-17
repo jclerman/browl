@@ -81,6 +81,7 @@ class Settings(BaseSettings):
         language_ranking: Language tags, best first, lowercased; `UNTAGGED` is appended when not listed (O-5).
         extra_prefixes: CURIE prefix → namespace, overriding the ontology's own and the built-in ones (O-11).
         page_cache_size: Rendered pages kept in memory; 0 turns the cache off (O-10).
+        page_cache_max_mb: The most MiB the pages kept take in all, as bodies and headers; 0 for no byte limit (O-10).
         reasoner_timeout_s: Reasoner time limit in seconds, for the whole ROBOT run (O-8).
         reasoner_max_heap: Reasoner heap limit (O-8).
         materialize_properties: Object property IRIs, or CURIEs with ROBOT's default prefixes, whose inferred
@@ -123,6 +124,7 @@ class Settings(BaseSettings):
     language_ranking: list[str] = ["en"]
     extra_prefixes: dict[str, str] = {}
     page_cache_size: int = Field(default=2000, ge=0)
+    page_cache_max_mb: int = Field(default=64, ge=0)
     reasoner_timeout_s: int = Field(default=3600, gt=0)
     reasoner_max_heap: str = "8g"
     materialize_properties: list[str] = []

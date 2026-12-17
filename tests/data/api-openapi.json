@@ -622,10 +622,34 @@
       "CacheStats": {
         "description": "One of the app's in-process caches, with its statistics since the app started or the cache was last cleared.",
         "properties": {
+          "bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many bytes its entries take: the page cache's pages' bodies and headers; null for a cached function, whose entries aren't sized.",
+            "title": "Bytes"
+          },
           "hits": {
             "description": "How many lookups found an entry.",
             "title": "Hits",
             "type": "integer"
+          },
+          "maxbytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The most bytes its entries take in all; null if it has no byte limit, as a cached function hasn't.",
+            "title": "Maxbytes"
           },
           "maxsize": {
             "anyOf": [

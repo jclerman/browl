@@ -70,3 +70,55 @@ def test_lru_off() -> None:
     lru: LRUCache[str, int] = LRUCache(0)
     lru.put("a", 1)
     assert (lru.get("a"), lru.cache_info()) == (None, CacheInfo(hits=0, misses=1, maxsize=0, currsize=0))
+
+
+def lengths() -> LRUCache[str, str]:
+    """Return an `LRUCache` of 3 strings, of 5 bytes in all, sized by their length."""
+    return LRUCache(3, maxbytes=5, sizeof=len)
+
+
+def test_lru_bytes() -> None:
+    """Check that an `LRUCache` with a byte limit evicts the least recently used past it, and counts its bytes."""
+    lru = lengths()
+    lru.put("a", "xx")
+    lru.put("b", "xx")
+    assert lru.get("a") == "xx"  # now more recently used than b
+    lru.put("c", "xx")  # 6 bytes: b goes
+    assert (lru.get("b"), lru.get("a"), lru.get("c"), lru.currbytes) == (None, "xx", "xx", 4)
+    lru.put("d", "xxxxxx")  # alone past the limit: evicts every other, and isn't kept
+    assert (lru.cache_info().currsize, lru.currbytes) == (0, 0)
+
+
+def test_lru_count_and_bytes() -> None:
+    """Check that an `LRUCache` with both limits evicts past either."""
+    lru = lengths()
+    for key in "abcd":
+        lru.put(key, "x")  # 4 bytes, but 4 entries: a goes
+    assert ([lru.get(key) for key in "abcd"], lru.currbytes) == ([None, "x", "x", "x"], 3)
+    lru.put("e", "xxxx")  # 4 entries and 7 bytes: b goes for the count, then c for the bytes
+    assert ([lru.get(key) for key in "bcde"], lru.currbytes) == ([None, None, "x", "xxxx"], 5)
+
+
+def test_lru_replace() -> None:
+    """Check that replacing a key's value counts only the new value's bytes."""
+    lru = lengths()
+    lru.put("a", "xxxx")
+    lru.put("a", "x")
+    lru.put("b", "xxxx")
+    assert (lru.get("a"), lru.currbytes) == ("x", 5)
+
+
+def test_lru_clear_bytes() -> None:
+    """Check that clearing an `LRUCache` resets its bytes."""
+    lru = lengths()
+    lru.put("a", "xx")
+    lru.cache_clear()
+    assert lru.currbytes == 0
+    lru.put("b", "xxxxx")
+    assert lru.get("b") == "xxxxx"
+
+
+def test_lru_bytes_need_size() -> None:
+    """Check that a byte limit needs a way to size values."""
+    with pytest.raises(ValueError, match="needs a way to size"):
+        LRUCache(3, maxbytes=5)
