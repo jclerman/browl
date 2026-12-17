@@ -1394,7 +1394,7 @@ def in_webkit(page: Page) -> bool:
 def clicks_focus(page: Page) -> bool:
     """Return whether a click focuses the link or button clicked: not in WebKit on macOS, as in Safari.
 
-    WebKit's Linux ports, which CI runs, focus it, as Chromium and Firefox do.
+    WebKit's Linux ports focus it, as Chromium and Firefox do; CI runs WebKit on macOS.
     """
     return not (in_webkit(page) and page.evaluate("navigator.platform").startswith("Mac"))
 

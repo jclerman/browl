@@ -33,11 +33,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [webkit, firefox]
+        include:
+          # On macOS, the WebKit port Safari's users get, where e.g. a click doesn't focus a link; Linux's differs.
+          - browser: webkit
+            runner: macos-latest
+          - browser: firefox
+            runner: ubuntu-latest
     uses: ./.github/workflows/test.yml
     with:
       python-version: "3.14"
       browser: ${{ matrix.browser }}
+      runner: ${{ matrix.runner }}
 
   images:
     name: Build and start the Docker images

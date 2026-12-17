@@ -65,7 +65,7 @@ poetry run pytest -m browser --headed --slowmo 500
 ```
 
 `make test-webkit` runs them in WebKit, Safari's engine, instead, installing it first (`make webkit`, about 70 MB), and
-`make test-firefox` in Firefox (`make firefox`, about 110 MB). CI runs them in both, on Linux, besides Chromium
+`make test-firefox` in Firefox (`make firefox`, about 110 MB). CI runs them in both, WebKit on macOS, besides Chromium
 ([`docs/CODING-STANDARDS.md`](docs/CODING-STANDARDS.md)). On Linux, each needs its own system libraries: `poetry run
 playwright install-deps webkit` or `firefox`.
 

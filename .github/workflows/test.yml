@@ -1,5 +1,6 @@
 # The tests, which ci.yml runs: in Chromium, with the linters and coverage (`make ci`), and the browser tests alone in
-# WebKit or Firefox (`make test-webkit`, `make test-firefox`, #263). One workflow, so both get the same setup.
+# WebKit or Firefox (`make test-webkit`, `make test-firefox`, #263), WebKit on macOS. One workflow, so they get the same
+# setup.
 name: Test
 
 on:
@@ -13,6 +14,10 @@ on:
         description: "chromium: lint and run every test; webkit or firefox: run the browser tests in that browser"
         required: true
         type: string
+      runner:
+        description: "The runner: ubuntu-latest, or macos-latest for the browser tests alone"
+        default: ubuntu-latest
+        type: string
 
 permissions:
   contents: read
@@ -20,7 +25,7 @@ permissions:
 jobs:
   test:
     name: ${{ inputs.browser == 'chromium' && 'Lint and test' || 'Browser tests' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner }}
     env:
       BROWL_TEST_FUSEKI_IMAGE: browl-fuseki-ci
       # `make test`'s test processes. The runner has 4 vCPUs, which the tests' JVM and Docker work also needs.
@@ -134,11 +139,12 @@ jobs:
             echo "packages=chromium-headless-shell $BROWSER" >> "$GITHUB_OUTPUT"
           fi
 
-      # Cache the browsers, keyed by the Playwright version that pins them, and the browser tested.
+      # Cache the browsers, keyed by the Playwright version that pins them, and the browser tested, from Playwright's
+      # cache directory on the runner's OS.
       - name: Cache Playwright's browsers
         uses: actions/cache@v6
         with:
-          path: ~/.cache/ms-playwright
+          path: ${{ runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}
           key: ${{ steps.playwright.outputs.cache-key }}
 
       # The browsers' system libraries and fonts, which apt installs. Installing them can't be cached, but their
@@ -146,7 +152,9 @@ jobs:
       # job (it once took 3.5 min to fetch 22 MB). The directory is root's, so the cache keeps a copy. The key adds the
       # runner image's version, whose packages may change; on a new image the previous copy is restored, apt downloads
       # only what changed, and autoclean drops the packages the mirror no longer has, so the copy doesn't grow.
+      # Linux only: on macOS, Playwright's browsers need no system packages.
       - name: Read the runner image
+        if: runner.os == 'Linux'
         id: runner-image
         env:
           PLAYWRIGHT: ${{ steps.playwright.outputs.version }}
@@ -156,6 +164,7 @@ jobs:
           echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
 
       - name: Cache the browsers' system packages
+        if: runner.os == 'Linux'
         uses: actions/cache@v6
         with:
           path: ~/.cache/apt-archives
@@ -163,6 +172,7 @@ jobs:
           restore-keys: ${{ steps.runner-image.outputs.prefix }}-
 
       - name: Install the browsers' system libraries
+        if: runner.os == 'Linux'
         env:
           PACKAGES: ${{ steps.playwright.outputs.packages }}
         run: |
