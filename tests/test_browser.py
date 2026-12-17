@@ -1293,7 +1293,7 @@ def test_theme_printed_light(page: Page, server: LiveServer, scheme: str, theme:
     expect(page.locator("body")).to_have_css("color", TEXT_COLORS["light"])
 
 
-@pytest.mark.chromium_only(reason="Playwright's WebKit doesn't emulate forced colors")
+@pytest.mark.not_in("webkit", reason="Playwright's WebKit doesn't emulate forced colors")
 def test_theme_chosen_in_forced_colors(page: Page, server: LiveServer) -> None:
     """Check that in forced-colors mode the chosen theme's icon stands out, on the system's selection color."""
     page.emulate_media(forced_colors="active")
@@ -2471,7 +2471,7 @@ def test_switch_drawn(page: Page, varied: LiveServer) -> None:
     expect(toggle).not_to_be_checked()
 
 
-@pytest.mark.chromium_only(reason="Playwright's WebKit doesn't emulate forced colors")
+@pytest.mark.not_in("webkit", reason="Playwright's WebKit doesn't emulate forced colors")
 def test_switch_native_in_forced_colors(page: Page, varied: LiveServer) -> None:
     """Check that in forced-colors mode a switch is the native checkbox again, as its drawing would be lost (#223)."""
     page.emulate_media(forced_colors="active")
@@ -3871,7 +3871,7 @@ def test_usage_next_while_back_loads(page: Page, paged: LiveServer) -> None:
 ALT_CLICK = pytest.param(
     "Alt",
     marks=pytest.mark.chromium_only(
-        reason="Playwright's WebKit follows an Alt-click as a plain click; Safari downloads"
+        reason="Playwright's WebKit and Firefox don't download on an Alt-click, though Safari does"
     ),
 )
 
@@ -4339,7 +4339,7 @@ def system_color(page: Page, name: str) -> str:
     return result
 
 
-@pytest.mark.chromium_only(reason="Playwright's WebKit doesn't emulate forced colors")
+@pytest.mark.not_in("webkit", reason="Playwright's WebKit doesn't emulate forced colors")
 def test_tree_lines_in_forced_colors(page: Page, trees: LiveServer) -> None:
     """Check that in forced-colors mode the tree lines are whole, in `GrayText`, and stuck rows still cover (#290).
 

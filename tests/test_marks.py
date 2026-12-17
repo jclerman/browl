@@ -106,7 +106,7 @@ INI = (
     "[pytest]\naddopts = --strict-markers"
     + "".join(f" -p no:{plugin}" for plugin in sorted(DISABLED_PLUGINS))
     + "\nmarkers =\n"
-    + "".join(f"    {mark}\n" for mark in [*FIXTURE_MARKS.values(), "chromium_only"])
+    + "".join(f"    {mark}\n" for mark in [*FIXTURE_MARKS.values(), "chromium_only", "not_in"])
 )
 
 
@@ -220,13 +220,13 @@ def test_stray_marks_fail(inner: pytest.Pytester, options: list[str]) -> None:
         )
 
 
-CHROMIUM_ONLY_CONFTEST = """
+BROWSER_CONFTEST = """
 import pytest
 
 from tests.conftest import pytest_collection_modifyitems, pytest_runtest_setup
 
 
-@pytest.fixture(params=["chromium", "webkit"])
+@pytest.fixture(params=["chromium", "webkit", "firefox"])
 def browser_name(request):
     return request.param
 
@@ -235,7 +235,8 @@ def browser_name(request):
 def browser(browser_name):
     pass
 """
-"""The inner runs' conftest for `chromium_only`: a `browser` in each browser, as pytest-playwright's `--browser`."""
+"""The inner runs' conftest for `chromium_only` and `not_in`: a `browser` in each browser, as pytest-playwright's
+`--browser`."""
 
 CHROMIUM_ONLY_TESTS = """
 import pytest
@@ -281,13 +282,13 @@ def test_chromium_only_skips(pytester: pytest.Pytester, options: list[str]) -> N
 
     Elsewhere it's skipped, with the reason.
     """
-    pytester.makeconftest(CHROMIUM_ONLY_CONFTEST)
+    pytester.makeconftest(BROWSER_CONFTEST)
     pytester.makeini(INI)
     pytester.makepyfile(test_inner=CHROMIUM_ONLY_TESTS)
     result = pytester.runpytest("-rA", *options)
-    result.assert_outcomes(passed=5, skipped=3)
+    result.assert_outcomes(passed=6, skipped=6)
     passed = ["keyword[chromium]", "positional[chromium]", "parametrized[chromium-1]", "parametrized[chromium-2]"]
-    for test in [*passed, "parametrized[webkit-2]"]:
+    for test in [*passed, "parametrized[webkit-2]", "parametrized[firefox-2]"]:
         result.stdout.fnmatch_lines([f"PASSED test_inner.py::test_{test}"])
     for reason in ["by keyword", "by position", "a parameter's"]:
         result.stdout.fnmatch_lines([f"*: Chromium only: {reason}"])
@@ -296,15 +297,97 @@ def test_chromium_only_skips(pytester: pytest.Pytester, options: list[str]) -> N
 @XDIST
 def test_chromium_only_misused_fails(pytester: pytest.Pytester, options: list[str]) -> None:
     """Check that a test marked `chromium_only` without a reason or the `browser` fixture fails, in Chromium too."""
-    pytester.makeconftest(CHROMIUM_ONLY_CONFTEST)
+    pytester.makeconftest(BROWSER_CONFTEST)
     pytester.makeini(INI)
     pytester.makepyfile(test_inner=CHROMIUM_ONLY_MISUSED)
     result = pytester.runpytest(*options)
-    result.assert_outcomes(passed=2, errors=3)
+    result.assert_outcomes(passed=3, errors=4)
     for test, reason in {
         "test_no_reason[chromium]": "marked `chromium_only` without a reason",
         "test_no_reason[webkit]": "marked `chromium_only` without a reason",
+        "test_no_reason[firefox]": "marked `chromium_only` without a reason",
         "test_stray": "marked `chromium_only` without the `browser` fixture",
+    }.items():
+        result.stdout.re_match_lines([f".* ERROR at setup of {re.escape(test)} ", re.escape(reason)])
+
+
+NOT_IN_TESTS = """
+import pytest
+
+
+@pytest.mark.not_in("webkit", reason="one browser")
+def test_one(browser):
+    pass
+
+
+@pytest.mark.not_in("webkit", "firefox", reason="two browsers")
+def test_two(browser):
+    pass
+
+
+@pytest.mark.parametrize("number", [pytest.param(1, marks=pytest.mark.not_in("chromium", reason="a parameter's")), 2])
+def test_parametrized(number, browser):
+    pass
+"""
+
+NOT_IN_MISUSED = """
+import pytest
+
+
+@pytest.mark.not_in("webkit")
+def test_no_reason(browser):
+    pass
+
+
+@pytest.mark.not_in(reason="no browsers")
+def test_no_browsers(browser):
+    pass
+
+
+@pytest.mark.not_in("safari", reason="an unknown browser")
+def test_unknown(browser):
+    pass
+
+
+@pytest.mark.not_in("webkit", reason="no browser fixture")
+def test_stray():
+    pass
+
+
+def test_kept(browser):
+    pass
+"""
+
+
+@XDIST
+def test_not_in_skips(pytester: pytest.Pytester, options: list[str]) -> None:
+    """Check that a test marked `not_in`, for one or more browsers or on a parameter, is skipped in those only."""
+    pytester.makeconftest(BROWSER_CONFTEST)
+    pytester.makeini(INI)
+    pytester.makepyfile(test_inner=NOT_IN_TESTS)
+    result = pytester.runpytest("-rA", *options)
+    result.assert_outcomes(passed=8, skipped=4)
+    passed = ["one[chromium]", "one[firefox]", "two[chromium]", "parametrized[webkit-1]", "parametrized[firefox-1]"]
+    for test in [*passed, *(f"parametrized[{browser}-2]" for browser in ("chromium", "webkit", "firefox"))]:
+        result.stdout.fnmatch_lines([f"PASSED test_inner.py::test_{test}"])
+    for line in ["Not in webkit: one browser", "Not in webkit: two browsers", "Not in firefox: two browsers"]:
+        result.stdout.fnmatch_lines([f"*: {line}"])
+    result.stdout.fnmatch_lines(["*: Not in chromium: a parameter's"])
+
+
+@XDIST
+def test_not_in_misused_fails(pytester: pytest.Pytester, options: list[str]) -> None:
+    """Check that a test marked `not_in` without a reason, a known browser or the `browser` fixture fails everywhere."""
+    pytester.makeconftest(BROWSER_CONFTEST)
+    pytester.makeini(INI)
+    pytester.makepyfile(test_inner=NOT_IN_MISUSED)
+    result = pytester.runpytest(*options)
+    result.assert_outcomes(passed=3, errors=10)
+    for test, reason in {
+        "test_no_reason[firefox]": "marked `not_in` without a reason",
+        "test_no_browsers[chromium]": "marked `not_in` without browsers of chromium, webkit, firefox: ()",
+        "test_unknown[webkit]": "marked `not_in` without browsers of chromium, webkit, firefox: ('safari',)",
+        "test_stray": "marked `not_in` without the `browser` fixture",
     }.items():
         result.stdout.re_match_lines([f".* ERROR at setup of {re.escape(test)} ", re.escape(reason)])
 

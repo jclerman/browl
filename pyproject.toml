@@ -133,6 +133,7 @@ markers = [
     "browser: needs Playwright's headless Chromium, or WebKit or Firefox (make test-webkit, make test-firefox); given by the browser fixture",
     "demo: runs `browl demo` in real Docker, pulling the images; opt-in, with BROWL_TEST_DEMO_IMAGE_TAG (tests/test_cli.py)",
     "chromium_only(reason): a browser test skipped in other browsers, WebKit and Firefox, for the reason given",
+    "not_in(*browsers, reason): a browser test skipped in the browsers named (chromium, webkit, firefox), for the reason given",
 ]
 # Show full assertion diffs (as with -vv) without making other output verbose.
 verbosity_assertions = 2

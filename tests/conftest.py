@@ -10,7 +10,7 @@
   `BROWL_TEST_FUSEKI_BASE`.
 - `browser`, which pytest-playwright's `page` uses: Playwright's headless Chromium (`make browser`), or WebKit or
   Firefox under `--browser webkit` or `--browser firefox` (`make test-webkit`, `make test-firefox`). A test marked
-  `chromium_only` is skipped in the others.
+  `chromium_only` is skipped in the others, and one marked `not_in(browser, …, reason=…)` in the browsers named.
 
 `tests/stress.py`'s switches, off by default, shuffle the tests' order and slow `page`'s browser down here.
 
@@ -63,7 +63,11 @@ pytest_plugins = ["pytester", "tests.leaks", "tests.fuseki_guard"]
 
 
 STRAY_MARKS = pytest.StashKey[str]()
-"""Why a test fails: it has a mark of `FIXTURE_MARKS` without the fixture that gives it, or misuses `chromium_only`."""
+"""Why a test fails: it has a mark of `FIXTURE_MARKS` without the fixture that gives it, or misuses `chromium_only` or
+`not_in`."""
+
+BROWSERS = ("chromium", "webkit", "firefox")
+"""The browsers pytest-playwright's `--browser` takes, which `not_in` can name."""
 CALL_REPORT = pytest.StashKey[pytest.TestReport]()
 """The report of a test's call (`pytest_runtest_makereport`)."""
 
@@ -74,7 +78,8 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> Generator[None]:
 
     Marks: a test that uses a fixture of `FIXTURE_MARKS`, directly or through another fixture, gets that fixture's
     mark, so `pytest -m "not fuseki"` and the like can select or skip it. A test given one of these marks by hand,
-    without the fixture, is an error, as is a `chromium_only` mark without a reason or the `browser` fixture. It's
+    without the fixture, is an error, as is a `chromium_only` or `not_in` mark without a reason or the `browser`
+    fixture, or a `not_in` mark naming no browser, or one `BROWSERS` lacks. It's
     recorded here, and the test fails when it runs (`pytest_runtest_setup`), reported under its own name. Failing
     here, during collection, would crash an xdist worker with an internal error that names some other test.
 
@@ -100,6 +105,13 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> Generator[None]:
                 problems.append("marked `chromium_only` without the `browser` fixture")
             if not chromium_only_reason(mark):
                 problems.append("marked `chromium_only` without a reason")
+        for mark in item.iter_markers("not_in"):
+            if "browser" not in fixtures:
+                problems.append("marked `not_in` without the `browser` fixture")
+            if not mark.kwargs.get("reason"):
+                problems.append("marked `not_in` without a reason")
+            if not mark.args or not set(mark.args) <= set(BROWSERS):
+                problems.append(f"marked `not_in` without browsers of {', '.join(BROWSERS)}: {mark.args}")
         if problems:
             item.stash[STRAY_MARKS] = "; ".join(problems)
     yield
@@ -132,13 +144,16 @@ def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestR
 
 @pytest.hookimpl(tryfirst=True)  # before its fixtures are set up
 def pytest_runtest_setup(item: pytest.Item) -> None:
-    """Fail a test whose marks are misused (`STRAY_MARKS`); skip one marked `chromium_only` in another browser."""
+    """Fail a test whose marks are misused (`STRAY_MARKS`); skip one marked `chromium_only` or `not_in` as marked."""
     if reason := item.stash.get(STRAY_MARKS, None):
         pytest.fail(reason, pytrace=False)
     callspec = getattr(item, "callspec", None)
     browser = callspec.params.get("browser_name") if callspec else None  # pytest-playwright's
     if (mark := item.get_closest_marker("chromium_only")) and browser not in (None, "chromium"):
         pytest.skip(f"Chromium only: {chromium_only_reason(mark)}")
+    for mark in item.iter_markers("not_in"):
+        if browser in mark.args:
+            pytest.skip(f"Not in {browser}: {mark.kwargs['reason']}")
 
 
 def chromium_only_reason(mark: pytest.Mark) -> str | None:
