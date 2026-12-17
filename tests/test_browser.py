@@ -3522,13 +3522,13 @@ USAGE_NO_POLL_MS = USAGE_POLL_S * 2.5 * 1000
 def test_usage_preparing_polls(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that "Preparing…" polls its page's panel, and is replaced by it once the usage table is ready.
 
-    The poll keeps the tab selected and the page's URL, and the label keeps its count.
+    The poll keeps the tab selected and the page's URL, and the label keeps its count. The table is ready only once
+    the test has seen "Preparing…": a slow page load could otherwise outlast a poll that already got it.
     """
-    calls: list[int] = []
+    seen: list[bool] = []
 
     async def read_usage_tab(request: object, state: object, iri: str, number: int) -> UsageTab:
-        calls.append(number)
-        if len(calls) < 3:  # the page, then the first poll
+        if not seen:
             return UsageTab(count=30_000, page=number, pages=600, groups=None, preparing=True, remaining_s=90)
         subject = IRI(f"{EX}/subject")
         axiom = owl.SubClassOf(
@@ -3543,12 +3543,13 @@ def test_usage_preparing_polls(page: Page, server: LiveServer, monkeypatch: pyte
     page.on("request", lambda request: polls.append(request.url) if "panel=1" in request.url else None)
     page.goto(f"{server.url}/example.org/plain?tab=usage&page=2")
     expect(page.locator("#usage-preparing")).to_have_text("30,000 usages. Preparing… Ready in about 2 minutes.")
+    seen.append(True)
     expect(page.locator(".usage-frame dt")).to_have_count(1)
     expect(page.locator("#usage-preparing")).to_have_count(0)
     assert query_of(polls[0]) == {"tab": ["usage"], "page": ["2"], "panel": ["1"]}
-    assert len(polls) == 2  # it stops once the table is ready
+    polled = len(polls)
     page.wait_for_timeout(USAGE_NO_POLL_MS)
-    assert len(polls) == 2
+    assert len(polls) == polled  # it stops once the table is ready
     expect(tab(page, "Usage (30,000)")).to_have_attribute("aria-selected", "true")
     expect(page).to_have_url(f"{server.url}/example.org/plain?tab=usage&page=2")
 
