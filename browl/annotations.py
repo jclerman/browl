@@ -4,9 +4,8 @@ Each value holds its axiom annotations (U-35), such as a definition's references
 (`fetch_value_annotations`).
 """
 
-import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from functools import cache
+from functools import cache, cached_property
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
@@ -80,6 +79,14 @@ class LiteralValue(BaseModel):
     language: Annotated[str, StringConstraints(pattern=r"^[a-z]+(-[a-z0-9]+)*$")] | None = None
     direction: Literal["ltr", "rtl"] | None = None
     annotations: tuple[owl.Annotation, ...] = ()
+
+    @cached_property
+    def uri(self) -> IRI | None:
+        """Return the IRI it names, if it's an `xsd:anyURI` literal of an absolute one (`any_uri`); else None.
+
+        A plain cached property, not a field, so the JSON API gives the literal as it's stored (P-58).
+        """
+        return any_uri(self.datatype, self.lexical)
 
 
 type AnnotationValue = Annotated[IRIValue | LiteralValue, Field(discriminator="type")]
@@ -302,35 +309,54 @@ def _shown_value(value: owl.Node) -> AnnotationValue | None:
         return LiteralValue(lexical=value.lexical, datatype=value.datatype)
 
 
-_XSD_WHITESPACE = re.compile(r"[ \t\n\r]+")
+_XSD_WHITESPACE = " \t\n\r"
 
 
 def any_uri(datatype: str, lexical: str) -> IRI | None:
-    """Return the IRI an `xsd:anyURI` literal names, if it's an absolute one, for a page to link (P-58); else None.
+    r"""Return the IRI an `xsd:anyURI` literal names, if it's an absolute one, for a page to link (P-58); else None.
 
-    Its lexical form's whitespace is collapsed first, as XSD's whitespace facet for `anyURI` requires. Literals of
-    other datatypes are None, even when they look like URLs: only the datatype says that a value is one.
+    Leading and trailing whitespace is ignored, as XSD's collapse facet for `anyURI` implies; whitespace within makes
+    it not an IRI. Literals of other datatypes are None, even when they look like URLs: only the datatype says that a
+    value is one.
 
     Examples:
-        >>> any_uri(rdf.XSD_ANY_URI, "  http://uberon.org "), any_uri(rdf.XSD_ANY_URI, "uberon.org")
+        >>> any_uri(rdf.XSD_ANY_URI, "  http://uberon.org\n"), any_uri(rdf.XSD_ANY_URI, "uberon.org")
         ('http://uberon.org', None)
         >>> any_uri(rdf.XSD_STRING, "http://uberon.org")
     """
     if datatype != rdf.XSD_ANY_URI:
         return None
     try:
-        return IRI(_XSD_WHITESPACE.sub(" ", lexical).strip(" "))
-    except rdf.RDFSyntaxError:  # relative, or with a space within
+        return IRI(lexical.strip(_XSD_WHITESPACE))
+    except rdf.RDFSyntaxError:  # relative, or with whitespace within
         return None
 
 
-def annotation_uris(annotations: Iterable[owl.Annotation]) -> Iterator[IRI]:
-    """Yield the IRIs of the `xsd:anyURI` values (`any_uri`) in axiom annotations, nested ones included, for links."""
+def value_uris(pairs: Iterable[tuple[IRI, AnnotationValue]] | None) -> list[IRI]:
+    """Return the IRIs of annotation values' `xsd:anyURI` literals (`any_uri`), their axiom annotations' included.
+
+    A page links such a value as it would an IRI value, but it's a data value, not a reference to an entity, so these
+    are looked up apart from the IRIs the values mention, and the JSON API's `entities` leave them out (P-58).
+    """
+    uris: list[IRI] = []
+    for _, value in pairs or ():
+        if isinstance(value, LiteralValue) and value.uri is not None:
+            uris.append(value.uri)
+        uris += _annotation_uris(value.annotations)
+    return uris
+
+
+def axiom_uris(axioms: Iterable[owl.Axiom] | None) -> list[IRI]:
+    """Return the IRIs of the `xsd:anyURI` literals in axioms' annotations, nested ones included (`value_uris`)."""
+    return [uri for axiom in axioms or () for uri in _annotation_uris(axiom.annotations)]
+
+
+def _annotation_uris(annotations: Iterable[owl.Annotation]) -> Iterator[IRI]:
     for annotation in annotations:
         value = annotation.value
         if isinstance(value, owl.Literal) and (uri := any_uri(value.datatype, value.lexical)) is not None:
             yield uri
-        yield from annotation_uris(annotation.annotations)
+        yield from _annotation_uris(annotation.annotations)
 
 
 def group_annotations(
@@ -344,7 +370,8 @@ def group_annotations(
     The properties in `first` (the name properties) come first, in its order, then the others by the name the page
     shows for them, case-insensitively, then by IRI. A property's literals come before its IRIs; literals by their
     language's place in the ranking, then by text, then by language tag, datatype and direction, so the order doesn't
-    depend on Fuseki's; IRIs as properties are.
+    depend on Fuseki's; IRIs as properties are. An `xsd:anyURI` literal of an absolute IRI (`LiteralValue.uri`) sorts
+    with the IRIs, as its IRI would, after an IRI value of the same IRI, as a page shows it as one (P-58).
 
     Args:
         pairs: The (property, value) pairs (`fetch_annotations`); repeats are dropped here, as the query has no
@@ -368,6 +395,8 @@ def group_annotations(
     def value_key(value: AnnotationValue) -> tuple[int, float, str, str, str, str]:
         if isinstance(value, IRIValue):
             return 1, 0, shown_name(value.iri).casefold(), value.iri, "", ""
+        if value.uri is not None:
+            return 1, 0, shown_name(value.uri).casefold(), value.uri, value.lexical, ""
         language, direction = value.language or "", value.direction or ""
         return 0, rank(value.language), value.lexical, language, value.datatype, direction
 

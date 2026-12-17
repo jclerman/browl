@@ -209,6 +209,15 @@ def is_web_iri(iri: str) -> bool:
     return iri.lower().startswith(("http://", "https://"))
 
 
+def is_linkable_web_iri(iri: str) -> bool:
+    """Return whether a page links an IRI with no page here to itself (DESIGN.md §2.9).
+
+    It must be an `http` or `https` one (`is_web_iri`), short enough to show whole (`MAX_IRI_CHARS`), as a cut one could
+    hide where it goes.
+    """
+    return is_web_iri(iri) and len(iri) <= MAX_IRI_CHARS
+
+
 def bidi_encoded(iri: str) -> str:
     """Return an IRI with its bidirectional-text controls percent-encoded, so it's shown in the order it's read.
 
@@ -362,7 +371,7 @@ templates = Jinja2Templates(
 templates.env.filters["isolate"] = isolate
 templates.env.filters["cut_text"] = cut_text
 templates.env.filters["bidi_encoded"] = bidi_encoded
-templates.env.tests["web_iri"] = is_web_iri
+templates.env.tests["linkable_web_iri"] = is_linkable_web_iri
 templates.env.globals.update(
     manchester_lines=manchester_lines,
     MAX_IRI_CHARS=MAX_IRI_CHARS,
