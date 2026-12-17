@@ -1,7 +1,7 @@
 """Browser tests: what only a browser running browl's scripts shows (the hash-IRI script, htmx, no-JS fallbacks).
 
-They drive headless Chromium, or WebKit (`make test-webkit`), through Playwright against the app on a live server
-(`live_server`).
+They drive headless Chromium, or WebKit or Firefox (`make test-webkit`, `make test-firefox`), through Playwright
+against the app on a live server (`live_server`).
 """
 
 import asyncio
@@ -1380,9 +1380,15 @@ def test_narrow_bar_one_row(page: Page, server: LiveServer) -> None:
     assert abs(panel["x"] + panel["width"] - box(button)["x"] - box(button)["width"]) < 2
 
 
+def engine(page: Page) -> str:
+    """Return the name of a page's browser: chromium, or webkit or firefox (`make test-webkit`, `make test-firefox`)."""
+    assert page.context.browser is not None
+    return page.context.browser.browser_type.name
+
+
 def in_webkit(page: Page) -> bool:
-    """Return whether a page is WebKit's (`make test-webkit`), rather than Chromium's."""
-    return page.context.browser is not None and page.context.browser.browser_type.name == "webkit"
+    """Return whether a page is WebKit's (`make test-webkit`)."""
+    return engine(page) == "webkit"
 
 
 def clicks_focus(page: Page) -> bool:
@@ -1406,9 +1412,10 @@ def link_states(page: Page, link: Locator, script: str) -> list[Any]:
     link.hover()
     hovered = link.evaluate(script)
     page.mouse.move(0, 0)
-    # A key, so the focus that follows shows as from the keyboard. Not a modifier: WebKit counts one only if no element
-    # has the focus, but it may, e.g. the narrow menu's button, clicked to open it. Nothing here handles Escape.
-    page.keyboard.press("Escape")
+    # A key that moves the focus, so the focus that follows shows as from the keyboard. Not a modifier: WebKit counts
+    # one only if no element has the focus, but it may, e.g. the narrow menu's button, clicked to open it. Nor a key
+    # that doesn't move the focus, such as Escape: Firefox then still shows a focus after a click as from the mouse.
+    page.keyboard.press(tab_key(page))
     link.focus()
     assert link.evaluate("(each) => each.matches(':focus-visible')")
     focused = link.evaluate(script)
@@ -1937,7 +1944,8 @@ def test_annotations_grid_wide(page: Page, annotated: LiveServer) -> None:
         assert abs(term["y"] - value["y"]) < 2  # a group's first value is on its label's row
         assert value["x"] > term["x"] + term["width"]
     value_boxes = [box(values.nth(index)) for index in range(6)]
-    assert value_boxes[1]["y"] >= value_boxes[0]["y"] + value_boxes[0]["height"]  # one line per value
+    # One line per value; a hair's leeway, as Firefox's sums of fractional pixels can be off in the last few digits.
+    assert value_boxes[1]["y"] > value_boxes[0]["y"] + value_boxes[0]["height"] - 0.01
     assert len({round(each["x"]) for each in value_boxes}) == 1  # one value column for every group
     assert box(terms.nth(1))["width"] <= 12 * rem(page) + 1  # the long label wraps at 12rem
     comment = value_boxes[3]
@@ -2756,9 +2764,17 @@ def test_print_one_page(page: Page, varied: LiveServer) -> None:
     page.goto(f"{varied.url}/example.org/{MANY}")
     expect_one_page(page)
     expect(one_page_toggle(page)).to_be_hidden()
-    page.locator(".entity-iri summary").click()
+    open_printed_iri(page)
     details, tab_bar = box(page.locator(".entity-iri dl")), box(page.locator(".tab-bar"))
     assert details["y"] + details["height"] <= tab_bar["y"]
+
+
+def open_printed_iri(page: Page) -> None:
+    """Open the header's IRI in a page shown for print, as a visitor would before printing.
+
+    Not by a click: Firefox doesn't find a `<summary>` under the mouse in print media, as nothing on paper is clicked.
+    """
+    page.locator(".entity-iri").evaluate("(each) => { each.open = true; }")
 
 
 def test_toggle_remembered(page: Page, varied: LiveServer) -> None:
@@ -3027,7 +3043,7 @@ def test_header_printed(page: Page, headed: LiveServer) -> None:
     page.set_viewport_size(WIDE)
     page.emulate_media(media="print")
     page.goto(f"{headed.url}/example.org/{PUN}")
-    page.locator(".entity-iri summary").click()
+    open_printed_iri(page)
     expect(page.locator(".entity-iri dd code")).to_be_visible()
     summary = box(page.locator(".entity-iri summary"))
     assert box(page.locator(".entity-id"))["y"] < summary["y"] + summary["height"]
@@ -3081,9 +3097,21 @@ def copy_button(page: Page, label: str) -> Locator:
     return page.locator(f".copy-button[data-label='{label}']")
 
 
+CLIPBOARD_PERMISSIONS = {
+    "chromium": ["clipboard-read", "clipboard-write"],
+    "webkit": ["clipboard-read"],
+    "firefox": [],
+}
+"""The permissions each browser needs to let a page read and write the clipboard.
+
+WebKit lets it write without a permission, which it doesn't know; Firefox knows neither, and on a local page needs
+neither.
+"""
+
+
 def allow_clipboard(page: Page) -> None:
-    """Let the page read and write the clipboard; WebKit lets it write without a permission, which it doesn't know."""
-    page.context.grant_permissions(["clipboard-read"] if in_webkit(page) else ["clipboard-read", "clipboard-write"])
+    """Let the page read and write the clipboard."""
+    page.context.grant_permissions(CLIPBOARD_PERMISSIONS[engine(page)])
 
 
 def clipboard(page: Page) -> str:
@@ -6780,8 +6808,8 @@ PHONE_FONTS = [
     pytest.param(
         24,
         marks=pytest.mark.chromium_only(
-            reason="WebKit can't set its default font size without CDP, and a root font size doesn't move media "
-            "queries' breakpoints"
+            reason="only Chromium can set its default font size, through CDP, and a root font size doesn't move "
+            "media queries' breakpoints"
         ),
         id="large-font",
     ),
@@ -6823,9 +6851,9 @@ def assert_fits_phone(page: Page, url: str, width: int, font: int) -> None:
     """Open a page at a phone's width and a font size, and check that it fits, also with the menu open.
 
     The font size is the browser's default, which every size in rem, media queries' too, follows. It's set through a
-    CDP session, so in WebKit only the default, 16, can be checked (`PHONE_FONTS`).
+    CDP session, so in WebKit and Firefox only the default, 16, can be checked (`PHONE_FONTS`).
     """
-    if not in_webkit(page):
+    if engine(page) == "chromium":
         page.context.new_cdp_session(page).send("Page.setFontSizes", {"fontSizes": {"standard": font}})
     page.set_viewport_size({"width": width, "height": 700})
     page.goto(url)
@@ -6985,8 +7013,9 @@ def test_wrapped_name_no_gap(page: Page, server: LiveServer, monkeypatch: pytest
     first, second, third = (box(panel.locator("dd").nth(i)) for i in range(3))
     assert name["height"] > 2 * first["height"]  # it wraps
     assert first["y"] == name["y"]
-    assert second["y"] == first["y"] + first["height"]
-    assert third["y"] == second["y"] + second["height"]
+    # Approximately: Firefox's sums of fractional pixels can be off in the last few digits.
+    assert second["y"] == pytest.approx(first["y"] + first["height"])
+    assert third["y"] == pytest.approx(second["y"] + second["height"])
 
 
 def test_tall_name_folded(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:

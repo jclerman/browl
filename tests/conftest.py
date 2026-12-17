@@ -8,8 +8,9 @@
   saved in `test-logs/`. `fuseki_base` also needs Jena's tools (`JENA_HOME`, else
   `make jena`'s) and the Fuseki's base directory: a temporary one for a Fuseki the tests start, else
   `BROWL_TEST_FUSEKI_BASE`.
-- `browser`, which pytest-playwright's `page` uses: Playwright's headless Chromium (`make browser`), or WebKit under
-  `--browser webkit` (`make test-webkit`). A test marked `chromium_only` is skipped in WebKit.
+- `browser`, which pytest-playwright's `page` uses: Playwright's headless Chromium (`make browser`), or WebKit or
+  Firefox under `--browser webkit` or `--browser firefox` (`make test-webkit`, `make test-firefox`). A test marked
+  `chromium_only` is skipped in the others.
 
 `tests/stress.py`'s switches, off by default, shuffle the tests' order and slow `page`'s browser down here.
 
@@ -267,7 +268,7 @@ def browser(launch_browser: Callable[[], Browser], browser_name: str) -> Iterato
     except PlaywrightError as error:
         if not any(text in error.message for text in BROWSER_MISSING):
             raise
-        run = "make webkit" if browser_name == "webkit" else "make browser"
+        run = "make browser" if browser_name == "chromium" else f"make {browser_name}"
         skip_or_fail(f"no {browser_name} for Playwright (run `{run}`; see CONTRIBUTING.md): {error.message[:200]}")
     try:
         yield launched
