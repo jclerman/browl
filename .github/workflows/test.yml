@@ -24,13 +24,30 @@ permissions:
 
 jobs:
   test:
-    name: ${{ inputs.browser == 'chromium' && 'Lint and test' || 'Browser tests' }}
+    # The caller's name says which run it is, e.g. "Browser tests (webkit) / Run". Not "Lint and test", the name of
+    # ci.yml's required check.
+    name: Run
     runs-on: ${{ inputs.runner }}
     env:
       BROWL_TEST_FUSEKI_IMAGE: browl-fuseki-ci
       # `make test`'s test processes. The runner has 4 vCPUs, which the tests' JVM and Docker work also needs.
       TEST_WORKERS: 3
     steps:
+      # A caller's typo would otherwise skip `make ci`, or fail later and less clearly.
+      - name: Check the inputs
+        env:
+          BROWSER: ${{ inputs.browser }}
+          RUNNER: ${{ inputs.runner }}
+        run: |
+          case "$BROWSER" in
+            chromium | webkit | firefox) ;;
+            *) echo "::error::Unknown browser: $BROWSER (chromium, webkit or firefox)"; exit 1 ;;
+          esac
+          case "$RUNNER" in
+            ubuntu-latest | macos-latest) ;;
+            *) echo "::error::Unknown runner: $RUNNER (ubuntu-latest or macos-latest)"; exit 1 ;;
+          esac
+
       # With the history and tags, from which the versioning plugin sets the installed browl's version.
       - uses: actions/checkout@v7
         with:
@@ -186,20 +203,13 @@ jobs:
           find . -maxdepth 1 -name '*.deb' -exec cp --target-directory="$HOME/.cache/apt-archives" {} +
           echo "Cached $(find ~/.cache/apt-archives -name '*.deb' | wc -l) packages"
 
-      - name: Lint and test
-        if: inputs.browser == 'chromium'
-        run: make ci
+      # In Chromium, the linters and every test, with coverage; in another browser, its browser tests alone.
+      - name: make ${{ inputs.browser == 'chromium' && 'ci' || format('test-{0}', inputs.browser) }}
+        run: make "$TARGET"
         env:
-          # A Playwright trace of each browser test that fails, for `playwright show-trace`.
-          PYTEST_ADDOPTS: --tracing retain-on-failure
-
-      # Without coverage or the linters, which the Chromium runs cover.
-      - name: Run the browser tests in ${{ inputs.browser }}
-        if: inputs.browser != 'chromium'
-        run: make "test-$BROWSER"
-        env:
-          BROWSER: ${{ inputs.browser }}
-          PYTEST_ADDOPTS: --tracing retain-on-failure
+          TARGET: ${{ inputs.browser == 'chromium' && 'ci' || format('test-{0}', inputs.browser) }}
+          # A Playwright trace of each browser test that fails, for `playwright show-trace`, and each skip's reason.
+          PYTEST_ADDOPTS: --tracing retain-on-failure -rs
 
       # And the logs of the tests' Fuseki containers, one per worker, e.g. to tell a Fuseki crash from a browl failure.
       - name: Upload the failed browser tests' traces and the Fuseki logs
