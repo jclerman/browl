@@ -1688,6 +1688,7 @@
         "properties": {
           "iri": {
             "description": "Its IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
@@ -2098,6 +2099,7 @@
         "properties": {
           "facet": {
             "description": "The facet's IRI, such as `xsd:minInclusive`'s; Manchester syntax writes those OWL 2 names as symbols.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Facet",
             "type": "string"
           },
@@ -2438,6 +2440,7 @@
         "properties": {
           "iri": {
             "description": "The IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
@@ -2565,6 +2568,7 @@
           },
           "more_types": {
             "description": "How many more types it has.",
+            "minimum": 0.0,
             "title": "More Types",
             "type": "integer"
           },
@@ -2597,6 +2601,7 @@
         "properties": {
           "iri": {
             "description": "The individual's IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
@@ -2833,6 +2838,7 @@
         "properties": {
           "datatype": {
             "description": "Its datatype's IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Datatype",
             "type": "string"
           },
@@ -4079,16 +4085,19 @@
           },
           "page": {
             "description": "The page's number, starting at 1.",
+            "exclusiveMinimum": 0.0,
             "title": "Page",
             "type": "integer"
           },
           "page_size": {
             "description": "The most items a page holds. Every page has this many items except the last, which may have fewer.",
+            "exclusiveMinimum": 0.0,
             "title": "Page Size",
             "type": "integer"
           },
           "total": {
             "description": "The number of items across all pages. If `total_exact` is false, the true number may be higher.",
+            "minimum": 0.0,
             "title": "Total",
             "type": "integer"
           },
@@ -4121,16 +4130,19 @@
           },
           "page": {
             "description": "The page's number, starting at 1.",
+            "exclusiveMinimum": 0.0,
             "title": "Page",
             "type": "integer"
           },
           "page_size": {
             "description": "The most items a page holds. Every page has this many items except the last, which may have fewer.",
+            "exclusiveMinimum": 0.0,
             "title": "Page Size",
             "type": "integer"
           },
           "total": {
             "description": "The number of items across all pages. If `total_exact` is false, the true number may be higher.",
+            "minimum": 0.0,
             "title": "Total",
             "type": "integer"
           },
@@ -4346,16 +4358,19 @@
           },
           "page": {
             "description": "The page's number, starting at 1.",
+            "exclusiveMinimum": 0.0,
             "title": "Page",
             "type": "integer"
           },
           "page_size": {
             "description": "The most items a page holds. Every page has this many items except the last, which may have fewer.",
+            "exclusiveMinimum": 0.0,
             "title": "Page Size",
             "type": "integer"
           },
           "total": {
             "description": "The number of items across all pages. If `total_exact` is false, the true number may be higher.",
+            "minimum": 0.0,
             "title": "Total",
             "type": "integer"
           },
@@ -4952,16 +4967,19 @@
           },
           "page": {
             "description": "The page's number, starting at 1.",
+            "exclusiveMinimum": 0.0,
             "title": "Page",
             "type": "integer"
           },
           "page_size": {
             "description": "The most items a page holds. Every page has this many items except the last, which may have fewer.",
+            "exclusiveMinimum": 0.0,
             "title": "Page Size",
             "type": "integer"
           },
           "total": {
             "description": "The number of items across all pages. If `total_exact` is false, the true number may be higher.",
+            "minimum": 0.0,
             "title": "Total",
             "type": "integer"
           },
@@ -4973,6 +4991,7 @@
           },
           "usages": {
             "description": "How many usages the entity has in all, as its Usage tab's label counts them; some may not be listed.",
+            "minimum": 0.0,
             "title": "Usages",
             "type": "integer"
           }

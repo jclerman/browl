@@ -11,7 +11,7 @@ import sqlite3
 from collections.abc import Iterable, Sequence
 from itertools import batched
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, NonNegativeInt
 
 from browl.annotation_properties import BUILT_IN
 from browl.derived import EntityType
@@ -85,8 +85,8 @@ class ChildPage(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     nodes: list[TreeNode]
-    offset: int
-    total: int
+    offset: NonNegativeInt
+    total: NonNegativeInt
 
     @property
     def end(self) -> int:

@@ -16,7 +16,7 @@ from collections.abc import Iterable, Mapping
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt, StringConstraints, TypeAdapter
 
 import browl.annotations
 import browl.axioms
@@ -31,6 +31,7 @@ from browl.hierarchy import TreeNode
 from browl.jobtypes import ImportResult
 from browl.links import EntityLink, no_link
 from browl.overview import shown_name
+from browl.rdf import IRI
 
 API_TITLE = "browl JSON API"
 """The title of the API's OpenAPI schema and docs page."""
@@ -223,9 +224,9 @@ class Page[T](Documented, BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    page: int
-    page_size: int
-    total: int
+    page: PositiveInt
+    page_size: PositiveInt
+    total: NonNegativeInt
     total_exact: bool = True
     items: list[T]
 
@@ -563,7 +564,7 @@ class UsagePage(Page[UsageGroup]):
         entities: The name and page of each IRI the page's axioms and their annotations mention, by IRI.
     """
 
-    usages: int
+    usages: NonNegativeInt
     annotations_left_out: LeftOut | None = None
     entities: dict[str, EntityRef]
 
@@ -580,7 +581,7 @@ class Individual(LinkedEntity):
     """
 
     types: list[EntityLink]
-    more_types: int
+    more_types: NonNegativeInt
 
 
 class IndividualTypes(Documented, BaseModel):
@@ -594,7 +595,7 @@ class IndividualTypes(Documented, BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    iri: str
+    iri: IRI
     types: list[EntityLink]
     more: bool = False
 

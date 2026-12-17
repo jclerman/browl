@@ -11,7 +11,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, ClassVar, Self
 
-from pydantic import GetCoreSchemaHandler
+from pydantic import GetCoreSchemaHandler, GetJsonSchemaHandler
+from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema, core_schema
 
 # Namespaces, and the IRIs of datatypes browl handles by name.
@@ -34,8 +35,10 @@ DIRECTIONS = frozenset({"ltr", "rtl"})
 
 # Patterns from the Turtle and N-Triples grammars (https://www.w3.org/TR/turtle/#sec-grammar-grammar). The pieces
 # first; then the term classes' checks of values, and the parsers' checks of terms' syntax in TSV and N-Triples.
-_IRI_CHAR = r"[^\x00-\x20<>\"{}|^`\\]"
-_SCHEME = r"[A-Za-z][A-Za-z0-9+.\-]*+:"  # an absolute IRI's scheme, with its colon
+# `_IRI_CHAR` and `_SCHEME` are also ECMA-262 (`u` flag), as `_IRI_VALUE`, built from them, is the pattern of `IRI`'s
+# JSON Schema: no possessive quantifiers, and in a class, `"` unescaped and `{`, `}` and `|` escaped.
+_IRI_CHAR = r'[^\x00-\x20<>"\{\}\|^`\\]'
+_SCHEME = r"[A-Za-z][A-Za-z0-9+.\-]*:"  # an absolute IRI's scheme, with its colon
 _BLANK_NODE_LABEL = r"[\w](?:[\w.\-\u00b7\u0300-\u036f\u203f\u2040]*[\w\-\u00b7\u0300-\u036f\u203f\u2040])?"
 _LANGUAGE_TAG = r"[a-zA-Z]+(?:-[a-zA-Z0-9]+)*"
 _UCHAR = r"\\u[0-9A-Fa-f]{4}|\\U[0-9A-Fa-f]{8}"
@@ -71,7 +74,8 @@ def _literal_pattern(prefix: str) -> str:
 PREFIX_NAME = re.compile(r"([A-Za-z_][A-Za-z0-9._-]*)?")
 """A CURIE prefix name browl accepts, in configuration or from an ontology: ASCII, and empty for the default prefix."""
 
-_IRI_VALUE = re.compile(rf"{_SCHEME}{_IRI_CHAR}*+")
+# Not possessive, to be ECMA-262 too; with `fullmatch` it backtracks only linearly, as a scheme has no colon.
+_IRI_VALUE = re.compile(rf"{_SCHEME}{_IRI_CHAR}*")
 _BLANK_NODE_VALUE = re.compile(_BLANK_NODE_LABEL)
 _LOWERCASE_LANGUAGE_TAG = re.compile(r"[a-z]+(?:-[a-z0-9]+)*")
 
@@ -155,6 +159,16 @@ class IRI(_CheckedStr):
 
     __slots__ = ()
     _pattern = _IRI_VALUE
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+        r"""Give the JSON Schema the pattern the check uses, which is ECMA-262 too; see `_IRI_CHAR`.
+
+        Only `IRI` has one: `BlankNode`'s pattern uses `\w`, which ECMA-262 limits to ASCII.
+        """
+        json_schema = handler(schema)
+        json_schema["pattern"] = f"^{cls._pattern.pattern}$"
+        return json_schema
 
 
 class BlankNode(_CheckedStr):
