@@ -274,7 +274,9 @@ details. NCBITaxon is still to come, at the end of S-5b.
 
 - **Host:** as S-5a: an Apple M3 Pro, Docker Desktop with Docker Engine 29.9.3, the VM given 12 CPUs and 7.65 GiB.
   Each stack ran on its own, with nothing else running in the VM, and the browser and load generators ran on the Mac.
-- **browl:** commit `a777f5a` (`main` plus documentation), its images built from that checkout by Compose:
+- **browl:** `main` at `b702d22` (2026-12-17), its images built by Compose from a checkout whose code matches it. The
+  first runs, on 2026-12-14, were at `a777f5a` (`main`'s `4255fad` plus documentation), before P-21's page cache;
+  their figures are in git history. The stack:
   Fuseki 6.2.0 with a 1 GB heap and 128 MB of direct memory (the defaults), the app with one server worker and three
   render workers (the defaults), and no reasoner. Settings are [`browl-s5.env`](browl-s5.env): sign-in off, as in
   development. [`browl-s5.sh`](browl-s5.sh) runs the repo's `docker-compose.yml` as Compose project
@@ -283,7 +285,7 @@ details. NCBITaxon is still to come, at the end of S-5b.
 
   | Image | ID |
   | --- | --- |
-  | `browl-s5-*-app`, `-sandbox` | `sha256:e26745aa…` (built 2026-12-14) |
+  | `browl-s5-*-app`, `-sandbox` | `sha256:055468bd…` (app, built 2026-12-17) |
   | `browl-s5-*-fuseki` | `sha256:37ee36d2…` |
 
 - **OLS4:** commit `972777b` (2026-12-14), cloned to `../ols4`. Its `:dev` images were pulled again and are built from
@@ -446,18 +448,19 @@ the sweep's totals). Times are p50 / p95 / max in ms.
 
 #### Findings so far (Uberon and RadLex)
 
-- **Pages, one visitor:** browl shows the Overview and tree at 42 ms (p50) and its Usage tab's own URL at 31 ms; OLS4
-  shows its entity section at 93–99 ms, "Related from" at 115–127 ms and its tree at 181–197 ms. At p95 OLS4 is
-  about 5× slower (345 against 53–66 ms for the Overview).
-- **RadLex** shows the same pattern with smaller gaps: browl's Overview at 30 ms (p50) against OLS4's 73 ms,
-  browl's Usage tab at 30–31 ms against OLS4's "Related from" at 94–95 ms, and OLS4's tree at 115 ms; no RadLex class
+- **Pages, one visitor:** browl shows the Overview and tree at 44–45 ms (p50) and its Usage tab's own URL at 28–33 ms;
+  OLS4 shows its entity section at 93–99 ms, "Related from" at 115–127 ms and its tree at 181–197 ms. At p95 OLS4 is
+  about 4.5× slower (345 against 74–79 ms for the Overview).
+- **RadLex** shows the same pattern with smaller gaps: browl's Overview at 34–40 ms (p50) against OLS4's 73 ms,
+  browl's Usage tab at 28–33 ms against OLS4's "Related from" at 94–95 ms, and OLS4's tree at 115 ms; no RadLex class
   had a slow tree in OLS4. OLS4's p95s on RadLex are close to its medians (83 ms for its entity section), unlike
   Uberon's.
 - **Pages under load:** browl slows much more. browl hasn't been tuned for concurrency yet; its throughput falling
-  as clients are added is tracked as P-24b ([#278](https://github.com/jclerman/browl/issues/278)), and these runs are
-  its baseline. With 16 clients loading other pages, its Overview takes 239–273 ms,
-  against OLS4's 124–136 ms, as browl's server, which renders each page, saturates at about 60 pages/s from 2 clients,
-  while OLS4's API scales to about 95 pages/s at 16 (sweep).
+  as clients are added is tracked as P-24b ([#278](https://github.com/jclerman/browl/issues/278)). With 16 clients
+  loading other pages, its Overview takes 200–239 ms, against OLS4's 124–136 ms, as browl's server, which renders each
+  page, saturates at 82–88 pages/s from 2 clients, while OLS4's API scales to about 95 pages/s at 16 on Uberon, and
+  182 on RadLex (sweep). The page cache (P-21) raised browl's peak from 61 pages/s on Uberon, and cut its Overview
+  under load from 273 ms; the sweep revisits pages, so some of its requests are cache hits.
 - **OLS4's tree, for some classes, never finishes.** 6 of the 200 classes (`UBERON_0004317`, `_0004337`, `_0004390`,
   `_1200281`, `_3000896`, `_4200158`) took over 10 s or never showed the class's tree node, in every pass.
   [`ols4-tree-repro.py`](ols4-tree-repro.py), without the measuring script, reproduces it: UBERON_0004390's tree
@@ -471,13 +474,14 @@ the sweep's totals). Times are p50 / p95 / max in ms.
   clients), and requests wait for one of the 10 connections. None failed: every request in the background load and the
   sweep got a 2xx, and no browser page under load showed an error. So OLS4's figures under load are those of its
   default setup, whose throughput the 10 connections may cap; the setup wasn't changed.
-- **Search:** OLS4's API answers autocomplete in 2 ms and full search in 9 ms (p50), browl in 27 and 31 ms.
-- **Server times** (one client, the whole page): browl 20–23 ms, OLS4 50–53 ms. In the browser, browl's Overview
-  adds about 20 ms to its server time; OLS4's page adds about 50 ms to its API calls before its entity section shows.
-- **Load:** browl is serving 25.7–25.9 s after the upload starts (BENCHMARKS.md's stages; S-5a's lower bound was
+- **Search:** OLS4's API answers autocomplete in 2 ms and full search in 9 ms (p50), browl in 27 and 32 ms.
+- **Server times** (one client, the whole page): browl 24 ms cold and 3 ms warm, from its page cache; OLS4 50–53 ms.
+  In the browser, browl's Overview takes about 40 ms beyond its server time, almost all of it the browser's own work;
+  OLS4's page adds about 50 ms to its API calls before its entity section shows.
+- **Load:** browl is serving 24.5–26.2 s after the upload starts (BENCHMARKS.md's stages; S-5a's lower bound was
   14 s), and has its Usage table 7 s later; OLS4's dataload takes 79–83 s, plus 9 s to start serving (S-5a: 65–78 s).
 - **Memory:** idle after a restart, browl's stack uses 0.97 GiB and OLS4's 0.66 GiB. Browsing under load, both reach
-  about 1.5 GiB. Straight after a load browl's stack holds 1.9 GiB, which a restart gives back. OLS4's dataload peaks
+  about 1.5 GiB. Straight after a load browl's stack holds 1.4–1.6 GiB, which a restart gives back. OLS4's dataload peaks
   near 4 GiB (`rdf2json` 3.5 GB).
 
 #### Uberon, every figure
@@ -486,8 +490,8 @@ the sweep's totals). Times are p50 / p95 / max in ms.
 
 | File | Job or dataload | Stages | Serving after | Usage table after serving | Disk (MB) |
 | --- | --- | --- | --- | --- | --- |
-| `s5b-browl-uberon-load.json` | 25.3 | uploading 0.5, imports 1.8, reasoning 0.0, loading 5.5, pre-caching 17.5 | 25.7 | 7.2 | store 178, derived 88, usages 19, uploads 92 |
-| `s5b-browl-uberon-load2.json` | 25.7 | uploading 0.5, imports 2.0, reasoning 0.0, loading 5.7, pre-caching 17.5 | 25.9 | 7.2 | store 178, derived 88, usages 19, uploads 92 |
+| `s5b-browl-uberon-load.json` | 25.8 | uploading 0.5, imports 1.8, reasoning 0.0, loading 6.1, pre-caching 17.3 | 26.2 | 7.2 | store 178, derived 88, usages 19, uploads 92 |
+| `s5b-browl-uberon-load2.json` | 24.3 | uploading 0.5, imports 1.6, reasoning 0.0, loading 5.4, pre-caching 16.8 | 24.5 | 7.0 | store 178, derived 88, usages 19, uploads 92 |
 | `run1-s5b-ols4-uberon-load.json` | 83 | see `-trace.tsv` | `compose up` + 8.8 | — | PostgreSQL 305, text tagger 4, work 2117 |
 | `run2-s5b-ols4-uberon-load.json` | 79 | see `-trace.tsv` | `compose up` + 8.8 | — | PostgreSQL 305, text tagger 4, work 2116 |
 | `s5b-ols4-uberon-load.json` | 83 | see `-trace.tsv` | `compose up` + 8.8 | — | PostgreSQL 306, text tagger 4, work 2117 |
@@ -496,10 +500,9 @@ the sweep's totals). Times are p50 / p95 / max in ms.
 
 | Tool | Pass | Overview ready | Usage ready, direct | Usage swap | Overview + swap | Tree ready | Usage count shown | Pages | Slow |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| browl | cold | 42 / 66 / 245 | 31 / 74 / 231 | 14 / 49 / 190 | 57 / 107 / 315 | 42 / 66 / 246 | 61 / 86 / 293 | 400 | 0 |
-| browl | warm | 42 / 53 / 146 | 31 / 65 / 130 | 14 / 48 / 85 | 56 / 102 / 228 | 42 / 53 / 146 | 60 / 77 / 165 | 400 | 0 |
-| browl | cold-load | 239 / 354 / 459 | 258 / 443 / 588 | 95 / 249 / 398 | 336 / 555 / 740 | 239 / 354 / 459 | 330 / 437 / 592 | 400 | 0 |
-| browl | warm-load | 273 / 383 / 593 | 271 / 461 / 711 | 114 / 286 / 379 | 392 / 664 / 804 | 273 / 383 / 593 | 384 / 504 / 763 | 400 | 0 |
+| browl | cold | 45 / 79 / 280 | 33 / 83 / 209 | 14 / 65 / 137 | 59 / 138 / 322 | 45 / 79 / 280 | 62 / 104 / 314 | 400 | 0 |
+| browl | warm | 44 / 74 / 129 | 28 / 45 / 87 | 14 / 51 / 177 | 59 / 106 / 306 | 44 / 74 / 130 | 62 / 92 / 179 | 400 | 0 |
+| browl | warm-load | 239 / 323 / 360 | 243 / 377 / 658 | 103 / 246 / 444 | 358 / 539 / 714 | 239 / 323 / 360 | 331 / 413 / 473 | 200 | 0 |
 | ols4 | cold | 99 / 345 / 1344 | 127 / 367 / 1406 | — | — | 197 / 828 / 3902 | — | 200 | 6 |
 | ols4 | warm | 93 / 346 / 766 | 115 / 370 / 878 | — | — | 181 / 617 / 3551 | — | 200 | 6 |
 | ols4 | cold-load | 124 / 434 / 1143 | 153 / 486 / 1171 | — | — | 249 / 732 / 3836 | — | 200 | 6 |
@@ -517,9 +520,9 @@ from entities: median 0, max 104, over up to 6 API pages
 
 | Tool | Pass | Page | Calls (p50 / p95 / max) |
 | --- | --- | --- | --- |
-| browl | cold | 23 / 53 / 187 | overview 14 / 26 / 107; usage-count 2 / 2 / 3; usage-panel 3 / 27 / 78; usage-page 6 / 28 / 76 |
-| browl | warm | 20 / 44 / 82 | overview 13 / 20 / 48; usage-count 2 / 2 / 4; usage-panel 3 / 24 / 38; usage-page 5 / 26 / 52 |
-| browl | warm-load | 318 / 531 / 724 | overview 180 / 270 / 426; usage-count 34 / 56 / 128; usage-panel 97 / 209 / 431; usage-page 150 / 285 / 497 |
+| browl | cold | 24 / 52 / 236 | overview 16 / 30 / 169; usage-count 2 / 3 / 5; usage-panel 4 / 24 / 96; usage-page 6 / 28 / 118 |
+| browl | warm | 3 / 4 / 6 | overview 1 / 1 / 2; usage-count 1 / 2 / 2; usage-panel 1 / 1 / 2; usage-page 1 / 2 / 2 |
+| browl | warm-load | 268 / 417 / 539 | overview 149 / 213 / 254; usage-count 30 / 54 / 77; usage-panel 88 / 202 / 283; usage-page 144 / 238 / 345 |
 | ols4 | cold | 53 / 71 / 128 | ontology 3 / 4 / 6; entity 3 / 4 / 6; individuals 2 / 4 / 5; related-from 2 / 10 / 22; tree-ancestors 11 / 20 / 27; subsets 4 / 8 / 13; tree-counts 15 / 18 / 26; subset-facets 20 / 23 / 27; related-from-more 28 / 42 / 42 |
 | ols4 | warm | 50 / 62 / 73 | ontology 2 / 3 / 4; entity 2 / 3 / 4; individuals 2 / 2 / 4; related-from 2 / 7 / 12; tree-ancestors 9 / 16 / 20; subsets 4 / 7 / 8; tree-counts 15 / 16 / 17; subset-facets 20 / 21 / 23; related-from-more 11 / 14 / 14 |
 | ols4 | warm-load | 88 / 127 / 158 | ontology 6 / 13 / 26; entity 5 / 12 / 24; individuals 4 / 10 / 21; related-from 5 / 16 / 32; tree-ancestors 15 / 31 / 50; subsets 8 / 17 / 33; tree-counts 26 / 40 / 79; subset-facets 28 / 52 / 70; related-from-more 22 / 29 / 29 |
@@ -528,8 +531,8 @@ from entities: median 0, max 104, over up to 6 API pages
 
 | Tool | Run | Autocomplete, 421 | Autocomplete, 300 three-letter | Full search, 121 |
 | --- | --- | --- | --- | --- |
-| browl | cold | 27 / 30 / 58 | 27 / 30 / 40 | 31 / 38 / 42 |
-| browl | warm | 27 / 30 / 43 | 28 / 31 / 43 | 30 / 42 / 59 |
+| browl | cold | 27 / 31 / 94 | 27 / 30 / 46 | 32 / 44 / 69 |
+| browl | warm | 27 / 29 / 44 | 27 / 31 / 44 | 32 / 43 / 63 |
 | ols4 | cold | 2 / 19 / 112 | 2 / 6 / 8 | 9 / 34 / 51 |
 | ols4 | warm | 2 / 12 / 34 | 1 / 4 / 6 | 8 / 34 / 61 |
 
@@ -537,9 +540,7 @@ from entities: median 0, max 104, over up to 6 API pages
 
 | Tool | Pages/s | Page p50 / p95 / max |
 | --- | --- | --- |
-| browl | 53.4 | 289 / 431 / 942 |
-| browl | 48.1 | 320 / 488 / 904 |
-| browl | 45.8 | 338 / 499 / 890 |
+| browl | 62.1 | 273 / 417 / 1036 |
 | ols4 | 88.7 | 176 / 222 / 950 |
 | ols4 | 80.8 | 191 / 260 / 1840 |
 | ols4 | 94.7 | 166 / 209 / 296 |
@@ -548,12 +549,12 @@ from entities: median 0, max 104, over up to 6 API pages
 
 | Tool | Clients | Pages/s | Page p50 / p95 / max | Errors | Requests by status | PostgreSQL refusals |
 | --- | --- | --- | --- | --- | --- | --- |
-| browl | 1 | 41.5 | 22 / 43 / 104 | 0 | {'2xx': 3735} | — |
-| browl | 2 | 60.5 | 30 / 57 / 123 | 0 | {'2xx': 5451} | — |
-| browl | 4 | 61.0 | 60 / 110 / 245 | 0 | {'2xx': 5502} | — |
-| browl | 8 | 56.2 | 136 / 211 / 362 | 0 | {'2xx': 5070} | — |
-| browl | 16 | 52.0 | 294 / 440 / 774 | 0 | {'2xx': 4713} | — |
-| browl | 32 | 50.0 | 621 / 871 / 1213 | 0 | {'2xx': 4542} | — |
+| browl | 1 | 48.3 | 19 / 38 / 1177 | 0 | {'2xx': 4482} | — |
+| browl | 2 | 81.9 | 24 / 45 / 116 | 0 | {'2xx': 7377} | — |
+| browl | 4 | 83.4 | 48 / 85 / 394 | 0 | {'2xx': 7512} | — |
+| browl | 8 | 72.2 | 115 / 185 / 526 | 0 | {'2xx': 6510} | — |
+| browl | 16 | 70.8 | 241 / 365 / 537 | 0 | {'2xx': 6384} | — |
+| browl | 32 | 67.3 | 517 / 730 / 1159 | 0 | {'2xx': 6093} | — |
 | ols4 | 1 | 16.5 | 60 / 71 / 144 | 0 | {'2xx': 3980} | 6 |
 | ols4 | 2 | 32.0 | 60 / 82 / 184 | 0 | {'2xx': 7712} | 6 |
 | ols4 | 4 | 62.3 | 62 / 83 / 186 | 0 | {'2xx': 15021} | 6 |
@@ -565,38 +566,40 @@ from entities: median 0, max 104, over up to 6 API pages
 
 | Tool | File | Phase | Container | docker stats | Anonymous |
 | --- | --- | --- | --- | --- | --- |
-| browl | mem | load | browl-s5-uberon-app-1 | 939 / 1469 | 621 / 1257 |
-| browl | mem | load | browl-s5-uberon-fuseki-1 | 429 / 536 | 429 / 532 |
+| browl | mem | load | browl-s5-uberon-app-1 | 942 / 1462 | 611 / 1229 |
+| browl | mem | load | browl-s5-uberon-fuseki-1 | 441 / 549 | 434 / 543 |
 | browl | mem | load | browl-s5-uberon-sandbox-1 | 44 / 44 | 47 / 49 |
-| browl | mem | idle-after-load | browl-s5-uberon-app-1 | 960 / 961 | 624 / 624 |
-| browl | mem | idle-after-load | browl-s5-uberon-fuseki-1 | 530 / 534 | 529 / 531 |
-| browl | mem | idle-after-load | browl-s5-uberon-sandbox-1 | 44 / 44 | 47 / 47 |
-| browl | mem2 | load | browl-s5-uberon-app-1 | 1094 / 1415 | 621 / 1266 |
-| browl | mem2 | load | browl-s5-uberon-fuseki-1 | 541 / 740 | 426 / 624 |
-| browl | mem2 | load | browl-s5-uberon-sandbox-1 | 72 / 72 | 47 / 49 |
-| browl | mem2 | idle-after-load | browl-s5-uberon-app-1 | 1094 / 1094 | 623 / 623 |
-| browl | mem2 | idle-after-load | browl-s5-uberon-fuseki-1 | 732 / 732 | 619 / 619 |
-| browl | mem2 | idle-after-load | browl-s5-uberon-sandbox-1 | 72 / 73 | 47 / 49 |
-| browl | mem2 | load | total | 1789 / 1906 | — |
-| browl | mem2 | idle-after-load | total | 1898 / 1898 | — |
-| browl | use-mem | idle | browl-s5-uberon-app-1 | 555 / 555 | 424 / 425 |
-| browl | use-mem | idle | browl-s5-uberon-fuseki-1 | 363 / 363 | 189 / 189 |
-| browl | use-mem | idle | browl-s5-uberon-sandbox-1 | 73 / 73 | 47 / 49 |
-| browl | use-mem | browse-alone | browl-s5-uberon-app-1 | 560 / 621 | 431 / 492 |
-| browl | use-mem | browse-alone | browl-s5-uberon-fuseki-1 | 366 / 646 | 202 / 290 |
-| browl | use-mem | browse-alone | browl-s5-uberon-sandbox-1 | 73 / 74 | 47 / 49 |
-| browl | use-mem | browse-load | browl-s5-uberon-app-1 | 699 / 711 | 566 / 579 |
-| browl | use-mem | browse-load | browl-s5-uberon-fuseki-1 | 732 / 773 | 374 / 422 |
-| browl | use-mem | browse-load | browl-s5-uberon-sandbox-1 | 74 / 78 | 47 / 49 |
-| browl | use-mem | idle | total | 990 / 991 | — |
-| browl | use-mem | browse-alone | total | 1000 / 1339 | — |
-| browl | use-mem | browse-load | total | 1503 / 1557 | — |
-| browl | sweep-mem | sweep-1 | total | 1556 / 1559 | — |
-| browl | sweep-mem | sweep-2 | total | 1558 / 1559 | — |
-| browl | sweep-mem | sweep-4 | total | 1559 / 1560 | — |
-| browl | sweep-mem | sweep-8 | total | 1559 / 1560 | — |
-| browl | sweep-mem | sweep-16 | total | 1561 / 1562 | — |
-| browl | sweep-mem | sweep-32 | total | 1564 / 1566 | — |
+| browl | mem | idle-after-load | browl-s5-uberon-app-1 | 966 / 966 | 629 / 630 |
+| browl | mem | idle-after-load | browl-s5-uberon-fuseki-1 | 547 / 547 | 543 / 545 |
+| browl | mem | idle-after-load | browl-s5-uberon-sandbox-1 | 44 / 44 | 46 / 47 |
+| browl | mem | load | total | 1534 / 1706 | — |
+| browl | mem | idle-after-load | total | 1556 / 1556 | — |
+| browl | mem2 | load | browl-s5-uberon-app-1 | 1001 / 1563 | 649 / 1319 |
+| browl | mem2 | load | browl-s5-uberon-fuseki-1 | 546 / 659 | 543 / 649 |
+| browl | mem2 | load | browl-s5-uberon-sandbox-1 | 44 / 44 | 46 / 49 |
+| browl | mem2 | idle-after-load | browl-s5-uberon-app-1 | 983 / 983 | 646 / 648 |
+| browl | mem2 | idle-after-load | browl-s5-uberon-fuseki-1 | 652 / 652 | 649 / 649 |
+| browl | mem2 | idle-after-load | browl-s5-uberon-sandbox-1 | 44 / 44 | 46 / 47 |
+| browl | mem2 | load | total | 1675 / 2153 | — |
+| browl | mem2 | idle-after-load | total | 1679 / 1679 | — |
+| browl | use-mem | idle | browl-s5-uberon-app-1 | 560 / 560 | 429 / 430 |
+| browl | use-mem | idle | browl-s5-uberon-fuseki-1 | 363 / 363 | 197 / 199 |
+| browl | use-mem | idle | browl-s5-uberon-sandbox-1 | 70 / 70 | 47 / 47 |
+| browl | use-mem | browse-alone | browl-s5-uberon-app-1 | 557 / 621 | 430 / 498 |
+| browl | use-mem | browse-alone | browl-s5-uberon-fuseki-1 | 361 / 676 | 195 / 322 |
+| browl | use-mem | browse-alone | browl-s5-uberon-sandbox-1 | 70 / 71 | 46 / 53 |
+| browl | use-mem | browse-load | browl-s5-uberon-app-1 | 747 / 752 | 613 / 621 |
+| browl | use-mem | browse-load | browl-s5-uberon-fuseki-1 | 735 / 739 | 376 / 382 |
+| browl | use-mem | browse-load | browl-s5-uberon-sandbox-1 | 70 / 76 | 46 / 53 |
+| browl | use-mem | idle | total | 992 / 993 | — |
+| browl | use-mem | browse-alone | total | 984 / 1355 | — |
+| browl | use-mem | browse-load | total | 1553 / 1561 | — |
+| browl | sweep-mem | sweep-1 | total | 1561 / 1564 | — |
+| browl | sweep-mem | sweep-2 | total | 1564 / 1565 | — |
+| browl | sweep-mem | sweep-4 | total | 1563 / 1565 | — |
+| browl | sweep-mem | sweep-8 | total | 1565 / 1566 | — |
+| browl | sweep-mem | sweep-16 | total | 1564 / 1566 | — |
+| browl | sweep-mem | sweep-32 | total | 1578 / 1579 | — |
 | ols4 | load-mem | load | total | 681 / 3980 | — |
 | ols4 | idle-mem | idle | ols4-ols4-postgres-1 | 101 / 105 | 23 / 26 |
 | ols4 | idle-mem | idle | ols4-ols4-backend-1 | 510 / 511 | 428 / 428 |
@@ -627,17 +630,17 @@ from entities: median 0, max 104, over up to 6 API pages
 
 | File | Job or dataload | Stages | Serving after | Usage table after serving | Disk (MB) |
 | --- | --- | --- | --- | --- | --- |
-| `s5b-browl-radlex-load.json` | 19.9 | uploading 0.3, imports 1.2, reasoning 0.0, loading 5.1, pre-caching 13.3 | 20.2 | 4.7 | store 103, derived 130, usages 14, uploads 51 |
-| `s5b-browl-radlex-load2.json` | 19.3 | uploading 0.3, imports 1.3, reasoning 0.0, loading 4.4, pre-caching 13.3 | 19.5 | 4.6 | store 103, derived 130, usages 14, uploads 51 |
+| `s5b-browl-radlex-load.json` | 20.9 | uploading 0.3, imports 1.3, reasoning 0.0, loading 4.7, pre-caching 14.5 | 21.4 | 4.6 | store 103, derived 131, usages 14, uploads 51 |
+| `s5b-browl-radlex-load2.json` | 19.2 | uploading 0.3, imports 1.3, reasoning 0.0, loading 4.8, pre-caching 12.7 | 19.5 | 4.4 | store 103, derived 131, usages 14, uploads 51 |
 | `s5b-ols4-radlex-load.json` | 79 | see `-trace.tsv` | `compose up` + 8.8 | — | PostgreSQL 361, text tagger 13, work 2180 |
 
 ##### Browser page timings, radlex
 
 | Tool | Pass | Overview ready | Usage ready, direct | Usage swap | Overview + swap | Tree ready | Usage count shown | Pages | Slow |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| browl | cold | 30 / 52 / 336 | 31 / 55 / 291 | 15 / 32 / 113 | 49 / 85 / 448 | 30 / 52 / 336 | 48 / 76 / 398 | 400 | 0 |
-| browl | warm | 30 / 47 / 262 | 30 / 49 / 160 | 14 / 34 / 65 | 45 / 76 / 327 | 30 / 47 / 262 | 47 / 65 / 326 | 400 | 0 |
-| browl | warm-load | 207 / 281 / 798 | 232 / 347 / 806 | 104 / 174 / 316 | 309 / 444 / 1011 | 207 / 281 / 798 | 295 / 378 / 902 | 200 | 0 |
+| browl | cold | 40 / 58 / 325 | 33 / 62 / 427 | 16 / 31 / 112 | 58 / 84 / 437 | 40 / 58 / 325 | 49 / 77 / 420 | 400 | 0 |
+| browl | warm | 34 / 47 / 278 | 28 / 38 / 101 | 15 / 32 / 65 | 54 / 77 / 344 | 34 / 48 / 278 | 47 / 65 / 416 | 400 | 0 |
+| browl | warm-load | 200 / 268 / 574 | 229 / 321 / 604 | 100 / 180 / 329 | 304 / 395 / 806 | 201 / 268 / 576 | 294 / 359 / 871 | 200 | 0 |
 | ols4 | cold | 73 / 83 / 184 | 95 / 100 / 497 | — | — | 116 / 131 / 362 | — | 200 | 0 |
 | ols4 | warm | 73 / 83 / 138 | 94 / 100 / 192 | — | — | 115 / 131 / 215 | — | 200 | 0 |
 | ols4 | warm-load | 101 / 138 / 166 | 126 / 180 / 354 | — | — | 175 / 227 / 264 | — | 100 | 0 |
@@ -651,9 +654,9 @@ from entities: median 0, max 403, over up to 21 API pages
 
 | Tool | Pass | Page | Calls (p50 / p95 / max) |
 | --- | --- | --- | --- |
-| browl | cold | 23 / 41 / 255 | overview 13 / 23 / 203; usage-count 2 / 3 / 7; usage-panel 8 / 15 / 50; usage-page 10 / 17 / 56 |
-| browl | warm | 20 / 30 / 128 | overview 11 / 19 / 103; usage-count 2 / 2 / 4; usage-panel 7 / 12 / 34; usage-page 9 / 16 / 29 |
-| browl | warm-load | 242 / 353 / 1167 | overview 138 / 192 / 946; usage-count 26 / 43 / 78; usage-panel 81 / 135 / 253; usage-page 128 / 197 / 733 |
+| browl | cold | 24 / 72 / 302 | overview 15 / 46 / 232; usage-count 2 / 3 / 33; usage-panel 8 / 21 / 91; usage-page 11 / 30 / 67 |
+| browl | warm | 3 / 6 / 9 | overview 1 / 2 / 2; usage-count 1 / 2 / 4; usage-panel 1 / 2 / 4; usage-page 1 / 2 / 3 |
+| browl | warm-load | 243 / 335 / 599 | overview 124 / 175 / 294; usage-count 27 / 45 / 85; usage-panel 89 / 148 / 285; usage-page 129 / 206 / 447 |
 | ols4 | cold | 30 / 42 / 330 | ontology 2 / 4 / 6; entity 2 / 4 / 22; individuals 2 / 4 / 5; related-from 2 / 6 / 110; tree-ancestors 5 / 9 / 28; subsets 2 / 5 / 10; tree-counts 18 / 23 / 33; related-from-more 92 / 148 / 152 |
 | ols4 | warm | 27 / 31 / 107 | ontology 2 / 3 / 5; entity 2 / 2 / 7; individuals 2 / 2 / 3; related-from 2 / 4 / 28; tree-ancestors 3 / 4 / 6; subsets 2 / 2 / 8; tree-counts 17 / 19 / 25; related-from-more 31 / 39 / 51 |
 | ols4 | warm-load | 42 / 63 / 157 | ontology 4 / 8 / 14; entity 4 / 9 / 13; individuals 4 / 9 / 16; related-from 4 / 10 / 41; tree-ancestors 5 / 11 / 16; subsets 3 / 8 / 15; tree-counts 25 / 42 / 62; related-from-more 39 / 62 / 63 |
@@ -662,8 +665,8 @@ from entities: median 0, max 403, over up to 21 API pages
 
 | Tool | Run | Autocomplete, 421 | Autocomplete, 300 three-letter | Full search, 121 |
 | --- | --- | --- | --- | --- |
-| browl | cold | 15 / 19 / 74 | 15 / 17 / 24 | 16 / 20 / 33 |
-| browl | warm | 14 / 16 / 24 | 15 / 16 / 24 | 16 / 20 / 45 |
+| browl | cold | 14 / 19 / 70 | 15 / 18 / 26 | 17 / 20 / 43 |
+| browl | warm | 14 / 16 / 19 | 14 / 16 / 19 | 17 / 23 / 58 |
 | ols4 | cold | 3 / 15 / 157 | 3 / 5 / 10 | 6 / 51 / 215 |
 | ols4 | warm | 2 / 9 / 145 | 2 / 4 / 8 | 4 / 56 / 205 |
 
@@ -671,19 +674,19 @@ from entities: median 0, max 403, over up to 21 API pages
 
 | Tool | Pages/s | Page p50 / p95 / max |
 | --- | --- | --- |
-| browl | 61.2 | 257 / 350 / 714 |
+| browl | 69.7 | 248 / 347 / 738 |
 | ols4 | 147.7 | 102 / 156 / 565 |
 
 ##### Client-count sweep, radlex (whole pages, 30 s a level, nothing else running)
 
 | Tool | Clients | Pages/s | Page p50 / p95 / max | Errors | Requests by status | PostgreSQL refusals |
 | --- | --- | --- | --- | --- | --- | --- |
-| browl | 1 | 51.8 | 19 / 29 / 67 | 0 | {'2xx': 4662} | — |
-| browl | 2 | 80.9 | 24 / 37 / 108 | 0 | {'2xx': 7284} | — |
-| browl | 4 | 82.3 | 47 / 72 / 207 | 0 | {'2xx': 7416} | — |
-| browl | 8 | 73.6 | 106 / 147 / 384 | 0 | {'2xx': 6630} | — |
-| browl | 16 | 67.4 | 233 / 319 / 561 | 0 | {'2xx': 6093} | — |
-| browl | 32 | 66.0 | 474 / 628 / 945 | 0 | {'2xx': 5979} | — |
+| browl | 1 | 59.4 | 18 / 28 / 76 | 0 | {'2xx': 5355} | — |
+| browl | 2 | 88.4 | 24 / 38 / 123 | 0 | {'2xx': 7962} | — |
+| browl | 4 | 85.6 | 49 / 79 / 317 | 0 | {'2xx': 7719} | — |
+| browl | 8 | 81.7 | 106 / 150 / 302 | 0 | {'2xx': 7368} | — |
+| browl | 16 | 77.9 | 226 / 315 / 560 | 0 | {'2xx': 7035} | — |
+| browl | 32 | 75.5 | 466 / 634 / 1195 | 0 | {'2xx': 6840} | — |
 | ols4 | 1 | 35.7 | 28 / 33 / 56 | 0 | {'2xx': 7495} | 6 |
 | ols4 | 2 | 70.6 | 28 / 34 / 67 | 0 | {'2xx': 14854} | 6 |
 | ols4 | 4 | 125.6 | 31 / 39 / 68 | 0 | {'2xx': 26401} | 6 |
@@ -695,38 +698,40 @@ from entities: median 0, max 403, over up to 21 API pages
 
 | Tool | File | Phase | Container | docker stats | Anonymous |
 | --- | --- | --- | --- | --- | --- |
-| browl | mem | load | browl-s5-radlex-app-1 | 912 / 1280 | 632 / 1067 |
-| browl | mem | load | browl-s5-radlex-fuseki-1 | 374 / 458 | 377 / 455 |
-| browl | mem | load | browl-s5-radlex-sandbox-1 | 43 / 44 | 47 / 49 |
-| browl | mem | idle-after-load | browl-s5-radlex-app-1 | 912 / 912 | 635 / 637 |
-| browl | mem | idle-after-load | browl-s5-radlex-fuseki-1 | 455 / 456 | 455 / 455 |
-| browl | mem | idle-after-load | browl-s5-radlex-sandbox-1 | 43 / 44 | 47 / 49 |
-| browl | mem2 | load | browl-s5-radlex-app-1 | 1048 / 1061 | 589 / 678 |
-| browl | mem2 | load | browl-s5-radlex-fuseki-1 | 548 / 676 | 438 / 559 |
-| browl | mem2 | load | browl-s5-radlex-sandbox-1 | 73 / 73 | 47 / 47 |
-| browl | mem2 | idle-after-load | browl-s5-radlex-app-1 | 1053 / 1054 | 639 / 641 |
-| browl | mem2 | idle-after-load | browl-s5-radlex-fuseki-1 | 673 / 674 | 559 / 561 |
-| browl | mem2 | idle-after-load | browl-s5-radlex-sandbox-1 | 73 / 74 | 47 / 47 |
-| browl | mem2 | load | total | 1668 / 1809 | — |
-| browl | mem2 | idle-after-load | total | 1799 / 1800 | — |
-| browl | use-mem | idle | browl-s5-radlex-app-1 | 555 / 556 | 425 / 427 |
-| browl | use-mem | idle | browl-s5-radlex-fuseki-1 | 343 / 343 | 179 / 181 |
-| browl | use-mem | idle | browl-s5-radlex-sandbox-1 | 73 / 73 | 47 / 49 |
-| browl | use-mem | browse-alone | browl-s5-radlex-app-1 | 563 / 616 | 435 / 485 |
-| browl | use-mem | browse-alone | browl-s5-radlex-fuseki-1 | 354 / 586 | 192 / 289 |
-| browl | use-mem | browse-alone | browl-s5-radlex-sandbox-1 | 73 / 74 | 47 / 49 |
-| browl | use-mem | browse-load | browl-s5-radlex-app-1 | 694 / 704 | 561 / 573 |
-| browl | use-mem | browse-load | browl-s5-radlex-fuseki-1 | 653 / 672 | 352 / 369 |
-| browl | use-mem | browse-load | browl-s5-radlex-sandbox-1 | 74 / 74 | 47 / 49 |
-| browl | use-mem | idle | total | 971 / 972 | — |
-| browl | use-mem | browse-alone | total | 991 / 1271 | — |
-| browl | use-mem | browse-load | total | 1419 / 1442 | — |
-| browl | sweep-mem | sweep-1 | total | 1441 / 1444 | — |
-| browl | sweep-mem | sweep-2 | total | 1451 / 1476 | — |
-| browl | sweep-mem | sweep-4 | total | 1477 / 1479 | — |
-| browl | sweep-mem | sweep-8 | total | 1477 / 1480 | — |
-| browl | sweep-mem | sweep-16 | total | 1478 / 1480 | — |
-| browl | sweep-mem | sweep-32 | total | 1482 / 1484 | — |
+| browl | mem | load | browl-s5-radlex-app-1 | 928 / 1615 | 640 / 1341 |
+| browl | mem | load | browl-s5-radlex-fuseki-1 | 370 / 492 | 369 / 486 |
+| browl | mem | load | browl-s5-radlex-sandbox-1 | 43 / 43 | 45 / 49 |
+| browl | mem | idle-after-load | browl-s5-radlex-app-1 | 928 / 928 | 642 / 643 |
+| browl | mem | idle-after-load | browl-s5-radlex-fuseki-1 | 490 / 492 | 488 / 488 |
+| browl | mem | idle-after-load | browl-s5-radlex-sandbox-1 | 43 / 43 | 46 / 49 |
+| browl | mem | load | total | 1362 / 1824 | — |
+| browl | mem | idle-after-load | total | 1462 / 1464 | — |
+| browl | mem2 | load | browl-s5-radlex-app-1 | 936 / 1370 | 650 / 1273 |
+| browl | mem2 | load | browl-s5-radlex-fuseki-1 | 490 / 491 | 488 / 489 |
+| browl | mem2 | load | browl-s5-radlex-sandbox-1 | 43 / 44 | 47 / 49 |
+| browl | mem2 | idle-after-load | browl-s5-radlex-app-1 | 936 / 936 | 650 / 650 |
+| browl | mem2 | idle-after-load | browl-s5-radlex-fuseki-1 | 492 / 492 | 489 / 489 |
+| browl | mem2 | idle-after-load | browl-s5-radlex-sandbox-1 | 43 / 44 | 46 / 48 |
+| browl | mem2 | load | total | 1470 / 1904 | — |
+| browl | mem2 | idle-after-load | total | 1470 / 1471 | — |
+| browl | use-mem | idle | browl-s5-radlex-app-1 | 559 / 560 | 429 / 431 |
+| browl | use-mem | idle | browl-s5-radlex-fuseki-1 | 363 / 364 | 193 / 195 |
+| browl | use-mem | idle | browl-s5-radlex-sandbox-1 | 70 / 71 | 46 / 47 |
+| browl | use-mem | browse-alone | browl-s5-radlex-app-1 | 561 / 611 | 434 / 488 |
+| browl | use-mem | browse-alone | browl-s5-radlex-fuseki-1 | 367 / 572 | 198 / 276 |
+| browl | use-mem | browse-alone | browl-s5-radlex-sandbox-1 | 70 / 71 | 46 / 49 |
+| browl | use-mem | browse-load | browl-s5-radlex-app-1 | 743 / 752 | 610 / 624 |
+| browl | use-mem | browse-load | browl-s5-radlex-fuseki-1 | 687 / 689 | 385 / 397 |
+| browl | use-mem | browse-load | browl-s5-radlex-sandbox-1 | 70 / 71 | 46 / 53 |
+| browl | use-mem | idle | total | 993 / 994 | — |
+| browl | use-mem | browse-alone | total | 989 / 1250 | — |
+| browl | use-mem | browse-load | total | 1500 / 1510 | — |
+| browl | sweep-mem | sweep-1 | total | 1511 / 1513 | — |
+| browl | sweep-mem | sweep-2 | total | 1517 / 1528 | — |
+| browl | sweep-mem | sweep-4 | total | 1530 / 1531 | — |
+| browl | sweep-mem | sweep-8 | total | 1532 / 1532 | — |
+| browl | sweep-mem | sweep-16 | total | 1533 / 1534 | — |
+| browl | sweep-mem | sweep-32 | total | 1536 / 1541 | — |
 | ols4 | load-mem | load | total | 815 / 4013 | — |
 | ols4 | idle-mem | idle | ols4-ols4-postgres-1 | 126 / 129 | 35 / 38 |
 | ols4 | idle-mem | idle | ols4-ols4-backend-1 | 551 / 551 | 466 / 466 |
