@@ -1,0 +1,3 @@
+size 10000, usage, 16 clients (cpu.sh's run), threads 29, total 141%: 1 uvicorn 73%, 212 uvicorn 4%, 209 uvicorn 4%, 215 uvicorn 4%, 213 uvicorn 4%, 208 uvicorn 4%, 210 uvicorn 4%, 207 uvicorn 4%
+size 0, usage, 16 clients, threads 29, total 136%: 1 uvicorn 75%, 128 uvicorn 4%, 130 uvicorn 4%, 119 uvicorn 4%, 118 uvicorn 4%, 127 uvicorn 4%, 122 uvicorn 4%, 117 uvicorn 4%
+size 1000, usage, 16 clients, threads 29, total 142%: 1 uvicorn 72%, 121 uvicorn 5%, 126 uvicorn 5%, 131 uvicorn 4%, 132 uvicorn 4%, 125 uvicorn 4%, 140 uvicorn 4%, 120 uvicorn 4%

@@ -1,0 +1,4 @@
+# Raw and regenerable data (README says how); the summaries are kept
+data/uberon-entities.tsv
+data/sweep-*.jsonl
+data/*.stats.tsv

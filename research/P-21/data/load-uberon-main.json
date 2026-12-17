@@ -1,0 +1,20 @@
+{
+  "file": "uberon.owl",
+  "generation": 1,
+  "stage": "ready",
+  "started_at": "2026-12-17T05:21:47.201217+00:00",
+  "finished_at": "2026-12-17T05:22:12.536530+00:00",
+  "failed_stage": null,
+  "reason": null,
+  "triples": 1167135,
+  "stage_seconds": {
+    "uploading": 0.483502,
+    "imports": 1.941958,
+    "reasoning": 0.002031,
+    "loading": 6.037108,
+    "pre-caching": 16.870714
+  },
+  "usage_table_mtime": 1797484939.491405,
+  "upload_to_ready_s": 26.2,
+  "upload_to_usage_table_s": 32.8
+}
