@@ -1591,6 +1591,31 @@ def test_tab_swaps_panel(page: Page, server: LiveServer) -> None:
     expect(page).to_have_url(f"{server.url}/example.org/plain")
 
 
+def test_tabs_from_page_cache(page: Page, live_server: Callable[[FastAPI], LiveServer]) -> None:
+    """Check that tabs, history and hash-IRI pages work on pages and panels served from the page cache (P-21)."""
+    server = live_server(make_app(BASE_URL="http://localhost:8000/", PAGE_CACHE_SIZE=10, **AUTH_ON))
+    run_job(server)
+    url = f"{server.url}/example.org/plain"
+    for _ in range(2):  # the second round's panels are served from the cache
+        page.goto(url)
+        expect(page.get_by_role("tabpanel")).to_contain_text(OVERVIEW_TEXT)
+        tab(page, "Usage").click()
+        expect_usage_none(page)
+        expect_selected(page, "Usage")
+        expect(page).to_have_url(f"{url}?tab=usage")
+        tab(page, "Overview").click()
+        expect(page.get_by_role("tabpanel")).to_contain_text(OVERVIEW_TEXT)
+        expect_selected(page, "Overview")
+        expect(page).to_have_url(url)
+        page.goto(f"{server.url}/example.org/vocab#Gamma")
+        expect(page.locator("main h1")).to_have_text(f"{EX}/vocab#Gamma")
+        page.go_back()
+        expect(page).to_have_url(url)
+        expect(page.get_by_role("tabpanel")).to_contain_text(OVERVIEW_TEXT)
+        expect_selected(page, "Overview")
+    assert server.app.state.page_cache.cache_info().hits >= 3
+
+
 def record_panels(page: Page) -> list[str]:
     """Return a list that collects the URLs of the page's panel requests, in order."""
     requests: list[str] = []
