@@ -168,8 +168,9 @@ curl -X DELETE -H "Authorization: Bearer browl_…" "https://your.site/_browl/ap
 
 `GET /_browl/api/v1/caches` reports browl's in-memory caches: for each, its name (`page` for the page cache, whose size
 is `PAGE_CACHE_SIZE`), how many lookups found an entry (`hits`) and how many didn't (`misses`), its most entries
-(`maxsize`) and how many it has (`size`). A load, or the `DELETE` above, empties the page cache and sets its counts to
-0.
+(`maxsize`) and how many it has (`size`), and for the page cache, the most bytes its pages take (`maxbytes`,
+`PAGE_CACHE_MAX_MB` in bytes, or null if `0`) and how many they take (`bytes`). A load, or the `DELETE` above, empties
+the page cache and sets its counts to 0.
 
 On the **API tokens** page, give a token a label and choose **Create**. A token is `browl_` and a random UUID, such as
 `browl_0b6c8f3e-6f1a-4c5d-9e2b-7a4d1c3e5f60`. It's shown once, then: copy it at once.

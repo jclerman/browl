@@ -128,7 +128,7 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 | **O-7** · A development mode turns authentication off. It must be enabled explicitly and is never the default. _(Q16)_ | v1 |
 | **O-8** · Reasoner time and memory limits are configurable. _(Q7)_ | v1 |
 | **O-9** · Data that must survive restarts (the loaded ontology, derived data, the admin list) lives on mounted volumes. _(Q16a)_ | v1 |
-| **O-10** · The page cache size is configurable (default 2,000 pages). _(Q13)_ | v1 |
+| **O-10** · The page cache size is configurable, in pages (default 2,000) and in MiB (default 64). _(Q13)_ | v1 |
 | **O-11** · Extra CURIE prefix mappings are configurable and override the ontology's own and the built-in ones. _(Q18b)_ | v1 |
 | **O-13** · The name properties, the language ranking (O-4, O-5) and the properties search leaves out (U-47) set in the environment are defaults. An admin's changes (A-11) override them for the ontology they were made for, by its IRI, and survive restarts. Ideally they're also kept for later uploads of the same ontology IRI; P-44 may leave that for later. _(P-44)_ | v1 |
 | **O-12** · The object properties that get relation trees (U-38) are configurable. | Later |
@@ -2283,11 +2283,11 @@ process (P-35). A Java subclass of the renderer that recorded spans was rejected
 browl to OWLAPI 4's internals, and gives no control over the renderer's quirks. The OWLAPI still parses the fetched
 triples, and is the reference the tests compare text with.
 
-**Too many axioms** (from P-15's review): until the page cache (2.10) keeps a page's work from being repeated on every
-view, an entity whose fragment mentions more than 5,000 IRIs (`MAX_FRAGMENT_IRIS`), such as a member of a huge
-`AllDisjointClasses` axiom, or that has more than 1,000 axioms (`MAX_AXIOMS`), gets a note that it has too many axioms
-to show, not its axioms. The first is checked before the types query, the second before rendering, so neither the
-fetch nor the renderer does that work. Both are far above what the entities P-15 measured need.
+**Too many axioms** (from P-15's review): as a page's work is repeated on every page cache miss (2.10), an entity whose
+fragment mentions more than 5,000 IRIs (`MAX_FRAGMENT_IRIS`), such as a member of a huge `AllDisjointClasses` axiom, or
+that has more than 1,000 axioms (`MAX_AXIOMS`), gets a note that it has too many axioms to show, not its axioms. The
+first is checked before the types query, the second before rendering, so neither the fetch nor the renderer does that
+work. Both are far above what the entities P-15 measured need.
 
 **Too deep** (from P-15b's review): converting, rendering and JSON all recurse through an axiom's nodes, and
 pydantic-core's JSON parser stops at about 200 levels (two per node in a list). An axiom whose nodes nest more than
@@ -2922,22 +2922,22 @@ and suggestions. Each name goes through one macro, `link_name` in `templates/lin
 
 ### 2.10 Page cache
 
-An in-memory LRU of rendered HTML, keyed by `(generation, page, tab, panel only)`, with a configurable size
-(default 2,000, from P-21's measurements: [`research/P-21`](../research/P-21/README.md)). The page is the URL path
-plus the query parameters that name the entity, `iri` on the fallback route and `path` and `fragment` on the hash
-route, but no others, so junk queries can't fill the cache. The tab is the one
-the page shows, not the query's `tab`, which some pages ignore (2.9), with the Usage tab's `page` (2.8); `panel only`
-is whether the response is a tab panel alone (`panel=1`, 2.9). A Usage tab showing "Preparing…" (its count over T
-before the usage table is ready, P-27c) isn't cached, as it changes once the table is ready.
-_(Q13)_ Including the generation number in the key means a reload invalidates entries in every worker without
-coordination. Pages differ by user: an admin's have the navigation bar's admin link, and a signed-in user's "Sign out"
-in place of "Admin sign-in" (2.9). So the cache must hold pages without the frame's per-user part and add it after the
-lookup, or else key on whether the user is signed in and whether they're an admin (from P-14a's and P-22's reviews). If
-search pages and fragments (2.9, Search) are cached, key them on the query as
-`search_page._params` gives it, plus `suggest`, not on the raw URL: their `type` and `property` filters are repeated
-parameters, which it gives each once, in a fixed order, so reordered URLs share an entry (from P-20's review). The
-cache wraps a plain function that stores rendered strings. `functools.lru_cache` is not
-applied to `async` handlers, because it would store unrun coroutine objects rather than pages.
+An in-memory LRU of rendered HTML, keyed chiefly by `(generation, page, tab, panel only)` (the full key is under As
+built, below), with a configurable size, in pages and in bytes (default 2,000 pages and 64 MiB, from P-21's
+measurements: [`research/P-21`](../research/P-21/README.md)). The page is the URL path plus the query parameters that
+name the entity, `iri` on the fallback route and `path` and `fragment` on the hash route, but no others, so junk queries
+can't fill the cache. The tab is the one the page shows, not the query's `tab`, which some pages ignore (2.9), with the
+Usage tab's `page` (2.8); `panel only` is whether the response is a tab panel alone (`panel=1`, 2.9). A Usage tab
+showing "Preparing…" (its count over T before the usage table is ready, P-27c) isn't cached, as it changes once the
+table is ready. _(Q13)_ Including the generation number in the key means a reload invalidates entries in every worker
+without coordination. Pages differ by user: an admin's have the navigation bar's admin link, and a signed-in user's
+"Sign out" in place of "Admin sign-in" (2.9). So the cache must hold pages without the frame's per-user part and add it
+after the lookup, or else key on whether the user is signed in and whether they're an admin (from P-14a's and P-22's
+reviews). If search pages and fragments (2.9, Search) are cached, key them on the query as `search_page._params` gives
+it, plus `suggest`, not on the raw URL: their `type` and `property` filters are repeated parameters, which it gives each
+once, in a fixed order, so reordered URLs share an entry (from P-20's review). The cache stores rendered pages, not
+handlers' results: `functools.lru_cache` is not applied to `async` handlers, because it would store unrun coroutine
+objects rather than pages.
 
 **As built** (P-21). `browl.lookup._page`, which serves every entity page, tab panel, disambiguation page and the home
 page, works out the key once the tab is chosen and a paged tab's `page=1` redirected, and `browl.page_cache` serves the
@@ -2946,38 +2946,45 @@ page from the cache or renders and keeps it:
 - **Key.** The ready generation, and the latest job's too, as the home page leaves out a job's counts and imports while
   it isn't the ready generation's; where the page is served (`_TabUrls`: the path, or the fallback route's IRI, or the
   hash route's path and fragment) and whether it has the hash-IRI script and `noindex`; the tab shown, the page of a
-  paged tab shown, and whether it's a panel alone; whether the user is signed in and whether they're an admin, the
-  frame's only per-user parts (`frame_context`), which is simpler than adding the frame after the lookup; and the root
-  path. Hash-IRI pages are cached like the rest, as their script's attributes come from the key's path.
+  paged tab shown, and whether it's a panel alone; the frame's ontology link (`request.state.ontology_link`), as
+  `PageFrame` reads it before the route reads the job state, so a load can become ready between the two; whether the
+  user is signed in and whether they're an admin, the frame's only per-user parts (`pages.frame_role`, which
+  `frame_context` uses too), which is simpler than adding the frame after the lookup; and the root path. Hash-IRI pages
+  are cached like the rest, as their script's attributes come from the key's path.
 - **What's kept:** a 200's body and its headers (`Content-Type`, and a panel's `X-Robots-Tag`). The headers
   `PageFrame` adds, such as the Content-Security-Policy, are added to a cached page as to any.
-- **Not kept:** any other status, redirects included; a page whose frame lacks the ontology's link, as `PageFrame`
-  couldn't read it (`NO_LINK`), rather than add the link to the key, since that's rare and passing (a page already
-  cached is still served then); and a page a part of which failed or will change: the code that shows a part as failed
-  calls `page_cache.not_cached`, which marks the page being rendered, through a context variable that its tasks and
-  threads share. That's a panel whose query or render failed, timed out or found no worker free, axioms or usages shown
-  without their annotations because those failed, a failed usage count, a Usage tab preparing or whose table's build
-  failed, an individual whose types couldn't be read for its column, and a poll's page past the last, which shows the
-  first. A page that's too large to show (`MAX_AXIOMS` and the like) is kept: it stays so until the next load.
+- **Not kept:** any other status, redirects included; a page over 512 KiB, or a quarter of the byte limit if less
+  (`max_page_bytes`), so one page can't evict many; a page whose frame lacks the ontology's link, as `PageFrame`
+  couldn't read it (`NO_LINK`), which is rare and passing; and a page a part of which failed or will change: the code
+  that shows a part as failed calls `page_cache.not_cached`, which marks the page being rendered, through a context
+  variable that its tasks and threads share. That's a panel whose query or render failed, timed out or found no worker
+  free, axioms or usages shown without their annotations because those failed, a failed usage count, a Usage tab
+  preparing or whose table's build failed, an individual whose types couldn't be read for its column, and a poll's page
+  past the last, or a hash-IRI page's Individuals page past the last, which show the first, as the key has the page
+  asked for. A page that's too large to show (`MAX_AXIOMS` and the like) is kept: it stays so until the next load.
 - **Search pages** aren't cached yet.
 - **Where it lives:** each app's own `LRUCache` (`browl.caches`), in `app.state.page_cache`: an `OrderedDict`, as no
   maintained package browl uses has an LRU with statistics, and `functools.lru_cache` can't serve here. uvicorn runs
   one process, and requests for one page at once each render it, as the render pool already shares their renders.
-  `PAGE_CACHE_SIZE=0` turns it off: no lookups, no statistics.
+  `PAGE_CACHE_SIZE=0` turns it off: no lookups, no statistics. It's bounded by entries and by bytes, whichever binds
+  first: `PAGE_CACHE_MAX_MB` counts pages' bodies and headers (`page_size`), and memory is about 1.6 times that
+  (P-21: about 50 KiB of RSS for a 30 KiB page), so 64 MiB is about 100 MiB of memory. At the defaults the count
+  usually binds (2,000 of Uberon's 30 KiB pages are about 60 MiB); the bytes bind for large pages, which without them
+  could take GBs. `PAGE_CACHE_MAX_MB=0` sets no byte limit. cachetools' `LRUCache(getsizeof=…)` bounds by size alone,
+  keeps no statistics and isn't a dependency, so `LRUCache` keeps a running total of its own.
 - **Clearing:** a load's start, and `DELETE api/v1/caches`, empty it and reset its statistics, as `cache_clear()` does
   `functools`' own, so a benchmark can start from zero. The route doesn't clear the cached functions below: they're
   pure, so never stale.
 
 **Cache report.** `GET api/v1/caches`, admin-only, lists the statistics of each of the app process's in-process caches
-as `functools`' `cache_info()` gives them (hits, misses, maxsize, size): the page cache, then every module-level function
-cached with `browl.caches.lru_cache`, which wraps `functools`' own and registers the function
-under its module and qualified name, so a cache added that way is reported with no more code. The registry holds
-each wrapped function itself, as `LRUCache` has the same `cache_info()` and `cache_clear()`, so code that has the
-registry can both read and clear every cache. Functions cached only in
-child processes with a JVM (render workers, the OFN conversion: `browl.owlapi._java`, `browl.axioms._java` and
-`_converter`) keep plain `functools.cache`, as the app's copy would always be empty; instance caches
-(`cached_property`, a method's `cache`) aren't registered. Benchmarks read hits and misses from the route; the page
-cache also logs each at DEBUG.
+as `functools`' `cache_info()` gives them (hits, misses, maxsize, size), with the page cache's byte limit and bytes: the
+page cache, then every module-level function cached with `browl.caches.lru_cache`, which wraps `functools`' own and
+registers the function under its module and qualified name, so a cache added that way is reported with no more code. The
+registry holds each wrapped function itself, so its statistics can be read, and tests can clear it. The page cache isn't
+in it, as it's each app's (`app.state.page_cache`): the route adds it. Functions cached only in child processes with a
+JVM (render workers, the OFN conversion: `browl.owlapi._java`, `browl.axioms._java` and `_converter`) keep plain
+`functools.cache`, as the app's copy would always be empty; instance caches (`cached_property`, a method's `cache`)
+aren't registered. Benchmarks read hits and misses from the route; the page cache also logs each at DEBUG.
 
 Rendering runs in render workers (P-35), and the cache doesn't hold panels that failed, nor those whose render timed
 out or found no worker free: P-35's failure record serves failed panels, so a page reload doesn't use a worker again
@@ -3089,6 +3096,7 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `LANGUAGE_RANKING` | `[en]` | Untagged is the reserved entry `none`, added at the end if not listed; O-5; proposed: a default an admin can override per ontology (O-13, P-44) |
 | `EXTRA_PREFIXES` | `{}` | O-11 |
 | `PAGE_CACHE_SIZE` | `2000` | `0` turns the cache off; about 50 KiB of memory a page; O-10 |
+| `PAGE_CACHE_MAX_MB` | `64` | The pages' bytes, bodies and headers, in MiB; about 100 MiB of memory; `0` for no byte limit; O-10 |
 | `REASONER_TIMEOUT_S`, `REASONER_MAX_HEAP` | `3600`, `8g` (S-2) | O-8; ELK needs 1 GB for Uberon and 16 GB for NCBITaxon, so set `16g` for ontologies of that size |
 | `MATERIALIZE_PROPERTIES` | `[]` | object property IRIs, or CURIEs with ROBOT's default prefixes (e.g. `obo:BFO_0000050`), for which reasoning materializes `SubClassOf(C, P some D)` (2.4) |
 | `RENDER_WORKERS` | `3` (P-35) | how many render workers (2.1, Isolating page work) |
@@ -3207,7 +3215,7 @@ parents and children mean.
 | `api/v1/individual/types?iri=…` | An individual's direct named types, as its hierarchy column reads them (P-47) | API |
 | `api/v1/individuals` | One page of the list of individuals; an empty page if there are none | API |
 | `api/v1/search?q=…` | One page of search results (U-10), below | API |
-| `GET api/v1/caches` | The in-process caches' statistics: hits, misses, maxsize and size of the page cache and each cached function (2.10) | Admin |
+| `GET api/v1/caches` | The in-process caches' statistics: hits, misses, maxsize and size of the page cache and each cached function, and the page cache's byte limit and bytes (2.10) | Admin |
 | `DELETE api/v1/caches` | Nothing (204): clears the page cache and the render failure record (P-35) | Admin |
 
 Settled in P-33:
