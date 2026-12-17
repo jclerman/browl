@@ -45,6 +45,7 @@ from browl.jobs import JobState
 from browl.links import EntityLink, entity_name
 from browl.loading import dataset_name
 from browl.overview import read_overview
+from browl.page_cache import cached_page, not_cached
 from browl.pager import PAGE_PARAM, Pager, first_page_redirect, make_pager, page_params, read_page
 from browl.pages import (
     INDIVIDUALS_LABEL,
@@ -280,7 +281,8 @@ async def _page(
 ) -> Response:
     """Return the page for the entities at a URL: one IRI's page, or the disambiguation page for several (U-15).
 
-    An entity page shows the tab the query asks for, or only its panel (`browl.tabs`).
+    An entity page shows the tab the query asks for, or only its panel (`browl.tabs`). The page is served from the page
+    cache if it's there (`browl.page_cache`), keyed by what it shows, so a query's other parameters make no entries.
 
     Args:
         request: The request.
@@ -288,7 +290,7 @@ async def _page(
         prefix: The reserved prefix.
         found: What the URL leads to: at least one entity.
         query: What the request's query asks of the page's tabs.
-        at: Where the page is served.
+        at: Where the page is served: with the other arguments, what names the page in its cache key.
         hash_path: The URL's path, when hash entities share it, so the page includes the hash-IRI script. Such a page
             shows a paged tab's first page rather than 404 a page it lacks or a malformed one, as its fragment's
             entity may have it.
@@ -296,18 +298,58 @@ async def _page(
         lenient: Whether to show the first tab rather than 404 a tab the page lacks (`choose_tab`); always so with
             `hash_path`.
     """
-    entities, meta = found.entities, found.meta
-    hash_script = None if hash_path is None else _hash_script(request, prefix, hash_path, prefix_only=False)
-    common = {"hash_script": hash_script, "noindex": noindex}
     names: dict[str, str] = {}  # each IRI's name, in order
-    for entity in entities:
+    for entity in found.entities:
         names.setdefault(entity.iri, entity_name(entity))
-    is_home = any(entity.type == EntityType.ONTOLOGY for entity in entities)
+    is_home = any(entity.type == EntityType.ONTOLOGY for entity in found.entities)
     tabs = _tabs(found.members) if len(names) == 1 and not is_home else ()
     try:
         tab = choose_tab(tabs, query, lenient=lenient or hash_path is not None)
     except TabNotFoundError:
         return not_found(request)
+    page = None
+    # The tab asked for: a lenient page may show another, but `page=1` is redirected all the same.
+    if tab is not None and query.tab is not None and query.tab in PAGED_TABS:
+        page = read_page(request)
+        if (redirect := _first_page_redirect(request, query, at, query.tab, page)) is not None:
+            return redirect
+        if page is None and hash_path is None and tab.slug == query.tab:
+            return not_found(request)
+    shown_page = (page or 1) if tab is not None and tab.slug == query.tab and tab.slug in PAGED_TABS else None
+    key = (
+        state.ready_generation,
+        state.generation,  # the home page leaves out the latest job's counts if it isn't the ready generation's
+        at,
+        hash_path,
+        noindex,
+        None if tab is None else tab.slug,
+        shown_page,
+        query.panel,
+    )
+    return await cached_page(
+        request,
+        key,
+        lambda: _render_page(request, state, prefix, found, query, at, names, tab, page, hash_path, noindex),
+    )
+
+
+async def _render_page(
+    request: Request,
+    state: JobState,
+    prefix: str,
+    found: _Found,
+    query: TabQuery,
+    at: _TabUrls,
+    names: dict[str, str],
+    tab: Tab | None,
+    page: int | None,
+    hash_path: str | None,
+    noindex: bool,
+) -> Response:
+    """Render the page `_page` serves, given its IRIs' names, the tab shown, and the page of a paged tab asked for."""
+    entities, meta = found.entities, found.meta
+    hash_script = None if hash_path is None else _hash_script(request, prefix, hash_path, prefix_only=False)
+    common = {"hash_script": hash_script, "noindex": noindex}
     if len(names) > 1:
         deprecated = {entity.iri for entity in entities if entity.deprecated}
         choices = [
@@ -315,22 +357,14 @@ async def _page(
             for iri, name in names.items()
         ]
         return templates.TemplateResponse(request, "choose.html", {"choices": choices} | common)
-    if is_home:
+    if tab is None:  # the home page, the only one with one IRI and no tabs
         assert meta is not None  # read for the home page (`_found`)
         name = cut_name(meta.title or meta.ontology_iri or "")
         home = await read_home(request, state, meta)
         trees = [(tree_href(request, tree), tree) for tree in TREES]
         home_context = {"home": home, "name": name, "trees": trees, "reasoners": REASONER_LABELS}
         return templates.TemplateResponse(request, "home.html", home_context | common)
-    assert tab is not None  # an entity page has tabs
-    page = None
-    # The tab asked for: a lenient page may show another, but `page=1` is redirected all the same.
-    if query.tab is not None and query.tab in PAGED_TABS:
-        page = read_page(request)
-        if (redirect := _first_page_redirect(request, query, at, query.tab, page)) is not None:
-            return redirect
-        if page is None and hash_path is None and tab.slug == query.tab:
-            return not_found(request)
+    tabs = _tabs(found.members)
     links = tab_links(tabs, tab, href(request, at.page), at.fragment, href(request, at.panel or at.page))
     entity = entities[0]
     undeclared = {each.type: each.undeclared and each.type == EntityType.ANNOTATION_PROPERTY for each in entities}
@@ -364,6 +398,7 @@ async def _page(
                 # poll on.
                 if hash_path is None and request.headers.get("HX-Trigger") != POLL_ID:
                     return not_found(request)
+                not_cached()  # the key doesn't tell a poll from a request that 404s
                 usage = await read_usage_tab(request, state, entity.iri, 1)
             context["usage"] = usage
             context["pager"] = _pager(request, at, usage)
@@ -441,6 +476,7 @@ async def _individual_types(request: Request, state: JobState, individual: Entit
         logger.error("Couldn't read the types of %s for its hierarchy column: %s", logged_iri(individual.iri), error)
     except (SparqlError, RDFSyntaxError):
         logger.exception("Couldn't read the types of %s for its hierarchy column", logged_iri(individual.iri))
+    not_cached()
     return None
 
 

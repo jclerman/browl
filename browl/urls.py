@@ -7,13 +7,14 @@ are put in the same form before they're looked up (`uri_path`, `uri_fragment`), 
 the browser escaped (#229).
 """
 
-import functools
 import re
 import urllib.parse
 from dataclasses import dataclass
 
 from pydantic import HttpUrl
 from pydantic_core import Url, ValidationError
+
+from browl import caches
 
 FALLBACK_PATH = "iri"
 """The fallback route's path under the reserved prefix (DESIGN.md §2.13)."""
@@ -153,7 +154,7 @@ def _split_authority(authority: str, default_port: int) -> tuple[str | None, int
     return _normalize_host(host), None if number in (None, default_port) else number
 
 
-@functools.lru_cache(maxsize=4096)
+@caches.lru_cache(maxsize=4096)
 def _normalize_host(host: str) -> str | None:
     """Return a host as Pydantic normalizes `BASE_URL`'s (WHATWG URL host parsing), or None if it isn't a valid one."""
     if not host:

@@ -22,6 +22,7 @@ ALLOWED_BROWL = frozenset(
         "browl.admins",  # by browl.settings
         "browl.annotation_properties",  # by browl.axioms (`fragment_predicates`; standard library and browl.rdf only)
         "browl.axioms",
+        "browl.caches",  # by browl.documented (standard library only)
         "browl.derived",  # by browl.precache.core
         "browl.documented",  # by browl.owl
         "browl.durable",  # by browl.derived (standard library only)

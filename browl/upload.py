@@ -37,7 +37,7 @@ from browl.compressed import (
 from browl.jobs import JobContext, JobRunner
 from browl.jobtypes import Reasoner, StageError
 from browl.outbox import OUTBOX_DIR, UPLOADS_DIR, check_regular, clear_outbox, remove_entry
-from browl.pages import clear_page_cache
+from browl.page_cache import clear_page_cache
 from browl.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -430,7 +430,7 @@ class _Upload:
             self.sniffed, sample = len(sample), self.gunzip.sample
         check_syntax(sample, self.syntax, self.gzipped)
         self.context = await self.stack.enter_async_context(self.runner.upload(self.reasoner, self.name, self.syntax))
-        clear_page_cache()
+        clear_page_cache(self.request.app)
         path = upload_path(self.settings.data_dir, self.context.generation, stored_suffix(self.syntax, self.gzipped))
         self.context.upload = path  # before opening, so `discard` removes whatever the open leaves
         self.file = await self._in_thread(_open, path)

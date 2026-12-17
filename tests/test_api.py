@@ -1474,7 +1474,7 @@ def test_search_bad_query(client: TestClient) -> None:
 def test_clear_caches(secured: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that an admin, by session from this site or by token, clears the page cache and the failure record."""
     cleared: list[None] = []
-    monkeypatch.setattr(browl.api, "clear_page_cache", lambda: cleared.append(None))
+    monkeypatch.setattr(browl.api, "clear_page_cache", lambda _: cleared.append(None))
     failures = secured.app.state.renderer.failures  # type: ignore[attr-defined]
     key = FailureKey(1, HASH, Panel.OVERVIEW)
 
@@ -1495,7 +1495,26 @@ def test_clear_caches(secured: TestClient, data_dir: Path, monkeypatch: pytest.M
     assert clear({"Authorization": f"Bearer {token}", "Sec-Fetch-Site": "cross-site"}) == 204
     assert clear({"Authorization": f"Bearer {new_token()}"}) == 401
     assert len(cleared) == 2
-    assert secured.get(f"{API}/caches", headers={"Authorization": f"Bearer {token}"}).status_code == 405
+    assert secured.post(f"{API}/caches", headers={"Authorization": f"Bearer {token}"}).status_code == 405
+
+
+def test_cache_stats(secured: TestClient, data_dir: Path) -> None:
+    """Check that an admin gets the caches' statistics: the page cache first, then the registered functions by name."""
+    assert secured.get(f"{API}/caches").status_code == 401
+    sign_in(secured, data_dir, "someone@example.org")
+    assert secured.get(f"{API}/caches", headers=SAME_SITE).status_code == 403
+    sign_in(secured, data_dir, SEED)
+    response = secured.get(f"{API}/caches", headers=SAME_SITE)
+    assert response.status_code == 200
+    stats = response.json()
+    assert stats[0] == {"name": "page", "hits": 0, "misses": 0, "maxsize": 0, "size": 0}  # off in tests
+    names = [each["name"] for each in stats[1:]]
+    assert names == sorted(names)
+    # Static files are hashed on startup, and pages link them.
+    digest = next(each for each in stats if each["name"] == "browl.static._digest")
+    assert digest["maxsize"] == 256 and digest["size"] > 0
+    assert {"browl.urls._normalize_host", "browl.documented._docstring", "browl.precache.keys.code_key"} <= set(names)
+    assert not {name for name in names if name.startswith(("browl.owlapi.", "browl.axioms."))}  # render workers'
 
 
 def test_clear_caches_token(secured: TestClient, data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:

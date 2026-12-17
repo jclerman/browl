@@ -29,6 +29,7 @@ from browl import routes
 from browl.jobs import JobContext, JobRunner, Stage
 from browl.jobtypes import Reasoner, StageError
 from browl.outbox import OUTBOX_DIR, outbox_dir
+from browl.page_cache import PageCache
 from browl.upload import (
     SNIFF_BYTES,
     UPLOADS_DIR,
@@ -358,7 +359,7 @@ def record_clears(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> list[tuple[i
     """Record each page cache clear: the running job's generation, and whether its file had been opened yet."""
     cleared: list[tuple[int, bool]] = []
 
-    def clear() -> None:
+    def clear(_: FastAPI) -> None:
         generation = app.state.jobs.state.generation
         cleared.append((generation, upload_path(app.state.settings.data_dir, generation, ".ttl").exists()))
 
@@ -884,6 +885,7 @@ def asgi_request(receive: Receive, boundary: bytes = b"b") -> Request:
     """Return an upload request, its body read from `receive`, for an app with test settings."""
     app = FastAPI()
     app.state.settings = make_settings()
+    app.state.page_cache = PageCache(0)
     content_type = b"multipart/form-data; boundary=" + boundary
     return Request(
         {"type": "http", "method": "POST", "headers": [(b"content-type", content_type)], "app": app}, receive

@@ -8,7 +8,6 @@ code and the derived database's keys (`usage_table_key`).
 """
 
 import ast
-import functools
 import hashlib
 import importlib.metadata
 import importlib.util
@@ -21,7 +20,7 @@ from pathlib import Path
 
 from pydantic import Secret, SecretBytes, SecretStr
 
-from browl import derived
+from browl import caches, derived
 from browl.precache import header, usage_table
 from browl.precache.core import SPARQL_DIR, Hook, sparql_file
 from browl.settings import Settings
@@ -105,7 +104,7 @@ def code_digest(closure: Closure) -> str:
     )
 
 
-@functools.cache
+@caches.cache
 def code_key(module: str) -> str:
     """Return the hash of a module's code (`code_digest` of its `closure`), computed once per process."""
     return code_digest(closure(module))
@@ -132,7 +131,7 @@ def component_key(module: str, names: Collection[str], settings: Settings) -> st
     return _hash({"code": code_key(module), "settings": settings_values(settings, names)})
 
 
-@functools.cache
+@caches.cache
 def schema_key() -> str:
     """Return the schema's key: a hash of `browl.derived.SCHEMA` and `INDEXES`."""
     return _hash({"schema": derived.SCHEMA, "indexes": derived.INDEXES})
@@ -254,7 +253,7 @@ def _distributions(modules: Collection[str]) -> dict[str, str | None]:
     return versions
 
 
-@functools.cache
+@caches.cache
 def _packages_distributions() -> Mapping[str, list[str]]:
     return importlib.metadata.packages_distributions()
 

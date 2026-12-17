@@ -477,7 +477,7 @@ _LEFT_OUT = frozenset({"Declaration", "AnnotationAssertion"})
 """The kinds of axiom about an entity that aren't its axioms: its declarations and annotations."""
 
 
-@functools.cache
+@functools.cache  # not `browl.caches`: only child processes with a JVM fill it, so the app's report would show it empty
 def _java() -> _Java:
     """Look the classes up once, on first use; the JVM must be running."""
     model = "org.semanticweb.owlapi.model"
@@ -634,7 +634,7 @@ class _Converter:
         return self(value)
 
 
-@functools.cache
+@functools.cache  # not `browl.caches`: only child processes with a JVM fill it, so the app's report would show it empty
 def _converter() -> _Converter:
     """Return the converter, which keeps no state between calls but the builds it has chosen for each Java class."""
     return _Converter()

@@ -619,6 +619,52 @@
         "title": "AxiomSection",
         "type": "object"
       },
+      "CacheStats": {
+        "description": "One of the app's in-process caches, with its statistics since the app started or the cache was last cleared.",
+        "properties": {
+          "hits": {
+            "description": "How many lookups found an entry.",
+            "title": "Hits",
+            "type": "integer"
+          },
+          "maxsize": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The most entries it keeps; null if it has no limit, 0 if it's off.",
+            "title": "Maxsize"
+          },
+          "misses": {
+            "description": "How many didn't.",
+            "title": "Misses",
+            "type": "integer"
+          },
+          "name": {
+            "description": "The cache's name: \"page\" for the page cache, else the cached function's module and name, such as \"browl.static._digest\".",
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "description": "How many entries it has.",
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "hits",
+          "misses",
+          "maxsize",
+          "size"
+        ],
+        "title": "CacheStats",
+        "type": "object"
+      },
       "ClassAssertion": {
         "description": "An individual is an instance of a class expression.",
         "properties": {
@@ -4899,6 +4945,35 @@
           }
         ],
         "summary": "Clear Caches",
+        "tags": [
+          "Admin"
+        ]
+      },
+      "get": {
+        "description": "Return the statistics of the app's in-process caches: the page cache, then cached functions by name. Admins only.\n\nOnly the app process's caches are listed, not its render workers' (DESIGN.md \u00a72.10). The page cache's statistics\nare reset when it's cleared, by a load or by `DELETE caches`, so a benchmark can start from zero.",
+        "operationId": "cache_stats__browl_api_v1_caches_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CacheStats"
+                  },
+                  "title": "Response Cache Stats  Browl Api V1 Caches Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cache Stats",
         "tags": [
           "Admin"
         ]

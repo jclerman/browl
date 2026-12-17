@@ -1,6 +1,5 @@
 """Static files, linked by URLs versioned by their content and cached to match (DESIGN.md §2.9)."""
 
-import functools
 import hashlib
 import os
 from os import PathLike
@@ -12,6 +11,8 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, Response
 from starlette.staticfiles import NotModifiedResponse, StaticFiles
 from starlette.types import Scope
+
+from browl import caches
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -34,7 +35,7 @@ def file_version(file: Path) -> str:
     return _digest(file, stat.st_mtime_ns, stat.st_size)
 
 
-@functools.lru_cache(maxsize=256)  # far more than the static files, so edits while the app runs don't evict them
+@caches.lru_cache(maxsize=256)  # far more than the static files, so edits while the app runs don't evict them
 def _digest(file: Path, mtime_ns: int, size: int) -> str:
     """Return a file's version, hashed once for each modification time and size, the cache's keys."""
     with file.open("rb") as stream:

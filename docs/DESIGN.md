@@ -2938,6 +2938,44 @@ parameters, which it gives each once, in a fixed order, so reordered URLs share 
 cache wraps a plain function that stores rendered strings. `functools.lru_cache` is not
 applied to `async` handlers, because it would store unrun coroutine objects rather than pages.
 
+**As built** (P-21). `browl.lookup._page`, which serves every entity page, tab panel, disambiguation page and the home
+page, works out the key once the tab is chosen and a paged tab's `page=1` redirected, and `browl.page_cache` serves the
+page from the cache or renders and keeps it:
+
+- **Key.** The ready generation, and the latest job's too, as the home page leaves out a job's counts and imports while
+  it isn't the ready generation's; where the page is served (`_TabUrls`: the path, or the fallback route's IRI, or the
+  hash route's path and fragment) and whether it has the hash-IRI script and `noindex`; the tab shown, the page of a
+  paged tab shown, and whether it's a panel alone; whether the user is signed in and whether they're an admin, the
+  frame's only per-user parts (`frame_context`), which is simpler than adding the frame after the lookup; and the root
+  path. Hash-IRI pages are cached like the rest, as their script's attributes come from the key's path.
+- **What's kept:** a 200's body and its headers (`Content-Type`, and a panel's `X-Robots-Tag`). The headers
+  `PageFrame` adds, such as the Content-Security-Policy, are added to a cached page as to any.
+- **Not kept:** any other status, redirects included; a page whose frame lacks the ontology's link, as `PageFrame`
+  couldn't read it (`NO_LINK`), rather than add the link to the key, since that's rare and passing (a page already
+  cached is still served then); and a page a part of which failed or will change: the code that shows a part as failed
+  calls `page_cache.not_cached`, which marks the page being rendered, through a context variable that its tasks and
+  threads share. That's a panel whose query or render failed, timed out or found no worker free, axioms or usages shown
+  without their annotations because those failed, a failed usage count, a Usage tab preparing or whose table's build
+  failed, an individual whose types couldn't be read for its column, and a poll's page past the last, which shows the
+  first. A page that's too large to show (`MAX_AXIOMS` and the like) is kept: it stays so until the next load.
+- **Search pages** aren't cached yet.
+- **Where it lives:** each app's own `LRUCache` (`browl.caches`), in `app.state.page_cache`: an `OrderedDict`, as no
+  maintained package browl uses has an LRU with statistics, and `functools.lru_cache` can't serve here. uvicorn runs
+  one process, and requests for one page at once each render it, as the render pool already shares their renders.
+  `PAGE_CACHE_SIZE=0` turns it off: no lookups, no statistics.
+- **Clearing:** a load's start, and `DELETE api/v1/caches`, empty it and reset its statistics, as `cache_clear()` does
+  `functools`' own, so a benchmark can start from zero. The route doesn't clear the cached functions below: they're
+  pure, so never stale.
+
+**Cache report.** `GET api/v1/caches`, admin-only, lists the statistics of each of the app process's in-process caches
+as `functools`' `cache_info()` gives them (hits, misses, maxsize, size): the page cache, then every module-level function
+cached with `browl.caches.lru_cache` or `browl.caches.cache`, which wrap `functools`' own and register the function
+under its module and qualified name, so a cache added that way is reported with no more code. Functions cached only in
+child processes with a JVM (render workers, the OFN conversion: `browl.owlapi._java`, `browl.axioms._java` and
+`_converter`) keep plain `functools.cache`, as the app's copy would always be empty; instance caches
+(`cached_property`, a method's `cache`) aren't registered. Benchmarks read hits and misses from the route; the page
+cache also logs each at DEBUG.
+
 Rendering runs in render workers (P-35), and the cache doesn't hold panels that failed, nor those whose render timed
 out or found no worker free: P-35's failure record serves failed panels, so a page reload doesn't use a worker again
 (2.1, Isolating page work). An admin-only route of the JSON API, `DELETE api/v1/caches`, clears the cache and that
@@ -3141,8 +3179,9 @@ Pages link to the service's own routes by root-relative paths, never by URLs bui
 `Host`, which a proxy may change and a client may forge (P-5).
 
 **JSON API** (U-42, P-33). Read-only routes under `api/v1/` that return, as JSON, the same data the HTML pages show,
-from the same functions ([2.8](#28-entity-pages), "Panel data apart from its HTML"), and one admin-only route that
-changes state: `DELETE api/v1/caches` clears the page cache and P-35's failure record (2.10). It takes an admin's
+from the same functions ([2.8](#28-entity-pages), "Panel data apart from its HTML"), and two admin-only routes:
+`GET api/v1/caches` reports the in-process caches' statistics, and `DELETE api/v1/caches`, the one that changes state,
+clears the page cache and P-35's failure record (2.10). Each takes an admin's
 session, refused from another site's page (`Sec-Fetch-Site`) like the other admin POSTs (2.11), or an admin's API
 token (`browl.api_tokens.require_admin_access`). An entity
 is named by its IRI in the query string, as in `iri?iri=…`, so hash IRIs and IRIs that share a URL need no special
@@ -3165,6 +3204,7 @@ parents and children mean.
 | `api/v1/individual/types?iri=…` | An individual's direct named types, as its hierarchy column reads them (P-47) | API |
 | `api/v1/individuals` | One page of the list of individuals; an empty page if there are none | API |
 | `api/v1/search?q=…` | One page of search results (U-10), below | API |
+| `GET api/v1/caches` | The in-process caches' statistics: hits, misses, maxsize and size of the page cache and each cached function (2.10) | Admin |
 | `DELETE api/v1/caches` | Nothing (204): clears the page cache and the render failure record (P-35) | Admin |
 
 Settled in P-33:
@@ -3435,7 +3475,7 @@ go into this document.
 | P-46 | Prose search: an FTS5 index of the prose properties' values, ranked by BM25, searched when chosen; the results page shows its hits apart from name matches, with the matched words marked (2.6, Proposed) | U-50 | P-42 | To do | [#140](https://github.com/jclerman/browl/issues/140) |
 | P-52 | Search by CURIE or IRI: an exact one finds its entity first, a partial CURIE completes; submitting one that names one entity opens its page; an index on `entity.curie` (shared with P-40), measured on NCBITaxon against N-2 (2.6; [P-52 findings](../research/P-52/README.md)) | U-21 | P-11, P-19, P-20 | Done | [#244](https://github.com/jclerman/browl/issues/244) |
 | P-33 | JSON API over the pages' data: routes under `api/v1/` returning the models the pages render, and API tokens (2.8, 2.11, 2.13) | U-42 | P-16, P-17, P-18, P-19, P-27, P-38, P-47, P-48, P-49 | Done | [#76](https://github.com/jclerman/browl/issues/76) |
-| P-21 | Page cache keyed by generation | O-10, N-3 | P-16 | To do | [#40](https://github.com/jclerman/browl/issues/40) |
+| P-21 | Page cache keyed by generation | O-10, N-3 | P-16 | Done | [#40](https://github.com/jclerman/browl/issues/40) |
 | P-22 | Google sign-in, admin-route protection, dev no-auth mode (cancelling a job: P-36) | A-1, O-6, O-7 | P-6 | Done | [#17](https://github.com/jclerman/browl/issues/17) |
 | P-23 | Admin list management page and persistence | A-7 | P-22 | Done | [#19](https://github.com/jclerman/browl/issues/19) |
 

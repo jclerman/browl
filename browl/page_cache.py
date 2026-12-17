@@ -1,0 +1,108 @@
+"""The page cache: rendered entity pages, tab panels, disambiguation pages and the home page (DESIGN.md §2.10).
+
+`browl.lookup` works out a page's key, from what names the page and what it shows, and `cached_page` serves the page
+from the cache, or renders it and keeps it. The key gains the frame's per-user part, signed in or not and admin or not
+(`frame_role`), and the app's root path, from the request.
+
+A page isn't kept unless it's a 200 with a body, its frame has the ontology's link (`browl.pages.PageFrame`), and
+nothing while it rendered called `not_cached`: a panel that failed, or a Usage tab still preparing, shows what changes
+before the next load.
+"""
+
+import logging
+from collections.abc import Awaitable, Callable, Hashable
+from contextvars import ContextVar
+from typing import NamedTuple
+
+from fastapi import Request
+from starlette.applications import Starlette
+from starlette.responses import Response
+
+from browl.caches import LRUCache
+from browl.pages import NO_LINK, link_root
+
+logger = logging.getLogger(__name__)
+
+
+class CachedPage(NamedTuple):
+    """A page as cached: what its response sends, but the headers middleware adds on every response (`PageFrame`).
+
+    Attributes:
+        body: The rendered page.
+        headers: Its response's headers, as sent: `Content-Type`, `Content-Length`, and any of its own, such as a
+            panel's `PANEL_HEADERS`.
+    """
+
+    body: bytes
+    headers: list[tuple[bytes, bytes]]
+
+
+class _Rendering:
+    """Whether the page being rendered can be cached (`not_cached`)."""
+
+    def __init__(self) -> None:
+        self.cacheable = True
+
+
+PageCache = LRUCache[Hashable, CachedPage]
+"""The page cache, an app's (`app.state.page_cache`), of `PAGE_CACHE_SIZE` entries."""
+
+_RENDERING: ContextVar[_Rendering | None] = ContextVar("rendering", default=None)
+"""The page `cached_page` is rendering, if any; the tasks and threads it starts get it too, copying the context."""
+
+
+def not_cached() -> None:
+    """Keep the page being rendered, if any, out of the cache: a part of it failed, or will change before the next load.
+
+    Its callers render parts of pages, which are cached only through `cached_page`; elsewhere, such as in the JSON API,
+    it does nothing.
+    """
+    rendering = _RENDERING.get()
+    if rendering is not None:
+        rendering.cacheable = False
+
+
+def frame_role(request: Request) -> tuple[bool, bool]:
+    """Return the frame's per-user part (`browl.pages.frame_context`): whether the user is signed in, and an admin."""
+    return bool(getattr(request.state, "user", None)), getattr(request.state, "is_admin", False) is True
+
+
+async def cached_page(request: Request, key: Hashable, render: Callable[[], Awaitable[Response]]) -> Response:
+    """Return a page from the app's page cache, or else render it, keeping it if it can be cached.
+
+    Args:
+        request: The request.
+        key: What the page shows, from what names it and its query, and the generation it's of (DESIGN.md §2.10).
+        render: Render the page.
+    """
+    cache: PageCache = request.app.state.page_cache
+    if cache.maxsize == 0:
+        return await render()
+    key = (key, frame_role(request), link_root(request.scope))
+    page = cache.get(key)
+    if page is not None:
+        logger.debug("Page cache hit: %s", request.url.path)
+        response = Response(page.body)
+        response.raw_headers = list(page.headers)
+        return response
+    logger.debug("Page cache miss: %s", request.url.path)
+    rendering = _Rendering()
+    token = _RENDERING.set(rendering)
+    try:
+        response = await render()
+    finally:
+        _RENDERING.reset(token)
+    if (
+        rendering.cacheable
+        and response.status_code == 200
+        and hasattr(response, "body")  # not a streamed response
+        and getattr(request.state, "ontology_link", NO_LINK) is not NO_LINK  # else the frame lacks the ontology's name
+    ):
+        cache.put(key, CachedPage(bytes(response.body), list(response.raw_headers)))
+    return response
+
+
+def clear_page_cache(app: Starlette) -> None:
+    """Empty an app's page cache, and reset its statistics: when a load job starts (DESIGN.md §2.4), or on request."""
+    cache: PageCache = app.state.page_cache
+    cache.clear()

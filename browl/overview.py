@@ -40,6 +40,7 @@ from browl.loading import dataset_name
 from browl.names import name_property_iris
 from browl.owl import Annotation, AnyAxiom, prefixed_name
 from browl.owlapi import FragmentError
+from browl.page_cache import not_cached
 from browl.pages import is_linkable_web_iri, links_root, read_derived, templates
 from browl.precache.core import logged_iri
 from browl.rdf import IRI, RDFSyntaxError
@@ -367,6 +368,7 @@ async def read_annotations(request: Request, dataset: str, iri: str, graphs: tup
         logger.error(
             "Couldn't show the axiom annotations on the annotations of %s", logged_iri(iri), exc_info=annotations
         )
+        not_cached()
         return ReadAnnotations(pairs, annotations_left_out=LeftOut.FAILED)
     return ReadAnnotations(annotated(pairs, annotations))
 
@@ -382,6 +384,7 @@ async def _read_pairs(
         return None, True
     except (SparqlError, RDFSyntaxError):
         logger.exception("Couldn't show the annotations of %s", logged_iri(iri))
+        not_cached()
         return None, False
 
 
@@ -474,10 +477,14 @@ async def _read_axioms(request: Request, generation: int, iri: str, graphs: tupl
         return ReadAxioms(None, too_many=True)
     except (RenderError, FragmentError) as error:
         logger.error("Couldn't show the axioms of %s: %s", logged_iri(iri), error)
+        not_cached()
         return ReadAxioms(None)
     except (SparqlError, RDFSyntaxError):
         logger.exception("Couldn't show the axioms of %s", logged_iri(iri))
+        not_cached()
         return ReadAxioms(None)
+    if left_out == LeftOut.FAILED:  # here, or reading the fragment (`fetch_fragment`)
+        not_cached()
     return ReadAxioms(axioms, annotations_left_out=left_out)
 
 

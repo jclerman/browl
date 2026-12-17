@@ -1,0 +1,71 @@
+"""Tests for the caches' decorators, registry and LRU cache (`browl.caches`)."""
+
+import pytest
+
+import browl.caches
+from browl.caches import CacheInfo, LRUCache, cache, lru_cache, registered
+
+
+@pytest.fixture(autouse=True)
+def registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give each test an empty registry, so its functions don't join the app's."""
+    monkeypatch.setattr(browl.caches, "_REGISTRY", {})
+
+
+def test_lru_cache() -> None:
+    """Check that a function cached with `lru_cache` is cached as `functools` does, and registered by its name."""
+
+    @lru_cache(maxsize=2)
+    def double(x: int) -> int:
+        return 2 * x
+
+    assert [double(each) for each in (1, 1, 2, 3, 1)] == [2, 2, 4, 6, 2]
+    name = f"{__name__}.test_lru_cache.<locals>.double"
+    assert registered() == {name: CacheInfo(hits=1, misses=4, maxsize=2, currsize=2)}
+    double.cache_clear()
+    assert registered()[name] == CacheInfo(hits=0, misses=0, maxsize=2, currsize=0)
+
+
+def test_cache() -> None:
+    """Check that a function cached with `cache` keeps every result, and is registered under the name given, if any."""
+
+    @cache
+    def one() -> int:
+        return 1
+
+    @lru_cache(maxsize=None, name="two")
+    def two() -> int:
+        return 2
+
+    assert (one(), one(), two()) == (1, 1, 2)
+    assert registered() == {
+        f"{__name__}.test_cache.<locals>.one": CacheInfo(hits=1, misses=1, maxsize=None, currsize=1),
+        "two": CacheInfo(hits=0, misses=1, maxsize=None, currsize=1),
+    }
+
+
+def test_duplicate_name() -> None:
+    """Check that two caches can't have one name, so neither's statistics hide the other's."""
+    lru_cache(name="same")(lambda: None)
+    with pytest.raises(ValueError, match="'same' is registered already"):
+        lru_cache(name="same")(lambda: None)
+
+
+def test_lru() -> None:
+    """Check that `LRUCache` evicts the least recently used entry, and counts hits and misses until it's cleared."""
+    lru: LRUCache[str, int] = LRUCache(2)
+    lru.put("a", 1)
+    lru.put("b", 2)
+    assert lru.get("a") == 1  # now more recently used than b
+    lru.put("c", 3)
+    assert (lru.get("b"), lru.get("a"), lru.get("c")) == (None, 1, 3)
+    assert lru.info() == CacheInfo(hits=3, misses=1, maxsize=2, currsize=2)
+    lru.clear()
+    assert lru.info() == CacheInfo(hits=0, misses=0, maxsize=2, currsize=0)
+
+
+def test_lru_off() -> None:
+    """Check that an `LRUCache` of size 0 keeps nothing."""
+    lru: LRUCache[str, int] = LRUCache(0)
+    lru.put("a", 1)
+    assert (lru.get("a"), lru.info()) == (None, CacheInfo(hits=0, misses=1, maxsize=0, currsize=0))

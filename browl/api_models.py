@@ -150,6 +150,27 @@ class Info(Documented, BaseModel):
     version: str
 
 
+class CacheStats(Documented, BaseModel):
+    """One of the app's in-process caches, with its statistics since the app started or the cache was last cleared.
+
+    Attributes:
+        name: The cache's name: "page" for the page cache (DESIGN.md §2.10), else the cached function's module and
+            name, such as "browl.static._digest".
+        hits: How many lookups found an entry.
+        misses: How many didn't.
+        maxsize: The most entries it keeps; null if it has no limit, 0 if it's off.
+        size: How many entries it has.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    hits: int
+    misses: int
+    maxsize: int | None
+    size: int
+
+
 class Page[T](Documented, BaseModel):
     """One page of a paged route's items.
 
