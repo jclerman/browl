@@ -104,7 +104,7 @@ def code_digest(closure: Closure) -> str:
     )
 
 
-@caches.lru_cache(maxsize=None)
+@caches.lru_cache(maxsize=32)  # the header, the usage table and each hook in `HOOKS`: 11 modules
 def code_key(module: str) -> str:
     """Return the hash of a module's code (`code_digest` of its `closure`), computed once per process."""
     return code_digest(closure(module))
@@ -131,7 +131,7 @@ def component_key(module: str, names: Collection[str], settings: Settings) -> st
     return _hash({"code": code_key(module), "settings": settings_values(settings, names)})
 
 
-@caches.lru_cache(maxsize=None)
+@caches.lru_cache(maxsize=1)
 def schema_key() -> str:
     """Return the schema's key: a hash of `browl.derived.SCHEMA` and `INDEXES`."""
     return _hash({"schema": derived.SCHEMA, "indexes": derived.INDEXES})
@@ -253,7 +253,7 @@ def _distributions(modules: Collection[str]) -> dict[str, str | None]:
     return versions
 
 
-@caches.lru_cache(maxsize=None)
+@caches.lru_cache(maxsize=1)
 def _packages_distributions() -> Mapping[str, list[str]]:
     return importlib.metadata.packages_distributions()
 

@@ -119,6 +119,37 @@ def test_lru_clear_bytes() -> None:
 
 
 def test_lru_bytes_need_size() -> None:
-    """Check that a byte limit needs a way to size values."""
+    """Check that a byte limit, total or per value, needs a way to size values."""
     with pytest.raises(ValueError, match="needs a way to size"):
         LRUCache(3, maxbytes=5)
+    with pytest.raises(ValueError, match="needs a way to size"):
+        LRUCache(3, maxentrybytes=5)
+
+
+def test_lru_rejected() -> None:
+    """Check that an `LRUCache` doesn't keep a value larger than `maxentrybytes`, counts it, and resets the count."""
+    lru: LRUCache[str, str] = LRUCache(3, maxbytes=10, sizeof=len, maxentrybytes=3)
+    lru.put("a", "xxx")
+    lru.put("b", "xxxx")
+    lru.put("a", "xxxxx")  # leaves the old value
+    assert ([lru.get(key) for key in "ab"], lru.currbytes, lru.rejected) == (["xxx", None], 3, 2)
+    lru.cache_clear()
+    assert lru.rejected == 0
+
+
+def test_lru_largest() -> None:
+    """Check that an `LRUCache` reports its largest value's size: None while empty, and after replacing or evicting."""
+    lru = lengths()
+    assert lru.largest is None
+    lru.put("a", "xxx")
+    lru.put("b", "x")
+    assert lru.largest == 3
+    lru.put("a", "xx")
+    assert lru.largest == 2
+    lru.put("c", "xxx")  # evicts b
+    assert (lru.get("b"), lru.largest) == (None, 3)
+    lru.put("d", "x")  # evicts a
+    lru.put("e", "xx")  # evicts c, the largest
+    assert ([lru.get(key) for key in "acde"], lru.largest) == ([None, None, "x", "xx"], 2)
+    lru.cache_clear()
+    assert lru.largest is None

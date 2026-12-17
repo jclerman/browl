@@ -150,30 +150,62 @@ class Info(Documented, BaseModel):
     version: str
 
 
-class CacheStats(Documented, BaseModel):
-    """One of the app's in-process caches, with its statistics since the app started or the cache was last cleared.
+class FunctionCacheStats(Documented, BaseModel):
+    """A cached function (`browl.caches.lru_cache`), with its cache's statistics since the app started or was cleared.
 
     Attributes:
-        name: The cache's name: "page" for the page cache (DESIGN.md §2.10), else the cached function's module and
-            name, such as "browl.static._digest".
-        hits: How many lookups found an entry.
+        kind: Always `function`.
+        name: The cached function's module and name, such as "browl.static._digest".
+        hits: How many calls found a result.
         misses: How many didn't.
-        maxsize: The most entries it keeps; null if it has no limit, 0 if it's off.
-        size: How many entries it has.
-        maxbytes: The most bytes its entries take in all; null if it has no byte limit, as a cached function hasn't.
-        bytes: How many bytes its entries take: the page cache's pages' bodies and headers; null for a cached
-            function, whose entries aren't sized.
+        maxsize: The most results it keeps; null if it has no limit.
+        size: How many results it has.
     """
 
     model_config = ConfigDict(frozen=True)
 
+    kind: Literal["function"] = "function"
     name: str
     hits: int
     misses: int
     maxsize: int | None
     size: int
-    maxbytes: int | None = None
-    bytes: int | None = None
+
+
+class PageCacheStats(Documented, BaseModel):
+    """The page cache (DESIGN.md §2.10), with its statistics since the app started or it was last cleared.
+
+    Attributes:
+        kind: Always `page`.
+        name: Always "page".
+        hits: How many lookups found a page.
+        misses: How many didn't.
+        maxsize: The most pages it keeps; 0 if it's off.
+        size: How many pages it has.
+        bytes: How many bytes its pages take: their bodies and headers.
+        maxbytes: The most bytes its pages take in all; null if it has no byte limit.
+        maxentrybytes: The most bytes one page takes; a larger page isn't kept.
+        rejected: How many pages weren't kept as larger than `maxentrybytes`.
+        largest: How many bytes its largest page takes; null if it has none.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    kind: Literal["page"] = "page"
+    name: str
+    hits: int
+    misses: int
+    maxsize: int
+    size: int
+    bytes: int
+    maxbytes: int | None
+    maxentrybytes: int
+    rejected: int
+    largest: int | None
+
+
+type CacheStats = Annotated[FunctionCacheStats | PageCacheStats, Field(discriminator="kind")]
+"""One of the app's in-process caches, with its kind's statistics: a field a kind lacks is left out, not null."""
 
 
 class Page[T](Documented, BaseModel):

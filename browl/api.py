@@ -37,6 +37,7 @@ from browl.api_models import (
     EntityAxioms,
     EntityHeader,
     EntityType,
+    FunctionCacheStats,
     HierarchyNode,
     Individual,
     IndividualTypes,
@@ -44,6 +45,7 @@ from browl.api_models import (
     MatchedBy,
     Ontology,
     Page,
+    PageCacheStats,
     Parents,
     PropertyRef,
     SearchPage,
@@ -661,17 +663,31 @@ async def cache_stats(request: Request, response: Response) -> list[CacheStats]:
     """Return the statistics of the app's in-process caches: the page cache, then cached functions by name. Admins only.
 
     Only the app process's caches are listed, not its render workers' (DESIGN.md §2.10). The page cache's statistics
-    are reset when it's cleared, by a load or by `DELETE caches`, so a benchmark can start from zero.
+    are reset when it's cleared, by a load or by `DELETE caches`, so a benchmark can start from zero. Each cache's
+    `kind` says which statistics it has: a field its kind lacks is left out, and null means a limit isn't set.
     """
     response.headers["Cache-Control"] = "no-store"
     page_cache: PageCache = request.app.state.page_cache
-    stats = [
-        CacheStats(name=name, hits=info.hits, misses=info.misses, maxsize=info.maxsize, size=info.currsize)
-        for name, cache in {PAGE_CACHE: page_cache, **caches.registered()}.items()
+    stats = page_cache.cache_info()
+    assert page_cache.maxentrybytes is not None  # set by `page_cache`
+    page = PageCacheStats(
+        name=PAGE_CACHE,
+        hits=stats.hits,
+        misses=stats.misses,
+        maxsize=page_cache.maxsize,
+        size=stats.currsize,
+        bytes=page_cache.currbytes,
+        maxbytes=page_cache.maxbytes,
+        maxentrybytes=page_cache.maxentrybytes,
+        rejected=page_cache.rejected,
+        largest=page_cache.largest,
+    )
+    functions = [
+        FunctionCacheStats(name=name, hits=info.hits, misses=info.misses, maxsize=info.maxsize, size=info.currsize)
+        for name, cache in caches.registered().items()
         for info in [cache.cache_info()]
     ]
-    stats[0] = stats[0].model_copy(update={"maxbytes": page_cache.maxbytes, "bytes": page_cache.currbytes})
-    return stats
+    return [page, *functions]
 
 
 @admin.delete("/caches", status_code=status.HTTP_204_NO_CONTENT)

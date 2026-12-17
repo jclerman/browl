@@ -2954,10 +2954,11 @@ page from the cache or renders and keeps it:
 - **What's kept:** a 200's body and its headers (`Content-Type`, and a panel's `X-Robots-Tag`). The headers
   `PageFrame` adds, such as the Content-Security-Policy, are added to a cached page as to any.
 - **Not kept:** any other status, redirects included; a page over 512 KiB, or a quarter of the byte limit if less
-  (`max_page_bytes`), so one page can't evict many; a page whose frame lacks the ontology's link, as `PageFrame`
-  couldn't read it (`NO_LINK`), which is rare and passing; and a page a part of which failed or will change: the code
-  that shows a part as failed calls `page_cache.not_cached`, which marks the page being rendered, through a context
-  variable that its tasks and threads share. That's a panel whose query or render failed, timed out or found no worker
+  (`max_page_bytes`), so one page can't evict many: the cache rejects it, and counts it (`LRUCache.maxentrybytes`); a
+  page whose frame lacks the ontology's link, as `PageFrame` couldn't read it (`NO_LINK`), which is rare and passing;
+  and a page a part of which failed or will change: the code that shows a part as failed calls
+  `page_cache.not_cached`, which marks the page being rendered, through a context variable that its tasks and threads
+  share. That's a panel whose query or render failed, timed out or found no worker
   free, axioms or usages shown without their annotations because those failed, a failed usage count, a Usage tab
   preparing or whose table's build failed, an individual whose types couldn't be read for its column, and a poll's page
   past the last, or a hash-IRI page's Individuals page past the last, which show the first, as the key has the page
@@ -2976,15 +2977,20 @@ page from the cache or renders and keeps it:
   `functools`' own, so a benchmark can start from zero. The route doesn't clear the cached functions below: they're
   pure, so never stale.
 
-**Cache report.** `GET api/v1/caches`, admin-only, lists the statistics of each of the app process's in-process caches
-as `functools`' `cache_info()` gives them (hits, misses, maxsize, size), with the page cache's byte limit and bytes: the
-page cache, then every module-level function cached with `browl.caches.lru_cache`, which wraps `functools`' own and
+**Cache report.** `GET api/v1/caches`, admin-only, lists the statistics of each of the app process's in-process caches:
+the page cache, then every module-level function cached with `browl.caches.lru_cache`, which wraps `functools`' own and
 registers the function under its module and qualified name, so a cache added that way is reported with no more code. The
 registry holds each wrapped function itself, so its statistics can be read, and tests can clear it. The page cache isn't
 in it, as it's each app's (`app.state.page_cache`): the route adds it. Functions cached only in child processes with a
 JVM (render workers, the OFN conversion: `browl.owlapi._java`, `browl.axioms._java` and `_converter`) keep plain
 `functools.cache`, as the app's copy would always be empty; instance caches (`cached_property`, a method's `cache`)
-aren't registered. Benchmarks read hits and misses from the route; the page cache also logs each at DEBUG.
+aren't registered. Each kind of cache has its own model, discriminated by `kind`, so a statistic a kind lacks is left
+out rather than null, and null means a limit isn't set. A function's (`FunctionCacheStats`) has what `functools`'
+`cache_info()` gives: hits, misses, maxsize (null for no limit) and size. The page cache's (`PageCacheStats`) adds its
+byte limit and bytes, its per-page cap (`maxentrybytes`), how many pages it rejected as larger (`rejected`), and its
+largest page's bytes (`largest`, a scan of the stored sizes when asked). A function with a fixed, small domain has a
+`maxsize` a few times what it's expected to hold, not none, so a report of `size` at `maxsize` shows the assumption
+broke. Benchmarks read hits and misses from the route; the page cache also logs each at DEBUG.
 
 Rendering runs in render workers (P-35), and the cache doesn't hold panels that failed, nor those whose render timed
 out or found no worker free: P-35's failure record serves failed panels, so a page reload doesn't use a worker again
@@ -3215,7 +3221,7 @@ parents and children mean.
 | `api/v1/individual/types?iri=…` | An individual's direct named types, as its hierarchy column reads them (P-47) | API |
 | `api/v1/individuals` | One page of the list of individuals; an empty page if there are none | API |
 | `api/v1/search?q=…` | One page of search results (U-10), below | API |
-| `GET api/v1/caches` | The in-process caches' statistics: hits, misses, maxsize and size of the page cache and each cached function, and the page cache's byte limit and bytes (2.10) | Admin |
+| `GET api/v1/caches` | The in-process caches' statistics, by kind (`kind`): hits, misses, maxsize and size of the page cache and each cached function, and the page cache's byte limits, bytes, rejected pages and largest page (2.10) | Admin |
 | `DELETE api/v1/caches` | Nothing (204): clears the page cache and the render failure record (P-35) | Admin |
 
 Settled in P-33:

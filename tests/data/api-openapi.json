@@ -620,74 +620,21 @@
         "type": "object"
       },
       "CacheStats": {
-        "description": "One of the app's in-process caches, with its statistics since the app started or the cache was last cleared.",
-        "properties": {
-          "bytes": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "How many bytes its entries take: the page cache's pages' bodies and headers; null for a cached function, whose entries aren't sized.",
-            "title": "Bytes"
+        "discriminator": {
+          "mapping": {
+            "function": "#/components/schemas/FunctionCacheStats",
+            "page": "#/components/schemas/PageCacheStats"
           },
-          "hits": {
-            "description": "How many lookups found an entry.",
-            "title": "Hits",
-            "type": "integer"
-          },
-          "maxbytes": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The most bytes its entries take in all; null if it has no byte limit, as a cached function hasn't.",
-            "title": "Maxbytes"
-          },
-          "maxsize": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The most entries it keeps; null if it has no limit, 0 if it's off.",
-            "title": "Maxsize"
-          },
-          "misses": {
-            "description": "How many didn't.",
-            "title": "Misses",
-            "type": "integer"
-          },
-          "name": {
-            "description": "The cache's name: \"page\" for the page cache, else the cached function's module and name, such as \"browl.static._digest\".",
-            "title": "Name",
-            "type": "string"
-          },
-          "size": {
-            "description": "How many entries it has.",
-            "title": "Size",
-            "type": "integer"
-          }
+          "propertyName": "kind"
         },
-        "required": [
-          "name",
-          "hits",
-          "misses",
-          "maxsize",
-          "size"
-        ],
-        "title": "CacheStats",
-        "type": "object"
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/FunctionCacheStats"
+          },
+          {
+            "$ref": "#/components/schemas/PageCacheStats"
+          }
+        ]
       },
       "ClassAssertion": {
         "description": "An individual is an instance of a class expression.",
@@ -2171,6 +2118,59 @@
           "value"
         ],
         "title": "FacetRestriction",
+        "type": "object"
+      },
+      "FunctionCacheStats": {
+        "description": "A cached function, with its cache's statistics since the app started or was cleared.",
+        "properties": {
+          "hits": {
+            "description": "How many calls found a result.",
+            "title": "Hits",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "function",
+            "default": "function",
+            "description": "Always `function`.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "maxsize": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The most results it keeps; null if it has no limit.",
+            "title": "Maxsize"
+          },
+          "misses": {
+            "description": "How many didn't.",
+            "title": "Misses",
+            "type": "integer"
+          },
+          "name": {
+            "description": "The cached function's module and name, such as \"browl.static._digest\".",
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "description": "How many results it has.",
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "hits",
+          "misses",
+          "maxsize",
+          "size"
+        ],
+        "title": "FunctionCacheStats",
         "type": "object"
       },
       "FunctionalDataProperty": {
@@ -3976,6 +3976,96 @@
         "title": "OtherAxiom",
         "type": "object"
       },
+      "PageCacheStats": {
+        "description": "The page cache, with its statistics since the app started or it was last cleared.",
+        "properties": {
+          "bytes": {
+            "description": "How many bytes its pages take: their bodies and headers.",
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "hits": {
+            "description": "How many lookups found a page.",
+            "title": "Hits",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "page",
+            "default": "page",
+            "description": "Always `page`.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "largest": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many bytes its largest page takes; null if it has none.",
+            "title": "Largest"
+          },
+          "maxbytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The most bytes its pages take in all; null if it has no byte limit.",
+            "title": "Maxbytes"
+          },
+          "maxentrybytes": {
+            "description": "The most bytes one page takes; a larger page isn't kept.",
+            "title": "Maxentrybytes",
+            "type": "integer"
+          },
+          "maxsize": {
+            "description": "The most pages it keeps; 0 if it's off.",
+            "title": "Maxsize",
+            "type": "integer"
+          },
+          "misses": {
+            "description": "How many didn't.",
+            "title": "Misses",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Always \"page\".",
+            "title": "Name",
+            "type": "string"
+          },
+          "rejected": {
+            "description": "How many pages weren't kept as larger than `maxentrybytes`.",
+            "title": "Rejected",
+            "type": "integer"
+          },
+          "size": {
+            "description": "How many pages it has.",
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "hits",
+          "misses",
+          "maxsize",
+          "size",
+          "bytes",
+          "maxbytes",
+          "maxentrybytes",
+          "rejected",
+          "largest"
+        ],
+        "title": "PageCacheStats",
+        "type": "object"
+      },
       "Page_HierarchyNode_": {
         "description": "One page of a paged route's items.",
         "properties": {
@@ -4974,7 +5064,7 @@
         ]
       },
       "get": {
-        "description": "Return the statistics of the app's in-process caches: the page cache, then cached functions by name. Admins only.\n\nOnly the app process's caches are listed, not its render workers' (DESIGN.md \u00a72.10). The page cache's statistics\nare reset when it's cleared, by a load or by `DELETE caches`, so a benchmark can start from zero.",
+        "description": "Return the statistics of the app's in-process caches: the page cache, then cached functions by name. Admins only.\n\nOnly the app process's caches are listed, not its render workers' (DESIGN.md \u00a72.10). The page cache's statistics\nare reset when it's cleared, by a load or by `DELETE caches`, so a benchmark can start from zero. Each cache's\n`kind` says which statistics it has: a field its kind lacks is left out, and null means a limit isn't set.",
         "operationId": "cache_stats__browl_api_v1_caches_get",
         "responses": {
           "200": {

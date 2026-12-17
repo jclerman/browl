@@ -116,28 +116,48 @@ class LRUCache[K: Hashable, V]:
         maxsize: The most entries it keeps; 0 keeps none.
         maxbytes: The most bytes its values take in all, as `sizeof` gives them; None for no limit. It evicts the least
             recently used values until both limits hold.
-        sizeof: A value's size in bytes; needed with `maxbytes`.
+        sizeof: A value's size in bytes; needed with `maxbytes` or `maxentrybytes`.
+        maxentrybytes: The most bytes one value takes, as `sizeof` gives it; None for no limit. A larger value isn't
+            kept, and counts as rejected (`rejected`).
 
     Raises:
-        ValueError: `maxbytes` without `sizeof`.
+        ValueError: `maxbytes` or `maxentrybytes` without `sizeof`.
     """
 
-    def __init__(self, maxsize: int, maxbytes: int | None = None, sizeof: Callable[[V], int] | None = None) -> None:
+    def __init__(
+        self,
+        maxsize: int,
+        maxbytes: int | None = None,
+        sizeof: Callable[[V], int] | None = None,
+        maxentrybytes: int | None = None,
+    ) -> None:
         """Start empty."""
-        if maxbytes is not None and sizeof is None:
+        if (maxbytes is not None or maxentrybytes is not None) and sizeof is None:
             raise ValueError("a byte limit needs a way to size values")
         self.maxsize = maxsize
         self.maxbytes = maxbytes
+        self.maxentrybytes = maxentrybytes
         self._sizeof = sizeof
         self._entries: OrderedDict[K, tuple[V, int]] = OrderedDict()
         self._bytes = 0
         self._hits = 0
         self._misses = 0
+        self._rejected = 0
 
     @property
     def currbytes(self) -> int:
         """Return how many bytes its values take, as `sizeof` gives them; 0 without it."""
         return self._bytes
+
+    @property
+    def rejected(self) -> int:
+        """Return how many values it didn't keep as larger than `maxentrybytes`."""
+        return self._rejected
+
+    @property
+    def largest(self) -> int | None:
+        """Return the bytes of its largest value, as `sizeof` gives it; None if it's empty."""
+        return max((size for _, size in self._entries.values()), default=None)
 
     def get(self, key: K) -> V | None:
         """Return a key's value, as most recently used, counting a hit; None if it has none, counting a miss."""
@@ -152,11 +172,15 @@ class LRUCache[K: Hashable, V]:
     def put(self, key: K, value: V) -> None:
         """Keep a key's value, as most recently used, evicting the least recently used past `maxsize` or `maxbytes`.
 
-        A value larger than `maxbytes` alone evicts every other, and isn't kept.
+        A value larger than `maxentrybytes` isn't kept, and counts as rejected; one larger than `maxbytes` alone evicts
+        every other, and isn't kept.
         """
         if self.maxsize <= 0:
             return
         size = 0 if self._sizeof is None else self._sizeof(value)
+        if self.maxentrybytes is not None and size > self.maxentrybytes:
+            self._rejected += 1
+            return
         old = self._entries.pop(key, None)
         if old is not None:
             self._bytes -= old[1]
@@ -170,7 +194,7 @@ class LRUCache[K: Hashable, V]:
     def cache_clear(self) -> None:
         """Remove every entry, and reset the statistics, as `functools`' `cache_clear()` does."""
         self._entries.clear()
-        self._bytes = self._hits = self._misses = 0
+        self._bytes = self._hits = self._misses = self._rejected = 0
 
     def cache_info(self) -> CacheInfo:
         """Return its statistics, with `functools`' fields: entries, not bytes (`currbytes`)."""

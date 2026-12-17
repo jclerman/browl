@@ -4,9 +4,9 @@
 from the cache, or renders it and keeps it. The key gains, from the request, the frame's ontology link
 (`browl.pages.PageFrame`) and per-user part (`browl.pages.frame_role`), and the app's root path.
 
-A page isn't kept unless it's a 200 of at most `max_page_bytes` with a body, its frame has the ontology's link, and
-nothing while it rendered called `not_cached`: a panel that failed, or a Usage tab still preparing, shows what
-changes before the next load.
+A page isn't kept unless it's a 200 with a body, its frame has the ontology's link, and nothing while it rendered
+called `not_cached`: a panel that failed, or a Usage tab still preparing, shows what changes before the next load. The
+cache itself rejects a page larger than `max_page_bytes`, and counts it.
 """
 
 import logging
@@ -65,12 +65,12 @@ def page_size(page: CachedPage) -> int:
 def page_cache(settings: Settings) -> PageCache:
     """Return a new page cache, of `PAGE_CACHE_SIZE` entries and `PAGE_CACHE_MAX_MB` MiB, if that isn't 0."""
     maxbytes = settings.page_cache_max_mb * 1024 * 1024 or None
-    return PageCache(settings.page_cache_size, maxbytes, page_size)
+    return PageCache(settings.page_cache_size, maxbytes, page_size, max_page_bytes(maxbytes))
 
 
-def max_page_bytes(cache: PageCache) -> int:
-    """Return the largest page a page cache keeps: `MAX_CACHED_PAGE_BYTES`, or a quarter of its byte limit if less."""
-    return MAX_CACHED_PAGE_BYTES if cache.maxbytes is None else min(MAX_CACHED_PAGE_BYTES, cache.maxbytes // 4)
+def max_page_bytes(maxbytes: int | None) -> int:
+    """Return the largest page a page cache of this byte limit keeps: `MAX_CACHED_PAGE_BYTES`, or a quarter if less."""
+    return MAX_CACHED_PAGE_BYTES if maxbytes is None else min(MAX_CACHED_PAGE_BYTES, maxbytes // 4)
 
 
 def not_cached() -> None:
@@ -119,9 +119,7 @@ async def cached_page(request: Request, key: Hashable, render: Callable[[], Awai
         and hasattr(response, "body")  # not a streamed response
         and link is not NO_LINK  # else the frame lacks the ontology's name
     ):
-        page = CachedPage(bytes(response.body), list(response.raw_headers))
-        if page_size(page) <= max_page_bytes(cache):
-            cache.put(key, page)
+        cache.put(key, CachedPage(bytes(response.body), list(response.raw_headers)))
     return response
 
 
