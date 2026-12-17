@@ -186,7 +186,7 @@ class PageCacheStats(Documented, BaseModel):
         maxbytes: The most bytes its pages take in all; null if it has no byte limit.
         maxentrybytes: The most bytes one page takes; a larger page isn't kept.
         rejected: How many pages weren't kept as larger than `maxentrybytes`.
-        largest: How many bytes its largest page takes; null if it has none.
+        largest: How many bytes its largest page takes; null if it's empty.
     """
 
     model_config = ConfigDict(frozen=True)

@@ -4005,7 +4005,7 @@
                 "type": "null"
               }
             ],
-            "description": "How many bytes its largest page takes; null if it has none.",
+            "description": "How many bytes its largest page takes; null if it's empty.",
             "title": "Largest"
           },
           "maxbytes": {
