@@ -185,7 +185,7 @@ class PageCacheStats(Documented, BaseModel):
         bytes: How many bytes its pages take: their bodies and headers.
         maxbytes: The most bytes its pages take in all; null if it has no byte limit.
         maxentrybytes: The most bytes one page takes; a larger page isn't kept.
-        rejected: How many pages weren't kept as larger than `maxentrybytes`.
+        rejected: How many times a page wasn't kept as larger than `maxentrybytes`; each request for one counts.
         largest: How many bytes its largest page takes; null if it's empty.
     """
 

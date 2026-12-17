@@ -2987,10 +2987,10 @@ JVM (render workers, the OFN conversion: `browl.owlapi._java`, `browl.axioms._ja
 aren't registered. Each kind of cache has its own model, discriminated by `kind`, so a statistic a kind lacks is left
 out rather than null, and null means a limit isn't set. A function's (`FunctionCacheStats`) has what `functools`'
 `cache_info()` gives: hits, misses, maxsize (null for no limit) and size. The page cache's (`PageCacheStats`) adds its
-byte limit and bytes, its per-page cap (`maxentrybytes`), how many pages it rejected as larger (`rejected`), and its
-largest page's bytes (`largest`, a scan of the stored sizes when asked). A function with a fixed, small domain has a
-`maxsize` a few times what it's expected to hold, not none, so a report of `size` at `maxsize` shows the assumption
-broke. Benchmarks read hits and misses from the route; the page cache also logs each at DEBUG.
+byte limit and bytes, its per-page cap (`maxentrybytes`), how many times it rejected a page as larger (`rejected`, each
+request counting), and its largest page's bytes (`largest`, a scan of the stored sizes when asked). A function with a
+fixed, small domain has a `maxsize` a few times what it's expected to hold, not none, so a report of `size` at `maxsize`
+shows the assumption broke. Benchmarks read hits and misses from the route; the page cache also logs each at DEBUG.
 
 Rendering runs in render workers (P-35), and the cache doesn't hold panels that failed, nor those whose render timed
 out or found no worker free: P-35's failure record serves failed panels, so a page reload doesn't use a worker again

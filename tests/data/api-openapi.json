@@ -4041,7 +4041,7 @@
             "type": "string"
           },
           "rejected": {
-            "description": "How many pages weren't kept as larger than `maxentrybytes`.",
+            "description": "How many times a page wasn't kept as larger than `maxentrybytes`; each request for one counts.",
             "title": "Rejected",
             "type": "integer"
           },

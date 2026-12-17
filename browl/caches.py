@@ -151,7 +151,7 @@ class LRUCache[K: Hashable, V]:
 
     @property
     def rejected(self) -> int:
-        """Return how many values it didn't keep as larger than `maxentrybytes`."""
+        """Return how many times it didn't keep a value as larger than `maxentrybytes`: each `put` counts."""
         return self._rejected
 
     @property
