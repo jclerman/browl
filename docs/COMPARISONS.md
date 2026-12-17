@@ -17,6 +17,7 @@ Versions compared:
 | browl | `4255fad`, `main` on 2026-12-14 (0.2.1 plus 2 commits) | Every row and measurement, except those below |
 | | `05ef040`, `main` on 2026-12-15 (0.2.1 plus 3 commits) | P2, regraded after P-55; D9, E14 and P6, graded on 2026-12-15 |
 | | `b62f2f8`, `main` on 2026-12-16 (0.2.1 plus 8 commits) | D4 and E9, regraded on 2026-12-16 after P-61 and P-39 |
+| | `b702d22`, `main` on 2026-12-17 (0.2.1 plus 13 commits) | E3, E13, E14, H1, H4, P1, P2, P4 and P6, rechecked on 2026-12-17 after P-57, P-58, the tree restyle and P-21; grades unchanged |
 | OLS4 | `972777b`, `main` on 2026-12-14 (its `:dev` images) | Everything |
 | BioPortal | — | To come with S-5c |
 
@@ -144,7 +145,9 @@ Screenshots and the accessibility audit's results are in `research/S-5/grading/`
 [^11]: Pizza: browl shows CheeseTopping's label CoberturaDeQueijo tagged pt, and Country's comment tagged en. OLS4 shows
     only the values in the language chosen in its menu (en or pt), without tags: in en, CheeseyPizza, whose only label
     is in pt, shows its local name, pizza_CheeseyPizza. Unlabeled annotation properties show as IRIs
-    (`http://www.w3.org/2000/01/rdf-schema#comment`).
+    (`http://www.w3.org/2000/01/rdf-schema#comment`). Rechecked at `b702d22` on Uberon heart: since P-57, a property's
+    values past the fifth fold into a native `<details>` ("19 more values") when there are more than seven, still in the
+    page, without JavaScript, and in the API, so every value is still shown.
 
 [^12]: Uberon heart: browl shows the definition's cross-references and each synonym's source in boxes on the value's
     line. OLS4 shows them on hovering over an icon after the value
@@ -201,7 +204,9 @@ Screenshots and the accessibility audit's results are in `research/S-5/grading/`
     imports only from other ontologies it serves
     ([`OntologyPage.tsx`](https://github.com/EBISPOT/ols4/blob/972777b/frontend/src/pages/ontologies/OntologyPage.tsx));
     for pizza it counts 1,930 classes while listing 99. browl shows counts of entities, axioms and triples, "Reasoner:
-    None", and imports (O4).
+    None", and imports (O4). Rechecked at `b702d22` ([home page](../research/S-5/grading/browl-e13-home-b702d22.png)): P-57 sets the
+    panels in two columns and folds long lists, P-58 links Uberon's `xsd:anyURI` values (its homepage and bug
+    database), and P-61 adds the Download line (D4).
 
 [^22]: Uberon declares `dcterms:license <http://creativecommons.org/licenses/by/3.0/>`. browl's home page lists it in
     its Annotations panel, labeled "license" (the property's label), in alphabetical order with the others; the API
@@ -213,9 +218,9 @@ Screenshots and the accessibility audit's results are in `research/S-5/grading/`
     as a plain field; S-5b's config has none, and OLS4's frontend has no code that shows one (`frontend/src` mentions a
     license only in the footer's link to EBI's licensing). ◐ for both: the license is shown and returned, but labeled as
     such only because the property's label says "license"; neither tool recognizes it as the license (singling it out,
-    or finding it under `dc:rights` or `cc:license` too), which ● needs. browl's `main` after the version graded lists
-    `dcterms:license` among the annotations shown first (P-57, `db85d2d`); it's still one annotation among the others,
-    so the grade stands.
+    or finding it under `dc:rights` or `cc:license` too), which ● needs. Rechecked at `b702d22`: P-57 lists
+    `dcterms:license` among the annotations shown first, and P-58's links don't change it; it's still one annotation
+    among the others, so the grade stands.
 
 ### Hierarchies and navigation
 
@@ -231,7 +236,8 @@ Screenshots and the accessibility audit's results are in `research/S-5/grading/`
 | <a id="h8"></a>H8 | Individuals list[^30] | A list of every named individual, by name. | U-18 | ● Paged list by name | ● Individuals tab, as a tree by type or a list | |
 
 [^23]: Uberon: browl's `_browl/tree/classes` and OLS4's Classes tab. browl's nodes also open without JavaScript, through
-    links (P1).
+    links (P1). Rechecked at `b702d22`, with its chevron toggles and tree lines
+    ([tree](../research/S-5/grading/browl-h1-tree-b702d22.png)): a node still opens, with JavaScript or without.
 
 [^24]: Uberon: browl shows, e.g., "organ 60 children · 3,418 descendants"; OLS4 shows one number. OLS4's subclass
     descendant counts equal browl's distinct counts (organ 3,418, anatomical structure 15,056, from `numDescendants`),
@@ -245,7 +251,8 @@ Screenshots and the accessibility audit's results are in `research/S-5/grading/`
 [^26]: browl draws each ancestor once, marking repeats "(also above)" (Uberon heart, [print
     view](../research/S-5/grading/browl-p4-print.png)), and lists the entity's children below it (pizza CheeseTopping:
     its 6). OLS4 draws heart's node 95 times, once for each path through its subclass and part_of parents, each folded,
-    so its children take a click ([screenshot](../research/S-5/grading/ols4-h4-heart-tree.jpg)).
+    so its children take a click ([screenshot](../research/S-5/grading/ols4-h4-heart-tree.jpg)). Rechecked at
+    `b702d22` ([heart](../research/S-5/grading/browl-h4-heart-b702d22.png)): the same tree, with each "(also above)" reference highlighted.
 
 [^27]: None of the S-5b ontologies has equivalent named classes, so a test ontology (A ≡ B under Top, C ⊑ A, D ⊑ B) was
     loaded into browl's pizza stack, then pizza again, and run through OLS4's `rdf2json` step (its `ols4-dataload:dev`
@@ -379,7 +386,8 @@ Screenshots and the accessibility audit's results are in `research/S-5/grading/`
 [^43]: Chromium with JavaScript off: browl's Uberon heart page, search results (193 for `heart`) and class tree all
     work, a node opening through its link; pizza's hash IRIs (`…/pizza.owl#Margherita`) need JavaScript, as U-17 allows.
     OLS4 shows only "You need to enable JavaScript to run this app."
-    ([screenshot](../research/S-5/grading/ols4-p1-no-js.png)).
+    ([screenshot](../research/S-5/grading/ols4-p1-no-js.png)). Rechecked at `b702d22`: the heart and home pages, with
+    their folded lists (native `<details>`), and a tree node opening through its link.
 
 [^44]: axe-core 4.10.2 in Chromium, on Uberon's heart page, the results for `heart` and the class tree
     ([results](../research/S-5/grading/axe-uberon.json)). browl at `4255fad` had one critical issue: the hierarchy
@@ -389,7 +397,8 @@ Screenshots and the accessibility audit's results are in `research/S-5/grading/`
     ([results](../research/S-5/grading/axe-uberon-browl-05ef040.json), [script](../research/S-5/axe_browl.py)). OLS4:
     on all three, `aria-required-children`, `aria-required-parent` (7 elements), `select-name` and `color-contrast` (10
     to 455 elements), plus `link-name` on the entity page and `scrollable-region-focusable` on the tree. OLS4 ◐, not ○:
-    it supports keyboards and screen readers, with gaps. An automated audit doesn't cover everything: the rest of
+    it supports keyboards and screen readers, with gaps. At `b702d22`, the same scan again finds nothing
+    ([results](../research/S-5/grading/axe-uberon-browl-b702d22.json)). An automated audit doesn't cover everything: the rest of
     browl's accessibility pass is P-25.
 
 [^45]: browl's navigation bar switches between automatic, light and dark
@@ -399,17 +408,20 @@ Screenshots and the accessibility audit's results are in `research/S-5/grading/`
 [^46]: Uberon heart at 390 × 844 ([browl](../research/S-5/grading/browl-p4-phone.png),
     [OLS4](../research/S-5/grading/ols4-p4-phone.jpg)), and with print styles at A4 width: browl's page is 2,989 px tall
     ([first page](../research/S-5/grading/browl-p4-print.png)), OLS4's 15,390 px, with its header, search box, 3-D
-    models and all 95 tree paths ([first page](../research/S-5/grading/ols4-p4-print.jpg)).
+    models and all 95 tree paths ([first page](../research/S-5/grading/ols4-p4-print.jpg)). At `b702d22`, browl's
+    page is 2,562 px tall in print (3 A4 pages; [first page](../research/S-5/grading/browl-p4-print-b702d22.png)), and needs no sideways
+    scrolling at 390 px ([phone](../research/S-5/grading/browl-p4-phone-b702d22.png)).
 
 [^47]: Pizza: with browl's default ranking (en, then untagged), CheeseyPizza shows its pt label, PizzaComQueijo, as
     nothing ranks higher. OLS4's menu offers en and pt, and in en shows local names where labels are only in pt (E3).
 
 [^48]: Uberon's heart (`/purl.obolibrary.org/obo/UBERON_0000948` on browl) and home page, on both. browl's pages have a
     title, but no JSON-LD, microdata, RDFa or meta description; `/robots.txt` and `/sitemap.xml` return 404, and its
-    source (`git grep` at `05ef040` and at `db85d2d`, today's `main`) has no sitemap or schema.org markup, only
-    `noindex` on search results, admin pages, panels htmx loads, and pages also at another URL. Its pages are rendered
-    on the server, so a crawler that follows links reads them without running JavaScript. OLS4 serves every URL the same
-    HTML shell (title "Ontology Lookup Service (OLS)", an empty `#root`), `/sitemap.xml` included, with status 200; its
+    source (`git grep` at `05ef040`, and again at `b702d22`, where `/robots.txt` and `/sitemap.xml` still return 404)
+    has no sitemap or schema.org markup, only `noindex` on search results, admin pages, panels htmx loads, and pages
+    also at another URL. Its pages are rendered on the server, so a crawler that follows links reads them without
+    running JavaScript. OLS4 serves every URL the same HTML shell (title "Ontology Lookup Service (OLS)", an empty
+    `#root`), `/sitemap.xml` included, with status 200; its
     [`robots.txt`](https://github.com/EBISPOT/ols4/blob/972777b/frontend/public/robots.txt) allows everything. Rendered
     in Chromium (Playwright), heart's page gets the title `UBERON:0000948` and its definition as the meta description,
     from react-helmet
@@ -549,8 +561,8 @@ timed separately, to show where each approach is faster:
 - **Deferred work is timed, not hidden.** Content either tool loads after the page, such as browl's Usage count and
   OLS4's tree, is timed as its own metric, so deferring work doesn't make a page look faster than it is.
 - **Cold and warm.** Cold is the first view of each page after the stacks start; warm repeats the same pages. browl
-  has no page cache yet (P-21), so its warm figures reflect only the store's and the operating system's caches, and
-  are the baseline for measuring the cache's effect.
+  was measured at `4255fad`, before its page cache (P-21) landed, so its warm figures reflect only the store's and the
+  operating system's caches, and are the baseline for measuring the cache's effect.
 - **One visitor and many.** Each page is timed with one browser alone, then with others loading pages at the same
   time.
 - **Same entities.** Both tools load the same classes: S-5a's hub classes and a random sample from a fixed seed.
