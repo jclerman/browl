@@ -14,7 +14,6 @@ name in backticks, in parentheses, as in "(`browl.axioms.MAX_AXIOMS`)", or follo
 "(DESIGN.md §2.8, Usage)" or "(A-4)".
 """
 
-import functools
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -23,6 +22,8 @@ from docstring_parser import Docstring, DocstringStyle, parse
 from pydantic import GetJsonSchemaHandler
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema
+
+from browl import caches
 
 _NAME = r"`(?:[A-Za-z_]\w*\.)+[A-Za-z_]\w*`|`_?[A-Z][A-Z0-9]*_[A-Z0-9_]*`"
 """A Python name in backticks that only browl's developers can follow: a dotted name, or a constant's."""
@@ -52,7 +53,7 @@ def public_text(text: str) -> str:
     return _LINE_BREAK.sub(" ", text).strip()
 
 
-@functools.cache
+@caches.lru_cache(maxsize=512)  # browl's documented classes and their bases: about 130
 def _docstring(cls: type) -> Docstring | None:
     """Return a class's own docstring, parsed, if it has one."""
     doc = cls.__dict__.get("__doc__")

@@ -133,8 +133,17 @@ class LocalRenderer(Renderer):
 
 
 def make_settings(**overrides: object) -> Settings:
-    """Return settings for tests: authentication off, DATA_DIR from the environment, and any overrides."""
-    defaults = {"BASE_URL": f"{TEST_URL}/", "AUTH_DISABLED": True, "DATA_DIR": os.environ["DATA_DIR"]}
+    """Return settings for tests: authentication off, DATA_DIR from the environment, and any overrides.
+
+    The page cache is off, as many tests change what a page shows (with `monkeypatch`) between requests for it, without
+    a load; `tests/test_page_cache.py` turns it on.
+    """
+    defaults = {
+        "BASE_URL": f"{TEST_URL}/",
+        "AUTH_DISABLED": True,
+        "DATA_DIR": os.environ["DATA_DIR"],
+        "PAGE_CACHE_SIZE": 0,
+    }
     return Settings.model_validate(defaults | overrides)
 
 

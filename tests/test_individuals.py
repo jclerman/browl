@@ -347,6 +347,20 @@ def test_hash_page_numbers(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> Non
         assert client.get("/_browl/hash", params={**params, "page": "3"}).status_code == 404
 
 
+def test_hash_pages_past_last_not_cached(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a page past the last on a page with the hash-IRI script, which shows the first, isn't cached.
+
+    So a crawler walking `page=` doesn't fill the page cache.
+    """
+    monkeypatch.setattr(browl.individuals, "PAGE_MEMBERS", 1)
+    app = make_app(PAGE_CACHE_SIZE=10)
+    with TestClient(app) as client:
+        run(client, app, entities=HASHED, types=HASHED_TYPES)
+        for page in ("2", "3", "4"):
+            assert client.get(f"/h?tab=individuals&page={page}").status_code == 200
+        assert app.state.page_cache.cache_info().currsize == 1
+
+
 def test_fallback_url_tab(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check a class's Individuals tab at its fallback URL: its pager's links keep `iri=`."""
     monkeypatch.setattr(browl.individuals, "PAGE_MEMBERS", 1)

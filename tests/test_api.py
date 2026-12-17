@@ -39,6 +39,7 @@ from browl.derived import EntityType
 from browl.hierarchy_column import IndividualTypes
 from browl.jobs import STATE_DB, JobState, Stage
 from browl.overview import ReadAxioms
+from browl.page_cache import MAX_CACHED_PAGE_BYTES
 from browl.pages import CONTENT_SECURITY_POLICY, RETRY_AFTER_S
 from browl.rdf import IRI, RDFS
 from browl.render import FailureKey, Panel
@@ -273,6 +274,8 @@ def test_openapi(client: TestClient) -> None:
     assert "manchester" in models["SubClassOf"]["properties"]
     assert "axiom_type" in models["OtherAxiom"]["properties"]
     assert {"class", "object-property"} <= set(models["EntityType"]["enum"])
+    kinds_of_cache = {models[name]["properties"]["kind"]["const"] for name in ("FunctionCacheStats", "PageCacheStats")}
+    assert kinds_of_cache == {"function", "page"}
     api_enums = [models[api.__name__]["enum"] for api in API_ENUMS]
     assert all(re.fullmatch(r"[a-z]+(-[a-z]+)*", value) for values in api_enums for value in values), api_enums
     assert schema["components"]["securitySchemes"]["HTTPBearer"]["scheme"] == "bearer"
@@ -1474,7 +1477,7 @@ def test_search_bad_query(client: TestClient) -> None:
 def test_clear_caches(secured: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that an admin, by session from this site or by token, clears the page cache and the failure record."""
     cleared: list[None] = []
-    monkeypatch.setattr(browl.api, "clear_page_cache", lambda: cleared.append(None))
+    monkeypatch.setattr(browl.api, "clear_page_cache", lambda _: cleared.append(None))
     failures = secured.app.state.renderer.failures  # type: ignore[attr-defined]
     key = FailureKey(1, HASH, Panel.OVERVIEW)
 
@@ -1495,7 +1498,43 @@ def test_clear_caches(secured: TestClient, data_dir: Path, monkeypatch: pytest.M
     assert clear({"Authorization": f"Bearer {token}", "Sec-Fetch-Site": "cross-site"}) == 204
     assert clear({"Authorization": f"Bearer {new_token()}"}) == 401
     assert len(cleared) == 2
-    assert secured.get(f"{API}/caches", headers={"Authorization": f"Bearer {token}"}).status_code == 405
+    assert secured.post(f"{API}/caches", headers={"Authorization": f"Bearer {token}"}).status_code == 405
+
+
+def test_cache_stats(secured: TestClient, data_dir: Path) -> None:
+    """Check that an admin gets the caches' statistics: the page cache first, then the registered functions by name."""
+    assert secured.get(f"{API}/caches").status_code == 401
+    sign_in(secured, data_dir, "someone@example.org")
+    assert secured.get(f"{API}/caches", headers=SAME_SITE).status_code == 403
+    sign_in(secured, data_dir, SEED)
+    response = secured.get(f"{API}/caches", headers=SAME_SITE)
+    assert response.status_code == 200
+    stats = response.json()
+    page = {
+        "kind": "page",
+        "name": "page",
+        "hits": 0,
+        "misses": 0,
+        "maxsize": 0,
+        "size": 0,
+        "bytes": 0,
+        "maxbytes": 64 * 1024 * 1024,
+        "maxentrybytes": MAX_CACHED_PAGE_BYTES,
+        "rejected": 0,
+        "largest": None,
+    }
+    assert stats[0] == page  # off in tests
+    function = {"kind", "name", "hits", "misses", "maxsize", "size"}
+    assert {each["kind"] for each in stats[1:]} == {"function"}
+    assert all(each.keys() == function for each in stats[1:])  # no page cache fields, not even null
+    names = [each["name"] for each in stats[1:]]
+    assert names == sorted(names)
+    # Static files are hashed on startup, and pages link them.
+    digest = next(each for each in stats if each["name"] == "browl.static._digest")
+    assert digest["maxsize"] == 256 and digest["size"] > 0
+    assert next(each for each in stats if each["name"] == "browl.precache.keys.schema_key")["maxsize"] == 1
+    assert {"browl.urls._normalize_host", "browl.documented._docstring", "browl.precache.keys.code_key"} <= set(names)
+    assert not {name for name in names if name.startswith(("browl.owlapi.", "browl.axioms."))}  # render workers'
 
 
 def test_clear_caches_token(secured: TestClient, data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:

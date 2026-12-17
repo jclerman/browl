@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from enum import Enum, IntEnum, auto
 from typing import NamedTuple
 
+from browl import caches
 from browl.derived import PROPERTY_TYPES, EntityType, UsageRootKind
 from browl.fuseki import SparqlError
 from browl.jobtypes import StageError
@@ -407,7 +408,7 @@ def _form(edges: set[tuple[str, _Object]]) -> _Form:
     return _Form.OTHER
 
 
-@functools.lru_cache(maxsize=4096)
+@caches.lru_cache(maxsize=4096)
 def _is_annotation(predicate: str) -> bool:
     """Return whether a blank node's predicate is an annotation property.
 

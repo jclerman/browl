@@ -107,7 +107,7 @@
             {%- endcall %}
           </fieldset>
           {# Sign out is a POST, so another site can't sign you out. With AUTH_DISABLED, neither link. #}
-          {% if frame.user %}
+          {% if frame.signed_in %}
           <form class="sign-out" method="post" action="{{ frame.sign_out }}"><button type="submit">Sign out</button>
           </form>
           {% elif not frame.is_admin %}

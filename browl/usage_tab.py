@@ -37,6 +37,7 @@ from browl.jobs import JobState
 from browl.links import LOOKUP_BATCH, EntityLink, read_entity_links, read_page_links
 from browl.names import sort_name
 from browl.owlapi import FragmentError
+from browl.page_cache import not_cached
 from browl.pager import page_count
 from browl.pages import link_root, read_derived
 from browl.precache.core import PREFIXES, logged_iri, sparql_file
@@ -217,6 +218,7 @@ async def _read_count(request: Request, store: UsageStore, iri: str) -> int | No
         return await count_usages(store, iri, counts)
     except (SparqlError, RDFSyntaxError):
         logger.exception("Couldn't count the usages of %s", logged_iri(iri))
+        not_cached()
         return None
 
 
@@ -262,6 +264,7 @@ async def read_usage_tab(
             pass
         except sqlite3.Error:
             logger.exception("Couldn't read the usage table for %s", logged_iri(iri))
+            not_cached()
             return UsageTab(count=None, page=page, pages=None, groups=None)
     count = table.count if table is not None else await _read_count(request, store, iri)
     if count is None:
@@ -275,7 +278,12 @@ async def read_usage_tab(
         raise PageNotFoundError(f"page {page} of {pages}")
 
     def unshown(preparing: bool = False, too_many: bool = False, table_failed: bool = False) -> UsageTab:
-        """Return the page without its usages, which can't be shown; the page says why."""
+        """Return the page without its usages, which can't be shown; the page says why.
+
+        Only a page too large to show is cached: the others failed, or change once the usage table is ready.
+        """
+        if not too_many:
+            not_cached()
         remaining = store.tables.remaining_s(store.generation) if preparing and store.tables is not None else None
         return UsageTab(
             count=count,
@@ -614,6 +622,7 @@ async def fetch_usage_fragments(store: UsageStore, iri: str, usages: Sequence[Us
         logger.error(
             "Showing usages of %s without their annotations, which couldn't be read", logged_iri(iri), exc_info=result
         )
+        not_cached()
         left_out = LeftOut.FAILED
     else:
         annotation_triples = result

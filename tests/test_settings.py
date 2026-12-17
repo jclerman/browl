@@ -26,7 +26,8 @@ DEFAULTS = [
     ("name_properties", ["rdfs:label"]),
     ("language_ranking", ["en", UNTAGGED]),
     ("extra_prefixes", {}),
-    ("page_cache_size", 100),
+    ("page_cache_size", 2000),
+    ("page_cache_max_mb", 64),
     ("reasoner_timeout_s", 3600),
     ("reasoner_max_heap", "8g"),
     ("materialize_properties", []),
@@ -198,8 +199,8 @@ def test_load_settings_warns_without_sandbox(
 @pytest.mark.parametrize(
     ("variables", "expected"),
     [
-        ({"page_cache_size": "7"}, 100),
-        ({"Page_Cache_Size": "7"}, 100),
+        ({"page_cache_size": "7"}, 2000),
+        ({"Page_Cache_Size": "7"}, 2000),
         ({"page_cache_size": "7", "PAGE_CACHE_SIZE": "8"}, 8),
     ],
 )
@@ -241,6 +242,7 @@ def test_only_uppercase_env_names_are_read(
         ("MATERIALIZE_PROPERTIES", '["BFO_0000050", "urn:x:p"]', "not absolute IRIs or CURIEs: BFO_0000050$"),
         ("MATERIALIZE_PROPERTIES", '["urn:x:p", "urn:x:p"]', f"{DUPLICATES}: urn:x:p$"),
         ("PAGE_CACHE_SIZE", "-1", "greater than or equal to 0"),
+        ("PAGE_CACHE_MAX_MB", "-1", "greater than or equal to 0"),
         ("MAX_UPLOAD_BYTES", "0", "greater than 0"),
         ("MAX_DOWNLOAD_STREAMS", "0", "greater than 0"),
         ("REASONER_TIMEOUT_S", "0", "greater than 0"),

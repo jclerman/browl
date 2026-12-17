@@ -26,16 +26,18 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 import browl
-from browl import derived
+from browl import caches, derived
 from browl.admin import with_root_server
 from browl.api_models import (
     API_TITLE,
     AnnotationsPanel,
     AxiomCountKind,
+    CacheStats,
     CommonMatch,
     EntityAxioms,
     EntityHeader,
     EntityType,
+    FunctionCacheStats,
     HierarchyNode,
     Individual,
     IndividualTypes,
@@ -43,6 +45,7 @@ from browl.api_models import (
     MatchedBy,
     Ontology,
     Page,
+    PageCacheStats,
     Parents,
     PropertyRef,
     SearchPage,
@@ -81,12 +84,12 @@ from browl.links import entity_name, read_entity_links
 from browl.loading import dataset_name
 from browl.names import name_properties, normalize
 from browl.overview import read_annotations_panel, read_axioms_panel, read_equivalents
+from browl.page_cache import PageCache, clear_page_cache
 from browl.pager import page_count
 from browl.pages import (
     API_PATH,
     TREES,
     TreePage,
-    clear_page_cache,
     is_api,
     is_under_any,
     links_root,
@@ -128,6 +131,9 @@ MAX_SEARCH_PROPERTIES = 100
 
 MAX_PAGE = 1_000_000_000
 """The largest `page` any paged route takes: far past any ontology's last, but small enough to keep offsets in range."""
+
+PAGE_CACHE = "page"
+"""The page cache's name in the caches' statistics (`cache_stats`)."""
 
 UNGATED_PATHS = ("info", "docs", "openapi.json")
 """The routes under `VERSION_PATH` the site gate lets through while no ontology is ready."""
@@ -649,7 +655,39 @@ async def search(
 
 
 admin = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Admin"], dependencies=[Depends(require_admin_access)])
-"""The routes only admins may use, which change state (§2.13)."""
+"""The routes only admins may use: those that change state, and the caches' statistics (§2.13)."""
+
+
+@admin.get("/caches")
+async def cache_stats(request: Request, response: Response) -> list[CacheStats]:
+    """Return the statistics of the app's in-process caches: the page cache, then cached functions by name. Admins only.
+
+    Only the app process's caches are listed, not its render workers' (DESIGN.md §2.10). The page cache's statistics
+    are reset when it's cleared, by a load or by `DELETE caches`, so a benchmark can start from zero. Each cache's
+    `kind` says which statistics it has: a field its kind lacks is left out, and null means a limit isn't set.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    page_cache: PageCache = request.app.state.page_cache
+    stats = page_cache.cache_info()
+    assert page_cache.maxentrybytes is not None  # set by `page_cache`
+    page = PageCacheStats(
+        name=PAGE_CACHE,
+        hits=stats.hits,
+        misses=stats.misses,
+        maxsize=page_cache.maxsize,
+        size=stats.currsize,
+        bytes=page_cache.currbytes,
+        maxbytes=page_cache.maxbytes,
+        maxentrybytes=page_cache.maxentrybytes,
+        rejected=page_cache.rejected,
+        largest=page_cache.largest,
+    )
+    functions = [
+        FunctionCacheStats(name=name, hits=info.hits, misses=info.misses, maxsize=info.maxsize, size=info.currsize)
+        for name, cache in caches.registered().items()
+        for info in [cache.cache_info()]
+    ]
+    return [page, *functions]
 
 
 @admin.delete("/caches", status_code=status.HTTP_204_NO_CONTENT)
@@ -659,7 +697,7 @@ async def clear_caches(request: Request) -> None:
     In case a page is ever cached in a bad state, or a panel's rendering failed for a reason since fixed (DESIGN.md
     §2.10). A load clears both anyway.
     """
-    clear_page_cache()
+    clear_page_cache(request.app)
     renderer: Renderer = request.app.state.renderer
     renderer.failures.clear()
     logger.info("Cleared the page cache and the render failure record, for %s", requester(request))

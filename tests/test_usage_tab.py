@@ -25,6 +25,7 @@ import browl.usage_tables
 import browl.usages
 from browl import nesting, owl, usage_axioms
 from browl.axioms import LeftOut, axioms_about, convert_axioms, entity_axioms, fetch_fragment, is_declaration
+from browl.caches import LRUCache
 from browl.derived import UsageRootKind
 from browl.frames import frame_groups
 from browl.fuseki import CONSTRUCT_MAX_BYTES, FusekiClient
@@ -32,6 +33,7 @@ from browl.jobs import JobContext, Stage
 from browl.links import EntityLink
 from browl.loading import dataset_name
 from browl.owlapi import ntriples_ontology
+from browl.page_cache import PageCache
 from browl.pager import PageLink, Pager
 from browl.pages import templates
 from browl.precache.stage import pre_cache
@@ -887,6 +889,57 @@ def test_annotations_query_fails(
     assert note in page.text
     [record] = [record for record in caplog.records if record.name == "browl.usage_tab"]
     assert record.levelname == level
+
+
+@pytest.fixture
+def page_cache(client: TestClient) -> Iterator[PageCache]:
+    """Give the client's app a page cache of 10 pages for the test, then put its own back (by hand: `usage_table`)."""
+    state: Any = client.app.state
+    kept, state.page_cache = state.page_cache, LRUCache(10)
+    try:
+        yield state.page_cache
+    finally:
+        state.page_cache = kept
+
+
+def test_not_cached_table_failure(client: TestClient, monkeypatch: pytest.MonkeyPatch, page_cache: PageCache) -> None:
+    """Check that a panel whose usage table failed to read isn't cached, and one that's read is."""
+    real = browl.usage_tab.read_table_page
+
+    async def fail(*args: object) -> None:
+        raise sqlite3.DatabaseError("disk gone")
+
+    monkeypatch.setattr(browl.usage_tab, "read_table_page", fail)
+    assert MESSAGE in panel(client, "Animal").text
+    assert page_cache.cache_info().currsize == 0
+    monkeypatch.setattr(browl.usage_tab, "read_table_page", real)
+    panel(client, "Animal")
+    assert page_cache.cache_info().currsize == 1
+
+
+@pytest.mark.parametrize(
+    ("error", "kept"),
+    [(browl.fuseki.SparqlError("no luck"), 0), (browl.fuseki.ResultTooLargeError("too long"), 1)],
+    ids=["failed", "too-large"],
+)
+def test_not_cached_annotations_failed(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, page_cache: PageCache, error: Exception, kept: int
+) -> None:
+    """Check that a panel whose usages' annotations failed isn't cached, but one whose are too many is."""
+
+    def fail() -> bytes:
+        raise error
+
+    answer_annotations(monkeypatch, fail)
+    assert panel(client, "Animal").status_code == 200
+    assert page_cache.cache_info().currsize == kept
+
+
+def test_too_large_cached(client: TestClient, monkeypatch: pytest.MonkeyPatch, page_cache: PageCache) -> None:
+    """Check that a panel whose usages are too large to show is cached: it stays so until the next load."""
+    monkeypatch.setattr(browl.usage_tab, "MAX_FRAGMENT_ANNOTATIONS", 0)
+    assert TOO_LARGE in panel(client, "Fungus").text
+    assert page_cache.cache_info().currsize == 1
 
 
 def test_unlisted(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

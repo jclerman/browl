@@ -39,6 +39,7 @@ from browl.admins import AdminStore
 from browl.derived import DerivedReader, NotCurrentError
 from browl.fuseki import FusekiClient, dataset_graphs, ping
 from browl.jobs import STATE_DB, JobContext, JobRunner, JobState, Stage, StageFunction
+from browl.page_cache import page_cache
 from browl.pages import API_PATH, LOAD_PROGRESS_PATH, PageFrame, SiteGate, derived_not_current
 from browl.prctl import forbid_inspection
 from browl.precache import keys as precache_keys
@@ -240,6 +241,7 @@ def create_app(
     app.state.admins = AdminStore(settings.data_dir / STATE_DB)  # the job runner creates and migrates it
     app.state.api_tokens = api_tokens.TokenStore(settings.data_dir / STATE_DB)  # likewise
     app.state.exchange_limit = auth.ExchangeLimit()
+    app.state.page_cache = page_cache(settings)
     app.include_router(router, prefix=reserved)
     app.include_router(auth.router, prefix=reserved)
     app.include_router(admin.router, prefix=reserved)
