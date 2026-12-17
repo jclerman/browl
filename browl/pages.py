@@ -320,18 +320,36 @@ def home_href(request: Request) -> str | None:
     return None if link.path is None else href(request, link.path, link.fragment)
 
 
+class FrameRole(NamedTuple):
+    """The frame's only per-user part, so the page cache keys on it (`browl.page_cache`).
+
+    Attributes:
+        signed_in: Whether a user is signed in.
+        is_admin: Whether they're an admin.
+    """
+
+    signed_in: bool
+    is_admin: bool
+
+
+def frame_role(request: Request) -> FrameRole:
+    """Return the frame's per-user part, from `browl.auth` (`request.state.user` and `request.state.is_admin`)."""
+    return FrameRole(bool(getattr(request.state, "user", None)), getattr(request.state, "is_admin", False) is True)
+
+
 def frame_context(request: Request) -> dict[str, object]:
     """Return what the base template's frame needs: the navigation bar's links, the title's end, and the user's role.
 
     Page titles end with the ontology's title, isolated, else `SITE_NAME` (`site_name`).
 
-    The ontology's link comes from `PageFrame`; who's signed in, and whether they're an admin, from `browl.auth`
-    (`request.state.user` and `request.state.is_admin`).
+    The ontology's link comes from `PageFrame`; the user's role from `frame_role`, as the page cache keys on it, so
+    nothing else per user may go in the frame.
     A tree page sets `request.state.current_browse` to its slug, and the individuals list to `INDIVIDUALS_PATH`, so the
     bar marks its link.
     """
     reserved = f"/{request.app.state.settings.reserved_prefix}"
     link: OntologyLink = getattr(request.state, "ontology_link", NO_LINK)
+    role = frame_role(request)
     current = getattr(request.state, "current_browse", None)
     browse = [
         *((tree_href(request, tree), tree.label, tree.slug == current) for tree in TREES),
@@ -347,8 +365,8 @@ def frame_context(request: Request) -> dict[str, object]:
             "suggest": href(request, f"{reserved}/{SEARCH_PATH}?{SUGGEST_PARAM}=1"),
             "max_query_chars": MAX_QUERY_CHARS,
             "admin": route_href(request, "upload_page"),
-            "is_admin": getattr(request.state, "is_admin", False) is True,
-            "user": getattr(request.state, "user", None),
+            "is_admin": role.is_admin,
+            "signed_in": role.signed_in,
             "sign_in": route_href(request, "sign_in"),
             "sign_out": route_href(request, "sign_out"),
             "title_end": isolate(link.title) if link.title is not None else SITE_NAME,

@@ -2,7 +2,7 @@
 
 A module-level function is cached with `lru_cache` here, in place of `functools`' own, which wraps it with
 `functools.lru_cache` and registers it under its module and qualified name, so `GET api/v1/caches` reports it with no
-more code. The registry holds each cache itself (`Cache`), so its statistics can be read and it can be cleared.
+more code. The registry holds each cache itself (`Cache`), so its statistics can be read, and tests can clear it.
 
 Only caches the app's own process fills are registered: a function cached in render workers (P-35), such as the JVM's
 class lookups (`browl.owlapi`, `browl.axioms`), keeps plain `functools.cache`, as the app's copy would always be empty.

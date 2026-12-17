@@ -355,13 +355,14 @@ def test_upload_large(client: TestClient, app: FastAPI, data_dir: Path, monkeypa
     assert upload_path(data_dir, 1, ".ttl").read_bytes() == content
 
 
-def record_clears(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, bool]]:
-    """Record each page cache clear: the running job's generation, and whether its file had been opened yet."""
-    cleared: list[tuple[int, bool]] = []
+def record_clears(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> list[tuple[bool, int, bool]]:
+    """Record each page cache clear: whether it's the app's, the job's generation, and whether its file was opened."""
+    cleared: list[tuple[bool, int, bool]] = []
 
-    def clear(_: FastAPI) -> None:
+    def clear(cleared_app: FastAPI) -> None:
         generation = app.state.jobs.state.generation
-        cleared.append((generation, upload_path(app.state.settings.data_dir, generation, ".ttl").exists()))
+        opened = upload_path(app.state.settings.data_dir, generation, ".ttl").exists()
+        cleared.append((cleared_app is app, generation, opened))
 
     monkeypatch.setattr(browl.upload, "clear_page_cache", clear)
     return cleared
@@ -372,7 +373,7 @@ def test_upload_clears_page_cache(client: TestClient, app: FastAPI, monkeypatch:
     cleared = record_clears(app, monkeypatch)
     post(client)
     finish(client, app)
-    assert cleared == [(1, False)]
+    assert cleared == [(True, 1, False)]
 
 
 @pytest.mark.parametrize(
@@ -519,7 +520,7 @@ def test_failed_after_claim(
     assert (state.upload_name, state.upload_syntax) == ("o.ttl", "Turtle")
     assert state.upload_bytes == len(LONG)
     assert "received before the failure" in response.text
-    assert cleared == [(1, False)]
+    assert cleared == [(True, 1, False)]
 
 
 def with_name(member: bytes, name_bytes: int) -> bytes:

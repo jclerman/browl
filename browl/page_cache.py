@@ -1,17 +1,17 @@
 """The page cache: rendered entity pages, tab panels, disambiguation pages and the home page (DESIGN.md §2.10).
 
 `browl.lookup` works out a page's key, from what names the page and what it shows, and `cached_page` serves the page
-from the cache, or renders it and keeps it. The key gains the frame's per-user part, signed in or not and admin or not
-(`frame_role`), and the app's root path, from the request.
+from the cache, or renders it and keeps it. The key gains, from the request, the frame's ontology link
+(`browl.pages.PageFrame`) and per-user part (`browl.pages.frame_role`), and the app's root path.
 
-A page isn't kept unless it's a 200 with a body, its frame has the ontology's link (`browl.pages.PageFrame`), and
-nothing while it rendered called `not_cached`: a panel that failed, or a Usage tab still preparing, shows what changes
-before the next load.
+A page isn't kept unless it's a 200 with a body, its frame has the ontology's link, and nothing while it rendered
+called `not_cached`: a panel that failed, or a Usage tab still preparing, shows what changes before the next load.
 """
 
 import logging
 from collections.abc import Awaitable, Callable, Hashable
 from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import NamedTuple
 
 from fastapi import Request
@@ -19,7 +19,7 @@ from starlette.applications import Starlette
 from starlette.responses import Response
 
 from browl.caches import LRUCache
-from browl.pages import NO_LINK, link_root
+from browl.pages import NO_LINK, OntologyLink, frame_role, link_root
 
 logger = logging.getLogger(__name__)
 
@@ -37,11 +37,11 @@ class CachedPage(NamedTuple):
     headers: list[tuple[bytes, bytes]]
 
 
+@dataclass
 class _Rendering:
     """Whether the page being rendered can be cached (`not_cached`)."""
 
-    def __init__(self) -> None:
-        self.cacheable = True
+    cacheable: bool = True
 
 
 PageCache = LRUCache[Hashable, CachedPage]
@@ -55,16 +55,13 @@ def not_cached() -> None:
     """Keep the page being rendered, if any, out of the cache: a part of it failed, or will change before the next load.
 
     Its callers render parts of pages, which are cached only through `cached_page`; elsewhere, such as in the JSON API,
-    it does nothing.
+    it does nothing. So it must run in the render's context, or a copy: in the render's tasks, or a thread started with
+    `asyncio.to_thread`, but not with `loop.run_in_executor`, which doesn't copy the context, nor in a task another
+    request started, such as a render the render pool shares; there it does nothing, and the failed page is cached.
     """
     rendering = _RENDERING.get()
     if rendering is not None:
         rendering.cacheable = False
-
-
-def frame_role(request: Request) -> tuple[bool, bool]:
-    """Return the frame's per-user part (`browl.pages.frame_context`): whether the user is signed in, and an admin."""
-    return bool(getattr(request.state, "user", None)), getattr(request.state, "is_admin", False) is True
 
 
 async def cached_page(request: Request, key: Hashable, render: Callable[[], Awaitable[Response]]) -> Response:
@@ -78,7 +75,9 @@ async def cached_page(request: Request, key: Hashable, render: Callable[[], Awai
     cache: PageCache = request.app.state.page_cache
     if cache.maxsize == 0:
         return await render()
-    key = (key, frame_role(request), link_root(request.scope))
+    link: OntologyLink = getattr(request.state, "ontology_link", NO_LINK)
+    # The frame's link is read before the route reads the job state, so a load can become ready between them.
+    key = (key, link, frame_role(request), link_root(request.scope))
     page = cache.get(key)
     if page is not None:
         logger.debug("Page cache hit: %s", request.url.path)
@@ -96,13 +95,16 @@ async def cached_page(request: Request, key: Hashable, render: Callable[[], Awai
         rendering.cacheable
         and response.status_code == 200
         and hasattr(response, "body")  # not a streamed response
-        and getattr(request.state, "ontology_link", NO_LINK) is not NO_LINK  # else the frame lacks the ontology's name
+        and link is not NO_LINK  # else the frame lacks the ontology's name
     ):
         cache.put(key, CachedPage(bytes(response.body), list(response.raw_headers)))
     return response
 
 
 def clear_page_cache(app: Starlette) -> None:
-    """Empty an app's page cache, and reset its statistics: when a load job starts (DESIGN.md §2.4), or on request."""
+    """Empty an app's page cache, and reset its statistics: when a load job starts (DESIGN.md §2.4), or on request.
+
+    A function of its own so tests can record its calls.
+    """
     cache: PageCache = app.state.page_cache
     cache.cache_clear()

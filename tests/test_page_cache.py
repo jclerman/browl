@@ -1,27 +1,35 @@
 """Tests for the page cache (DESIGN.md §2.10): its key, what it keeps and doesn't, eviction, and clearing."""
 
-from collections.abc import Callable, Iterator
+import dataclasses
+from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from starlette.responses import Response, StreamingResponse
 
 import browl.lookup
 import browl.overview
 import browl.usage_tab
 from browl.auth import SESSION_COOKIE
+from browl.axioms import Fragment, LeftOut
 from browl.caches import CacheInfo
+from browl.derived import EntityType
 from browl.fuseki import SparqlError
-from browl.pages import NO_LINK, PANEL_HEADERS, PageFrame
+from browl.jobs import JobState
+from browl.lookup import POLL_ID
+from browl.page_cache import cached_page
+from browl.pages import NO_LINK, PANEL_HEADERS, OntologyLink, PageFrame
 from browl.render import NoWorkerError
-from browl.usage_tab import UsageTab
+from browl.usage_tab import PageNotFoundError, UsageTab
 from tests.helpers import AUTH_ON, TestClient, make_app, session_cookie
-from tests.test_lookup import iri_link, run
+from tests.test_lookup import ENTITIES, iri_link, run
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
 ENTITY = "/other.org/y"
 """A class's page, which is also an object property's."""
+INDIVIDUAL = "http://other.org/rex"
 
 
 @pytest.fixture
@@ -219,6 +227,34 @@ def test_not_cached_failure(
     assert info(client).currsize == 1
 
 
+def test_not_cached_axioms_without_annotations(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that axioms shown without their annotations, as those couldn't be read, aren't cached."""
+    real = browl.overview.fetch_fragment
+
+    async def left_out(*args: object, **kwargs: object) -> Fragment:
+        fragment = await real(*args, **kwargs)  # type: ignore[arg-type]
+        return dataclasses.replace(fragment, annotations_left_out=LeftOut.FAILED)
+
+    monkeypatch.setattr(browl.overview, "fetch_fragment", left_out)
+    assert client.get(ENTITY).status_code == 200
+    assert info(client).currsize == 0
+
+
+def test_not_cached_individual_types(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an individual's page whose types couldn't be read, for its column, isn't cached."""
+    app = make_app(PAGE_CACHE_SIZE=10)
+    with TestClient(app) as client:
+        run(client, app, entities=[*ENTITIES, (INDIVIDUAL, EntityType.NAMED_INDIVIDUAL)])
+        path = INDIVIDUAL.removeprefix("http:/")
+        real = browl.lookup.fetch_types
+        monkeypatch.setattr(browl.lookup, "fetch_types", fail_with(SparqlError("no luck")))
+        assert client.get(path).status_code == 200
+        assert info(client).currsize == 0
+        monkeypatch.setattr(browl.lookup, "fetch_types", real)
+        client.get(path)
+        assert info(client).currsize == 1
+
+
 def test_not_cached_no_worker(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a page whose axioms found no render worker free isn't cached."""
     renderer = client.app.state.renderer  # type: ignore[attr-defined]
@@ -240,8 +276,8 @@ def test_not_cached_preparing(client: TestClient, monkeypatch: pytest.MonkeyPatc
 
 
 def test_not_cached_without_link(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that a page whose frame lacks the ontology's link, unread, isn't kept, and that a page kept is used."""
-    client.get("/onto")
+    """Check that a page whose frame lacks the ontology's link, unread, isn't kept, nor served one kept with it."""
+    client.get(ENTITY)
     real = PageFrame.ontology_link
 
     async def no_link(self: PageFrame, request: object) -> object:
@@ -249,11 +285,114 @@ def test_not_cached_without_link(client: TestClient, monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(PageFrame, "ontology_link", no_link)
     assert b"The &lt;Onto&gt;" not in client.get(ENTITY).content
-    assert b"The &lt;Onto&gt;" in client.get("/onto").content  # cached, with the link
-    assert info(client) == CacheInfo(hits=1, misses=2, maxsize=10, currsize=1)
+    assert info(client) == CacheInfo(hits=0, misses=2, maxsize=10, currsize=1)
     monkeypatch.setattr(PageFrame, "ontology_link", real)
+    assert b"The &lt;Onto&gt;" in client.get(ENTITY).content
+    assert info(client) == CacheInfo(hits=1, misses=2, maxsize=10, currsize=1)
+
+
+def test_link_in_key(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a page is cached apart for each ontology link its frame has.
+
+    A load can become ready between the frame's reading the link and the route's reading the job state.
+    """
+    first = client.get(ENTITY)
+    real = PageFrame.ontology_link
+
+    async def other_link(self: PageFrame, request: object) -> object:
+        return dataclasses.replace(await real(self, request), name="Another name", load=1)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(PageFrame, "ontology_link", other_link)
+    second = client.get(ENTITY)
+    assert b"Another name" in second.content and b"Another name" not in first.content
+    assert info(client) == CacheInfo(hits=0, misses=2, maxsize=10, currsize=2)
+
+
+def test_not_cached_poll_past_last(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a poll's page past the last, which shows the first, isn't cached, so the page still 404s."""
+
+    async def one_page(request: object, state: object, iri: str, page: int) -> UsageTab:
+        if page > 1:
+            raise PageNotFoundError(f"page {page} of 1")
+        return UsageTab(count=10, page=page, pages=1, groups=[])
+
+    monkeypatch.setattr(browl.lookup, "read_usage_tab", one_page)
+    params = {"tab": "usage", "page": "2", "panel": "1"}
+    assert client.get(ENTITY, params=params, headers={"HX-Trigger": POLL_ID}).status_code == 200
+    assert client.get(ENTITY, params=params).status_code == 404
+    assert info(client).currsize == 0
+
+
+def test_not_cached_gated(data_dir: Path) -> None:
+    """Check that the loading page, and admin pages, aren't cached, and that an entity's page is, once loaded."""
+    app = make_app(PAGE_CACHE_SIZE=10)
+    with TestClient(app, follow_redirects=False) as client:
+        assert client.get(ENTITY).status_code == 503  # loading
+        assert client.get("/_browl/admin/upload").status_code == 200
+        assert info(client).currsize == 0
+        run(client, app)
+        assert client.get("/_browl/admin/upload").status_code == 200
+        assert info(client).currsize == 0
+        assert client.get(ENTITY).status_code == 200
+        assert info(client).currsize == 1
+
+
+def test_latest_generation(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that the home page is cached apart for the latest job, as it leaves out a newer job's counts."""
+    client.get("/onto")
+    jobs = client.app.state.jobs  # type: ignore[attr-defined]
+    state: JobState = client.portal.call(jobs.current)  # type: ignore[union-attr]
+    assert state.generation is not None
+    newer = dataclasses.replace(state, generation=state.generation + 1)
+
+    async def current() -> JobState:
+        return newer
+
+    monkeypatch.setattr(jobs, "current", current)
+    client.get("/onto")
+    assert info(client) == CacheInfo(hits=0, misses=2, maxsize=10, currsize=2)
+
+
+def test_root_path(app: FastAPI) -> None:
+    """Check that a page is cached apart for each root path the app is served under, as its links have it."""
+    pages = []
+    for root in ("", "/site"):
+        with TestClient(app, root_path=root) as client:
+            if not root:
+                run(client, app)
+            pages.append(client.get(f"{root}{ENTITY}").text)
+    assert 'href="/site/' in pages[1] and 'href="/site/' not in pages[0]
+    assert info(client) == CacheInfo(hits=0, misses=2, maxsize=10, currsize=2)
+
+
+@pytest.mark.anyio
+async def test_not_cached_streamed(app: FastAPI) -> None:
+    """Check that a streamed response, which has no body to keep, isn't cached, and a plain one is."""
+    request = Request({"type": "http", "app": app, "root_path": "", "path": "/", "headers": [], "query_string": b""})
+    request.state.ontology_link = OntologyLink(name="Onto", load=1)
+
+    async def chunks() -> AsyncIterator[bytes]:
+        yield b"page"
+
+    async def streamed() -> Response:
+        return StreamingResponse(chunks())
+
+    async def plain() -> Response:
+        return Response(b"page")
+
+    await cached_page(request, "streamed", streamed)
+    assert app.state.page_cache.cache_info().currsize == 0
+    await cached_page(request, "plain", plain)
+    assert app.state.page_cache.cache_info().currsize == 1
+
+
+def test_stats_route(client: TestClient) -> None:
+    """Check that `GET api/v1/caches` reports the page cache's hits, misses and size."""
     client.get(ENTITY)
-    assert info(client).currsize == 2
+    client.get(ENTITY)
+    response = client.get("/_browl/api/v1/caches")
+    assert response.json()[0] == {"name": "page", "hits": 1, "misses": 1, "maxsize": 10, "size": 1}
+    assert response.headers["Cache-Control"] == "no-store"
 
 
 def test_cleared_by_admin_route(client: TestClient) -> None:

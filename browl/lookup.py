@@ -329,7 +329,7 @@ async def _page(
     return await cached_page(
         request,
         key,
-        lambda: _render_page(request, state, prefix, found, query, at, names, tab, page, hash_path, noindex),
+        lambda: _render_page(request, state, prefix, found, query, at, names, tabs, tab, page, hash_path, noindex),
     )
 
 
@@ -341,12 +341,13 @@ async def _render_page(
     query: TabQuery,
     at: _TabUrls,
     names: dict[str, str],
+    tabs: tuple[Tab, ...],
     tab: Tab | None,
     page: int | None,
     hash_path: str | None,
     noindex: bool,
 ) -> Response:
-    """Render the page `_page` serves, given its IRIs' names, the tab shown, and the page of a paged tab asked for."""
+    """Render the page `_page` serves, given its IRIs' names, its tabs, the one shown, and a paged tab's page asked."""
     entities, meta = found.entities, found.meta
     hash_script = None if hash_path is None else _hash_script(request, prefix, hash_path, prefix_only=False)
     common = {"hash_script": hash_script, "noindex": noindex}
@@ -364,7 +365,6 @@ async def _render_page(
         trees = [(tree_href(request, tree), tree) for tree in TREES]
         home_context = {"home": home, "name": name, "trees": trees, "reasoners": REASONER_LABELS}
         return templates.TemplateResponse(request, "home.html", home_context | common)
-    tabs = _tabs(found.members)
     links = tab_links(tabs, tab, href(request, at.page), at.fragment, href(request, at.panel or at.page))
     entity = entities[0]
     undeclared = {each.type: each.undeclared and each.type == EntityType.ANNOTATION_PROPERTY for each in entities}
@@ -459,7 +459,10 @@ async def _member_page(request: Request, state: JobState, found: _Found, page: i
         try:
             return read_member_page(connection, class_id, page, prefix, root, count)
         except MembersPageNotFoundError:
-            return read_member_page(connection, class_id, 1, prefix, root, count) if lenient else None
+            if not lenient:
+                return None
+            not_cached()  # the key has the page asked for, so each past the last would make an entry
+            return read_member_page(connection, class_id, 1, prefix, root, count)
 
     return await read_derived(request, read, state)
 

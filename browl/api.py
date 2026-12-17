@@ -657,17 +657,18 @@ admin = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Admin"], dependencies=[Depen
 
 
 @admin.get("/caches")
-async def cache_stats(request: Request) -> list[CacheStats]:
+async def cache_stats(request: Request, response: Response) -> list[CacheStats]:
     """Return the statistics of the app's in-process caches: the page cache, then cached functions by name. Admins only.
 
     Only the app process's caches are listed, not its render workers' (DESIGN.md §2.10). The page cache's statistics
     are reset when it's cleared, by a load or by `DELETE caches`, so a benchmark can start from zero.
     """
+    response.headers["Cache-Control"] = "no-store"
     page_cache: PageCache = request.app.state.page_cache
-    infos = {name: cache.cache_info() for name, cache in {PAGE_CACHE: page_cache, **caches.registered()}.items()}
     return [
         CacheStats(name=name, hits=info.hits, misses=info.misses, maxsize=info.maxsize, size=info.currsize)
-        for name, info in infos.items()
+        for name, cache in {PAGE_CACHE: page_cache, **caches.registered()}.items()
+        for info in [cache.cache_info()]
     ]
 
 
