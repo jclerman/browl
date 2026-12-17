@@ -222,6 +222,8 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   full re-run, or publishing the release again, fails, because the images exist.
 - The release workflow's actions are pinned by commit, and the Dockerfiles' base images by digest; Dependabot updates
   both, and CI's actions, weekly (`.github/dependabot.yml`).
+- Playwright's browsers, for the browser tests, locally and in CI, are trusted by version only: the locked Playwright
+  picks their builds, which come over TLS from Playwright's CDN, without checksums (the Makefile's `browser`).
 
 ## Git and pull requests
 
