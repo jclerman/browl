@@ -2,7 +2,7 @@
 
 A module-level function is cached with `lru_cache` here, in place of `functools`' own, which wraps it with
 `functools.lru_cache` and registers it under its module and qualified name, so `GET api/v1/caches` reports it with no
-more code. The registry holds each cache itself (`Cache`), so its statistics can be read (`info`) and it can be cleared.
+more code. The registry holds each cache itself (`Cache`), so its statistics can be read and it can be cleared.
 
 Only caches the app's own process fills are registered: a function cached in render workers (P-35), such as the JVM's
 class lookups (`browl.owlapi`, `browl.axioms`), keeps plain `functools.cache`, as the app's copy would always be empty.
@@ -16,7 +16,7 @@ from typing import NamedTuple, Protocol
 
 
 class CacheInfo(NamedTuple):
-    """A cache's statistics, with `functools.lru_cache`'s `cache_info()` fields.
+    """An `LRUCache`'s statistics, with the fields of `functools.lru_cache`'s `cache_info()`.
 
     Attributes:
         hits: How many lookups found an entry.
@@ -31,11 +31,35 @@ class CacheInfo(NamedTuple):
     currsize: int
 
 
+class Statistics(Protocol):
+    """A cache's statistics, as `cache_info()` gives them: `functools`' own named tuple, or a `CacheInfo`."""
+
+    @property
+    def hits(self) -> int:
+        """How many lookups found an entry."""
+        ...
+
+    @property
+    def misses(self) -> int:
+        """How many didn't."""
+        ...
+
+    @property
+    def maxsize(self) -> int | None:
+        """The most entries it keeps; None if unbounded."""
+        ...
+
+    @property
+    def currsize(self) -> int:
+        """How many entries it has."""
+        ...
+
+
 class Cache(Protocol):
     """A cache with `functools.lru_cache`'s methods: a function it wraps, or an `LRUCache`."""
 
-    def cache_info(self) -> tuple[int, int, int | None, int]:
-        """Return its statistics: hits, misses, maxsize and current size (`CacheInfo`'s fields)."""
+    def cache_info(self) -> Statistics:
+        """Return its statistics."""
         ...
 
     def cache_clear(self) -> None:
@@ -61,11 +85,6 @@ def register(name: str, cache: Cache) -> None:
 def registered() -> dict[str, Cache]:
     """Return each registered cache, by name, sorted."""
     return {name: _REGISTRY[name] for name in sorted(_REGISTRY)}
-
-
-def info(cache: Cache) -> CacheInfo:
-    """Return a cache's statistics, with their fields named."""
-    return CacheInfo(*cache.cache_info())
 
 
 def lru_cache[T](

@@ -3,7 +3,7 @@
 import pytest
 
 import browl.caches
-from browl.caches import CacheInfo, LRUCache, info, lru_cache, registered
+from browl.caches import CacheInfo, LRUCache, lru_cache, registered
 
 
 @pytest.fixture(autouse=True)
@@ -22,9 +22,9 @@ def test_lru_cache() -> None:
     assert [double(each) for each in (1, 1, 2, 3, 1)] == [2, 2, 4, 6, 2]
     name = f"{__name__}.test_lru_cache.<locals>.double"
     assert registered() == {name: double}
-    assert info(double) == CacheInfo(hits=1, misses=4, maxsize=2, currsize=2)
+    assert double.cache_info() == CacheInfo(hits=1, misses=4, maxsize=2, currsize=2)
     registered()[name].cache_clear()  # the registry's entry is the function's cache itself
-    assert info(double) == CacheInfo(hits=0, misses=0, maxsize=2, currsize=0)
+    assert double.cache_info() == CacheInfo(hits=0, misses=0, maxsize=2, currsize=0)
 
 
 def test_unbounded() -> None:
@@ -39,7 +39,7 @@ def test_unbounded() -> None:
         return 2
 
     assert (one(), one(), two()) == (1, 1, 2)
-    assert {name: info(each) for name, each in registered().items()} == {
+    assert {name: each.cache_info() for name, each in registered().items()} == {
         f"{__name__}.test_unbounded.<locals>.one": CacheInfo(hits=1, misses=1, maxsize=None, currsize=1),
         "two": CacheInfo(hits=0, misses=1, maxsize=None, currsize=1),
     }
