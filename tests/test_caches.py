@@ -3,7 +3,7 @@
 import pytest
 
 import browl.caches
-from browl.caches import CacheInfo, LRUCache, cache, info, lru_cache, registered
+from browl.caches import CacheInfo, LRUCache, info, lru_cache, registered
 
 
 @pytest.fixture(autouse=True)
@@ -27,10 +27,10 @@ def test_lru_cache() -> None:
     assert info(double) == CacheInfo(hits=0, misses=0, maxsize=2, currsize=0)
 
 
-def test_cache() -> None:
-    """Check that a function cached with `cache` keeps every result, and is registered under the name given, if any."""
+def test_unbounded() -> None:
+    """Check that a function cached with `maxsize=None` keeps every result, and is registered under the name given."""
 
-    @cache
+    @lru_cache(maxsize=None)
     def one() -> int:
         return 1
 
@@ -40,7 +40,7 @@ def test_cache() -> None:
 
     assert (one(), one(), two()) == (1, 1, 2)
     assert {name: info(each) for name, each in registered().items()} == {
-        f"{__name__}.test_cache.<locals>.one": CacheInfo(hits=1, misses=1, maxsize=None, currsize=1),
+        f"{__name__}.test_unbounded.<locals>.one": CacheInfo(hits=1, misses=1, maxsize=None, currsize=1),
         "two": CacheInfo(hits=0, misses=1, maxsize=None, currsize=1),
     }
 

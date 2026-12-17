@@ -2969,7 +2969,7 @@ page from the cache or renders and keeps it:
 
 **Cache report.** `GET api/v1/caches`, admin-only, lists the statistics of each of the app process's in-process caches
 as `functools`' `cache_info()` gives them (hits, misses, maxsize, size): the page cache, then every module-level function
-cached with `browl.caches.lru_cache` or `browl.caches.cache`, which wrap `functools`' own and register the function
+cached with `browl.caches.lru_cache`, which wraps `functools`' own and registers the function
 under its module and qualified name, so a cache added that way is reported with no more code. The registry holds
 each wrapped function itself, as `LRUCache` has the same `cache_info()` and `cache_clear()`, so code that has the
 registry can both read and clear every cache. Functions cached only in

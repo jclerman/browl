@@ -53,7 +53,7 @@ def public_text(text: str) -> str:
     return _LINE_BREAK.sub(" ", text).strip()
 
 
-@caches.cache
+@caches.lru_cache(maxsize=None)
 def _docstring(cls: type) -> Docstring | None:
     """Return a class's own docstring, parsed, if it has one."""
     doc = cls.__dict__.get("__doc__")

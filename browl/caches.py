@@ -1,6 +1,6 @@
 """The app's in-process caches, and the registry the JSON API reports them from (DESIGN.md §2.10, Cache report).
 
-A module-level function is cached with `lru_cache` or `cache` here, in place of `functools`' own, which wraps it with
+A module-level function is cached with `lru_cache` here, in place of `functools`' own, which wraps it with
 `functools.lru_cache` and registers it under its module and qualified name, so `GET api/v1/caches` reports it with no
 more code. The registry holds each cache itself (`Cache`), so its statistics can be read (`info`) and it can be cleared.
 
@@ -84,11 +84,6 @@ def lru_cache[T](
         return wrapper
 
     return decorator
-
-
-def cache[T](function: Callable[..., T]) -> "functools._lru_cache_wrapper[T]":
-    """Cache a function's results without limit, as `functools.cache` does, and register it (`lru_cache`)."""
-    return lru_cache(maxsize=None)(function)
 
 
 class LRUCache[K: Hashable, V]:
