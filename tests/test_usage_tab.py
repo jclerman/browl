@@ -35,7 +35,7 @@ from browl.owlapi import ntriples_ontology
 from browl.pager import PageLink, Pager
 from browl.pages import templates
 from browl.precache.stage import pre_cache
-from browl.rdf import IRI, RDF
+from browl.rdf import IRI, RDF, XSD_ANY_URI
 from browl.render import STRIKES, FailureKey, Panel, Reply, WorkerLostError
 from browl.settings import Settings
 from browl.usage_tab import (
@@ -345,8 +345,13 @@ def test_subjects(client: TestClient) -> None:
     assert lines_shown(age)[3:] == ["_:b1 :age 3", "_:b1 :age 4", "not (:bob :age 7)"]
     # An undeclared IRI is no entity, so its axioms are after those with no single subject: an anonymous individual's.
     aside = panel(client, "aside").text
-    assert subjects_shown(aside) == [f"{NS}Seed", "No single subject", f"{NS}ghost"]
-    assert lines_shown(aside) == [':Seed :aside "a seed\'s"', '_:b1 :aside "a dog\'s"', '<:ghost> :aside "a ghost\'s"']
+    assert subjects_shown(aside) == ['<b>Heart</b> & "soul"', f"{NS}Seed", "No single subject", f"{NS}ghost"]
+    assert lines_shown(aside) == [
+        '<b>Heart</b> & "soul" SubClassOf :Organ',  # annotated with it (`test_any_uri_annotations`)
+        ':Seed :aside "a seed\'s"',
+        '_:b1 :aside "a dog\'s"',
+        '<:ghost> :aside "a ghost\'s"',
+    ]
     # By display name, case-folded: Heart's and Tricky's names start with "<b>" and "a <script>".
     assert subjects_shown(panel(client, "Animal").text)[:3] == [
         '<b>Heart</b> & "soul"',
@@ -403,6 +408,24 @@ def test_annotations(client: TestClient) -> None:
     assert ":Cat SubClassOf :Animal" in lines_shown(animal)
     # An annotated declaration, and axioms annotated with an entity they name too.
     assert annotations_shown(panel(client, "Seed").text) == ["[rdfs:seeAlso: :Seed]"] * 3
+
+
+def test_any_uri_annotations(client: TestClient) -> None:
+    """Check `xsd:anyURI` values in a usage's axiom annotations: links to entities' pages by name, or to a web URL.
+
+    Heart's subclass axiom, on Organ's tab, has Seed's IRI, Heart's and a web URL as values (P-58); Seed is nowhere
+    else on the tab. The tab's API response's `entities` has neither Seed nor the URL: the values are data values, not
+    references to entities.
+    """
+    organ = panel(client, "Organ").text
+    heart = '<a href="/axioms#Heart"><bdi>&lt;b&gt;Heart&lt;/b&gt; &amp; &#34;soul&#34;</bdi></a>'
+    seed = f'<a href="/axioms#Seed"><bdi>{NS}Seed</bdi></a>'
+    web = '<a href="https://example.org/heart" rel="nofollow noreferrer"><code dir="ltr">https://example.org/heart</code></a>'
+    aside = f'<a href="/axioms#aside"><bdi>{NS}aside</bdi></a>'
+    assert boxed(f"{aside}: {heart}, {seed}, {web}") in organ  # by shown name: "<b>Heart…", "http://…", "https://…"
+    served = client.get("/_browl/api/v1/entity/usage", params={"iri": f"{NS}Organ"}).json()
+    assert f"{NS}Heart" in served["entities"]  # as the axiom's subject
+    assert not {f"{NS}Seed", "https://example.org/heart"} & set(served["entities"])
 
 
 def test_annotation_property_linked(client: TestClient) -> None:
@@ -1367,8 +1390,10 @@ def test_highlight_and_columns_rendered() -> None:
     a, z = (owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{NS}{name}") for name in "AZ")
     note = owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}note")
     annotation = owl.Annotation(property=note, value=owl.IRIReference(iri=a.iri))
+    aside = owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}aside")
+    any_uri = owl.Annotation(property=aside, value=owl.Literal(lexical=a.iri, datatype=IRI(XSD_ANY_URI)))
     disjoint = owl.DisjointClasses(members=(z, a))
-    annotated = owl.SubClassOf(sub=z, super=z, annotations=(annotation,))
+    annotated = owl.SubClassOf(sub=z, super=z, annotations=(annotation, any_uri))
     general = owl.SubClassOf(sub=owl.ObjectComplementOf(operand=a), super=z)
     links = {
         each: EntityLink(each, each.removeprefix(NS).lower(), f"/{each.removeprefix(NS)}") for each in (a.iri, z.iri)
@@ -1396,7 +1421,9 @@ def test_highlight_and_columns_rendered() -> None:
     assert page.count(mark) == 3  # on Z's disjointness, its annotation, and the general class axiom
     assert "<mark>" not in "".join(re.findall(r"<dt>.*?</dt>", page, re.DOTALL))
     assert '<span class="visually-hidden"><bdi>a</bdi> </span>' in page
-    assert boxed(f'<code dir="ltr">{NS}note</code>: {mark}') in page
+    # An xsd:anyURI literal of the entity's IRI is a link to its page, but no reference to it, so not marked (P-58).
+    aside = f'<code dir="ltr">{NS}aside</code>: <a href="/A"><bdi>a</bdi></a>'
+    assert boxed(aside, f'<code dir="ltr">{NS}note</code>: {mark}') in page
 
 
 def test_broken_lines_rendered() -> None:

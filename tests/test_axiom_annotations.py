@@ -491,11 +491,20 @@ ENTITIES = [
     (KIDNEY, EntityType.CLASS),
     (BLADDER, EntityType.CLASS),
     (f"{NS}Organ", EntityType.CLASS),
+    (f"{NS}Heart", EntityType.CLASS),
+    (f"{NS}Seed", EntityType.CLASS),
     (NOTE, EntityType.ANNOTATION_PROPERTY),
     (COMMENT, EntityType.ANNOTATION_PROPERTY),
     (REMARK, EntityType.ANNOTATION_PROPERTY),
 ]
-NAMES = {KIDNEY: ("kidney", None), BLADDER: ("bladder", None), NOTE: ("note", None), REMARK: ("remark", None)}
+NAMES = {
+    KIDNEY: ("kidney", None),
+    BLADDER: ("bladder", None),
+    f"{NS}Heart": ("heart", None),
+    f"{NS}Seed": ("seed", None),
+    NOTE: ("note", None),
+    REMARK: ("remark", None),
+}
 
 
 def link(name: str) -> str:
@@ -548,6 +557,29 @@ def test_page(data_dir: Path, dataset: str, fuseki_url: str, monkeypatch: pytest
     assert re.search(rf'<dt>Disjoint With</dt>\s*<dd dir="ltr">{re.escape(link("kidney") + apart)}</dd>', bladder)
     assert boxed(f"{note_link}: {value('restricted')}") in kidney
     assert "too many to show" not in kidney and "can't be shown" not in kidney
+
+
+def test_any_uri_page(data_dir: Path, dataset: str, fuseki_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check `xsd:anyURI` values in an axiom's annotations on the Overview, from the store (P-58).
+
+    Heart's subclass axiom has three: Seed's IRI, a link to its page by name; a web URL, stripped, a link to itself;
+    and Heart's own IRI, a link to its page, not highlighted, as a literal isn't a reference to the page's entity. The
+    axioms API's `entities` has none of their IRIs: they're data values, not references to entities.
+    """
+    monkeypatch.setattr(browl.overview, "dataset_name", lambda generation: dataset)
+    app = make_app(FUSEKI_URL=fuseki_url)
+    with TestClient(app) as client:
+        app.state.jobs.register(Stage.PRE_CACHING, derived_stage(ENTITIES, names=NAMES))
+        client.portal.call(app.state.jobs.start)
+        client.portal.call(app.state.jobs.wait)
+        page = client.get("/_browl/hash", params={"path": "/axioms", "fragment": "Heart", "panel": "1"}).text
+        served = client.get("/_browl/api/v1/entity/axioms", params={"iri": f"{NS}Heart"}).json()
+    web = '<a href="https://example.org/heart" rel="nofollow noreferrer"><code dir="ltr">https://example.org/heart</code></a>'
+    aside = boxed(f'<code dir="ltr">{NS}aside</code>: {link("heart")}, {web}, {link("seed")}')  # by shown name
+    organ = f'<a href="/axioms#Organ"><bdi>{NS}Organ</bdi></a>'
+    assert f'<dd dir="ltr">{organ}{aside}</dd>' in panel(page, "axioms")  # Heart's not marked in it
+    assert not {f"{NS}Seed", "https://example.org/heart"} & set(served["entities"])
+    assert f"{NS}Heart" in served["entities"]  # as the axiom's subject
 
 
 @pytest.mark.usefixtures("data_dir")

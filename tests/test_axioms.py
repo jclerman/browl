@@ -877,7 +877,8 @@ def test_page(data_dir: Path, fuseki_url: str, dataset: str, monkeypatch: pytest
     heart_link = '<a href="/axioms#Heart"><bdi>&lt;b&gt;Heart&lt;/b&gt; &amp; &#34;soul&#34;</bdi></a>'
     keyword = '<span class="keyword">{}</span>'.format
     constructor = '<span class="constructor">{}</span>'.format
-    assert re.search(r'<dt>SubClass Of</dt>\s*<dd dir="ltr"><a href="/axioms#Organ"><bdi>organ</bdi></a></dd>', page)
+    organ = r'<dt>SubClass Of</dt>\s*<dd dir="ltr"><a href="/axioms#Organ"><bdi>organ</bdi></a> <span class="axiom-'
+    assert re.search(organ, page)  # annotated (`tests.test_axiom_annotations.test_any_uri_page`)
     assert (
         f'<dd dir="ltr"><a href="/axioms#hasPart"><bdi>{NS}hasPart</bdi></a> {constructor("some")} '
         f'<mark>{heart_link}</mark> {keyword("SubClassOf")} <code dir="ltr">&lt;{NS}Vertebrate&gt;</code>'

@@ -19,7 +19,7 @@ from browl.fuseki import SparqlError
 from browl.jobs import JobContext, JobState, Stage, StageFunction
 from browl.jobtypes import ImportResult, Reasoner
 from browl.pages import LIST_FOLD, MAX_IRI_CHARS, MAX_LITERAL_CHARS, VALUE_FOLD
-from browl.rdf import DC, DCTERMS, FOAF, IRI, OWL, RDF, RDFS
+from browl.rdf import DC, DCTERMS, FOAF, IRI, OWL, RDF, RDFS, XSD
 from tests.helpers import (
     TestClient,
     connect,
@@ -500,6 +500,33 @@ def test_annotations_folded(app: FastAPI, monkeypatch: pytest.MonkeyPatch, value
     assert re.findall(r'<bdi class="value">(c\d+)</bdi>', panel) == [f"c{i}" for i in range(values)]
     folded = values > VALUE_FOLD.most
     assert (f"<summary>{values - VALUE_FOLD.shown} more values</summary>" in panel) is folded
+
+
+def test_any_uri_linked(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an `xsd:anyURI` value, Uberon's homepage, is shown as an IRI value is, as the license is (P-58).
+
+    The ontology API gives it as stored, and its `entities` doesn't have it: it's a data value, not an entity's IRI.
+    """
+    homepage, license_ = "http://uberon.org", "http://creativecommons.org/licenses/by/3.0/"
+
+    async def fetched(*args: object) -> list[object]:
+        return [
+            (IRI(f"{FOAF}homepage"), LiteralValue(lexical=homepage, datatype=IRI(f"{XSD}anyURI"))),
+            (IRI(f"{DCTERMS}license"), IRIValue(iri=IRI(license_))),
+        ]
+
+    monkeypatch.setattr(browl.overview, "fetch_annotations", fetched)
+    monkeypatch.setattr(browl.overview, "fetch_value_annotations", no_value_annotations)
+    declared = [(iri, EntityType.ANNOTATION_PROPERTY) for iri in (f"{FOAF}homepage", f"{DCTERMS}license")]
+    with TestClient(app) as client:
+        ready(app, client, derived_stage([*ENTITIES, *declared], ONTOLOGY, "x"))
+        panel = panel_of(client.get("/onto").text, "annotations")
+        served = client.get("/_browl/api/v1/ontology").json()["annotations"]
+    for url in (homepage, license_):
+        assert f'<dd><a href="{url}" rel="nofollow noreferrer"><code dir="ltr">{url}</code></a></dd>' in panel
+    [value] = [group["values"][0] for group in served["groups"] if group["property"] == f"{FOAF}homepage"]
+    assert (value["type"], value["lexical"], value["datatype"]) == ("literal", homepage, f"{XSD}anyURI")
+    assert license_ in served["entities"] and homepage not in served["entities"]
 
 
 def annotations_order(app: FastAPI, monkeypatch: pytest.MonkeyPatch, properties: list[str]) -> list[str]:
