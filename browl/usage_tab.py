@@ -14,6 +14,7 @@ import logging
 import math
 import sqlite3
 from collections.abc import Iterable, Sequence
+from functools import cached_property
 from itertools import batched
 from typing import NamedTuple
 
@@ -21,6 +22,7 @@ from fastapi import Request
 from pydantic import BaseModel, ConfigDict
 
 from browl import owl
+from browl.annotations import axiom_uris
 from browl.axioms import (
     MAX_FRAGMENT_ANNOTATIONS,
     MAX_FRAGMENT_IRIS,
@@ -32,7 +34,7 @@ from browl.axioms import (
 from browl.derived import UsageRootKind
 from browl.fuseki import ResultTooLargeError, SparqlError, filled_query
 from browl.jobs import JobState
-from browl.links import LOOKUP_BATCH, EntityLink, read_entity_links
+from browl.links import LOOKUP_BATCH, EntityLink, read_entity_links, read_page_links
 from browl.names import sort_name
 from browl.owlapi import FragmentError
 from browl.pager import page_count
@@ -147,6 +149,8 @@ class UsageTab(BaseModel):
         annotations_left_out: Why the page's axioms are shown without their annotations, if they are
             (`UsageFragments`); else None.
         links: Each IRI the page mentions, by IRI (`browl.links.read_entity_links`).
+        uri_links: The IRIs of the axiom annotations' `xsd:anyURI` values that have a page, by IRI
+            (`browl.links.read_page_links`, P-58).
     """
 
     model_config = ConfigDict(frozen=True)
@@ -162,6 +166,12 @@ class UsageTab(BaseModel):
     table_failed: bool = False
     annotations_left_out: LeftOut | None = None
     links: dict[str, EntityLink] = {}
+    uri_links: dict[str, EntityLink] = {}
+
+    @cached_property
+    def page_links(self) -> dict[str, EntityLink]:
+        """Return the links the page shows its usages with: `links`, and `uri_links` for the `xsd:anyURI` values."""
+        return self.uri_links | self.links
 
 
 def remaining_text(seconds: float | None) -> str | None:
@@ -335,10 +345,16 @@ async def read_usage_tab(
         shown = [group.model_copy(update={"usages": size}) for group, size in zip(shown, sizes, strict=True)]
     mentioned: list[str] = [group.subject for group in shown if group.subject is not None]
     mentioned += (each for group in shown for axiom in group.axioms for each in axiom.iris())
+    uris = axiom_uris(axiom for group in shown for axiom in group.axioms)
     prefix: str = request.app.state.settings.reserved_prefix
     root = link_root(request.scope)
-    links = await read_derived(
-        request, lambda connection: read_entity_links(connection, mentioned, prefix, root), state
+    links, uri_links = await read_derived(
+        request,
+        lambda connection: (
+            read_entity_links(connection, mentioned, prefix, root),
+            read_page_links(connection, uris, prefix, root),
+        ),
+        state,
     )
     return UsageTab(
         count=count,
@@ -348,6 +364,7 @@ async def read_usage_tab(
         subjects=subjects,
         annotations_left_out=left_out,
         links=links,
+        uri_links=uri_links,
     )
 
 

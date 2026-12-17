@@ -10,7 +10,7 @@
 {{ member_panel(members, pager) }}
 {% else %}
 <div class="overview">
-  {{ annotation_list(overview.annotations, overview.links) }}
-  {{ axiom_frame(overview.axioms, overview.links, entity.iri) }}
+  {{ annotation_list(overview.annotations, overview.page_links) }}
+  {{ axiom_frame(overview.axioms, overview.page_links, entity.iri) }}
 </div>
 {% endif %}

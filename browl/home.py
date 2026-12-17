@@ -7,15 +7,17 @@ downloads from the files its load kept (`browl.download`).
 """
 
 import sqlite3
+from functools import cached_property
 
 from fastapi import Request
 from pydantic import BaseModel, ConfigDict
 
+from browl.annotations import value_uris
 from browl.derived import AxiomKind, EntityType, Meta, read_axiom_counts, read_type_counts
 from browl.download import Download, read_downloads
 from browl.jobs import JobState
 from browl.jobtypes import ImportResult
-from browl.links import EntityLink, read_entity_links
+from browl.links import EntityLink, read_entity_links, read_page_links
 from browl.loading import dataset_name
 from browl.overview import (
     AnnotationsPanel,
@@ -68,6 +70,8 @@ class Home(BaseModel):
             None if unknown.
         annotations: The ontology's annotations panel.
         links: Each IRI the annotations mention, their properties included (`browl.links.read_entity_links`).
+        uri_links: The IRIs of the annotations' `xsd:anyURI` values that have a page (`browl.links.read_page_links`,
+            P-58).
         downloads: The versions of the ontology to download, the one served first (`browl.download.read_downloads`).
     """
 
@@ -82,7 +86,13 @@ class Home(BaseModel):
     imports: tuple[ImportResult, ...] | None
     annotations: AnnotationsPanel
     links: dict[str, EntityLink]
+    uri_links: dict[str, EntityLink] = {}
     downloads: tuple[Download, ...]
+
+    @cached_property
+    def page_links(self) -> dict[str, EntityLink]:
+        """Return the links the page shows the annotations with: `links`, and `uri_links` for `xsd:anyURI` values."""
+        return self.uri_links | self.links
 
     @property
     def dropped_imports(self) -> list[ImportResult]:
@@ -125,13 +135,19 @@ async def read_home(request: Request, state: JobState, meta: Meta) -> Home:
     if meta.ontology_iri is not None:
         annotations = await read_annotations(request, dataset_name(generation), meta.ontology_iri, graphs)
     mentioned = annotation_iris(annotations.pairs)
+    uris = value_uris(annotations.pairs)
     settings: Settings = request.app.state.settings
     prefix, root = settings.reserved_prefix, link_root(request.scope)
 
     def read(
         connection: sqlite3.Connection,
     ) -> tuple[
-        dict[EntityType, int], dict[AxiomKind, int], tuple[dict[str, str], int], ReadAnnotations, dict[str, EntityLink]
+        dict[EntityType, int],
+        dict[AxiomKind, int],
+        tuple[dict[str, str], int],
+        ReadAnnotations,
+        dict[str, EntityLink],
+        dict[str, EntityLink],
     ]:
         return (
             read_type_counts(connection),
@@ -139,9 +155,10 @@ async def read_home(request: Request, state: JobState, meta: Meta) -> Home:
             _read_prefixes(connection),
             annotation_properties_kept(connection, annotations),
             read_entity_links(connection, mentioned, prefix, root),
+            read_page_links(connection, uris, prefix, root),
         )
 
-    counts, axioms, (prefixes, prefix_count), kept, links = await read_derived(request, read, state)
+    counts, axioms, (prefixes, prefix_count), kept, links, uri_links = await read_derived(request, read, state)
     downloads = await read_downloads(request, meta, state)
     counts.pop(EntityType.ONTOLOGY, None)
     # The job state's counts and imports are the latest job's: the ready generation's unless another job has started
@@ -155,8 +172,9 @@ async def read_home(request: Request, state: JobState, meta: Meta) -> Home:
         prefix_count=prefix_count,
         triples=state.triples if current else None,
         imports=state.imports if current else None,
-        annotations=annotations_panel(kept, links, settings, WELL_KNOWN_FIRST),
+        annotations=annotations_panel(kept, uri_links | links, settings, WELL_KNOWN_FIRST),
         links=links,
+        uri_links=uri_links,
         downloads=downloads,
     )
 

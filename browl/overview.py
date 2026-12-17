@@ -9,6 +9,7 @@ import itertools
 import logging
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
+from functools import cached_property
 from typing import NamedTuple
 
 from fastapi import Request
@@ -22,22 +23,24 @@ from browl.annotations import (
     TooManyAnnotationsError,
     TooManyAxiomAnnotationsError,
     annotated,
+    axiom_uris,
     fetch_annotations,
     fetch_value_annotations,
     group_annotations,
     shown_annotations,
+    value_uris,
 )
 from browl.axioms import LeftOut, TooManyAxiomsError, fetch_fragment, fragment_predicates, with_declarations
 from browl.derived import DerivedReader, EntityType
 from browl.frames import AxiomGroup, KindGroups, by_kind, frame_groups
 from browl.fuseki import SparqlError
 from browl.jobs import JobState
-from browl.links import LOOKUP_BATCH, EntityLink, read_entity_links
+from browl.links import LOOKUP_BATCH, EntityLink, read_entity_links, read_page_links
 from browl.loading import dataset_name
 from browl.names import name_property_iris
 from browl.owl import Annotation, AnyAxiom, prefixed_name
 from browl.owlapi import FragmentError
-from browl.pages import links_root, read_derived, templates
+from browl.pages import is_linkable_web_iri, links_root, read_derived, templates
 from browl.precache.core import logged_iri
 from browl.rdf import IRI, RDFSyntaxError
 from browl.render import FailureKey, Panel, Renderer, RenderError, RenderFailedError
@@ -103,6 +106,8 @@ class Overview(BaseModel):
         axioms: The logical-axioms panel.
         links: Each IRI the panels mention, the annotations' properties included, by IRI
             (`browl.links.read_entity_links`).
+        uri_links: The IRIs of the panels' `xsd:anyURI` values that have a page, by IRI
+            (`browl.links.read_page_links`, P-58).
     """
 
     model_config = ConfigDict(frozen=True)
@@ -110,6 +115,12 @@ class Overview(BaseModel):
     annotations: AnnotationsPanel
     axioms: AxiomsPanel
     links: dict[str, EntityLink]
+    uri_links: dict[str, EntityLink] = {}
+
+    @cached_property
+    def page_links(self) -> dict[str, EntityLink]:
+        """Return the links the page shows the panels with: `links`, and `uri_links` for the `xsd:anyURI` values."""
+        return self.uri_links | self.links
 
 
 def shown_name(iri: str, links: Mapping[str, EntityLink], text: str | None = None) -> str:
@@ -127,6 +138,40 @@ def shown_name(iri: str, links: Mapping[str, EntityLink], text: str | None = Non
 def page_annotations(annotations: Iterable[Annotation], links: Mapping[str, EntityLink]) -> list[AnnotationGroup]:
     """Return axiom annotations as a page shows them (`browl.annotations.shown_annotations`), with `links`' names."""
     return shown_annotations(annotations, lambda each: shown_name(each, links))
+
+
+def shown_iri(value: AnnotationValue, links: Mapping[str, EntityLink]) -> str | None:
+    """Return the IRI a page shows an annotation's value as, from `links`; None if it shows it as a literal.
+
+    An IRI value is shown as its IRI. So is an `xsd:anyURI` literal (`browl.annotations.LiteralValue.uri`), if it'd be a
+    link: to an entity's page, or to itself (`browl.pages.is_linkable_web_iri`, P-58).
+    """
+    if isinstance(value, IRIValue):
+        return value.iri
+    iri = value.uri
+    if iri is None:
+        return None
+    link = links.get(iri)
+    return iri if (link is not None and link.href is not None) or is_linkable_web_iri(iri) else None
+
+
+def distinct_values(values: Iterable[AnnotationValue], links: Mapping[str, EntityLink]) -> list[AnnotationValue]:
+    """Return a property's values as a page shows them, from `links`: those shown as the same IRI only once (P-58).
+
+    An IRI value and `xsd:anyURI` literals of its IRI are distinct values, but would show the same link (`shown_iri`).
+    The first in order is kept, with the union of their axiom annotations. The JSON API gives them all.
+    """
+    kept: dict[int | str, AnnotationValue] = {}
+    for index, value in enumerate(values):
+        iri = shown_iri(value, links)
+        key = index if iri is None else iri
+        if (first := kept.get(key)) is None:
+            kept[key] = value
+        else:
+            kept[key] = first.model_copy(
+                update={"annotations": tuple(dict.fromkeys((*first.annotations, *value.annotations)))}
+            )
+    return list(kept.values())
 
 
 class ReadAnnotations(NamedTuple):
@@ -160,6 +205,8 @@ class ReadAxioms(NamedTuple):
 # Globals, so `named_iri` and the annotations' sort share one rule; this module is imported with the entity pages.
 templates.env.globals["shown_name"] = shown_name
 templates.env.globals["page_annotations"] = page_annotations
+templates.env.globals["shown_iri"] = shown_iri
+templates.env.globals["distinct_values"] = distinct_values
 
 
 async def read_overview(request: Request, state: JobState, iri: str, *, individual: bool = False) -> Overview:
@@ -187,20 +234,23 @@ async def read_overview(request: Request, state: JobState, iri: str, *, individu
     read_axioms = axioms_task.result()
     axioms = read_axioms.axioms
     mentioned = [each for axiom in axioms or () for each in axiom.iris()] + annotation_iris(annotations.pairs)
+    uris = value_uris(annotations.pairs) + axiom_uris(axioms)
     settings: Settings = request.app.state.settings
     prefix, root = links_root(request)
 
     def read_links(
         connection: sqlite3.Connection,
-    ) -> tuple[ReadAnnotations, tuple[dict[str, EntityLink], list[AxiomGroup] | None, bool]]:
+    ) -> tuple[ReadAnnotations, tuple[dict[str, EntityLink], list[AxiomGroup] | None, bool], dict[str, EntityLink]]:
         kept = annotation_properties_kept(connection, annotations)
-        return kept, _frame(connection, iri, axioms, mentioned, prefix, root, individual)
+        frame = _frame(connection, iri, axioms, mentioned, prefix, root, individual)
+        return kept, frame, read_page_links(connection, uris, prefix, root)
 
-    annotations, (links, axiom_groups, more_equivalents) = await read_derived(request, read_links, state)
+    annotations, (links, axiom_groups, more_equivalents), uri_links = await read_derived(request, read_links, state)
     return Overview(
-        annotations=annotations_panel(annotations, links, settings),
+        annotations=annotations_panel(annotations, uri_links | links, settings),
         axioms=_axioms_panel(read_axioms, axiom_groups, more_equivalents),
         links=links,
+        uri_links=uri_links,
     )
 
 
@@ -217,14 +267,18 @@ async def read_annotations_panel(
     settings: Settings = request.app.state.settings
     prefix, root = links_root(request)
     mentioned = annotation_iris(annotations.pairs)
+    uris = value_uris(annotations.pairs)
 
-    def read(connection: sqlite3.Connection) -> tuple[ReadAnnotations, dict[str, EntityLink]]:
-        return annotation_properties_kept(connection, annotations), read_entity_links(
-            connection, mentioned, prefix, root
+    def read(connection: sqlite3.Connection) -> tuple[ReadAnnotations, dict[str, EntityLink], dict[str, EntityLink]]:
+        return (
+            annotation_properties_kept(connection, annotations),
+            read_entity_links(connection, mentioned, prefix, root),
+            read_page_links(connection, uris, prefix, root),
         )
 
-    kept, links = await read_derived(request, read, state)
-    return annotations_panel(kept, links, settings), links
+    kept, links, uri_links = await read_derived(request, read, state)
+    # The `xsd:anyURI` values' links only sort them as the page does (P-58): they aren't entities the panel mentions.
+    return annotations_panel(kept, uri_links | links, settings), links
 
 
 async def read_axioms_panel(

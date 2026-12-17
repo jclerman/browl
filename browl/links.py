@@ -76,3 +76,16 @@ def read_entity_links(
             link = join_link(root, fallback_path(prefix, iri)) if shared else join_link(root, path, fragment)
             links[iri] = EntityLink(iri, _name(display_name, iri), link, bool(deprecated))
     return {iri: links.get(iri) or no_link(iri) for iri in wanted}
+
+
+def read_page_links(
+    connection: sqlite3.Connection, iris: Iterable[str], prefix: str, root: str
+) -> dict[str, EntityLink]:
+    """Return the links of those IRIs that have a page here (`read_entity_links`), by IRI; the others are left out.
+
+    For the IRIs of `xsd:anyURI` values (`browl.annotations.value_uris`), which a page links to an entity's page only
+    if there is one, and which the JSON API's `entities` leave out (P-58).
+    """
+    return {
+        iri: link for iri, link in read_entity_links(connection, iris, prefix, root).items() if link.href is not None
+    }

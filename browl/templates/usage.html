@@ -52,10 +52,10 @@
   <dl class="frame usage-frame">
     {% for group in usage.groups %}
     <dt>
-      {%- if group.subject is none %}No single subject{% else %}{{ named_iri(group.subject, usage.links) }}{% endif %}
+      {%- if group.subject is none %}No single subject{% else %}{{ named_iri(group.subject, usage.page_links) }}{% endif %}
       {%- if group.continued %} <small class="continued">(continued)</small>{% endif %}</dt>
     {% for axiom in group.axioms %}
-    {{ usage_line(axiom, group.subject, usage.links, iri) }}
+    {{ usage_line(axiom, group.subject, usage.page_links, iri) }}
     {% endfor %}
     {% endfor %}
   </dl>

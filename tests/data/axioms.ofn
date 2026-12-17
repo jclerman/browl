@@ -95,7 +95,8 @@ AnnotationAssertion(Annotation(:note "British") :comment :Bladder "urinary bladd
 SubClassOf(:Dog :Animal)
 SubClassOf(Annotation(:note "annotated") :Cat :Animal)
 SubClassOf(:Heart ObjectSomeValuesFrom(:partOf ObjectIntersectionOf(:Animal ObjectComplementOf(:Plant))))
-SubClassOf(:Heart :Organ)
+# xsd:anyURI values in axiom annotations (P-58): entities' IRIs, Heart's own too, and a web URL; not usages.
+SubClassOf(Annotation(:aside "http://example.org/axioms#Seed"^^xsd:anyURI) Annotation(:aside " https://example.org/heart "^^xsd:anyURI) Annotation(:aside "http://example.org/axioms#Heart"^^xsd:anyURI) :Heart :Organ)
 SubClassOf(:Liver ObjectAllValuesFrom(:partOf ObjectUnionOf(:Animal :Fungus)))
 SubClassOf(:Pet ObjectHasValue(:likes :alice))
 SubClassOf(:Person ObjectMinCardinality(1 :hasParent :Person))
