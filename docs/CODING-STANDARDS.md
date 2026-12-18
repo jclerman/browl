@@ -223,8 +223,11 @@ instructions specific to coding agents. Requirements and architecture are in [`D
 - **Recovery:** a rejected or failed PyPI job can be run again with "Re-run failed jobs" on the same run, within 30
   days (the artifact's retention and GitHub's limit): it uploads the same files, without a new TestPyPI upload. A
   full re-run, or publishing the release again, fails, because the images exist.
-- The release workflow's actions are pinned by commit, and the Dockerfiles' base images by digest; Dependabot updates
-  both, and CI's actions, weekly (`.github/dependabot.yml`).
+- The release workflow's actions are pinned by commit, as are those of any job given a token that can write, and the
+  Dockerfiles' base images by digest; Dependabot updates them, and CI's other actions, weekly
+  (`.github/dependabot.yml`). The coverage job runs the coverage action's image by digest, which Dependabot can't
+  update: it updates the action's pin in `coverage-action-version.yml`, and `make coverage-action-image` then updates
+  the image to match (`tests/test_workflows.py` fails until it does).
 - Playwright's browsers, for the browser tests, locally and in CI, are trusted by version only: the locked Playwright
   picks their builds, which come over TLS from Playwright's CDN, without checksums (the Makefile's `browser`).
 

@@ -18,6 +18,10 @@ on:
         description: "The runner: ubuntu-latest, or macos-latest for the browser tests alone"
         default: ubuntu-latest
         type: string
+      upload-coverage:
+        description: "Upload the coverage data file, .coverage, for ci.yml's coverage job"
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -210,6 +214,17 @@ jobs:
           TARGET: ${{ inputs.browser == 'chromium' && 'ci' || format('test-{0}', inputs.browser) }}
           # A Playwright trace of each browser test that fails, for `playwright show-trace`, and each skip's reason.
           PYTEST_ADDOPTS: --tracing retain-on-failure -rs
+
+      # upload-artifact skips hidden files, such as .coverage, unless told not to.
+      - name: Upload the coverage data
+        if: inputs.upload-coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-data
+          path: .coverage
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 4
 
       # And the logs of the tests' Fuseki containers, one per worker, e.g. to tell a Fuseki crash from a browl failure.
       - name: Upload the failed browser tests' traces and the Fuseki logs
