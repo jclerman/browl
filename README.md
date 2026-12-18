@@ -26,7 +26,7 @@
 | browl/enums.py                  |       77 |        0 |    100.00% |           |
 | browl/frames.py                 |      160 |        0 |    100.00% |           |
 | browl/fuseki.py                 |      247 |        0 |    100.00% |           |
-| browl/hierarchy.py              |      114 |        0 |    100.00% |           |
+| browl/hierarchy.py              |      115 |        0 |    100.00% |           |
 | browl/hierarchy\_column.py      |      166 |        1 |     99.40% |       338 |
 | browl/home.py                   |       65 |        0 |    100.00% |           |
 | browl/imports.py                |      507 |        8 |     98.42% |247, 447, 455, 458, 780, 782-787, 801 |
@@ -34,7 +34,7 @@
 | browl/job\_view.py              |       96 |        0 |    100.00% |           |
 | browl/jobs.py                   |      546 |        2 |     99.63% |  901, 911 |
 | browl/jobtypes.py               |       11 |        0 |    100.00% |           |
-| browl/links.py                  |       31 |        0 |    100.00% |           |
+| browl/links.py                  |       32 |        0 |    100.00% |           |
 | browl/loading.py                |      189 |        6 |     96.83% |162, 315-316, 327-329 |
 | browl/lookup.py                 |      279 |        0 |    100.00% |           |
 | browl/names.py                  |       89 |        0 |    100.00% |           |
@@ -87,7 +87,7 @@
 | browl/usage\_tab.py             |      340 |        0 |    100.00% |           |
 | browl/usage\_tables.py          |      234 |        0 |    100.00% |           |
 | browl/usages.py                 |      244 |        2 |     99.18% |  290, 366 |
-| **TOTAL**                       | **12879** |   **78** | **99.39%** |           |
+| **TOTAL**                       | **12881** |   **78** | **99.39%** |           |
 
 
 ## Setup coverage badge

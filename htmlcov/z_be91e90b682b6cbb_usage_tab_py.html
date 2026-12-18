@@ -70,7 +70,7 @@
             <a id="nextFileLink" class="nav" href="z_be91e90b682b6cbb_usage_tables_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.17.3">coverage.py v7.17.3</a>,
-            created at 2026-12-18 20:30 +0000
+            created at 2026-12-18 20:49 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -250,11 +250,11 @@
     <p class="run"><span class="n"><a id="t163" href="#t163">163</a></span><span class="t">    <span class="nam">too_many</span><span class="op">:</span> <span class="nam">bool</span> <span class="op">=</span> <span class="key">False</span>&nbsp;</span><span class="r"><label for="ctxs163" class="ctx">(empty)</label></span></p>
     <p class="run"><span class="n"><a id="t164" href="#t164">164</a></span><span class="t">    <span class="nam">table_failed</span><span class="op">:</span> <span class="nam">bool</span> <span class="op">=</span> <span class="key">False</span>&nbsp;</span><span class="r"><label for="ctxs164" class="ctx">(empty)</label></span></p>
     <p class="run"><span class="n"><a id="t165" href="#t165">165</a></span><span class="t">    <span class="nam">annotations_left_out</span><span class="op">:</span> <span class="nam">AnnotationsLeftOut</span> <span class="op">|</span> <span class="key">None</span> <span class="op">=</span> <span class="key">None</span>&nbsp;</span><span class="r"><label for="ctxs165" class="ctx">(empty)</label></span></p>
-    <p class="run"><span class="n"><a id="t166" href="#t166">166</a></span><span class="t">    <span class="nam">links</span><span class="op">:</span> <span class="nam">dict</span><span class="op">[</span><span class="nam">str</span><span class="op">,</span> <span class="nam">EntityLink</span><span class="op">]</span> <span class="op">=</span> <span class="op">{</span><span class="op">}</span>&nbsp;</span><span class="r"><label for="ctxs166" class="ctx">(empty)</label></span></p>
-    <p class="run"><span class="n"><a id="t167" href="#t167">167</a></span><span class="t">    <span class="nam">uri_links</span><span class="op">:</span> <span class="nam">dict</span><span class="op">[</span><span class="nam">str</span><span class="op">,</span> <span class="nam">EntityLink</span><span class="op">]</span> <span class="op">=</span> <span class="op">{</span><span class="op">}</span>&nbsp;</span><span class="r"><label for="ctxs167" class="ctx">(empty)</label></span></p>
+    <p class="run"><span class="n"><a id="t166" href="#t166">166</a></span><span class="t">    <span class="nam">links</span><span class="op">:</span> <span class="nam">dict</span><span class="op">[</span><span class="nam">IRI</span><span class="op">,</span> <span class="nam">EntityLink</span><span class="op">]</span> <span class="op">=</span> <span class="op">{</span><span class="op">}</span>&nbsp;</span><span class="r"><label for="ctxs166" class="ctx">(empty)</label></span></p>
+    <p class="run"><span class="n"><a id="t167" href="#t167">167</a></span><span class="t">    <span class="nam">uri_links</span><span class="op">:</span> <span class="nam">dict</span><span class="op">[</span><span class="nam">IRI</span><span class="op">,</span> <span class="nam">EntityLink</span><span class="op">]</span> <span class="op">=</span> <span class="op">{</span><span class="op">}</span>&nbsp;</span><span class="r"><label for="ctxs167" class="ctx">(empty)</label></span></p>
     <p class="pln"><span class="n"><a id="t168" href="#t168">168</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t169" href="#t169">169</a></span><span class="t">    <span class="op">@</span><span class="nam">cached_property</span>&nbsp;</span><span class="r"><label for="ctxs169" class="ctx">(empty)</label></span></p>
-    <p class="run"><span class="n"><a id="t170" href="#t170">170</a></span><span class="t">    <span class="key">def</span> <span class="nam">page_links</span><span class="op">(</span><span class="nam">self</span><span class="op">)</span> <span class="op">-&gt;</span> <span class="nam">dict</span><span class="op">[</span><span class="nam">str</span><span class="op">,</span> <span class="nam">EntityLink</span><span class="op">]</span><span class="op">:</span>&nbsp;</span><span class="r"><label for="ctxs170" class="ctx">(empty)</label></span></p>
+    <p class="run"><span class="n"><a id="t170" href="#t170">170</a></span><span class="t">    <span class="key">def</span> <span class="nam">page_links</span><span class="op">(</span><span class="nam">self</span><span class="op">)</span> <span class="op">-&gt;</span> <span class="nam">dict</span><span class="op">[</span><span class="nam">IRI</span><span class="op">,</span> <span class="nam">EntityLink</span><span class="op">]</span><span class="op">:</span>&nbsp;</span><span class="r"><label for="ctxs170" class="ctx">(empty)</label></span></p>
     <p class="pln"><span class="n"><a id="t171" href="#t171">171</a></span><span class="t">        <span class="str">&quot;&quot;&quot;Return the links the page shows its usages with: `links`, and `uri_links` for the `xsd:anyURI` values.&quot;&quot;&quot;</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t172" href="#t172">172</a></span><span class="t">        <span class="key">return</span> <span class="nam">self</span><span class="op">.</span><span class="nam">uri_links</span> <span class="op">|</span> <span class="nam">self</span><span class="op">.</span><span class="nam">links</span>&nbsp;</span><span class="r"><label for="ctxs172" class="ctx">(empty)</label></span></p>
     <p class="pln"><span class="n"><a id="t173" href="#t173">173</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
@@ -841,7 +841,7 @@
             <a class="nav" href="z_be91e90b682b6cbb_usage_tables_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.17.3">coverage.py v7.17.3</a>,
-            created at 2026-12-18 20:30 +0000
+            created at 2026-12-18 20:49 +0000
         </p>
     </div>
 </footer>
