@@ -3928,9 +3928,13 @@
           },
           "prefixes": {
             "additionalProperties": {
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
               "type": "string"
             },
             "description": "The prefixes the site's CURIEs use, name \u2192 namespace, by name: the first 1,000.",
+            "propertyNames": {
+              "pattern": "^([A-Za-z_][A-Za-z0-9._-]*)?$"
+            },
             "title": "Prefixes",
             "type": "object"
           },

@@ -29,7 +29,7 @@ from browl.overview import (
     read_annotations,
 )
 from browl.pages import LIST_FOLD, link_root, read_derived
-from browl.rdf import DC, DCTERMS, FOAF, OWL, RDFS
+from browl.rdf import DC, DCTERMS, FOAF, IRI, OWL, RDFS
 from browl.settings import Settings
 from browl.usages import ready_store
 
@@ -81,7 +81,7 @@ class Home(BaseModel):
     meta: Meta
     entity_counts: dict[EntityType, int]
     axiom_counts: dict[AxiomCountKind, int]
-    prefixes: dict[str, str]
+    prefixes: dict[str, IRI]
     prefix_count: int
     triples: int | None
     imports: tuple[ImportResult, ...] | None
@@ -145,7 +145,7 @@ async def read_home(request: Request, state: JobState, meta: Meta) -> Home:
     ) -> tuple[
         dict[EntityType, int],
         dict[AxiomCountKind, int],
-        tuple[dict[str, str], int],
+        tuple[dict[str, IRI], int],
         ReadAnnotations,
         dict[str, EntityLink],
         dict[str, EntityLink],
@@ -180,12 +180,15 @@ async def read_home(request: Request, state: JobState, meta: Meta) -> Home:
     )
 
 
-def _read_prefixes(connection: sqlite3.Connection) -> tuple[dict[str, str], int]:
-    """Return the first `MAX_PREFIXES` prefixes of the `prefix` table, by name, and how many it holds in all."""
+def _read_prefixes(connection: sqlite3.Connection) -> tuple[dict[str, IRI], int]:
+    """Return the first `MAX_PREFIXES` prefixes of the `prefix` table, by name, and how many it holds in all.
+
+    Each namespace was checked as an IRI before it was stored, the configured ones at startup (`Settings`).
+    """
     rows = connection.execute(
         "SELECT prefix, namespace FROM prefix ORDER BY prefix COLLATE NOCASE, prefix LIMIT ?", (MAX_PREFIXES,)
     )
-    prefixes = dict(rows.fetchall())
+    prefixes = {prefix: IRI.trusted(namespace) for prefix, namespace in rows}
     count = len(prefixes)
     if count == MAX_PREFIXES:
         count = connection.execute("SELECT count(*) FROM prefix").fetchone()[0]

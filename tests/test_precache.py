@@ -404,7 +404,7 @@ async def test_ontology_header_limits(
 async def test_ontology_header_query(data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
     """Check that the query asks for the titles and the configured name properties, expanded, but no non-IRIs."""
     queries: list[str] = []
-    names = ["skos:prefLabel", "ex:name", "dc:title", "not an IRI"]
+    names = ["skos:prefLabel", "ex:name", "dc:title", "_nope:label"]
     settings = make_settings(NAME_PROPERTIES=names, EXTRA_PREFIXES={"ex": EX})
     async with fuseki(queries=queries) as http:
         await ontology_header(FusekiClient(http), "gen-1", settings)

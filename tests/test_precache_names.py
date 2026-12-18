@@ -241,7 +241,7 @@ async def test_property_curies(data_dir: Path) -> None:
 
 async def test_no_valid_name_property(data_dir: Path) -> None:
     """Check that without a name property that's an IRI, no name values are queried, and names fall back."""
-    settings = make_settings(NAME_PROPERTIES=["not an IRI"])
+    settings = make_settings(NAME_PROPERTIES=["_nope:label"])
     queries: list[str] = []
     async with fuseki(HEADER + END, *entities_results(entity_result((f"{EX}A", "Class"))), queries=queries) as http:
         await pre_caching_stage(job(settings, 1), http, hooks=HOOKS_USED)

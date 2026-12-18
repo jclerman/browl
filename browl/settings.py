@@ -9,7 +9,7 @@ from pydantic import AliasGenerator, Field, HttpUrl, SecretStr, ValidationInfo, 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from browl.admins import canonical_email, parse_email
-from browl.rdf import PREFIX_NAME
+from browl.rdf import IRI, CurieOrIRI, PrefixName
 from browl.routes import DEFAULT_RESERVED_PREFIX
 
 logger = logging.getLogger(__name__)
@@ -120,14 +120,14 @@ class Settings(BaseSettings):
 
     base_url: HttpUrl
     reserved_prefix: str = DEFAULT_RESERVED_PREFIX
-    name_properties: list[str] = Field(default=["rdfs:label"], min_length=1)
+    name_properties: list[CurieOrIRI] = Field(default=["rdfs:label"], min_length=1)
     language_ranking: list[str] = ["en"]
-    extra_prefixes: dict[str, str] = {}
+    extra_prefixes: dict[PrefixName, IRI] = {}
     page_cache_size: int = Field(default=2000, ge=0)
     page_cache_max_mb: int = Field(default=64, ge=0)
     reasoner_timeout_s: int = Field(default=3600, gt=0)
     reasoner_max_heap: str = "8g"
-    materialize_properties: list[str] = []
+    materialize_properties: list[CurieOrIRI] = []
     render_workers: int = Field(default=3, gt=0)
     render_wait_s: float = Field(default=1.0, gt=0)
     render_deadline_s: float = Field(default=3.0, gt=0)
@@ -185,10 +185,13 @@ class Settings(BaseSettings):
     @field_validator("materialize_properties")
     @classmethod
     def check_materialize_properties(cls, value: list[str]) -> list[str]:
-        """Require absolute IRIs, or CURIEs such as `obo:BFO_0000050`, which ROBOT expands with its default prefixes."""
+        """Require absolute IRIs, or CURIEs such as `obo:BFO_0000050`, which ROBOT expands with its default prefixes.
+
+        Their syntax is checked as `CurieOrIRI`'s; a prefix must also be one a scheme could be, as all of ROBOT's are.
+        """
         relative = [iri for iri in value if not _IRI_SCHEME.match(iri)]
         if relative:
-            raise ValueError(f"not absolute IRIs or CURIEs: {', '.join(relative)}")
+            raise ValueError(f"not absolute IRIs, or CURIEs with a prefix ROBOT could know: {', '.join(relative)}")
         return value
 
     @field_validator("reserved_prefix")
@@ -213,17 +216,6 @@ class Settings(BaseSettings):
         if UNTAGGED not in ranking:
             ranking.append(UNTAGGED)
         return ranking
-
-    @field_validator("extra_prefixes")
-    @classmethod
-    def check_extra_prefixes(cls, value: dict[str, str]) -> dict[str, str]:
-        """Require valid prefix names and absolute namespace IRIs (O-11)."""
-        for prefix, namespace in value.items():
-            if not PREFIX_NAME.fullmatch(prefix):
-                raise ValueError(f"invalid prefix name {prefix!r}")
-            if not _IRI_SCHEME.match(namespace):
-                raise ValueError(f"namespace for {prefix!r} must be an absolute IRI")
-        return value
 
     @field_validator("seed_admins")
     @classmethod

@@ -9,9 +9,9 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from typing import Any, ClassVar, Self
+from typing import Annotated, Any, ClassVar, Self
 
-from pydantic import GetCoreSchemaHandler, GetJsonSchemaHandler
+from pydantic import AfterValidator, GetCoreSchemaHandler, GetJsonSchemaHandler, WithJsonSchema
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema, core_schema
 
@@ -74,6 +74,30 @@ def _literal_pattern(prefix: str, iri_char: str = _IRI_CHAR) -> str:
 
 PREFIX_NAME = re.compile(r"([A-Za-z_][A-Za-z0-9._-]*)?")
 """A CURIE prefix name browl accepts, in configuration or from an ontology: ASCII, and empty for the default prefix."""
+
+_CURIE_OR_IRI = re.compile(rf"(?:{_SCHEME}|{PREFIX_NAME.pattern}:){_IRI_CHAR}*")
+
+
+def _matching(pattern: re.Pattern[str], what: str) -> Any:
+    """Return pydantic metadata that requires a string to match a pattern, as `what`, and gives it in the JSON Schema.
+
+    The patterns given are ECMA-262 too, as JSON Schema needs (see `_IRI_CHAR`).
+    """
+
+    def check(value: str) -> str:
+        if not pattern.fullmatch(value):
+            raise ValueError(f"not {what}: {value[:200]!r}")
+        return value
+
+    return (AfterValidator(check), WithJsonSchema({"type": "string", "pattern": f"^{pattern.pattern}$"}))
+
+
+PrefixName = Annotated[str, *_matching(PREFIX_NAME, "a prefix name")]
+"""A CURIE prefix name (`PREFIX_NAME`), for settings and the API."""
+CurieOrIRI = Annotated[str, *_matching(_CURIE_OR_IRI, "an IRI or a CURIE")]
+"""An absolute IRI (`IRI`), or a CURIE: a prefix name (`PREFIX_NAME`) and a colon, then characters IRIs allow.
+
+Only its syntax is checked: whether its prefix is known depends on the prefixes it's expanded with."""
 
 # Not possessive, to be ECMA-262 too; with `fullmatch` it backtracks only linearly, as a scheme has no colon.
 _IRI_VALUE = re.compile(rf"{_SCHEME}{_IRI_CHAR}*")

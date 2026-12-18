@@ -1558,8 +1558,14 @@ The ontology's display name is its title (2.5, The ontology's IRI) if it has one
 so link text costs nothing at render time.
 
 **Name properties** are given as IRIs or CURIEs. A CURIE is expanded with the built-in prefixes and `EXTRA_PREFIXES`,
-not the ontology's own, so a setting means the same whatever is loaded; one that's still not an IRI is left out, with a
-warning.
+not the ontology's own, so a setting means the same whatever is loaded; one whose prefix is unknown, so that it's still
+not an IRI, is left out, with a warning.
+
+**Settings that hold IRIs** are checked at startup, by the same rule as a load's IRIs (2.4, "IRIs"), so a malformed one
+stops browl starting rather than going wrong later: `EXTRA_PREFIXES`' names must be prefix names and its namespaces
+IRIs (`browl.rdf.PrefixName`, `IRI`), and `NAME_PROPERTIES` and `MATERIALIZE_PROPERTIES` must be IRIs or CURIEs, with
+no character an IRI doesn't allow (`browl.rdf.CurieOrIRI`). So every namespace in the `prefix` table, the ontology's
+own included, is an IRI.
 
 **Language matching** (wherever tags are compared, including search ranking, [2.6](#26-search)):
 

@@ -32,7 +32,7 @@ from browl.hierarchy import TreeNode
 from browl.jobtypes import ImportResult
 from browl.links import EntityLink, no_link
 from browl.overview import shown_name
-from browl.rdf import IRI
+from browl.rdf import IRI, PrefixName
 
 API_TITLE = "browl JSON API"
 """The title of the API's OpenAPI schema and docs page."""
@@ -249,8 +249,8 @@ class EntityRef(Documented, BaseModel):
     deprecated: bool = False
 
 
-def _keyed_by_iri(schema: dict[str, Any]) -> None:
-    """Describe a map keyed by IRI by its keys' pattern (`propertyNames`), and its values' schema for every key.
+def _keyed_by_pattern(schema: dict[str, Any]) -> None:
+    """Describe a map whose keys have a pattern, such as IRIs, by it (`propertyNames`), and its values for every key.
 
     Pydantic gives a key's pattern as `patternProperties`, which leaves a key that doesn't match it unconstrained.
     """
@@ -259,7 +259,7 @@ def _keyed_by_iri(schema: dict[str, Any]) -> None:
     schema["additionalProperties"] = value
 
 
-EntityRefs = Annotated[dict[IRI, EntityRef], Field(json_schema_extra=_keyed_by_iri)]
+EntityRefs = Annotated[dict[IRI, EntityRef], Field(json_schema_extra=_keyed_by_pattern)]
 """An `entities` map: the name and page of each IRI an object mentions, by IRI."""
 
 
@@ -405,7 +405,7 @@ class Ontology(Documented, BaseModel):
     meta: Annotated[browl.derived.Meta, Described(browl.derived.Meta)]
     entity_counts: dict[EntityType, PositiveInt]
     axiom_counts: dict[AxiomCountKind, NonNegativeInt]
-    prefixes: dict[str, str]
+    prefixes: Annotated[dict[PrefixName, IRI], Field(json_schema_extra=_keyed_by_pattern)]
     prefix_count: NonNegativeInt
     triples: NonNegativeInt | None
     imports: list[Annotated[ImportResult, Described(ImportResult)]] | None

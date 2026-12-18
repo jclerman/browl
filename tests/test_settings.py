@@ -237,9 +237,19 @@ def test_only_uppercase_env_names_are_read(
         ("LANGUAGE_RANKING", '"en"', "should be a valid list"),
         ("NAME_PROPERTIES", "[]", "at least 1 item"),
         ("NAME_PROPERTIES", '["rdfs:label", "rdfs:label"]', f"{DUPLICATES}: rdfs:label$"),
-        ("EXTRA_PREFIXES", '{"1x": "http://example.org/"}', "invalid prefix name '1x'"),
-        ("EXTRA_PREFIXES", '{"ex": "example.org/"}', "namespace for 'ex' must be an absolute IRI"),
-        ("MATERIALIZE_PROPERTIES", '["BFO_0000050", "urn:x:p"]', "not absolute IRIs or CURIEs: BFO_0000050$"),
+        ("NAME_PROPERTIES", '["ex:a b"]', "not an IRI or a CURIE: 'ex:a b'$"),
+        ("NAME_PROPERTIES", '["label"]', "not an IRI or a CURIE: 'label'$"),
+        ("EXTRA_PREFIXES", '{"1x": "http://example.org/"}', "not a prefix name: '1x'$"),
+        ("EXTRA_PREFIXES", '{"ex": "example.org/"}', "not a valid IRI: 'example.org/'$"),
+        ("EXTRA_PREFIXES", '{"ex": "http://example.org/a b"}', "not a valid IRI: 'http://example.org/a b'$"),
+        ("EXTRA_PREFIXES", '{"ex": "http://example.org/a|"}', "not a valid IRI: 'http://example.org/a|'$"),
+        ("MATERIALIZE_PROPERTIES", '["BFO_0000050", "urn:x:p"]', "not an IRI or a CURIE: 'BFO_0000050'$"),
+        ("MATERIALIZE_PROPERTIES", '["obo:BFO 0000050"]', "not an IRI or a CURIE: 'obo:BFO 0000050'$"),
+        (
+            "MATERIALIZE_PROPERTIES",
+            '["_p:x", "urn:x:p"]',
+            "not absolute IRIs, or CURIEs with a prefix ROBOT could know: _p:x$",
+        ),
         ("MATERIALIZE_PROPERTIES", '["urn:x:p", "urn:x:p"]', f"{DUPLICATES}: urn:x:p$"),
         ("PAGE_CACHE_SIZE", "-1", "greater than or equal to 0"),
         ("PAGE_CACHE_MAX_MB", "-1", "greater than or equal to 0"),
@@ -263,11 +273,14 @@ def test_only_uppercase_env_names_are_read(
     ],
 )
 def test_invalid_setting_is_rejected(settings_env: pytest.MonkeyPatch, name: str, value: str, message: str) -> None:
-    """Check that an invalid value raises one ValidationError, naming the variable, whose message matches `message`."""
+    """Check that an invalid value raises one ValidationError, naming the variable, whose message matches `message`.
+
+    A list's item or a map's key or value is named after it, as in `EXTRA_PREFIXES.ex`.
+    """
     with pytest.raises(ValidationError) as error:
         settings_with(settings_env, **{name: value})
     [reported] = error.value.errors()
-    assert reported["loc"] == (name,)
+    assert reported["loc"][0] == name
     assert re.search(message, reported["msg"]), reported["msg"]
 
 
