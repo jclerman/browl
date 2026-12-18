@@ -3,7 +3,7 @@
 ![browl][browl/static/browl-wordmark.svg]
 
 [![PyPI][pypi-badge]][pypi] [![Python versions][python-badge]][pypi] [![CI][ci-badge]][ci]
-[![License][license-badge]][LICENSE]
+[![Coverage][coverage-badge]][coverage] [![License][license-badge]][LICENSE]
 
 OWL-Browse (`browl`) hosts an OWL ontology as a browsable website. Every declared entity gets its own page, at a URL
 implied by its IRI.
@@ -167,3 +167,5 @@ repository" button formats them.
 [pypi]: https://pypi.org/project/browl/
 [ci-badge]: https://github.com/jclerman/browl/actions/workflows/ci.yml/badge.svg?branch=main
 [ci]: https://github.com/jclerman/browl/actions/workflows/ci.yml?query=branch%3Amain
+[coverage-badge]: https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/jclerman/browl/python-coverage-comment-action-data/endpoint.json
+[coverage]: https://htmlpreview.github.io/?https://github.com/jclerman/browl/blob/python-coverage-comment-action-data/htmlcov/index.html

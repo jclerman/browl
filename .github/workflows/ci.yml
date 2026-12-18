@@ -26,6 +26,8 @@ jobs:
     with:
       python-version: ${{ matrix.python-version }}
       browser: chromium
+      # One run's coverage is enough for the coverage job; the newest Python's.
+      upload-coverage: ${{ matrix.python-version == '3.14' }}
 
   # The browser tests in the other engines Playwright has (#263): engines differ in ways the tests catch.
   browser-engines:
@@ -126,6 +128,41 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/check-upgrade.sh ci 8766
+
+  # Coverage, from the Python 3.14 run (python-coverage-comment-action). On a PR, a comment with the change in coverage
+  # and the new lines' coverage. On main, the badge, the data that PRs compare with, and the HTML report, which it
+  # commits to the python-coverage-comment-action-data branch. A job of its own so that only these few steps get a
+  # token that can write, not the tests and the dependencies they run. Skipped where the token can't write: PRs from
+  # forks and Dependabot's. Not part of the required check, so the action or GitHub's API being down can't block a
+  # merge.
+  coverage:
+    name: Coverage
+    needs: lint-and-test
+    if: >-
+      github.actor != 'dependabot[bot]' && (github.event_name == 'push' ||
+      github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # Push to the coverage data branch
+      pull-requests: write  # Post the PR's comment, and update it on later runs
+    steps:
+      # The action reads the sources, and uses git with the token it's given, not checkout's.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: coverage-data
+
+      # Pinned by commit, as it's given a token that can write; the project tags no moving major version.
+      - name: Report the coverage
+        uses: py-cov-action/python-coverage-comment-action@281cb0dcb5b15d4773037d51873558fddc5a7df8  # v4.7
+        with:
+          GITHUB_TOKEN: ${{ github.token }}
+          # Green from the minimum that pyproject.toml's fail_under sets.
+          MINIMUM_GREEN: 90
+          MINIMUM_ORANGE: 80
 
   # The check that branch protection requires: one stable name, whatever the jobs above are. It must run even when a
   # job fails (a skipped required check counts as passing), so it checks the results explicitly.
