@@ -176,7 +176,8 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   restores them, so an edit saved meanwhile is lost. The Makefile and the release workflow limit that to `poetry
   build`: `POETRY_DYNAMIC_VERSIONING_COMMANDS=build,install,sync` and `…_COMMANDS_NO_IO=install,sync`, with which
   install and sync set the version without rewriting files and other commands skip the plugin (so `poetry version`
-  prints the placeholder; use `make version`). Set both in your shell and IDE too (`CONTRIBUTING.md`).
+  prints the placeholder; use `make version`). `.claude/settings.json` sets both for coding agents' commands; set them
+  in your shell and IDE too (`CONTRIBUTING.md`).
 - poetry.lock doesn't cover the plugin or the build backend's requirements, so `pyproject.toml` pins the plugin
   exactly, in both `[tool.poetry.requires-plugins]` and `[build-system]`; `tests/test_version.py` checks that the two
   pins agree. Bump them together, then run `make install`. Keep `version` last in `[tool.poetry]`: the plugin rewrites
