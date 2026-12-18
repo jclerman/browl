@@ -601,6 +601,10 @@ def test_app_refuses_invalid_iris(settings: Settings, fuseki_url: str, fuseki_ba
     """
     overrides = {"FUSEKI_URL": fuseki_url, "FUSEKI_BASE": str(fuseki_base), "JENA_HOME": str(settings.jena_home)}
     app = make_app(real_stages=True, **overrides)
+    # The job is generation 1, as its data directory is new; Fuseki's base is shared, so another test may have built
+    # that store already, but this job mustn't touch it.
+    store = store_path(settings, 1)
+    before = store.stat().st_mtime_ns if store.exists() else None
     with TestClient(app) as client:
         ontology = turtle(f"{EX}o", extra=f"<{EX}a|b> <{EX}p> <{EX}c^d> .")
         files = {"ontology": ("o.ttl", ontology.encode())}
@@ -614,8 +618,8 @@ def test_app_refuses_invalid_iris(settings: Settings, fuseki_url: str, fuseki_ba
             " control character, or one of <>\"{}|^`\\): 'http://example.org/a|b', 'http://example.org/c^d'. Correct"
             " the IRIs, and upload it again."
         )
-        assert state.generation is not None
-        assert not store_path(settings, state.generation).exists()
+        assert state.generation == 1
+        assert (store.stat().st_mtime_ns if store.exists() else None) == before
         assert "upload it again" in client.get("/_browl/admin/status").text
 
 
