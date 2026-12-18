@@ -202,6 +202,14 @@ version:  ## Print browl's version from git, as the images get it
 	@$(WITH_VERSION) echo "$$BROWL_VERSION"
 
 ################################################################################
+# CI
+################################################################################
+
+.PHONY: coverage-action-image
+coverage-action-image:  ## Point ci.yml's coverage job at the image of the action commit Dependabot last pinned
+	poetry run python scripts/coverage_action_image.py
+
+################################################################################
 # UTILS
 ################################################################################
 

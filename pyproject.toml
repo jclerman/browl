@@ -121,6 +121,8 @@ types-authlib = "^1.9.10.20261123"
 axe-playwright-python = "^0.1.10"
 regress = "^2026.9.1"
 types-tinycss2 = "^1.5.1.20261216"
+pyyaml = "^6.0.5"
+types-pyyaml = "^6.0.12.20261217"
 
 [tool.pytest]
 # An xfail test that unexpectedly passes is a failure, not a silent pass.
@@ -164,8 +166,7 @@ patch = ["subprocess"]
 # sys.monitoring, Python 3.14's default, which runs the tests about 12% faster than the C tracer, 3.12's default. It
 # can't record which test covered each line; `make test-contexts` uses the C tracer to record that.
 core = "sysmon"
-# Record the files' paths relative to the checkout, so the coverage job in ci.yml can read the data file another job
-# wrote, from another checkout.
+# Record paths relative to the checkout, so ci.yml's coverage job can read the data file from another checkout.
 relative_files = true
 
 [tool.coverage.report]

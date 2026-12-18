@@ -21,13 +21,16 @@ jobs:
       fail-fast: false
       matrix:
         # The minimum supported version and the newest one the dependencies support.
-        python-version: ["3.12", "3.14"]
+        # The coverage job reports one run's coverage: the newest Python's.
+        include:
+          - python-version: "3.12"
+          - python-version: "3.14"
+            upload-coverage: true
     uses: ./.github/workflows/test.yml
     with:
       python-version: ${{ matrix.python-version }}
       browser: chromium
-      # One run's coverage is enough for the coverage job; the newest Python's.
-      upload-coverage: ${{ matrix.python-version == '3.14' }}
+      upload-coverage: ${{ matrix.upload-coverage == true }}
 
   # The browser tests in the other engines Playwright has (#263): engines differ in ways the tests catch.
   browser-engines:
@@ -129,9 +132,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: scripts/check-upgrade.sh ci 8766
 
-  # Coverage, from the Python 3.14 run (python-coverage-comment-action). On a PR, a comment with the change in coverage
-  # and the new lines' coverage. On main, the badge, the data that PRs compare with, and the HTML report, which it
-  # commits to the python-coverage-comment-action-data branch. A job of its own so that only these few steps get a
+  # Coverage, from the newest Python's run (python-coverage-comment-action). On a PR, a comment with the change in
+  # coverage and the new lines' coverage. On main, the badge, the data that PRs compare with, and the HTML report, which
+  # it commits to the python-coverage-comment-action-data branch. A job of its own so that only these few steps get a
   # token that can write, not the tests and the dependencies they run. Skipped where the token can't write: PRs from
   # forks and Dependabot's. Not part of the required check, so the action or GitHub's API being down can't block a
   # merge.
@@ -139,26 +142,30 @@ jobs:
     name: Coverage
     needs: lint-and-test
     if: >-
-      github.actor != 'dependabot[bot]' && (github.event_name == 'push' ||
-      github.event.pull_request.head.repo.full_name == github.repository)
+      github.actor != 'dependabot[bot]' &&
+      (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     permissions:
       contents: write  # Push to the coverage data branch
       pull-requests: write  # Post the PR's comment, and update it on later runs
     steps:
+      # Pinned by commit in this job, as in release.yml: any step can reach the token that can write.
       # The action reads the sources, and uses git with the token it's given, not checkout's.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: coverage-data
 
-      # Pinned by commit, as it's given a token that can write; the project tags no moving major version.
+      # The action's image, by digest: upstream's build for the commit that coverage-action-version.yml pins. The action
+      # itself builds on a base image whose tag upstream moves, and may install unpinned dependencies, all with this
+      # job's token. `make coverage-action-image` updates it. Not run as an action, so its settings are the environment
+      # variables action.yml would set from its inputs; the rest keep their defaults.
       - name: Report the coverage
-        uses: py-cov-action/python-coverage-comment-action@281cb0dcb5b15d4773037d51873558fddc5a7df8  # v4.7
-        with:
+        uses: docker://ghcr.io/py-cov-action/python-coverage-comment-action:281cb0dcb5b15d4773037d51873558fddc5a7df8@sha256:1d4bf20ade8b291c8935eee4afa6ca22e95d1228e89730f3b4ea3589f77bb2c6  # yamllint disable-line rule:line-length
+        env:
           GITHUB_TOKEN: ${{ github.token }}
           # Green from the minimum that pyproject.toml's fail_under sets.
           MINIMUM_GREEN: 90

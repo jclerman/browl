@@ -1,0 +1,15 @@
+# Never runs: nothing calls it. Dependabot updates the pin below, as it can't the image that ci.yml's coverage job runs,
+# so its PR is the reminder to update that image with `make coverage-action-image`; tests/test_workflows.py fails until
+# they agree.
+name: Coverage action's version
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: py-cov-action/python-coverage-comment-action@281cb0dcb5b15d4773037d51873558fddc5a7df8  # v4.7

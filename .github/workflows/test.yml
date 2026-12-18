@@ -19,7 +19,7 @@ on:
         default: ubuntu-latest
         type: string
       upload-coverage:
-        description: "Upload the coverage data file, .coverage, for ci.yml's coverage job (chromium only)"
+        description: "Upload the coverage data file, .coverage, for ci.yml's coverage job"
         default: false
         type: boolean
 
@@ -215,16 +215,16 @@ jobs:
           # A Playwright trace of each browser test that fails, for `playwright show-trace`, and each skip's reason.
           PYTEST_ADDOPTS: --tracing retain-on-failure -rs
 
-      # For ci.yml's coverage job, which reports it. upload-artifact skips hidden files unless told not to.
+      # upload-artifact skips hidden files, such as .coverage, unless told not to.
       - name: Upload the coverage data
-        if: inputs.upload-coverage && inputs.browser == 'chromium'
+        if: inputs.upload-coverage
         uses: actions/upload-artifact@v7
         with:
           name: coverage-data
           path: .coverage
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 4
 
       # And the logs of the tests' Fuseki containers, one per worker, e.g. to tell a Fuseki crash from a browl failure.
       - name: Upload the failed browser tests' traces and the Fuseki logs
