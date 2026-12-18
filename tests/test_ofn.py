@@ -3,6 +3,7 @@
 import asyncio
 import os
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,7 @@ from browl.outbox import UPLOADS_DIR, outbox_dir
 from browl.process import Completed
 from browl.settings import Settings
 from tests.conftest import find_robot_jar
-from tests.helpers import WAIT_S, StaticServer, make_settings, turtle
+from tests.helpers import RACE_DELAY_S, StaticServer, cancel_from_thread, make_settings, turtle
 
 pytestmark = pytest.mark.anyio
 
@@ -200,18 +201,8 @@ async def test_cancelled_conversion_leaves_no_output(
     def recording_move(source: Path, target: Path) -> None:
         move_output(source, target)
         moved.append(target.name)
-        if moved != CANCELLED_AT[when]:
-            return
-        cancelled = threading.Event()
-
-        def cancel() -> None:
-            task.cancel()
-            cancelled.set()
-
-        loop.call_soon_threadsafe(cancel)
-        # From Python 3.13.12 and 3.14.3, a thread already done when `asyncio.to_thread` chains its future doesn't
-        # make the await yield, so without this wait the next step could run before the cancel lands (#312).
-        assert cancelled.wait(WAIT_S)
+        if moved == CANCELLED_AT[when]:
+            cancel_from_thread(loop, task)
 
     monkeypatch.setattr(browl.ofn, "run_process", run_process)
     monkeypatch.setattr(browl.ofn, "move_output", recording_move)
@@ -222,4 +213,75 @@ async def test_cancelled_conversion_leaves_no_output(
     with pytest.raises(asyncio.CancelledError):
         await task
     assert moved == CANCELLED_AT[when]
+    assert left(tmp_path) == []
+
+
+def write_outputs(command: list[str]) -> None:
+    """Write the outputs a conversion's command names, the Turtle and the listing, as the converter would."""
+    for path in command[-2:]:
+        Path(path).write_text('{"imports": [], "names": [], "declared": []}')
+
+
+async def test_cancel_during_move_waits_for_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path) -> None:
+    """Check that a conversion cancelled while its Turtle is being moved removes it once it's moved in (#314).
+
+    The move is cancelled before its `rename`, which then waits for the Turtle's removal, up to `RACE_DELAY_S`: a
+    cleanup that didn't wait for the move would remove it first, and it be moved in after.
+    """
+
+    async def run_process(command: list[str], **kwargs: object) -> Completed:
+        write_outputs(command)
+        return Completed(0)
+
+    move_output, remove_entry = browl.ofn.move_output, browl.ofn.remove_entry
+    loop = asyncio.get_running_loop()
+    output = tmp_path / "o.ttl"
+    removed = threading.Event()
+
+    def cancelled_move(source: Path, target: Path) -> None:
+        if target == output:
+            cancel_from_thread(loop, task)
+            removed.wait(RACE_DELAY_S)
+        move_output(source, target)
+
+    def recording_remove(path: Path) -> None:
+        remove_entry(path)
+        if path == output:
+            removed.set()
+
+    monkeypatch.setattr(browl.ofn, "run_process", run_process)
+    monkeypatch.setattr(browl.ofn, "move_output", cancelled_move)
+    monkeypatch.setattr(browl.ofn, "remove_entry", recording_remove)
+    task = asyncio.create_task(convert_ofn(tmp_path / "o.ofn", output, make_settings()))
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert left(tmp_path) == []
+
+
+async def test_cancel_during_cleanup_clears_outbox(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path
+) -> None:
+    """Check that a failed conversion cancelled while it removes its listing still empties the outbox (#314).
+
+    The failed run leaves its outputs in the outbox, for the cleanup to remove.
+    """
+
+    async def run_process(command: list[str], **kwargs: object) -> Completed:
+        write_outputs(command)
+        return Completed(1)
+
+    remove_entry = browl.ofn.remove_entry
+    loop = asyncio.get_running_loop()
+
+    def cancelled_remove(path: Path) -> None:
+        if path.name == "o.imports.json":
+            cancel_from_thread(loop, task)
+            time.sleep(RACE_DELAY_S)
+        remove_entry(path)
+
+    monkeypatch.setattr(browl.ofn, "run_process", run_process)
+    monkeypatch.setattr(browl.ofn, "remove_entry", cancelled_remove)
+    task = asyncio.create_task(convert_ofn(tmp_path / "o.ofn", tmp_path / "o.ttl", make_settings()))
+    with pytest.raises(asyncio.CancelledError):
+        await task
     assert left(tmp_path) == []

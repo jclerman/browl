@@ -5,6 +5,7 @@ import gzip
 import hashlib
 import shutil
 import stat
+import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -21,7 +22,7 @@ from browl.imports import CATALOG, imports_stage, write_catalog
 from browl.jobs import JobContext
 from browl.jobtypes import StageError
 from browl.ofn import Listing
-from browl.outbox import outbox_dir
+from browl.outbox import outbox_dir, outbox_path
 from browl.process import TAIL_LINES, Completed
 from browl.robot import (
     OUT_OF_MEMORY,
@@ -33,14 +34,17 @@ from browl.robot import (
     failure_reason,
     reason_args,
     reasoning_stage,
+    robot_to_file,
     run_robot,
 )
 from browl.settings import Settings
 from tests.conftest import DATA, find_robot_jar
 from tests.helpers import (
+    RACE_DELAY_S,
     WAIT_S,
     StaticServer,
     TestClient,
+    cancel_from_thread,
     group_killed,
     hold_pipes,
     left_in_group,
@@ -436,6 +440,35 @@ async def test_cancelled_stage_leaves_no_output(
         with pytest.raises(asyncio.CancelledError):
             await task
     assert stored_files(context) == ["ontology.ofn"]
+
+
+async def test_cancel_during_move_waits_for_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path) -> None:
+    """Check that a run cancelled while its output is being moved removes it once it's moved in (#314).
+
+    The cancel lands after the move's `rename`, while the move goes on for `RACE_DELAY_S`, so the output is in the
+    job's directory when the cancellation is raised.
+    """
+    output = tmp_path / REASONED
+    partial = outbox_path(data_dir, output)
+
+    async def run_robot(*args: object) -> None:
+        partial.write_text("x")
+
+    move_output = browl.robot.move_output
+    loop = asyncio.get_running_loop()
+
+    def cancelled_move(source: Path, target: Path) -> None:
+        move_output(source, target)
+        cancel_from_thread(loop, task)
+        time.sleep(RACE_DELAY_S)
+
+    monkeypatch.setattr(browl.robot, "run_robot", run_robot)
+    monkeypatch.setattr(browl.robot, "move_output", cancelled_move)
+    task = asyncio.create_task(robot_to_file([], partial, output, make_settings()))
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not output.exists()
+    assert not list(outbox_dir(data_dir).iterdir())
 
 
 async def test_time_limit_stops_group(

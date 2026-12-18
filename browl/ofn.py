@@ -21,6 +21,7 @@ from browl.outbox import clear_outbox, move_output, outbox_path, remove_entry
 from browl.process import NO_NETWORK_JAVA_OPTIONS, run_process
 from browl.robot import KILLED_STATUS, OUT_OF_MEMORY_STATUS, killed_reason
 from browl.settings import Settings
+from browl.tasks import to_thread_shielded
 
 OUT_OF_MEMORY = "OutOfMemoryError"
 
@@ -111,19 +112,30 @@ async def convert_ofn(source: Path, output: Path, settings: Settings) -> Listing
             raise StageError(killed_reason("the OFN conversion"))
         if not completed.ok:
             raise StageError(f"parse error: the OWLAPI couldn't read it as OWL Functional Syntax:\n{completed.output}")
-        await asyncio.to_thread(move_output, partial, output)
-        await asyncio.to_thread(move_output, listed_partial, listed)
+        # Shielded, so a cancel waits for the move: the cleanup can't run before it, and the output be moved in after.
+        await to_thread_shielded(move_output, partial, output)
+        await to_thread_shielded(move_output, listed_partial, listed)
         found = json.loads(await asyncio.to_thread(_read, listed))
     except BaseException:
-        await asyncio.to_thread(remove_entry, output)
+        await to_thread_shielded(remove_entry, output)
         raise
     finally:
-        await asyncio.to_thread(remove_entry, listed)
-        await asyncio.to_thread(clear_outbox, settings.data_dir)
+        await to_thread_shielded(_clean_up, listed, settings.data_dir)
     declared = found["declared"]
     return Listing(
         found["imports"], frozenset(found["names"]), declared=None if declared is None else frozenset(declared)
     )
+
+
+def _clean_up(listed: Path, data_dir: Path) -> None:
+    """Remove the imports' listing, then empty the outbox even if that failed.
+
+    Both run in one thread, so a cancel, which waits for the thread (`to_thread_shielded`), can't skip the second.
+    """
+    try:
+        remove_entry(listed)
+    finally:
+        clear_outbox(data_dir)
 
 
 def _read(path: Path) -> bytes:

@@ -411,6 +411,26 @@ WAIT_S = 10.0
 GONE_S = 5.0
 """How long `left_in_group` waits for a process group to empty."""
 
+RACE_DELAY_S = 0.2
+"""How long a patched function waits after `cancel_from_thread`, so cleanup that doesn't wait for it would run first."""
+
+
+def cancel_from_thread(loop: asyncio.AbstractEventLoop, task: asyncio.Task[Any]) -> None:
+    """Cancel a task from a thread, such as a patched function's that it awaits, returning once the cancel is requested.
+
+    From Python 3.13.12 and 3.14.3, a thread already done when `asyncio.to_thread` chains its future doesn't make the
+    await yield, so without this wait the task's next step could run before the cancel lands (#312).
+    """
+    requested = threading.Event()
+
+    def cancel() -> None:
+        task.cancel()
+        requested.set()
+
+    loop.call_soon_threadsafe(cancel)
+    assert requested.wait(WAIT_S)
+
+
 AXIOMS_ONTOLOGY = Path(__file__).parent / "data" / "axioms.ofn"
 """A small ontology with every kind of OWL 2 axiom, in functional syntax."""
 
