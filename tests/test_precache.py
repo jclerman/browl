@@ -49,7 +49,7 @@ from browl.precache.keys import build_keys
 from browl.precache.search import search
 from browl.precache.stage import HOOKS, build, pre_cache, pre_caching_stage, rebuild, remove_previous
 from browl.precache.values import annotation_values
-from browl.rdf import IRI, RDFS, Literal
+from browl.rdf import IRI, RDFS
 from browl.settings import Settings
 from tests.conftest import DATA
 from tests.helpers import (
@@ -74,6 +74,7 @@ from tests.helpers import (
     answer,
     app_request,
     connect,
+    count_of,
     entities_graphs,
     entities_results,
     entity_result,
@@ -637,12 +638,8 @@ async def test_stage_on_real_fuseki(settings: Settings, loaded: tuple[httpx2.Asy
             counts["own"] = len([row async for row in stream])
         # Named by `FROM` here, so the protocol parameters the bulk queries are sent with are checked against it.
         union_from = " ".join(f"FROM <{graph}>" for graph in UNION_GRAPHS)
-        plain = await context.sparql.select(
-            context.dataset, f"SELECT (COUNT(*) AS ?n) {union_from} WHERE {{ ?s ?p ?o }}"
-        )
-        ((expected,),) = plain.rows
-        assert isinstance(expected, Literal)
-        counts["expected"] = int(expected.value)
+        total = f"SELECT (COUNT(*) AS ?n) {union_from} WHERE {{ ?s ?p ?o }}"
+        counts["expected"] = count_of(await context.sparql.select(context.dataset, total))
 
     context = job(settings, generation, [ImportResult(f"{EX}imported", triples=20_000)])
     await pre_caching_stage(context, http, hooks=[count])
