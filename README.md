@@ -15,7 +15,7 @@
 | browl/api\_tokens.py            |      214 |        4 |     98.13% |107, 342-344 |
 | browl/app.py                    |      151 |        0 |    100.00% |           |
 | browl/auth.py                   |      216 |        2 |     99.07% |     93-94 |
-| browl/axioms.py                 |      325 |        3 |     99.08% |211, 620, 669 |
+| browl/axioms.py                 |      325 |        3 |     99.08% |211, 624, 673 |
 | browl/caches.py                 |       80 |        0 |    100.00% |           |
 | browl/cli.py                    |      258 |        1 |     99.61% |       117 |
 | browl/compressed.py             |       86 |        0 |    100.00% |           |
@@ -24,7 +24,7 @@
 | browl/download.py               |      432 |        0 |    100.00% |           |
 | browl/durable.py                |       11 |        0 |    100.00% |           |
 | browl/enums.py                  |       77 |        0 |    100.00% |           |
-| browl/frames.py                 |      161 |        0 |    100.00% |           |
+| browl/frames.py                 |      160 |        0 |    100.00% |           |
 | browl/fuseki.py                 |      247 |        0 |    100.00% |           |
 | browl/hierarchy.py              |      114 |        0 |    100.00% |           |
 | browl/hierarchy\_column.py      |      166 |        1 |     99.40% |       338 |
@@ -87,7 +87,7 @@
 | browl/usage\_tab.py             |      340 |        0 |    100.00% |           |
 | browl/usage\_tables.py          |      234 |        0 |    100.00% |           |
 | browl/usages.py                 |      244 |        2 |     99.18% |  290, 366 |
-| **TOTAL**                       | **12880** |   **78** | **99.39%** |           |
+| **TOTAL**                       | **12879** |   **78** | **99.39%** |           |
 
 
 ## Setup coverage badge
