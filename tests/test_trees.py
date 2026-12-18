@@ -9,6 +9,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from typing import Any
 
+import httpx2
 import pytest
 from fastapi import FastAPI
 
@@ -210,9 +211,14 @@ def client(app: FastAPI) -> Iterator[TestClient]:
         yield test_client
 
 
+def fetch(client: TestClient, params: Sequence[tuple[str, str]], path: str = TREE) -> httpx2.Response:
+    """Get a tree page, or a fragment of one, with these query parameters, in order and repeated as given."""
+    return client.get(path, params=tuple(params))
+
+
 def tree(client: TestClient, params: Sequence[tuple[str, str]] = (), path: str = TREE) -> Tree:
     """Return the tree of a tree page, checking that it's served."""
-    response = client.get(path, params=list(params))
+    response = fetch(client, params, path)
     assert response.status_code == 200, response.text
     return Tree(response.text)
 
@@ -280,7 +286,7 @@ def test_links_name_nodes_shown_open(client: TestClient) -> None:
 
     IRIs no node has, and open nodes under a closed one, are left out.
     """
-    response = client.get(TREE, params=tuple(opened("Same", "Nope", "Alias", "Left", "Right", "Deep", "Top")))
+    response = fetch(client, opened("Same", "Nope", "Alias", "Left", "Right", "Deep", "Top"))
     for name in ("Same", "Nope", "Deep"):
         assert urllib.parse.quote(ex(name), safe="") not in response.text
     found = Tree(response.text)
@@ -385,7 +391,7 @@ def test_fragment_opens_open_children(client: TestClient) -> None:
 )
 def test_not_found(client: TestClient, params: list[tuple[str, str]]) -> None:
     """Check that a missing or unknown node, a repeated parameter, or an offset past the last, is a 404."""
-    assert client.get(TREE, params=tuple(params)).status_code == 404
+    assert fetch(client, params).status_code == 404
 
 
 def test_long_at(client: TestClient) -> None:
@@ -564,7 +570,7 @@ def test_fragment_paged(client: TestClient) -> None:
 def test_fragment_second_page(client: TestClient) -> None:
     """Check that a fragment from an offset links to the page after it, in place and without JS."""
     params = [("node", ex("Big")), ("at", "t-1-0"), *opened("Top"), ("offset", "500")]
-    found = Tree(client.get(TREE, params=tuple(params)).text)
+    found = Tree(fetch(client, params).text)
     more = found.items[-1]
     assert more.text == "Show the remaining 250 (1,001–1,250)"
     assert query(more.load or "") == [("node", ex("Big")), ("at", "t-1-0"), *opened("Top"), ("offset", "1000")]
@@ -641,7 +647,7 @@ def test_offset_past_last_not_read(
         raise AssertionError("read")
 
     monkeypatch.setattr(browl.trees, "read_children", read_children)
-    assert client.get(TREE, params=tuple(params)).status_code == 404
+    assert fetch(client, params).status_code == 404
 
 
 @pytest.mark.parametrize(("most", "left", "right"), [(5, "false", "false"), (6, "true", "false"), (8, "true", "true")])
@@ -658,7 +664,7 @@ def test_most_shown_in_fragment(client: TestClient, monkeypatch: pytest.MonkeyPa
     """Check that `MAX_SHOWN` bounds a fragment too, its nodes counted from its own."""
     monkeypatch.setattr(browl.trees, "MAX_SHOWN", 4)
     params = [("node", ex("Top")), ("at", "t-1"), *opened("Top", "Left", "Right")]
-    found = Tree(client.get(TREE, params=tuple(params)).text)
+    found = Tree(fetch(client, params).text)
     assert found.shown() == [
         (0, "Big"),
         (0, "Left"),

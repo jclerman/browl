@@ -1368,14 +1368,11 @@ def test_too_many_streams() -> None:
         open_streams: anyio.CapacityLimiter = app.state.open_streams
         other = object()
 
-        async def release() -> None:
-            open_streams.release_on_behalf_of(other)
-
         client.call(open_streams.acquire_on_behalf_of, other)
         refused = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
         head = client.head(f"{DOWNLOAD}/served", headers=IDENTITY)
         stored = client.get(f"{DOWNLOAD}/served.gz")
-        client.call(release)
+        client.call(open_streams.release_on_behalf_of, other)
         sent = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
         assert open_streams.borrowed_tokens == 0
     assert refused.status_code == 503

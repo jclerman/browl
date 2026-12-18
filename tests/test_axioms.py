@@ -24,6 +24,9 @@ pytestmark = pytest.mark.usefixtures("jvm")
 ONTOLOGY = Path(__file__).parent / "data" / "axioms.ofn"
 NS = "http://example.org/axioms#"
 
+type Rendered = tuple[list[owl.AnyAxiom], dict[str, list[owl.AnyAxiom]]]
+"""The ontology's axioms, and each entity's, as `whole` returns them."""
+
 
 def kinds() -> set[str]:
     """Return every kind of OWL 2 axiom but declarations and rules, by its OWLAPI interface.
@@ -47,7 +50,7 @@ def ntriples() -> bytes:
     return bytes(out.toByteArray())
 
 
-def whole(ntriples: bytes) -> tuple[list[owl.AnyAxiom], dict[str, list[owl.AnyAxiom]]]:
+def whole(ntriples: bytes) -> Rendered:
     """Parse the whole ontology; return all its axioms but declarations and annotation assertions, and each entity's."""
     with owlapi.ntriples_ontology(ntriples) as ontology:
         every = [
@@ -62,7 +65,7 @@ def whole(ntriples: bytes) -> tuple[list[owl.AnyAxiom], dict[str, list[owl.AnyAx
 
 
 @pytest.fixture(scope="module")
-def rendered(ntriples: bytes) -> tuple[list[owl.AnyAxiom], dict[str, list[owl.AnyAxiom]]]:
+def rendered(ntriples: bytes) -> Rendered:
     """Return `whole` for the test ontology."""
     return whole(ntriples)
 
@@ -417,7 +420,7 @@ def test_facets() -> None:
     assert {str(facet.getIRI()): str(facet.getSymbolicForm()) for facet in facets.values()} == owl.FACETS
 
 
-def test_every_kind(rendered: tuple[list[owl.AnyAxiom], dict[str, list[owl.AnyAxiom]]]) -> None:
+def test_every_kind(rendered: Rendered) -> None:
     """Check that the test ontology has every kind of axiom, each on one line."""
     every, _ = rendered
     # A rule's kind, though no `NodeType`'s; `whole` leaves out annotation assertions, as an Overview does.
@@ -427,14 +430,14 @@ def test_every_kind(rendered: tuple[list[owl.AnyAxiom], dict[str, list[owl.AnyAx
         assert "\n" not in axiom.manchester
 
 
-def test_json_round_trip(rendered: tuple[list[owl.AnyAxiom], dict[str, list[owl.AnyAxiom]]]) -> None:
+def test_json_round_trip(rendered: Rendered) -> None:
     """Check that every axiom of the test ontology round-trips through JSON."""
     every, _ = rendered
     adapter = TypeAdapter(list[owl.AnyAxiom])
     assert adapter.validate_json(adapter.dump_json(every)) == every
 
 
-def test_closure(rendered: tuple[list[owl.AnyAxiom], dict[str, list[owl.AnyAxiom]]]) -> None:
+def test_closure(rendered: Rendered) -> None:
     """Check some entities' axioms: n-ary ones, general class axioms, property chains, keys, annotations stripped."""
     _, closures = rendered
 
@@ -457,7 +460,7 @@ def test_closure(rendered: tuple[list[owl.AnyAxiom], dict[str, list[owl.AnyAxiom
     assert texts("Adulthood") == ["<Adulthood> EquivalentTo <http://www.w3.org/2001/XMLSchema#integer>[>= 18]"]
 
 
-def test_roles(rendered: tuple[list[owl.AnyAxiom], dict[str, list[owl.AnyAxiom]]]) -> None:
+def test_roles(rendered: Rendered) -> None:
     """Check axioms' roles: what each field holds, for the kinds whose functional syntax orders them otherwise."""
     _, closures = rendered
 
@@ -815,7 +818,7 @@ async def test_empty_fragment(fuseki_url: str, dataset: str) -> None:
 )
 async def test_fragment_matches_whole(
     fuseki_url: str,
-    rendered: tuple[list[owl.AnyAxiom], dict[str, list[owl.AnyAxiom]]],
+    rendered: Rendered,
     request: pytest.FixtureRequest,
     fixture: str,
     graphs: tuple[IRI, ...],

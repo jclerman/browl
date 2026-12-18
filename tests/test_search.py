@@ -3,7 +3,9 @@
 import sqlite3
 from collections.abc import Sequence
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
+from typing import TypedDict, Unpack
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
@@ -103,23 +105,35 @@ async def build(
         await pre_caching_stage(job(settings, 1), http, hooks=HOOKS_USED)
 
 
-def query(settings: Settings, text: str, **filters: object) -> SearchQuery:
+class Filters(TypedDict, total=False):
+    """A query's fields besides its text and order, as `SearchQuery` takes them."""
+
+    types: frozenset[EntityType] | None
+    properties: frozenset[str] | None
+    entailed: bool
+    exact: bool
+    limit: int
+    offset: int
+    count_to: int
+
+
+def query(settings: Settings, text: str, **filters: Unpack[Filters]) -> SearchQuery:
     """Return a query, walking the name properties first, in order, as the search page's do."""
-    return SearchQuery(text, **({"order": tuple(name_property_iris(settings))} | filters))  # type: ignore[arg-type]
+    return replace(SearchQuery(text, order=tuple(name_property_iris(settings))), **filters)
 
 
-def find(settings: Settings, text: str, **filters: object) -> SearchResults:
+def find(settings: Settings, text: str, **filters: Unpack[Filters]) -> SearchResults:
     """Return the results of a query on generation 1."""
     with closing(connect(settings, 1, HOOKS_USED)) as connection:
         return search(connection, query(settings, text, **filters))
 
 
-def found(settings: Settings, text: str, **filters: object) -> list[str]:
+def found(settings: Settings, text: str, **filters: Unpack[Filters]) -> list[str]:
     """Return the local names of the IRIs a query finds, best first."""
     return [hit.iri.removeprefix(EX) for hit in find(settings, text, **filters).hits]
 
 
-def seeks(settings: Settings, text: str, **filters: object) -> int:
+def seeks(settings: Settings, text: str, **filters: Unpack[Filters]) -> int:
     """Return how many reads of `search_value` a query makes."""
     statements: list[str] = []
     with closing(connect(settings, 1, HOOKS_USED)) as connection:
@@ -736,7 +750,7 @@ async def test_cursors_closed_per_length(data_dir: Path, monkeypatch: pytest.Mon
 def test_query_checked(fields: dict[str, object]) -> None:
     """Check the bounds of a query's fields, checked when it's made."""
     with pytest.raises(ValidationError):
-        SearchQuery(**{"text": "x"} | fields)  # type: ignore[arg-type]
+        TypeAdapter(SearchQuery).validate_python({"text": "x"} | fields)
 
 
 def test_query_filters_frozen() -> None:
@@ -794,7 +808,7 @@ async def test_common_value_found(
     data_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
     text: str,
-    filters: dict[str, object],
+    filters: Filters,
     expected: list[tuple[str, bool]],
 ) -> None:
     """Check that a query finds a common value as indexed values match, with its counts, never as hits."""
@@ -984,7 +998,7 @@ async def build_ids(
         await pre_caching_stage(context, http, hooks=HOOKS_USED)
 
 
-def id_hits(settings: Settings, text: str, **filters: object) -> list[tuple[str, str, SearchMatchedBy, bool]]:
+def id_hits(settings: Settings, text: str, **filters: Unpack[Filters]) -> list[tuple[str, str, SearchMatchedBy, bool]]:
     """Return a query's hits as (IRI, value, what it matched by, whether exactly)."""
     return [(hit.iri, hit.value, hit.by, hit.exact) for hit in find(settings, text, **filters).hits]
 

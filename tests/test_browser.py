@@ -93,6 +93,9 @@ HASH_ROUTE = re.compile(r"/_browl/hash\?")
 NO_JS = pytest.mark.browser_context_args(java_script_enabled=False)
 """Run a test's `page` with JavaScript disabled; its parser then shows `<noscript>`'s content."""
 
+ColorScheme = Literal["light", "dark"]
+"""A color scheme the tests emulate (`page.emulate_media`), and a theme chosen on the switch other than "auto"."""
+
 
 def routing_entities() -> tuple[str, list[tuple[str, EntityType]]]:
     """Return `tests/data/routing.ttl`'s ontology IRI and classes, `SPECIAL` and `SPECIAL_PATH`."""
@@ -1083,9 +1086,9 @@ BACKGROUNDS = {"light": "rgb(246, 245, 241)", "dark": "rgb(26, 28, 30)"}
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_theme_follows_browser(page: Page, server: LiveServer, scheme: str) -> None:
+def test_theme_follows_browser(page: Page, server: LiveServer, scheme: ColorScheme) -> None:
     """Check that the palette follows the browser's color scheme."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.goto(f"{server.url}/example.org/thing")
     assert page.evaluate("getComputedStyle(document.body).backgroundColor") == BACKGROUNDS[scheme]
 
@@ -1095,7 +1098,7 @@ def test_theme_follows_browser(page: Page, server: LiveServer, scheme: str) -> N
 THEME_KEY = "browl.theme"
 """Where `static/theme.js` keeps the chosen theme in localStorage."""
 
-OTHER = {"light": "dark", "dark": "light"}
+OTHER: dict[ColorScheme, ColorScheme] = {"light": "dark", "dark": "light"}
 
 
 def theme_switch(page: Page) -> Locator:
@@ -1173,9 +1176,9 @@ def test_theme_switch_in_first_paint(page: Page, server: LiveServer) -> None:
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
-def test_theme_overrides_browser(page: Page, server: LiveServer, theme: str) -> None:
+def test_theme_overrides_browser(page: Page, server: LiveServer, theme: ColorScheme) -> None:
     """Check that a theme chosen applies over the browser's opposite setting, and persists across reloads, pages."""
-    page.emulate_media(color_scheme=OTHER[theme])  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=OTHER[theme])
     page.goto(f"{server.url}/example.org/thing")
     expect_theme(page, None, OTHER[theme])
     choose_theme(page, theme)
@@ -1282,12 +1285,12 @@ TEXT_COLORS = {"light": "rgb(43, 43, 43)", "dark": "rgb(220, 220, 214)"}
 @pytest.mark.parametrize(
     ("scheme", "theme"), [("dark", "auto"), ("light", "dark")], ids=["browser-dark", "chosen-dark"]
 )
-def test_theme_printed_light(page: Page, server: LiveServer, scheme: str, theme: str) -> None:
+def test_theme_printed_light(page: Page, server: LiveServer, scheme: ColorScheme, theme: str) -> None:
     """Check that a page prints in the light theme, whatever's chosen or the browser's setting, as paper is white.
 
     Browsers don't print backgrounds, so the dark theme's light text would be on white.
     """
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.goto(f"{server.url}/example.org/thing")
     choose_theme(page, theme)
     expect(page.locator("body")).to_have_css("color", TEXT_COLORS["dark"])
@@ -1321,16 +1324,21 @@ def test_theme_chosen_in_forced_colors(page: Page, server: LiveServer) -> None:
     ids=["auto-light", "auto-dark", "chosen-dark", "chosen-light", "printed"],
 )
 def test_wordmark_follows_theme(
-    page: Page, server: LiveServer, scheme: str, theme: str, media: str, shown: str
+    page: Page,
+    server: LiveServer,
+    scheme: ColorScheme,
+    theme: str,
+    media: Literal["screen", "print"],
+    shown: ColorScheme,
 ) -> None:
     """Check that the bar's wordmark is drawn for the page's theme, not the browser's setting; light when printed.
 
     One of its two variants is shown, as WebKit draws an SVG in an `<img>` for the browser's setting (#275).
     """
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.goto(f"{server.url}/example.org/thing")
     choose_theme(page, theme)
-    page.emulate_media(media=media)  # type: ignore[arg-type]
+    page.emulate_media(media=media)
     credit = page.get_by_role("link", name="hosted with browl")
     expect(credit.locator(f"img.wordmark-{shown}")).to_be_visible()
     expect(credit.locator(f"img.wordmark-{OTHER[shown]}")).to_be_hidden()
@@ -1433,13 +1441,13 @@ COLOR_AND_LINE = "(each) => [getComputedStyle(each).color, getComputedStyle(each
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["wide", "narrow"])
-def test_bar_links_look(page: Page, trees: LiveServer, scheme: str, size: ViewportSize) -> None:
+def test_bar_links_look(page: Page, trees: LiveServer, scheme: ColorScheme, size: ViewportSize) -> None:
     """Check the bar's tree links and Admin, in the bar or the narrow menu's panel, and "Advanced search" (#181).
 
     The tree links and Admin are in the text's color, the accent and underlined on hover and focus; the tree page shown
     is bold, with the accent's underline. "Advanced search" is small and muted.
     """
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.set_viewport_size(size)
     page.goto(f"{trees.url}/_browl/tree/classes")
     nav = page.get_by_role("navigation", name="Site")
@@ -1869,9 +1877,9 @@ def test_tabs_under_policy(page: Page, server: LiveServer) -> None:
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_tabs_look(page: Page, server: LiveServer, scheme: str) -> None:
+def test_tabs_look(page: Page, server: LiveServer, scheme: ColorScheme) -> None:
     """Check that the tabs are underlined text on the page background, unlike the tinted navigation bar."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.goto(f"{server.url}/example.org/plain")
     style = """(element) => {
         const style = getComputedStyle(element);
@@ -1904,9 +1912,9 @@ def test_entity_header_iri_folded(page: Page, server: LiveServer) -> None:
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_entity_header_look(page: Page, server: LiveServer, scheme: str) -> None:
+def test_entity_header_look(page: Page, server: LiveServer, scheme: ColorScheme) -> None:
     """Check that the header's types are accent-colored badges, and the IRI's summary muted (#180)."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.goto(f"{server.url}/example.org/plain")
     color = "(element) => getComputedStyle(element).color"
     muted = token_color(page, "muted")
@@ -2081,7 +2089,7 @@ def test_annotation_box_whole(page: Page, server: LiveServer, monkeypatch: pytes
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_annotation_property_quiet(
-    page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch, scheme: str
+    page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch, scheme: ColorScheme
 ) -> None:
     """Check that an axiom annotation's property is a semibold label, not underlined, but a value's link is.
 
@@ -2089,7 +2097,7 @@ def test_annotation_property_quiet(
     one, in the accent and underlined, when hovered or focused. One box's property has a page, so it's a link; the
     other's has none, so its value's link comes first in it. Each box has a thin full border.
     """
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     elsewhere = owl.IRIReference(iri=IRI("https://example.org/elsewhere"))
     linked, unlinked = (
         owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(iri)) for iri in (f"{EX}/thing", "urn:example:note")
@@ -2124,13 +2132,15 @@ def test_annotation_property_quiet(
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_label_columns_alike(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch, scheme: str) -> None:
+def test_label_columns_alike(
+    page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch, scheme: ColorScheme
+) -> None:
     """Check that both Overview panels' labels look alike: muted plain text, where a link shows as one only when needed.
 
     The annotations panel's label links to its property's page; the axioms panel's doesn't. Both sit as far into their
     panels. Hovered or focused, the link is in the accent and underlined.
     """
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.set_viewport_size(WIDE)
     thing = f"{EX}/thing"
 
@@ -2557,7 +2567,7 @@ def test_disabled_button_faded(page: Page, status_server: LiveServer) -> None:
     expect(upload).to_have_css("cursor", "not-allowed")
 
 
-def assert_card(page: Page, card: Locator, scheme: str) -> None:
+def assert_card(page: Page, card: Locator, scheme: ColorScheme) -> None:
     """Check that an element is a card: on the surface, not the page; its edge an inset ring; no border; rounded.
 
     Light, it has a faint shadow; dark, none, or a transparent one (`light-dark()` takes colors only, so the dark
@@ -2595,9 +2605,11 @@ def assert_card(page: Page, card: Locator, scheme: str) -> None:
         ("/_browl/admin/upload", ".upload-controls > fieldset", NARROW),
     ],
 )
-def test_cards_look(page: Page, trees: LiveServer, scheme: str, path: str, selector: str, size: ViewportSize) -> None:
+def test_cards_look(
+    page: Page, trees: LiveServer, scheme: ColorScheme, path: str, selector: str, size: ViewportSize
+) -> None:
     """Check that the panels, the hierarchy column, a tree page's tree and the upload's Reasoner group are cards."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.set_viewport_size(size)
     page.goto(f"{trees.url}{path}")
     assert_card(page, page.locator(selector), scheme)
@@ -2605,13 +2617,13 @@ def test_cards_look(page: Page, trees: LiveServer, scheme: str, path: str, selec
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["wide", "narrow"])
-def test_search_cards_look(page: Page, searchable: LiveServer, scheme: str, size: ViewportSize) -> None:
+def test_search_cards_look(page: Page, searchable: LiveServer, scheme: ColorScheme, size: ViewportSize) -> None:
     """Check that the search filters' groups, each, and the results are cards, beside each other or stacked.
 
     Each group's legend is its title, at a panel heading's size and weight in the text's color, its hint small and
     muted; the properties' two groups' legends, within it, are small, muted and uppercase (#224).
     """
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.set_viewport_size(size)
     page.goto(f"{searchable.url}/_browl/search?q=item")
     groups = page.locator(".search-filters > fieldset")
@@ -2649,9 +2661,9 @@ def test_filter_groups_named_by_legends(page: Page, searchable: LiveServer) -> N
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_upload_card_title(page: Page, trees: LiveServer, scheme: str) -> None:
+def test_upload_card_title(page: Page, trees: LiveServer, scheme: ColorScheme) -> None:
     """Check that the upload form's Reasoner group is named by its legend, its card's title (#224)."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.goto(f"{trees.url}/_browl/admin/upload")
     group = page.get_by_role("group", name="Reasoner", exact=True)
     expect(group).to_have_count(1)
@@ -2659,9 +2671,9 @@ def test_upload_card_title(page: Page, trees: LiveServer, scheme: str) -> None:
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_usage_card_look(page: Page, paged: LiveServer, scheme: str) -> None:
+def test_usage_card_look(page: Page, paged: LiveServer, scheme: ColorScheme) -> None:
     """Check that the Usage tab's usages are a card, and its pager isn't: it stays on the page."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.set_viewport_size(WIDE)
     page.goto(f"{paged.url}{THING}?tab=usage")
     assert_card(page, page.locator(".usage-frame"), scheme)
@@ -2675,9 +2687,9 @@ STUCK_ROW = ".tree li:has(> [role='group']:not([hidden])) > .tree-row"
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 @pytest.mark.parametrize("selector", [".panel h2", ".hierarchy-column h2"], ids=["panel-heading", "column-heading"])
-def test_sticky_on_card_surface(page: Page, trees: LiveServer, scheme: str, selector: str) -> None:
+def test_sticky_on_card_surface(page: Page, trees: LiveServer, scheme: ColorScheme, selector: str) -> None:
     """Check that what sticks within a card has its surface, so what scrolls under it isn't seen through it."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.set_viewport_size(WIDE)
     page.goto(f"{trees.url}/Bottom")
     stuck = page.locator(selector)
@@ -2689,9 +2701,9 @@ def test_sticky_on_card_surface(page: Page, trees: LiveServer, scheme: str, sele
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_results_head_on_card_surface(page: Page, searchable: LiveServer, scheme: str) -> None:
+def test_results_head_on_card_surface(page: Page, searchable: LiveServer, scheme: ColorScheme) -> None:
     """Check that the results' table head, sticking as the hits scroll beside the filters, has the card's surface."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.set_viewport_size(WIDE)
     page.goto(f"{searchable.url}/_browl/search?q=item")
     head = page.locator(".search-results thead th").first
@@ -3207,9 +3219,9 @@ def test_copy_button_fails(page: Page, headed: LiveServer) -> None:
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_copy_button_look(page: Page, headed: LiveServer, scheme: str) -> None:
+def test_copy_button_look(page: Page, headed: LiveServer, scheme: ColorScheme) -> None:
     """Check that a copy button is muted, and the success color once it has copied."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     allow_clipboard(page)
     page.goto(f"{headed.url}/example.org/{PUN}")
     button = copy_button(page, "Copy the CURIE")
@@ -3455,7 +3467,7 @@ def test_usage_tab_look(page: Page, paged: LiveServer) -> None:
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_pager_look(page: Page, paged: LiveServer, scheme: Literal["light", "dark"]) -> None:
+def test_pager_look(page: Page, paged: LiveServer, scheme: ColorScheme) -> None:
     """Check the pager's look (#221) in each theme: bare arrow icons, tinted on hover, and no Go button.
 
     The page box, reached with Tab, goes to the page on Enter, keeping the focus. On the last page the next page
@@ -4186,9 +4198,11 @@ def test_tree_toggle_hover(page: Page, trees: LiveServer) -> None:
 
 
 @pytest.mark.parametrize(("motion", "duration"), [("no-preference", "0.15s"), ("reduce", "0s")])
-def test_tree_toggle_motion(page: Page, trees: LiveServer, motion: str, duration: str) -> None:
+def test_tree_toggle_motion(
+    page: Page, trees: LiveServer, motion: Literal["no-preference", "reduce"], duration: str
+) -> None:
     """Check that a chevron turns in a short rotation, and at once under reduced motion (#289)."""
-    page.emulate_media(reduced_motion=motion)  # type: ignore[arg-type]
+    page.emulate_media(reduced_motion=motion)
     page.goto(f"{trees.url}/_browl/tree/classes")
     chevron = tree_toggle(page, "Top").locator("svg")
     expect(chevron).to_have_css("transition-duration", duration)
@@ -4344,9 +4358,9 @@ def test_tree_lines_scale(page: Page, trees: LiveServer, root: str) -> None:
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_tree_line_color(page: Page, trees: LiveServer, scheme: str) -> None:
+def test_tree_line_color(page: Page, trees: LiveServer, scheme: ColorScheme) -> None:
     """Check that the tree lines are faint on a card, 1.6 to 1.9:1, in each theme (#290)."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
     line = tree_toggle(page, "Big").evaluate("""(toggle) => getComputedStyle(toggle.closest("li"), "::before")
         .borderLeftColor""")
@@ -4432,13 +4446,13 @@ where its own tick ends, the clear strip's width, and how far right of its left 
     [("/Bottom", ".hierarchy-column"), (f"/_browl/tree/classes?{TOP_AND_BIG}", ".tree-page")],
     ids=["column", "tree-page"],
 )
-def test_stuck_tree_row_surface(page: Page, trees: LiveServer, scheme: str, path: str, scope: str) -> None:
+def test_stuck_tree_row_surface(page: Page, trees: LiveServer, scheme: ColorScheme, path: str, scope: str) -> None:
     """Check that a stuck tree row has a card's surface, but clear where its own tick runs in (#290).
 
     Nothing scrolling under it reaches that strip, as deeper lines are further right; its content still starts at its
     left.
     """
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.set_viewport_size(WIDE)
     page.goto(f"{trees.url}{path}")
     stuck = page.locator(f"{scope} {STUCK_ROW}")
@@ -4731,10 +4745,12 @@ def hierarchy_column(page: Page) -> Locator:
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_deprecated_reference_marked(page: Page, live_server: Callable[[FastAPI], LiveServer], scheme: str) -> None:
+def test_deprecated_reference_marked(
+    page: Page, live_server: Callable[[FastAPI], LiveServer], scheme: ColorScheme
+) -> None:
     """Check that a reference to a deprecated entity in its column has its struck-through name marked, not its note."""
     server = serve_trees(live_server, deprecated=[f"{EX}/Bottom"])
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.goto(f"{server.url}/Bottom")
     reference = hierarchy_column(page).locator(".tree-current-reference")
     expect(reference.locator("s bdi")).to_have_css("background-color", token_color(page, "mark-bg"))
@@ -6154,10 +6170,10 @@ def test_saved_filters_row_follows_changes(page: Page, searchable: LiveServer) -
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_filtered_look(page: Page, searchable: LiveServer, scheme: str) -> None:
+def test_filtered_look(page: Page, searchable: LiveServer, scheme: ColorScheme) -> None:
     """Check that "Filtered" is an "on" chip, the sliders icon and its word in the "done" colors, without violations."""
     watch_policy(page)
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     store_filters(page, searchable, SYNONYM_FILTER)
     page.goto(searchable.url + TREE)
     chip = filtered(page)
@@ -6734,9 +6750,9 @@ def underlines(page: Page, link: Locator) -> tuple[str, ...]:
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_link_underlines(page: Page, paged: LiveServer, scheme: str) -> None:
+def test_link_underlines(page: Page, paged: LiveServer, scheme: ColorScheme) -> None:
     """Check the links' underlines on an entity's Usage tab, signed in: labels, pager and navigation bar."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     sign_in(page, paged)
     page.set_viewport_size(WIDE)
     page.goto(f"{paged.url}{THING}?tab=usage")
@@ -6749,18 +6765,18 @@ def test_link_underlines(page: Page, paged: LiveServer, scheme: str) -> None:
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_value_link_underlined(page: Page, annotated: LiveServer, scheme: str) -> None:
+def test_value_link_underlined(page: Page, annotated: LiveServer, scheme: ColorScheme) -> None:
     """Check that a link in a value, as in running text and axioms, has a faint underline, full on hover and focus."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.goto(f"{annotated.url}/example.org/thing")
     link = page.locator(".annotations dd a", has_text="https://example.org/elsewhere")
     assert underlines(page, link) == UNDERLINED
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_tree_link_underlines(page: Page, trees: LiveServer, scheme: str) -> None:
+def test_tree_link_underlines(page: Page, trees: LiveServer, scheme: ColorScheme) -> None:
     """Check that a tree's items and paging links are underlined on hover only, and outlined on keyboard focus."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
     item, more = tree_item(page, "Top"), page.get_by_role("treeitem", name="Show the next 500")
     for each in (item, more):
@@ -6769,9 +6785,9 @@ def test_tree_link_underlines(page: Page, trees: LiveServer, scheme: str) -> Non
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_suggestion_not_underlined(page: Page, searchable: LiveServer, scheme: str) -> None:
+def test_suggestion_not_underlined(page: Page, searchable: LiveServer, scheme: ColorScheme) -> None:
     """Check that the search box's suggestions aren't underlined, even on hover, though the bar's other links are."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     typed(page, searchable, "myo")
     suggestion = page.get_by_role("option").first
     page.mouse.move(0, 0)

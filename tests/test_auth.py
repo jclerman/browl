@@ -131,7 +131,7 @@ def auth_app(google: FakeGoogle, settings: Mapping[str, object] = {}) -> FastAPI
 
 def run_job(client: TestClient) -> None:
     """Run a load job that serves an ontology at `/onto`, with a class."""
-    app: FastAPI = client.app
+    app = client.app
     stage = derived_stage(
         [("http://example.org/x", EntityType.CLASS)], "http://example.org/onto", title="Onto", edges=[]
     )
@@ -533,13 +533,15 @@ def test_every_admin_route_protected(client: TestClient, google: FakeGoogle) -> 
         for router in vars(importlib.import_module(info.name)).values()
         if isinstance(router, APIRouter) and router is not auth.router
     ]
-    admin_routes = set()
-    for router in routers:
-        for route in router.routes:
-            if isinstance(route, APIRoute) and route.path.startswith("/admin/"):
-                assert route.methods is not None  # an APIRoute's methods are set when it's made
-                admin_routes |= {(method, f"/_browl{route.path}") for method in route.methods}
-    admin = sorted(admin_routes)
+    admin = sorted(
+        {
+            (method, f"/_browl{route.path}")
+            for router in routers
+            for route in router.routes
+            if isinstance(route, APIRoute) and route.path.startswith("/admin/")
+            for method in route.methods or ()
+        }
+    )
     assert len(admin) >= 6  # upload (GET and POST), status, docs, its OAuth2 redirect, openapi.json
     assert ("GET", "/_browl/admin/docs/oauth2-redirect") in admin
     for method, path in admin:

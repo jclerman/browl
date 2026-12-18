@@ -33,6 +33,7 @@ from tests.test_trees import (
     TREE,
     Tree,
     ex,
+    fetch,
     loaded,
     opened,
     query,
@@ -569,7 +570,7 @@ def test_siblings_of_root(client: TestClient) -> None:
 )
 def test_siblings_not_found(client: TestClient, params: list[tuple[str, str]]) -> None:
     """Check that a column's fragment for a node not the parent's child, or with bad parameters, is a 404."""
-    assert client.get("/_browl/tree/classes", params=tuple(params)).status_code == 404
+    assert fetch(client, params).status_code == 404
 
 
 IND = "◆ind (named individual)"

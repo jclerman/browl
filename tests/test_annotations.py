@@ -408,7 +408,7 @@ def test_iri_values() -> None:
     upper = "HTTPS://EXAMPLE.ORG/x"
     assert rendered(IRIValue(iri=IRI(upper))).startswith(f'<a href="{upper}" rel="nofollow noreferrer">')
     no_page = IRI(f"{NS}B")
-    linked = rendered(IRIValue(iri=IRI(no_page)), {no_page: EntityLink(no_page, "Lung", None)})
+    linked = rendered(IRIValue(iri=no_page), {no_page: EntityLink(no_page, "Lung", None)})
     assert linked == f'<a href="{no_page}" rel="nofollow noreferrer"><code dir="ltr">{no_page}</code></a>'
     urn = f"urn:example:{'a' * MAX_IRI_CHARS}"
     assert rendered(IRIValue(iri=IRI(urn))) == f'<code dir="ltr">{urn[: MAX_IRI_CHARS - 1]}…</code>'

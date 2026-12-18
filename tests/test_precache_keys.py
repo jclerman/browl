@@ -518,7 +518,7 @@ def traced_job(settings: Settings) -> tuple[JobContext, RecordingSettings]:
     recording = RecordingSettings(settings)
     job = JobContext(
         1,
-        cast(Settings, recording),  # it stands in for the settings, passing on what's read (`RecordingSettings`)
+        cast(Settings, recording),  # a stand-in: see RecordingSettings
         Reasoner.ELK,
         imports=[ImportResult(f"{EX}i", triples=1)],
         started_at=LOADED_AT,

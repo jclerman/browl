@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx2
 import pytest
+from fastapi import FastAPI
 
 from browl import render_worker
 from browl.axioms import Fragment, fetch_fragment
@@ -16,7 +17,16 @@ from browl.loading import count_fuseki, dataset_name
 from browl.precache.core import PREFIXES, sparql_file
 from browl.rdf import XSD, Literal
 from tests import helpers
-from tests.helpers import StandInError, fresh_generation, new_dataset, new_test_dataset, serial, until, until_sync
+from tests.helpers import (
+    StandInError,
+    TestClient,
+    fresh_generation,
+    new_dataset,
+    new_test_dataset,
+    serial,
+    until,
+    until_sync,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -184,6 +194,13 @@ def test_until_sync_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(helpers, "WAIT_S", 0.02)
     with pytest.raises(AssertionError, match="timed out waiting for nothing"):
         until_sync(lambda: False, "nothing")
+
+
+def test_client_call_unstarted() -> None:
+    """Check that `TestClient.call` fails, saying why, outside `with`, where the client has no event loop to call on."""
+    client = TestClient(FastAPI())
+    with pytest.raises(RuntimeError, match="isn't started"):
+        client.call(asyncio.sleep, 0)
 
 
 @pytest.mark.parametrize(

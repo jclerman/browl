@@ -7,6 +7,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from typing import NamedTuple
 
+import httpx2
 import pytest
 from fastapi import FastAPI
 
@@ -222,9 +223,14 @@ def suggest(client: TestClient, text: str) -> Hits:
     return Hits(response.text)
 
 
-def results(client: TestClient, params: list[tuple[str, str]]) -> Hits:
+def fetch(client: TestClient, params: Sequence[tuple[str, str]], *, follow_redirects: bool = True) -> httpx2.Response:
+    """Get the search page with these query parameters, in order and repeated as given."""
+    return client.get(SEARCH, params=tuple(params), follow_redirects=follow_redirects)
+
+
+def results(client: TestClient, params: Sequence[tuple[str, str]]) -> Hits:
     """Return the full results page's hits, checking that it's served."""
-    response = client.get(SEARCH, params=tuple(params))
+    response = fetch(client, params)
     assert response.status_code == 200, response.text
     assert '<meta name="robots" content="noindex">' in response.text
     return Hits(response.text)
@@ -457,7 +463,7 @@ def test_filters_shown_checked(client: TestClient) -> None:
     """Check that the form shows the filters the URL asks for, each once, and labels name properties as it should."""
     params = [("q", "a"), ("type", "class"), ("type", "object_property"), ("type", "class")]
     params += [("property", SYNONYM), ("property", LABEL), ("values", "direct")]
-    text = client.get(SEARCH, params=tuple(params)).text
+    text = fetch(client, params).text
     assert Checked(text).checked == [
         ("type", "class"),
         ("type", "object_property"),
@@ -500,7 +506,7 @@ def test_paging(client: TestClient) -> None:
     assert "Previous page" not in links
     params = urllib.parse.parse_qsl(urllib.parse.urlsplit(links["Next page"]).query)
     assert params == [("q", "item"), ("type", "class"), ("values", "direct"), ("page", "2")]
-    response = client.get(SEARCH, params=tuple(params))
+    response = fetch(client, params)
     assert re.search(rf"Showing {PAGE_SIZE + 1}–{MANY} of\s+{MANY}<", response.text)
     second = Hits(response.text)
     assert [hit.name for hit in second.hits] == [f"item {n:03}" for n in range(PAGE_SIZE, MANY)]
@@ -515,7 +521,7 @@ def test_paging(client: TestClient) -> None:
 def test_no_results_note(client: TestClient, text: str, page: int | None, note: str) -> None:
     """Check that a page with no results says there are none, or past the last page, no more, without a pager."""
     params = [("q", text)] + ([("page", str(page))] if page else [])
-    response = client.get(SEARCH, params=tuple(params))
+    response = fetch(client, params)
     assert Hits(response.text).hits == []
     assert f'<p class="note">{note}</p>' in response.text
     assert '<nav class="pager"' not in response.text
@@ -545,7 +551,7 @@ def test_filters_in_fixed_order(client: TestClient) -> None:
 )
 def test_first_page_redirected(client: TestClient, params: list[tuple[str, str]], location: str) -> None:
     """Check that `page=1` is redirected to the first page's URL, without it, so each page has one URL."""
-    response = client.get(SEARCH, params=tuple(params), follow_redirects=False)
+    response = fetch(client, params, follow_redirects=False)
     assert response.status_code == 301
     assert response.headers["Location"] == location
 
@@ -629,7 +635,7 @@ def test_only_results_page_counts(
 
     monkeypatch.setattr(app.state.search, "search", spy)
     params = [("q", "item")] + ([("suggest", "1")] if suggest else [])
-    assert client.get(SEARCH, params=tuple(params)).status_code == 200
+    assert fetch(client, params).status_code == 200
     assert [query.count_to for query in queries] == [count_to]
 
 
@@ -660,7 +666,7 @@ def test_only_results_page_counts(
 )
 def test_not_found(client: TestClient, params: list[tuple[str, str]]) -> None:
     """Check that a repeated or invalid parameter gets the "not found" page."""
-    assert client.get(SEARCH, params=tuple(params)).status_code == 404
+    assert fetch(client, params).status_code == 404
 
 
 def test_not_current(app: FastAPI, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -919,7 +925,7 @@ def test_punned_iri_listed(id_client: TestClient) -> None:
 )
 def test_no_redirect(id_client: TestClient, params: list[tuple[str, str]]) -> None:
     """Check that the autocomplete, a CURIE's start, its prefix or local part, and other text don't open a page."""
-    assert id_client.get(SEARCH, params=tuple(params), follow_redirects=False).status_code == 200
+    assert fetch(id_client, params, follow_redirects=False).status_code == 200
 
 
 def test_results_say_how_ids_matched(id_client: TestClient) -> None:

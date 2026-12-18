@@ -33,7 +33,7 @@ from concurrent.futures import Future
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, overload
 
 import httpx2
 import itsdangerous
@@ -64,6 +64,7 @@ from browl.jobtypes import ImportResult
 from browl.loading import dataset_name
 from browl.names import curie_prefixes, name_property_iris
 from browl.overview import ReadAxioms
+from browl.pages import templates
 from browl.precache import hierarchies, members, values
 from browl.precache import names as precache_names
 from browl.precache.core import Hook
@@ -105,6 +106,12 @@ STATIC_PREFIX = "/_browl/static/"
 """The path the app serves its static files under."""
 
 
+def render_macro(template: str, macro: str, *args: object) -> str:
+    """Return what a template's macro renders with these arguments, importing it as the app's templates do."""
+    source = f'{{% from "{template}" import {macro} as macro %}}' + "{{ macro(*args) }}"
+    return templates.env.from_string(source).render(args=args)
+
+
 def static_href(name: str, root_path: str = "") -> str:
     """Return the versioned URL pages link a static file by (`browl.static.static_url`)."""
     return f"{root_path}{STATIC_PREFIX}{name}?{VERSION_PARAM}={file_version(STATIC_DIR / name)}"
@@ -128,8 +135,18 @@ class TestClient(testclient.TestClient):
             raise RuntimeError("the test client isn't started: use it in `with`")
         return self.portal
 
-    def call[*Ts, T](self, func: Callable[[*Ts], Awaitable[T]], *args: *Ts) -> T:
-        """Run a coroutine function on the app's event loop, as the app's own code runs, and return its result."""
+    @overload
+    def call[*Ts, T](self, func: Callable[[*Ts], Awaitable[T]], *args: *Ts) -> T: ...
+
+    @overload
+    def call[*Ts, T](self, func: Callable[[*Ts], T], *args: *Ts) -> T: ...
+
+    def call[*Ts, T](self, func: Callable[[*Ts], Awaitable[T] | T], *args: *Ts) -> Awaitable[T] | T:
+        """Call a function with its arguments on the app's event loop, as the app's own code runs; return its result.
+
+        It takes the function and its arguments, as anyio's `BlockingPortal.call` does, awaiting a coroutine function's
+        result; `LiveServer.call` takes a coroutine instead.
+        """
         return self.started_portal().call(func, *args)
 
     def start_task_soon[*Ts, T](self, func: Callable[[*Ts], Awaitable[T]], *args: *Ts) -> Future[T]:
@@ -337,7 +354,10 @@ class LiveServer:
         self.url = f"http://127.0.0.1:{port}"
 
     def call[T](self, coroutine: Coroutine[Any, Any, T]) -> T:
-        """Run a coroutine on the server's event loop, as the app's own code runs, and return its result."""
+        """Run a coroutine on the server's event loop, as the app's own code runs, and return its result.
+
+        It takes a coroutine, not a function and its arguments as `TestClient.call` does.
+        """
         return asyncio.run_coroutine_threadsafe(coroutine, self._loop).result(WAIT_S)
 
     def close(self) -> None:
@@ -1094,11 +1114,11 @@ class Elements(html.parser.HTMLParser):
         return parent is not None
 
 
-def stylesheet(css: str | None = None) -> list[tinycss2.ast.Node]:
+def stylesheet(css: str | None = None) -> Sequence[tinycss2.ast.Node]:
     """Return a stylesheet's top-level rules, parsed, without comments and whitespace: browl's, or some CSS."""
     if css is None:
         css = (STATIC_DIR / "browl.css").read_text()
-    return list(tinycss2.parse_stylesheet(css, skip_comments=True, skip_whitespace=True))
+    return tinycss2.parse_stylesheet(css, skip_comments=True, skip_whitespace=True)
 
 
 def css_text(tokens: Iterable[tinycss2.ast.Node]) -> str:
@@ -1122,13 +1142,13 @@ def selectors(rule: tinycss2.ast.QualifiedRule) -> list[str]:
     return [css_text(part) for part in parts]
 
 
-def contents(rule: tinycss2.ast.QualifiedRule | tinycss2.ast.AtRule) -> list[tinycss2.ast.Node]:
+def contents(rule: tinycss2.ast.QualifiedRule | tinycss2.ast.AtRule) -> Sequence[tinycss2.ast.Node]:
     """Return a rule's block parsed: its declarations, and the rules in it (nested, or in `@media`)."""
-    return list(tinycss2.parse_blocks_contents(rule.content or [], skip_comments=True, skip_whitespace=True))
+    return tinycss2.parse_blocks_contents(rule.content or [], skip_comments=True, skip_whitespace=True)
 
 
 def rule_declarations(
-    selector: str, rules: list[tinycss2.ast.Node] | None = None
+    selector: str, rules: Sequence[tinycss2.ast.Node] | None = None
 ) -> dict[str, list[tinycss2.ast.Node]]:
     """Return the declarations of the rule with a selector, as name to value tokens (with whitespace).
 
@@ -1143,7 +1163,7 @@ def rule_declarations(
     return {each.name: each.value for each in contents(rule) if isinstance(each, tinycss2.ast.Declaration)}
 
 
-def all_declarations(rules: list[tinycss2.ast.Node]) -> Iterator[tinycss2.ast.Declaration]:
+def all_declarations(rules: Sequence[tinycss2.ast.Node]) -> Iterator[tinycss2.ast.Declaration]:
     """Yield the declarations in some rules, and in the rules within them, in order."""
     for rule in rules:
         if isinstance(rule, tinycss2.ast.Declaration):

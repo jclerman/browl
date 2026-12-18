@@ -31,6 +31,7 @@ from browl.search import SearchProperty, SearchQuery, search, search_properties
 from browl.settings import Settings
 from tests.conftest import DATA
 from tests.helpers import connect, make_settings, new_dataset
+from tests.test_search import Filters
 
 pytestmark = pytest.mark.anyio
 
@@ -294,12 +295,12 @@ async def test_properties_on_real_fuseki(built: tuple[Settings, int]) -> None:
     ],
 )
 async def test_search_on_real_fuseki(
-    built: tuple[Settings, int], text: str, filters: dict[str, object], found: list[str]
+    built: tuple[Settings, int], text: str, filters: Filters, found: list[str]
 ) -> None:
     """Check what search finds of the stored values: by default the name and synonym properties, with entailment."""
     settings, generation = built
     with closing(connect(settings, generation, HOOKS_USED)) as connection:
-        results = search(connection, SearchQuery(text, **filters))  # type: ignore[arg-type]
+        results = search(connection, SearchQuery(text, **filters))
     assert [hit.property for hit in results.hits] == found
 
 

@@ -8,7 +8,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
 
 from browl.admins import Admin, AdminStore, canonical_email, parse_email
 from browl.admins_page import MAX_FORM_BYTES
@@ -38,7 +37,7 @@ def sign_in_as(client: TestClient, data_dir: Path, email: str) -> None:
 
 def store(client: TestClient) -> AdminStore:
     """Return the app's admin store."""
-    app: FastAPI = client.app
+    app = client.app
     result: AdminStore = app.state.admins
     return result
 

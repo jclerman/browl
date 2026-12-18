@@ -36,7 +36,6 @@ from browl.loading import dataset_name
 from browl.owlapi import ntriples_ontology
 from browl.page_cache import PageCache
 from browl.pager import PageLink, Pager
-from browl.pages import templates
 from browl.precache.stage import pre_cache
 from browl.rdf import IRI, RDF, XSD_ANY_URI
 from browl.render import STRIKES, FailureKey, Reply, WorkerLostError
@@ -61,6 +60,7 @@ from tests.helpers import (
     make_app,
     make_settings,
     ontology_ntriples,
+    render_macro,
 )
 from tests.test_axiom_annotations import AXIOM, CYCLE, depth, nested_chain, note
 from tests.test_usages import is_anonymous_assertion, usage_triples
@@ -1021,12 +1021,6 @@ def test_pager_hash_route() -> None:
     )
     assert (pager.action, pager.fields) == ("/onto#Foo", [("tab", "usage")])
     assert pager.action_panel == "/_browl/hash?path=/onto&fragment=Foo&panel=1"
-
-
-def render_macro(template: str, macro: str, *args: object) -> str:
-    """Return what a template's macro renders with these arguments, importing it as the app's templates do."""
-    source = f'{{% from "{template}" import {macro} as macro %}}' + "{{ macro(*args) }}"
-    return templates.env.from_string(source).render(args=args)
 
 
 @pytest.mark.parametrize(("pages", "digits"), [(2, "1"), (9, "1"), (21, "2"), (1234, "4")])

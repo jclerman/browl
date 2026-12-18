@@ -685,7 +685,7 @@ def wordmark(name: str) -> ElementTree.Element:
     return ElementTree.parse(STATIC_DIR / f"browl-wordmark{name}.svg").getroot()
 
 
-def custom_properties(rules: list[tinycss2.ast.Node]) -> dict[str, str]:
+def custom_properties(rules: Sequence[tinycss2.ast.Node]) -> dict[str, str]:
     """Return the custom properties set by the `:root` rule among some rules, by name."""
     return {name: css_text(value) for name, value in rule_declarations(":root", rules).items()}
 
@@ -901,7 +901,7 @@ def test_annotation_border(theme: int, background: str) -> None:
     assert contrast(palette["annotation-border"], palette[background]) >= 3
 
 
-def css_declarations(selector: str, rules: list[tinycss2.ast.Node]) -> dict[str, str]:
+def css_declarations(selector: str, rules: Sequence[tinycss2.ast.Node]) -> dict[str, str]:
     """Return the declarations of the rule with a selector among some rules, as name to value, whitespace collapsed."""
     return {name: css_text(value) for name, value in rule_declarations(selector, rules).items()}
 
