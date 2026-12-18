@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -13,7 +14,7 @@ from browl.outbox import UPLOADS_DIR, outbox_dir
 from browl.process import Completed
 from browl.settings import Settings
 from tests.conftest import find_robot_jar
-from tests.helpers import StaticServer, make_settings, turtle
+from tests.helpers import WAIT_S, StaticServer, make_settings, turtle
 
 pytestmark = pytest.mark.anyio
 
@@ -170,11 +171,15 @@ async def test_bad_output_fails(
     assert left(tmp_path) == ["secret.json"]
 
 
-@pytest.mark.parametrize("when", ["running", "moved"])
+# The outputs moved in before the cancel: none while it runs, the Turtle, or the Turtle and then the listing.
+CANCELLED_AT = {"running": [], "moved": ["o.ttl"], "listed": ["o.ttl", "o.imports.json"]}
+
+
+@pytest.mark.parametrize("when", CANCELLED_AT)
 async def test_cancelled_conversion_leaves_no_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path, when: str
 ) -> None:
-    """Check that a conversion cancelled while it runs, or once its Turtle is moved in, leaves no output anywhere.
+    """Check that a conversion cancelled while it runs, or once its Turtle or listing is moved in, leaves no output.
 
     The Turtle is moved before the listing is read, so cancelled then, it's removed from beside the upload.
     """
@@ -192,19 +197,29 @@ async def test_cancelled_conversion_leaves_no_output(
     move_output = browl.ofn.move_output
     loop = asyncio.get_running_loop()
 
-    def cancelling_move(source: Path, target: Path) -> None:
+    def recording_move(source: Path, target: Path) -> None:
         move_output(source, target)
         moved.append(target.name)
-        loop.call_soon_threadsafe(task.cancel)
+        if moved != CANCELLED_AT[when]:
+            return
+        cancelled = threading.Event()
+
+        def cancel() -> None:
+            task.cancel()
+            cancelled.set()
+
+        loop.call_soon_threadsafe(cancel)
+        # From Python 3.13.12 and 3.14.3, a thread already done when `asyncio.to_thread` chains its future doesn't
+        # make the await yield, so without this wait the next step could run before the cancel lands (#312).
+        assert cancelled.wait(WAIT_S)
 
     monkeypatch.setattr(browl.ofn, "run_process", run_process)
-    if when == "moved":
-        monkeypatch.setattr(browl.ofn, "move_output", cancelling_move)
+    monkeypatch.setattr(browl.ofn, "move_output", recording_move)
     task = asyncio.create_task(convert_ofn(tmp_path / "o.ofn", tmp_path / "o.ttl", make_settings()))
     if when == "running":
         await running.wait()
         task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert moved == ([] if when == "running" else ["o.ttl"])
+    assert moved == CANCELLED_AT[when]
     assert left(tmp_path) == []
