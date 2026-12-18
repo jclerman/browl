@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, get_args
 
 import pytest
+import regress
 from fastapi import FastAPI
 
 import browl
@@ -327,6 +328,30 @@ def test_openapi_snapshot(client: TestClient) -> None:
     )
 
 
+def schema_patterns(schema: Any) -> Iterator[str]:
+    """Yield every `pattern` in a JSON Schema, however deep."""
+    if isinstance(schema, dict):
+        for key, value in schema.items():
+            if key == "pattern" and isinstance(value, str):
+                yield value
+            else:
+                yield from schema_patterns(value)
+    elif isinstance(schema, list):
+        for value in schema:
+            yield from schema_patterns(value)
+
+
+def test_schema_patterns_are_ecma_262(client: TestClient) -> None:
+    """Check that every pattern in the API's schema compiles as ECMA-262 (`u` flag), the regex dialect JSON Schema uses.
+
+    Python's `re` accepts patterns that ECMA-262 refuses, or reads otherwise, such as possessive quantifiers.
+    """
+    patterns = set(schema_patterns(get(client, "openapi.json")))
+    assert len(patterns) > 1
+    for pattern in patterns:
+        regress.Regex(pattern, "u")
+
+
 UNDESCRIBED = {"HTTPValidationError", "ValidationError"}
 """The schemas whose properties may have no description: FastAPI's own, for its 422 responses."""
 
@@ -515,6 +540,8 @@ def test_unknown_iri(client: TestClient) -> None:
 def test_bad_parameters(client: TestClient) -> None:
     """Check that a missing or invalid parameter gets 400 with FastAPI's errors, in JSON."""
     assert error(client, "entity", 400)[0]["loc"] == ["query", "iri"]
+    for iri in ("http://x/a b", "", "a|b"):  # malformed, not looked up: else a 404, "No entity has the IRI"
+        assert error(client, "entity", 400, iri=iri)[0]["loc"] == ["query", "iri"]
     assert error(client, "individuals", 400, page=0)[0]["loc"] == ["query", "page"]
     assert error(client, "search", 400, q="x", match="some")[0]["loc"] == ["query", "match"]
     assert error(client, "search", 400, q="x", type="thing")[0]["loc"] == ["query", "type", 0]
@@ -1292,6 +1319,8 @@ def test_hierarchy_schema(client: TestClient) -> None:
             each for each in schema["paths"][f"{API}/{path}"]["get"]["parameters"] if each["name"] == "hierarchy"
         ]
         assert "Hierarchy" in json.dumps(parameter["schema"]), path
+    parents = schema["components"]["schemas"]["Parents"]["properties"]["hierarchy"]
+    assert parents["$ref"] == "#/components/schemas/Hierarchy"
 
 
 # Usage.

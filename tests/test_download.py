@@ -21,11 +21,13 @@ from typing import Any
 import anyio
 import pytest
 from fastapi import FastAPI
+from pydantic import ValidationError
 
 import browl.download
 from browl.compressed import GZIP_WBITS, Gunzip, plain_path
 from browl.download import (
     CACHE_DIR,
+    Download,
     DownloadVersion,
     _Compressor,
     _write_copy,
@@ -199,6 +201,40 @@ def test_download_name(iri: str | None, syntax: FileSyntax, version: DownloadVer
 def test_accepts_gzip(header: str | None, accepted: bool) -> None:
     """Check that `Accept-Encoding` accepts gzip only if it names it with a quality above 0."""
     assert accepts_gzip(header) is accepted
+
+
+DOWNLOAD_FIELDS: dict[str, Any] = {
+    "version": DownloadVersion.UPLOADED,
+    "served": True,
+    "href": "/_browl/download/uploaded",
+    "gzip_href": "/_browl/download/uploaded.gz",
+    "name": "o.ttl",
+    "syntax": "Turtle",
+    "media_type": "text/turtle",
+    "gzipped": False,
+    "size": 1,
+    "sha256": "0" * 64,
+    "gzip_sha256": None,
+}
+"""A valid `Download`'s fields."""
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"size": -1},
+        {"sha256": "A" * 64},
+        {"sha256": "0" * 63},
+        {"gzip_sha256": "x"},
+        {"version": "latest"},
+        {"unknown": 1},
+    ],
+)
+def test_download_refuses_bad_values(bad: dict[str, Any]) -> None:
+    """Check that a `Download` refuses what its schema doesn't allow: a negative size, a hash not in lowercase hex."""
+    assert Download(**DOWNLOAD_FIELDS).size == 1
+    with pytest.raises(ValidationError):
+        Download(**DOWNLOAD_FIELDS | bad)
 
 
 def test_upload_served(caplog: pytest.LogCaptureFixture) -> None:

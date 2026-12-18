@@ -237,14 +237,14 @@ def test_only_uppercase_env_names_are_read(
         ("LANGUAGE_RANKING", '"en"', "should be a valid list"),
         ("NAME_PROPERTIES", "[]", "at least 1 item"),
         ("NAME_PROPERTIES", '["rdfs:label", "rdfs:label"]', f"{DUPLICATES}: rdfs:label$"),
-        ("NAME_PROPERTIES", '["ex:a b"]', "not an IRI or a CURIE: 'ex:a b'$"),
-        ("NAME_PROPERTIES", '["label"]', "not an IRI or a CURIE: 'label'$"),
-        ("EXTRA_PREFIXES", '{"1x": "http://example.org/"}', "not a prefix name: '1x'$"),
-        ("EXTRA_PREFIXES", '{"ex": "example.org/"}', "not a valid IRI: 'example.org/'$"),
-        ("EXTRA_PREFIXES", '{"ex": "http://example.org/a b"}', "not a valid IRI: 'http://example.org/a b'$"),
-        ("EXTRA_PREFIXES", '{"ex": "http://example.org/a|"}', "not a valid IRI: 'http://example.org/a|'$"),
-        ("MATERIALIZE_PROPERTIES", '["BFO_0000050", "urn:x:p"]', "not an IRI or a CURIE: 'BFO_0000050'$"),
-        ("MATERIALIZE_PROPERTIES", '["obo:BFO 0000050"]', "not an IRI or a CURIE: 'obo:BFO 0000050'$"),
+        ("NAME_PROPERTIES.0", '["ex:a b"]', "not an IRI or a CURIE: 'ex:a b'$"),
+        ("NAME_PROPERTIES.0", '["label"]', "not an IRI or a CURIE: 'label'$"),
+        ("EXTRA_PREFIXES.1x.[key]", '{"1x": "http://example.org/"}', "not a prefix name: '1x'$"),
+        ("EXTRA_PREFIXES.ex", '{"ex": "example.org/"}', "not a valid IRI: 'example.org/'$"),
+        ("EXTRA_PREFIXES.ex", '{"ex": "http://example.org/a b"}', "not a valid IRI: 'http://example.org/a b'$"),
+        ("EXTRA_PREFIXES.ex", '{"ex": "http://example.org/a|"}', "not a valid IRI: 'http://example.org/a|'$"),
+        ("MATERIALIZE_PROPERTIES.0", '["BFO_0000050", "urn:x:p"]', "not an IRI or a CURIE: 'BFO_0000050'$"),
+        ("MATERIALIZE_PROPERTIES.0", '["obo:BFO 0000050"]', "not an IRI or a CURIE: 'obo:BFO 0000050'$"),
         (
             "MATERIALIZE_PROPERTIES",
             '["_p:x", "urn:x:p"]',
@@ -262,7 +262,9 @@ def test_only_uppercase_env_names_are_read(
         ("RENDER_WORKER_MAX_RSS", "255m", r"at least RENDER_WORKER_HEAP \(64m\) plus 192m"),
         ("RENDER_WORKERS", "0", "greater than 0"),
         ("RENDER_WAIT_S", "0", "greater than 0"),
+        ("RENDER_WAIT_S", "inf", "finite number"),
         ("RENDER_DEADLINE_S", "0", "greater than 0"),
+        ("RENDER_DEADLINE_S", "inf", "finite number"),
         ("RENDER_MAX_BYTES", "0", "greater than 0"),
         ("REASONER_MAX_HEAP", "0g", HEAP_SIZE),
         ("SEED_ADMINS", '["admin"]', f"{NOT_EMAIL}: admin$"),
@@ -275,12 +277,13 @@ def test_only_uppercase_env_names_are_read(
 def test_invalid_setting_is_rejected(settings_env: pytest.MonkeyPatch, name: str, value: str, message: str) -> None:
     """Check that an invalid value raises one ValidationError, naming the variable, whose message matches `message`.
 
-    A list's item or a map's key or value is named after it, as in `EXTRA_PREFIXES.ex`.
+    `name` is the error's location, dotted: a list's item or a map's key or value is named after the variable, as in
+    `EXTRA_PREFIXES.ex`.
     """
     with pytest.raises(ValidationError) as error:
-        settings_with(settings_env, **{name: value})
+        settings_with(settings_env, **{name.split(".")[0]: value})
     [reported] = error.value.errors()
-    assert reported["loc"][0] == name
+    assert ".".join(map(str, reported["loc"])) == name
     assert re.search(message, reported["msg"]), reported["msg"]
 
 

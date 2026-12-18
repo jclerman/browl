@@ -17,6 +17,7 @@ from typing import Any
 import anyio
 import httpx2
 import pytest
+from pydantic import ValidationError
 
 import browl.jobs
 from browl.admins import AdminStore
@@ -401,6 +402,17 @@ def test_store_migrates_version_8(data_dir: Path) -> None:
     ]
     [junk] = [admin for admin in AdminStore(path).admins() if admin.email == "junk@example.org"]
     assert before - timedelta(seconds=1) <= junk.added_at <= datetime.now(UTC)
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [{"iri": "http://a/", "triples": -1}, {"iri": "http://a/", "size": 1}, {"iri": None}],
+    ids=["negative-triples", "unknown-key", "no-iri"],
+)
+def test_import_result_refuses_bad_values(stored: dict[str, Any]) -> None:
+    """Check that an `ImportResult` refuses a negative count, or a key it doesn't know, as when read back from JSON."""
+    with pytest.raises(ValidationError):
+        ImportResult(**stored)
 
 
 async def test_stage_results_recorded(data_dir: Path) -> None:
