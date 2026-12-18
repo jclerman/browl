@@ -168,6 +168,19 @@ def test_import_lines_iri_escaped(char: str) -> None:
     assert check_lines(lines) == InvalidIRIs((f"{EX}s{char}", f"{EX}o{char}", f"{EX}d{char}"), 3)
 
 
+@pytest.mark.parametrize(
+    ("escaped", "found"),
+    [
+        pytest.param("\\U0000007C", f"{EX}a|b", id="long-escape"),
+        pytest.param("\\uD800", f"{EX}a\\uD800b", id="surrogate"),
+        pytest.param("\\U00110000", f"{EX}a\\U00110000b", id="past-unicode"),
+    ],
+)
+def test_import_lines_iri_odd_escapes(escaped: str, found: str) -> None:
+    r"""Check that a `\U` escape is unescaped and checked, and one that stands for no character fails, still escaped."""
+    assert check_lines([ntriple(f"<{EX}a{escaped}b>")]) == InvalidIRIs((found,), 1)
+
+
 @pytest.mark.parametrize("char", [chr(code) for code in range(0x14, 0x20)])
 def test_import_lines_iri_raw_control(char: str) -> None:
     """Check that U+0014 to U+001F, which Jena writes unescaped in an IRI, fail."""
@@ -835,6 +848,23 @@ async def test_stage_invalid_iris(settings: Settings, data_dir: Path) -> None:
     with pytest.raises(StageError) as raised:
         await imports_stage(context, allow_all)
     assert str(raised.value) == reason
+
+
+async def test_stage_invalid_iris_rdf_xml(settings: Settings, data_dir: Path) -> None:
+    """Check that an RDF/XML upload with an IRI that Turtle doesn't allow fails as Jena's parse error, before the check.
+
+    Jena's RDF/XML parser refuses such IRIs itself (DESIGN.md §2.4, "IRIs").
+    """
+    rdf = (
+        '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:owl="http://www.w3.org/2002/07/owl#">'
+        f'<owl:Ontology rdf:about="{EX}o"/><owl:Class rdf:about="{EX}a|b"/></rdf:RDF>'
+    )
+    context = JobContext(1, settings, upload=store_upload(data_dir, rdf, ".rdf"))
+    with pytest.raises(
+        StageError,
+        match=r"^parse error: Jena couldn't read ontology\.rdf as RDF/XML:\n.*Bad character in IRI path: '\|'",
+    ):
+        await imports_stage(context, allow_all)
 
 
 async def test_stage_import_invalid_iris(site: StaticServer, settings: Settings, data_dir: Path) -> None:

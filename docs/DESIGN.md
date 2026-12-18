@@ -850,7 +850,9 @@ stage, on every path, so none that breaks this reaches Fuseki, ROBOT and the rea
 - **An import:** a fetched import with a bad IRI is dropped, a warning like any other dropped import (A-4), its
   reason quoting the first. Its own imports aren't read, and the catalog maps it to an empty ontology.
 - **Stricter by its parser:** `riot` refuses many `IRIREF`-valid IRIs in RDF/XML that RFC 3986 doesn't allow either,
-  as parse errors, so such an upload fails, and such an import is dropped, as unreadable. Jena resolves dot segments
+  as parse errors, so such an upload fails, and such an import is dropped, as unreadable. It refuses the IRIs this
+  check would too (`<http://e.org/a|b>`: "Bad character in IRI path"), so in RDF/XML those fail with Jena's parse
+  error, not the check's message. Jena resolves dot segments
   (`a/../b` to `b`) in Turtle and RDF/XML; the check sees IRIs as resolved, as the loader loads them.
 
 **The sandbox** (P-30): ROBOT and the OFN lister (`browl.ofn`) run in the `sandbox` container, so an import that gets
