@@ -158,9 +158,9 @@ def title(client: TestClient, path: str = "/example.org/x") -> str:
     return element.text
 
 
-def frame(client: TestClient, path: str = "/example.org/x", **kwargs: object) -> Frame:
+def frame(client: TestClient, path: str = "/example.org/x") -> Frame:
     """Return the frame of the page at a path."""
-    return Frame(client.get(path, **kwargs).text)  # type: ignore[arg-type]
+    return Frame(client.get(path).text)
 
 
 @pytest.fixture

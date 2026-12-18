@@ -9,10 +9,12 @@ from collections import defaultdict
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
-from types import SimpleNamespace
 
 import httpx2
 import pytest
+from starlette.applications import Starlette
+from starlette.datastructures import State
+from starlette.requests import Request
 
 import browl.precache.stage
 import browl.precache.usage_table
@@ -149,17 +151,20 @@ async def tab_page(
     per_subject: int | None = None,
 ) -> UsageTab:
     """Return a page of an entity's Usage tab, as the app reads it from the store; by subject with `per_subject`."""
-    state = SimpleNamespace(
-        sparql=store.sparql,
-        derived=store.derived,
-        usage_tables=store.tables,
-        usage_counts=UsageCounts(),
-        settings=settings,
-        renderer=LocalRenderer(),
+    app = Starlette()
+    app.state = State(
+        {
+            "sparql": store.sparql,
+            "derived": store.derived,
+            "usage_tables": store.tables,
+            "usage_counts": UsageCounts(),
+            "settings": settings,
+            "renderer": LocalRenderer(),
+        }
     )
-    request = SimpleNamespace(app=SimpleNamespace(state=state), scope={"type": "http"})
+    request = Request({"type": "http", "app": app})
     jobs = JobState(generation=store.generation, ready_generation=store.generation)
-    return await read_usage_tab(request, jobs, iri, page, page_size, per_subject)  # type: ignore[arg-type]
+    return await read_usage_tab(request, jobs, iri, page, page_size, per_subject)
 
 
 async def test_matches_streamed(store: UsageStore, settings: Settings) -> None:
@@ -655,8 +660,8 @@ async def test_cancel_stops_later_statements(tmp_path: Path, monkeypatch: pytest
 def test_scan_rows_checked() -> None:
     """Check that a scan row the query can't give, or a count that isn't one, fails the build."""
     scan = browl.precache.usage_table._Scan({}, [])
-    with pytest.raises(SparqlError, match="gave a predicate or object it can't"):
-        scan.add([(IRI(f"{NS}a"), IRI(f"{NS}p"), Literal("x"))], None)  # type: ignore[arg-type]
+    with closing(sqlite3.connect(":memory:")) as unused, pytest.raises(SparqlError, match="gave a predicate or object"):
+        scan.add([(IRI(f"{NS}a"), IRI(f"{NS}p"), Literal("x"))], unused)
     with pytest.raises(SparqlError, match="the triple count query gave"):
         browl.precache.usage_table._count([(IRI(f"{NS}a"),)])
 

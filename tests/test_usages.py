@@ -31,7 +31,7 @@ from browl.usages import (
     read_usages,
     read_values,
 )
-from tests.helpers import connect, fresh_generation, loaded, make_settings, ontology_ntriples
+from tests.helpers import FixedSelect, connect, fresh_generation, loaded, make_settings, ontology_ntriples
 
 pytestmark = pytest.mark.anyio
 
@@ -531,11 +531,8 @@ async def test_values_checked(store: UsageStore) -> None:
     """Check that a values query whose row has no value fails, and that no subjects need no query."""
     assert await read_values(store, f"{NS}remark", []) == {}
 
-    class Unbound:
-        async def select(self, *args: object, **kwargs: object) -> SelectResult:
-            return SelectResult(("subject", "object", "blank"), [(IRI(f"{NS}Cat"), None, None)])
-
-    broken = UsageStore(Unbound(), store.derived, store.generation, store.default_graphs)  # type: ignore[arg-type]
+    unbound = FixedSelect(SelectResult(("subject", "object", "blank"), [(IRI(f"{NS}Cat"), None, None)]))
+    broken = UsageStore(unbound, store.derived, store.generation, store.default_graphs)
     with pytest.raises(SparqlError, match="gave no value"):
         await read_values(broken, f"{NS}remark", [f"{NS}Cat"])
 

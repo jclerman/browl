@@ -7,7 +7,6 @@ import urllib.parse
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
-from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -995,11 +994,12 @@ def test_frame_link_read_again_after_rebuild() -> None:
                 raise NotCurrentError("rebuilding")
             return OntologyLink("Onto", "/onto")
 
-    app = SimpleNamespace(state=SimpleNamespace(jobs=Jobs(), derived=Derived()))
-    request = SimpleNamespace(app=app)
-    frame = PageFrame(app, [], [])  # type: ignore[arg-type]
-    assert asyncio.run(frame.ontology_link(request)) == NO_LINK  # type: ignore[arg-type]
-    assert asyncio.run(frame.ontology_link(request)) == NO_LINK  # type: ignore[arg-type]
+    app = FastAPI()
+    app.state.jobs, app.state.derived = Jobs(), Derived()
+    request = Request({"type": "http", "app": app})
+    frame = PageFrame(app, [], [])
+    assert asyncio.run(frame.ontology_link(request)) == NO_LINK
+    assert asyncio.run(frame.ontology_link(request)) == NO_LINK
     assert reads == [1]  # the failure is cached while the rebuild runs
     job = replace(job, stage=JobStage.READY, finished_at=datetime.now(UTC))
-    assert asyncio.run(frame.ontology_link(request)) == OntologyLink("Onto", "/onto")  # type: ignore[arg-type]
+    assert asyncio.run(frame.ontology_link(request)) == OntologyLink("Onto", "/onto")

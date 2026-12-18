@@ -11,6 +11,7 @@ from typing import Any
 import httpx2
 import pytest
 from packaging.version import Version
+from starlette.routing import Route
 
 import browl
 import browl.app
@@ -20,6 +21,7 @@ from browl.app import _start_usage_table, create_app
 from browl.enums import JobStage, SiteState
 from browl.fuseki import FusekiClient
 from browl.jobs import JobRunner, JobState
+from browl.rdf import IRI
 from browl.render import RenderPool
 from browl.swagger_ui import SWAGGER_UI_URL
 from browl.usage_tables import UsageTables
@@ -219,8 +221,12 @@ def test_api_docs_are_under_admin(prefix: str) -> None:
         for path in ["/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc", f"/{prefix}/admin/redoc"]:
             assert client.get(path).status_code == 404
     docs = {"/admin/openapi.json", "/admin/docs", "/admin/docs/oauth2-redirect"}
-    assert docs <= {route.path for route in admin.router.routes}  # type: ignore[attr-defined]
-    assert not any("redoc" in route.path for route in admin.router.routes)  # type: ignore[attr-defined]
+    paths = set()
+    for route in admin.router.routes:
+        assert isinstance(route, Route)  # the API's routes and the docs' alike
+        paths.add(route.path)
+    assert docs <= paths
+    assert not any("redoc" in path for path in paths)
 
 
 def test_startup_starts_render_pool(monkeypatch: pytest.MonkeyPatch, robot_jar: Path) -> None:
@@ -264,21 +270,23 @@ def test_startup_opens_job_database(data_dir: Path) -> None:
     assert (data_dir / "state.sqlite3").is_file()
 
 
-def test_usage_table_waits_for_running_job(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_usage_table_waits_for_running_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that startup starts no usage table build while a job or a rebuild runs, whose end starts it."""
     started: list[int] = []
 
-    class Tables:
-        async def start(self, generation: int, clause: str) -> None:
+    class Tables(UsageTables):
+        async def start(self, generation: int, default_graphs: tuple[IRI, ...]) -> None:
             started.append(generation)
+
+    tables = Tables(tmp_path, FusekiClient(httpx2.AsyncClient()), {})
 
     monkeypatch.setattr(browl.app.derived, "is_current", lambda *args: True)
     running = JobState(generation=2, stage=JobStage.LOADING, started_at=datetime.now(UTC), ready_generation=1)
-    asyncio.run(_start_usage_table(Tables(), running, make_settings(), {}))  # type: ignore[arg-type]
+    asyncio.run(_start_usage_table(tables, running, make_settings(), {}))
     assert started == []
     now = datetime.now(UTC)
     idle = JobState(generation=1, stage=JobStage.READY, started_at=now, finished_at=now, ready_generation=1)
-    asyncio.run(_start_usage_table(Tables(), idle, make_settings(), {}))  # type: ignore[arg-type]
+    asyncio.run(_start_usage_table(tables, idle, make_settings(), {}))
     assert started == [1]
 
 

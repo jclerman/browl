@@ -535,7 +535,7 @@ async def test_invalid_reply_logged_short(tmp_path: Path, monkeypatch: pytest.Mo
     pool = pool_of(tmp_path / "robot.jar")
     monkeypatch.setattr(pool, "_start_worker", asyncio.Event().wait)  # no replacement starts
     payload = b'{"kind":"overview","axioms":[' + b",".join([b"1"] * 500_000) + b"]}"
-    pool._free.put_nowait(FakeWorker(payload))  # type: ignore[arg-type]
+    pool._free.put_nowait(FakeWorker(payload))  # type: ignore[arg-type]  # a stand-in with no subprocess, just its reply
     try:
         with pytest.raises(WorkerLostError) as error:
             await pool.call(overview_request(SMALL))

@@ -1,5 +1,6 @@
 """Tests for `browl.prctl`: what the web process and its render workers ask of Linux's kernel (DESIGN.md §2.1)."""
 
+import ctypes
 import errno
 import os
 import subprocess
@@ -22,9 +23,9 @@ class FakeLibc:
         self.calls: list[tuple[int, int]] = []
         self.result = result
 
-    def prctl(self, option: int, value: object, *rest: int) -> int:
+    def prctl(self, option: int, value: ctypes.c_ulong, *rest: int) -> int:
         """Record the option and its value."""
-        self.calls.append((option, getattr(value, "value", value)))  # type: ignore[arg-type]
+        self.calls.append((option, value.value))
         return self.result
 
 

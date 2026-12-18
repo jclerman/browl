@@ -13,7 +13,7 @@ import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, Any, TypedDict
 
 import httpx2
 import pytest
@@ -98,6 +98,14 @@ def loading(app: FastAPI) -> threading.Event:
 
     app.state.jobs.register(JobStage.LOADING, forever)
     return started
+
+
+class Form(TypedDict, total=False):
+    """Some of `post`'s fields, the rest left to its defaults."""
+
+    filename: str
+    content: bytes
+    reasoner: str | None
 
 
 def post(
@@ -409,9 +417,9 @@ def test_upload_clears_page_cache(client: TestClient, app: FastAPI, monkeypatch:
         ({"filename": "onto.ttl", "content": RDFXML * 200}, "says Turtle, but its content looks like RDF/XML"),
     ],
 )
-def test_refused_before_claim(client: TestClient, app: FastAPI, kwargs: dict[str, object], reason: str) -> None:
+def test_refused_before_claim(client: TestClient, app: FastAPI, kwargs: Form, reason: str) -> None:
     """Check that an invalid form is refused with its reason, and starts no job."""
-    response = post(client, **kwargs)  # type: ignore[arg-type]
+    response = post(client, **kwargs)
     assert response.status_code == 400
     assert escape(reason) in response.text
     assert '<form class="upload"' in response.text
