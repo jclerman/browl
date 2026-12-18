@@ -4954,6 +4954,7 @@
           },
           "usages": {
             "description": "How many usages the subject has in all. Its axioms are those of its first 50, so they may be fewer.",
+            "minimum": 0.0,
             "title": "Usages",
             "type": "integer"
           }

@@ -564,7 +564,7 @@ class UsageGroup(Documented, BaseModel):
     model_config = ConfigDict(frozen=True)
 
     subject: EntityLink | None
-    usages: int
+    usages: NonNegativeInt
     axioms: list[owl.AnyAxiom]
 
 
