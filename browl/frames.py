@@ -15,8 +15,9 @@ from typing import Annotated, TypeGuard
 from pydantic import BaseModel, ConfigDict, Field
 
 from browl import owl
-from browl.derived import TYPE_LABELS, EntityType
-from browl.owl import AnyAxiom, Entity, EntityKind, Token, TokenKind
+from browl.derived import TYPE_LABELS
+from browl.enums import AxiomTokenKind, EntityKind, EntityType
+from browl.owl import AnyAxiom, Entity, Token
 from browl.rdf import IRI
 
 
@@ -171,7 +172,7 @@ class FrameLine(BaseModel):
     def _manchester_tokens(self) -> tuple[Token, ...]:
         """The tokens, made once per line, as a page sorts lines by their text and then renders them."""
         if isinstance(self.axiom, _CHARACTERISTICS):
-            return (Token(TokenKind.KEYWORD, self.axiom.keyword.removesuffix(":")),)
+            return (Token(AxiomTokenKind.KEYWORD, self.axiom.keyword.removesuffix(":")),)
         if self.operands or self.axiom is None:
             return owl.manchester_list(
                 self.operands,

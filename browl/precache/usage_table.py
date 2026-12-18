@@ -22,7 +22,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
 
-from browl.derived import UsageRootKind
+from browl.enums import UsageRootKind, UsageSubjectGroup, UsageTableSource
 from browl.fuseki import FusekiClient, SparqlError, filled_query
 from browl.names import sort_name
 from browl.precache.core import PREFIXES, DerivedWriter, batched, sparql_file
@@ -72,25 +72,6 @@ CREATE TABLE usage_count (
 """
 """The usage table's file. `meta` and its columns must keep their names, as `browl.usage_tables` reads them from a file
 built by any browl."""
-
-
-class Source(IntEnum):
-    """Where a usage was found, as `usage.source` stores it; in the tab's order (`browl.usages.UsageSource`)."""
-
-    OBJECT = 0
-    PREDICATE = 1
-    ROOT = 2
-
-
-class SubjectGroup(IntEnum):
-    """A usage's subject's group, in the tab's order (`browl.usage_tab.sorted_usages`)."""
-
-    NAMED = 0
-    """An entity's IRI."""
-    NO_SUBJECT = 1
-    """None: a root with no owner."""
-    NOT_ENTITY = 2
-    """An IRI that's no entity's."""
 
 
 class UsageKind(IntEnum):
@@ -173,8 +154,8 @@ VOCABULARY_TYPES = (
 and the blank nodes' types, none of them usages of an entity."""
 
 # Plain ints, for the scan's speed (`_Scan.add`).
-_NAMED, _NO_SUBJECT, _NOT_ENTITY = (int(group) for group in SubjectGroup)
-_OBJECT, _PREDICATE = int(Source.OBJECT), int(Source.PREDICATE)
+_NAMED, _NO_SUBJECT, _NOT_ENTITY = (int(group) for group in UsageSubjectGroup)
+_OBJECT, _PREDICATE = int(UsageTableSource.OBJECT), int(UsageTableSource.PREDICATE)
 _NO_TYPES = "NOT IN ()"
 _NO_ENTITY = "<urn:x-browl:none>"  # stands for none in a `NOT IN` list, which can't be empty
 _SCAN = sparql_file("usage-scan.rq")
@@ -213,14 +194,14 @@ GROUP BY entity, subject, subject_term
 _POSITIONS = f"""
 INSERT INTO usage (entity, position, subject, subject_term, source, kind, predicate, detail)
 SELECT s.entity, row_number() OVER w - 1, s.subject, s.subject_term, s.source, s.kind, s.predicate,
-    CASE s.source WHEN {Source.PREDICATE} THEN row_number() OVER w - rank() OVER w ELSE s.detail END
+    CASE s.source WHEN {UsageTableSource.PREDICATE} THEN row_number() OVER w - rank() OVER w ELSE s.detail END
 FROM scratch.stage AS s
 LEFT JOIN term_rank AS ts ON ts.id = s.subject_term
 LEFT JOIN term_rank AS tp ON tp.id = s.predicate
 WINDOW w AS (
     PARTITION BY s.entity
     ORDER BY s.grp, coalesce(s.rank, ts.rank), s.source, tp.rank,
-        CASE s.source WHEN {Source.PREDICATE} THEN 0 ELSE s.detail END
+        CASE s.source WHEN {UsageTableSource.PREDICATE} THEN 0 ELSE s.detail END
 )
 """
 
@@ -430,7 +411,7 @@ def _stage_roots(connection: sqlite3.Connection, scan: _Scan) -> None:
             group = (_NO_SUBJECT, None, None, None) if owner is None else scan.subject(owner)
             usage_kind = _root_kind(UsageRootKind(kind), predicate)
             term = None if predicate is None else scan.term(predicate)
-            staged.append((entity, *group, Source.ROOT, usage_kind, term, root))
+            staged.append((entity, *group, UsageTableSource.ROOT, usage_kind, term, root))
         connection.executemany(_STAGE_ROW, staged)
 
 

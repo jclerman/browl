@@ -14,10 +14,8 @@ from pydantic import TypeAdapter
 import browl.lookup
 import browl.overview
 from browl import axioms, frames, nesting, owl, owlapi
-from browl.derived import EntityType
+from browl.enums import AxiomTokenKind, EntityType, JobStage
 from browl.fuseki import CONSTRUCT_MAX_BYTES, UNION_GRAPHS, FusekiClient
-from browl.jobs import Stage
-from browl.owl import TokenKind
 from browl.rdf import IRI, OWL, RDF, RDFS, XSD, XSD_LEXICAL_FORMS
 from tests.helpers import TestClient, boxed, derived_stage, fuseki_dataset, make_app
 
@@ -349,14 +347,14 @@ def test_every_node_type(references: list[Reference]) -> None:
         token.text
         for reference in references
         for token in reference.node.manchester_tokens()
-        if token.kind in (TokenKind.KEYWORD, TokenKind.CONSTRUCTOR)
+        if token.kind in (AxiomTokenKind.KEYWORD, AxiomTokenKind.CONSTRUCTOR)
     }
     assert {word.removesuffix(":") for word in used} <= {word.removesuffix(":") for word in keywords}
     constructors = {
         token.text
         for reference in references
         for token in reference.node.manchester_tokens()
-        if token.kind == TokenKind.CONSTRUCTOR
+        if token.kind == AxiomTokenKind.CONSTRUCTOR
     }
     assert constructors == {
         "some",
@@ -533,9 +531,9 @@ def hostile_assertions() -> tuple[set[str], list[tuple[str, owl.Axiom]]]:
 def check_quoted(axiom: owl.Axiom) -> None:
     """Check that no text of `HOSTILE` is in an axiom's tokens but its literal's, nor its IRI in the axiom's IRIs."""
     for token in axiom.manchester_tokens():
-        if token.kind != TokenKind.LITERAL:
+        if token.kind != AxiomTokenKind.LITERAL:
             assert not any(mark in token.text for mark in ('"', "\u202e", "example.org/B")), axiom.manchester
-            assert token.kind != TokenKind.CONSTRUCTOR or token.text != "and", axiom.manchester
+            assert token.kind != AxiomTokenKind.CONSTRUCTOR or token.text != "and", axiom.manchester
         else:
             assert token.text.startswith('"'), axiom.manchester
     assert "http://example.org/B" not in axiom.iris()
@@ -863,7 +861,7 @@ def test_page(data_dir: Path, fuseki_url: str, dataset: str, monkeypatch: pytest
     monkeypatch.setattr(browl.overview, "dataset_name", lambda generation: dataset)
     app = make_app(FUSEKI_URL=fuseki_url)
     with TestClient(app) as client:
-        app.state.jobs.register(Stage.PRE_CACHING, derived_stage(ENTITIES, names=NAMES))
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(ENTITIES, names=NAMES))
         client.portal.call(app.state.jobs.start)
         client.portal.call(app.state.jobs.wait)
         page = client.get("/_browl/hash", params={"path": "/axioms", "fragment": "Heart"}).text
@@ -943,7 +941,7 @@ def test_individual_page(data_dir: Path, fuseki_url: str, dataset: str, monkeypa
     monkeypatch.setattr(browl.overview, "dataset_name", lambda generation: dataset)
     app = make_app(FUSEKI_URL=fuseki_url)
     with TestClient(app) as client:
-        app.state.jobs.register(Stage.PRE_CACHING, derived_stage(INDIVIDUALS))
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(INDIVIDUALS))
         client.portal.call(app.state.jobs.start)
         client.portal.call(app.state.jobs.wait)
         pages = {
@@ -1005,7 +1003,7 @@ def test_individual_column(data_dir: Path, fuseki_url: str, dataset: str, monkey
     app = make_app(FUSEKI_URL=fuseki_url)
     with TestClient(app) as client:
         edges = [(f"{NS}Dog", f"{RDFS}subClassOf", f"{NS}Animal")]
-        app.state.jobs.register(Stage.PRE_CACHING, derived_stage(INDIVIDUALS, edges=edges))
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(INDIVIDUALS, edges=edges))
         client.portal.call(app.state.jobs.start)
         client.portal.call(app.state.jobs.wait)
         page = client.get("/_browl/hash", params={"path": "/axioms", "fragment": "rex"})

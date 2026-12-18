@@ -16,9 +16,10 @@ import browl.loading
 import browl.precache.stage
 import browl.process
 import browl.robot
+from browl.enums import JobStage, Reasoner
 from browl.imports import CATALOG, imports_stage, write_catalog
-from browl.jobs import JobContext, Stage
-from browl.jobtypes import Reasoner, StageError
+from browl.jobs import JobContext
+from browl.jobtypes import StageError
 from browl.ofn import Listing
 from browl.outbox import outbox_dir
 from browl.process import TAIL_LINES, Completed
@@ -500,12 +501,12 @@ async def test_no_catalog_fails(data_dir: Path) -> None:
 @pytest.mark.parametrize(
     ("script", "stage", "reason"),
     [
-        (f'{OUTPUT_ARG}; echo x > "$out"', Stage.READY, None),
-        ("echo boom; exit 2", Stage.REASONING, "reasoner failed (ROBOT exit status 2):\nboom"),
+        (f'{OUTPUT_ARG}; echo x > "$out"', JobStage.READY, None),
+        ("echo boom; exit 2", JobStage.REASONING, "reasoner failed (ROBOT exit status 2):\nboom"),
     ],
 )
 def test_app_runs_stage(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path, script: str, stage: Stage, reason: str | None
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path, script: str, stage: JobStage, reason: str | None
 ) -> None:
     """Check that the app's uploads run the reasoning stage, and a failure is recorded with ROBOT's output (A-6)."""
     fake_java(tmp_path, monkeypatch, script)

@@ -7,8 +7,9 @@ import httpx2
 import pytest
 
 from browl.derived import ALL_INDIVIDUALS
+from browl.enums import Reasoner
 from browl.jobs import JobContext
-from browl.jobtypes import ImportResult, Reasoner
+from browl.jobtypes import ImportResult
 from browl.loading import dataset_name
 from browl.precache.core import Hook
 from browl.precache.entities import entities

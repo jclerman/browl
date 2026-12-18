@@ -19,17 +19,17 @@ import browl.overview
 from browl import owl
 from browl.annotations import AnnotationGroup, IRIValue
 from browl.axioms import Fragment, fetch_fragment
-from browl.derived import EntityType
+from browl.enums import EntityKind, EntityType, JobStage, RenderPanel
 from browl.frames import frame_groups
 from browl.fuseki import CONSTRUCT_MAX_BYTES, UNION_GRAPHS, FusekiClient, SparqlError, filled_query
-from browl.jobs import JobState, Stage
+from browl.jobs import JobState
 from browl.jobtypes import ImportResult
 from browl.links import EntityLink
 from browl.loading import dataset_name
 from browl.overview import ReadAnnotations, ReadAxioms
 from browl.rdf import IRI as RDFIRI
 from browl.rdf import OWL, RDF, RDFS, RDFSyntaxError
-from browl.render import FailureKey, Panel, Reply, WorkerLostError
+from browl.render import FailureKey, Reply, WorkerLostError
 from tests.helpers import LocalRenderer, TestClient, derived_stage, make_app, no_axioms, no_value_annotations
 
 pytestmark = pytest.mark.usefixtures("data_dir")
@@ -50,7 +50,7 @@ def client() -> Iterator[TestClient]:
     """Yield a test client for an app whose Fuseki fails every query, with the entity loaded."""
     app = make_app(httpx2.MockTransport(fuseki_error))
     with TestClient(app) as test_client:
-        app.state.jobs.register(Stage.PRE_CACHING, derived_stage([(IRI, EntityType.CLASS)]))
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(IRI, EntityType.CLASS)]))
         test_client.portal.call(app.state.jobs.start)
         test_client.portal.call(app.state.jobs.wait)
         yield test_client
@@ -122,7 +122,7 @@ def test_axioms_fail_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     app = make_app()
     with TestClient(app) as test_client:
         entities = [(IRI, EntityType.CLASS), (prop, EntityType.ANNOTATION_PROPERTY)]
-        app.state.jobs.register(Stage.PRE_CACHING, derived_stage(entities))
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities))
         test_client.portal.call(app.state.jobs.start)
         test_client.portal.call(app.state.jobs.wait)
         page = test_client.get("/_browl/hash", params=PANEL).text
@@ -133,7 +133,7 @@ def test_axioms_fail_alone(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_frame(no_annotations: None, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check the axioms panel's frame: sections and their lines, the class's implied equivalents linked and marked."""
-    a, b, c, d = (owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{IRI}{name}") for name in ("", "B", "C", "D"))
+    a, b, c, d = (owl.Entity(kind=EntityKind.CLASS, iri=f"{IRI}{name}") for name in ("", "B", "C", "D"))
 
     async def axioms(*args: object) -> ReadAxioms:
         return ReadAxioms([owl.SubClassOf(sub=a, super=b), owl.EquivalentClasses(members=(a, c))])
@@ -145,7 +145,7 @@ def test_frame(no_annotations: None, monkeypatch: pytest.MonkeyPatch) -> None:
         stage = derived_stage(
             entities, names={c.iri: ("cee", None), d.iri: ("dee", None)}, equivalence_groups=[[a.iri, c.iri, d.iri]]
         )
-        app.state.jobs.register(Stage.PRE_CACHING, stage)
+        app.state.jobs.register(JobStage.PRE_CACHING, stage)
         test_client.portal.call(app.state.jobs.start)
         test_client.portal.call(app.state.jobs.wait)
         page = test_client.get("/_browl/hash", params=PANEL).text
@@ -169,7 +169,7 @@ def test_implied_equivalents(
     app = make_app()
     with TestClient(app) as test_client:
         stage = derived_stage([(each, EntityType.CLASS) for each in (a, b, c, d)], equivalence_groups=[[a, c, d]])
-        app.state.jobs.register(Stage.PRE_CACHING, stage)
+        app.state.jobs.register(JobStage.PRE_CACHING, stage)
         test_client.portal.call(app.state.jobs.start)
         test_client.portal.call(app.state.jobs.wait)
         page = test_client.get("/_browl/hash", params={**PANEL, "fragment": f"A{viewed}"}).text
@@ -292,7 +292,7 @@ def test_escaped_illegal_iri(no_annotations: None, caplog: pytest.LogCaptureFixt
 
     app = make_app(httpx2.MockTransport(fuseki))
     with TestClient(app) as test_client:
-        app.state.jobs.register(Stage.PRE_CACHING, derived_stage([(IRI, EntityType.CLASS)]))
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(IRI, EntityType.CLASS)]))
         test_client.portal.call(app.state.jobs.start)
         test_client.portal.call(app.state.jobs.wait)
         with caplog.at_level(logging.ERROR, logger="browl.overview"):
@@ -325,7 +325,7 @@ def test_render_failure(no_annotations: None, caplog: pytest.LogCaptureFixture, 
     )
     with TestClient(app) as test_client:
         app.state.renderer = Failing()
-        app.state.jobs.register(Stage.PRE_CACHING, derived_stage([(IRI, EntityType.CLASS)]))
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(IRI, EntityType.CLASS)]))
         test_client.portal.call(app.state.jobs.start)
         test_client.portal.call(app.state.jobs.wait)
         generation = ready_state(test_client).generation
@@ -341,7 +341,9 @@ def test_render_failure(no_annotations: None, caplog: pytest.LogCaptureFixture, 
     else:
         assert MESSAGE in page.text
         assert "deadline" in record.getMessage() and record.levelname == "ERROR"
-        key = FailureKey(generation, IRI, Panel.OVERVIEW)  # and again without the annotations, which the line is too
+        key = FailureKey(
+            generation, IRI, RenderPanel.OVERVIEW
+        )  # and again without the annotations, which the line is too
         assert app.state.renderer.failures._strikes == {key: 1, key._replace(without_annotations=True): 1}
         assert len(calls) == 2
 
@@ -490,7 +492,7 @@ def test_too_many(no_annotations: None, caplog: pytest.LogCaptureFixture, monkey
     monkeypatch.setattr(browl.axioms, "MAX_FRAGMENT_IRIS", 2)
     app = make_app(httpx2.MockTransport(fuseki))
     with TestClient(app) as test_client:
-        app.state.jobs.register(Stage.PRE_CACHING, derived_stage([(IRI, EntityType.CLASS)]))
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(IRI, EntityType.CLASS)]))
         test_client.portal.call(app.state.jobs.start)
         test_client.portal.call(app.state.jobs.wait)
         with caplog.at_level(logging.WARNING, logger="browl.overview"):
@@ -505,7 +507,7 @@ def test_too_many(no_annotations: None, caplog: pytest.LogCaptureFixture, monkey
 
 def test_panel_json() -> None:
     """Check that a panel's axioms serialize with their fields, which typing them as the base `Axiom` would drop."""
-    a, b = (owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{IRI}{name}") for name in "12")
+    a, b = (owl.Entity(kind=EntityKind.CLASS, iri=f"{IRI}{name}") for name in "12")
     groups = frame_groups([owl.SubClassOf(sub=a, super=b)], a.iri, [f"{IRI}3"], str)
     panel = browl.overview.AxiomsPanel(groups=groups)
     adapter = TypeAdapter(browl.overview.AxiomsPanel)

@@ -26,9 +26,10 @@ from pydantic import Secret, SecretBytes, SecretStr
 import browl
 from browl import derived, urls
 from browl.derived import Meta
+from browl.enums import Reasoner
 from browl.fuseki import FusekiClient
 from browl.jobs import JobContext
-from browl.jobtypes import ImportResult, Reasoner
+from browl.jobtypes import ImportResult
 from browl.loading import dataset_name
 from browl.precache import header, keys, usage_table
 from browl.precache.core import Hook, PreCacheContext, hook

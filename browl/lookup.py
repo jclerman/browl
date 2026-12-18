@@ -26,16 +26,8 @@ from starlette.routing import Match
 from starlette.types import Scope
 
 from browl.admin import REASONER_LABELS
-from browl.derived import (
-    TYPE_LABELS,
-    Entity,
-    EntityType,
-    Meta,
-    entities_at,
-    entities_with_iri,
-    is_hash_prefix,
-    read_meta,
-)
+from browl.derived import TYPE_LABELS, Entity, Meta, entities_at, entities_with_iri, is_hash_prefix, read_meta
+from browl.enums import EntityType
 from browl.fuseki import SparqlError, SparqlTimeoutError
 from browl.hierarchy_column import IndividualTypes, fetch_types, read_column
 from browl.home import read_home

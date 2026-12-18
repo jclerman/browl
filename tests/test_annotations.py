@@ -27,9 +27,8 @@ from browl.annotations import (
     group_annotations,
     value_uris,
 )
-from browl.derived import EntityType
+from browl.enums import EntityKind, EntityType, JobStage
 from browl.fuseki import UNION_GRAPHS, FusekiClient, SparqlError
-from browl.jobs import Stage
 from browl.links import EntityLink, no_link
 from browl.owl import prefixed_name
 from browl.pages import MAX_IRI_CHARS, MAX_LANGUAGE_CHARS, MAX_LITERAL_CHARS, VALUE_FOLD, templates
@@ -168,7 +167,7 @@ def test_page(data_dir: Path, fuseki_url: str, dataset: str, monkeypatch: pytest
     monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
     app = make_app(FUSEKI_URL=fuseki_url, NAME_PROPERTIES=["rdfs:label", "skos:prefLabel"])
     with TestClient(app) as client:
-        app.state.jobs.register(Stage.PRE_CACHING, derived_stage(ENTITIES, names=NAMES))
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(ENTITIES, names=NAMES))
         client.portal.call(app.state.jobs.start)
         client.portal.call(app.state.jobs.wait)
         page = client.get("/_browl/hash", params=PANEL).text
@@ -343,7 +342,7 @@ def test_too_many_page(data_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: 
     monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
     app = make_app()
     with TestClient(app) as client:
-        app.state.jobs.register(Stage.PRE_CACHING, derived_stage([(A, EntityType.CLASS)]))
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(A, EntityType.CLASS)]))
         client.portal.call(app.state.jobs.start)
         client.portal.call(app.state.jobs.wait)
         with caplog.at_level(logging.WARNING, logger="browl.overview"):
@@ -476,7 +475,7 @@ def test_any_uri_axiom_annotation() -> None:
 
     It's looked up apart from the IRIs the annotations mention (`value_uris`, `axiom_uris`), as it names no entity.
     """
-    source_property = owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}source")
+    source_property = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}source")
     nested = owl.Annotation(property=source_property, value=owl.Literal(lexical=f"{NS}B", datatype=IRI(XSD_ANY_URI)))
     source = owl.Annotation(
         property=source_property,
@@ -488,8 +487,8 @@ def test_any_uri_axiom_annotation() -> None:
     assert value_uris(pairs) == [IRI("https://example.org/paper"), IRI(f"{NS}B"), IRI(f"{NS}C")]
     assert not {"https://example.org/paper", f"{NS}B", f"{NS}C"} & set(browl.overview.annotation_iris(pairs))
     axiom = owl.SubClassOf(
-        sub=owl.Entity(kind=owl.EntityKind.CLASS, iri=A),
-        super=owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{NS}C"),
+        sub=owl.Entity(kind=EntityKind.CLASS, iri=A),
+        super=owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}C"),
         annotations=(source,),
     )
     assert axiom_uris([axiom]) == [IRI("https://example.org/paper"), IRI(f"{NS}B")]
@@ -547,7 +546,7 @@ def test_distinct_values() -> None:
     An IRI value and `xsd:anyURI` literals of its IRI, stripped or not, would be the same link (P-58). Literals shown
     as text, the same IRI's included, are each shown.
     """
-    note = owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}note")
+    note = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}note")
     first, second = (owl.Annotation(property=note, value=owl.Literal(lexical=text, datatype=IRI(f"{XSD}string")))
                      for text in ("first", "second"))  # fmt: skip
     iri = IRIValue(iri=IRI("https://example.org/b"), annotations=(first,))
@@ -628,7 +627,7 @@ def test_values_folded(values: int) -> None:
 def test_folded_value_annotated() -> None:
     """Check that a folded value keeps its axiom annotations."""
     source = owl.Annotation(
-        property=owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}source"),
+        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}source"),
         value=owl.Literal(lexical="a source", datatype=IRI(f"{XSD}string")),
     )
     values = [literal(f"v{i}") for i in range(VALUE_FOLD.most)]
@@ -649,7 +648,7 @@ def test_values_folded_page(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
     app = make_app()
     with TestClient(app) as client:
-        app.state.jobs.register(Stage.PRE_CACHING, derived_stage([(A, EntityType.CLASS)]))
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(A, EntityType.CLASS)]))
         client.portal.call(app.state.jobs.start)
         client.portal.call(app.state.jobs.wait)
         page = client.get("/_browl/hash", params=PANEL).text

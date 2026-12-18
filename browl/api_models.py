@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt, 
 import browl.annotations
 import browl.axioms
 import browl.derived
+import browl.enums
 import browl.frames
 import browl.overview
 from browl import owl
@@ -50,7 +51,7 @@ def api_value[E: StrEnum](enum: type[E], value: StrEnum) -> E:
 
 
 class EntityType(Documented, StrEnum):
-    """An entity's type (`browl.derived.EntityType`), as the API spells it, a punned IRI's each.
+    """An entity's type (`browl.enums.EntityType`), as the API spells it, a punned IRI's each.
 
     The same words name the kind of entity an axiom section is for (`SectionKind`), which adds `datatype`.
     """
@@ -64,7 +65,7 @@ class EntityType(Documented, StrEnum):
 
 
 class MatchedBy(Documented, StrEnum):
-    """What a search result matched by (`browl.search.MatchedBy`).
+    """What a search result matched by (`browl.enums.SearchMatchedBy`).
 
     Attributes:
         VALUE: An annotation value.
@@ -78,7 +79,7 @@ class MatchedBy(Documented, StrEnum):
 
 
 class SectionKind(Documented, StrEnum):
-    """The kind of entity an axiom section is for (`browl.owl.EntityKind`), as the API spells it.
+    """The kind of entity an axiom section is for (`browl.enums.EntityKind`), as the API spells it.
 
     Not an axiom's entities' kinds (`EntityKind`), which OWL 2 spells, as in `ObjectProperty`: the schema names the two
     apart.
@@ -117,14 +118,14 @@ class Section(Documented, StrEnum):
 
 
 class LeftOut(Documented, StrEnum):
-    """Why a panel's axiom annotations are left out (`browl.axioms.LeftOut`): too many to show, or unreadable."""
+    """Why a panel's axiom annotations are left out: too many to show, or unreadable (`enums.AnnotationsLeftOut`)."""
 
     TOO_MANY = "too-many"
     FAILED = "failed"
 
 
 class AxiomCountKind(Documented, StrEnum):
-    """A kind of axiom the ontology's counts count (`browl.derived.AxiomKind`), as the API spells it."""
+    """A kind of axiom the ontology's counts count (`browl.enums.AxiomCountKind`), as the API spells it."""
 
     LOGICAL = "logical"
     DECLARATION = "declaration"
@@ -132,7 +133,7 @@ class AxiomCountKind(Documented, StrEnum):
     DATATYPE_DEFINITION = "datatype-definition"
 
 
-def left_out(value: browl.axioms.LeftOut | None) -> LeftOut | None:
+def left_out(value: browl.enums.AnnotationsLeftOut | None) -> LeftOut | None:
     """Return why a panel's axiom annotations are left out as the API spells it; None if they aren't."""
     return None if value is None else api_value(LeftOut, value)
 

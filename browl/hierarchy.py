@@ -14,7 +14,7 @@ from itertools import batched
 from pydantic import BaseModel, ConfigDict, NonNegativeInt
 
 from browl.annotation_properties import BUILT_IN
-from browl.derived import EntityType
+from browl.enums import EntityType
 from browl.links import LOOKUP_BATCH, EntityLink, read_entity_links
 
 CHILD_PAGE = 500

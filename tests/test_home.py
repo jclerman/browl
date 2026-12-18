@@ -14,10 +14,11 @@ from fastapi import FastAPI
 import browl.home
 import browl.overview
 from browl.annotations import IRIValue, LiteralValue
-from browl.derived import EntityType, derived_path, read_type_counts
+from browl.derived import derived_path, read_type_counts
+from browl.enums import EntityType, JobStage, Reasoner
 from browl.fuseki import SparqlError
-from browl.jobs import JobContext, JobState, Stage, StageFunction
-from browl.jobtypes import ImportResult, Reasoner
+from browl.jobs import JobContext, JobState, StageFunction
+from browl.jobtypes import ImportResult
 from browl.pages import LIST_FOLD, MAX_IRI_CHARS, MAX_LITERAL_CHARS, VALUE_FOLD
 from browl.rdf import DC, DCTERMS, FOAF, IRI, OWL, RDF, RDFS, XSD
 from tests.helpers import (
@@ -65,7 +66,7 @@ def ontology_stage(iri: str = ONTOLOGY, title: str | None = "The <Onto>") -> Sta
 
 def ready(app: FastAPI, client: TestClient, stage: StageFunction | None = None) -> None:
     """Run a load job with this pre-caching stage, by default `ontology_stage()`."""
-    app.state.jobs.register(Stage.PRE_CACHING, stage or ontology_stage())
+    app.state.jobs.register(JobStage.PRE_CACHING, stage or ontology_stage())
     client.portal.call(app.state.jobs.start)
     client.portal.call(app.state.jobs.wait)
 

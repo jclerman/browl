@@ -35,6 +35,7 @@ import httpx2
 
 import browl
 from browl.compressed import GZIP_MAGIC, Gunzip, GunzipError, GunzipLimitError, plain_path
+from browl.enums import FileSyntax
 from browl.jobs import JobContext
 from browl.jobtypes import ImportResult, StageError
 from browl.ofn import MAX_DECLARED, Listing, convert_ofn
@@ -47,7 +48,6 @@ from browl.upload import (
     IDLE_S,
     SNIFF_BYTES,
     STORED_SUFFIXES,
-    Syntax,
     file_sha256,
     sniff_syntax,
     stored_suffix,
@@ -96,7 +96,7 @@ MAX_IMPORT_LINE_BYTES = 2**20
 
 ACCEPT = "text/turtle, application/rdf+xml;q=0.9, text/owl-functional;q=0.8, */*;q=0.1"
 
-SYNTAX_NAMES = {Syntax.TURTLE: "Turtle", Syntax.RDF_XML: "RDF/XML"}
+SYNTAX_NAMES = {FileSyntax.TURTLE: "Turtle", FileSyntax.RDF_XML: "RDF/XML"}
 """Jena's names for the RDF syntaxes `riot` reads."""
 
 TURTLE_TYPES = frozenset({"text/turtle", "application/n-triples"})
@@ -196,7 +196,7 @@ class _ImportLines:
 
 
 async def list_rdf_imports(
-    path: Path, syntax: Syntax, settings: Settings, on_count: Callable[[int], None] | None = None
+    path: Path, syntax: FileSyntax, settings: Settings, on_count: Callable[[int], None] | None = None
 ) -> Listing:
     """Return what an RDF document imports, each once, and how many triples it holds, parsing it with Jena's `riot`.
 
@@ -362,7 +362,7 @@ class Fetched:
         size: How much it counts against the limits: the larger of its size as stored and decompressed.
     """
 
-    syntax: Syntax
+    syntax: FileSyntax
     gzipped: bool
     size: int
 
@@ -461,7 +461,7 @@ async def _fetch(
         raise FetchError(f"not a valid URL: {error}") from error
     syntax = sniff_syntax(sample if gunzip is None else gunzip.sample)
     if syntax is None and _turtle_by_name(content_type, url_path, gunzip is not None):
-        syntax = Syntax.TURTLE
+        syntax = FileSyntax.TURTLE
     if syntax not in STORED_SUFFIXES:
         found = syntax or "unknown"
         raise FetchError(
@@ -537,7 +537,7 @@ def empty_ontology(iri: str) -> str:
 @dataclass
 class _Document:
     path: Path
-    syntax: Syntax
+    syntax: FileSyntax
     iri: str | None  # None for the upload
 
 
@@ -551,13 +551,13 @@ async def list_imports(
     Raises:
         StageError: It couldn't be parsed.
     """
-    if document.syntax is not Syntax.OFN:
+    if document.syntax is not FileSyntax.OFN:
         return await list_rdf_imports(document.path, document.syntax, settings, on_count)
     converted = (
         document.path.with_name(CONVERTED) if document.iri is None else plain_path(document.path).with_suffix(".ttl")
     )
     found = await convert_ofn(document.path, converted, settings)
-    document.path, document.syntax = converted, Syntax.TURTLE
+    document.path, document.syntax = converted, FileSyntax.TURTLE
     return found
 
 

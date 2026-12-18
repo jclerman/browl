@@ -13,7 +13,8 @@ import pytest
 
 from browl import axioms, owlapi
 from browl import usages as usages_module
-from browl.derived import NotCurrentError, UsageRootKind, entities_with_iri
+from browl.derived import NotCurrentError, entities_with_iri
+from browl.enums import UsageRootKind, UsageSource
 from browl.fuseki import UNION_GRAPHS, FusekiClient, SelectResult, SparqlError
 from browl.precache.core import PREFIXES
 from browl.rdf import IRI, RDF, RDFS, BlankNode, Literal, RDFSyntaxError, Term, ntriples_iris
@@ -25,7 +26,6 @@ from browl.usages import (
     Usage,
     UsageCounts,
     UsageRoot,
-    UsageSource,
     UsageStore,
     count_usages,
     read_usages,

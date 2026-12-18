@@ -20,6 +20,7 @@ import pytest
 
 import browl.jobs
 from browl.admins import AdminStore
+from browl.enums import JobStage, Reasoner, SiteState
 from browl.job_view import job_elapsed
 from browl.jobs import (
     CANCELLED,
@@ -36,12 +37,10 @@ from browl.jobs import (
     JobRunningError,
     JobState,
     JobStore,
-    Site,
-    Stage,
     StageFunction,
     time_limit,
 )
-from browl.jobtypes import ImportResult, Reasoner, StageError
+from browl.jobtypes import ImportResult, StageError
 from browl.outbox import outbox_dir
 from browl.progress_text import format_duration
 from tests.helpers import make_settings, until
@@ -51,7 +50,7 @@ pytestmark = pytest.mark.anyio
 STARTED = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
 
-async def open_runner(data_dir: Path, stages: Mapping[Stage, StageFunction] | None = None) -> JobRunner:
+async def open_runner(data_dir: Path, stages: Mapping[JobStage, StageFunction] | None = None) -> JobRunner:
     """Open a runner on the database in `data_dir`, the `DATA_DIR` that `make_settings` reads, with these functions."""
     return await JobRunner.open(make_settings(), stages)
 
@@ -80,7 +79,7 @@ def test_store_migrates_new_database(data_dir: Path) -> None:
 def test_store_migrates_forward(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that reopening a database runs only the migrations past its version, keeping its data."""
     path = data_dir / STATE_DB
-    state = JobState(generation=1, stage=Stage.READY, started_at=STARTED, finished_at=STARTED, ready_generation=1)
+    state = JobState(generation=1, stage=JobStage.READY, started_at=STARTED, finished_at=STARTED, ready_generation=1)
     JobStore(path).write(state)
     monkeypatch.setattr(browl.jobs, "MIGRATIONS", [*browl.jobs.MIGRATIONS, "CREATE TABLE later (x TEXT);"])
     store = JobStore(path)
@@ -121,29 +120,29 @@ def test_store_refuses_state_without_job(data_dir: Path) -> None:
 @pytest.mark.parametrize(
     ("state", "site"),
     [
-        (JobState(), Site.NOT_AVAILABLE),
-        (JobState(generation=1, stage=Stage.LOADING, started_at=STARTED), Site.LOADING),
-        (JobState(generation=2, stage=Stage.IMPORTS, started_at=STARTED, ready_generation=1), Site.LOADING),
+        (JobState(), SiteState.NOT_AVAILABLE),
+        (JobState(generation=1, stage=JobStage.LOADING, started_at=STARTED), SiteState.LOADING),
+        (JobState(generation=2, stage=JobStage.IMPORTS, started_at=STARTED, ready_generation=1), SiteState.LOADING),
         (
-            JobState(generation=1, stage=Stage.READY, started_at=STARTED, finished_at=STARTED, ready_generation=1),
-            Site.AVAILABLE,
+            JobState(generation=1, stage=JobStage.READY, started_at=STARTED, finished_at=STARTED, ready_generation=1),
+            SiteState.AVAILABLE,
         ),
         (
             JobState(
                 generation=2,
-                stage=Stage.LOADING,
+                stage=JobStage.LOADING,
                 started_at=STARTED,
                 finished_at=STARTED,
-                failed_stage=Stage.LOADING,
+                failed_stage=JobStage.LOADING,
                 reason="boom",
                 ready_generation=1,
             ),
-            Site.NOT_AVAILABLE,
+            SiteState.NOT_AVAILABLE,
         ),
     ],
     ids=["never-loaded", "first-load", "reload", "ready", "failed"],
 )
-def test_site(state: JobState, site: Site) -> None:
+def test_site(state: JobState, site: SiteState) -> None:
     """Check what the site serves in each job state."""
     assert state.site == site
 
@@ -152,32 +151,34 @@ async def test_runs_stages_in_order(data_dir: Path, monkeypatch: pytest.MonkeyPa
     """Check that a job records each stage before running its function, in order, and ends ready."""
     times = (STARTED + timedelta(seconds=n) for n in itertools.count())
     monkeypatch.setattr(browl.jobs, "_now", lambda: next(times))
-    seen: list[tuple[Stage, Stage | None, int]] = []
+    seen: list[tuple[JobStage, JobStage | None, int]] = []
     runner: JobRunner
 
-    def stage(name: Stage) -> StageFunction:
+    def stage(name: JobStage) -> StageFunction:
         async def run(context: JobContext) -> None:
             seen.append((name, runner.state.stage, context.generation))
 
         return run
 
-    runner = await open_runner(data_dir, {Stage.IMPORTS: stage(Stage.IMPORTS), Stage.LOADING: stage(Stage.LOADING)})
-    runner.register(Stage.PRE_CACHING, stage(Stage.PRE_CACHING))
+    runner = await open_runner(
+        data_dir, {JobStage.IMPORTS: stage(JobStage.IMPORTS), JobStage.LOADING: stage(JobStage.LOADING)}
+    )
+    runner.register(JobStage.PRE_CACHING, stage(JobStage.PRE_CACHING))
     state = await run_job(runner)
     assert seen == [
-        (Stage.IMPORTS, Stage.IMPORTS, 1),
-        (Stage.LOADING, Stage.LOADING, 1),
-        (Stage.PRE_CACHING, Stage.PRE_CACHING, 1),
+        (JobStage.IMPORTS, JobStage.IMPORTS, 1),
+        (JobStage.LOADING, JobStage.LOADING, 1),
+        (JobStage.PRE_CACHING, JobStage.PRE_CACHING, 1),
     ]
-    assert state.stage == Stage.READY
+    assert state.stage == JobStage.READY
     assert state.ready_generation == state.generation == 1
     assert state.failed_stage is None
     # Each stage's start and the job's end take a time: each stage took 1 s.
     assert (state.started_at, state.finished_at) == (STARTED, STARTED + timedelta(seconds=5))
     assert state.stage_started_at == state.finished_at
-    assert state.stage_seconds == dict.fromkeys(list(Stage)[:-1], 1.0)
+    assert state.stage_seconds == dict.fromkeys(list(JobStage)[:-1], 1.0)
     assert JobStore(data_dir / STATE_DB).read().stage_seconds == state.stage_seconds
-    assert state.site == Site.AVAILABLE
+    assert state.site == SiteState.AVAILABLE
     assert (await run_job(runner)).ready_generation == 2
 
 
@@ -195,11 +196,11 @@ async def test_refuses_second_job(data_dir: Path) -> None:
         entered.set()
         await release.wait()
 
-    runner = await open_runner(data_dir, {Stage.REASONING: blocked})
+    runner = await open_runner(data_dir, {JobStage.REASONING: blocked})
     await runner.start()
     async with asyncio.timeout(5):
         await entered.wait()
-    assert (runner.state.stage, runner.state.site) == (Stage.REASONING, Site.LOADING)
+    assert (runner.state.stage, runner.state.site) == (JobStage.REASONING, SiteState.LOADING)
     with pytest.raises(JobRunningError, match="running"):
         await runner.start()
     with pytest.raises(JobRunningError):
@@ -230,7 +231,7 @@ async def test_refuses_second_job_while_starting(data_dir: Path, monkeypatch: py
     release.set()
     assert (await first).generation == 1
     await runner.wait()
-    assert runner.state.site == Site.AVAILABLE
+    assert runner.state.site == SiteState.AVAILABLE
 
 
 async def test_start_not_stored(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -247,7 +248,7 @@ async def test_start_not_stored(data_dir: Path, monkeypatch: pytest.MonkeyPatch)
     with pytest.raises(sqlite3.OperationalError, match="locked"):
         await runner.start()
     assert runner.state == JobState() == JobStore(data_dir / STATE_DB).read()
-    assert (await run_job(runner)).site == Site.AVAILABLE
+    assert (await run_job(runner)).site == SiteState.AVAILABLE
 
 
 async def test_upload_stage(data_dir: Path) -> None:
@@ -255,10 +256,10 @@ async def test_upload_stage(data_dir: Path) -> None:
     runner = await open_runner(data_dir)
     async with runner.upload() as context:
         assert context.generation == 1
-        assert runner.state.stage == Stage.UPLOADING
-        assert runner.state.site == Site.LOADING
+        assert runner.state.stage == JobStage.UPLOADING
+        assert runner.state.site == SiteState.LOADING
     await runner.wait()
-    assert runner.state.stage == Stage.READY
+    assert runner.state.stage == JobStage.READY
 
 
 async def test_reasoner_choice(data_dir: Path) -> None:
@@ -268,7 +269,7 @@ async def test_reasoner_choice(data_dir: Path) -> None:
     async def reasoning(context: JobContext) -> None:
         seen.append(context.reasoner)
 
-    runner = await open_runner(data_dir, {Stage.REASONING: reasoning})
+    runner = await open_runner(data_dir, {JobStage.REASONING: reasoning})
     assert runner.state.reasoner == Reasoner.NONE
     async with runner.upload(Reasoner.HERMIT) as context:
         assert context.reasoner == runner.state.reasoner == Reasoner.HERMIT
@@ -357,7 +358,7 @@ def test_store_migrates_version_6(data_dir: Path) -> None:
             " NULL, NULL, 4, 'elk', 'o.ttl', 'Turtle', 123, '[]', 9, '{}');\nCOMMIT;"
         )
     state = JobStore(path).read()
-    assert (state.generation, state.stage, state.triples) == (4, Stage.READY, 9)
+    assert (state.generation, state.stage, state.triples) == (4, JobStage.READY, 9)
     assert (state.stage_started_at, state.stage_seconds) == (None, {})
     assert (state.detail, state.fraction, state.detail_iri) == (None, None, None)
     assert job_elapsed(state, datetime.now(UTC)) == "1 min 12 s"
@@ -417,12 +418,12 @@ async def test_stage_results_recorded(data_dir: Path) -> None:
     async def pre_caching(context: JobContext) -> None:
         raise StageError("boom")
 
-    stages = {Stage.IMPORTS: listing, Stage.LOADING: loading, Stage.PRE_CACHING: pre_caching}
+    stages = {JobStage.IMPORTS: listing, JobStage.LOADING: loading, JobStage.PRE_CACHING: pre_caching}
     runner = await open_runner(data_dir, stages)
     await runner.start()
     await runner.wait()
     stored = JobStore(data_dir / STATE_DB).read()
-    assert (stored.failed_stage, stored.imports, stored.triples) == (Stage.PRE_CACHING, tuple(imports), 7)
+    assert (stored.failed_stage, stored.imports, stored.triples) == (JobStage.PRE_CACHING, tuple(imports), 7)
     assert stored.prefixes == {"ex": "http://example.org/"}
     assert stored.declared_annotation_properties == {"http://a/note"}
     assert stored.dropped_imports == [imports[1]]
@@ -438,7 +439,7 @@ async def test_upload_recorded(data_dir: Path) -> None:
         context.upload_bytes = 1234
     await runner.wait()
     stored = JobStore(data_dir / STATE_DB).read()
-    assert (stored.stage, stored.upload_name, stored.upload_bytes) == (Stage.READY, "onto.ttl", 1234)
+    assert (stored.stage, stored.upload_name, stored.upload_bytes) == (JobStage.READY, "onto.ttl", 1234)
     await runner.start()
     await runner.wait()
     assert (runner.state.upload_name, runner.state.upload_bytes) == (None, None)
@@ -453,7 +454,7 @@ async def test_upload_recorded_on_failure(data_dir: Path) -> None:
             raise StageError("cut short")
     await runner.close()
     stored = JobStore(data_dir / STATE_DB).read()
-    assert (stored.failed_stage, stored.upload_bytes) == (Stage.UPLOADING, 99)
+    assert (stored.failed_stage, stored.upload_bytes) == (JobStage.UPLOADING, 99)
 
 
 async def test_upload_failure(data_dir: Path) -> None:
@@ -462,9 +463,9 @@ async def test_upload_failure(data_dir: Path) -> None:
     with pytest.raises(OSError, match="disk full"):
         async with runner.upload():
             raise OSError("disk full")
-    assert runner.state.failed_stage == Stage.UPLOADING
+    assert runner.state.failed_stage == JobStage.UPLOADING
     assert runner.state.reason == "internal error: OSError: disk full"
-    assert (await run_job(runner)).site == Site.AVAILABLE
+    assert (await run_job(runner)).site == SiteState.AVAILABLE
 
 
 async def upload_slowly(runner: JobRunner, started: asyncio.Event) -> None:
@@ -514,10 +515,10 @@ async def test_upload_cancelled(data_dir: Path, scope: str) -> None:
         with pytest.raises(asyncio.CancelledError):
             await task
     state = runner.state
-    assert (state.failed_stage, state.reason, state.site) == (Stage.UPLOADING, CANCELLED, Site.NOT_AVAILABLE)
+    assert (state.failed_stage, state.reason, state.site) == (JobStage.UPLOADING, CANCELLED, SiteState.NOT_AVAILABLE)
     await runner.close()
     assert (await open_runner(data_dir)).state == state
-    assert (await run_job(runner)).site == Site.AVAILABLE
+    assert (await run_job(runner)).site == SiteState.AVAILABLE
 
 
 async def test_upload_time_limit(data_dir: Path) -> None:
@@ -575,14 +576,14 @@ async def test_stage_failure(data_dir: Path, error: Exception | Callable[[], Awa
             raise error
         await error()
 
-    runner = await open_runner(data_dir, {Stage.REASONING: reasoning})
+    runner = await open_runner(data_dir, {JobStage.REASONING: reasoning})
     await run_job(runner)
     fail = True
     state = await run_job(runner)
-    assert (state.generation, state.failed_stage, state.reason) == (2, Stage.REASONING, reason)
+    assert (state.generation, state.failed_stage, state.reason) == (2, JobStage.REASONING, reason)
     assert state.ready_generation == 1
     assert state.finished_at is not None
-    assert state.site == Site.NOT_AVAILABLE
+    assert state.site == SiteState.NOT_AVAILABLE
     assert (await open_runner(data_dir)).state == state
 
 
@@ -601,14 +602,14 @@ async def test_failure_not_stored(data_dir: Path, monkeypatch: pytest.MonkeyPatc
             monkeypatch.setattr(runner._store, "write", broken)
             raise StageError("boom")
 
-    runner = await open_runner(data_dir, {Stage.LOADING: loading})
+    runner = await open_runner(data_dir, {JobStage.LOADING: loading})
     state = await run_job(runner)
-    assert (state.failed_stage, state.reason, state.site) == (Stage.LOADING, "boom", Site.NOT_AVAILABLE)
+    assert (state.failed_stage, state.reason, state.site) == (JobStage.LOADING, "boom", SiteState.NOT_AVAILABLE)
     assert JobStore(data_dir / STATE_DB).read().running
     monkeypatch.setattr(browl.jobs, "STATE_TTL_S", 0)
     assert (await runner.current()) == state
     assert (await run_job(runner)).generation == 2
-    assert (await runner.current()).site == Site.AVAILABLE
+    assert (await runner.current()).site == SiteState.AVAILABLE
 
 
 async def test_failure_record_interrupted(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -620,23 +621,27 @@ async def test_failure_record_interrupted(data_dir: Path, monkeypatch: pytest.Mo
     async def interrupted(error: BaseException) -> None:
         raise RuntimeError("failure record interrupted")
 
-    runner = await open_runner(data_dir, {Stage.REASONING: reasoning})
+    runner = await open_runner(data_dir, {JobStage.REASONING: reasoning})
     monkeypatch.setattr(runner, "_fail", interrupted)
     await runner.start()
     with pytest.raises(RuntimeError, match="interrupted"):
         await runner.wait()
     state = runner.state
-    assert (state.failed_stage, state.reason, state.site) == (Stage.REASONING, STOPPED_UNRECORDED, Site.NOT_AVAILABLE)
+    assert (state.failed_stage, state.reason, state.site) == (
+        JobStage.REASONING,
+        STOPPED_UNRECORDED,
+        SiteState.NOT_AVAILABLE,
+    )
     await runner.close()
     assert (await open_runner(data_dir)).state == state
 
 
 @pytest.mark.parametrize(
     ("stage", "seconds", "elapsed"),
-    [(Stage.LOADING, {Stage.UPLOADING: 3.0, Stage.IMPORTS: 4.0}, "7 s"), (Stage.UPLOADING, {}, "0 s")],
+    [(JobStage.LOADING, {JobStage.UPLOADING: 3.0, JobStage.IMPORTS: 4.0}, "7 s"), (JobStage.UPLOADING, {}, "0 s")],
 )
 async def test_restart_fails_running_job(
-    data_dir: Path, stage: Stage, seconds: dict[Stage, float], elapsed: str
+    data_dir: Path, stage: JobStage, seconds: dict[JobStage, float], elapsed: str
 ) -> None:
     """Check that a job left running by a previous process is recorded as failed in its stage.
 
@@ -656,7 +661,7 @@ async def test_restart_fails_running_job(
         )
     )
     state = (await open_runner(data_dir)).state
-    assert (state.failed_stage, state.reason, state.site) == (stage, INTERRUPTED_BY_RESTART, Site.NOT_AVAILABLE)
+    assert (state.failed_stage, state.reason, state.site) == (stage, INTERRUPTED_BY_RESTART, SiteState.NOT_AVAILABLE)
     assert state.stage_seconds == seconds
     assert job_elapsed(state, datetime.now(UTC)) == elapsed
     assert list(outbox_dir(data_dir).iterdir()) == []
@@ -670,7 +675,7 @@ async def test_close_cancels_job(data_dir: Path) -> None:
         entered.set()
         await asyncio.Event().wait()
 
-    runner = await open_runner(data_dir, {Stage.PRE_CACHING: forever})
+    runner = await open_runner(data_dir, {JobStage.PRE_CACHING: forever})
     await runner.start()
     async with asyncio.timeout(5):
         await entered.wait()
@@ -678,7 +683,7 @@ async def test_close_cancels_job(data_dir: Path) -> None:
     await runner.close()
     assert task is not None and task.cancelled()
     state = (await open_runner(data_dir)).state
-    assert (state.failed_stage, state.reason) == (Stage.PRE_CACHING, INTERRUPTED_BY_SHUTDOWN)
+    assert (state.failed_stage, state.reason) == (JobStage.PRE_CACHING, INTERRUPTED_BY_SHUTDOWN)
 
 
 async def test_wait_cancelled(data_dir: Path) -> None:
@@ -689,7 +694,7 @@ async def test_wait_cancelled(data_dir: Path) -> None:
         entered.set()
         await release.wait()
 
-    runner = await open_runner(data_dir, {Stage.REASONING: blocked})
+    runner = await open_runner(data_dir, {JobStage.REASONING: blocked})
     await runner.start()
     waiter = asyncio.create_task(runner.wait())
     async with asyncio.timeout(5):
@@ -699,7 +704,7 @@ async def test_wait_cancelled(data_dir: Path) -> None:
         await waiter
     release.set()
     await runner.wait()
-    assert runner.state.site == Site.AVAILABLE
+    assert runner.state.site == SiteState.AVAILABLE
 
 
 async def test_register_replaces(data_dir: Path) -> None:
@@ -712,14 +717,14 @@ async def test_register_replaces(data_dir: Path) -> None:
     async def second(context: JobContext) -> None:
         seen.append("second")
 
-    runner = await open_runner(data_dir, {Stage.IMPORTS: first})
-    runner.register(Stage.IMPORTS, second)
+    runner = await open_runner(data_dir, {JobStage.IMPORTS: first})
+    runner.register(JobStage.IMPORTS, second)
     await run_job(runner)
     assert seen == ["second"]
 
 
-@pytest.mark.parametrize("stage", [Stage.UPLOADING, Stage.READY])
-async def test_register_refuses_stage(data_dir: Path, stage: Stage) -> None:
+@pytest.mark.parametrize("stage", [JobStage.UPLOADING, JobStage.READY])
+async def test_register_refuses_stage(data_dir: Path, stage: JobStage) -> None:
     """Check that only the background stages take functions."""
 
     async def noop(context: JobContext) -> None:
@@ -735,9 +740,9 @@ async def test_close_right_after_start(data_dir: Path) -> None:
     await runner.start()
     await runner.close()
     state = runner.state
-    assert (state.failed_stage, state.reason) == (Stage.UPLOADING, INTERRUPTED_BY_SHUTDOWN)
+    assert (state.failed_stage, state.reason) == (JobStage.UPLOADING, INTERRUPTED_BY_SHUTDOWN)
     assert (await open_runner(data_dir)).state == state
-    assert (await run_job(await open_runner(data_dir))).site == Site.AVAILABLE  # the job lock was released
+    assert (await run_job(await open_runner(data_dir))).site == SiteState.AVAILABLE  # the job lock was released
 
 
 @pytest.mark.parametrize("claimed", [True, False])
@@ -764,7 +769,7 @@ async def test_claim_cancelled(data_dir: Path, monkeypatch: pytest.MonkeyPatch, 
     await until(lambda: not runner._busy, "the runner to be idle")
     state = runner.state
     if claimed:
-        assert (state.generation, state.failed_stage, state.reason) == (1, Stage.UPLOADING, CANCELLED)
+        assert (state.generation, state.failed_stage, state.reason) == (1, JobStage.UPLOADING, CANCELLED)
     else:
         assert state == JobState()
     assert (await open_runner(data_dir)).state == state
@@ -782,13 +787,13 @@ async def test_workers_share_state(data_dir: Path, monkeypatch: pytest.MonkeyPat
     async def blocked(context: JobContext) -> None:
         await release.wait()
 
-    first, second = await open_runner(data_dir, {Stage.REASONING: blocked}), await open_runner(data_dir)
-    assert (await second.current()).site == Site.NOT_AVAILABLE
+    first, second = await open_runner(data_dir, {JobStage.REASONING: blocked}), await open_runner(data_dir)
+    assert (await second.current()).site == SiteState.NOT_AVAILABLE
     await first.start()
-    assert (await first.current()).site == Site.LOADING  # its own change shows at once
-    assert (await second.current()).site == Site.NOT_AVAILABLE  # read less than STATE_TTL_S ago
+    assert (await first.current()).site == SiteState.LOADING  # its own change shows at once
+    assert (await second.current()).site == SiteState.NOT_AVAILABLE  # read less than STATE_TTL_S ago
     monkeypatch.setattr(browl.jobs, "STATE_TTL_S", 0)
-    assert (await second.current()).site == Site.LOADING
+    assert (await second.current()).site == SiteState.LOADING
     with pytest.raises(JobRunningError, match="another server worker"):
         await second.start()
     assert (await open_runner(data_dir)).state.running
@@ -817,7 +822,7 @@ async def test_refresh_keeps_newer_change(data_dir: Path, monkeypatch: pytest.Mo
     assert await asyncio.to_thread(entered.wait, 5)
     await run_job(runner)
     release.set()
-    assert (await refresh).site == Site.AVAILABLE
+    assert (await refresh).site == SiteState.AVAILABLE
 
 
 async def test_refresh_reads_once(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -843,7 +848,7 @@ async def test_long_reason_cut_short(data_dir: Path, caplog: pytest.LogCaptureFi
     async def reasoning(context: JobContext) -> None:
         raise StageError(message)
 
-    state = await run_job(await open_runner(data_dir, {Stage.REASONING: reasoning}))
+    state = await run_job(await open_runner(data_dir, {JobStage.REASONING: reasoning}))
     assert state.reason == f"{message[: browl.jobs.MAX_REASON_CHARS]}… (cut short; the app's log has it all)"
     assert message in caplog.text
 
@@ -862,11 +867,11 @@ async def test_upload_progress(data_dir: Path, monkeypatch: pytest.MonkeyPatch) 
         await runner.record_upload_progress(context)
         await runner.record_upload_progress(context)  # not grown
         stored = JobStore(data_dir / STATE_DB).read()
-        assert (stored.stage, stored.finished_at, stored.upload_bytes) == (Stage.UPLOADING, None, 5)
+        assert (stored.stage, stored.finished_at, stored.upload_bytes) == (JobStage.UPLOADING, None, 5)
         assert runner.state.upload_bytes == 5
         context.upload_bytes = 10
     await runner.wait()
-    assert [state.upload_bytes for state in writes if state.stage == Stage.UPLOADING] == [5]
+    assert [state.upload_bytes for state in writes if state.stage == JobStage.UPLOADING] == [5]
     assert JobStore(data_dir / STATE_DB).read().upload_bytes == 10
 
 
@@ -879,7 +884,7 @@ async def test_upload_progress_write_fails(
     write = runner._store.write
 
     def failing(state: JobState) -> None:
-        if state.stage == Stage.UPLOADING:
+        if state.stage == JobStage.UPLOADING:
             raise sqlite3.OperationalError("database is locked")
         write(state)
 
@@ -888,7 +893,7 @@ async def test_upload_progress_write_fails(
         context.upload_bytes = 5
         await runner.record_upload_progress(context)
     await runner.wait()
-    assert runner.state.stage == Stage.READY
+    assert runner.state.stage == JobStage.READY
     assert "Couldn't record load job 1's progress" in caplog.text
 
 
@@ -901,7 +906,7 @@ async def test_upload_progress_write_before_end(data_dir: Path, monkeypatch: pyt
     loop = asyncio.get_running_loop()
 
     def slow(state: JobState) -> None:
-        if state.stage == Stage.UPLOADING and state.finished_at is None:
+        if state.stage == JobStage.UPLOADING and state.finished_at is None:
             loop.call_soon_threadsafe(scope.cancel)
             release.wait(timeout=5)
         write(state)
@@ -919,12 +924,12 @@ async def test_upload_progress_write_before_end(data_dir: Path, monkeypatch: pyt
     release.set()
     await runner.close()
     stored = JobStore(data_dir / STATE_DB).read()
-    assert (stored.failed_stage, stored.reason, stored.upload_bytes) == (Stage.UPLOADING, CANCELLED, 5)
+    assert (stored.failed_stage, stored.reason, stored.upload_bytes) == (JobStage.UPLOADING, CANCELLED, 5)
 
 
 async def test_on_ready_runs_under_lock(data_dir: Path) -> None:
     """Check that the after-ready work runs once the job is recorded ready, while the job lock is still held."""
-    seen: list[tuple[int, Stage | None, bool]] = []
+    seen: list[tuple[int, JobStage | None, bool]] = []
     runner: JobRunner
 
     async def on_ready(context: JobContext) -> None:
@@ -934,8 +939,8 @@ async def test_on_ready_runs_under_lock(data_dir: Path) -> None:
 
     runner = await JobRunner.open(make_settings(), on_ready=on_ready)
     state = await run_job(runner)
-    assert seen == [(1, Stage.READY, False)]
-    assert state.stage == Stage.READY
+    assert seen == [(1, JobStage.READY, False)]
+    assert state.stage == JobStage.READY
     assert (await run_job(runner)).ready_generation == 2  # the lock was released
 
 
@@ -947,7 +952,7 @@ async def test_on_ready_failure(data_dir: Path, caplog: pytest.LogCaptureFixture
 
     runner = await JobRunner.open(make_settings(), on_ready=on_ready)
     state = await run_job(runner)
-    assert (state.stage, state.ready_generation, state.failed_stage) == (Stage.READY, 1, None)
+    assert (state.stage, state.ready_generation, state.failed_stage) == (JobStage.READY, 1, None)
     assert "Load job 1 is ready, but its after-ready work failed" in caplog.text
     assert "can't delete" in caplog.text
     assert (await run_job(runner)).ready_generation == 2
@@ -973,8 +978,8 @@ async def test_on_ready_cancelled(data_dir: Path) -> None:
     release.set()
     await closing_task
     assert finished == [1]
-    assert JobStore(data_dir / STATE_DB).read().stage == Stage.READY
-    assert runner.state.stage == Stage.READY
+    assert JobStore(data_dir / STATE_DB).read().stage == JobStage.READY
+    assert runner.state.stage == JobStage.READY
 
 
 async def test_on_ready_cancelled_twice(data_dir: Path) -> None:
@@ -1010,7 +1015,7 @@ async def test_on_ready_cancelled_twice(data_dir: Path) -> None:
 
 READY = JobState(
     generation=3,
-    stage=Stage.READY,
+    stage=JobStage.READY,
     started_at=STARTED,
     finished_at=STARTED + timedelta(minutes=1),
     ready_generation=3,
@@ -1092,10 +1097,10 @@ async def test_rebuild(data_dir: Path) -> None:
     for state in runner.state, JobStore(data_dir / STATE_DB).read():
         assert (state.generation, state.stage, state.started_at, state.ready_generation, state.site) == (
             3,
-            Stage.PRE_CACHING,
+            JobStage.PRE_CACHING,
             STARTED,
             3,
-            Site.LOADING,
+            SiteState.LOADING,
         )
     with pytest.raises(JobRunningError, match="load job 3 is running, in stage pre-caching"):
         await runner.start()
@@ -1107,10 +1112,10 @@ async def test_rebuild(data_dir: Path) -> None:
     state = runner.state
     assert (state.generation, state.stage, state.ready_generation, state.failed_stage, state.site) == (
         3,
-        Stage.READY,
+        JobStage.READY,
         3,
         None,
-        Site.AVAILABLE,
+        SiteState.AVAILABLE,
     )
     assert (state.started_at, state.upload_name, state.imports, state.triples) == (STARTED, "o.ttl", READY.imports, 5)
     assert (state.sha256, state.single_gzip_member) == (READY.sha256, True)  # kept: a rebuild writes no such file
@@ -1122,9 +1127,9 @@ async def test_rebuild(data_dir: Path) -> None:
     "state",
     [
         pytest.param(None, id="no job"),
-        pytest.param(replace(READY, stage=Stage.LOADING, finished_at=None), id="running"),
+        pytest.param(replace(READY, stage=JobStage.LOADING, finished_at=None), id="running"),
         pytest.param(
-            replace(READY, generation=4, stage=Stage.REASONING, failed_stage=Stage.REASONING, reason="x"),
+            replace(READY, generation=4, stage=JobStage.REASONING, failed_stage=JobStage.REASONING, reason="x"),
             id="latest job failed",
         ),
     ],
@@ -1143,7 +1148,7 @@ async def test_rebuild_not_needed(data_dir: Path, state: JobState | None) -> Non
         raise AssertionError("not rebuilt")
 
     runner = await open_runner(data_dir)
-    if state is not None and state.stage == Stage.LOADING:
+    if state is not None and state.stage == JobStage.LOADING:
         # a running job that its process left running is failed at startup; record it running again, as it would be
         # while its end couldn't be stored
         JobStore(data_dir / STATE_DB).write(state)
@@ -1170,9 +1175,9 @@ async def test_rebuild_failure(data_dir: Path) -> None:
     state = runner.state
     assert (state.generation, state.failed_stage, state.ready_generation, state.site) == (
         3,
-        Stage.PRE_CACHING,
+        JobStage.PRE_CACHING,
         3,
-        Site.NOT_AVAILABLE,
+        SiteState.NOT_AVAILABLE,
     )
     assert state.reason == "rebuilding after a restart: pre-caching query failed: boom"
     assert JobStore(data_dir / STATE_DB).read() == state
@@ -1180,13 +1185,13 @@ async def test_rebuild_failure(data_dir: Path) -> None:
     async def ok(context: JobContext) -> None:
         pass
 
-    restarted = await open_runner(data_dir, {Stage.LOADING: failing})
+    restarted = await open_runner(data_dir, {JobStage.LOADING: failing})
     assert await restarted.rebuild(ok, not_current)
     await restarted.wait()
     assert (restarted.state.stage, restarted.state.failed_stage, restarted.state.site) == (
-        Stage.READY,
+        JobStage.READY,
         None,
-        Site.AVAILABLE,
+        SiteState.AVAILABLE,
     )
     state = await run_job(restarted)  # a later job's failure isn't the rebuild's
     assert (state.generation, state.reason) == (4, "pre-caching query failed: boom")
@@ -1223,14 +1228,14 @@ async def test_rebuild_cancelled_at_close(data_dir: Path) -> None:
     await runner.close()
     state = JobStore(data_dir / STATE_DB).read()
     assert (state.failed_stage, state.reason) == (
-        Stage.PRE_CACHING,
+        JobStage.PRE_CACHING,
         f"{REBUILDING}: {INTERRUPTED_BY_SHUTDOWN}",
     )
     assert not await runner.rebuild(forever, not_current)  # closed
     restarted = await open_runner(data_dir)
     assert await restarted.rebuild(lambda context: asyncio.sleep(0), not_current)
     await restarted.wait()
-    assert restarted.state.site == Site.AVAILABLE
+    assert restarted.state.site == SiteState.AVAILABLE
 
 
 async def test_rebuild_claim_cancelled(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1254,18 +1259,18 @@ async def test_rebuild_claim_cancelled(data_dir: Path, monkeypatch: pytest.Monke
     release.set()
     await until(lambda: not runner._busy, "the runner to be idle")
     state = JobStore(data_dir / STATE_DB).read()
-    assert (state.failed_stage, state.reason) == (Stage.PRE_CACHING, f"{REBUILDING}: {CANCELLED}")
+    assert (state.failed_stage, state.reason) == (JobStage.PRE_CACHING, f"{REBUILDING}: {CANCELLED}")
     assert (await run_job(await open_runner(data_dir))).ready_generation == 4
 
 
 async def test_restart_fails_running_rebuild(data_dir: Path) -> None:
     """Check that a rebuild left running by a previous process is recorded as a rebuild interrupted by a restart."""
-    JobStore(data_dir / STATE_DB).write(replace(READY, stage=Stage.PRE_CACHING, finished_at=None))
+    JobStore(data_dir / STATE_DB).write(replace(READY, stage=JobStage.PRE_CACHING, finished_at=None))
     state = (await open_runner(data_dir)).state
     assert (state.failed_stage, state.reason, state.site) == (
-        Stage.PRE_CACHING,
+        JobStage.PRE_CACHING,
         f"{REBUILDING}: {INTERRUPTED_BY_RESTART}",
-        Site.NOT_AVAILABLE,
+        SiteState.NOT_AVAILABLE,
     )
 
 
@@ -1276,11 +1281,11 @@ async def test_restart_fails_running_rebuild(data_dir: Path) -> None:
 )
 def test_failed_reason(ready_generation: int | None, reason: str) -> None:
     """Check that a rebuild's failure, and only a rebuild's, says it was the rebuild, however it failed."""
-    running = replace(READY, stage=Stage.PRE_CACHING, finished_at=None, ready_generation=ready_generation)
+    running = replace(READY, stage=JobStage.PRE_CACHING, finished_at=None, ready_generation=ready_generation)
     assert running.failed(STOPPED_UNRECORDED).reason == reason
 
 
-FAILED_REBUILD = replace(READY, stage=Stage.PRE_CACHING, failed_stage=Stage.PRE_CACHING)
+FAILED_REBUILD = replace(READY, stage=JobStage.PRE_CACHING, failed_stage=JobStage.PRE_CACHING)
 """A rebuild of `READY` that failed; its reason is to be set."""
 
 FAILED_LOAD = replace(FAILED_REBUILD, generation=4, reason=INTERRUPTED_BY_SHUTDOWN)
@@ -1316,22 +1321,22 @@ async def test_restart_failed_but_current(data_dir: Path, state: JobState) -> No
         raise AssertionError("not rebuilt")
 
     runner = await JobRunner.open(make_settings(), on_ready=on_ready)
-    assert runner.state.site == Site.NOT_AVAILABLE
+    assert runner.state.site == SiteState.NOT_AVAILABLE
     assert not await runner.rebuild(pre_caching, lambda generation: generation == state.generation)
     assert ran == [state.generation]
     for stored in runner.state, JobStore(data_dir / STATE_DB).read():
         assert (stored.stage, stored.failed_stage, stored.reason, stored.ready_generation, stored.site) == (
-            Stage.READY,
+            JobStage.READY,
             None,
             None,
             state.generation,
-            Site.AVAILABLE,
+            SiteState.AVAILABLE,
         )
         assert (stored.generation, stored.started_at) == (state.generation, state.started_at)
     assert (await run_job(runner)).ready_generation == state.generation + 1  # the lock was released
 
 
-STAGE_SECONDS = {Stage.UPLOADING: 8.0, Stage.IMPORTS: 27.0, Stage.LOADING: 78.0, Stage.PRE_CACHING: 450.0}
+STAGE_SECONDS = {JobStage.UPLOADING: 8.0, JobStage.IMPORTS: 27.0, JobStage.LOADING: 78.0, JobStage.PRE_CACHING: 450.0}
 """How long each stage of a job took, for the tests of stage times."""
 
 
@@ -1363,21 +1368,21 @@ async def test_rebuild_times(data_dir: Path, state: JobState) -> None:
     runner = await open_runner(data_dir)
     if state.failed_stage is not None:
         assert not await runner.rebuild(lambda context: asyncio.sleep(0), lambda generation: True)
-        assert runner.state.stage == Stage.READY
+        assert runner.state.stage == JobStage.READY
         runner = await open_runner(data_dir)
     assert await runner.rebuild(lambda context: asyncio.sleep(0), not_current)
     await runner.wait()
     rebuilt = runner.state
-    assert (rebuilt.stage, rebuilt.failed_stage) == (Stage.READY, None)
-    assert Stage.READY not in rebuilt.stage_seconds  # neither the time it sat ready, nor any
-    assert rebuilt.stage_seconds[Stage.PRE_CACHING] < 5  # the rebuild's, not the load's
+    assert (rebuilt.stage, rebuilt.failed_stage) == (JobStage.READY, None)
+    assert JobStage.READY not in rebuilt.stage_seconds  # neither the time it sat ready, nor any
+    assert rebuilt.stage_seconds[JobStage.PRE_CACHING] < 5  # the rebuild's, not the load's
     assert job_elapsed(rebuilt, datetime.now(UTC)) == format_duration(sum(rebuilt.stage_seconds.values()))
 
 
 @pytest.mark.parametrize(
     "state",
     [
-        pytest.param(replace(READY, stage=Stage.PRE_CACHING, finished_at=None), id="rebuild left running"),
+        pytest.param(replace(READY, stage=JobStage.PRE_CACHING, finished_at=None), id="rebuild left running"),
         pytest.param(FAILED_LOAD, id="load failed in pre-caching"),
     ],
 )
@@ -1394,7 +1399,7 @@ async def test_restart_not_rebuilt(data_dir: Path, state: JobState) -> None:
 
     runner = await open_runner(data_dir)
     failed = runner.state
-    assert (failed.failed_stage, failed.site) == (Stage.PRE_CACHING, Site.NOT_AVAILABLE)
+    assert (failed.failed_stage, failed.site) == (JobStage.PRE_CACHING, SiteState.NOT_AVAILABLE)
     if state.running:
         assert failed.reason == REBUILD_INTERRUPTED_BY_RESTART
     for _ in range(2):  # nor at the start after
@@ -1454,7 +1459,7 @@ async def test_progress_rate_limited(data_dir: Path, monkeypatch: pytest.MonkeyP
         context.report("last")
         await until(lambda: runner.state.detail == "last", "the last progress to be recorded")
 
-    runner = await open_runner(data_dir, {Stage.LOADING: loading})
+    runner = await open_runner(data_dir, {JobStage.LOADING: loading})
     writes = recording_writes(runner, monkeypatch)
     started = time.monotonic()  # before the job starts, so before the time progress is first recorded from
     state = await run_job(runner)
@@ -1464,13 +1469,13 @@ async def test_progress_rate_limited(data_dir: Path, monkeypatch: pytest.MonkeyP
         ("step 1000", 1.0),
         ("last", None),
     ]
-    assert all(write.stage == Stage.LOADING for write in writes if write.detail is not None)
-    assert (state.stage, state.detail, state.fraction) == (Stage.READY, None, None)
+    assert all(write.stage == JobStage.LOADING for write in writes if write.detail is not None)
+    assert (state.stage, state.detail, state.fraction) == (JobStage.READY, None, None)
 
 
 async def test_progress_dropped_at_stage_end(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that progress not yet recorded when its stage ends is dropped, so it can't show under the next stage."""
-    runner = await open_runner(data_dir, {Stage.IMPORTS: lambda context: asyncio.sleep(0, context.report("soon"))})
+    runner = await open_runner(data_dir, {JobStage.IMPORTS: lambda context: asyncio.sleep(0, context.report("soon"))})
     writes = recording_writes(runner, monkeypatch)
     await run_job(runner)
     assert [write.detail for write in writes] == [None] * len(writes)
@@ -1486,8 +1491,8 @@ async def test_stage_change_waits_for_progress_write(data_dir: Path, monkeypatch
         context.report("reading")
         await until(writing.is_set, "the progress write to start")
 
-    runner = await open_runner(data_dir, {Stage.IMPORTS: imports})
-    stored: list[tuple[Stage | None, str | None]] = []
+    runner = await open_runner(data_dir, {JobStage.IMPORTS: imports})
+    stored: list[tuple[JobStage | None, str | None]] = []
     write = runner._store.write
 
     def slow(state: JobState) -> None:
@@ -1499,8 +1504,8 @@ async def test_stage_change_waits_for_progress_write(data_dir: Path, monkeypatch
 
     monkeypatch.setattr(runner._store, "write", slow)
     await run_job(runner)
-    assert stored[:3] == [(Stage.IMPORTS, None), (Stage.IMPORTS, "reading"), (Stage.REASONING, None)]
-    assert JobStore(data_dir / STATE_DB).read().stage == Stage.READY
+    assert stored[:3] == [(JobStage.IMPORTS, None), (JobStage.IMPORTS, "reading"), (JobStage.REASONING, None)]
+    assert JobStore(data_dir / STATE_DB).read().stage == JobStage.READY
 
 
 async def test_progress_writes_dont_queue(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1515,7 +1520,7 @@ async def test_progress_writes_dont_queue(data_dir: Path, monkeypatch: pytest.Mo
             context.report(f"step {number}")
             await asyncio.sleep(0.02)
 
-    runner = await open_runner(data_dir, {Stage.LOADING: loading})
+    runner = await open_runner(data_dir, {JobStage.LOADING: loading})
     written: list[str] = []
     write = runner._store.write
 
@@ -1544,12 +1549,12 @@ async def test_progress_write_fails(
         context.report("adding triples", 0.5)
         await until(lambda: runner.state.detail is not None, "the progress to be recorded")
 
-    runner = await open_runner(data_dir, {Stage.LOADING: loading})
+    runner = await open_runner(data_dir, {JobStage.LOADING: loading})
     writes = recording_writes(runner, monkeypatch, fail=True)
     state = await run_job(runner)
     assert [write.detail for write in writes if write.detail is not None] == ["adding triples"]
-    assert state.stage == Stage.READY
-    assert JobStore(data_dir / STATE_DB).read().stage == Stage.READY
+    assert state.stage == JobStage.READY
+    assert JobStore(data_dir / STATE_DB).read().stage == JobStage.READY
     assert "Couldn't record load job 1's progress" in caplog.text
 
 
@@ -1564,7 +1569,7 @@ async def test_progress_detail_cut_short(data_dir: Path, monkeypatch: pytest.Mon
         await until(lambda: runner.state.detail is not None, "the progress to be recorded")
         details.append(runner.state.detail)
 
-    runner = await open_runner(data_dir, {Stage.IMPORTS: imports})
+    runner = await open_runner(data_dir, {JobStage.IMPORTS: imports})
     await run_job(runner)
     assert details == ["x" * browl.jobs.MAX_DETAIL_CHARS + "…"]
 
@@ -1577,17 +1582,22 @@ def test_report_without_runner(data_dir: Path) -> None:
 def test_state_entering_and_failed() -> None:
     """Check that moving on records how long the stage left took, and clears its progress; and a failure likewise."""
     later = STARTED + timedelta(seconds=7)
-    state = JobState(1, Stage.IMPORTS, STARTED, stage_started_at=STARTED, detail="x", fraction=0.5)
-    moved = state.entering(Stage.REASONING, later)
-    assert (moved.stage, moved.stage_started_at, moved.detail, moved.fraction) == (Stage.REASONING, later, None, None)
-    assert moved.stage_seconds == {Stage.IMPORTS: 7.0}
+    state = JobState(1, JobStage.IMPORTS, STARTED, stage_started_at=STARTED, detail="x", fraction=0.5)
+    moved = state.entering(JobStage.REASONING, later)
+    assert (moved.stage, moved.stage_started_at, moved.detail, moved.fraction) == (
+        JobStage.REASONING,
+        later,
+        None,
+        None,
+    )
+    assert moved.stage_seconds == {JobStage.IMPORTS: 7.0}
     failed = moved.failed("boom")
-    assert failed.stage_seconds.keys() == {Stage.IMPORTS, Stage.REASONING}
-    assert JobState(1, Stage.IMPORTS, STARTED).entering(Stage.LOADING, later).stage_seconds == {}  # start unknown
-    ready = moved.entering(Stage.READY, later)
-    assert ready.entering(Stage.PRE_CACHING, later + timedelta(hours=1)).stage_seconds.keys() == {
-        Stage.IMPORTS,
-        Stage.REASONING,
+    assert failed.stage_seconds.keys() == {JobStage.IMPORTS, JobStage.REASONING}
+    assert JobState(1, JobStage.IMPORTS, STARTED).entering(JobStage.LOADING, later).stage_seconds == {}  # start unknown
+    ready = moved.entering(JobStage.READY, later)
+    assert ready.entering(JobStage.PRE_CACHING, later + timedelta(hours=1)).stage_seconds.keys() == {
+        JobStage.IMPORTS,
+        JobStage.REASONING,
     }  # ready's time isn't recorded, so Publish shows none
 
 
@@ -1596,8 +1606,10 @@ def test_state_entering_and_failed() -> None:
     [
         pytest.param(READY, True, id="ready"),
         pytest.param(FAILED_LOAD, True, id="failed in pre-caching"),
-        pytest.param(replace(FAILED_LOAD, stage=Stage.LOADING, failed_stage=Stage.LOADING), False, id="failed before"),
-        pytest.param(replace(READY, generation=4, stage=Stage.LOADING, finished_at=None), False, id="interrupted"),
+        pytest.param(
+            replace(FAILED_LOAD, stage=JobStage.LOADING, failed_stage=JobStage.LOADING), False, id="failed before"
+        ),
+        pytest.param(replace(READY, generation=4, stage=JobStage.LOADING, finished_at=None), False, id="interrupted"),
         pytest.param(JobState(), False, id="no job"),
     ],
 )

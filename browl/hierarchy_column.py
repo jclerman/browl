@@ -12,7 +12,8 @@ from dataclasses import dataclass
 
 from fastapi import Request
 
-from browl.derived import TYPE_LABELS, Entity, EntityType
+from browl.derived import TYPE_LABELS, Entity
+from browl.enums import EntityType
 from browl.fuseki import FusekiClient, SparqlError, filled_query
 from browl.hierarchy import (
     MAX_ANCESTORS,

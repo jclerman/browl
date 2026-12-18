@@ -8,9 +8,10 @@ from pathlib import Path
 import httpx2
 import pytest
 
+from browl.enums import JobStage, Reasoner
 from browl.fuseki import UNION_GRAPHS
-from browl.jobs import JobContext, Stage
-from browl.jobtypes import ImportResult, Reasoner
+from browl.jobs import JobContext
+from browl.jobtypes import ImportResult
 from browl.loading import dataset_name, read_upload_prefixes
 from browl.names import BUILTIN_PREFIXES
 from browl.precache.core import Hook
@@ -356,7 +357,7 @@ def test_labeled_built_ins_uploaded(
         assert client.post("/_browl/admin/upload", data={"reasoner": "none"}, files=files).status_code == 200
         assert client.portal is not None
         client.portal.call(app.state.jobs.wait)
-        assert app.state.jobs.state.stage == Stage.READY
+        assert app.state.jobs.state.stage == JobStage.READY
 
         def built_in(fragment: str) -> str:
             path = "/www.w3.org/2000/01/rdf-schema"

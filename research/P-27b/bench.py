@@ -23,9 +23,9 @@ import httpx2
 
 from browl import owlapi
 from browl.derived import DerivedReader, derived_path
+from browl.enums import Reasoner
 from browl.fuseki import FusekiClient
 from browl.jobs import JobContext
-from browl.jobtypes import Reasoner
 from browl.links import read_entity_links
 from browl.pages import templates
 from browl.precache.keys import build_keys

@@ -40,12 +40,13 @@ import browl.pages
 from browl import owl
 from browl.annotations import AnnotationValue, IRIValue, LiteralValue
 from browl.auth import SESSION_COOKIE
-from browl.derived import EntityType, Meta
+from browl.derived import Meta
+from browl.enums import EntityKind, EntityType, JobStage, Reasoner
 from browl.hierarchy import CHILD_PAGE
 from browl.hierarchy_column import MAX_COLUMN_DEPTH, IndividualTypes
 from browl.home import Home
-from browl.jobs import JobContext, JobState, Stage, StageFunction
-from browl.jobtypes import ImportResult, Reasoner, StageError
+from browl.jobs import JobContext, JobState, StageFunction
+from browl.jobtypes import ImportResult, StageError
 from browl.links import EntityLink
 from browl.overview import ReadAxioms
 from browl.precache.usage_table import Progress
@@ -103,7 +104,7 @@ def routing_entities() -> tuple[str, list[tuple[str, EntityType]]]:
 def run_job(server: LiveServer) -> None:
     """Run a load job to its end, its derived database holding `routing_entities`."""
     ontology, entities = routing_entities()
-    server.app.state.jobs.register(Stage.PRE_CACHING, derived_stage(entities, ontology, title=TITLE))
+    server.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, ontology, title=TITLE))
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
 
@@ -130,7 +131,7 @@ def start_endless_job(server: LiveServer) -> None:
         reached.set()
         await asyncio.Event().wait()
 
-    server.app.state.jobs.register(Stage.LOADING, stage)
+    server.app.state.jobs.register(JobStage.LOADING, stage)
     server.call(server.app.state.jobs.start())
     assert reached.wait(WAIT_S)
 
@@ -158,7 +159,7 @@ def fail_next_load(server: LiveServer) -> None:
     async def fail(context: JobContext) -> None:
         raise StageError("boom")
 
-    server.app.state.jobs.register(Stage.LOADING, fail)
+    server.app.state.jobs.register(JobStage.LOADING, fail)
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
 
@@ -254,7 +255,7 @@ def test_root_hash_prefix(
     """
     server = live_server(make_app(BASE_URL=f"{EX}/"))
     server.app.state.jobs.register(
-        Stage.PRE_CACHING, derived_stage([(f"{EX}/#A", EntityType.CLASS)], f"{EX}/onto", title=TITLE)
+        JobStage.PRE_CACHING, derived_stage([(f"{EX}/#A", EntityType.CLASS)], f"{EX}/onto", title=TITLE)
     )
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
@@ -458,9 +459,9 @@ def test_status_polls_while_running(page: Page, status_server: LiveServer) -> No
     """Check that the status shows each stage without a reload while a job runs, then loads anew once and stops."""
     jobs = status_server.app.state.jobs
     reasoned, loaded = asyncio.Event(), asyncio.Event()
-    jobs.register(Stage.REASONING, gate(reasoned))
-    jobs.register(Stage.LOADING, gate(loaded))
-    jobs.register(Stage.PRE_CACHING, derived_stage())
+    jobs.register(JobStage.REASONING, gate(reasoned))
+    jobs.register(JobStage.LOADING, gate(loaded))
+    jobs.register(JobStage.PRE_CACHING, derived_stage())
     status_server.call(jobs.start())
     watch_policy(page)
     page.goto(f"{status_server.url}{STATUS}")
@@ -486,8 +487,8 @@ def test_slow_fresh_page_not_aborted(page: Page, status_server: LiveServer, path
     """Check that once a poll finds the job ended, no later poll redirects, aborting a slow fresh page (#203)."""
     jobs = status_server.app.state.jobs
     loaded = asyncio.Event()
-    jobs.register(Stage.LOADING, gate(loaded))
-    jobs.register(Stage.PRE_CACHING, derived_stage())
+    jobs.register(JobStage.LOADING, gate(loaded))
+    jobs.register(JobStage.PRE_CACHING, derived_stage())
     status_server.call(jobs.start())
     page.goto(f"{status_server.url}{path}")
     expect(page.locator("#job-status .step-current .step-label")).to_have_text("Storing Triples")
@@ -517,12 +518,12 @@ def test_background_polls_stop(page: Page, status_server: LiveServer) -> None:
 def test_header_shows_new_ontology(page: Page, status_server: LiveServer, path: str) -> None:
     """Check that, once a load ends, the status and upload pages' header names and links the new ontology (#101)."""
     jobs = status_server.app.state.jobs
-    jobs.register(Stage.PRE_CACHING, derived_stage([], f"{EX}/old", title="Old ontology"))
+    jobs.register(JobStage.PRE_CACHING, derived_stage([], f"{EX}/old", title="Old ontology"))
     status_server.call(jobs.start())
     status_server.call(jobs.wait())
     loaded = asyncio.Event()
-    jobs.register(Stage.LOADING, gate(loaded))
-    jobs.register(Stage.PRE_CACHING, derived_stage([], f"{EX}/new", title="New ontology"))
+    jobs.register(JobStage.LOADING, gate(loaded))
+    jobs.register(JobStage.PRE_CACHING, derived_stage([], f"{EX}/new", title="New ontology"))
     status_server.call(jobs.start())
     page.goto(f"{status_server.url}{path}")
     nav = page.get_by_role("navigation", name="Site")
@@ -552,8 +553,8 @@ def refuse_upload(page: Page, server: LiveServer) -> tuple[asyncio.Event, list[t
     """
     jobs = server.app.state.jobs
     loaded = asyncio.Event()
-    jobs.register(Stage.LOADING, gate(loaded))
-    jobs.register(Stage.PRE_CACHING, derived_stage([], f"{EX}/new", title="New ontology"))
+    jobs.register(JobStage.LOADING, gate(loaded))
+    jobs.register(JobStage.PRE_CACHING, derived_stage([], f"{EX}/new", title="New ontology"))
     page.goto(f"{server.url}{UPLOAD}")
     server.call(jobs.start())
     page.set_input_files("#ontology", DATA / "routing.ttl")
@@ -614,7 +615,7 @@ def test_status_refreshes_without_javascript(
 @pytest.mark.parametrize("path", [STATUS, UPLOAD])
 def test_no_refresh_once_finished(page: Page, status_server: LiveServer, path: str) -> None:
     """Check that, without JavaScript, the status and upload pages don't refresh once the job has ended."""
-    status_server.app.state.jobs.register(Stage.PRE_CACHING, derived_stage())
+    status_server.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage())
     status_server.call(status_server.app.state.jobs.start())
     status_server.call(status_server.app.state.jobs.wait())
     page.goto(f"{status_server.url}{path}")
@@ -640,7 +641,7 @@ def loading_server(
     monkeypatch.setattr(browl.pages, "RETRY_AFTER_S", POLL_S)
     server = serve_routing(live_server)
     loaded = asyncio.Event()
-    server.app.state.jobs.register(Stage.LOADING, gate(loaded))
+    server.app.state.jobs.register(JobStage.LOADING, gate(loaded))
     server.call(server.app.state.jobs.start())
     return server, loaded
 
@@ -2065,7 +2066,7 @@ def annotate_comment(monkeypatch: pytest.MonkeyPatch, notes: tuple[owl.Annotatio
 def test_annotation_box_whole(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that an axiom annotation's box doesn't split across lines: after a value that wraps, at any phone width."""
     note = owl.Annotation(
-        property=owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=f"{EX}/note"),
+        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{EX}/note"),
         value=owl.Literal(lexical=BOX_TEXT, datatype=IRI(f"{XSD}string")),
     )
     annotate_comment(monkeypatch, (note,), LONG_VALUE)
@@ -2090,7 +2091,7 @@ def test_annotation_property_quiet(
     page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
     elsewhere = owl.IRIReference(iri="https://example.org/elsewhere")
     linked, unlinked = (
-        owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=iri) for iri in (f"{EX}/thing", "urn:example:note")
+        owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=iri) for iri in (f"{EX}/thing", "urn:example:note")
     )
     notes = (owl.Annotation(property=linked, value=elsewhere), owl.Annotation(property=unlinked, value=elsewhere))
     annotate_comment(monkeypatch, notes, "a value")
@@ -2136,7 +2137,7 @@ def test_label_columns_alike(page: Page, server: LiveServer, monkeypatch: pytest
         return literals(thing, ["a value"])
 
     async def read_axioms(*args: object) -> ReadAxioms:
-        entity, other = (owl.Entity(kind=owl.EntityKind.CLASS, iri=iri) for iri in (thing, f"{EX}/Type"))
+        entity, other = (owl.Entity(kind=EntityKind.CLASS, iri=iri) for iri in (thing, f"{EX}/Type"))
         return ReadAxioms([owl.SubClassOf(sub=entity, super=other)])
 
     monkeypatch.setattr(browl.overview, "fetch_annotations", fetched)
@@ -2172,12 +2173,12 @@ def framed(server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> LiveServer:
     Under "Class", SubClass Of has a long IRI, which wraps on a phone; under "Named individual", Types, then one
     object property's assertion.
     """
-    thing, individual = f"{EX}/thing", owl.EntityKind.NAMED_INDIVIDUAL
-    entity, its = owl.Entity(kind=owl.EntityKind.CLASS, iri=thing), owl.Entity(kind=individual, iri=thing)
-    likes = owl.Entity(kind=owl.EntityKind.OBJECT_PROPERTY, iri=f"{EX}/likes")
+    thing, individual = f"{EX}/thing", EntityKind.NAMED_INDIVIDUAL
+    entity, its = owl.Entity(kind=EntityKind.CLASS, iri=thing), owl.Entity(kind=individual, iri=thing)
+    likes = owl.Entity(kind=EntityKind.OBJECT_PROPERTY, iri=f"{EX}/likes")
     axioms = [
-        owl.SubClassOf(sub=entity, super=owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{EX}/{'long' * 40}")),
-        owl.ClassAssertion(individual=its, class_=owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{EX}/Type")),
+        owl.SubClassOf(sub=entity, super=owl.Entity(kind=EntityKind.CLASS, iri=f"{EX}/{'long' * 40}")),
+        owl.ClassAssertion(individual=its, class_=owl.Entity(kind=EntityKind.CLASS, iri=f"{EX}/Type")),
         owl.ObjectPropertyAssertion(subject=its, property=likes, object=owl.Entity(kind=individual, iri=f"{EX}/x")),
     ]
 
@@ -2271,9 +2272,9 @@ def test_broken_axiom_layout(page: Page, server: LiveServer, monkeypatch: pytest
 
     Copied, the text is the axiom, with a line break at each break (DESIGN.md §2.8, Axiom layout).
     """
-    thing, a = (owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{EX}/{name}") for name in ("thing", "A"))
-    p = owl.Entity(kind=owl.EntityKind.OBJECT_PROPERTY, iri=f"{EX}/p")
-    long = owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{EX}/{'long' * 40}")
+    thing, a = (owl.Entity(kind=EntityKind.CLASS, iri=f"{EX}/{name}") for name in ("thing", "A"))
+    p = owl.Entity(kind=EntityKind.OBJECT_PROPERTY, iri=f"{EX}/p")
+    long = owl.Entity(kind=EntityKind.CLASS, iri=f"{EX}/{'long' * 40}")
     inner = owl.ObjectSomeValuesFrom(property=p, filler=long)
     super_ = owl.ObjectSomeValuesFrom(property=p, filler=owl.ObjectIntersectionOf(operands=(a, inner)))
 
@@ -2339,8 +2340,8 @@ def vary_overview(monkeypatch: pytest.MonkeyPatch) -> None:
     async def read_axioms(request: object, dataset: object, iri: str, *args: object) -> ReadAxioms:
         if not iri.endswith(f"/{MANY}"):
             return ReadAxioms([])
-        entity = owl.Entity(kind=owl.EntityKind.CLASS, iri=iri)
-        supers = (owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{EX}/super{i}") for i in range(MANY_VALUES))
+        entity = owl.Entity(kind=EntityKind.CLASS, iri=iri)
+        supers = (owl.Entity(kind=EntityKind.CLASS, iri=f"{EX}/super{i}") for i in range(MANY_VALUES))
         return ReadAxioms([owl.SubClassOf(sub=entity, super=each) for each in supers])
 
     monkeypatch.setattr(browl.overview, "fetch_annotations", fetched)
@@ -3108,7 +3109,7 @@ def headed(live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.Mon
     entities = [(pun, kind) for kind in (EntityType.CLASS, EntityType.OBJECT_PROPERTY, EntityType.ANNOTATION_PROPERTY)]
     server = live_server(make_app(BASE_URL="http://localhost:8000/"))
     stage = derived_stage([*entities, (f"{EX}/{FEW}", EntityType.CLASS)], names={pun: ("A pun", PUN_CURIE)})
-    server.app.state.jobs.register(Stage.PRE_CACHING, stage)
+    server.app.state.jobs.register(JobStage.PRE_CACHING, stage)
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
     return server
@@ -3363,13 +3364,13 @@ def page_usage(monkeypatch: pytest.MonkeyPatch) -> None:
     """
 
     async def read_usage_tab(request: object, state: object, iri: str, page: int) -> UsageTab:
-        entity = owl.Entity(kind=owl.EntityKind.CLASS, iri=iri)
-        note = owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=f"{EX}/a-long-annotation-property")
+        entity = owl.Entity(kind=EntityKind.CLASS, iri=iri)
+        note = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{EX}/a-long-annotation-property")
         groups, links = [], {}
         for index in range(USAGE_SUBJECTS):
             subject = IRI(f"{EX}/subject{index}")
             links[subject] = EntityLink(subject, f"subject {'x' * 4 * index}", f"/subject{index}")
-            node = owl.Entity(kind=owl.EntityKind.CLASS, iri=subject)
+            node = owl.Entity(kind=EntityKind.CLASS, iri=subject)
             assertion = owl.AnnotationAssertion(
                 subject=owl.IRIReference(iri=subject), property=note, value=owl.IRIReference(iri=iri)
             )
@@ -3557,7 +3558,8 @@ def test_usage_preparing_polls(page: Page, server: LiveServer, monkeypatch: pyte
             return UsageTab(count=30_000, page=number, pages=600, groups=None, preparing=True, remaining_s=90)
         subject = IRI(f"{EX}/subject")
         axiom = owl.SubClassOf(
-            sub=owl.Entity(kind=owl.EntityKind.CLASS, iri=subject), super=owl.Entity(kind=owl.EntityKind.CLASS, iri=iri)
+            sub=owl.Entity(kind=EntityKind.CLASS, iri=subject),
+            super=owl.Entity(kind=EntityKind.CLASS, iri=iri),
         )
         groups = [UsageGroup(subject=subject, axioms=[axiom])]
         return UsageTab(count=30_000, page=number, pages=600, groups=groups)
@@ -3594,7 +3596,8 @@ def test_usage_poll_past_listed(page: Page, server: LiveServer, monkeypatch: pyt
             raise PageNotFoundError(f"page {number} of 1 listed")
         subject = IRI(f"{EX}/subject")
         axiom = owl.SubClassOf(
-            sub=owl.Entity(kind=owl.EntityKind.CLASS, iri=subject), super=owl.Entity(kind=owl.EntityKind.CLASS, iri=iri)
+            sub=owl.Entity(kind=EntityKind.CLASS, iri=subject),
+            super=owl.Entity(kind=EntityKind.CLASS, iri=iri),
         )
         return UsageTab(count=30_000, page=number, pages=1, groups=[UsageGroup(subject=subject, axioms=[axiom])])
 
@@ -4082,7 +4085,7 @@ TOP_AND_BIG = urllib.parse.urlencode([("open", f"{EX}/Top"), ("open", f"{EX}/Big
 def serve_trees(live_server: Callable[[FastAPI], LiveServer], deprecated: Sequence[str] = ()) -> LiveServer:
     """Return a live server with `tests.test_trees`' hierarchies loaded, with these IRIs deprecated."""
     server = live_server(make_app())
-    server.app.state.jobs.register(Stage.PRE_CACHING, tree_stage(deprecated))
+    server.app.state.jobs.register(JobStage.PRE_CACHING, tree_stage(deprecated))
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
     return server
@@ -5265,7 +5268,7 @@ def test_hash_entity_column_rows_stick(page: Page, live_server: Callable[[FastAP
     server = live_server(make_app())
     top, leaf = f"{EX}/Top", f"{EX}/vocab#Leaf"
     entities = [(top, EntityType.CLASS), (leaf, EntityType.CLASS)]
-    server.app.state.jobs.register(Stage.PRE_CACHING, derived_stage(entities, edges=[(leaf, SUB_CLASS, top)]))
+    server.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, edges=[(leaf, SUB_CLASS, top)]))
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
     page.set_viewport_size(WIDE)
@@ -5350,7 +5353,7 @@ def deep(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     edges = [(f"{EX}/{child}", SUB_CLASS, f"{EX}/{parent}") for parent, child in pairs]
     labels: dict[str, tuple[str | None, str | None]] = {f"{EX}/{name}": (name.split("#")[-1], None) for name in names}
     server = live_server(make_app())
-    server.app.state.jobs.register(Stage.PRE_CACHING, derived_stage(entities, names=labels, edges=edges))
+    server.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, names=labels, edges=edges))
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
     return server
@@ -5511,7 +5514,7 @@ SUGGEST = re.compile(r"/_browl/search\?suggest=1")
 def serve_search(live_server: Callable[[FastAPI], LiveServer], deprecated: Sequence[str] = ()) -> LiveServer:
     """Return a live server with `tests.test_search_page`' names loaded and indexed, with these IRIs deprecated."""
     server = live_server(make_app(NAME_PROPERTIES=["rdfs:label", SYNONYM]))
-    server.app.state.jobs.register(Stage.PRE_CACHING, search_stage(deprecated))
+    server.app.state.jobs.register(JobStage.PRE_CACHING, search_stage(deprecated))
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
     return server
@@ -7089,7 +7092,7 @@ def serve_downloads(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
             context.sha256[name] = hashlib.sha256(content).hexdigest()
         await build(context)
 
-    server.app.state.jobs.register(Stage.PRE_CACHING, stage)
+    server.app.state.jobs.register(JobStage.PRE_CACHING, stage)
     server.call(server.app.state.jobs.start(Reasoner.HERMIT))
     server.call(server.app.state.jobs.wait())
     return server
@@ -7170,7 +7173,7 @@ def serve_individuals(live_server: Callable[[FastAPI], LiveServer], monkeypatch:
     edges = [(dog, SUB_CLASS, animal)]
     types = [(fido, dog), (rex, dog), (rex, animal)]
     server = live_server(make_app())
-    server.app.state.jobs.register(Stage.PRE_CACHING, derived_stage(entities, names=names, edges=edges, types=types))
+    server.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, names=names, edges=edges, types=types))
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
     return server
@@ -7473,7 +7476,7 @@ def open_deprecated(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypa
     types = [(fido, dog), (rex, dog)]
     server = serve(make_app())
     stage = derived_stage(entities, names=names, edges=edges, types=types, deprecated=[dog, hound, rex])
-    server.app.state.jobs.register(Stage.PRE_CACHING, stage)
+    server.app.state.jobs.register(JobStage.PRE_CACHING, stage)
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
     page.goto(f"{server.url}/Dog?tab=individuals")
@@ -7488,7 +7491,7 @@ def open_deprecated_suggestions(
 ) -> None:
     """Type in the search box what a deprecated entity's name matches, whose suggestion strikes it through (U-46)."""
     server = serve(make_app(NAME_PROPERTIES=["rdfs:label", SYNONYM]))
-    server.app.state.jobs.register(Stage.PRE_CACHING, search_stage(deprecated=[f"{EX}/myoblast"]))
+    server.app.state.jobs.register(JobStage.PRE_CACHING, search_stage(deprecated=[f"{EX}/myoblast"]))
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
     typed(page, server, "myo")

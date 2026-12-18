@@ -19,6 +19,7 @@ import rdflib
 
 import browl.imports
 from browl.admin import status_context
+from browl.enums import FileSyntax, JobStage, Reasoner
 from browl.imports import (
     OWL_IMPORTS,
     Fetched,
@@ -33,14 +34,13 @@ from browl.imports import (
     list_rdf_imports,
     write_catalog,
 )
-from browl.jobs import STATE_DB, JobContext, JobState, JobStore, Stage
-from browl.jobtypes import ImportResult, Reasoner, StageError
+from browl.jobs import STATE_DB, JobContext, JobState, JobStore
+from browl.jobtypes import ImportResult, StageError
 from browl.pages import templates
 from browl.process import Completed
 from browl.rdf import OWL, RDF
 from browl.robot import reasoning_stage
 from browl.settings import Settings
-from browl.upload import Syntax
 from tests.conftest import find_robot_jar
 from tests.helpers import StaticServer, TestClient, make_app, make_settings, turtle
 
@@ -137,7 +137,7 @@ async def test_rdf_imports(settings: Settings, tmp_path: Path) -> None:
     """Check that `riot` lists the imports of Turtle and RDF/XML, with relative IRIs resolved."""
     ttl = tmp_path / "o.ttl"
     ttl.write_text(turtle(f"{EX}o", f"{EX}a", "rel.owl"))
-    listing = await list_rdf_imports(ttl, Syntax.TURTLE, settings)
+    listing = await list_rdf_imports(ttl, FileSyntax.TURTLE, settings)
     assert listing.imports == [f"{EX}a", (tmp_path / "rel.owl").as_uri()]
     assert listing.names == {f"{EX}o"}
     assert listing.declared == frozenset()
@@ -146,7 +146,7 @@ async def test_rdf_imports(settings: Settings, tmp_path: Path) -> None:
         '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:owl="http://www.w3.org/2002/07/owl#">'
         f'<owl:Ontology rdf:about="{EX}o"><owl:imports rdf:resource="{EX}b"/></owl:Ontology></rdf:RDF>'
     )
-    assert (await list_rdf_imports(rdf, Syntax.RDF_XML, settings)).imports == [f"{EX}b"]
+    assert (await list_rdf_imports(rdf, FileSyntax.RDF_XML, settings)).imports == [f"{EX}b"]
 
 
 async def test_rdf_parse_error(settings: Settings, tmp_path: Path) -> None:
@@ -154,7 +154,7 @@ async def test_rdf_parse_error(settings: Settings, tmp_path: Path) -> None:
     path = tmp_path / "o.ttl"
     path.write_text("<a> <b> .\n")
     with pytest.raises(StageError, match=r"^parse error: Jena couldn't read o.ttl as Turtle:\n(.|\n)*ERROR riot"):
-        await list_rdf_imports(path, Syntax.TURTLE, settings)
+        await list_rdf_imports(path, FileSyntax.TURTLE, settings)
 
 
 @pytest.mark.parametrize(
@@ -174,7 +174,7 @@ async def test_riot_limits(
 
     monkeypatch.setattr(browl.imports, "run_process", run_process)
     with pytest.raises(StageError, match=match):
-        await list_rdf_imports(tmp_path / "o.ttl", Syntax.TURTLE, settings)
+        await list_rdf_imports(tmp_path / "o.ttl", FileSyntax.TURTLE, settings)
 
 
 @pytest.mark.parametrize(
@@ -252,15 +252,15 @@ async def test_fetch(site: StaticServer, tmp_path: Path, data_dir: Path) -> None
     settings = make_settings()
     async with fetch_client(allow_all) as client:
         url = site.page("/a", "<?xml version='1.0'?><rdf:RDF/>", "application/rdf+xml")
-        assert await fetch(client, url, tmp_path / "a", settings) == Fetched(Syntax.RDF_XML, False, 31)
+        assert await fetch(client, url, tmp_path / "a", settings) == Fetched(FileSyntax.RDF_XML, False, 31)
         assert (tmp_path / "a").read_text().startswith("<?xml")
         url = site.page("/b", "ex:a ex:b ex:c .", "text/turtle; charset=utf-8")
-        assert (await fetch(client, url, tmp_path / "b", settings)).syntax == Syntax.TURTLE
+        assert (await fetch(client, url, tmp_path / "b", settings)).syntax == FileSyntax.TURTLE
         site.pages["/r"] = (302, {"Location": "/a"}, b"")
-        assert (await fetch(client, site.url + "/r", tmp_path / "r", settings)).syntax == Syntax.RDF_XML
+        assert (await fetch(client, site.url + "/r", tmp_path / "r", settings)).syntax == FileSyntax.RDF_XML
         large = b"<urn:a> <urn:b> <urn:c> .\n" * 120_000  # about 3 MB: written in several buffered writes
         url = site.page("/large", large, "text/turtle")
-        assert (await fetch(client, url, tmp_path / "large", settings)).syntax == Syntax.TURTLE
+        assert (await fetch(client, url, tmp_path / "large", settings)).syntax == FileSyntax.TURTLE
         assert (tmp_path / "large").read_bytes() == large
 
 
@@ -285,7 +285,7 @@ async def test_fetch_gzipped(site: StaticServer, tmp_path: Path, data_dir: Path)
     async with fetch_client(allow_all) as client:
         url = site.page("/a.ttl.gz", compressed, "application/gzip")
         fetched = await fetch(client, url, tmp_path / "a", make_settings())
-    assert fetched == Fetched(Syntax.TURTLE, True, len(plain))
+    assert fetched == Fetched(FileSyntax.TURTLE, True, len(plain))
     assert (tmp_path / "a").read_bytes() == compressed
 
 
@@ -298,7 +298,7 @@ async def test_fetch_gzipped_in_bytes(
     async with fetch_client(allow_all) as client:
         url = site.page("/a.ttl.gz", gz(b"<urn:a> <urn:b> <urn:c> .\n"), "application/gzip")
         fetched = await fetch(client, url, tmp_path / "a", make_settings())
-    assert (fetched.syntax, fetched.gzipped) == (Syntax.TURTLE, True)
+    assert (fetched.syntax, fetched.gzipped) == (FileSyntax.TURTLE, True)
 
 
 @pytest.mark.parametrize(
@@ -323,7 +323,7 @@ async def test_fetch_gzipped_indistinct(
         url = site.page(path, gz(b"_:a <urn:b> <urn:c> .\n"), content_type)
         if turtle:
             fetched = await fetch(client, url, tmp_path / "a", make_settings())
-            assert (fetched.syntax, fetched.gzipped) == (Syntax.TURTLE, True)
+            assert (fetched.syntax, fetched.gzipped) == (FileSyntax.TURTLE, True)
         else:
             with pytest.raises(FetchError, match=r"^not in a syntax browl reads .*: unknown$"):
                 await fetch(client, url, tmp_path / "a", make_settings())
@@ -523,7 +523,7 @@ async def test_next_address_tried(
     monkeypatch.setattr(httpcore2.AnyIOBackend, "connect_tcp", connect)
     async with fetch_client(lambda address: str(address) != "10.0.0.1") as client:
         fetched = await fetch(client, f"http://ontology.test:{port}/a", tmp_path / "a", make_settings())
-        assert fetched.syntax == Syntax.TURTLE
+        assert fetched.syntax == FileSyntax.TURTLE
     assert tried == ["192.0.2.1", "127.0.0.1"]
 
 
@@ -844,7 +844,7 @@ def test_status_shows_dropped_imports(data_dir: Path) -> None:
     """Check that the status lists the imports, the dropped ones marked as failures, and the triples loaded."""
     state = JobState(
         generation=1,
-        stage=Stage.READY,
+        stage=JobStage.READY,
         started_at=datetime.now(UTC),
         finished_at=datetime.now(UTC),
         ready_generation=1,
@@ -890,7 +890,7 @@ def test_status_import_states(
 ) -> None:
     """Check how the status shows imports and triples in each state: dropped, loaded, only fetched, or none."""
     now = datetime.now(UTC)
-    state = JobState(1, Stage.LOADING, now, now, Stage.LOADING, "boom", imports=imports, triples=triples)
+    state = JobState(1, JobStage.LOADING, now, now, JobStage.LOADING, "boom", imports=imports, triples=triples)
     page = templates.get_template("admin/_job_status.html").render(status_context(state))
     page = " ".join(page.split())
     for text in present:

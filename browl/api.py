@@ -26,7 +26,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 import browl
-from browl import caches, derived
+from browl import caches, enums
 from browl.admin import with_root_server
 from browl.api_models import (
     API_TITLE,
@@ -331,7 +331,7 @@ async def entity_axioms(request: Request, iri: IRIParam) -> EntityAxioms:
     """
     state = await request.app.state.jobs.current()
     entities = await _entities(request, state, iri)
-    individual = any(entity.type == derived.EntityType.NAMED_INDIVIDUAL for entity in entities)
+    individual = any(entity.type == enums.EntityType.NAMED_INDIVIDUAL for entity in entities)
     panel, links = await read_axioms_panel(request, state, iri, individual=individual)
     sections, refs = (None, {}) if panel.groups is None else axiom_sections(panel.groups, links)
     return EntityAxioms(
@@ -520,7 +520,7 @@ async def class_individuals(
     """Return a page of a class's Individuals tab: its named individuals, by name, each with some other types."""
     state = await request.app.state.jobs.current()
     entities = await _entities(request, state, iri)
-    class_ = next((each for each in entities if each.type == derived.EntityType.CLASS), None)
+    class_ = next((each for each in entities if each.type == enums.EntityType.CLASS), None)
     if class_ is None:
         raise _bad("The entity isn't a class.")
     return await _members(request, state, class_.id, page, page_size)
@@ -540,7 +540,7 @@ async def individual_types(request: Request, iri: IRIParam) -> IndividualTypes:
     """Return an individual's direct named types, as its hierarchy column reads them; at most `MAX_ANCESTORS`."""
     state = await request.app.state.jobs.current()
     entities = await _entities(request, state, iri)
-    if not any(each.type == derived.EntityType.NAMED_INDIVIDUAL for each in entities):
+    if not any(each.type == enums.EntityType.NAMED_INDIVIDUAL for each in entities):
         raise _bad("The entity isn't a named individual.")
     generation, graphs = ready_store(state)
     try:
@@ -598,7 +598,7 @@ async def search(
     try:
         query = SearchQuery(
             q,
-            types=frozenset(derived.EntityType[each.name] for each in type or ()) or None,
+            types=frozenset(enums.EntityType[each.name] for each in type or ()) or None,
             properties=frozenset(property or ()) or None,
             order=tuple(names),
             entailed=values == "all",

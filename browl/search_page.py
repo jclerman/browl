@@ -11,7 +11,8 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 from pydantic import ValidationError
 
-from browl.derived import TYPE_LABELS, EntityType, ready_generation
+from browl.derived import TYPE_LABELS, ready_generation
+from browl.enums import EntityType, SearchMatchedBy
 from browl.links import EntityLink, read_entity_links
 from browl.names import name_properties, normalize
 from browl.pager import PAGE_PARAM, first_page_redirect, make_pager, page_count, read_page
@@ -34,7 +35,6 @@ from browl.search import (
     MAX_QUERY_CHARS,
     SEARCH_LIMIT,
     CommonValue,
-    MatchedBy,
     SearchBackend,
     SearchHit,
     SearchProperty,
@@ -79,7 +79,7 @@ TYPE_PLURALS = {
 }
 """Each entity type's name for a count of them, as the results page's common values show it."""
 
-MATCHED_BY_LABELS = {MatchedBy.CURIE: "CURIE", MatchedBy.IRI: "IRI"}
+MATCHED_BY_LABELS = {SearchMatchedBy.CURIE: "CURIE", SearchMatchedBy.IRI: "IRI"}
 """What the results page's Property column shows for a match by CURIE or IRI (U-21)."""
 
 router = APIRouter()
@@ -400,7 +400,7 @@ def named_hit(hits: Sequence[SearchHit]) -> int | None:
     None if it names none, or more than one: a punned IRI, of more than one type the query allows, or an IRI that's
     another's CURIE too.
     """
-    named = [n for n, hit in enumerate(hits) if hit.exact and hit.by is not MatchedBy.VALUE]
+    named = [n for n, hit in enumerate(hits) if hit.exact and hit.by is not SearchMatchedBy.VALUE]
     if len(named) == 1 and len(hits[named[0]].types) == 1:
         return named[0]
     return None

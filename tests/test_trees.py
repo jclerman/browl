@@ -13,9 +13,8 @@ import pytest
 from fastapi import FastAPI
 
 import browl.trees
-from browl.derived import EntityType
+from browl.enums import EntityType, JobStage
 from browl.hierarchy import CHILD_PAGE, child_index, node_ids, read_children, read_node
-from browl.jobs import Stage
 from browl.pages import TREES
 from tests.helpers import TestClient, connect, derived_stage, make_app, make_settings
 
@@ -197,7 +196,7 @@ def app() -> FastAPI:
 def loaded(app: FastAPI, stage: object, root_path: str = "") -> Iterator[TestClient]:
     """Yield a test client for the app, under a root path, with a stage's hierarchies loaded."""
     with TestClient(app, root_path=root_path) as test_client:
-        app.state.jobs.register(Stage.PRE_CACHING, stage)
+        app.state.jobs.register(JobStage.PRE_CACHING, stage)
         test_client.portal.call(app.state.jobs.start)
         test_client.portal.call(app.state.jobs.wait)
         yield test_client

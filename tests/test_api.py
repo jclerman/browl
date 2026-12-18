@@ -22,11 +22,12 @@ import browl.api
 import browl.api_tokens
 import browl.app
 import browl.axioms
+import browl.enums
 import browl.frames
 import browl.hierarchy
 import browl.links
 import browl.overview
-from browl import derived, owl
+from browl import enums, owl
 from browl.admins import AdminStore
 from browl.annotations import IRIValue, LiteralValue
 from browl.api import MAX_PAGE
@@ -35,15 +36,15 @@ from browl.api_models import EntityType as ApiEntityType
 from browl.api_models import MatchedBy as ApiMatchedBy
 from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest, is_token, new_token
 from browl.auth import SESSION_COOKIE
-from browl.derived import EntityType
+from browl.enums import EntityKind, EntityType, JobStage, RenderPanel, SearchMatchedBy
 from browl.hierarchy_column import IndividualTypes
-from browl.jobs import STATE_DB, JobState, Stage
+from browl.jobs import STATE_DB, JobState
 from browl.overview import ReadAxioms
 from browl.page_cache import MAX_CACHED_PAGE_BYTES
 from browl.pages import CONTENT_SECURITY_POLICY, RETRY_AFTER_S
 from browl.rdf import IRI, RDFS
-from browl.render import FailureKey, Panel
-from browl.search import MAX_OFFSET, CommonValue, MatchedBy, SearchQuery, SearchResults
+from browl.render import FailureKey
+from browl.search import MAX_OFFSET, CommonValue, SearchQuery, SearchResults
 from browl.swagger_ui import SWAGGER_UI_URL
 from browl.usage_tab import PAGE_USAGES, POLL_S, PageNotFoundError, UsageGroup, UsageTab
 from tests.helpers import AUTH_ON, TestClient, derived_stage, make_app, no_value_annotations, session_cookie
@@ -73,12 +74,12 @@ DATA_PROPERTY, ANNOTATION_PROPERTY = EntityType.DATA_PROPERTY, EntityType.ANNOTA
 
 
 API_ENUMS: dict[type[StrEnum], type[StrEnum]] = {
-    ApiEntityType: derived.EntityType,
-    SectionKind: owl.EntityKind,
+    ApiEntityType: EntityType,
+    SectionKind: EntityKind,
     Section: browl.frames.Section,
-    LeftOut: browl.axioms.LeftOut,
-    AxiomCountKind: derived.AxiomKind,
-    ApiMatchedBy: MatchedBy,
+    LeftOut: browl.enums.AnnotationsLeftOut,
+    AxiomCountKind: enums.AxiomCountKind,
+    ApiMatchedBy: SearchMatchedBy,
 }
 """Each API enum (`browl.api_models`), with the enum whose values it spells (`kebab`), member for member."""
 
@@ -151,7 +152,7 @@ def load(client: TestClient, app: FastAPI, deprecated: Sequence[str] = ()) -> No
     """Run a load job whose derived database holds the test ontology, with these IRIs deprecated."""
     stage = derived_stage(ENTITIES, ex("onto"), "Onto", names=NAMES, edges=EDGES, annotation_values=VALUES, types=TYPES,
                            sub_properties=SUB_PROPERTIES, deprecated=deprecated)  # fmt: skip
-    app.state.jobs.register(Stage.PRE_CACHING, stage)
+    app.state.jobs.register(JobStage.PRE_CACHING, stage)
     client.portal.call(app.state.jobs.start)
     client.portal.call(app.state.jobs.wait)
 
@@ -229,7 +230,7 @@ def test_api_enums(api: type[StrEnum], source: type[StrEnum]) -> None:
 def test_ontology_without_iri(app: FastAPI) -> None:
     """Check that an ontology without an IRI has its metadata, without annotations, which need one."""
     with TestClient(app) as client:
-        app.state.jobs.register(Stage.PRE_CACHING, derived_stage([(ex("A"), CLASS)]))
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(ex("A"), CLASS)]))
         client.portal.call(app.state.jobs.start)
         client.portal.call(app.state.jobs.wait)
         home = get(client, "ontology")
@@ -449,7 +450,7 @@ def test_not_available(app: FastAPI, route: str) -> None:
 
 def test_loading(client: TestClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that while a load runs, the API answers 503 in JSON with `Retry-After`, but for `info` and the docs."""
-    running = JobState(generation=2, stage=Stage.LOADING, started_at=datetime.now(UTC), ready_generation=1)
+    running = JobState(generation=2, stage=JobStage.LOADING, started_at=datetime.now(UTC), ready_generation=1)
     assert running.running
 
     async def current() -> JobState:
@@ -866,7 +867,7 @@ def test_undeclared_annotation_properties(app: FastAPI) -> None:
     edges = [(ex("loose"), f"{RDFS}subPropertyOf", ex("note"))]
     stage = derived_stage(entities, ex("onto"), "Onto", names=names, edges=edges, undeclared=[ex("loose")])
     with TestClient(app) as client:
-        app.state.jobs.register(Stage.PRE_CACHING, stage)
+        app.state.jobs.register(JobStage.PRE_CACHING, stage)
         client.portal.call(app.state.jobs.start)
         client.portal.call(app.state.jobs.wait)
         assert get(client, "entity", iri=ex("loose"))["undeclared"] is True
@@ -920,10 +921,10 @@ def overview(monkeypatch: pytest.MonkeyPatch) -> None:
         return [(IRI(LABEL), LiteralValue(lexical="Hash", datatype=IRI(f"{RDF_LANG}"), language="en"))]
 
     async def axioms(*args: object) -> ReadAxioms:
-        hash_, top = (owl.Entity(kind=owl.EntityKind.CLASS, iri=iri) for iri in (HASH, ex("Top")))
-        part = owl.Entity(kind=owl.EntityKind.OBJECT_PROPERTY, iri=ex("p"))
+        hash_, top = (owl.Entity(kind=EntityKind.CLASS, iri=iri) for iri in (HASH, ex("Top")))
+        part = owl.Entity(kind=EntityKind.OBJECT_PROPERTY, iri=ex("p"))
         note = owl.Annotation(
-            property=owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=f"{RDFS}comment"),
+            property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{RDFS}comment"),
             value=owl.Literal(lexical="why", datatype=XSD_STRING),
         )
         return ReadAxioms(
@@ -1031,8 +1032,8 @@ def test_annotations_iri_value(client: TestClient, monkeypatch: pytest.MonkeyPat
 
 def test_axioms_individual(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check an individual's axioms: its Types, even with none, and its property assertions, by property."""
-    rex, fido = (owl.Entity(kind=owl.EntityKind.NAMED_INDIVIDUAL, iri=ex(name)) for name in ("rex", "fido"))
-    part = owl.Entity(kind=owl.EntityKind.OBJECT_PROPERTY, iri=ex("p"))
+    rex, fido = (owl.Entity(kind=EntityKind.NAMED_INDIVIDUAL, iri=ex(name)) for name in ("rex", "fido"))
+    part = owl.Entity(kind=EntityKind.OBJECT_PROPERTY, iri=ex("p"))
     read: list[owl.AnyAxiom] = []
 
     async def axioms(*args: object) -> ReadAxioms:
@@ -1064,9 +1065,9 @@ def test_axioms_implied(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> 
 
 def test_axioms_nary_once(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that an axiom the frame shows on several lines is in its section once, with its annotations."""
-    hash_, top, other = (owl.Entity(kind=owl.EntityKind.CLASS, iri=iri) for iri in (HASH, ex("Top"), ex("Other")))
+    hash_, top, other = (owl.Entity(kind=EntityKind.CLASS, iri=iri) for iri in (HASH, ex("Top"), ex("Other")))
     note = owl.Annotation(
-        property=owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=f"{RDFS}comment"),
+        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{RDFS}comment"),
         value=owl.Literal(lexical="why", datatype=XSD_STRING),
     )
     axiom = owl.EquivalentClasses(members=(hash_, top, other), annotations=(note,))
@@ -1085,7 +1086,7 @@ def test_axioms_nary_once(client: TestClient, monkeypatch: pytest.MonkeyPatch) -
 def note(text: str) -> owl.Annotation:
     """Return an `rdfs:comment` annotation."""
     return owl.Annotation(
-        property=owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=f"{RDFS}comment"),
+        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{RDFS}comment"),
         value=owl.Literal(lexical=text, datatype=XSD_STRING),
     )
 
@@ -1096,7 +1097,7 @@ def test_axioms_as_stated(client: TestClient, monkeypatch: pytest.MonkeyPatch) -
     The frame shows `EquivalentClasses(H T)` and `EquivalentClasses(H T O)` on one line for T, with both's annotations,
     and two axioms that differ only in annotations as one line.
     """
-    hash_, top, other = (owl.Entity(kind=owl.EntityKind.CLASS, iri=iri) for iri in (HASH, ex("Top"), ex("Other")))
+    hash_, top, other = (owl.Entity(kind=EntityKind.CLASS, iri=iri) for iri in (HASH, ex("Top"), ex("Other")))
     pair = owl.EquivalentClasses(members=(hash_, top), annotations=(note("pair"),))
     triple = owl.EquivalentClasses(members=(hash_, top, other), annotations=(note("triple"),))
     sub = [owl.SubClassOf(sub=hash_, super=top, annotations=(note(text),)) for text in ("one", "two")]
@@ -1260,7 +1261,7 @@ def usage(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
         calls.append((iri, page, page_size, per_subject))
         if page > 1:
             raise PageNotFoundError(page)
-        top, hash_ = (owl.Entity(kind=owl.EntityKind.CLASS, iri=each) for each in (ex("Top"), HASH))
+        top, hash_ = (owl.Entity(kind=EntityKind.CLASS, iri=each) for each in (ex("Top"), HASH))
         axiom = owl.SubClassOf(sub=top, super=hash_)
         group = UsageGroup(subject=IRI(ex("Top")), axioms=[axiom], usages=60)
         links = {ex("Top"): browl.links.EntityLink(ex("Top"), "Heart", "/Top")}
@@ -1337,7 +1338,7 @@ def test_individuals(client: TestClient) -> None:
 def test_no_individuals(app: FastAPI) -> None:
     """Check that an ontology with no individuals gives an empty first page."""
     with TestClient(app) as client:
-        app.state.jobs.register(Stage.PRE_CACHING, derived_stage([(ex("A"), CLASS)]))
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(ex("A"), CLASS)]))
         client.portal.call(app.state.jobs.start)
         client.portal.call(app.state.jobs.wait)
         page = get(client, "individuals")
@@ -1420,7 +1421,7 @@ def test_search_common(client: TestClient, app: FastAPI, monkeypatch: pytest.Mon
 
     async def with_common(generation: int, query: SearchQuery) -> SearchResults:
         found = await search(generation, query)
-        common = CommonValue("Heart", LABEL, ((derived.EntityType.OBJECT_PROPERTY, 7, 9),), exact=True)
+        common = CommonValue("Heart", LABEL, ((EntityType.OBJECT_PROPERTY, 7, 9),), exact=True)
         return dataclasses.replace(found, common=(common,) if query.offset == 0 else ())
 
     monkeypatch.setattr(backend, "search", with_common)
@@ -1479,7 +1480,7 @@ def test_clear_caches(secured: TestClient, data_dir: Path, monkeypatch: pytest.M
     cleared: list[None] = []
     monkeypatch.setattr(browl.api, "clear_page_cache", lambda _: cleared.append(None))
     failures = secured.app.state.renderer.failures  # type: ignore[attr-defined]
-    key = FailureKey(1, HASH, Panel.OVERVIEW)
+    key = FailureKey(1, HASH, RenderPanel.OVERVIEW)
 
     def clear(headers: dict[str, str] | None = None) -> int:
         failures.strike(key, out_of_heap=True)
@@ -1576,7 +1577,7 @@ def test_search_by_curie(data_dir: Path) -> None:
     app = make_app(EXTRA_PREFIXES={"ex": EX})
     stage = derived_stage(ENTITIES, ex("onto"), "Onto", names=NAMES, annotation_values=VALUES, curies=True)
     with TestClient(app) as client:
-        app.state.jobs.register(Stage.PRE_CACHING, stage)
+        app.state.jobs.register(JobStage.PRE_CACHING, stage)
         client.portal.call(app.state.jobs.start)
         client.portal.call(app.state.jobs.wait)
         [result] = get(client, "search", q="ex:Top")["items"]

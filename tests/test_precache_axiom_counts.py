@@ -8,7 +8,8 @@ from contextlib import closing
 import jpype
 import pytest
 
-from browl.derived import AxiomKind, EntityType, read_axiom_counts
+from browl.derived import read_axiom_counts
+from browl.enums import AxiomCountKind, EntityType
 from browl.fuseki import SparqlError
 from browl.precache.axiom_counts import _number, _typed_apart, count_axioms
 from browl.rdf import IRI, OWL, RDF, RDFS, Literal, Term
@@ -20,14 +21,14 @@ pytestmark = pytest.mark.anyio
 EX = "http://example.org/x#"
 
 OWLAPI_KINDS = {
-    AxiomKind.DECLARATION: ("DECLARATION",),
-    AxiomKind.ANNOTATION: (
+    AxiomCountKind.DECLARATION: ("DECLARATION",),
+    AxiomCountKind.ANNOTATION: (
         "ANNOTATION_ASSERTION",
         "SUB_ANNOTATION_PROPERTY_OF",
         "ANNOTATION_PROPERTY_DOMAIN",
         "ANNOTATION_PROPERTY_RANGE",
     ),
-    AxiomKind.DATATYPE_DEFINITION: ("DATATYPE_DEFINITION",),
+    AxiomCountKind.DATATYPE_DEFINITION: ("DATATYPE_DEFINITION",),
 }
 """The OWLAPI's axiom types of each kind but logical, which is every other type (its `getLogicalAxiomCount` counts
 datatype definitions too)."""
@@ -48,23 +49,23 @@ def settings(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Settings]:
         yield make_settings()
 
 
-def owlapi_counts(ntriples: bytes) -> Counter[AxiomKind]:
+def owlapi_counts(ntriples: bytes) -> Counter[AxiomCountKind]:
     """Return the OWLAPI's axioms of each kind in an ontology's N-Triples."""
     manager = jpype.JClass("org.semanticweb.owlapi.apibinding.OWLManager").createOWLOntologyManager()
     source = jpype.JClass("org.semanticweb.owlapi.io.StringDocumentSource")(ntriples.decode())
     ontology = manager.loadOntologyFromOntologyDocument(source)
     axiom_type = jpype.JClass("org.semanticweb.owlapi.model.AxiomType")
     kinds = {str(getattr(axiom_type, name)): kind for kind, names in OWLAPI_KINDS.items() for name in names}
-    counts: Counter[AxiomKind] = Counter()
+    counts: Counter[AxiomCountKind] = Counter()
     for axiom in ontology.getAxioms():
-        counts[kinds.get(str(axiom.getAxiomType()), AxiomKind.LOGICAL)] += 1
+        counts[kinds.get(str(axiom.getAxiomType()), AxiomCountKind.LOGICAL)] += 1
     assert sum(counts.values()) == int(ontology.getAxiomCount())
     return counts
 
 
 async def stored_counts(
     fuseki_url: str, settings: Settings, ntriples: bytes, imports: Mapping[str, bytes] | None = None
-) -> Counter[AxiomKind]:
+) -> Counter[AxiomCountKind]:
     """Return the axiom counts the pre-caching stage stores for an ontology's N-Triples, with its imports' by graph."""
     async with loaded(fuseki_url, settings, {None: ntriples, **(imports or {})}, ()) as store:
         with closing(connect(settings, store.generation)) as connection:
@@ -113,7 +114,7 @@ SYMMETRIC_AND_HEADER = f"""\
 async def test_symmetric_and_header(fuseki_url: str, settings: Settings) -> None:
     """Check that a symmetric axiom stated both ways counts once, and the header and RDFS typing not at all."""
     counts = await stored_counts(fuseki_url, settings, SYMMETRIC_AND_HEADER)
-    assert counts == Counter({AxiomKind.LOGICAL: 2, AxiomKind.DECLARATION: 2, AxiomKind.ANNOTATION: 1})
+    assert counts == Counter({AxiomCountKind.LOGICAL: 2, AxiomCountKind.DECLARATION: 2, AxiomCountKind.ANNOTATION: 1})
 
 
 ANNOTATION, OBJECT = EntityType.ANNOTATION_PROPERTY, EntityType.OBJECT_PROPERTY
@@ -122,16 +123,16 @@ ANNOTATION, OBJECT = EntityType.ANNOTATION_PROPERTY, EntityType.OBJECT_PROPERTY
 @pytest.mark.parametrize(
     ("iri", "kinds", "kind"),
     [
-        (f"{EX}p", set(), AxiomKind.LOGICAL),  # undeclared and no annotation property: a property assertion
-        (f"{EX}p", {ANNOTATION}, AxiomKind.ANNOTATION),
-        (f"{EX}p", {ANNOTATION, OBJECT}, AxiomKind.ANNOTATION),
-        (f"{EX}p", {OBJECT}, AxiomKind.LOGICAL),
-        (f"{RDFS}comment", {ANNOTATION}, AxiomKind.ANNOTATION),
-        (f"{RDFS}comment", {EntityType.DATA_PROPERTY}, AxiomKind.LOGICAL),  # a built-in declared a data property
+        (f"{EX}p", set(), AxiomCountKind.LOGICAL),  # undeclared and no annotation property: a property assertion
+        (f"{EX}p", {ANNOTATION}, AxiomCountKind.ANNOTATION),
+        (f"{EX}p", {ANNOTATION, OBJECT}, AxiomCountKind.ANNOTATION),
+        (f"{EX}p", {OBJECT}, AxiomCountKind.LOGICAL),
+        (f"{RDFS}comment", {ANNOTATION}, AxiomCountKind.ANNOTATION),
+        (f"{RDFS}comment", {EntityType.DATA_PROPERTY}, AxiomCountKind.LOGICAL),  # a built-in declared a data property
         (f"{OWL}x", set(), None),
     ],
 )
-def test_property_assertion_kind(iri: str, kinds: set[EntityType], kind: AxiomKind | None) -> None:
+def test_property_assertion_kind(iri: str, kinds: set[EntityType], kind: AxiomCountKind | None) -> None:
     """Check that a triple's predicate makes it an annotation assertion or a property assertion as `entity` says."""
     counts = count_axioms({(iri, None): 3}, {}, {}, {}, {iri: kinds})
     assert counts == (Counter({kind: 3}) if kind else Counter())
@@ -146,7 +147,7 @@ def test_adjustments() -> None:
     kinds = {f"{EX}note": {ANNOTATION}, f"{EX}punned": {ANNOTATION, OBJECT}}
     counts = count_axioms(triples, {}, adjustments, property_axioms, kinds)
     assert counts == Counter(
-        {AxiomKind.LOGICAL: 9 - 2 - 1 - 1 + 3, AxiomKind.ANNOTATION: 2, AxiomKind.DATATYPE_DEFINITION: 1}
+        {AxiomCountKind.LOGICAL: 9 - 2 - 1 - 1 + 3, AxiomCountKind.ANNOTATION: 2, AxiomCountKind.DATATYPE_DEFINITION: 1}
     )
 
 
@@ -182,14 +183,14 @@ def test_vocabulary_not_axioms() -> None:
         (f"{RDFS}comment", None): 2,
     }
     counts = count_axioms(triples, {(f"{RDFS}comment", None): 1}, {}, {}, {f"{RDFS}comment": {ANNOTATION}})
-    assert counts == Counter({AxiomKind.ANNOTATION: 1})
+    assert counts == Counter({AxiomCountKind.ANNOTATION: 1})
 
 
 async def test_imports_not_counted(fuseki_url: str, settings: Settings) -> None:
     """Check that only the ontology's own axioms are counted, not an import's, in its named graph."""
     imported = f"<{EX}C> <{RDF}type> <{OWL}Class> .\n<{EX}C> <{RDFS}subClassOf> <{EX}A> .\n".encode()
     counts = await stored_counts(fuseki_url, settings, SYMMETRIC_AND_HEADER, {"http://example.org/y": imported})
-    assert counts == Counter({AxiomKind.LOGICAL: 2, AxiomKind.DECLARATION: 2, AxiomKind.ANNOTATION: 1})
+    assert counts == Counter({AxiomCountKind.LOGICAL: 2, AxiomCountKind.DECLARATION: 2, AxiomCountKind.ANNOTATION: 1})
 
 
 IMPORTED_TYPES = f"""\
@@ -209,7 +210,7 @@ USES_IMPORTED = f"""\
 async def test_imported_property_types(fuseki_url: str, settings: Settings) -> None:
     """Check that a property's kind comes from its declaration in an import too, as the OWLAPI reads it."""
     counts = await stored_counts(fuseki_url, settings, USES_IMPORTED, {"http://example.org/y": IMPORTED_TYPES})
-    assert counts == Counter({AxiomKind.ANNOTATION: 2, AxiomKind.LOGICAL: 1})
+    assert counts == Counter({AxiomCountKind.ANNOTATION: 2, AxiomCountKind.LOGICAL: 1})
 
 
 DATATYPES_BOTH_WAYS = f"""\

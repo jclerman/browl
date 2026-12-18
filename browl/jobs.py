@@ -14,13 +14,13 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager, closing, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from enum import StrEnum
 from pathlib import Path
 from typing import IO, Self
 
 import httpx2
 
-from browl.jobtypes import ImportResult, Reasoner, StageError
+from browl.enums import JobStage, Reasoner, SiteState
+from browl.jobtypes import ImportResult, StageError
 from browl.outbox import clear_outbox
 from browl.settings import Settings
 from browl.tasks import wait_to_end
@@ -185,25 +185,6 @@ _PLACEHOLDERS = ", ".join("?" for _ in _COLUMNS.split(","))
 """A `?` for each of `_COLUMNS`."""
 
 
-class Stage(StrEnum):
-    """The stages of a load job, in the order they run."""
-
-    UPLOADING = "uploading"
-    IMPORTS = "imports"
-    REASONING = "reasoning"
-    LOADING = "loading"
-    PRE_CACHING = "pre-caching"
-    READY = "ready"
-
-
-class Site(StrEnum):
-    """What the site serves (U-16): the "loading" page, the "not available" page, or the ontology."""
-
-    LOADING = "loading"
-    NOT_AVAILABLE = "not available"
-    AVAILABLE = "available"
-
-
 def _imports_json(imports: tuple[ImportResult, ...]) -> str:
     return json.dumps([vars(result) for result in imports])
 
@@ -212,7 +193,7 @@ def _imports_from_json(text: str) -> tuple[ImportResult, ...]:
     return tuple(ImportResult(**result) for result in json.loads(text))
 
 
-BACKGROUND_STAGES = (Stage.IMPORTS, Stage.REASONING, Stage.LOADING, Stage.PRE_CACHING)
+BACKGROUND_STAGES = (JobStage.IMPORTS, JobStage.REASONING, JobStage.LOADING, JobStage.PRE_CACHING)
 """The stages that run as registered functions, after the upload and before ready."""
 
 
@@ -250,10 +231,10 @@ class JobState:
     """
 
     generation: int | None = None
-    stage: Stage | None = None
+    stage: JobStage | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
-    failed_stage: Stage | None = None
+    failed_stage: JobStage | None = None
     reason: str | None = None
     ready_generation: int | None = None
     reasoner: Reasoner = Reasoner.NONE
@@ -264,7 +245,7 @@ class JobState:
     triples: int | None = None
     prefixes: Mapping[str, str] = field(default_factory=dict)
     stage_started_at: datetime | None = None
-    stage_seconds: Mapping[Stage, float] = field(default_factory=dict)
+    stage_seconds: Mapping[JobStage, float] = field(default_factory=dict)
     detail: str | None = None
     fraction: float | None = None
     detail_iri: str | None = None
@@ -283,13 +264,13 @@ class JobState:
         return self.started_at is not None and self.finished_at is None
 
     @property
-    def site(self) -> Site:
+    def site(self) -> SiteState:
         """Return what the site serves."""
         if self.running:
-            return Site.LOADING
+            return SiteState.LOADING
         if self.failed_stage is not None or self.ready_generation is None:
-            return Site.NOT_AVAILABLE
-        return Site.AVAILABLE
+            return SiteState.NOT_AVAILABLE
+        return SiteState.AVAILABLE
 
     def failed(self, reason: str) -> Self:
         """Return this state with the running job failed in its current stage.
@@ -304,7 +285,7 @@ class JobState:
         now = _now()
         return replace(self._timed(now), failed_stage=self.stage, reason=reason, finished_at=now)
 
-    def entering(self, stage: Stage, now: datetime) -> Self:
+    def entering(self, stage: JobStage, now: datetime) -> Self:
         """Return this state with the job moved on to a stage, recording how long the one it leaves took."""
         return replace(self._timed(now), stage=stage, stage_started_at=now)
 
@@ -316,7 +297,7 @@ class JobState:
         (`JobRunner.rebuild`) moves an ended job on from it, which mustn't count the time it sat ready.
         """
         seconds = dict(self.stage_seconds)
-        if self.stage not in (None, Stage.READY) and self.stage_started_at is not None:
+        if self.stage not in (None, JobStage.READY) and self.stage_started_at is not None:
             end = now if self.finished_at is None else min(now, self.finished_at)
             seconds[self.stage] = max(0.0, (end - self.stage_started_at).total_seconds())
         return replace(self, stage_seconds=seconds, detail=None, fraction=None, detail_iri=None)
@@ -402,7 +383,7 @@ class JobStore:
                     logger.warning("Load job %d was left running by a process that stopped", previous.generation)
                 state = JobState(
                     generation=(previous.generation or 0) + 1,
-                    stage=Stage.UPLOADING,
+                    stage=JobStage.UPLOADING,
                     started_at=started_at,
                     ready_generation=previous.ready_generation,
                     reasoner=reasoner,
@@ -448,10 +429,10 @@ class JobStore:
         ) = row
         return JobState(
             generation=generation,
-            stage=Stage(stage),
+            stage=JobStage(stage),
             started_at=datetime.fromisoformat(started_at),
             finished_at=None if finished_at is None else datetime.fromisoformat(finished_at),
-            failed_stage=None if failed_stage is None else Stage(failed_stage),
+            failed_stage=None if failed_stage is None else JobStage(failed_stage),
             reason=reason,
             ready_generation=ready_generation,
             reasoner=Reasoner(reasoner),
@@ -462,7 +443,7 @@ class JobStore:
             triples=triples,
             prefixes=json.loads(prefixes),
             stage_started_at=None if stage_started_at is None else datetime.fromisoformat(stage_started_at),
-            stage_seconds={Stage(stage): seconds for stage, seconds in json.loads(stage_seconds).items()},
+            stage_seconds={JobStage(stage): seconds for stage, seconds in json.loads(stage_seconds).items()},
             detail=detail,
             fraction=fraction,
             detail_iri=detail_iri,
@@ -690,7 +671,7 @@ class JobRunner:
         lock: JobLock,
         settings: Settings,
         state: JobState,
-        stages: Mapping[Stage, StageFunction] | None = None,
+        stages: Mapping[JobStage, StageFunction] | None = None,
         on_ready: ReadyFunction | None = None,
     ) -> None:
         """Make a runner with no job running."""
@@ -698,7 +679,7 @@ class JobRunner:
         self._store = store
         self._lock = lock
         self._settings = settings
-        self._stages: dict[Stage, StageFunction] = {}
+        self._stages: dict[JobStage, StageFunction] = {}
         for stage, function in (stages or {}).items():
             self.register(stage, function)
         self._busy = False  # this runner has a job, from claiming it until its end is stored
@@ -719,7 +700,7 @@ class JobRunner:
     async def open(
         cls,
         settings: Settings,
-        stages: Mapping[Stage, StageFunction] | None = None,
+        stages: Mapping[JobStage, StageFunction] | None = None,
         on_ready: ReadyFunction | None = None,
         kept_hashes: KeptHashes | None = None,
     ) -> Self:
@@ -762,7 +743,7 @@ class JobRunner:
                 self._set(state)
         return self._state
 
-    def register(self, stage: Stage, function: StageFunction) -> None:
+    def register(self, stage: JobStage, function: StageFunction) -> None:
         """Make the function do the stage's work, replacing any registered before.
 
         Raises:
@@ -867,7 +848,7 @@ class JobRunner:
             return False
         logger.warning("Load job %d's derived data isn't current; %s", context.generation, REBUILDING)
         self._task = asyncio.create_task(
-            self._run(context, {Stage.PRE_CACHING: function}), name=f"rebuild of load job {context.generation}"
+            self._run(context, {JobStage.PRE_CACHING: function}), name=f"rebuild of load job {context.generation}"
         )
         return True
 
@@ -1090,7 +1071,7 @@ class JobRunner:
             single_gzip_member=context.single_gzip_member,
         )
 
-    async def _run(self, context: JobContext, stages: Mapping[Stage, StageFunction] | None = None) -> None:
+    async def _run(self, context: JobContext, stages: Mapping[JobStage, StageFunction] | None = None) -> None:
         """Run the job's background stages, from `stages` if given, else the registered functions, then record it ready.
 
         `stages` gives a rebuild its only stage.
@@ -1107,7 +1088,7 @@ class JobRunner:
                         self._set(self._with_results(context))  # stored with the next stage, or the job's end
             now = _now()
             await self._record(
-                replace(self._state.entering(Stage.READY, now), finished_at=now, ready_generation=context.generation)
+                replace(self._state.entering(JobStage.READY, now), finished_at=now, ready_generation=context.generation)
             )
         except asyncio.CancelledError as error:
             await self._fail(error)
@@ -1147,7 +1128,7 @@ def _restart_state(state: JobState, current: Callable[[int], bool]) -> JobState 
     generation = state.generation
     if generation is None or state.running:
         return None
-    failed_pre_caching = state.failed_stage == Stage.PRE_CACHING
+    failed_pre_caching = state.failed_stage == JobStage.PRE_CACHING
     if not failed_pre_caching and (state.failed_stage is not None or generation != state.ready_generation):
         return None  # it failed before pre-caching; the next upload builds a new generation
     if current(generation):
@@ -1158,7 +1139,7 @@ def _restart_state(state: JobState, current: Callable[[int], bool]) -> JobState 
         )
         now = _now()  # entering ready from now, so a later rebuild doesn't count the restart's downtime in it
         return replace(
-            state.entering(Stage.READY, now),
+            state.entering(JobStage.READY, now),
             finished_at=now,
             failed_stage=None,
             reason=None,
@@ -1169,7 +1150,7 @@ def _restart_state(state: JobState, current: Callable[[int], bool]) -> JobState 
     if state.reason == REBUILD_INTERRUPTED_BY_RESTART:
         logger.warning("Load job %d's rebuild was interrupted by a restart, so it isn't tried again", generation)
         return None
-    return replace(state.entering(Stage.PRE_CACHING, _now()), finished_at=None, failed_stage=None, reason=None)
+    return replace(state.entering(JobStage.PRE_CACHING, _now()), finished_at=None, failed_stage=None, reason=None)
 
 
 def _recover(store: JobStore, lock: JobLock, data_dir: Path, kept_hashes: KeptHashes | None = None) -> JobState:
@@ -1207,7 +1188,7 @@ def _needs_hashes(state: JobState) -> bool:
     """
     if state.generation is None:
         return False
-    return state.generation == state.ready_generation or state.failed_stage == Stage.PRE_CACHING
+    return state.generation == state.ready_generation or state.failed_stage == JobStage.PRE_CACHING
 
 
 def _record_hashes(store: JobStore, state: JobState, data_dir: Path, kept_hashes: KeptHashes) -> JobState:

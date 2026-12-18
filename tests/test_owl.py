@@ -5,8 +5,9 @@ from markupsafe import Markup
 from pydantic import TypeAdapter
 
 from browl import owl
+from browl.enums import AxiomTokenKind, EntityKind
 from browl.links import EntityLink, no_link
-from browl.owl import EntityKind, Token, TokenKind
+from browl.owl import Token
 from browl.pages import MAX_IRI_CHARS, MAX_LITERAL_CHARS, templates
 from browl.rdf import OWL, RDF, RDFS, XSD, XSD_STRING
 
@@ -141,46 +142,50 @@ def test_tokens() -> None:
     """Check an axiom's tokens: their kinds, IRIs and spacing."""
     axiom = owl.SubClassOf(sub=A, super=owl.ObjectSomeValuesFrom(property=P, filler=owl.ObjectOneOf(items=(IND_I, X))))
     assert axiom.manchester_tokens() == (
-        Token(TokenKind.IRI, f"<{NS}A>", f"{NS}A"),
-        Token(TokenKind.KEYWORD, "SubClassOf", space=True),
-        Token(TokenKind.IRI, f"<{NS}p>", f"{NS}p", space=True),
-        Token(TokenKind.CONSTRUCTOR, "some", space=True),
-        Token(TokenKind.PUNCTUATION, "(", space=True),
-        Token(TokenKind.PUNCTUATION, "{"),
-        Token(TokenKind.IRI, f"<{NS}i>", f"{NS}i"),
-        Token(TokenKind.PUNCTUATION, ","),
-        Token(TokenKind.BLANK_NODE, "_:x", space=True),
-        Token(TokenKind.PUNCTUATION, "}"),
-        Token(TokenKind.PUNCTUATION, ")"),
+        Token(AxiomTokenKind.IRI, f"<{NS}A>", f"{NS}A"),
+        Token(AxiomTokenKind.KEYWORD, "SubClassOf", space=True),
+        Token(AxiomTokenKind.IRI, f"<{NS}p>", f"{NS}p", space=True),
+        Token(AxiomTokenKind.CONSTRUCTOR, "some", space=True),
+        Token(AxiomTokenKind.PUNCTUATION, "(", space=True),
+        Token(AxiomTokenKind.PUNCTUATION, "{"),
+        Token(AxiomTokenKind.IRI, f"<{NS}i>", f"{NS}i"),
+        Token(AxiomTokenKind.PUNCTUATION, ","),
+        Token(AxiomTokenKind.BLANK_NODE, "_:x", space=True),
+        Token(AxiomTokenKind.PUNCTUATION, "}"),
+        Token(AxiomTokenKind.PUNCTUATION, ")"),
     )
 
 
 @pytest.mark.parametrize(
     ("node", "tokens"),
     [
-        (literal("x"), [(TokenKind.LITERAL, '"x"')]),
-        (literal("x", f"{RDF}PlainLiteral"), [(TokenKind.LITERAL, '"x"')]),
-        (literal("x", f"{RDF}langString", "en-GB"), [(TokenKind.LITERAL, '"x"@en-GB')]),
-        (literal('a "b" \\c\n'), [(TokenKind.LITERAL, '"a \\"b\\" \\\\c\n"')]),
-        (literal("-5", f"{XSD}integer"), [(TokenKind.LITERAL, "-5")]),
-        (literal("1.50", f"{XSD}decimal"), [(TokenKind.LITERAL, "1.50")]),
-        (literal("2.5E3", f"{XSD}float"), [(TokenKind.LITERAL, "2.5E3f")]),
-        (literal("true", f"{XSD}boolean"), [(TokenKind.LITERAL, "true")]),
+        (literal("x"), [(AxiomTokenKind.LITERAL, '"x"')]),
+        (literal("x", f"{RDF}PlainLiteral"), [(AxiomTokenKind.LITERAL, '"x"')]),
+        (literal("x", f"{RDF}langString", "en-GB"), [(AxiomTokenKind.LITERAL, '"x"@en-GB')]),
+        (literal('a "b" \\c\n'), [(AxiomTokenKind.LITERAL, '"a \\"b\\" \\\\c\n"')]),
+        (literal("-5", f"{XSD}integer"), [(AxiomTokenKind.LITERAL, "-5")]),
+        (literal("1.50", f"{XSD}decimal"), [(AxiomTokenKind.LITERAL, "1.50")]),
+        (literal("2.5E3", f"{XSD}float"), [(AxiomTokenKind.LITERAL, "2.5E3f")]),
+        (literal("true", f"{XSD}boolean"), [(AxiomTokenKind.LITERAL, "true")]),
         (
             literal("1.5", f"{XSD}double"),
-            [(TokenKind.LITERAL, '"1.5"'), (TokenKind.PUNCTUATION, "^^"), (TokenKind.IRI, f"<{XSD}double>")],
+            [
+                (AxiomTokenKind.LITERAL, '"1.5"'),
+                (AxiomTokenKind.PUNCTUATION, "^^"),
+                (AxiomTokenKind.IRI, f"<{XSD}double>"),
+            ],
         ),
         (
             literal("x", f"{NS}DT"),
-            [(TokenKind.LITERAL, '"x"'), (TokenKind.PUNCTUATION, "^^"), (TokenKind.IRI, f"<{NS}DT>")],
+            [(AxiomTokenKind.LITERAL, '"x"'), (AxiomTokenKind.PUNCTUATION, "^^"), (AxiomTokenKind.IRI, f"<{NS}DT>")],
         ),
         # Ill-typed, so quoted, where the OWLAPI writes it unquoted.
         (
             literal("5 and <http://example.org/B>", f"{XSD}integer"),
             [
-                (TokenKind.LITERAL, '"5 and <http://example.org/B>"'),
-                (TokenKind.PUNCTUATION, "^^"),
-                (TokenKind.IRI, f"<{XSD}integer>"),
+                (AxiomTokenKind.LITERAL, '"5 and <http://example.org/B>"'),
+                (AxiomTokenKind.PUNCTUATION, "^^"),
+                (AxiomTokenKind.IRI, f"<{XSD}integer>"),
             ],
         ),
         (owl.DataHasValue(property=D, filler=literal("yes", f"{XSD}boolean")), None),
@@ -200,7 +205,7 @@ def test_tokens() -> None:
         "ill-typed-boolean",
     ],
 )
-def test_literals(node: owl.Node, tokens: list[tuple[TokenKind, str]] | None) -> None:
+def test_literals(node: owl.Node, tokens: list[tuple[AxiomTokenKind, str]] | None) -> None:
     """Check literals: unquoted when the OWLAPI writes them so and their lexical form is valid, else quoted."""
     if tokens is None:
         assert short(node) == '<d> value "yes"^^<xsd:boolean>'
@@ -534,11 +539,11 @@ def words(text: str) -> tuple[Token, ...]:
     tokens: list[Token] = []
     for word in text.split():
         if word in "(){}[],":
-            kind = TokenKind.PUNCTUATION
+            kind = AxiomTokenKind.PUNCTUATION
         elif word in ("and", "or", "o", "some"):
-            kind = TokenKind.CONSTRUCTOR
+            kind = AxiomTokenKind.CONSTRUCTOR
         else:
-            kind = TokenKind.KEYWORD if word == "SubPropertyOf" else TokenKind.TEXT
+            kind = AxiomTokenKind.KEYWORD if word == "SubPropertyOf" else AxiomTokenKind.TEXT
         space = bool(tokens) and tokens[-1].text not in "({[" and word not in ")}],"
         tokens.append(Token(kind, word, space=space))
     return tuple(tokens)

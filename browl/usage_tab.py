@@ -26,12 +26,11 @@ from browl.annotations import axiom_uris
 from browl.axioms import (
     MAX_FRAGMENT_ANNOTATIONS,
     MAX_FRAGMENT_IRIS,
-    LeftOut,
     TooManyAxiomsError,
     fragment_iris,
     pruned_annotations,
 )
-from browl.derived import UsageRootKind
+from browl.enums import AnnotationsLeftOut, RenderPanel, UsageRootKind, UsageSource, UsageSubjectGroup
 from browl.fuseki import ResultTooLargeError, SparqlError, filled_query
 from browl.jobs import JobState
 from browl.links import LOOKUP_BATCH, EntityLink, read_entity_links, read_page_links
@@ -42,7 +41,6 @@ from browl.pager import page_count
 from browl.pages import link_root, read_derived
 from browl.precache.core import PREFIXES, logged_iri, sparql_file
 from browl.precache.owner_map import is_mapped
-from browl.precache.usage_table import SubjectGroup
 from browl.rdf import (
     IRI,
     RDF,
@@ -54,7 +52,7 @@ from browl.rdf import (
     ntriples_term,
     ntriples_terms,
 )
-from browl.render import FailureKey, Panel, Renderer, RenderError, UsagePageKey
+from browl.render import FailureKey, Renderer, RenderError, UsagePageKey
 from browl.tasks import caught, task_group
 from browl.usage_tables import TableNotReadyError
 from browl.usages import (
@@ -64,7 +62,6 @@ from browl.usages import (
     TooManyUsagesError,
     Usage,
     UsageCounts,
-    UsageSource,
     UsageStore,
     count_usages,
     read_table_page,
@@ -165,7 +162,7 @@ class UsageTab(BaseModel):
     remaining_s: float | None = None
     too_many: bool = False
     table_failed: bool = False
-    annotations_left_out: LeftOut | None = None
+    annotations_left_out: AnnotationsLeftOut | None = None
     links: dict[str, EntityLink] = {}
     uri_links: dict[str, EntityLink] = {}
 
@@ -385,7 +382,7 @@ class UsagePage(NamedTuple):
     """
 
     groups: list[UsageGroup]
-    annotations_left_out: LeftOut | None = None
+    annotations_left_out: AnnotationsLeftOut | None = None
 
 
 async def read_usage_page(
@@ -420,7 +417,7 @@ async def read_usage_page(
     fragments = await fetch_usage_fragments(store, iri, chunk, max_bytes)
     subjects: dict[str, int] = {subject: len(each) for subject, each in groups if subject is not None}
     by_subject, general = await renderer.usage_axioms(
-        FailureKey(store.generation, iri, Panel.USAGE, page),
+        FailureKey(store.generation, iri, RenderPanel.USAGE, page),
         fragments.subject,
         fragments.general,
         iri,
@@ -452,11 +449,11 @@ def sorted_usages(connection: sqlite3.Connection, usages: Iterable[Usage]) -> li
     def key(usage: Usage) -> tuple[int, str, str, str, str, int, int]:
         subject = usage.subject
         if subject is None:
-            group, name = SubjectGroup.NO_SUBJECT, ""
+            group, name = UsageSubjectGroup.NO_SUBJECT, ""
         elif subject in names:
-            group, name = SubjectGroup.NAMED, names[subject]
+            group, name = UsageSubjectGroup.NAMED, names[subject]
         else:
-            group, name = SubjectGroup.NOT_ENTITY, ""
+            group, name = UsageSubjectGroup.NOT_ENTITY, ""
         root = usage.root.id if usage.root is not None else 0
         return group, name, subject or "", usage.source, usage.predicate or "", usage.index, root
 
@@ -502,7 +499,7 @@ class UsageFragments(NamedTuple):
     subject: bytes
     general: bytes
     annotations: bytes = b""
-    annotations_left_out: LeftOut | None = None
+    annotations_left_out: AnnotationsLeftOut | None = None
     assertions: bytes = b""
 
 
@@ -617,13 +614,13 @@ async def fetch_usage_fragments(store: UsageStore, iri: str, usages: Sequence[Us
     subject_triples = "".join(lines).encode() + b"".join(part.result() for part in parts)
     general_triples, annotation_triples, left_out = general_task.result(), b"", None
     if isinstance(result := annotations_task.result(), ResultTooLargeError):
-        left_out = LeftOut.TOO_MANY
+        left_out = AnnotationsLeftOut.TOO_MANY
     elif isinstance(result, SparqlError):
         logger.error(
             "Showing usages of %s without their annotations, which couldn't be read", logged_iri(iri), exc_info=result
         )
         not_cached()
-        left_out = LeftOut.FAILED
+        left_out = AnnotationsLeftOut.FAILED
     else:
         annotation_triples = result
     fragments, mentioned = await asyncio.to_thread(
@@ -654,10 +651,10 @@ async def fetch_usage_fragments(store: UsageStore, iri: str, usages: Sequence[Us
             assertions=fragments.assertions + types if fragments.assertions else b"",
         )
         if _size(fragments) > max_bytes and fragments.annotations:  # the types, each fragment's, took them past it
-            fragments, left_out = fragments._replace(annotations=b""), LeftOut.TOO_MANY
+            fragments, left_out = fragments._replace(annotations=b""), AnnotationsLeftOut.TOO_MANY
         if (size := _size(fragments)) > max_bytes:
             raise TooManyAxiomsError(f"the page's fragments come to {size:,} bytes, more than {max_bytes:,}")
-    if left_out == LeftOut.TOO_MANY:
+    if left_out == AnnotationsLeftOut.TOO_MANY:
         logger.warning("Showing usages of %s without their annotations, which are too many", logged_iri(iri))
     return fragments._replace(annotations_left_out=left_out)
 
@@ -692,7 +689,7 @@ def _checked(
         )
     mentioned = fragment_iris(subject, general, assertions, what="the page")
     fragments = UsageFragments(subject, general, assertions=assertions)
-    too_many = fragments._replace(annotations_left_out=LeftOut.TOO_MANY), mentioned
+    too_many = fragments._replace(annotations_left_out=AnnotationsLeftOut.TOO_MANY), mentioned
     if not annotations:
         return fragments, mentioned
     if size + len(annotations) > max_bytes:

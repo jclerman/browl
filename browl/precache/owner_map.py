@@ -16,7 +16,8 @@ from enum import Enum, IntEnum, auto
 from typing import NamedTuple
 
 from browl import caches
-from browl.derived import PROPERTY_TYPES, EntityType, UsageRootKind
+from browl.derived import PROPERTY_TYPES
+from browl.enums import EntityType, UsageRootKind
 from browl.fuseki import SparqlError
 from browl.jobtypes import StageError
 from browl.precache.core import PreCacheContext, batched, hook, sparql_file

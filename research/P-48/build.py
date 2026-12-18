@@ -21,9 +21,9 @@ from pathlib import Path
 import httpx2
 
 from browl.derived import ALL_INDIVIDUALS, derived_path
+from browl.enums import Reasoner
 from browl.fuseki import FusekiClient
 from browl.jobs import JobContext
-from browl.jobtypes import Reasoner
 from browl.precache.core import PREFIXES, sparql_file
 from browl.precache.stage import FINISHING, HOOKS, pre_cache
 from browl.settings import Settings

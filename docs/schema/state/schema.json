@@ -23,7 +23,7 @@
           "name": "stage",
           "type": "TEXT",
           "nullable": false,
-          "comment": "The stage the job is in, or reached (ready), or failed in (browl.jobs.Stage)."
+          "comment": "The stage the job is in, or reached (ready), or failed in (browl.enums.JobStage)."
         },
         {
           "name": "started_at",
@@ -60,7 +60,7 @@
           "type": "TEXT",
           "nullable": false,
           "default": "'none'",
-          "comment": "The reasoner the admin chose (browl.jobtypes.Reasoner); 'none' skips the reasoning stage."
+          "comment": "The reasoner the admin chose (browl.enums.Reasoner); 'none' skips the reasoning stage."
         },
         {
           "name": "upload_name",
@@ -111,7 +111,7 @@
           "type": "TEXT",
           "nullable": false,
           "default": "'{}'",
-          "comment": "How long each stage that ended took, in seconds, as a JSON object of stage (browl.jobs.Stage) to seconds, the stage the job failed in included; '{}' before any has ended."
+          "comment": "How long each stage that ended took, in seconds, as a JSON object of stage (browl.enums.JobStage) to seconds, the stage the job failed in included; '{}' before any has ended."
         },
         {
           "name": "detail",

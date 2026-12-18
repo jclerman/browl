@@ -1,19 +1,10 @@
-"""What load jobs share with the code of their stages: the reasoner chosen, the imports' results, and `StageError`.
+"""What load jobs share with the code of their stages: the imports' results, and `StageError`.
 
 They're apart from the job runner (`browl.jobs`) so that pre-caching's build keys, which cover the code pre-caching
 imports, don't cover the runner (DESIGN.md §2.5, Build keys).
 """
 
 from dataclasses import dataclass
-from enum import StrEnum
-
-
-class Reasoner(StrEnum):
-    """The reasoner an admin chooses for a load job; `none` skips the reasoning stage."""
-
-    NONE = "none"
-    ELK = "elk"
-    HERMIT = "hermit"
 
 
 @dataclass(frozen=True)

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, replace
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
-from browl.derived import EntityType
+from browl.enums import EntityType
 from browl.hierarchy import (
     CHILD_PAGE,
     ChildPage,

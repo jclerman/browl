@@ -26,7 +26,8 @@ from pathlib import Path
 
 import httpx2
 
-from browl.derived import INDEXES, SCHEMA, EntityType
+from browl.derived import INDEXES, SCHEMA
+from browl.enums import EntityType
 from browl.fuseki import FusekiClient
 from browl.names import normalize
 from browl.precache.core import PREFIXES, batched, sparql_file

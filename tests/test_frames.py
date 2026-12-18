@@ -4,8 +4,9 @@ import pytest
 from pydantic import TypeAdapter
 
 from browl import owl
+from browl.enums import AxiomTokenKind, EntityKind
 from browl.frames import AxiomGroup, FrameLine, Section, by_kind, frame_groups
-from browl.owl import Entity, EntityKind
+from browl.owl import Entity
 
 NS = "http://example.org/onto#"
 
@@ -117,7 +118,7 @@ def test_property_frame() -> None:
     ]
     assert {group.kind for group in groups[:-1]} == {EntityKind.OBJECT_PROPERTY}
     [characteristic, _] = groups[4].lines
-    assert characteristic.manchester_tokens()[0].kind == owl.TokenKind.KEYWORD
+    assert characteristic.manchester_tokens()[0].kind == AxiomTokenKind.KEYWORD
 
 
 def test_data_and_annotation_properties() -> None:

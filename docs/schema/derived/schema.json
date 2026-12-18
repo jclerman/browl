@@ -47,7 +47,7 @@
           "name": "reasoner",
           "type": "TEXT",
           "nullable": false,
-          "comment": "The reasoner the load ran (browl.jobtypes.Reasoner)."
+          "comment": "The reasoner the load ran (browl.enums.Reasoner)."
         },
         {
           "name": "loaded_at",
@@ -149,7 +149,7 @@
           "name": "type",
           "type": "TEXT",
           "nullable": false,
-          "comment": "Its type (browl.derived.EntityType): ontology, class, object_property, data_property, annotation_property or named_individual."
+          "comment": "Its type (browl.enums.EntityType): ontology, class, object_property, data_property, annotation_property or named_individual."
         },
         {
           "name": "path",
@@ -1326,7 +1326,7 @@
           "name": "kind",
           "type": "TEXT",
           "nullable": false,
-          "comment": "What it is (browl.derived.UsageRootKind): triple, a triple from an IRI to a blank node (owner predicate _:label); axiom, a reified axiom (owl:Axiom), with the annotations on it; general, a blank node nothing links to, with no owner (a general class axiom, an n-ary axiom, a negative property assertion, a SWRL rule); assertion, a triple whose subject is an anonymous individual (_:label predicate object), with no owner."
+          "comment": "What it is (browl.enums.UsageRootKind): triple, a triple from an IRI to a blank node (owner predicate _:label); axiom, a reified axiom (owl:Axiom), with the annotations on it; general, a blank node nothing links to, with no owner (a general class axiom, an n-ary axiom, a negative property assertion, a SWRL rule); assertion, a triple whose subject is an anonymous individual (_:label predicate object), with no owner."
         },
         {
           "name": "label",

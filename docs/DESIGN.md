@@ -2267,8 +2267,8 @@ The first two are an Overview line under Equivalent To or SubClass Of; the last 
 class axiom, or a line spanning both of the Usage tab's columns, is.
 
 **Keyword styles** _(P-37; 2.9)_: an axiom's keywords (`SubClassOf`, `EquivalentTo`, `Type`, `Functional`, …;
-`TokenKind.KEYWORD`) and an expression's constructors (`some`, `only`, `value`, `min`, `max`, `exactly`, `Self`,
-`and`, `or`, `not`, `inverse`, a chain's `o`; `TokenKind.CONSTRUCTOR`) are each semibold, in a color of its own:
+`AxiomTokenKind.KEYWORD`) and an expression's constructors (`some`, `only`, `value`, `min`, `max`, `exactly`, `Self`,
+`and`, `or`, `not`, `inverse`, a chain's `o`; `AxiomTokenKind.CONSTRUCTOR`) are each semibold, in a color of its own:
 `--axiom-keyword` (brown) and `--constructor` (purple). So they stand apart from entity names, which are links in
 `--accent` (blue), and from each other. Each color is AA on the page and the cards, in both themes (6.3:1 or more). The
 Overview's section labels ("SubClass Of") stay muted plain text, as every panel's labels are (P-16a).
@@ -3141,7 +3141,7 @@ compose stop`, as removing the mount point breaks a running app's mount), remove
 browl_data:/old browl-app rm -rf /old/uploads` (for the Compose project `browl`).
 
 The `browl` command (`browl/cli.py`, #241; `[project.scripts]`) runs the packaged file, so a pip or pipx install of
-browl needs nothing but Docker. It imports none of the app, only click, the standard library, `browl.jobtypes` and
+browl needs nothing but Docker. It imports none of the app, only click, the standard library, `browl.enums` and
 `browl.routes` (the paths it uses, from which the app's routes take theirs), so it needs none of the app's dependencies
 (#257). Before
 starting anything it checks for Docker, a recent enough Compose and a running daemon, and that the images are a

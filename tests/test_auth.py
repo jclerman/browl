@@ -33,8 +33,8 @@ from browl.auth import (
     safe_next,
     session_key,
 )
-from browl.derived import EntityType
-from browl.jobs import STATE_DB, Stage
+from browl.enums import EntityType, JobStage
+from browl.jobs import STATE_DB
 from tests.helpers import AUTH_ON, TestClient, derived_stage, make_app, session_cookie
 
 ISSUER = "https://accounts.google.com"
@@ -135,7 +135,7 @@ def run_job(client: TestClient) -> None:
     stage = derived_stage(
         [("http://example.org/x", EntityType.CLASS)], "http://example.org/onto", title="Onto", edges=[]
     )
-    app.state.jobs.register(Stage.PRE_CACHING, stage)
+    app.state.jobs.register(JobStage.PRE_CACHING, stage)
     client.portal.call(app.state.jobs.start)
     client.portal.call(app.state.jobs.wait)
 

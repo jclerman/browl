@@ -14,9 +14,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from browl.api_models import named_unions
 from browl.auth import require_admin
 from browl.compressed import GZIP_SUFFIX
+from browl.enums import Reasoner
 from browl.job_view import Activity, progress_context, usage_table_activity
 from browl.jobs import JobRunningError, JobState
-from browl.jobtypes import Reasoner
 from browl.pages import is_htmx, link_root, same_origin, templates
 from browl.routes import router_path
 from browl.swagger_ui import swagger_ui_html

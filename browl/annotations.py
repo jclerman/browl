@@ -10,7 +10,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
-from browl import owl, rdf
+from browl import enums, owl, rdf
 from browl.fuseki import FusekiClient, ResultTooLargeError, SparqlError, filled_query
 from browl.names import language_rank
 from browl.nesting import annotation_sources
@@ -235,7 +235,7 @@ def value_annotations(entity: IRI, rows: Iterable[Sequence[Term | None]]) -> Val
                 nested.update(dict.fromkeys(annotations_on(children.get((node, property_, value), ()))))
         return tuple(
             owl.Annotation(
-                property=owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=property_),
+                property=owl.Entity(kind=enums.EntityKind.ANNOTATION_PROPERTY, iri=property_),
                 value=_node_value(value),
                 annotations=tuple(nested),
             )

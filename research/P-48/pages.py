@@ -22,8 +22,9 @@ from fastapi.testclient import TestClient
 
 from browl.app import create_app
 from browl.derived import ALL_INDIVIDUALS, derived_path
+from browl.enums import JobStage
 from browl.individuals import PAGE_MEMBERS
-from browl.jobs import JobContext, Stage
+from browl.jobs import JobContext
 from browl.pager import page_count
 from browl.precache.stage import pre_cache
 from browl.settings import Settings
@@ -75,7 +76,7 @@ def main() -> None:
         async with httpx2.AsyncClient(base_url=args.url, timeout=3600) as http:
             await pre_cache(context, http)
 
-    app = create_app(settings, start_jvm=False, stages={Stage.PRE_CACHING: stage}, usage_tables=False)
+    app = create_app(settings, start_jvm=False, stages={JobStage.PRE_CACHING: stage}, usage_tables=False)
     with TestClient(app) as client:
         start = time.perf_counter()
         client.portal.call(app.state.jobs.start)

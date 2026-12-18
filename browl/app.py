@@ -37,8 +37,9 @@ from browl import (
 )
 from browl.admins import AdminStore
 from browl.derived import DerivedReader, NotCurrentError
+from browl.enums import JobStage
 from browl.fuseki import FusekiClient, dataset_graphs, ping
-from browl.jobs import STATE_DB, JobContext, JobRunner, JobState, Stage, StageFunction
+from browl.jobs import STATE_DB, JobContext, JobRunner, JobState, StageFunction
 from browl.page_cache import page_cache
 from browl.pages import API_PATH, LOAD_PROGRESS_PATH, PageFrame, SiteGate, derived_not_current
 from browl.prctl import forbid_inspection
@@ -123,7 +124,7 @@ def create_app(
     fuseki_transport: httpx2.AsyncBaseTransport | None = None,
     oidc_transport: httpx2.AsyncBaseTransport | None = None,
     renderer: Renderer | None = None,
-    stages: Mapping[Stage, StageFunction] | None = None,
+    stages: Mapping[JobStage, StageFunction] | None = None,
     usage_tables: bool | None = None,
 ) -> FastAPI:
     """Build the application, loading the settings from the environment unless given.
@@ -179,11 +180,11 @@ def create_app(
             app.state.sparql = FusekiClient(client)
             app.state.usage_counts = UsageCounts()
             if stages is None:
-                functions: Mapping[Stage, StageFunction] = {
-                    Stage.IMPORTS: imports.imports_stage,
-                    Stage.REASONING: robot.reasoning_stage,
-                    Stage.LOADING: functools.partial(loading.loading_stage, http=client),
-                    Stage.PRE_CACHING: functools.partial(precache_stage.pre_caching_stage, http=client),
+                functions: Mapping[JobStage, StageFunction] = {
+                    JobStage.IMPORTS: imports.imports_stage,
+                    JobStage.REASONING: robot.reasoning_stage,
+                    JobStage.LOADING: functools.partial(loading.loading_stage, http=client),
+                    JobStage.PRE_CACHING: functools.partial(precache_stage.pre_caching_stage, http=client),
                 }
             else:
                 functions = stages

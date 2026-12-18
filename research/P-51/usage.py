@@ -27,7 +27,8 @@ from fastapi.testclient import TestClient
 
 import browl
 from browl.app import create_app
-from browl.jobs import JobContext, Stage
+from browl.enums import JobStage
+from browl.jobs import JobContext
 from browl.precache.stage import pre_cache
 from browl.settings import Settings
 
@@ -137,7 +138,7 @@ def main() -> None:
         async with httpx2.AsyncClient(base_url=args.url, timeout=3600) as http:
             await pre_cache(context, http)
 
-    app = create_app(settings, stages={Stage.PRE_CACHING: stage}, usage_tables=True)
+    app = create_app(settings, stages={JobStage.PRE_CACHING: stage}, usage_tables=True)
     result: dict = {"code": str(Path(browl.__file__).parent)}
     with TestClient(app, base_url="http://localhost") as client:  # a host the app allows (`allowed_hosts`)
         start = time.perf_counter()

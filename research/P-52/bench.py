@@ -18,7 +18,8 @@ import sys
 import time
 from pathlib import Path
 
-from browl.derived import INDEXES, SCHEMA, EntityType
+from browl.derived import INDEXES, SCHEMA
+from browl.enums import EntityType
 from browl.names import curie_prefixes
 from browl.precache.names import set_curies
 from browl.search import SEARCH_LIMIT, SearchQuery, fill_index, fill_local_parts, search

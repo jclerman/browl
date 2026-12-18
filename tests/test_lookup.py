@@ -15,8 +15,9 @@ from starlette.requests import Request
 
 import browl.lookup
 import browl.pages
-from browl.derived import EntityType, NotCurrentError, read_meta
-from browl.jobs import JobState, Stage
+from browl.derived import NotCurrentError, read_meta
+from browl.enums import EntityType, JobStage
+from browl.jobs import JobState
 from browl.lookup import request_path
 from browl.pages import MAX_NAME_CHARS, NO_LINK, OntologyLink, PageFrame
 from browl.static import STATIC_DIR
@@ -72,7 +73,7 @@ def run(
 
     `names` gives IRIs' display names and CURIEs.
     """
-    app.state.jobs.register(Stage.PRE_CACHING, derived_stage(entities, ontology, title, names))
+    app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, ontology, title, names))
     client.portal.call(app.state.jobs.start)
     client.portal.call(app.state.jobs.wait)
 
@@ -835,7 +836,9 @@ def test_entity_header_undeclared(app: FastAPI) -> None:
     ]
     names = {comment: ("rdfs:comment", "rdfs:comment")}
     with TestClient(app) as client:
-        app.state.jobs.register(Stage.PRE_CACHING, derived_stage(entities, ONTOLOGY, names=names, undeclared=[loose]))
+        app.state.jobs.register(
+            JobStage.PRE_CACHING, derived_stage(entities, ONTOLOGY, names=names, undeclared=[loose])
+        )
         client.portal.call(app.state.jobs.start)
         client.portal.call(app.state.jobs.wait)
         text = client.get("/other.org/loose").text
@@ -863,7 +866,7 @@ def test_entity_header_deprecated(app: FastAPI) -> None:
     """
     with TestClient(app) as client:
         stage = derived_stage(ENTITIES, ONTOLOGY, deprecated=["http://other.org/y", "https://other.org/x"])
-        app.state.jobs.register(Stage.PRE_CACHING, stage)
+        app.state.jobs.register(JobStage.PRE_CACHING, stage)
         client.portal.call(app.state.jobs.start)
         client.portal.call(app.state.jobs.wait)
         punned = client.get("/other.org/y").text
@@ -969,7 +972,7 @@ def test_disambiguation_long_name(app: FastAPI) -> None:
 def test_frame_link_read_again_after_rebuild() -> None:
     """Check that a link that couldn't be read during a rebuild is read again once it ends, without waiting (#153)."""
     started = datetime.now(UTC)
-    job = JobState(1, Stage.PRE_CACHING, started, ready_generation=1)
+    job = JobState(1, JobStage.PRE_CACHING, started, ready_generation=1)
     reads: list[int] = []
 
     class Jobs:
@@ -989,5 +992,5 @@ def test_frame_link_read_again_after_rebuild() -> None:
     assert asyncio.run(frame.ontology_link(request)) == NO_LINK  # type: ignore[arg-type]
     assert asyncio.run(frame.ontology_link(request)) == NO_LINK  # type: ignore[arg-type]
     assert reads == [1]  # the failure is cached while the rebuild runs
-    job = replace(job, stage=Stage.READY, finished_at=datetime.now(UTC))
+    job = replace(job, stage=JobStage.READY, finished_at=datetime.now(UTC))
     assert asyncio.run(frame.ontology_link(request)) == OntologyLink("Onto", "/onto")  # type: ignore[arg-type]

@@ -22,8 +22,9 @@ from fastapi.testclient import TestClient
 
 from browl import owlapi
 from browl.app import create_app
-from browl.derived import EntityType, derived_path
-from browl.jobs import JobContext, Stage
+from browl.derived import derived_path
+from browl.enums import EntityType, JobStage
+from browl.jobs import JobContext
 from browl.precache.stage import pre_cache
 from browl.settings import Settings
 
@@ -66,7 +67,7 @@ def main() -> None:
             await pre_cache(context, http)
 
     owlapi.start_jvm(ROBOT_JAR, "4g")
-    app = create_app(settings, start_jvm=False, stages={Stage.PRE_CACHING: stage}, usage_tables=True)
+    app = create_app(settings, start_jvm=False, stages={JobStage.PRE_CACHING: stage}, usage_tables=True)
     with TestClient(app) as client:
         start = time.perf_counter()
         client.portal.call(app.state.jobs.start)

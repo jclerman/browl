@@ -19,7 +19,7 @@ from browl.annotation_properties import (
     annotation_properties,
     candidates,
 )
-from browl.derived import EntityType
+from browl.enums import EntityType
 from browl.precache.core import (
     BATCH_ROWS,
     PreCacheContext,

@@ -13,8 +13,9 @@ from fastapi import Request
 from pydantic import BaseModel, ConfigDict
 
 from browl.annotations import value_uris
-from browl.derived import AxiomKind, EntityType, Meta, read_axiom_counts, read_type_counts
+from browl.derived import Meta, read_axiom_counts, read_type_counts
 from browl.download import Download, read_downloads
+from browl.enums import AxiomCountKind, EntityType
 from browl.jobs import JobState
 from browl.jobtypes import ImportResult
 from browl.links import EntityLink, read_entity_links, read_page_links
@@ -79,7 +80,7 @@ class Home(BaseModel):
 
     meta: Meta
     entity_counts: dict[EntityType, int]
-    axiom_counts: dict[AxiomKind, int]
+    axiom_counts: dict[AxiomCountKind, int]
     prefixes: dict[str, str]
     prefix_count: int
     triples: int | None
@@ -143,7 +144,7 @@ async def read_home(request: Request, state: JobState, meta: Meta) -> Home:
         connection: sqlite3.Connection,
     ) -> tuple[
         dict[EntityType, int],
-        dict[AxiomKind, int],
+        dict[AxiomCountKind, int],
         tuple[dict[str, str], int],
         ReadAnnotations,
         dict[str, EntityLink],

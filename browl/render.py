@@ -18,7 +18,6 @@ import os
 import sys
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
-from enum import StrEnum
 from pathlib import Path
 from typing import NamedTuple, Self
 
@@ -26,6 +25,7 @@ from pydantic import ValidationError
 
 from browl import owl
 from browl.axioms import TooManyAxiomsError
+from browl.enums import RenderPanel
 from browl.owlapi import FragmentError
 from browl.process import NO_NETWORK_JAVA_OPTIONS
 from browl.render_worker import (
@@ -94,13 +94,6 @@ type UsagePageKey = tuple[int, int, int | None]
 _PROC = Path("/proc")  # Linux's, as in the app's image; elsewhere, such as macOS in development, `ps` reads RSS
 
 
-class Panel(StrEnum):
-    """A panel whose axioms a worker renders."""
-
-    OVERVIEW = "overview"
-    USAGE = "usage"
-
-
 class FailureKey(NamedTuple):
     """What the failure record counts failures by.
 
@@ -115,7 +108,7 @@ class FailureKey(NamedTuple):
 
     generation: int
     iri: str
-    panel: Panel
+    panel: RenderPanel
     page: UsagePageKey | None = None
     without_annotations: bool = False
 
