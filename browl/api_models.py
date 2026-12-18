@@ -93,6 +93,15 @@ class SectionKind(Documented, StrEnum):
     NAMED_INDIVIDUAL = "named-individual"
 
 
+class Hierarchy(Documented, StrEnum):
+    """A hierarchy, by its tree page's slug (`browl.pages.TREES`): of classes, or of a kind of property."""
+
+    CLASSES = "classes"
+    OBJECT_PROPERTIES = "object-properties"
+    DATA_PROPERTIES = "data-properties"
+    ANNOTATION_PROPERTIES = "annotation-properties"
+
+
 class Section(Documented, StrEnum):
     """A section of an entity's frame (`browl.frames.Section`), as the API spells it."""
 
@@ -538,7 +547,7 @@ class Parents(Documented, BaseModel):
 
     Attributes:
         iri: The entity's IRI.
-        hierarchy: The hierarchy's slug.
+        hierarchy: The hierarchy.
         parents: The parents, by name.
         more: Whether it has more than `browl.hierarchy.MAX_ANCESTORS` (300), left out.
     """
@@ -546,7 +555,7 @@ class Parents(Documented, BaseModel):
     model_config = ConfigDict(frozen=True)
 
     iri: IRI
-    hierarchy: str
+    hierarchy: Hierarchy
     parents: list[HierarchyNode]
     more: bool = False
 

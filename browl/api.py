@@ -38,6 +38,7 @@ from browl.api_models import (
     EntityHeader,
     EntityType,
     FunctionCacheStats,
+    Hierarchy,
     HierarchyNode,
     Individual,
     IndividualTypes,
@@ -153,17 +154,17 @@ public = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Public"])
 router = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Ontology"], dependencies=[Depends(require_api_access)])
 """The routes that need an API token, or an admin's session."""
 
-# An `IRI`, so a malformed one is a 422, and the schema gives its pattern; one that names no entity is a 404.
+# An `IRI`, so a malformed one is a bad parameter (400, `validation_error`), and the schema gives its pattern; one that
+# names no entity is a 404.
 IRIParam = Annotated[IRI, Query(description="The entity's IRI.")]
 PageParam = Annotated[int, Query(ge=1, le=MAX_PAGE, description="The page's number, from 1.")]
 ChildPageSize = Annotated[int, Query(ge=1, le=MAX_CHILD_PAGE, description="How many nodes a page holds.")]
 MemberPageSize = Annotated[int, Query(ge=1, le=MAX_MEMBER_PAGE, description="How many individuals a page holds.")]
 HierarchyParam = Annotated[
-    str | None,
+    Hierarchy | None,
     Query(
-        description="The hierarchy, by its tree page's slug: `classes`, `object-properties`, `data-properties` or"
-        " `annotation-properties`. Left out, the hierarchy of the entity's type; an IRI with types in several (punning)"
-        " must choose."
+        description="The hierarchy. Left out, the hierarchy of the entity's type; an IRI with types in several"
+        " (punning) must choose."
     ),
 ]
 
@@ -262,17 +263,16 @@ def _slugs(trees: Sequence[TreePage]) -> str:
     return ", ".join(tree.slug for tree in trees)
 
 
-def _tree(slug: str) -> TreePage | None:
-    """Return the hierarchy a slug names; None if none."""
-    return next((tree for tree in TREES if tree.slug == slug), None)
+_TREES = {Hierarchy(tree.slug): tree for tree in TREES}
+"""Each hierarchy's tree page, by its slug as the API names it."""
 
 
-def choose_hierarchy(entities: Sequence[Entity], slug: str | None) -> TreePage:
+def choose_hierarchy(entities: Sequence[Entity], slug: Hierarchy | None) -> TreePage:
     """Return the hierarchy a request asks for, given its IRI's entities, else the one its type is in.
 
     Raises:
-        HTTPException: 400, the slug names no hierarchy, or one the IRI isn't in; or there's none, and the IRI is in
-            none, or in several (punning).
+        HTTPException: 400, the IRI isn't in the hierarchy asked for; or none is asked for, and the IRI is in none, or
+            in several (punning).
     """
     trees = _trees_of(entities)
     if slug is None:
@@ -281,9 +281,7 @@ def choose_hierarchy(entities: Sequence[Entity], slug: str | None) -> TreePage:
         if not trees:
             raise _bad("The entity is in no hierarchy. An individual's types are at individual/types.")
         raise _bad(f"The entity is in several hierarchies; choose one with hierarchy=: {_slugs(trees)}.")
-    tree = _tree(slug)
-    if tree is None:
-        raise _bad(f"No hierarchy is called {slug!r}; there are: {_slugs(TREES)}.")
+    tree = _TREES[slug]
     if tree not in trees:
         raise _bad(f"The entity isn't in the {slug} hierarchy; it's in: {_slugs(trees) or 'none'}.")
     return tree
@@ -363,7 +361,7 @@ async def entity_parents(request: Request, iri: IRIParam, hierarchy: HierarchyPa
         nodes = read_nodes(connection, tree.hierarchy, parents[:MAX_ANCESTORS], prefix, root, _GROUP_NAMES)
         return Parents(
             iri=iri,
-            hierarchy=tree.slug,
+            hierarchy=Hierarchy(tree.slug),
             parents=[hierarchy_node(each) for each in nodes],
             more=len(parents) > MAX_ANCESTORS,
         )
@@ -413,16 +411,10 @@ async def entity_children(
 
 @router.get("/tree/{hierarchy}/roots")
 async def tree_roots(
-    request: Request, hierarchy: str, page: PageParam = 1, page_size: ChildPageSize = CHILD_PAGE
+    request: Request, hierarchy: Hierarchy, page: PageParam = 1, page_size: ChildPageSize = CHILD_PAGE
 ) -> Page[HierarchyNode]:
-    """Return a page of a hierarchy's roots, by name, with their counts.
-
-    The hierarchy is its tree page's slug: `classes`, `object-properties`, `data-properties` or
-    `annotation-properties`.
-    """
-    tree = _tree(hierarchy)
-    if tree is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No hierarchy is called {hierarchy!r}.")
+    """Return a page of a hierarchy's roots, by name, with their counts."""
+    tree = _TREES[hierarchy]
     prefix, root = links_root(request)
 
     def read(connection: sqlite3.Connection) -> tuple[int, list[HierarchyNode]]:

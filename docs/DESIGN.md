@@ -3261,7 +3261,8 @@ parents and children mean.
 Settled in P-33:
 
 - **Hierarchies.** `hierarchy=` takes a tree page's slug (`classes`, `object-properties`, `data-properties`,
-  `annotation-properties`); relation trees (U-38) will add slugs from O-12's configuration, and a response then also
+  `annotation-properties`), as the schema's `Hierarchy` enum lists them; relation trees (U-38) will add slugs from
+  O-12's configuration, and a response then also
   names the tree's property by IRI. Left out, it's the hierarchy of the entity's type; an IRI with types in more than
   one hierarchy (punning) gets 400, listing them. A node of an equivalence group lists more of its members than a tree's
   label (`MAX_GROUP_NAMES`): up to `MAX_NODE_EQUIVALENTS` (100), with their count (`equivalent_count`) and whether some
@@ -3368,8 +3369,9 @@ Settled in P-33:
     themselves an entity (the header, tree nodes, individuals, search results) keep their own `href`.
   - The header's equivalents are the class's equivalence group's other members, up to `MAX_EQUIVALENTS`, as the
     Overview shows them.
-  - `hierarchy=` naming a hierarchy the IRI isn't in, or none for an IRI in no hierarchy (an individual), is 400;
-    `tree/{hierarchy}/roots` with an unknown slug is 404, as the tree page is.
+  - `hierarchy=` naming a hierarchy the IRI isn't in, or none for an IRI in no hierarchy (an individual), is 400; an
+    unknown slug, for `hierarchy=` or in `tree/{hierarchy}/roots`, is a bad parameter (400), as the schema's enum
+    says.
   - Search takes `values=direct` too, as the web search does; a result's property is named as the web search's
     filter labels it; the first page lists the matching common values (§2.6) in `common`, each with how many
     entities of each type have it, `type_counts` (not `entities`, the IRI map above).

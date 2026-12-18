@@ -31,7 +31,7 @@ from browl import enums, owl
 from browl.admins import AdminStore
 from browl.annotations import IRIValue, LiteralValue
 from browl.api import MAX_PAGE
-from browl.api_models import NAMED_UNIONS, AxiomCountKind, LeftOut, Section, SectionKind, named_unions
+from browl.api_models import NAMED_UNIONS, AxiomCountKind, Hierarchy, LeftOut, Section, SectionKind, named_unions
 from browl.api_models import EntityType as ApiEntityType
 from browl.api_models import MatchedBy as ApiMatchedBy
 from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest, is_token, new_token
@@ -41,7 +41,7 @@ from browl.hierarchy_column import IndividualTypes
 from browl.jobs import STATE_DB, JobState
 from browl.overview import ReadAxioms
 from browl.page_cache import MAX_CACHED_PAGE_BYTES
-from browl.pages import CONTENT_SECURITY_POLICY, RETRY_AFTER_S
+from browl.pages import CONTENT_SECURITY_POLICY, RETRY_AFTER_S, TREES
 from browl.rdf import IRI, RDFS
 from browl.render import FailureKey
 from browl.search import MAX_OFFSET, CommonValue, SearchQuery, SearchResults
@@ -1201,8 +1201,10 @@ def test_punned_hierarchy(client: TestClient) -> None:
 
 
 def test_hierarchy_errors(client: TestClient) -> None:
-    """Check that an unknown hierarchy, or one the IRI isn't in, or none for an individual, is 400."""
-    assert "No hierarchy is called" in error(client, "entity/children", 400, iri=HASH, hierarchy="nope")
+    """Check that an unknown hierarchy, a bad parameter, or one the IRI isn't in, or none for an individual, is 400."""
+    for route in ("entity/children", "entity/parents"):
+        [detail] = error(client, route, 400, iri=HASH, hierarchy="nope")
+        assert (detail["loc"], detail["type"]) == (["query", "hierarchy"], "enum")
     assert "isn't in the data-properties" in error(
         client, "entity/children", 400, iri=HASH, hierarchy="data-properties"
     )
@@ -1239,12 +1241,29 @@ def test_page_upper_bound(client: TestClient) -> None:
 
 
 def test_roots(client: TestClient) -> None:
-    """Check a page of a hierarchy's roots; an unknown hierarchy is 404."""
+    """Check a page of a hierarchy's roots; an unknown hierarchy is a bad parameter, 400."""
     page = get(client, "tree/classes/roots")
     assert names(page["items"]) == ["Heart", "http://other.org/y", "https://other.org/y"]
     assert page["total"] == len(page["items"])
     assert get(client, "tree/object-properties/roots")["items"][0]["iri"] == ex("p")
-    assert error(client, "tree/nope/roots", 404) == "No hierarchy is called 'nope'."
+    [detail] = error(client, "tree/nope/roots", 400)
+    assert (detail["loc"], detail["type"]) == (["path", "hierarchy"], "enum")
+
+
+def test_hierarchies_are_the_tree_pages() -> None:
+    """Check that the API's hierarchies are the tree pages', by slug, so each names one and none is missing."""
+    assert [each.value for each in Hierarchy] == [tree.slug for tree in TREES]
+
+
+def test_hierarchy_schema(client: TestClient) -> None:
+    """Check that the schema lists the hierarchies, where they're taken and given, so a client can tell them ahead."""
+    schema = get(client, "openapi.json")
+    assert schema["components"]["schemas"]["Hierarchy"]["enum"] == [tree.slug for tree in TREES]
+    for path in ("entity/parents", "entity/children", "tree/{hierarchy}/roots"):
+        [parameter] = [
+            each for each in schema["paths"][f"{API}/{path}"]["get"]["parameters"] if each["name"] == "hierarchy"
+        ]
+        assert "Hierarchy" in json.dumps(parameter["schema"]), path
 
 
 # Usage.

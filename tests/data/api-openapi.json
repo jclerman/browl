@@ -2367,6 +2367,17 @@
         "title": "HasKey",
         "type": "object"
       },
+      "Hierarchy": {
+        "description": "A hierarchy, by its tree page's slug: of classes, or of a kind of property.",
+        "enum": [
+          "classes",
+          "object-properties",
+          "data-properties",
+          "annotation-properties"
+        ],
+        "title": "Hierarchy",
+        "type": "string"
+      },
       "HierarchyNode": {
         "description": "A node of a hierarchy: an entity, or a group of equivalent classes, which its representative stands for.",
         "properties": {
@@ -4218,9 +4229,8 @@
         "description": "An entity's direct parents in a hierarchy.",
         "properties": {
           "hierarchy": {
-            "description": "The hierarchy's slug.",
-            "title": "Hierarchy",
-            "type": "string"
+            "$ref": "#/components/schemas/Hierarchy",
+            "description": "The hierarchy."
           },
           "iri": {
             "description": "The entity's IRI.",
@@ -5422,20 +5432,20 @@
             }
           },
           {
-            "description": "The hierarchy, by its tree page's slug: `classes`, `object-properties`, `data-properties` or `annotation-properties`. Left out, the hierarchy of the entity's type; an IRI with types in several (punning) must choose.",
+            "description": "The hierarchy. Left out, the hierarchy of the entity's type; an IRI with types in several (punning) must choose.",
             "in": "query",
             "name": "hierarchy",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Hierarchy"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "The hierarchy, by its tree page's slug: `classes`, `object-properties`, `data-properties` or `annotation-properties`. Left out, the hierarchy of the entity's type; an IRI with types in several (punning) must choose.",
+              "description": "The hierarchy. Left out, the hierarchy of the entity's type; an IRI with types in several (punning) must choose.",
               "title": "Hierarchy"
             }
           },
@@ -5519,20 +5529,20 @@
             }
           },
           {
-            "description": "The hierarchy, by its tree page's slug: `classes`, `object-properties`, `data-properties` or `annotation-properties`. Left out, the hierarchy of the entity's type; an IRI with types in several (punning) must choose.",
+            "description": "The hierarchy. Left out, the hierarchy of the entity's type; an IRI with types in several (punning) must choose.",
             "in": "query",
             "name": "hierarchy",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Hierarchy"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "The hierarchy, by its tree page's slug: `classes`, `object-properties`, `data-properties` or `annotation-properties`. Left out, the hierarchy of the entity's type; an IRI with types in several (punning) must choose.",
+              "description": "The hierarchy. Left out, the hierarchy of the entity's type; an IRI with types in several (punning) must choose.",
               "title": "Hierarchy"
             }
           }
@@ -5966,7 +5976,7 @@
     },
     "/_browl/api/v1/tree/{hierarchy}/roots": {
       "get": {
-        "description": "Return a page of a hierarchy's roots, by name, with their counts.\n\nThe hierarchy is its tree page's slug: `classes`, `object-properties`, `data-properties` or\n`annotation-properties`.",
+        "description": "Return a page of a hierarchy's roots, by name, with their counts.",
         "operationId": "tree_roots__browl_api_v1_tree__hierarchy__roots_get",
         "parameters": [
           {
@@ -5974,8 +5984,7 @@
             "name": "hierarchy",
             "required": true,
             "schema": {
-              "title": "Hierarchy",
-              "type": "string"
+              "$ref": "#/components/schemas/Hierarchy"
             }
           },
           {
