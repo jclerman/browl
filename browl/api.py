@@ -95,7 +95,7 @@ from browl.pages import (
     links_root,
     read_derived,
 )
-from browl.rdf import RDFSyntaxError
+from browl.rdf import IRI, RDFSyntaxError
 from browl.render import Renderer
 from browl.routes import router_path
 from browl.search import MAX_COUNT, MAX_LIMIT, MAX_OFFSET, SearchBackend, SearchQuery
@@ -153,7 +153,8 @@ public = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Public"])
 router = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Ontology"], dependencies=[Depends(require_api_access)])
 """The routes that need an API token, or an admin's session."""
 
-IRIParam = Annotated[str, Query(description="The entity's IRI.", min_length=1)]
+# An `IRI`, so a malformed one is a 422, and the schema gives its pattern; one that names no entity is a 404.
+IRIParam = Annotated[IRI, Query(description="The entity's IRI.")]
 PageParam = Annotated[int, Query(ge=1, le=MAX_PAGE, description="The page's number, from 1.")]
 ChildPageSize = Annotated[int, Query(ge=1, le=MAX_CHILD_PAGE, description="How many nodes a page holds.")]
 MemberPageSize = Annotated[int, Query(ge=1, le=MAX_MEMBER_PAGE, description="How many individuals a page holds.")]

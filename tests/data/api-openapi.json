@@ -5124,7 +5124,7 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "minLength": 1,
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
               "title": "Iri",
               "type": "string"
             }
@@ -5203,7 +5203,7 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "minLength": 1,
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
               "title": "Iri",
               "type": "string"
             }
@@ -5254,7 +5254,7 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "minLength": 1,
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
               "title": "Iri",
               "type": "string"
             }
@@ -5305,7 +5305,7 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "minLength": 1,
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
               "title": "Iri",
               "type": "string"
             }
@@ -5356,7 +5356,7 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "minLength": 1,
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
               "title": "Iri",
               "type": "string"
             }
@@ -5453,7 +5453,7 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "minLength": 1,
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
               "title": "Iri",
               "type": "string"
             }
@@ -5522,7 +5522,7 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "minLength": 1,
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
               "title": "Iri",
               "type": "string"
             }
@@ -5601,7 +5601,7 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "minLength": 1,
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
               "title": "Iri",
               "type": "string"
             }
