@@ -18,7 +18,7 @@ import shutil
 from collections.abc import AsyncGenerator, Callable
 from contextlib import AsyncExitStack, aclosing, suppress
 from pathlib import Path, PureWindowsPath
-from typing import IO, Any
+from typing import IO, TYPE_CHECKING, Any
 
 from python_multipart.multipart import MultipartParser, parse_options_header
 from starlette.requests import ClientDisconnect, Request
@@ -39,6 +39,9 @@ from browl.jobtypes import StageError
 from browl.outbox import OUTBOX_DIR, UPLOADS_DIR, check_regular, clear_outbox, remove_entry
 from browl.page_cache import clear_page_cache
 from browl.settings import Settings
+
+if TYPE_CHECKING:  # python_multipart defines it only for type checkers
+    from python_multipart.multipart import MultipartCallbacks
 
 logger = logging.getLogger(__name__)
 
@@ -319,7 +322,7 @@ class _Events:
         self._value = b""
         self._disposition = b""
 
-    def callbacks(self) -> dict[str, Callable[..., None]]:
+    def callbacks(self) -> "MultipartCallbacks":
         return {
             "on_part_begin": self._part_begin,
             "on_header_field": self._header_field,
@@ -594,7 +597,7 @@ async def receive_upload(request: Request, runner: JobRunner) -> JobContext:
     if length.isdigit():  # browsers send it; a body without it is limited as it streams in
         await check_space(int(length), settings.max_upload_bytes, settings.data_dir)
     events = _Events()
-    parser = MultipartParser(boundary, events.callbacks())  # type: ignore[arg-type]
+    parser = MultipartParser(boundary, events.callbacks())
     async with AsyncExitStack() as stack:
         upload = _Upload(request, runner, stack)
         try:
