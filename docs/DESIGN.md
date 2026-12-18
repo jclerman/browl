@@ -3375,7 +3375,10 @@ Settled in P-33:
   - Search takes `values=direct` too, as the web search does; a result's property is named as the web search's
     filter labels it; the first page lists the matching common values (§2.6) in `common`, each with how many
     entities of each type have it, `type_counts` (not `entities`, the IRI map above).
-  - A bad parameter is 400 on the API only; elsewhere FastAPI's 422 stands. 401 sends `WWW-Authenticate: Bearer`.
+  - A bad parameter is 400 on the API only, as the API's other refusals are; elsewhere FastAPI's 422 stands. The
+    schemas say so: the API's routes document 400, in either shape (FastAPI's list of validation errors, or the
+    route's message), not FastAPI's 422 (`browl.api_models.bad_parameters_as_400`). 401 sends
+    `WWW-Authenticate: Bearer`.
     CORS preflights allow `GET` and the `Authorization` header.
 - **Not done.** Entity URLs don't answer `Accept: application/json`; that waits for U-23's content negotiation. Rate
   limiting comes later, and where browl runs as replicas (e.g. on Kubernetes) belongs upstream, at the ingress. The

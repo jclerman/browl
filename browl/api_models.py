@@ -761,6 +761,42 @@ def linked(iris: Iterable[IRI], links: Mapping[str, EntityLink]) -> list[EntityL
     return [_link(iri, links) for iri in iris]
 
 
+BAD_PARAMETER = {
+    "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message",
+    "content": {
+        "application/json": {
+            "schema": {
+                "anyOf": [
+                    {"$ref": "#/components/schemas/HTTPValidationError"},
+                    {
+                        "type": "object",
+                        "properties": {"detail": {"type": "string"}},
+                        "required": ["detail"],
+                    },
+                ]
+            }
+        }
+    },
+}
+"""The API's answer to a bad parameter, 400 (`browl.api.validation_error`), as its schema gives it."""
+
+
+def bad_parameters_as_400(schema: dict[str, Any], api_root: str) -> dict[str, Any]:
+    """Return an OpenAPI schema whose API routes give a bad parameter as 400 (`BAD_PARAMETER`), as they answer it.
+
+    FastAPI documents 422 for a parameter that fails validation, but the API answers it with 400, as it does one its
+    routes refuse themselves (`browl.api.validation_error`); routes outside `api_root` keep FastAPI's 422.
+    """
+    for path, operations in schema.get("paths", {}).items():
+        if path != api_root and not path.startswith(f"{api_root}/"):
+            continue
+        for operation in operations.values():
+            responses = operation.get("responses", {})
+            if responses.pop("422", None) is not None:
+                responses["400"] = BAD_PARAMETER
+    return schema
+
+
 def named_unions(schema: dict[str, Any]) -> dict[str, Any]:
     """Return an OpenAPI schema with each union of `NAMED_UNIONS` a schema of its own, which its uses reference.
 

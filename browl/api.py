@@ -57,6 +57,7 @@ from browl.api_models import (
     api_value,
     axiom_iris,
     axiom_sections,
+    bad_parameters_as_400,
     entity_refs,
     hierarchy_node,
     left_out,
@@ -206,16 +207,19 @@ async def api_openapi(request: Request) -> JSONResponse:
             for context in iter_route_contexts(request.app.routes)
             if context.path_format is not None and is_under_any(context.path_format, prefixes)
         ]
-        schema = request.app.state.api_openapi = named_unions(
-            get_openapi(
-                title=API_TITLE,
-                version=browl.__version__,
-                description="Read-only JSON of what browl's pages show, one admin route that clears caches, and the"
-                " public downloads of the ontology's files. Routes but the public ones need an API token, which an"
-                " admin creates on the admin pages' API tokens page, sent as `Authorization: Bearer …`.",
-                routes=routes,
-                tags=[{"name": name} for name in TAG_ORDER],
-            )
+        schema = request.app.state.api_openapi = bad_parameters_as_400(
+            named_unions(
+                get_openapi(
+                    title=API_TITLE,
+                    version=browl.__version__,
+                    description="Read-only JSON of what browl's pages show, one admin route that clears caches, and the"
+                    " public downloads of the ontology's files. Routes but the public ones need an API token, which an"
+                    " admin creates on the admin pages' API tokens page, sent as `Authorization: Bearer …`.",
+                    routes=routes,
+                    tags=[{"name": name} for name in TAG_ORDER],
+                )
+            ),
+            f"/{reserved}/{API_PATH}",  # as `is_api` has it
         )
     return JSONResponse(with_root_server(schema, request))
 

@@ -31,7 +31,16 @@ from browl import enums, owl
 from browl.admins import AdminStore
 from browl.annotations import IRIValue, LiteralValue
 from browl.api import MAX_PAGE
-from browl.api_models import NAMED_UNIONS, AxiomCountKind, Hierarchy, LeftOut, Section, SectionKind, named_unions
+from browl.api_models import (
+    BAD_PARAMETER,
+    NAMED_UNIONS,
+    AxiomCountKind,
+    Hierarchy,
+    LeftOut,
+    Section,
+    SectionKind,
+    named_unions,
+)
 from browl.api_models import EntityType as ApiEntityType
 from browl.api_models import MatchedBy as ApiMatchedBy
 from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest, is_token, new_token
@@ -236,6 +245,25 @@ def test_ontology_without_iri(app: FastAPI) -> None:
         home = get(client, "ontology")
     assert home["meta"]["ontology_iri"] is None
     assert home["annotations"]["groups"] == []
+
+
+def test_openapi_bad_parameter_is_400(client: TestClient) -> None:
+    """Check that the schemas give the API's answer to a bad parameter, 400 in either shape, not FastAPI's 422.
+
+    The downloads, outside the API, keep FastAPI's 422, which they answer with.
+    """
+    for schema in (get(client, "openapi.json"), client.get("/_browl/admin/openapi.json").json()):
+        for path, operations in schema["paths"].items():
+            for operation in operations.values():
+                responses = operation["responses"]
+                if path.startswith(f"{API}/"):
+                    assert "422" not in responses, path
+                elif path.startswith("/_browl/download/"):
+                    assert "400" not in responses and "422" in responses, path
+        assert schema["paths"][f"{API}/entity"]["get"]["responses"]["400"] == BAD_PARAMETER
+    assert client.get(f"{API}/entity").status_code == 400  # a validation error: a list of errors
+    assert isinstance(error(client, "entity", 400), list)
+    assert isinstance(error(client, "entity/parents", 400, iri=PUN), str)  # the route's own message
 
 
 def test_openapi(client: TestClient) -> None:
