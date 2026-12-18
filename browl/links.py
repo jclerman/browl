@@ -73,9 +73,10 @@ def read_entity_links(
             f" FROM entity AS e WHERE e.iri IN ({', '.join('?' * len(batch))})",
             batch,
         )
-        for iri, path, fragment, display_name, deprecated, shared in rows:
+        for raw, path, fragment, display_name, deprecated, shared in rows:
+            iri = IRI.trusted(raw)
             link = join_link(root, fallback_path(prefix, iri)) if shared else join_link(root, path, fragment)
-            links[iri] = EntityLink(IRI.trusted(iri), _name(display_name, iri), link, bool(deprecated))
+            links[iri] = EntityLink(iri, _name(display_name, iri), link, bool(deprecated))
     return {iri: links.get(iri) or no_link(iri) for iri in wanted}
 
 
