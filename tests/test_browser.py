@@ -27,7 +27,7 @@ import rdflib
 from axe_playwright_python.sync_playwright import Axe
 from fastapi import FastAPI, Response
 from fastapi import Request as HTTPRequest
-from playwright.sync_api import Dialog, FloatRect, Locator, Page, Request, Route, expect
+from playwright.sync_api import Dialog, FloatRect, Locator, Page, Request, Route, ViewportSize, expect
 from playwright.sync_api import Error as PlaywrightError
 from rdflib.namespace import OWL, RDF
 
@@ -997,8 +997,8 @@ def test_file_dropped_on_disabled_upload_form(page: Page, status_server: LiveSer
 # The page frame (P-14a, DESIGN.md §2.9)
 
 TREES = [tree.label for tree in browl.pages.TREES]
-WIDE = {"width": 1280, "height": 800}
-NARROW = {"width": 375, "height": 700}
+WIDE: ViewportSize = {"width": 1280, "height": 800}
+NARROW: ViewportSize = {"width": 375, "height": 700}
 """Viewports either side of the navigation bar's breakpoint (48rem)."""
 
 
@@ -2315,7 +2315,7 @@ def test_broken_axiom_layout(page: Page, server: LiveServer, monkeypatch: pytest
 
 # The window-filling frame (P-16d, DESIGN.md §2.9, U-30, U-44)
 
-MEDIUM = {"width": 800, "height": 800}
+MEDIUM: ViewportSize = {"width": 800, "height": 800}
 """Between the frame's breakpoints, 40rem and 64rem wide: the panels one above the other."""
 SHORT = {"width": 1280, "height": 500}
 """Shorter than 36rem: the one-page view."""
@@ -2745,7 +2745,7 @@ def test_small_windows_one_page(page: Page, varied: LiveServer, size: dict[str, 
     ],
     ids=lambda each: f"{each['width']}x{each['height']}" if isinstance(each, dict) else each,
 )
-def test_breakpoints(page: Page, varied: LiveServer, size: dict[str, int], layout: str) -> None:
+def test_breakpoints(page: Page, varied: LiveServer, size: ViewportSize, layout: str) -> None:
     """Check the layout either side of each breakpoint: 64rem and 40rem wide, 36rem tall."""
     page.set_viewport_size(size)
     page.goto(f"{varied.url}/example.org/{MANY}")
@@ -4735,7 +4735,7 @@ def test_deprecated_reference_marked(page: Page, live_server: Callable[[FastAPI]
 
 
 @pytest.mark.parametrize("size", [WIDE, MEDIUM], ids=["wide", "medium"])
-def test_column_beside_panels(page: Page, trees: LiveServer, size: dict[str, int]) -> None:
+def test_column_beside_panels(page: Page, trees: LiveServer, size: ViewportSize) -> None:
     """Check that the column is on the left of the tabs and the panel, and that folding it gives them its room.
 
     Its fold control is on its far left, and stays there once it's folded. The panels keep their layout, side by side
@@ -4770,7 +4770,7 @@ def test_column_beside_panels(page: Page, trees: LiveServer, size: dict[str, int
 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["beside", "above"])
-def test_iri_box_over_column(page: Page, trees: LiveServer, size: dict[str, int]) -> None:
+def test_iri_box_over_column(page: Page, trees: LiveServer, size: ViewportSize) -> None:
     """Check that the opened IRI box is drawn over the hierarchy column, whose sticky heading it overlaps."""
     page.set_viewport_size(size)
     page.goto(f"{trees.url}/Bottom")
@@ -4785,7 +4785,7 @@ def test_iri_box_over_column(page: Page, trees: LiveServer, size: dict[str, int]
 
 
 @pytest.mark.parametrize("size", [NARROW, WIDE], ids=["narrow", "toggled"])
-def test_column_above_in_one_page_view(page: Page, trees: LiveServer, size: dict[str, int]) -> None:
+def test_column_above_in_one_page_view(page: Page, trees: LiveServer, size: ViewportSize) -> None:
     """Check that the one-page view puts the column above the tabs, and the "Hierarchy" toggle hides it.
 
     The view is a narrow window's, or a wide one's with "Scroll as one page" checked.
@@ -5306,12 +5306,12 @@ def test_column_row_leaves_under_parents(page: Page, trees: LiveServer) -> None:
     assert "Top" in hit and "Big" not in hit
 
 
-WRAPPED_BAR = {"width": 780, "height": 800}
+WRAPPED_BAR: ViewportSize = {"width": 780, "height": 800}
 """A window in which the navigation bar wraps, onto two lines."""
 
 
 @pytest.mark.parametrize("size", [WIDE, WRAPPED_BAR], ids=["wide", "wrapped"])
-def test_tree_page_rows_stick(page: Page, trees: LiveServer, size: dict[str, int]) -> None:
+def test_tree_page_rows_stick(page: Page, trees: LiveServer, size: ViewportSize) -> None:
     """Check that, on a tree page, open nodes' rows stick below the navigation bar as their children scroll past.
 
     The bar's height is measured, so this holds where it wraps too.
@@ -5370,7 +5370,7 @@ def expect_current_in_view(page: Page) -> None:
 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["framed", "one-page"])
-def test_column_shows_entity(page: Page, deep: LiveServer, size: dict[str, int]) -> None:
+def test_column_shows_entity(page: Page, deep: LiveServer, size: ViewportSize) -> None:
     """Check that a long column scrolls within itself to show the page's entity, and that the page doesn't scroll."""
     page.set_viewport_size(size)
     page.goto(f"{deep.url}/e")
@@ -5574,7 +5574,7 @@ def end_padding(search: Locator) -> str:
 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["wide", "narrow"])
-def test_search_box_icon_and_hint(page: Page, searchable: LiveServer, size: dict[str, int]) -> None:
+def test_search_box_icon_and_hint(page: Page, searchable: LiveServer, size: ViewportSize) -> None:
     """Check the box's magnifier at its start and its `/` hint at its end, hidden on focus and with text (#181).
 
     Both are muted, and the text runs from after the icon to before the hint; with the hint hidden, to the box's end
