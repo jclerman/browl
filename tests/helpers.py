@@ -57,7 +57,7 @@ from browl.annotations import AnnotationValue, LiteralValue
 from browl.app import create_app
 from browl.derived import DerivedReader
 from browl.enums import EntityType, Reasoner
-from browl.fuseki import END_VARIABLE, NTRIPLES, QUERY_TIMEOUT_S, TSV, UNION_GRAPHS, FusekiClient, SelectResult
+from browl.fuseki import END_VARIABLE, NTRIPLES, TSV, UNION_GRAPHS, FusekiClient
 from browl.imports import OWL_IMPORTS
 from browl.jobs import JobContext, StageFunction
 from browl.jobtypes import ImportResult
@@ -742,32 +742,6 @@ def fuseki(
         return httpx2.Response(200, headers={"Content-Type": TSV}, content=body)
 
     return httpx2.AsyncClient(base_url="http://fuseki:3030", transport=httpx2.MockTransport(handler))
-
-
-class FixedSelect(FusekiClient):
-    """A Fuseki client whose every SELECT query gives the same result, for a result Fuseki wouldn't give.
-
-    It records each query's text, and sends no requests.
-    """
-
-    def __init__(self, result: SelectResult) -> None:
-        """Give `result` for every query."""
-        super().__init__(httpx2.AsyncClient())
-        self.result = result
-        self.queries: list[str] = []
-
-    async def select(
-        self,
-        dataset: str,
-        query: str,
-        timeout_s: float = QUERY_TIMEOUT_S,
-        max_chars: int | None = None,
-        *,
-        default_graphs: tuple[IRI, ...] = (),
-    ) -> SelectResult:
-        """Record the query, and give the result."""
-        self.queries.append(query)
-        return self.result
 
 
 class StandInError(Exception):

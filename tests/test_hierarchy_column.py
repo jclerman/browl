@@ -18,15 +18,15 @@ import browl.hierarchy
 import browl.hierarchy_column
 import browl.lookup
 from browl.enums import EntityType
-from browl.fuseki import UNION_GRAPHS, FusekiClient, SelectResult, SparqlError, SparqlTimeoutError
+from browl.fuseki import UNION_GRAPHS, FusekiClient, SparqlError, SparqlTimeoutError
 from browl.hierarchy import CHILD_PAGE
 from browl.hierarchy_column import MAX_COLUMN_DEPTH, MORE_TYPES, NO_NAMED_TYPE, IndividualTypes, fetch_types
 from browl.rdf import OWL, RDF, Literal
 from tests.helpers import (
-    FixedSelect,
     TestClient,
     connect,
     derived_stage,
+    fuseki,
     fuseki_dataset,
     limit_of,
     make_app,
@@ -834,16 +834,19 @@ async def test_fetch_types_union(fuseki_url: str) -> None:
 @pytest.mark.parametrize("found", [None, Literal("A")], ids=["unbound", "literal"])
 async def test_fetch_types_malformed(found: Literal | None) -> None:
     """Check that a row of the types query with no type is an error."""
-    sparql = FixedSelect(SelectResult(("type",), [(ex("A"),), (found,)]))
-    with pytest.raises(SparqlError, match="no type"):
-        await fetch_types(sparql, "dataset", ex("ind"))
+    cell = "" if found is None else f'"{found}"'
+    async with fuseki(f"?type\n<{ex('A')}>\n{cell}\n") as http:
+        with pytest.raises(SparqlError, match="no type"):
+            await fetch_types(FusekiClient(http), "dataset", ex("ind"))
 
 
 @pytest.mark.anyio
 async def test_fetch_types_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that the types query reads one past `MAX_ANCESTORS`, so an individual with very many isn't read whole."""
     monkeypatch.setattr(browl.hierarchy_column, "MAX_ANCESTORS", 2)
-    sparql = FixedSelect(SelectResult(("type",), [(ex(name),) for name in "CAB"]))
-    types = await fetch_types(sparql, "dataset", ex("ind"))
+    queries: list[str] = []
+    rows = "".join(f"<{ex(name)}>\n" for name in "CAB")
+    async with fuseki(f"?type\n{rows}", queries=queries) as http:
+        types = await fetch_types(FusekiClient(http), "dataset", ex("ind"))
     assert types == IndividualTypes((ex("A"), ex("B")), True)
-    assert limit_of(sparql.queries[0]) == 3
+    assert limit_of(queries[0]) == 3
