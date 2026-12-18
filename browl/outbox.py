@@ -126,6 +126,18 @@ def clear_outbox(data_dir: Path) -> None:
         logger.warning("The outbox, %s, couldn't be cleared: %s", outbox, error)
 
 
+def clean_up(data_dir: Path, *paths: Path) -> None:
+    """Remove these entries from the job's directory (`remove_entry`), then empty the outbox, even if a removal failed.
+
+    A stage runs it in one thread (`browl.tasks.to_thread_shielded`), so a cancel can't skip a step.
+    """
+    try:
+        for path in paths:
+            remove_entry(path)
+    finally:
+        clear_outbox(data_dir)
+
+
 def _remove_at(directory: int, name: str, *, restore: bool = False) -> None:
     """Remove the entry `name` in the open `directory`, if it's there, following no symlink.
 

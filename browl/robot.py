@@ -21,7 +21,7 @@ from browl.compressed import plain_path
 from browl.enums import Reasoner
 from browl.jobs import JobContext
 from browl.jobtypes import StageError
-from browl.outbox import clear_outbox, move_output, outbox_path, remove_entry
+from browl.outbox import clean_up, clear_outbox, move_output, outbox_path
 from browl.process import NO_NETWORK_JAVA_OPTIONS, Completed, free_bytes, java, run_process
 from browl.settings import Settings
 from browl.tasks import to_thread_shielded
@@ -269,13 +269,12 @@ async def robot_to_file(
     """
     try:
         await run_robot(args, output.parent, settings, report)
-        # Shielded, so a cancel waits for the move: the cleanup can't run before it, and the output be moved in after.
+        # Shielded: a cancel waits for the move, so the cleanup can't run before it.
         await to_thread_shielded(move_output, partial, output)
-    except BaseException:
-        await to_thread_shielded(remove_entry, output)
-        raise
-    finally:
         await to_thread_shielded(clear_outbox, settings.data_dir)
+    except BaseException:
+        await to_thread_shielded(clean_up, settings.data_dir, output)
+        raise
 
 
 async def reasoning_stage(context: JobContext) -> None:

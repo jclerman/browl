@@ -2,20 +2,19 @@
 
 import asyncio
 import os
-import threading
-import time
 from pathlib import Path
 
 import pytest
 
 import browl.ofn
+import browl.outbox
 from browl.jobtypes import StageError
 from browl.ofn import convert_ofn
 from browl.outbox import UPLOADS_DIR, outbox_dir
 from browl.process import Completed
 from browl.settings import Settings
 from tests.conftest import find_robot_jar
-from tests.helpers import RACE_DELAY_S, StaticServer, cancel_from_thread, make_settings, turtle
+from tests.helpers import CancelInMove, StaticServer, cancel_from_thread, make_settings, turtle
 
 pytestmark = pytest.mark.anyio
 
@@ -26,6 +25,12 @@ def left(data_dir: Path) -> list[str]:
     """Return the files a conversion left in `data_dir`, but the uploads directory, whose outbox must be empty."""
     assert not list(outbox_dir(data_dir).iterdir())
     return sorted(path.name for path in data_dir.iterdir() if path.name != UPLOADS_DIR)
+
+
+def write_outputs(command: list[str]) -> None:
+    """Write the outputs a conversion's command names, the Turtle and the listing, as the converter would."""
+    for path in command[-2:]:
+        Path(path).write_text('{"imports": [], "names": [], "declared": []}')
 
 
 @pytest.fixture
@@ -187,8 +192,7 @@ async def test_cancelled_conversion_leaves_no_output(
     running = asyncio.Event()
 
     async def run_process(command: list[str], **kwargs: object) -> Completed:
-        for path in command[-2:]:
-            Path(path).write_text('{"imports": [], "names": [], "declared": []}')
+        write_outputs(command)
         if when == "running":
             running.set()
             await asyncio.Event().wait()
@@ -216,72 +220,70 @@ async def test_cancelled_conversion_leaves_no_output(
     assert left(tmp_path) == []
 
 
-def write_outputs(command: list[str]) -> None:
-    """Write the outputs a conversion's command names, the Turtle and the listing, as the converter would."""
-    for path in command[-2:]:
-        Path(path).write_text('{"imports": [], "names": [], "declared": []}')
-
-
-async def test_cancel_during_move_waits_for_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path) -> None:
-    """Check that a conversion cancelled while its Turtle is being moved removes it once it's moved in (#314).
-
-    The move is cancelled before its `rename`, which then waits for the Turtle's removal, up to `RACE_DELAY_S`: a
-    cleanup that didn't wait for the move would remove it first, and it be moved in after.
-    """
+@pytest.mark.parametrize("target", ["o.ttl", "o.imports.json"])
+async def test_cancel_during_move_waits_for_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path, target: str
+) -> None:
+    """Check that a conversion cancelled while its Turtle or listing is being moved removes it once it's in (#314)."""
 
     async def run_process(command: list[str], **kwargs: object) -> Completed:
         write_outputs(command)
         return Completed(0)
 
-    move_output, remove_entry = browl.ofn.move_output, browl.ofn.remove_entry
-    loop = asyncio.get_running_loop()
-    output = tmp_path / "o.ttl"
-    removed = threading.Event()
-
-    def cancelled_move(source: Path, target: Path) -> None:
-        if target == output:
-            cancel_from_thread(loop, task)
-            removed.wait(RACE_DELAY_S)
-        move_output(source, target)
-
-    def recording_remove(path: Path) -> None:
-        remove_entry(path)
-        if path == output:
-            removed.set()
-
+    cancel = CancelInMove(tmp_path / target)
+    cancel.patch(monkeypatch, browl.ofn)
     monkeypatch.setattr(browl.ofn, "run_process", run_process)
-    monkeypatch.setattr(browl.ofn, "move_output", cancelled_move)
-    monkeypatch.setattr(browl.ofn, "remove_entry", recording_remove)
-    task = asyncio.create_task(convert_ofn(tmp_path / "o.ofn", output, make_settings()))
+    cancel.task = asyncio.create_task(convert_ofn(tmp_path / "o.ofn", tmp_path / "o.ttl", make_settings()))
     with pytest.raises(asyncio.CancelledError):
-        await task
+        await cancel.task
     assert left(tmp_path) == []
 
 
-async def test_cancel_during_cleanup_clears_outbox(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path
+@pytest.mark.parametrize("status", [0, 1])
+async def test_cancel_during_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path, status: int
 ) -> None:
-    """Check that a failed conversion cancelled while it removes its listing still empties the outbox (#314).
+    """Check that a conversion, failed or not, cancelled each time it removes its listing leaves no output (#314).
 
-    The failed run leaves its outputs in the outbox, for the cleanup to remove.
+    A failed run leaves its outputs in the outbox; a run that succeeded, the Turtle beside the upload.
     """
 
     async def run_process(command: list[str], **kwargs: object) -> Completed:
         write_outputs(command)
-        return Completed(1)
+        return Completed(status)
 
-    remove_entry = browl.ofn.remove_entry
+    remove_entry = browl.outbox.remove_entry
     loop = asyncio.get_running_loop()
 
     def cancelled_remove(path: Path) -> None:
         if path.name == "o.imports.json":
             cancel_from_thread(loop, task)
-            time.sleep(RACE_DELAY_S)
         remove_entry(path)
 
     monkeypatch.setattr(browl.ofn, "run_process", run_process)
-    monkeypatch.setattr(browl.ofn, "remove_entry", cancelled_remove)
+    monkeypatch.setattr(browl.outbox, "remove_entry", cancelled_remove)
     task = asyncio.create_task(convert_ofn(tmp_path / "o.ofn", tmp_path / "o.ttl", make_settings()))
     with pytest.raises(asyncio.CancelledError):
         await task
+    assert left(tmp_path) == []
+
+
+async def test_failed_removal_clears_outbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path) -> None:
+    """Check that a failed conversion whose listing can't be removed still empties the outbox (#314)."""
+
+    async def run_process(command: list[str], **kwargs: object) -> Completed:
+        write_outputs(command)
+        return Completed(1)
+
+    remove_entry = browl.outbox.remove_entry
+
+    def failing_remove(path: Path) -> None:
+        if path.name == "o.imports.json":
+            raise PermissionError(path)
+        remove_entry(path)
+
+    monkeypatch.setattr(browl.ofn, "run_process", run_process)
+    monkeypatch.setattr(browl.outbox, "remove_entry", failing_remove)
+    with pytest.raises(PermissionError):
+        await convert_ofn(tmp_path / "o.ofn", tmp_path / "o.ttl", make_settings())
     assert left(tmp_path) == []

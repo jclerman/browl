@@ -5,7 +5,6 @@ import gzip
 import hashlib
 import shutil
 import stat
-import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -40,8 +39,8 @@ from browl.robot import (
 from browl.settings import Settings
 from tests.conftest import DATA, find_robot_jar
 from tests.helpers import (
-    RACE_DELAY_S,
     WAIT_S,
+    CancelInMove,
     StaticServer,
     TestClient,
     cancel_from_thread,
@@ -443,27 +442,42 @@ async def test_cancelled_stage_leaves_no_output(
 
 
 async def test_cancel_during_move_waits_for_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path) -> None:
-    """Check that a run cancelled while its output is being moved removes it once it's moved in (#314).
-
-    The cancel lands after the move's `rename`, while the move goes on for `RACE_DELAY_S`, so the output is in the
-    job's directory when the cancellation is raised.
-    """
+    """Check that a run cancelled while its output is being moved removes it once it's moved in (#314)."""
     output = tmp_path / REASONED
     partial = outbox_path(data_dir, output)
 
     async def run_robot(*args: object) -> None:
         partial.write_text("x")
 
-    move_output = browl.robot.move_output
+    cancel = CancelInMove(output)
+    cancel.patch(monkeypatch, browl.robot)
+    monkeypatch.setattr(browl.robot, "run_robot", run_robot)
+    cancel.task = asyncio.create_task(robot_to_file([], partial, output, make_settings()))
+    with pytest.raises(asyncio.CancelledError):
+        await cancel.task
+    assert not output.exists()
+    assert not list(outbox_dir(data_dir).iterdir())
+
+
+async def test_cancel_during_cleanup_removes_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path
+) -> None:
+    """Check that a run cancelled while it empties the outbox, after its output is moved in, removes it (#314)."""
+    output = tmp_path / REASONED
+    partial = outbox_path(data_dir, output)
+
+    async def run_robot(*args: object) -> None:
+        partial.write_text("x")
+
+    clear_outbox = browl.robot.clear_outbox
     loop = asyncio.get_running_loop()
 
-    def cancelled_move(source: Path, target: Path) -> None:
-        move_output(source, target)
+    def cancelled_clear(data_dir: Path) -> None:
         cancel_from_thread(loop, task)
-        time.sleep(RACE_DELAY_S)
+        clear_outbox(data_dir)
 
     monkeypatch.setattr(browl.robot, "run_robot", run_robot)
-    monkeypatch.setattr(browl.robot, "move_output", cancelled_move)
+    monkeypatch.setattr(browl.robot, "clear_outbox", cancelled_clear)
     task = asyncio.create_task(robot_to_file([], partial, output, make_settings()))
     with pytest.raises(asyncio.CancelledError):
         await task
