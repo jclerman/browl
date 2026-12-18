@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -13,7 +14,7 @@ from browl.outbox import UPLOADS_DIR, outbox_dir
 from browl.process import Completed
 from browl.settings import Settings
 from tests.conftest import find_robot_jar
-from tests.helpers import StaticServer, make_settings, turtle
+from tests.helpers import WAIT_S, StaticServer, make_settings, turtle
 
 pytestmark = pytest.mark.anyio
 
@@ -195,7 +196,16 @@ async def test_cancelled_conversion_leaves_no_output(
     def cancelling_move(source: Path, target: Path) -> None:
         move_output(source, target)
         moved.append(target.name)
-        loop.call_soon_threadsafe(task.cancel)
+        cancelled = threading.Event()
+
+        def cancel() -> None:
+            task.cancel()
+            cancelled.set()
+
+        loop.call_soon_threadsafe(cancel)
+        # Returns only once the task is cancelled. From Python 3.13.12 and 3.14.3, a thread already done when
+        # `asyncio.to_thread` chains its future completes that future in place, so the await needn't yield (#312).
+        assert cancelled.wait(WAIT_S)
 
     monkeypatch.setattr(browl.ofn, "run_process", run_process)
     if when == "moved":
