@@ -203,7 +203,7 @@ def test_api_docs_are_under_admin(prefix: str) -> None:
     An ontology is loaded, so the gate passes requests through and the default paths reach the catch-all route.
     """
     with TestClient(make_app(settings={"RESERVED_PREFIX": prefix})) as client:
-        jobs = client.app.state.jobs  # type: ignore[attr-defined]
+        jobs = client.app.state.jobs
         jobs.register(JobStage.PRE_CACHING, derived_stage())
         client.call(jobs.start)
         client.call(jobs.wait)
@@ -292,7 +292,7 @@ def test_usage_table_start_failure(
 
     monkeypatch.setattr(UsageTables, "start", fail)
     with TestClient(make_app(usage_tables=True)) as client:
-        jobs = client.app.state.jobs  # type: ignore[attr-defined]
+        jobs = client.app.state.jobs
         jobs.register(JobStage.PRE_CACHING, derived_stage())
         for _ in range(2):
             client.call(jobs.start)

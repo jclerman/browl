@@ -200,15 +200,15 @@ def test_page(data_dir: Path, fuseki_url: str, dataset: str, monkeypatch: pytest
     assert '<dd><bdi class="value" lang="ar" dir="rtl">مرحبا</bdi> <small class="lang">ar</small></dd>' in page
     assert '<dd><bdi class="value">A &lt;b&gt;comment&lt;/b&gt;</bdi></dd>' in page
     assert '<dd><a href="/ann#B"><bdi>Lung</bdi></a></dd>' in page
-    link = '<a href="https://example.org/heart?a=1&amp;b=2" rel="nofollow noreferrer">'
-    assert f'<dd>{link}<code dir="ltr">https://example.org/heart?a=1&amp;b=2</code></a></dd>' in page
-    link = '<a href="http://example.org/ann/0.9" rel="nofollow noreferrer">'  # http, not only https
-    assert f'<dd>{link}<code dir="ltr">http://example.org/ann/0.9</code></a></dd>' in page
+    anchor = '<a href="https://example.org/heart?a=1&amp;b=2" rel="nofollow noreferrer">'
+    assert f'<dd>{anchor}<code dir="ltr">https://example.org/heart?a=1&amp;b=2</code></a></dd>' in page
+    anchor = '<a href="http://example.org/ann/0.9" rel="nofollow noreferrer">'  # http, not only https
+    assert f'<dd>{anchor}<code dir="ltr">http://example.org/ann/0.9</code></a></dd>' in page
     assert f"<dd>{code('javascript:alert(1)')}</dd>" in page  # text, not a link
     assert f"<dd>{code('urn:example:1')}</dd>" in page
     assert '<dd><bdi class="value">true</bdi></dd>' in page
-    link = '<a href="https://example.org/lung" rel="nofollow noreferrer">'  # an anyURI literal, stripped (P-58)
-    assert f'<dd>{link}<code dir="ltr">https://example.org/lung</code></a></dd>' in page
+    anchor = '<a href="https://example.org/lung" rel="nofollow noreferrer">'  # an anyURI literal, stripped (P-58)
+    assert f'<dd>{anchor}<code dir="ltr">https://example.org/lung</code></a></dd>' in page
     see_also_page = page.split('<a href="/ann#seeAlsoPage">')[1].split("<dt")[0]
     assert '<dd><a href="/ann#B"><bdi>Lung</bdi></a></dd>' in see_also_page  # an anyURI literal naming an entity
     assert '<dd><bdi class="value">https://example.org/plain</bdi></dd>' in page  # a string, not a link
@@ -233,8 +233,16 @@ def test_group_order() -> None:
     """
     label, alias, zeta, alpha, beta = (IRI(f"{NS}{name}") for name in ("label", "alias", "zeta", "Alpha", "a-beta"))
     same_1, same_2 = IRI(f"{NS}same1"), IRI(f"{NS}same2")
-    shown = {zeta: "zeta", alpha: "alpha", beta: "Beta", label: "label", alias: "alias", same_1: "x", same_2: "x"}
-    pairs = [
+    shown: dict[str, str] = {
+        zeta: "zeta",
+        alpha: "alpha",
+        beta: "Beta",
+        label: "label",
+        alias: "alias",
+        same_1: "x",
+        same_2: "x",
+    }
+    pairs: list[tuple[IRI, AnnotationValue]] = [
         (same_2, literal("2")),
         (same_1, literal("1")),
         (beta, literal("b")),
@@ -264,8 +272,8 @@ def test_value_order() -> None:
     typed = [LiteralValue(lexical="1", datatype=IRI(f"{XSD}{name}")) for name in ("string", "int")]
     rtl = LiteralValue(lexical="x", datatype=IRI(f"{RDF}dirLangString"), language="fr", direction="rtl")
     zebra, apple, apple_2 = (IRIValue(iri=IRI(f"{NS}{name}")) for name in ("1", "3", "2"))
-    shown = {zebra.iri: "Zebra", apple.iri: "apple", apple_2.iri: "apple"}
-    values = [zebra, apple, apple_2, rtl, fr, de, plain, gb, *typed]
+    shown: dict[str, str] = {zebra.iri: "Zebra", apple.iri: "apple", apple_2.iri: "apple"}
+    values: list[AnnotationValue] = [zebra, apple, apple_2, rtl, fr, de, plain, gb, *typed]
     expected = (gb, de, rtl, fr, *reversed(typed), plain, apple_2, apple, zebra)  # unlisted tags before untagged
     for pairs in ([(p, value) for value in values], [(p, value) for value in reversed(values)]):
         [group] = group_annotations(pairs, [], lambda iri: shown.get(iri, iri), ["en", "none"])
@@ -392,14 +400,14 @@ def test_long_language_tag() -> None:
 def test_literal_checked(fields: dict[str, str]) -> None:
     """Check that a literal value refuses a language tag that isn't a lowercase tag, and an unknown base direction."""
     with pytest.raises(ValidationError):
-        LiteralValue(lexical="x", datatype=IRI(LANG_STRING), **fields)
+        LiteralValue.model_validate({"lexical": "x", "datatype": IRI(LANG_STRING), **fields})
 
 
 def test_iri_values() -> None:
     """Check how IRI values show: an upper-case web scheme linked, one with no page linked to itself, others cut."""
     upper = "HTTPS://EXAMPLE.ORG/x"
     assert rendered(IRIValue(iri=IRI(upper))).startswith(f'<a href="{upper}" rel="nofollow noreferrer">')
-    no_page = f"{NS}B"
+    no_page = IRI(f"{NS}B")
     linked = rendered(IRIValue(iri=IRI(no_page)), {no_page: EntityLink(no_page, "Lung", None)})
     assert linked == f'<a href="{no_page}" rel="nofollow noreferrer"><code dir="ltr">{no_page}</code></a>'
     urn = f"urn:example:{'a' * MAX_IRI_CHARS}"
@@ -449,7 +457,7 @@ def test_any_uri_text(lexical: str, looked_up: bool) -> None:
     Whether or not its IRI was looked up and found to have no page (`browl.links.no_link`), as an IRI value's would be.
     """
     iri = uri(lexical).uri
-    links = {iri: no_link(iri)} if looked_up and iri is not None else {}
+    links: dict[str, EntityLink] = {iri: no_link(iri)} if looked_up and iri is not None else {}
     assert rendered(uri(lexical), links) == rendered(literal(lexical))
 
 
@@ -460,13 +468,13 @@ def test_string_url_text() -> None:
 
 def test_any_uri_entity() -> None:
     """Check that an `xsd:anyURI` literal naming an entity with a page links to it, by name, as its IRI value would."""
-    links = {f"{NS}B": EntityLink(f"{NS}B", "Lung", "/ann#B")}
+    links = {f"{NS}B": EntityLink(IRI(f"{NS}B"), "Lung", "/ann#B")}
     assert rendered(uri(f" {NS}B "), links) == '<a href="/ann#B"><bdi>Lung</bdi></a>'
     long = f"{NS}{'b' * MAX_IRI_CHARS}"  # too long to link to itself, but shown by its name
-    links = {long: EntityLink(long, "Long", "/ann#long")}
+    links = {long: EntityLink(IRI(long), "Long", "/ann#long")}
     assert rendered(uri(long), links) == '<a href="/ann#long"><bdi>Long</bdi></a>'
     urn = "urn:example:entity"  # not a web IRI, but an entity's, so a link to its page
-    links = {urn: EntityLink(urn, "An entity", "/_browl/entity/1")}
+    links = {urn: EntityLink(IRI(urn), "An entity", "/_browl/entity/1")}
     assert rendered(uri(urn), links) == '<a href="/_browl/entity/1"><bdi>An entity</bdi></a>'
 
 
@@ -475,7 +483,7 @@ def test_any_uri_axiom_annotation() -> None:
 
     It's looked up apart from the IRIs the annotations mention (`value_uris`, `axiom_uris`), as it names no entity.
     """
-    source_property = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}source")
+    source_property = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(f"{NS}source"))
     nested = owl.Annotation(property=source_property, value=owl.Literal(lexical=f"{NS}B", datatype=IRI(XSD_ANY_URI)))
     source = owl.Annotation(
         property=source_property,
@@ -487,12 +495,12 @@ def test_any_uri_axiom_annotation() -> None:
     assert value_uris(pairs) == [IRI("https://example.org/paper"), IRI(f"{NS}B"), IRI(f"{NS}C")]
     assert not {"https://example.org/paper", f"{NS}B", f"{NS}C"} & set(browl.overview.annotation_iris(pairs))
     axiom = owl.SubClassOf(
-        sub=owl.Entity(kind=EntityKind.CLASS, iri=A),
-        super=owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}C"),
+        sub=owl.Entity(kind=EntityKind.CLASS, iri=IRI(A)),
+        super=owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{NS}C")),
         annotations=(source,),
     )
     assert axiom_uris([axiom]) == [IRI("https://example.org/paper"), IRI(f"{NS}B")]
-    links = {f"{NS}B": EntityLink(f"{NS}B", "Lung", "/ann#B")}
+    links = {f"{NS}B": EntityLink(IRI(f"{NS}B"), "Lung", "/ann#B")}
     template = templates.env.from_string(
         '{% from "annotations.html" import axiom_annotations %}{{ axiom_annotations(annotations, links) }}'
     )
@@ -517,7 +525,7 @@ def test_any_uri_order() -> None:
     """
     p = IRI(f"{NS}p")
     shown = {f"{NS}B": "a lung"}
-    pairs = [
+    pairs: list[tuple[IRI, AnnotationValue]] = [
         (p, uri("https://example.org/b")),
         (p, uri("mailto:someone@example.org")),
         (p, IRIValue(iri=IRI("https://example.org/b"))),
@@ -546,12 +554,12 @@ def test_distinct_values() -> None:
     An IRI value and `xsd:anyURI` literals of its IRI, stripped or not, would be the same link (P-58). Literals shown
     as text, the same IRI's included, are each shown.
     """
-    note = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}note")
+    note = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(f"{NS}note"))
     first, second = (owl.Annotation(property=note, value=owl.Literal(lexical=text, datatype=IRI(f"{XSD}string")))
                      for text in ("first", "second"))  # fmt: skip
     iri = IRIValue(iri=IRI("https://example.org/b"), annotations=(first,))
     entity = IRIValue(iri=IRI("urn:example:b"))
-    values = [
+    values: list[AnnotationValue] = [
         iri,
         uri("https://example.org/b").model_copy(update={"annotations": (second,)}),
         uri(" https://example.org/b "),
@@ -565,7 +573,7 @@ def test_distinct_values() -> None:
         uri("urn:example:b"),
         uri("urn:example:b"),
     ]
-    links = {"urn:example:b": EntityLink("urn:example:b", "B", "/b")}
+    links = {"urn:example:b": EntityLink(IRI("urn:example:b"), "B", "/b")}
     assert browl.overview.distinct_values(values, links)[1:] == [entity]
     panel = browl.overview.AnnotationsPanel(groups=[AnnotationGroup(property=IRI(f"{NS}p"), values=tuple(values))])
     template = templates.env.from_string(
@@ -627,7 +635,7 @@ def test_values_folded(values: int) -> None:
 def test_folded_value_annotated() -> None:
     """Check that a folded value keeps its axiom annotations."""
     source = owl.Annotation(
-        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}source"),
+        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(f"{NS}source")),
         value=owl.Literal(lexical="a source", datatype=IRI(f"{XSD}string")),
     )
     values = [literal(f"v{i}") for i in range(VALUE_FOLD.most)]

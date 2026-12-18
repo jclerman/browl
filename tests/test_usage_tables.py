@@ -267,10 +267,14 @@ async def test_several_values(jvm: None, fuseki_url: str, settings: Settings, mo
     # In N-Triples order: a literal's quote, then an IRI's `<`, then a blank node's `_:`.
     assert shown[:3] == ['"lit"@en', f"<{NS}B>", f"<{NS}C>"]
     assert shown[3].startswith("_:")
+    firsts = []
+    for each in by_subject:
+        assert each.groups is not None
+        firsts.append(each.groups[0])
     assert [(each.subjects, each.pages, each.groups) for each in by_subject] == [
-        (1, 1, [UsageGroup(subject=IRI(f"{NS}A"), axioms=each.groups[0].axioms, usages=4)]) for each in by_subject
+        (1, 1, [UsageGroup(subject=IRI(f"{NS}A"), axioms=first.axioms, usages=4)]) for first in firsts
     ]
-    assert [len(each.groups[0].axioms) for each in by_subject] == [2, 2]  # the first two usages' axioms
+    assert [len(first.axioms) for first in firsts] == [2, 2]  # the first two usages' axioms
     assert by_subject[0].groups == by_subject[1].groups  # from the table, and streamed
 
 

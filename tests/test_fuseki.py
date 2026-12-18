@@ -2,7 +2,8 @@
 
 import asyncio
 import urllib.parse
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Callable, Coroutine
+from typing import Any
 
 import httpx2
 import pytest
@@ -29,7 +30,7 @@ TRIPLE = f'{A} {P} "x" .'
 TIMEOUT_TEXT = "## Query cancelled due to timeout during execution ##"
 
 
-Handler = Callable[[httpx2.Request], Awaitable[httpx2.Response]]
+Handler = Callable[[httpx2.Request], Coroutine[Any, Any, httpx2.Response]]
 
 
 def stub(handler: Handler) -> FusekiClient:

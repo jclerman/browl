@@ -4,6 +4,7 @@ import asyncio
 import dataclasses
 import logging
 import re
+import sqlite3
 import threading
 import urllib.parse
 from collections.abc import Iterator
@@ -27,14 +28,13 @@ from browl.jobtypes import ImportResult
 from browl.links import EntityLink
 from browl.loading import dataset_name
 from browl.overview import ReadAnnotations, ReadAxioms
-from browl.rdf import IRI as RDFIRI
-from browl.rdf import OWL, RDF, RDFS, RDFSyntaxError
+from browl.rdf import IRI, OWL, RDF, RDFS, RDFSyntaxError
 from browl.render import FailureKey, Reply, WorkerLostError
 from tests.helpers import LocalRenderer, TestClient, derived_stage, make_app, no_axioms, no_value_annotations
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
-IRI = "http://example.org/onto#A"
+ENTITY_IRI = IRI("http://example.org/onto#A")
 MESSAGE = "The axioms can't be shown just now."
 ANNOTATIONS_MESSAGE = "The annotations can't be shown just now."
 PANEL = {"path": "/onto", "fragment": "A", "panel": "1"}
@@ -50,7 +50,7 @@ def client() -> Iterator[TestClient]:
     """Yield a test client for an app whose Fuseki fails every query, with the entity loaded."""
     app = make_app(httpx2.MockTransport(fuseki_error))
     with TestClient(app) as test_client:
-        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(IRI, EntityType.CLASS)]))
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(ENTITY_IRI, EntityType.CLASS)]))
         test_client.call(app.state.jobs.start)
         test_client.call(app.state.jobs.wait)
         yield test_client
@@ -76,8 +76,8 @@ def test_query_fails(client: TestClient, caplog: pytest.LogCaptureFixture) -> No
     assert ANNOTATIONS_MESSAGE in page.text
     assert "Error 500" not in page.text
     assert sorted(record.getMessage() for record in caplog.records) == [
-        f"Couldn't show the annotations of {IRI}",
-        f"Couldn't show the axioms of {IRI}",
+        f"Couldn't show the annotations of {ENTITY_IRI}",
+        f"Couldn't show the axioms of {ENTITY_IRI}",
     ]
     assert all(record.exc_info is not None for record in caplog.records)
     assert "Error 500: Server Error" in caplog.text
@@ -103,25 +103,25 @@ def test_annotations_fail_alone(
     assert ANNOTATIONS_MESSAGE in page.text
     assert MESSAGE not in page.text
     [record] = caplog.records
-    assert record.getMessage() == f"Couldn't show the annotations of {IRI}"
+    assert record.getMessage() == f"Couldn't show the annotations of {ENTITY_IRI}"
 
 
 def test_axioms_fail_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that the annotations, and their links, still show when the axioms are too many (DESIGN.md §2.8)."""
-    prop = RDFIRI("http://example.org/onto#note")
+    prop = IRI("http://example.org/onto#note")
 
     async def too_many(*args: object) -> ReadAxioms:
         return ReadAxioms(None, too_many=True)
 
     async def fetched(*args: object) -> list[object]:
-        return [(prop, IRIValue(iri=RDFIRI(IRI)))]
+        return [(prop, IRIValue(iri=ENTITY_IRI))]
 
     monkeypatch.setattr(browl.overview, "_read_axioms", too_many)
     monkeypatch.setattr(browl.overview, "fetch_annotations", fetched)
     monkeypatch.setattr(browl.overview, "fetch_value_annotations", no_value_annotations)
     app = make_app()
     with TestClient(app) as test_client:
-        entities = [(IRI, EntityType.CLASS), (prop, EntityType.ANNOTATION_PROPERTY)]
+        entities = [(ENTITY_IRI, EntityType.CLASS), (prop, EntityType.ANNOTATION_PROPERTY)]
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities))
         test_client.call(app.state.jobs.start)
         test_client.call(app.state.jobs.wait)
@@ -133,7 +133,7 @@ def test_axioms_fail_alone(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_frame(no_annotations: None, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check the axioms panel's frame: sections and their lines, the class's implied equivalents linked and marked."""
-    a, b, c, d = (owl.Entity(kind=EntityKind.CLASS, iri=f"{IRI}{name}") for name in ("", "B", "C", "D"))
+    a, b, c, d = (owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{ENTITY_IRI}{name}")) for name in ("", "B", "C", "D"))
 
     async def axioms(*args: object) -> ReadAxioms:
         return ReadAxioms([owl.SubClassOf(sub=a, super=b), owl.EquivalentClasses(members=(a, c))])
@@ -165,7 +165,7 @@ def test_implied_equivalents(
     """Check a class's implied equivalents: on a member that isn't the representative, cut at the cap, or none."""
     monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
     monkeypatch.setattr(browl.overview, "MAX_EQUIVALENTS", cap)
-    a, b, c, d = (f"{IRI}{name}" for name in ("", "B", "C", "D"))
+    a, b, c, d = (f"{ENTITY_IRI}{name}" for name in ("", "B", "C", "D"))
     app = make_app()
     with TestClient(app) as test_client:
         stage = derived_stage([(each, EntityType.CLASS) for each in (a, b, c, d)], equivalence_groups=[[a, c, d]])
@@ -205,7 +205,7 @@ def test_fragment_error(
     assert MESSAGE in page.text
     assert "parse" not in page.text
     [record] = [record for record in caplog.records if record.name == "browl.overview"]
-    assert f"Couldn't show the axioms of {IRI}: \"the OWLAPI couldn't parse the fragment" in record.getMessage()
+    assert f"Couldn't show the axioms of {ENTITY_IRI}: \"the OWLAPI couldn't parse the fragment" in record.getMessage()
     assert len([record for record in caplog.records if record.name == "browl.render_worker"]) == 1  # in full
     assert "FragmentError: the OWLAPI couldn't parse the fragment" in caplog.text
     assert "Detailed logs:" in caplog.text  # the Java exception's, with its parsers' errors
@@ -220,7 +220,7 @@ def test_annotations_unreadable(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Check that a fragment the OWLAPI can't read with its annotations is read again without them, with a note."""
-    axioms = f"<{IRI}> <{RDF}type> <{OWL}Class> .\n<{IRI}> <{RDFS}subClassOf> <{OWL}Thing> .\n"
+    axioms = f"<{ENTITY_IRI}> <{RDF}type> <{OWL}Class> .\n<{ENTITY_IRI}> <{RDFS}subClassOf> <{OWL}Thing> .\n"
 
     async def fetched(*args: object, **kwargs: object) -> Fragment:
         return Fragment(axioms.encode(), b"_:ax <http://exa\n")
@@ -246,7 +246,7 @@ def test_java_error(
     """Check that any other Java exception, here from the conversion, fails only the axioms panel, and is logged."""
 
     async def fetched(*args: object, **kwargs: object) -> Fragment:
-        return Fragment(f"<{IRI}> <{RDF}type> <{OWL}Class> .\n".encode())
+        return Fragment(f"<{ENTITY_IRI}> <{RDF}type> <{OWL}Class> .\n".encode())
 
     def fail(axioms: object) -> None:
         raise jpype.JClass("java.lang.IllegalStateException")("the conversion broke")
@@ -287,12 +287,12 @@ def test_escaped_illegal_iri(no_annotations: None, caplog: pytest.LogCaptureFixt
     """Check that a stored IRI with an escaped illegal character, which Jena writes escaped, fails only the panel."""
 
     def fuseki(request: httpx2.Request) -> httpx2.Response:
-        line = f"<{IRI}> <http://example.org/p> <http://example.org/a\\u0020b> .\n"
+        line = f"<{ENTITY_IRI}> <http://example.org/p> <http://example.org/a\\u0020b> .\n"
         return httpx2.Response(200, text=line, headers={"Content-Type": "application/n-triples"})
 
     app = make_app(httpx2.MockTransport(fuseki))
     with TestClient(app) as test_client:
-        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(IRI, EntityType.CLASS)]))
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(ENTITY_IRI, EntityType.CLASS)]))
         test_client.call(app.state.jobs.start)
         test_client.call(app.state.jobs.wait)
         with caplog.at_level(logging.ERROR, logger="browl.overview"):
@@ -309,7 +309,7 @@ def test_render_failure(no_annotations: None, caplog: pytest.LogCaptureFixture, 
 
     A failed render's panel says it can't be shown. Either is logged with the entity's IRI.
     """
-    line = f"<{IRI}> <{RDFS}subClassOf> <{OWL}Thing> .\n"
+    line = f"<{ENTITY_IRI}> <{RDFS}subClassOf> <{OWL}Thing> .\n"
     calls: list[bytes] = []
 
     class Failing(LocalRenderer):
@@ -326,15 +326,16 @@ def test_render_failure(no_annotations: None, caplog: pytest.LogCaptureFixture, 
     )
     with TestClient(app) as test_client:
         app.state.renderer = Failing()
-        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(IRI, EntityType.CLASS)]))
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(ENTITY_IRI, EntityType.CLASS)]))
         test_client.call(app.state.jobs.start)
         test_client.call(app.state.jobs.wait)
         generation = ready_state(test_client).generation
+        assert generation is not None
         with caplog.at_level(logging.WARNING, logger="browl.overview"):
             page = test_client.get("/_browl/hash", params=PANEL)
     assert page.status_code == 200
     record = [record for record in caplog.records if record.name == "browl.overview"][-1]
-    assert IRI in record.getMessage()
+    assert ENTITY_IRI in record.getMessage()
     if failure == "too-large":
         assert "This entity has too many axioms to show here." in page.text
         assert "too large" in record.getMessage()
@@ -343,7 +344,7 @@ def test_render_failure(no_annotations: None, caplog: pytest.LogCaptureFixture, 
         assert MESSAGE in page.text
         assert "deadline" in record.getMessage() and record.levelname == "ERROR"
         key = FailureKey(
-            generation, IRI, RenderPanel.OVERVIEW
+            generation, ENTITY_IRI, RenderPanel.OVERVIEW
         )  # and again without the annotations, which the line is too
         assert app.state.renderer.failures._strikes == {key: 1, key._replace(without_annotations=True): 1}
         assert len(calls) == 2
@@ -356,7 +357,7 @@ def test_annotated_fragment_loses_worker(
 
     So a crafted annotation that kills its worker hides only the annotations, not the entity's axioms.
     """
-    axioms = f"<{IRI}> <{RDF}type> <{OWL}Class> .\n<{IRI}> <{RDFS}subClassOf> <{OWL}Thing> .\n"
+    axioms = f"<{ENTITY_IRI}> <{RDF}type> <{OWL}Class> .\n<{ENTITY_IRI}> <{RDFS}subClassOf> <{OWL}Thing> .\n"
     annotation = "_:ax <http://example.org/crafted> <http://example.org/x> .\n"
 
     async def fetched(*args: object, **kwargs: object) -> Fragment:
@@ -369,14 +370,14 @@ def test_annotated_fragment_loses_worker(
             return await super().call(request)
 
     monkeypatch.setattr(browl.overview, "fetch_fragment", fetched)
-    renderer = client.app.state.renderer = Killed()  # type: ignore[attr-defined]
+    renderer = client.app.state.renderer = Killed()
     page = client.get("/_browl/hash", params=PANEL)
     assert page.status_code == 200
     assert MESSAGE not in page.text
     assert "owl:Thing" in page.text
     assert "These axioms' annotations can't be shown just now." in page.text
     [key] = renderer.failures._strikes
-    assert (key.iri, key.without_annotations) == (IRI, False)
+    assert (key.iri, key.without_annotations) == (ENTITY_IRI, False)
 
 
 def ready_state(client: TestClient) -> JobState:
@@ -409,10 +410,10 @@ def test_one_generation(no_annotations: None, client: TestClient, monkeypatch: p
     find = browl.lookup._find
     current = client.app.state.jobs.current
 
-    def found_then_newer(*args: object) -> object:
+    def found_then_newer(connection: sqlite3.Connection, path: str, fragment: str | None) -> browl.lookup._Found:
         nonlocal found
         found = True
-        return find(*args)
+        return find(connection, path, fragment)
 
     async def state_now() -> JobState:
         return newer if found else await current()
@@ -461,7 +462,7 @@ def test_default_graphs(
 async def test_failed_query_cancels_other() -> None:
     """Check that when one of the fragment's two first queries fails, the other is cancelled, and the error raised."""
     started, cancelled = asyncio.Event(), asyncio.Event()
-    symmetric = filled_query(browl.axioms._SYMMETRIC, {"$entity": f"<{IRI}>"})
+    symmetric = filled_query(browl.axioms._SYMMETRIC, {"$entity": f"<{ENTITY_IRI}>"})
 
     async def fuseki(request: httpx2.Request) -> httpx2.Response:
         query = urllib.parse.parse_qs((await request.aread()).decode())["query"][0]
@@ -477,7 +478,7 @@ async def test_failed_query_cancels_other() -> None:
 
     async with httpx2.AsyncClient(transport=httpx2.MockTransport(fuseki), base_url="http://fuseki") as http:
         with pytest.raises(SparqlError):
-            await fetch_fragment(FusekiClient(http), "ds", IRI, max_bytes=CONSTRUCT_MAX_BYTES)
+            await fetch_fragment(FusekiClient(http), "ds", ENTITY_IRI, max_bytes=CONSTRUCT_MAX_BYTES)
         assert cancelled.is_set()
 
 
@@ -487,13 +488,13 @@ def test_too_many(no_annotations: None, caplog: pytest.LogCaptureFixture, monkey
 
     def fuseki(request: httpx2.Request) -> httpx2.Response:
         queries.append(request)
-        line = f"<{IRI}> <http://example.org/p> <http://example.org/o> .\n"
+        line = f"<{ENTITY_IRI}> <http://example.org/p> <http://example.org/o> .\n"
         return httpx2.Response(200, text=line, headers={"Content-Type": "application/n-triples"})
 
     monkeypatch.setattr(browl.axioms, "MAX_FRAGMENT_IRIS", 2)
     app = make_app(httpx2.MockTransport(fuseki))
     with TestClient(app) as test_client:
-        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(IRI, EntityType.CLASS)]))
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(ENTITY_IRI, EntityType.CLASS)]))
         test_client.call(app.state.jobs.start)
         test_client.call(app.state.jobs.wait)
         with caplog.at_level(logging.WARNING, logger="browl.overview"):
@@ -503,13 +504,13 @@ def test_too_many(no_annotations: None, caplog: pytest.LogCaptureFixture, monkey
     assert MESSAGE not in page.text
     assert len(queries) == 3  # the fragment's three, not the types query
     [record] = caplog.records
-    assert record.getMessage() == f"Not showing the axioms of {IRI}: the fragment mentions 3 IRIs, more than 2"
+    assert record.getMessage() == f"Not showing the axioms of {ENTITY_IRI}: the fragment mentions 3 IRIs, more than 2"
 
 
 def test_panel_json() -> None:
     """Check that a panel's axioms serialize with their fields, which typing them as the base `Axiom` would drop."""
-    a, b = (owl.Entity(kind=EntityKind.CLASS, iri=f"{IRI}{name}") for name in "12")
-    groups = frame_groups([owl.SubClassOf(sub=a, super=b)], a.iri, [f"{IRI}3"], str)
+    a, b = (owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{ENTITY_IRI}{name}")) for name in "12")
+    groups = frame_groups([owl.SubClassOf(sub=a, super=b)], a.iri, [IRI(f"{ENTITY_IRI}3")], str)
     panel = browl.overview.AxiomsPanel(groups=groups)
     adapter = TypeAdapter(browl.overview.AxiomsPanel)
     assert adapter.validate_json(adapter.dump_json(panel)) == panel
@@ -517,11 +518,15 @@ def test_panel_json() -> None:
 
 def test_overview_json() -> None:
     """Check that the Overview tab's data round-trips through JSON: both panels, and its links."""
-    group = AnnotationGroup(property=RDFIRI(f"{IRI}p"), values=(IRIValue(iri=RDFIRI(IRI)),))
+    prop = IRI(f"{ENTITY_IRI}p")
+    group = AnnotationGroup(property=prop, values=(IRIValue(iri=ENTITY_IRI),))
     overview = browl.overview.Overview(
         annotations=browl.overview.AnnotationsPanel(groups=[group]),
         axioms=browl.overview.AxiomsPanel(groups=None, too_many=True),
-        links={IRI: EntityLink(IRI, "A", "/onto#A"), f"{IRI}p": EntityLink(f"{IRI}p", f"{IRI}p", None)},
+        links={
+            ENTITY_IRI: EntityLink(ENTITY_IRI, "A", "/onto#A"),
+            prop: EntityLink(prop, prop, None),
+        },
     )
     assert browl.overview.Overview.model_validate_json(overview.model_dump_json()) == overview
 
@@ -529,7 +534,7 @@ def test_overview_json() -> None:
 def test_panels_checked() -> None:
     """Check that the panels' models validate their data and are frozen."""
     with pytest.raises(ValidationError):
-        browl.overview.AnnotationsPanel(groups=["not a group"])
+        browl.overview.AnnotationsPanel.model_validate({"groups": ["not a group"]})
     panel = browl.overview.AxiomsPanel(groups=None)
     with pytest.raises(ValidationError):
         panel.too_many = True  # type: ignore[misc]

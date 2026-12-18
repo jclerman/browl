@@ -265,7 +265,7 @@ def load_settings() -> Settings:
     Raises:
         pydantic.ValidationError: A setting is missing or invalid.
     """
-    settings = Settings()  # type: ignore[call-arg]  # required fields come from the environment
+    settings = Settings()
     if settings.auth_disabled:
         logger.warning("AUTH_DISABLED is true: authentication is OFF. Never use this setting in production.")
     if settings.sandbox_socket is None:

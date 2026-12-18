@@ -38,7 +38,7 @@ def sign_in_as(client: TestClient, data_dir: Path, email: str) -> None:
 
 def store(client: TestClient) -> AdminStore:
     """Return the app's admin store."""
-    app: FastAPI = client.app  # type: ignore[assignment]
+    app: FastAPI = client.app
     result: AdminStore = app.state.admins
     return result
 

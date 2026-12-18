@@ -8,7 +8,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +19,7 @@ import browl.axioms
 import browl.render
 from browl import owl
 from browl.enums import EntityKind, RenderPanel
+from browl.rdf import IRI
 from browl.render import (
     STRIKES,
     WORKER_ENVIRONMENT,
@@ -252,6 +253,7 @@ async def test_deadline(started: list[RenderPool], robot_jar: Path, slow: str) -
     """
     deadline_s = 1.5
     pool = await start(started, pool_of(robot_jar, size=2, deadline_s=deadline_s))
+    render: Callable[[], Awaitable[object]]  # the two renders return different types; only their failures matter
     if slow == "java":
         key = KEY
         render = lambda: pool.entity_axioms(key, annotated(SLOW_JAVA), f"{NS}A")  # noqa: E731
@@ -415,8 +417,8 @@ class Stub(Renderer):
 async def test_shared_render() -> None:
     """Check that requests for one key at once share its render, which a request cancelled leaves to the others."""
     axiom = owl.SubClassOf(
-        sub=owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}A"),
-        super=owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}B"),
+        sub=owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{NS}A")),
+        super=owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{NS}B")),
     )
     renderer = Stub(OverviewReply(axioms=[axiom]))
     first, second, cancelled = (asyncio.create_task(renderer.entity_axioms(KEY, SMALL, f"{NS}A")) for _ in range(3))

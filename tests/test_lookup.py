@@ -15,7 +15,7 @@ from starlette.requests import Request
 
 import browl.lookup
 import browl.pages
-from browl.derived import NotCurrentError, read_meta
+from browl.derived import Meta, NotCurrentError, read_meta
 from browl.enums import EntityType, JobStage
 from browl.jobs import JobState
 from browl.lookup import request_path
@@ -551,7 +551,12 @@ def test_hash_script_contract(client: TestClient) -> None:
 def test_meta_read_for_home_only(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that the meta is read only for the home page, the one page that shows it."""
     reads: list[None] = []
-    monkeypatch.setattr(browl.lookup, "read_meta", lambda connection: reads.append(None) or read_meta(connection))
+
+    def counted_read_meta(connection: sqlite3.Connection) -> Meta:
+        reads.append(None)
+        return read_meta(connection)
+
+    monkeypatch.setattr(browl.lookup, "read_meta", counted_read_meta)
     for path in ("/other.org/y", "/other.org/x", iri_link("urn:example:fallback"), "/other.org/vocab"):
         assert client.get(path).status_code == 200
     assert reads == []

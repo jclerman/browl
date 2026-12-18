@@ -16,6 +16,7 @@ import browl.trees
 from browl.enums import EntityType, JobStage
 from browl.hierarchy import CHILD_PAGE, child_index, node_ids, read_children, read_node
 from browl.pages import TREES
+from browl.rdf import IRI
 from tests.helpers import TestClient, connect, derived_stage, make_app, make_settings
 
 pytestmark = pytest.mark.usefixtures("data_dir")
@@ -24,7 +25,7 @@ EX = "http://example.org/"
 SUB_CLASS = "http://www.w3.org/2000/01/rdf-schema#subClassOf"
 SUB_PROPERTY = "http://www.w3.org/2000/01/rdf-schema#subPropertyOf"
 EQUIVALENT = "http://www.w3.org/2002/07/owl#equivalentClass"
-THING = "http://www.w3.org/2002/07/owl#Thing"
+THING = IRI("http://www.w3.org/2002/07/owl#Thing")
 KIDS = CHILD_PAGE * 5 // 2
 """How many children `Big` has: two and a half pages, 1,250."""
 NOTES = CHILD_PAGE + 20
@@ -33,9 +34,9 @@ NOTES = CHILD_PAGE + 20
 TREE = "/_browl/tree/classes"
 
 
-def ex(name: str) -> str:
+def ex(name: str) -> IRI:
     """Return the IRI of a name in `EX`."""
-    return f"{EX}{name}"
+    return IRI(f"{EX}{name}")
 
 
 def kid(number: int) -> str:
@@ -279,7 +280,7 @@ def test_links_name_nodes_shown_open(client: TestClient) -> None:
 
     IRIs no node has, and open nodes under a closed one, are left out.
     """
-    response = client.get(TREE, params=opened("Same", "Nope", "Alias", "Left", "Right", "Deep", "Top"))
+    response = client.get(TREE, params=tuple(opened("Same", "Nope", "Alias", "Left", "Right", "Deep", "Top")))
     for name in ("Same", "Nope", "Deep"):
         assert urllib.parse.quote(ex(name), safe="") not in response.text
     found = Tree(response.text)
@@ -384,7 +385,7 @@ def test_fragment_opens_open_children(client: TestClient) -> None:
 )
 def test_not_found(client: TestClient, params: list[tuple[str, str]]) -> None:
     """Check that a missing or unknown node, a repeated parameter, or an offset past the last, is a 404."""
-    assert client.get(TREE, params=params).status_code == 404
+    assert client.get(TREE, params=tuple(params)).status_code == 404
 
 
 def test_long_at(client: TestClient) -> None:
@@ -563,7 +564,7 @@ def test_fragment_paged(client: TestClient) -> None:
 def test_fragment_second_page(client: TestClient) -> None:
     """Check that a fragment from an offset links to the page after it, in place and without JS."""
     params = [("node", ex("Big")), ("at", "t-1-0"), *opened("Top"), ("offset", "500")]
-    found = Tree(client.get(TREE, params=params).text)
+    found = Tree(client.get(TREE, params=tuple(params)).text)
     more = found.items[-1]
     assert more.text == "Show the remaining 250 (1,001–1,250)"
     assert query(more.load or "") == [("node", ex("Big")), ("at", "t-1-0"), *opened("Top"), ("offset", "1000")]
@@ -640,7 +641,7 @@ def test_offset_past_last_not_read(
         raise AssertionError("read")
 
     monkeypatch.setattr(browl.trees, "read_children", read_children)
-    assert client.get(TREE, params=params).status_code == 404
+    assert client.get(TREE, params=tuple(params)).status_code == 404
 
 
 @pytest.mark.parametrize(("most", "left", "right"), [(5, "false", "false"), (6, "true", "false"), (8, "true", "true")])
@@ -657,7 +658,7 @@ def test_most_shown_in_fragment(client: TestClient, monkeypatch: pytest.MonkeyPa
     """Check that `MAX_SHOWN` bounds a fragment too, its nodes counted from its own."""
     monkeypatch.setattr(browl.trees, "MAX_SHOWN", 4)
     params = [("node", ex("Top")), ("at", "t-1"), *opened("Top", "Left", "Right")]
-    found = Tree(client.get(TREE, params=params).text)
+    found = Tree(client.get(TREE, params=tuple(params)).text)
     assert found.shown() == [
         (0, "Big"),
         (0, "Left"),

@@ -2,6 +2,7 @@
 
 import errno
 import gzip
+import io
 import random
 from pathlib import Path
 
@@ -64,7 +65,8 @@ def test_gzipped_file_closed(tmp_path: Path) -> None:
     assert isinstance(file, gzip.GzipFile)
     raw = file.fileobj
     file.close()
-    assert raw is not None and raw.closed
+    assert isinstance(raw, io.IOBase)
+    assert raw.closed
 
 
 @pytest.mark.parametrize("size", [1, 7777, 1 << 20, len(DATA)])

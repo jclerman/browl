@@ -68,12 +68,12 @@ SAME_SITE = {"Sec-Fetch-Site": "same-origin"}
 EX = "http://example.org/"
 SUB_CLASS = f"{RDFS}subClassOf"
 EQUIVALENT = "http://www.w3.org/2002/07/owl#equivalentClass"
-LABEL = f"{RDFS}label"
+LABEL = IRI(f"{RDFS}label")
 OPENAPI_SNAPSHOT = Path(__file__).parent / "data" / "api-openapi.json"
 """The API's OpenAPI schema as `api/v1/openapi.json` serves it, but its version; `test_openapi_snapshot` checks it."""
 UPDATE_SNAPSHOT = "UPDATE_API_SNAPSHOT"
 """Set to 1 to have `test_openapi_snapshot` write the served schema to `OPENAPI_SNAPSHOT` rather than check it."""
-HASH = f"{EX}vocab#H"
+HASH = IRI(f"{EX}vocab#H")
 """A hash IRI, at /vocab#H."""
 SHARED = ("http://other.org/y", "https://other.org/y")
 """The `http` and `https` forms of an IRI, which share the URL /other.org/y."""
@@ -104,9 +104,9 @@ def kebab(name: str) -> str:
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", name).replace("_", "-").lower()
 
 
-def ex(name: str) -> str:
+def ex(name: str) -> IRI:
     """Return the IRI of a name in `EX`."""
-    return f"{EX}{name}"
+    return IRI(f"{EX}{name}")
 
 
 ENTITIES = [
@@ -135,7 +135,7 @@ EDGES = [
     (ex("d2"), f"{RDFS}subPropertyOf", ex("d")),
     (ex("subnote"), f"{RDFS}subPropertyOf", ex("note")),
 ]
-NAMES = {
+NAMES: dict[str, tuple[str | None, str | None]] = {
     ex("Top"): ("Heart", "ex:Top"),
     ex("Left"): ("Heart wall", None),
     ex("Right"): ("Right", None),
@@ -520,8 +520,8 @@ def test_loading(client: TestClient, app: FastAPI, monkeypatch: pytest.MonkeyPat
 
 def test_derived_not_current(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a derived database that isn't current yet gets 503 in JSON, not the "loading" page."""
-    client.app.state.derived.close()  # type: ignore[attr-defined]
-    monkeypatch.setattr(client.app.state.derived, "keys", {"other": "keys"})  # type: ignore[attr-defined]
+    client.app.state.derived.close()
+    monkeypatch.setattr(client.app.state.derived, "keys", {"other": "keys"})
     response = client.get(f"{API}/entity", params={"iri": HASH})
     assert response.status_code == 503
     assert response.headers["Retry-After"] == str(RETRY_AFTER_S)
@@ -979,7 +979,7 @@ def overview(monkeypatch: pytest.MonkeyPatch) -> None:
         hash_, top = (owl.Entity(kind=EntityKind.CLASS, iri=iri) for iri in (HASH, ex("Top")))
         part = owl.Entity(kind=EntityKind.OBJECT_PROPERTY, iri=ex("p"))
         note = owl.Annotation(
-            property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{RDFS}comment"),
+            property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(f"{RDFS}comment")),
             value=owl.Literal(lexical="why", datatype=XSD_STRING),
         )
         return ReadAxioms(
@@ -996,7 +996,7 @@ def overview(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 RDF_LANG = "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString"
-XSD_STRING = "http://www.w3.org/2001/XMLSchema#string"
+XSD_STRING = IRI("http://www.w3.org/2001/XMLSchema#string")
 
 
 def test_annotations(client: TestClient, overview: None) -> None:
@@ -1074,7 +1074,7 @@ def test_annotations_iri_value(client: TestClient, monkeypatch: pytest.MonkeyPat
     """Check that an IRI-valued annotation is given by its IRI, which `entities` names."""
 
     async def annotations(*args: object) -> list[object]:
-        return [(IRI(f"{RDFS}seeAlso"), IRIValue(iri=IRI(ex("Top"))))]
+        return [(IRI(f"{RDFS}seeAlso"), IRIValue(iri=ex("Top")))]
 
     monkeypatch.setattr(browl.overview, "fetch_annotations", annotations)
     monkeypatch.setattr(browl.overview, "fetch_value_annotations", no_value_annotations)
@@ -1122,7 +1122,7 @@ def test_axioms_nary_once(client: TestClient, monkeypatch: pytest.MonkeyPatch) -
     """Check that an axiom the frame shows on several lines is in its section once, with its annotations."""
     hash_, top, other = (owl.Entity(kind=EntityKind.CLASS, iri=iri) for iri in (HASH, ex("Top"), ex("Other")))
     note = owl.Annotation(
-        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{RDFS}comment"),
+        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(f"{RDFS}comment")),
         value=owl.Literal(lexical="why", datatype=XSD_STRING),
     )
     axiom = owl.EquivalentClasses(members=(hash_, top, other), annotations=(note,))
@@ -1141,7 +1141,7 @@ def test_axioms_nary_once(client: TestClient, monkeypatch: pytest.MonkeyPatch) -
 def note(text: str) -> owl.Annotation:
     """Return an `rdfs:comment` annotation."""
     return owl.Annotation(
-        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{RDFS}comment"),
+        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(f"{RDFS}comment")),
         value=owl.Literal(lexical=text, datatype=XSD_STRING),
     )
 
@@ -1288,9 +1288,11 @@ def test_no_node(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_page_upper_bound(client: TestClient) -> None:
     """Check that a page past `MAX_PAGE` is refused, on every paged route."""
-    for route, params in [("entity/children", {"iri": ex("Top")}), ("tree/classes/roots", {}), ("individuals", {}),
-                          ("class/individuals", {"iri": ex("Top")}), ("entity/usage", {"iri": HASH}),
-                          ("search", {"q": "x"})]:  # fmt: skip
+    paged: list[tuple[str, dict[str, str]]] = [
+        ("entity/children", {"iri": ex("Top")}), ("tree/classes/roots", {}), ("individuals", {}),
+        ("class/individuals", {"iri": ex("Top")}), ("entity/usage", {"iri": HASH}), ("search", {"q": "x"}),
+    ]  # fmt: skip
+    for route, params in paged:
         assert error(client, route, 400, page=MAX_PAGE + 1, **params)[0]["loc"] == ["query", "page"]
     assert "past the last" in error(client, "individuals", 404, page=MAX_PAGE)
 
@@ -1339,8 +1341,8 @@ def usage(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
             raise PageNotFoundError(page)
         top, hash_ = (owl.Entity(kind=EntityKind.CLASS, iri=each) for each in (ex("Top"), HASH))
         axiom = owl.SubClassOf(sub=top, super=hash_)
-        group = UsageGroup(subject=IRI(ex("Top")), axioms=[axiom], usages=60)
-        links = {ex("Top"): browl.links.EntityLink(ex("Top"), "Heart", "/Top")}
+        group = UsageGroup(subject=ex("Top"), axioms=[axiom], usages=60)
+        links: dict[str, browl.links.EntityLink] = {ex("Top"): browl.links.EntityLink(ex("Top"), "Heart", "/Top")}
         return UsageTab(count=61, page=page, pages=1, groups=[group], subjects=2, links=links)
 
     monkeypatch.setattr(browl.api, "read_usage_tab", read)
@@ -1555,7 +1557,7 @@ def test_clear_caches(secured: TestClient, data_dir: Path, monkeypatch: pytest.M
     """Check that an admin, by session from this site or by token, clears the page cache and the failure record."""
     cleared: list[None] = []
     monkeypatch.setattr(browl.api, "clear_page_cache", lambda _: cleared.append(None))
-    failures = secured.app.state.renderer.failures  # type: ignore[attr-defined]
+    failures = secured.app.state.renderer.failures
     key = FailureKey(1, HASH, RenderPanel.OVERVIEW)
 
     def clear(headers: dict[str, str] | None = None) -> int:

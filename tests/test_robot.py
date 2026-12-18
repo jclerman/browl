@@ -413,6 +413,7 @@ async def test_output_written_to_outbox(
     fake_java(tmp_path, monkeypatch, f'{OUTPUT_ARG}; echo "$out" > "$out"')
     context = job(make_settings(where), Reasoner.ELK, upload(data_dir, "ok.ofn"))
     await reasoning_stage(context)
+    assert context.upload is not None and context.reasoned is not None
     assert context.reasoned == context.upload.with_name(REASONED)
     written = Path(context.reasoned.read_text().strip())
     assert written.parent == outbox_dir(data_dir)
@@ -536,6 +537,7 @@ def test_app_runs_stage(
 async def test_success(java: None, settings: Settings, data_dir: Path, tmp_path: Path, reasoner: Reasoner) -> None:
     """Check that a reasoned ontology replaces the upload as the one served, with inferred parents."""
     context = await reason(settings, data_dir, "ok.ofn", reasoner)
+    assert context.upload is not None and context.reasoned is not None
     assert context.reasoned == context.ontology == context.upload.with_name(REASONED)
     assert not list(outbox_dir(data_dir).iterdir())
     assert context.sha256 == {REASONED: hashlib.sha256(context.reasoned.read_bytes()).hexdigest()}  # for its download
@@ -546,6 +548,7 @@ async def test_materialize_and_shortcuts(java: None, settings: Settings, data_di
     """Check reasoning's result: materialized restrictions added, shortcuts removed, all else and equivalences kept."""
     settings = make_settings({"ROBOT_JAR": str(find_robot_jar()), "MATERIALIZE_PROPERTIES": [f"{NS}part_of"]})
     context = await reason(settings, data_dir, "shortcuts.ofn")
+    assert context.reasoned is not None
     some = "SubClassOf({} ObjectSomeValuesFrom({} {}))".format
     assert await axioms(context.reasoned, NS, settings, tmp_path) == {
         "SubClassOf(A B)",
@@ -619,9 +622,10 @@ async def test_reasons_over_converted(java: None, jena_home: Path, data_dir: Pat
     settings = make_settings({"ROBOT_JAR": str(find_robot_jar()), "JENA_HOME": str(jena_home)})
     context = JobContext(1, settings, Reasoner.ELK, upload(data_dir, "ok.ofn"))
     await imports_stage(context)
-    assert context.converted is not None
+    assert context.converted is not None and context.upload is not None
     context.upload.unlink()  # only the converted file is read from here on
     await reasoning_stage(context)
+    assert context.reasoned is not None
     assert context.reasoned == context.ontology
     assert "SubClassOf(Dog Pet)" in await axioms(context.reasoned, "http://example.org/s2/", settings, tmp_path)
 

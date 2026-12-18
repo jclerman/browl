@@ -22,7 +22,7 @@ from browl.page_cache import MAX_CACHED_PAGE_BYTES, CachedPage, cached_page, pag
 from browl.pages import NO_LINK, PANEL_HEADERS, OntologyLink, PageFrame
 from browl.render import NoWorkerError
 from browl.usage_tab import PageNotFoundError, UsageTab
-from tests.helpers import AUTH_ON, TestClient, make_app, session_cookie
+from tests.helpers import AUTH_ON, SEED_ADMIN, TestClient, make_app, session_cookie
 from tests.test_lookup import ENTITIES, iri_link, run
 
 pytestmark = pytest.mark.usefixtures("data_dir")
@@ -48,7 +48,7 @@ def client(app: FastAPI) -> Iterator[TestClient]:
 
 def info(client: TestClient) -> CacheInfo:
     """Return the page cache's statistics."""
-    return client.app.state.page_cache.cache_info()  # type: ignore[attr-defined,no-any-return]
+    return client.app.state.page_cache.cache_info()
 
 
 @pytest.fixture
@@ -134,7 +134,7 @@ def test_roles(data_dir: Path) -> None:
     with TestClient(app) as client:
         run(client, app)
         pages = {}
-        for email in (None, "someone@example.org", AUTH_ON["SEED_ADMINS"][0]):
+        for email in (None, "someone@example.org", SEED_ADMIN):
             client.cookies.clear()
             if email is not None:
                 client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, email))
@@ -257,7 +257,7 @@ def test_not_cached_individual_types(data_dir: Path, monkeypatch: pytest.MonkeyP
 
 def test_not_cached_no_worker(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a page whose axioms found no render worker free isn't cached."""
-    renderer = client.app.state.renderer  # type: ignore[attr-defined]
+    renderer = client.app.state.renderer
     monkeypatch.setattr(renderer, "entity_axioms", fail_with(NoWorkerError("no worker free")))
     assert client.get(ENTITY).status_code == 200
     assert info(client).currsize == 0
@@ -325,7 +325,7 @@ def test_not_cached_poll_past_last(client: TestClient, monkeypatch: pytest.Monke
 
 def test_not_cached_too_large(client: TestClient) -> None:
     """Check that a page over the per-page cap, with its headers, isn't kept but is counted, and one of that size is."""
-    cache = client.app.state.page_cache  # type: ignore[attr-defined]
+    cache = client.app.state.page_cache
     client.get(ENTITY)
     size = cache.currbytes
     assert size > len(client.get(ENTITY).content)
@@ -358,8 +358,8 @@ def test_not_cached_gated(data_dir: Path) -> None:
 def test_latest_generation(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that the home page is cached apart for the latest job, as it leaves out a newer job's counts."""
     client.get("/onto")
-    jobs = client.app.state.jobs  # type: ignore[attr-defined]
-    state: JobState = client.call(jobs.current)  # type: ignore[union-attr]
+    jobs = client.app.state.jobs
+    state: JobState = client.call(jobs.current)
     assert state.generation is not None
     newer = dataclasses.replace(state, generation=state.generation + 1)
 
@@ -409,7 +409,7 @@ def test_stats_route(client: TestClient) -> None:
     client.get(ENTITY)
     client.get(ENTITY)
     response = client.get("/_browl/api/v1/caches")
-    size = client.app.state.page_cache.currbytes  # type: ignore[attr-defined]
+    size = client.app.state.page_cache.currbytes
     stats = {
         "kind": "page",
         "name": "page",

@@ -261,7 +261,7 @@ async def test_usages_match_owlapi(store: UsageStore, ntriples: bytes, settings:
     expected = owlapi_usages(ntriples, described, subjects)
     for iri in iris:
         usages = await read_usages(store, iri)
-        found = []
+        found: list[str] = []
         for usage in usages:
             closure = usage.root is not None and usage.root.kind != UsageRootKind.ASSERTION
             axioms_found = parsed(await usage_triples(store, iri, usage), closure)

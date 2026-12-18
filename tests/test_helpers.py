@@ -209,8 +209,8 @@ TRIPLE = f"<{helpers.EX}A> <{helpers.EX}p> <{helpers.EX}B> .\n"
     [
         render_worker.OverviewRequest(ntriples=TRIPLE, iri=f"{helpers.EX}A"),
         *(
-            render_worker.UsageRequest(
-                **{"subject": "", "general": "", field: TRIPLE}, iri=f"{helpers.EX}A", subjects={}
+            render_worker.UsageRequest(subject="", general="", iri=f"{helpers.EX}A", subjects={}).model_copy(
+                update={field: TRIPLE}
             )
             for field in ("subject", "general", "annotations", "assertions")
         ),

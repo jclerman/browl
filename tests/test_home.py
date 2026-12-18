@@ -5,7 +5,8 @@ import dataclasses
 import logging
 import re
 import sqlite3
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
+from typing import TypedDict, Unpack
 
 import httpx2
 import pytest
@@ -13,7 +14,7 @@ from fastapi import FastAPI
 
 import browl.home
 import browl.overview
-from browl.annotations import IRIValue, LiteralValue
+from browl.annotations import AnnotationValue, IRIValue, LiteralValue
 from browl.derived import derived_path, read_type_counts
 from browl.enums import EntityType, JobStage, Reasoner
 from browl.fuseki import SparqlError
@@ -83,7 +84,7 @@ def _then(stage: StageFunction, change: Callable[[sqlite3.Connection], object]) 
     return changed
 
 
-def _with_rows(stage: StageFunction, table: str, rows: dict[str, object]) -> StageFunction:
+def _with_rows(stage: StageFunction, table: str, rows: Mapping[str, object]) -> StageFunction:
     """Return the stage with these (key, value) rows in a two-column table after it runs, as a hook would write them."""
     return _then(stage, lambda connection: connection.executemany(f"INSERT INTO {table} VALUES (?, ?)", rows.items()))
 
@@ -136,7 +137,15 @@ def panel_of(text: str, name: str) -> str:
     return text[text.index(f'<h2 id="{name}-heading">') :].split("</section>")[0]
 
 
-def with_state(client: TestClient, monkeypatch: pytest.MonkeyPatch, **changes: object) -> None:
+class _StateChanges(TypedDict, total=False):
+    """The `JobState` fields that `with_state` changes."""
+
+    generation: int
+    triples: int
+    imports: tuple[ImportResult, ...]
+
+
+def with_state(client: TestClient, monkeypatch: pytest.MonkeyPatch, **changes: Unpack[_StateChanges]) -> None:
     """Make the app's job state the current one with these changes, e.g. the imports the loading stage would record."""
     state: JobState = client.call(client.app.state.jobs.current)
     changed = dataclasses.replace(state, **changes)
@@ -492,7 +501,7 @@ def test_imports_folded(
 def test_annotations_folded(app: FastAPI, monkeypatch: pytest.MonkeyPatch, values: int) -> None:
     """Check that the home page folds an ontology annotation's many values, as an entity page does."""
 
-    async def fetched(*args: object) -> list[object]:
+    async def fetched(*args: object) -> list[tuple[IRI, AnnotationValue]]:
         return literals(f"{RDFS}comment", (f"c{i}" for i in range(values)))
 
     monkeypatch.setattr(browl.overview, "fetch_annotations", fetched)
@@ -510,7 +519,7 @@ def test_any_uri_linked(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     """
     homepage, license_ = "http://uberon.org", "http://creativecommons.org/licenses/by/3.0/"
 
-    async def fetched(*args: object) -> list[object]:
+    async def fetched(*args: object) -> list[tuple[IRI, AnnotationValue]]:
         return [
             (IRI(f"{FOAF}homepage"), LiteralValue(lexical=homepage, datatype=IRI(f"{XSD}anyURI"))),
             (IRI(f"{DCTERMS}license"), IRIValue(iri=IRI(license_))),
@@ -536,7 +545,7 @@ def annotations_order(app: FastAPI, monkeypatch: pytest.MonkeyPatch, properties:
     They're declared annotation properties, so none is left out.
     """
 
-    async def fetched(*args: object) -> list[object]:
+    async def fetched(*args: object) -> list[tuple[IRI, AnnotationValue]]:
         return [pair for iri in properties for pair in literals(iri, [iri])]
 
     monkeypatch.setattr(browl.overview, "fetch_annotations", fetched)

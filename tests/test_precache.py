@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 import urllib.parse
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -50,7 +50,7 @@ from browl.precache.keys import build_keys
 from browl.precache.search import search
 from browl.precache.stage import HOOKS, build, pre_cache, pre_caching_stage, rebuild, remove_previous
 from browl.precache.values import annotation_values
-from browl.rdf import RDFS
+from browl.rdf import IRI, RDFS
 from browl.settings import Settings
 from tests.conftest import DATA
 from tests.helpers import (
@@ -305,7 +305,7 @@ async def test_stage_skipped_without_ontology(settings: Settings) -> None:
                 f'<{EX}b>\t{DCTERMS_TITLE}\t"B"\t\n<{EX}a>\t{VERSION_IRI}\t<{EX}a/1>\t\n'
                 f'<{EX}c>\t{DCTERMS_TITLE}\t"C"\t\n<{EX}b>\t{VERSION_INFO}\t"b"\t\n'
             ),
-            OntologyHeader(f"{EX}a", f"{EX}a/1"),
+            OntologyHeader(IRI(f"{EX}a"), IRI(f"{EX}a/1")),
             f"declares 3 ontology IRIs; taking '{EX}a', not ['{EX}b', '{EX}c']",
         ),
         (
@@ -313,7 +313,7 @@ async def test_stage_skipped_without_ontology(settings: Settings) -> None:
                 f"<{ONTOLOGY}>\t{VERSION_IRI}\t<{EX}v2>\t\n<{ONTOLOGY}>\t{VERSION_IRI}\t<{EX}v1>\t\n"
                 f'<{ONTOLOGY}>\t{VERSION_IRI}\t"v0"\t\n'
             ),
-            OntologyHeader(ONTOLOGY, f"{EX}v1"),
+            OntologyHeader(ONTOLOGY, IRI(f"{EX}v1")),
             "several version IRIs",
         ),
         (
@@ -394,7 +394,7 @@ async def test_ontology_header_limits(
     rows = "".join(f"<{EX}{name}>\t\t\t\n" for name in "dcba")
     async with fuseki(f"{HEADER}{rows}{END}") as http:
         with caplog.at_level(logging.WARNING, logger="browl.precache"):
-            assert await ontology_header(FusekiClient(http), "gen-1", settings) == OntologyHeader(f"{EX}a")
+            assert await ontology_header(FusekiClient(http), "gen-1", settings) == OntologyHeader(IRI(f"{EX}a"))
     assert f"declares 4 ontology IRIs; taking '{EX}a', not ['{EX}b', '{EX}c'] …" in caplog.text
     async with fuseki(f"{HEADER}{rows}<{EX}e>\t\t\t\n{END}") as http:
         with pytest.raises(StageError, match=r"^the ontology header query returned more than 4 rows$"):
@@ -545,7 +545,7 @@ async def test_runner_cleanup_after_ready(settings: Settings) -> None:
             raise SparqlError("Fuseki answered 500: boom")
 
     async with fuseki() as http:
-        stages = {
+        stages: dict[JobStage, Callable[[JobContext], Awaitable[None]]] = {
             JobStage.IMPORTS: upload_stage,
             JobStage.PRE_CACHING: functools.partial(pre_caching_stage, http=http, hooks=[flaky]),
         }
@@ -728,7 +728,10 @@ async def test_ontology_header_on_real_fuseki(fuseki_url: str, settings: Setting
 """
     async with httpx2.AsyncClient(base_url=fuseki_url, timeout=60) as http:
         name = dataset_name(await new_dataset(http))
-        datasets = [(name, [(None, own), (f"{EX}a-imported", imported)]), (f"{name}-radlex", [(None, radlex)])]
+        datasets: list[tuple[str, list[tuple[str | None, str]]]] = [
+            (name, [(None, own), (f"{EX}a-imported", imported)]),
+            (f"{name}-radlex", [(None, radlex)]),
+        ]
         try:
             for dataset, graphs in datasets:
                 if dataset != name:  # new_dataset made that one
@@ -744,10 +747,10 @@ async def test_ontology_header_on_real_fuseki(fuseki_url: str, settings: Setting
                     response.raise_for_status()
             sparql = FusekiClient(http)
             assert await ontology_header(sparql, name, settings) == OntologyHeader(
-                f"{EX}main", f"{EX}main/1", "Main", "1.0"
+                IRI(f"{EX}main"), IRI(f"{EX}main/1"), "Main", "1.0"
             )
             header = await ontology_header(sparql, f"{name}-radlex", settings)
-            assert header == OntologyHeader("http://radlex.org/RID/", None, "RadLex radiology ontology", "4.4-dev")
+            assert header == OntologyHeader(IRI("http://radlex.org/RID/"), None, "RadLex radiology ontology", "4.4-dev")
         finally:
             for dataset, _ in datasets:
                 await http.delete(f"/$/datasets/{dataset}")
@@ -1420,7 +1423,7 @@ def test_restart_without_ready_generation(settings: Settings) -> None:
         assert not app.state.usage_tables.building(2)
     JobStore(settings.data_dir / STATE_DB).write(READY)
     with TestClient(make_app(fuseki.transport, usage_tables=True)) as client:
-        assert not client.app.state.usage_tables.building(2)  # type: ignore[attr-defined]
+        assert not client.app.state.usage_tables.building(2)
     assert fuseki.requests == []
     assert usage_files(settings) == []
 

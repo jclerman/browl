@@ -44,10 +44,10 @@ STARTUP_S = 10.0
 """How long the runner, started as a subprocess, gets to start serving."""
 
 
-async def sandboxed(socket: Path, script: str, **kwargs: object) -> tuple[browl.process.Completed, list[str]]:
+async def sandboxed(socket: Path, script: str, timeout_s: float = 10) -> tuple[browl.process.Completed, list[str]]:
     """Run a shell script through the sandbox, returning how it ended and its output lines."""
     lines: list[str] = []
-    completed = await run_process(["sh", "-c", script], lines.append, sandbox=socket, **{"timeout_s": 10, **kwargs})
+    completed = await run_process(["sh", "-c", script], lines.append, sandbox=socket, timeout_s=timeout_s)
     return completed, lines
 
 

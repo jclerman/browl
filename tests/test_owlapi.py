@@ -1,6 +1,7 @@
 """Tests for the OWLAPI bridge: parsing fragments."""
 
 from pathlib import Path
+from typing import Any
 
 import jpype
 import pytest
@@ -42,7 +43,7 @@ def test_parse_fragment() -> None:
 def test_fragment_released() -> None:
     """Check that each fragment gets a fresh manager, from which it's removed after use."""
 
-    def parse() -> tuple[object, int]:
+    def parse() -> tuple[Any, int]:  # the manager is a Java object, which is Any (JPype)
         with owlapi.ntriples_ontology(FRAGMENT) as ontology:
             manager = ontology.getOWLOntologyManager()
             assert manager.getOntologies().size() == 1

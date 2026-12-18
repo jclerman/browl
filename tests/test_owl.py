@@ -1,5 +1,7 @@
 """Tests for the tree of OWL nodes: their tokens and text, JSON round trips, walks, and the axioms template's HTML."""
 
+from collections.abc import Mapping, Sequence
+
 import pytest
 from markupsafe import Markup
 from pydantic import TypeAdapter
@@ -9,16 +11,16 @@ from browl.enums import AxiomTokenKind, EntityKind
 from browl.links import EntityLink, no_link
 from browl.owl import Token
 from browl.pages import MAX_IRI_CHARS, MAX_LITERAL_CHARS, templates
-from browl.rdf import OWL, RDF, RDFS, XSD, XSD_STRING
+from browl.rdf import IRI, OWL, RDF, RDFS, XSD, XSD_STRING
 
 NS = "http://example.org/"
-A, B, C = (owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}{name}") for name in "ABC")
-P, Q = (owl.Entity(kind=EntityKind.OBJECT_PROPERTY, iri=f"{NS}{name}") for name in "pq")
-D = owl.Entity(kind=EntityKind.DATA_PROPERTY, iri=f"{NS}d")
-IND_I, IND_J = (owl.Entity(kind=EntityKind.NAMED_INDIVIDUAL, iri=f"{NS}{name}") for name in "ij")
+A, B, C = (owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{NS}{name}")) for name in "ABC")
+P, Q = (owl.Entity(kind=EntityKind.OBJECT_PROPERTY, iri=IRI(f"{NS}{name}")) for name in "pq")
+D = owl.Entity(kind=EntityKind.DATA_PROPERTY, iri=IRI(f"{NS}d"))
+IND_I, IND_J = (owl.Entity(kind=EntityKind.NAMED_INDIVIDUAL, iri=IRI(f"{NS}{name}")) for name in "ij")
 X = owl.AnonymousIndividual(id="_:x")
-INTEGER = owl.Entity(kind=EntityKind.DATATYPE, iri=f"{XSD}integer")
-DT = owl.Entity(kind=EntityKind.DATATYPE, iri=f"{NS}DT")
+INTEGER = owl.Entity(kind=EntityKind.DATATYPE, iri=IRI(f"{XSD}integer"))
+DT = owl.Entity(kind=EntityKind.DATATYPE, iri=IRI(f"{NS}DT"))
 SOME = owl.ObjectSomeValuesFrom(property=P, filler=A)
 NOT_B = owl.ObjectComplementOf(operand=B)
 ANY_AXIOM = TypeAdapter(owl.AnyAxiom)
@@ -31,7 +33,7 @@ def short(node: owl.Node) -> str:
 
 def literal(lexical: str, datatype: str = XSD_STRING, language: str | None = None) -> owl.Literal:
     """Return a literal node."""
-    return owl.Literal(lexical=lexical, datatype=datatype, language=language)
+    return owl.Literal(lexical=lexical, datatype=IRI(datatype), language=language)
 
 
 @pytest.mark.parametrize(
@@ -80,8 +82,8 @@ def literal(lexical: str, datatype: str = XSD_STRING, language: str | None = Non
                 filler=owl.DatatypeRestriction(
                     datatype=INTEGER,
                     restrictions=(
-                        owl.FacetRestriction(facet=f"{XSD}minInclusive", value=literal("0", f"{XSD}integer")),
-                        owl.FacetRestriction(facet=f"{XSD}pattern", value=literal("[0-9]+")),
+                        owl.FacetRestriction(facet=IRI(f"{XSD}minInclusive"), value=literal("0", f"{XSD}integer")),
+                        owl.FacetRestriction(facet=IRI(f"{XSD}pattern"), value=literal("[0-9]+")),
                     ),
                 ),
             ),
@@ -124,8 +126,8 @@ def test_expressions(node: owl.Node, text: str) -> None:
         (owl.DifferentIndividuals(members=(IND_I, IND_J, X)), "DifferentIndividuals: <i>, <j>, _:x"),
         (
             owl.AnnotationPropertyDomain(
-                property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}n"),
-                domain=owl.IRIReference(iri=f"{NS}A"),
+                property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(f"{NS}n")),
+                domain=owl.IRIReference(iri=IRI(f"{NS}A")),
             ),
             "<n> Domain <A>",
         ),
@@ -142,13 +144,13 @@ def test_tokens() -> None:
     """Check an axiom's tokens: their kinds, IRIs and spacing."""
     axiom = owl.SubClassOf(sub=A, super=owl.ObjectSomeValuesFrom(property=P, filler=owl.ObjectOneOf(items=(IND_I, X))))
     assert axiom.manchester_tokens() == (
-        Token(AxiomTokenKind.IRI, f"<{NS}A>", f"{NS}A"),
+        Token(AxiomTokenKind.IRI, f"<{NS}A>", IRI(f"{NS}A")),
         Token(AxiomTokenKind.KEYWORD, "SubClassOf", space=True),
-        Token(AxiomTokenKind.IRI, f"<{NS}p>", f"{NS}p", space=True),
+        Token(AxiomTokenKind.IRI, f"<{NS}p>", IRI(f"{NS}p"), space=True),
         Token(AxiomTokenKind.CONSTRUCTOR, "some", space=True),
         Token(AxiomTokenKind.PUNCTUATION, "(", space=True),
         Token(AxiomTokenKind.PUNCTUATION, "{"),
-        Token(AxiomTokenKind.IRI, f"<{NS}i>", f"{NS}i"),
+        Token(AxiomTokenKind.IRI, f"<{NS}i>", IRI(f"{NS}i")),
         Token(AxiomTokenKind.PUNCTUATION, ","),
         Token(AxiomTokenKind.BLANK_NODE, "_:x", space=True),
         Token(AxiomTokenKind.PUNCTUATION, "}"),
@@ -221,11 +223,11 @@ def test_iris() -> None:
         super=owl.ObjectUnionOf(operands=(A, B)),
     )
     assert axiom.iris() == (f"{NS}B", f"{NS}d", f"{NS}DT", f"{NS}A")
-    restriction = owl.FacetRestriction(facet=f"{NS}facet", value=literal("1"))
+    restriction = owl.FacetRestriction(facet=IRI(f"{NS}facet"), value=literal("1"))
     assert restriction.iris() == (f"{NS}facet", XSD_STRING)
     assert short(restriction) == '<facet> "1"'
     domain = owl.AnnotationPropertyDomain(
-        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}n"), domain=owl.IRIReference(iri=A.iri)
+        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(f"{NS}n")), domain=owl.IRIReference(iri=A.iri)
     )
     assert domain.iris() == (f"{NS}n", A.iri)
 
@@ -241,7 +243,9 @@ AXIOMS = [
             property=D,
             filler=owl.DatatypeRestriction(
                 datatype=INTEGER,
-                restrictions=(owl.FacetRestriction(facet=f"{XSD}maxExclusive", value=literal("9", f"{XSD}integer")),),
+                restrictions=(
+                    owl.FacetRestriction(facet=IRI(f"{XSD}maxExclusive"), value=literal("9", f"{XSD}integer")),
+                ),
             ),
         ),
     ),
@@ -275,13 +279,13 @@ def test_cardinality() -> None:
 def test_invalid_iri(iri: str) -> None:
     """Check that every field holding an IRI refuses one that isn't absolute or has characters IRIs don't allow."""
     with pytest.raises(ValueError, match="not a valid IRI"):
-        owl.Entity(kind=EntityKind.CLASS, iri=iri)
+        owl.Entity.model_validate({"kind": EntityKind.CLASS, "iri": iri})
     with pytest.raises(ValueError, match="not a valid IRI"):
-        owl.IRIReference(iri=iri)
+        owl.IRIReference.model_validate({"iri": iri})
     with pytest.raises(ValueError, match="not a valid IRI"):
-        literal("x", iri)
+        owl.Literal.model_validate({"lexical": "x", "datatype": iri})
     with pytest.raises(ValueError, match="not a valid IRI"):
-        owl.FacetRestriction(facet=iri, value=literal("1"))
+        owl.FacetRestriction.model_validate({"facet": iri, "value": literal("1")})
     dumped = owl.SubClassOf(sub=A, super=B).model_dump()
     dumped["sub"]["iri"] = iri
     with pytest.raises(ValueError, match="not a valid IRI"):
@@ -327,13 +331,13 @@ def test_bases_abstract(base: type[owl.Node]) -> None:
     """Check that a base class can't be instantiated or validated, even with a type and fields a subclass has."""
     data = {"type": owl.NodeType.OBJECT_INTERSECTION_OF, "operands": (A, B), "members": (A, B)}
     with pytest.raises(TypeError, match=f"^{base.__name__} is a base class"):
-        base(**data)
+        base(**data)  # type: ignore[arg-type]  # a base class takes no subclass's fields: the call is meant to fail
     with pytest.raises(TypeError, match="is a base class"):
         base.model_validate(data)
     assert owl.ObjectIntersectionOf.model_validate(data).operands == (A, B)
 
 
-def render(tokens: list[Token], links: dict[str, EntityLink]) -> str:
+def render(tokens: Sequence[Token], links: Mapping[IRI, EntityLink]) -> str:
     """Return tokens as the axioms template renders them."""
     source = '{% from "axioms.html" import manchester %}{{ manchester(tokens, links) }}'
     return templates.env.from_string(source).render(tokens=tokens, links=links)
@@ -341,7 +345,7 @@ def render(tokens: list[Token], links: dict[str, EntityLink]) -> str:
 
 def test_html() -> None:
     """Check that entities with a page become links, keywords are styled, and the rest is escaped text."""
-    a = owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}A")
+    a = owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{NS}A"))
     axiom = owl.SubClassOf(sub=a, super=owl.DataHasValue(property=D, filler=literal(f"<{NS}A> & <i>", language="en")))
     links = {a.iri: EntityLink(a.iri, "<b>A</b> & \"a\" 'b'", "/A"), D.iri: no_link(D.iri)}
     assert render(axiom.manchester_tokens(), links) == (
@@ -401,7 +405,7 @@ def test_prefixed_name(iri: str, name: str | None) -> None:
 
 def test_html_standard_names() -> None:
     """Check that a standard vocabulary's IRI shows its prefixed name, unless it has a page, when the link wins."""
-    thing = owl.Entity(kind=EntityKind.CLASS, iri=f"{OWL}Thing")
+    thing = owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{OWL}Thing"))
     axiom = owl.SubClassOf(
         sub=owl.ObjectIntersectionOf(operands=(thing, A)), super=owl.DataSomeValuesFrom(property=D, filler=INTEGER)
     )
@@ -417,7 +421,7 @@ def test_html_long() -> None:
     """Check that long literals, IRIs shown as text, and other text are cut short; linked IRIs show their names."""
     long_literal = literal("x" * (MAX_LITERAL_CHARS + 50))
     iri = f"{NS}{'i' * MAX_IRI_CHARS}"
-    long_entity = owl.Entity(kind=EntityKind.DATA_PROPERTY, iri=iri)
+    long_entity = owl.Entity(kind=EntityKind.DATA_PROPERTY, iri=IRI(iri))
     axiom = owl.DataPropertyAssertion(subject=IND_I, property=long_entity, object=long_literal)
     other = owl.OtherAxiom(axiom_type="DLSafeRule", functional="o" * (MAX_LITERAL_CHARS + 1))
     assert render(axiom.manchester_tokens(), {IND_I.iri: EntityLink(IND_I.iri, "i", "/i")}) == (
@@ -436,7 +440,7 @@ def lines(node: owl.Node) -> list[str]:
     ]
 
 
-def some(filler: owl.ClassExpression, prop: owl.Entity = P) -> owl.ObjectSomeValuesFrom:
+def some(filler: owl.ClassExpression, prop: owl.ObjectPropertyExpression = P) -> owl.ObjectSomeValuesFrom:
     """Return `prop some filler`."""
     return owl.ObjectSomeValuesFrom(property=prop, filler=filler)
 

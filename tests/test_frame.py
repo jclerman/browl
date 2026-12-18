@@ -29,6 +29,7 @@ from browl.static import IMMUTABLE, REVALIDATE, STATIC_DIR, VERSION_CHARS, VERSI
 from tests.helpers import (
     AUTH_ON,
     LOADED_AT,
+    SEED_ADMIN,
     STATIC_PREFIX,
     THEME_NAMES,
     Elements,
@@ -334,8 +335,8 @@ def test_button_classes(data_dir: Path) -> None:
     Primary for a form's main action, danger for one that removes something, secondary for the rest.
     """
     with TestClient(make_app(settings=AUTH_ON), follow_redirects=False) as client:
-        run(client, client.app)  # type: ignore[arg-type]
-        client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, AUTH_ON["SEED_ADMINS"][0]))
+        run(client, client.app)
+        client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, SEED_ADMIN))
         same_site = {"Sec-Fetch-Site": "same-origin"}
         assert client.post("/_browl/admin/admins", data={"email": "x@example.org"}, headers=same_site).is_redirect
         tokens = client.post("/_browl/admin/tokens", data={"label": "laptop"}, headers=same_site)
@@ -364,8 +365,8 @@ def test_button_classes(data_dir: Path) -> None:
 def test_ontology_without_page(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that an ontology IRI with no ontology page gets its name, linking nowhere."""
     monkeypatch.setattr(browl.pages, "entities_with_iri", lambda connection, iri: [])
-    client.app.state.derived.close()  # type: ignore[attr-defined]
-    run(client, client.app, title="Unlinked")  # type: ignore[arg-type]
+    client.app.state.derived.close()
+    run(client, client.app, title="Unlinked")
     page = frame(client)
     assert page.nav == [*SEARCH_LINKS, *TREE_LINKS, ADMIN_LINK, CREDIT]
     assert "Unlinked" in page.nav_text
@@ -419,9 +420,9 @@ def test_unreadable_name(
 
     A failure other than the database not being current is logged, and doesn't fail the page.
     """
-    client.app.state.derived.close()  # type: ignore[attr-defined]  # drop the reads cached so far
+    client.app.state.derived.close()  # drop the reads cached so far
     calls = []
-    reader = client.app.state.derived  # type: ignore[attr-defined]
+    reader = client.app.state.derived
     real_read = reader.read
 
     async def failing_read(generation: int, function: object) -> object:
@@ -429,7 +430,7 @@ def test_unreadable_name(
         raise error
 
     monkeypatch.setattr(reader, "read", failing_read)
-    run(client, client.app, title="Second")  # type: ignore[arg-type]  # a new generation, so the name is read again
+    run(client, client.app, title="Second")  # a new generation, so the name is read again
     with caplog.at_level(logging.ERROR, logger="browl.pages"):
         for path in ["/_browl/admin/upload", "/_browl/admin/status"]:
             response = client.get(path)
@@ -517,8 +518,8 @@ def test_static_links_versioned(data_dir: Path) -> None:
             loading.set()
             await asyncio.Event().wait()
 
-        client.app.state.jobs.register(JobStage.LOADING, forever)  # type: ignore[attr-defined]
-        client.call(client.app.state.jobs.start)  # type: ignore[attr-defined]
+        client.app.state.jobs.register(JobStage.LOADING, forever)
+        client.call(client.app.state.jobs.start)
         assert loading.wait(timeout=5)
         loading_page = client.get("/onto")
     assert [not_available.status_code, loading_page.status_code] == [503, 503]
@@ -533,8 +534,8 @@ def test_static_links_versioned(data_dir: Path) -> None:
         "/_browl/admin/docs",
     ]
     with TestClient(make_app(settings=AUTH_ON)) as client:
-        run(client, client.app)  # type: ignore[arg-type]
-        client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, AUTH_ON["SEED_ADMINS"][0]))
+        run(client, client.app)
+        client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, SEED_ADMIN))
         responses = [client.get(path) for path in paths]
     assert [response.status_code for response in responses] == [200] * len(paths)
     links = [link for page in [not_available, loading_page, *responses] for link in static_links(page.text)]
@@ -574,7 +575,7 @@ def test_static_url_follows_deploy(static_dir: Path) -> None:
     The old URL still serves the file, but revalidated, as it names other content (#192).
     """
     with TestClient(make_app()) as client:
-        run(client, client.app)  # type: ignore[arg-type]
+        run(client, client.app)
 
         def stylesheet_url() -> str:
             (link,) = [each for each in Elements(client.get("/onto").text).all if each.attrs.get("rel") == "stylesheet"]

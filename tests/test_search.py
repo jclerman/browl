@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from browl import search as search_module
 from browl.derived import SCHEMA, DerivedReader
@@ -21,6 +21,7 @@ from browl.precache.names import names
 from browl.precache.search import search as search_hook
 from browl.precache.stage import HOOKS, pre_caching_stage
 from browl.precache.values import annotation_values
+from browl.rdf import IRI
 from browl.search import (
     KEY_CHARS,
     MAX_COUNT,
@@ -635,7 +636,12 @@ async def test_backend_reads_fixed_once(data_dir: Path, monkeypatch: pytest.Monk
     await build(settings, [("x", LABEL, LABEL, '"apple"@en')])
     reads = []
     read = search_module._Fixed.read
-    monkeypatch.setattr(search_module._Fixed, "read", lambda connection: reads.append(1) or read(connection))
+
+    def counted(connection: sqlite3.Connection) -> search_module._Fixed:
+        reads.append(1)
+        return read(connection)
+
+    monkeypatch.setattr(search_module._Fixed, "read", counted)
     reader = DerivedReader(settings.data_dir, build_keys(settings, HOOKS_USED))
     backend = SqliteSearch(reader)
     try:
@@ -682,7 +688,7 @@ class CountingCursor(sqlite3.Cursor):
 class CountingConnection(sqlite3.Connection):
     """A connection whose reads of `search_value` are on `CountingCursor`s."""
 
-    def execute(self, sql: str, parameters: object = (), /) -> sqlite3.Cursor:  # type: ignore[override]
+    def execute(self, sql: str, parameters: object = (), /) -> sqlite3.Cursor:
         """Execute, on a counting cursor if it reads `search_value`."""
         cursor = self.cursor(CountingCursor) if "FROM search_value" in sql else self.cursor()
         return cursor.execute(sql, parameters)  # type: ignore[arg-type]
@@ -735,7 +741,8 @@ def test_query_checked(fields: dict[str, object]) -> None:
 
 def test_query_filters_frozen() -> None:
     """Check that a query's filters are frozensets, whatever collection they're given as."""
-    query = SearchQuery("x", types=[EntityType.CLASS], properties=(RDFS_LABEL,))
+    fields = {"text": "x", "types": [EntityType.CLASS], "properties": (RDFS_LABEL,)}
+    query = TypeAdapter(SearchQuery).validate_python(fields)
     assert (query.types, query.properties) == (frozenset({EntityType.CLASS}), frozenset({RDFS_LABEL}))
 
 
@@ -853,7 +860,7 @@ async def test_id_in_two_languages_searched_by_default(data_dir: Path) -> None:
     await build(settings, [(f"c{n}", ident, ident, f'"ID:{n}"@{tag}') for n in range(3) for tag in ("en", "fr")])
     with closing(connect(settings, 1, HOOKS_USED)) as connection:
         defaults = {p.iri: p.by_default for p in search_properties(connection)}
-    assert defaults[f"{EX}id"]
+    assert defaults[IRI(f"{EX}id")]
     assert found(settings, "id:1") == ["c1"]
 
 

@@ -265,7 +265,7 @@ async def imports_isolated(settings: Settings, directory: Path, iris: tuple[str,
 async def main() -> int:
     """Run the checks; return the exit status."""
     sandboxed = "--unsandboxed" not in sys.argv[1:]
-    settings = Settings()  # type: ignore[call-arg]  # the app's settings, from its environment
+    settings = Settings()  # the app's settings, from its environment
     if not sandboxed:
         settings = settings.model_copy(update={"sandbox_socket": None})
     elif settings.sandbox_socket is None:

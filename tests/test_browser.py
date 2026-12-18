@@ -19,7 +19,7 @@ import urllib.parse
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx2
 import pytest
@@ -58,6 +58,7 @@ from browl.usage_tab import PageNotFoundError, UsageGroup, UsageTab
 from tests.conftest import DATA
 from tests.helpers import (
     AUTH_ON,
+    SEED_ADMIN,
     THEME_NAMES,
     WAIT_S,
     LiveServer,
@@ -164,7 +165,7 @@ def fail_next_load(server: LiveServer) -> None:
     server.call(server.app.state.jobs.wait())
 
 
-def sign_in(page: Page, server: LiveServer, email: str = AUTH_ON["SEED_ADMINS"][0]) -> None:
+def sign_in(page: Page, server: LiveServer, email: str = SEED_ADMIN) -> None:
     """Sign the page's browser in with an email address, by default `serve_routing`'s seed admin's."""
     cookie = session_cookie(server.app.state.settings.data_dir, email)
     page.context.add_cookies([{"name": SESSION_COOKIE, "value": cookie, "url": server.url}])
@@ -1033,7 +1034,7 @@ def test_navigation_bar_wide(page: Page, server: LiveServer) -> None:
 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["wide", "narrow"])
-def test_signed_in_bar(page: Page, server: LiveServer, size: dict[str, int]) -> None:
+def test_signed_in_bar(page: Page, server: LiveServer, size: ViewportSize) -> None:
     """Check that, signed in, "Sign out" sits over the credit at the bar's end, and signs out (review S11)."""
     sign_in(page, server)
     page.set_viewport_size(size)
@@ -1140,7 +1141,7 @@ def test_theme_switch_hidden_without_javascript(page: Page, server: LiveServer) 
 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["wide", "narrow"])
-def test_theme_switch_shown(page: Page, server: LiveServer, size: dict[str, int]) -> None:
+def test_theme_switch_shown(page: Page, server: LiveServer, size: ViewportSize) -> None:
     """Check that, with JavaScript, the theme switch is shown in the bar, on "auto", and the page fits."""
     page.set_viewport_size(size)
     page.goto(f"{server.url}/example.org/thing")
@@ -1432,7 +1433,7 @@ COLOR_AND_LINE = "(each) => [getComputedStyle(each).color, getComputedStyle(each
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["wide", "narrow"])
-def test_bar_links_look(page: Page, trees: LiveServer, scheme: str, size: dict[str, int]) -> None:
+def test_bar_links_look(page: Page, trees: LiveServer, scheme: str, size: ViewportSize) -> None:
     """Check the bar's tree links and Admin, in the bar or the narrow menu's panel, and "Advanced search" (#181).
 
     The tree links and Admin are in the text's color, the accent and underlined on hover and focus; the tree page shown
@@ -1933,7 +1934,7 @@ def annotated(server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> LiveServer
     """
     label, comment, see_also = (IRI(f"{RDFS}{name}") for name in ("label", "comment", "seeAlso"))
     string, lang_string = IRI(f"{XSD}string"), IRI(f"{RDF_NS}langString")
-    pairs = [
+    pairs: list[tuple[IRI, AnnotationValue]] = [
         (label, LiteralValue(lexical="thing", datatype=lang_string, language="en")),
         (label, LiteralValue(lexical="Ding", datatype=lang_string, language="de")),
         (comment, LiteralValue(lexical=LONG_VALUE, datatype=string)),
@@ -2066,7 +2067,7 @@ def annotate_comment(monkeypatch: pytest.MonkeyPatch, notes: tuple[owl.Annotatio
 def test_annotation_box_whole(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that an axiom annotation's box doesn't split across lines: after a value that wraps, at any phone width."""
     note = owl.Annotation(
-        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{EX}/note"),
+        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(f"{EX}/note")),
         value=owl.Literal(lexical=BOX_TEXT, datatype=IRI(f"{XSD}string")),
     )
     annotate_comment(monkeypatch, (note,), LONG_VALUE)
@@ -2089,9 +2090,9 @@ def test_annotation_property_quiet(
     other's has none, so its value's link comes first in it. Each box has a thin full border.
     """
     page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
-    elsewhere = owl.IRIReference(iri="https://example.org/elsewhere")
+    elsewhere = owl.IRIReference(iri=IRI("https://example.org/elsewhere"))
     linked, unlinked = (
-        owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=iri) for iri in (f"{EX}/thing", "urn:example:note")
+        owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(iri)) for iri in (f"{EX}/thing", "urn:example:note")
     )
     notes = (owl.Annotation(property=linked, value=elsewhere), owl.Annotation(property=unlinked, value=elsewhere))
     annotate_comment(monkeypatch, notes, "a value")
@@ -2137,7 +2138,7 @@ def test_label_columns_alike(page: Page, server: LiveServer, monkeypatch: pytest
         return literals(thing, ["a value"])
 
     async def read_axioms(*args: object) -> ReadAxioms:
-        entity, other = (owl.Entity(kind=EntityKind.CLASS, iri=iri) for iri in (thing, f"{EX}/Type"))
+        entity, other = (owl.Entity(kind=EntityKind.CLASS, iri=IRI(iri)) for iri in (thing, f"{EX}/Type"))
         return ReadAxioms([owl.SubClassOf(sub=entity, super=other)])
 
     monkeypatch.setattr(browl.overview, "fetch_annotations", fetched)
@@ -2173,13 +2174,15 @@ def framed(server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> LiveServer:
     Under "Class", SubClass Of has a long IRI, which wraps on a phone; under "Named individual", Types, then one
     object property's assertion.
     """
-    thing, individual = f"{EX}/thing", EntityKind.NAMED_INDIVIDUAL
+    thing, individual = IRI(f"{EX}/thing"), EntityKind.NAMED_INDIVIDUAL
     entity, its = owl.Entity(kind=EntityKind.CLASS, iri=thing), owl.Entity(kind=individual, iri=thing)
-    likes = owl.Entity(kind=EntityKind.OBJECT_PROPERTY, iri=f"{EX}/likes")
-    axioms = [
-        owl.SubClassOf(sub=entity, super=owl.Entity(kind=EntityKind.CLASS, iri=f"{EX}/{'long' * 40}")),
-        owl.ClassAssertion(individual=its, class_=owl.Entity(kind=EntityKind.CLASS, iri=f"{EX}/Type")),
-        owl.ObjectPropertyAssertion(subject=its, property=likes, object=owl.Entity(kind=individual, iri=f"{EX}/x")),
+    likes = owl.Entity(kind=EntityKind.OBJECT_PROPERTY, iri=IRI(f"{EX}/likes"))
+    axioms: list[owl.AnyAxiom] = [
+        owl.SubClassOf(sub=entity, super=owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{EX}/{'long' * 40}"))),
+        owl.ClassAssertion(individual=its, class_=owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{EX}/Type"))),
+        owl.ObjectPropertyAssertion(
+            subject=its, property=likes, object=owl.Entity(kind=individual, iri=IRI(f"{EX}/x"))
+        ),
     ]
 
     async def read_axioms(*args: object) -> ReadAxioms:
@@ -2272,9 +2275,9 @@ def test_broken_axiom_layout(page: Page, server: LiveServer, monkeypatch: pytest
 
     Copied, the text is the axiom, with a line break at each break (DESIGN.md §2.8, Axiom layout).
     """
-    thing, a = (owl.Entity(kind=EntityKind.CLASS, iri=f"{EX}/{name}") for name in ("thing", "A"))
-    p = owl.Entity(kind=EntityKind.OBJECT_PROPERTY, iri=f"{EX}/p")
-    long = owl.Entity(kind=EntityKind.CLASS, iri=f"{EX}/{'long' * 40}")
+    thing, a = (owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{EX}/{name}")) for name in ("thing", "A"))
+    p = owl.Entity(kind=EntityKind.OBJECT_PROPERTY, iri=IRI(f"{EX}/p"))
+    long = owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{EX}/{'long' * 40}"))
     inner = owl.ObjectSomeValuesFrom(property=p, filler=long)
     super_ = owl.ObjectSomeValuesFrom(property=p, filler=owl.ObjectIntersectionOf(operands=(a, inner)))
 
@@ -2317,7 +2320,7 @@ def test_broken_axiom_layout(page: Page, server: LiveServer, monkeypatch: pytest
 
 MEDIUM: ViewportSize = {"width": 800, "height": 800}
 """Between the frame's breakpoints, 40rem and 64rem wide: the panels one above the other."""
-SHORT = {"width": 1280, "height": 500}
+SHORT: ViewportSize = {"width": 1280, "height": 500}
 """Shorter than 36rem: the one-page view."""
 FEW, MANY = "plain", "thing"
 """Entities with one annotation, and with `MANY_VALUES`."""
@@ -2340,8 +2343,8 @@ def vary_overview(monkeypatch: pytest.MonkeyPatch) -> None:
     async def read_axioms(request: object, dataset: object, iri: str, *args: object) -> ReadAxioms:
         if not iri.endswith(f"/{MANY}"):
             return ReadAxioms([])
-        entity = owl.Entity(kind=EntityKind.CLASS, iri=iri)
-        supers = (owl.Entity(kind=EntityKind.CLASS, iri=f"{EX}/super{i}") for i in range(MANY_VALUES))
+        entity = owl.Entity(kind=EntityKind.CLASS, iri=IRI(iri))
+        supers = (owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{EX}/super{i}")) for i in range(MANY_VALUES))
         return ReadAxioms([owl.SubClassOf(sub=entity, super=each) for each in supers])
 
     monkeypatch.setattr(browl.overview, "fetch_annotations", fetched)
@@ -2375,7 +2378,7 @@ def overflows(locator: Locator) -> bool:
 
 
 @pytest.mark.parametrize("size", [WIDE, MEDIUM], ids=["wide", "medium"])
-def test_panels_fixed(page: Page, varied: LiveServer, size: dict[str, int]) -> None:
+def test_panels_fixed(page: Page, varied: LiveServer, size: ViewportSize) -> None:
     """Check that the panels have the same boxes on every entity page, whatever its content, filling the window.
 
     Wide, they're side by side, annotations on the left, each full height; medium, annotations on top, 40% to 60%. The
@@ -2592,7 +2595,7 @@ def assert_card(page: Page, card: Locator, scheme: str) -> None:
         ("/_browl/admin/upload", ".upload-controls > fieldset", NARROW),
     ],
 )
-def test_cards_look(page: Page, trees: LiveServer, scheme: str, path: str, selector: str, size: dict[str, int]) -> None:
+def test_cards_look(page: Page, trees: LiveServer, scheme: str, path: str, selector: str, size: ViewportSize) -> None:
     """Check that the panels, the hierarchy column, a tree page's tree and the upload's Reasoner group are cards."""
     page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
     page.set_viewport_size(size)
@@ -2602,7 +2605,7 @@ def test_cards_look(page: Page, trees: LiveServer, scheme: str, path: str, selec
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["wide", "narrow"])
-def test_search_cards_look(page: Page, searchable: LiveServer, scheme: str, size: dict[str, int]) -> None:
+def test_search_cards_look(page: Page, searchable: LiveServer, scheme: str, size: ViewportSize) -> None:
     """Check that the search filters' groups, each, and the results are cards, beside each other or stacked.
 
     Each group's legend is its title, at a panel heading's size and weight in the text's color, its hint small and
@@ -2699,7 +2702,7 @@ def test_results_head_on_card_surface(page: Page, searchable: LiveServer, scheme
 @pytest.mark.parametrize(
     "size", [WIDE, NARROW, {"width": 320, "height": 700}], ids=["beside", "stacked", "stacked-320"]
 )
-def test_search_filters_layout(page: Page, searchable: LiveServer, size: dict[str, int]) -> None:
+def test_search_filters_layout(page: Page, searchable: LiveServer, size: ViewportSize) -> None:
     """Check the search filters' groups: blocks beside the results, else a flexbox; one to a row on a phone.
 
     Either way, each fills its row, so their right edges line up (#224), 16px below the one before.
@@ -2725,7 +2728,7 @@ def expect_one_page(page: Page) -> None:
 
 
 @pytest.mark.parametrize("size", [NARROW, SHORT], ids=["narrow", "short"])
-def test_small_windows_one_page(page: Page, varied: LiveServer, size: dict[str, int]) -> None:
+def test_small_windows_one_page(page: Page, varied: LiveServer, size: ViewportSize) -> None:
     """Check that a narrow or short window gets the one-page view, without the toggle, which would change nothing."""
     page.set_viewport_size(size)
     page.goto(f"{varied.url}/example.org/{MANY}")
@@ -3008,7 +3011,7 @@ def test_header_fixed_height(page: Page, varied: LiveServer) -> None:
 
 
 @pytest.mark.parametrize("size", [MEDIUM, NARROW], ids=["toggled", "narrow"])
-def test_header_one_page_whole(page: Page, varied: LiveServer, size: dict[str, int]) -> None:
+def test_header_one_page_whole(page: Page, varied: LiveServer, size: ViewportSize) -> None:
     """Check that the one-page view shows a long name whole, and many long types whole, wrapping in their column.
 
     The types stay clear of the name, and the CURIE's line stays under the name, however many lines the types take.
@@ -3033,7 +3036,7 @@ def test_header_one_page_whole(page: Page, varied: LiveServer, size: dict[str, i
 
 
 @pytest.mark.parametrize("size", [WIDE, MEDIUM], ids=["wide", "medium"])
-def test_header_alike_across_pages(page: Page, headed: LiveServer, size: dict[str, int]) -> None:
+def test_header_alike_across_pages(page: Page, headed: LiveServer, size: ViewportSize) -> None:
     """Check that the panels start at the same place with a CURIE and several types as with neither.
 
     On both, the line under the name starts where the name starts.
@@ -3364,18 +3367,19 @@ def page_usage(monkeypatch: pytest.MonkeyPatch) -> None:
     """
 
     async def read_usage_tab(request: object, state: object, iri: str, page: int) -> UsageTab:
-        entity = owl.Entity(kind=EntityKind.CLASS, iri=iri)
-        note = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{EX}/a-long-annotation-property")
-        groups, links = [], {}
+        entity = owl.Entity(kind=EntityKind.CLASS, iri=IRI(iri))
+        note = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(f"{EX}/a-long-annotation-property"))
+        groups: list[UsageGroup] = []
+        links: dict[str, EntityLink] = {}
         for index in range(USAGE_SUBJECTS):
             subject = IRI(f"{EX}/subject{index}")
             links[subject] = EntityLink(subject, f"subject {'x' * 4 * index}", f"/subject{index}")
             node = owl.Entity(kind=EntityKind.CLASS, iri=subject)
             assertion = owl.AnnotationAssertion(
-                subject=owl.IRIReference(iri=subject), property=note, value=owl.IRIReference(iri=iri)
+                subject=owl.IRIReference(iri=subject), property=note, value=owl.IRIReference(iri=IRI(iri))
             )
             half = USAGE_LINES // 2
-            axioms: list[owl.AnyAxiom] = [owl.SubClassOf(sub=node, super=entity)] * half + [assertion] * half
+            axioms: list[owl.AnyAxiom] = [*[owl.SubClassOf(sub=node, super=entity)] * half, *[assertion] * half]
             groups.append(UsageGroup(subject=subject, axioms=axioms))
         count = USAGE_PAGES * USAGE_SUBJECTS * USAGE_LINES
         return UsageTab(count=count, page=page, pages=USAGE_PAGES, groups=groups, links=links)
@@ -3451,7 +3455,7 @@ def test_usage_tab_look(page: Page, paged: LiveServer) -> None:
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_pager_look(page: Page, paged: LiveServer, scheme: str) -> None:
+def test_pager_look(page: Page, paged: LiveServer, scheme: Literal["light", "dark"]) -> None:
     """Check the pager's look (#221) in each theme: bare arrow icons, tinted on hover, and no Go button.
 
     The page box, reached with Tab, goes to the page on Enter, keeping the focus. On the last page the next page
@@ -3559,7 +3563,7 @@ def test_usage_preparing_polls(page: Page, server: LiveServer, monkeypatch: pyte
         subject = IRI(f"{EX}/subject")
         axiom = owl.SubClassOf(
             sub=owl.Entity(kind=EntityKind.CLASS, iri=subject),
-            super=owl.Entity(kind=EntityKind.CLASS, iri=iri),
+            super=owl.Entity(kind=EntityKind.CLASS, iri=IRI(iri)),
         )
         groups = [UsageGroup(subject=subject, axioms=[axiom])]
         return UsageTab(count=30_000, page=number, pages=600, groups=groups)
@@ -3597,7 +3601,7 @@ def test_usage_poll_past_listed(page: Page, server: LiveServer, monkeypatch: pyt
         subject = IRI(f"{EX}/subject")
         axiom = owl.SubClassOf(
             sub=owl.Entity(kind=EntityKind.CLASS, iri=subject),
-            super=owl.Entity(kind=EntityKind.CLASS, iri=iri),
+            super=owl.Entity(kind=EntityKind.CLASS, iri=IRI(iri)),
         )
         return UsageTab(count=30_000, page=number, pages=1, groups=[UsageGroup(subject=subject, axioms=[axiom])])
 
@@ -3907,7 +3911,9 @@ ALT_CLICK = pytest.param(
 
 @pytest.mark.parametrize("name", ["Previous page", "Next page"])
 @pytest.mark.parametrize("modifier", ["ControlOrMeta", "Shift", ALT_CLICK])
-def test_usage_pager_modifier_click_left_to_browser(page: Page, paged: LiveServer, modifier: str, name: str) -> None:
+def test_usage_pager_modifier_click_left_to_browser(
+    page: Page, paged: LiveServer, modifier: Literal["ControlOrMeta", "Shift", "Alt"], name: str
+) -> None:
     """Check that an arrow clicked with a modifier key is left to the browser, and leaves this tab alone.
 
     The browser opens the page in a new browser tab or window, or, with Alt, downloads it.
@@ -3991,13 +3997,14 @@ def test_hash_entity_usage_pages(page: Page, paged: LiveServer) -> None:
     expect(page.locator("main h1")).to_have_text(f"{EX}/vocab#Gamma")
     mark(page)
     hash_panel = {"path": [VOCAB], "fragment": ["Gamma"], "tab": ["usage"], "panel": ["1"]}
-    for step, query, number in [
+    steps: list[tuple[Callable[[], object], str, int]] = [
         (lambda: pager_link(page, "Next page").click(), "?tab=usage&page=2", 2),
         (lambda: go_to(page, "4"), "?tab=usage&page=4", 4),
         (page.go_back, "?tab=usage&page=2", 2),
         (page.go_back, "?tab=usage", 1),
         (page.go_forward, "?tab=usage&page=2", 2),
-    ]:
+    ]
+    for step, query, number in steps:
         with page.expect_request(PANEL) as request:
             step()
         assert HASH_ROUTE.search(request.value.url)
@@ -5993,7 +6000,9 @@ def suggest_myo(page: Page) -> str:
 
 def search_href(filters: list[list[str]]) -> str:
     """Return the search page's link with filters, as the bar's "Advanced search" carries them."""
-    return "/_browl/search" + (f"?{urllib.parse.urlencode([tuple(each) for each in filters])}" if filters else "")
+    return "/_browl/search" + (
+        f"?{urllib.parse.urlencode([(name, value) for name, value in filters])}" if filters else ""
+    )
 
 
 def expect_applied(page: Page, filters: list[list[str]]) -> None:
@@ -7452,7 +7461,7 @@ def open_individual(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypa
     """Open a named individual's page, whose hierarchy column shows its types, given without a query."""
 
     async def fetch_types(*args: object) -> IndividualTypes:
-        return IndividualTypes((f"{EX}/Dog", f"{EX}/Animal"), more=False)
+        return IndividualTypes((IRI(f"{EX}/Dog"), IRI(f"{EX}/Animal")), more=False)
 
     monkeypatch.setattr(browl.lookup, "fetch_types", fetch_types)
     page.goto(f"{serve_individuals(serve, monkeypatch).url}/rex")
@@ -7502,7 +7511,12 @@ def watch_requests(page: Page) -> tuple[set[Request], list[str]]:
     """Return the set of the page's requests not yet finished, kept up to date, and a list of all their URLs."""
     pending: set[Request] = set()
     urls: list[str] = []
-    page.on("request", lambda request: (pending.add(request), urls.append(request.url)))
+
+    def started(request: Request) -> None:
+        pending.add(request)
+        urls.append(request.url)
+
+    page.on("request", started)
     page.on("requestfinished", pending.discard)
     page.on("requestfailed", pending.discard)
     return pending, urls
@@ -7543,7 +7557,7 @@ def axe_scan(page: Page, name: str, pending: set[Request]) -> None:
     """
     found: dict[str, list[dict[str, Any]]] = {}
     for scheme in ("light", "dark"):
-        page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+        page.emulate_media(color_scheme=scheme)
         expect(page.locator("body")).to_have_css("background-color", BACKGROUNDS[scheme])
         page_until(page, lambda: not pending, "the page's requests to finish")
         if violations := axe_violations(page, name):

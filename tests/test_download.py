@@ -14,7 +14,7 @@ import tempfile
 import threading
 import tracemalloc
 import zlib
-from collections.abc import Iterator
+from collections.abc import Iterator, MutableMapping
 from pathlib import Path
 from typing import Any
 
@@ -587,7 +587,7 @@ def test_failed_write(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCapture
 
     def full(**kwargs: Any) -> Any:
         file = temporary(**kwargs)
-        file.write = disk_full
+        monkeypatch.setattr(file, "write", disk_full)
         return file
 
     monkeypatch.setattr(browl.download.tempfile, "NamedTemporaryFile", full)
@@ -661,7 +661,7 @@ async def _send_get(
         await (started if disconnect else done).wait()
         return {"type": "http.disconnect"}
 
-    async def send(message: dict[str, Any]) -> None:
+    async def send(message: MutableMapping[str, Any]) -> None:
         nonlocal length
         if message["type"] == "http.response.start":
             start.update(message)
@@ -1367,11 +1367,15 @@ def test_too_many_streams() -> None:
     with serving({"ontology.ttl.gz": GZIPPED_TURTLE}, app=app) as client:
         open_streams: anyio.CapacityLimiter = app.state.open_streams
         other = object()
+
+        async def release() -> None:
+            open_streams.release_on_behalf_of(other)
+
         client.call(open_streams.acquire_on_behalf_of, other)
         refused = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
         head = client.head(f"{DOWNLOAD}/served", headers=IDENTITY)
         stored = client.get(f"{DOWNLOAD}/served.gz")
-        client.call(open_streams.release_on_behalf_of, other)
+        client.call(release)
         sent = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
         assert open_streams.borrowed_tokens == 0
     assert refused.status_code == 503

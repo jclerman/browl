@@ -1,6 +1,7 @@
 """Tests for the Individuals tab on class pages and the list of every named individual (U-18, P-48)."""
 
 import re
+import sqlite3
 import urllib.parse
 from collections.abc import Callable, Iterator
 from contextlib import closing
@@ -110,6 +111,7 @@ def lines(page: str) -> list[str]:
 
 def members(app: FastAPI, class_iri: str | None) -> list[tuple[int, str, int | None, int]]:
     """Return a class's `member` rows, or the stand-in's for None: (position, individual, type index, count)."""
+    params: tuple[int] | tuple[str]
     with closing(connect(app.state.settings, 1)) as connection:
         if class_iri is None:
             where, params = "m.class = ?", (ALL_INDIVIDUALS,)
@@ -298,7 +300,7 @@ def test_count_read_once(client: TestClient, monkeypatch: pytest.MonkeyPatch) ->
     """Check that a page of a class's tab reads its member count once, as does the fallback route."""
     counted: list[int] = []
 
-    def member_count(connection: object, class_id: int) -> int:
+    def member_count(connection: sqlite3.Connection, class_id: int) -> int:
         counted.append(class_id)
         return count(connection, class_id)
 

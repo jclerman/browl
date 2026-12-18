@@ -100,18 +100,18 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> Generator[None]:
             elif item.get_closest_marker(mark):
                 stray.append(f"`{mark}` without the `{fixture}` fixture")
         problems = [f"marked {', '.join(stray)}; use the fixture, which gives the mark"] if stray else []
-        if mark := item.get_closest_marker("chromium_only"):
+        if chromium_only := item.get_closest_marker("chromium_only"):
             if "browser" not in fixtures:
                 problems.append("marked `chromium_only` without the `browser` fixture")
-            if not chromium_only_reason(mark):
+            if not chromium_only_reason(chromium_only):
                 problems.append("marked `chromium_only` without a reason")
-        for mark in item.iter_markers("not_in"):
+        for not_in in item.iter_markers("not_in"):
             if "browser" not in fixtures:
                 problems.append("marked `not_in` without the `browser` fixture")
-            if not mark.kwargs.get("reason"):
+            if not not_in.kwargs.get("reason"):
                 problems.append("marked `not_in` without a reason")
-            if not mark.args or not set(mark.args) <= set(BROWSERS):
-                problems.append(f"marked `not_in` without browsers of {', '.join(BROWSERS)}: {mark.args}")
+            if not not_in.args or not set(not_in.args) <= set(BROWSERS):
+                problems.append(f"marked `not_in` without browsers of {', '.join(BROWSERS)}: {not_in.args}")
         if problems:
             item.stash[STRAY_MARKS] = "; ".join(problems)
     yield

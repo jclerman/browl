@@ -504,7 +504,7 @@ def test_deeper_branch_closed(app: FastAPI) -> None:
     entities = [(ex(name), EntityType.CLASS) for name in [*names, "A", "E"]]
     edges = [(ex(child), SUB_CLASS, ex(parent)) for parent, child in itertools.pairwise(names)]
     edges += [(ex("E"), SUB_CLASS, ex("A")), (ex("E"), SUB_CLASS, ex(names[-1]))]  # under A, its first parent
-    labels = {ex(name): (name, None) for name in [*names, "A", "E"]}
+    labels: dict[str, tuple[str | None, str | None]] = {ex(name): (name, None) for name in [*names, "A", "E"]}
     with loaded(app, derived_stage(entities, names=labels, edges=edges)) as client:
         found = Tree(column(client, "/E").trees[0])
     assert found.shown() == [(0, "A"), (1, "E"), *enumerate(names[:MAX_COLUMN_DEPTH])]
@@ -518,7 +518,7 @@ def test_elided_dag(app: FastAPI) -> None:
     entities = [(ex(name), EntityType.CLASS) for name in [*names, "zz"]]
     edges = [(ex(child), SUB_CLASS, ex(parent)) for parent, child in itertools.pairwise(names)]
     edges += [(ex(names[-1]), SUB_CLASS, ex("zz"))]
-    labels = {ex(name): (name, None) for name in [*names, "zz"]}
+    labels: dict[str, tuple[str | None, str | None]] = {ex(name): (name, None) for name in [*names, "zz"]}
     with loaded(app, derived_stage(entities, names=labels, edges=edges)) as client:
         found = shown(column(client, f"/{names[-1]}"))
     assert found == [
@@ -569,7 +569,7 @@ def test_siblings_of_root(client: TestClient) -> None:
 )
 def test_siblings_not_found(client: TestClient, params: list[tuple[str, str]]) -> None:
     """Check that a column's fragment for a node not the parent's child, or with bad parameters, is a 404."""
-    assert client.get("/_browl/tree/classes", params=params).status_code == 404
+    assert client.get("/_browl/tree/classes", params=tuple(params)).status_code == 404
 
 
 IND = "◆ind (named individual)"
@@ -827,7 +827,7 @@ async def test_fetch_types_malformed(found: Literal | None) -> None:
 
     class Sparql:
         async def select(self, *args: object, **kwargs: object) -> SelectResult:
-            return SelectResult(("type",), [(IRI(ex("A")),), (found,)])
+            return SelectResult(("type",), [(ex("A"),), (found,)])
 
     with pytest.raises(SparqlError, match="no type"):
         await fetch_types(Sparql(), "dataset", ex("ind"))  # type: ignore[arg-type]
@@ -842,7 +842,7 @@ async def test_fetch_types_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     class Sparql:
         async def select(self, dataset: str, query: str, default_graphs: tuple[IRI, ...] = ()) -> SelectResult:
             queries.append(query)
-            return SelectResult(("type",), [(IRI(ex(name)),) for name in "CAB"])
+            return SelectResult(("type",), [(ex(name),) for name in "CAB"])
 
     types = await fetch_types(Sparql(), "dataset", ex("ind"))  # type: ignore[arg-type]
     assert types == IndividualTypes((ex("A"), ex("B")), True)

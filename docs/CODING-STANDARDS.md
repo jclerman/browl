@@ -45,7 +45,9 @@ instructions specific to coding agents. Requirements and architecture are in [`D
 
 ## Typing
 
-- Checked with mypy (`disallow_untyped_defs`); `tests/` is not checked.
+- Checked with mypy (`disallow_untyped_defs`, `warn_unused_ignores`), with Pydantic's plugin, tests included.
+- A `cast` or `# type: ignore` is a last resort: say why in a comment beside it. Prefer narrowing with an assert, a
+  precise annotation, or for input that's invalid on purpose, validating it (`model_validate`, `TypeAdapter`).
 - Fully type every function and method signature. Elsewhere, annotate where it isn't redundant or unidiomatic (e.g. not
   `x = 0`).
 - Java objects reached through JPype are `Any` to mypy. Keep them inside the bridge modules, and give the functions that

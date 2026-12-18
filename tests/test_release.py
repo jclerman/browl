@@ -193,6 +193,7 @@ def registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def push(registry: Path, ref: str, manifests: list[str] | None = None) -> None:
     """Add an image to the stub registry, or with manifests an index of them."""
+    content: dict[str, list[dict[str, str]] | dict[str, str]]
     content = {"manifests": [{"digest": digest} for digest in manifests]} if manifests is not None else {"config": {}}
     (registry / re.sub("[/:@]", "_", ref)).write_text(json.dumps(content))
 

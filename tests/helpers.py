@@ -49,6 +49,7 @@ from rdflib.plugins.sparql import prepareQuery
 from rdflib.plugins.sparql.algebra import traverse
 from rdflib.plugins.sparql.parserutils import CompValue
 from rdflib.plugins.sparql.sparql import Query
+from rdflib.query import ResultRow
 from rdflib.term import Identifier, Variable
 
 from browl import auth, derived, render_worker, search
@@ -80,11 +81,14 @@ from browl.usages import UsageStore
 from tests import stress
 from tests.fuseki_guard import DEFAULT_FUSEKI_HOST
 
+SEED_ADMIN = "seed@example.org"
+"""`AUTH_ON`'s seed admin."""
+
 AUTH_ON = {
     "AUTH_DISABLED": False,
     "OIDC_CLIENT_ID": "browl-test",
     "OIDC_CLIENT_SECRET": "test-secret",
-    "SEED_ADMINS": ["seed@example.org"],
+    "SEED_ADMINS": [SEED_ADMIN],
 }
 """Settings for `make_settings` and `make_app` that turn authentication on, with a seed admin."""
 
@@ -421,7 +425,7 @@ def until_sync(condition: Callable[[], object], what: str) -> None:
         time.sleep(_POLL_S)
 
 
-async def wait_for(path: Path, run: asyncio.Future[object] | None = None) -> int:
+async def wait_for[T](path: Path, run: asyncio.Future[T] | None = None) -> int:
     """Wait for a file to hold a number, such as a pid a run writes, and return it.
 
     Raises:
@@ -488,8 +492,8 @@ def hold_pipes(monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
 # Stubs and helpers for the pre-caching tests: a stubbed Fuseki's answers, a job, and its derived database.
 
 EX = "http://example.org/"
-ONTOLOGY = f"{EX}onto"
-VERSION = f"{EX}onto/1.0"
+ONTOLOGY = IRI(f"{EX}onto")
+VERSION = IRI(f"{EX}onto/1.0")
 OWL = "http://www.w3.org/2002/07/owl#"
 VERSION_IRI = f"<{OWL}versionIRI>"
 VERSION_INFO = f"<{OWL}versionInfo>"
@@ -621,7 +625,7 @@ def answer(query: str) -> str:
 
     A query with none (`CANNED_ANSWERS`), such as the axiom counts', gets its result on no data (`empty_answer`).
     """
-    variables = frozenset(str(variable) for variable in _prepared(query).algebra.get("PV", ()))
+    variables = frozenset(str(variable) for variable in _prepared(query).algebra.PV or ())
     return CANNED_ANSWERS.get(variables) or empty_answer(query)[1]
 
 
@@ -704,10 +708,14 @@ def empty_answer(query: str) -> tuple[str, str]:
         result = _EMPTY_DATASET.query(_prepared(query))
         if result.type == "SELECT":
             lines = ["\t".join(f"?{variable}" for variable in result.vars or ())]
-            lines += ["\t".join("" if term is None else term.n3() for term in row) for row in result]
+            for row in result:
+                assert isinstance(row, ResultRow)  # a SELECT query's rows
+                lines.append("\t".join("" if term is None else term.n3() for term in row))
             return TSV, "".join(f"{line}\n" for line in lines)
         if result.type in ("CONSTRUCT", "DESCRIBE"):
-            return NTRIPLES, result.serialize(format="nt").decode()
+            serialized = result.serialize(format="nt")
+            assert serialized is not None  # without a destination, rdflib returns the bytes
+            return NTRIPLES, serialized.decode()
     except Exception as error:
         raise _stand_in_error(f"rdflib couldn't run a query ({error!r}): {query}") from error
     raise _stand_in_error(f"empty_answer doesn't answer {result.type} queries: {query}")
@@ -829,7 +837,8 @@ def derived_stage(
     def build(context: JobContext) -> None:
         settings = context.settings
         mapper = URLMapper(settings.base_url, settings.reserved_prefix)
-        meta = derived.Meta(context.generation, context.reasoner, LOADED_AT, ontology_iri=ontology_iri, title=title)
+        ontology = IRI(ontology_iri) if ontology_iri else None
+        meta = derived.Meta(context.generation, context.reasoner, LOADED_AT, ontology_iri=ontology, title=title)
         rows = [*([(ontology_iri, EntityType.ONTOLOGY)] if ontology_iri else []), *entities]
         with derived.build(settings.data_dir, meta, build_keys(settings, HOOKS)) as connection:
             insert_entities(rows, mapper, Reserved(), connection, set(undeclared))
@@ -1089,7 +1098,7 @@ def stylesheet(css: str | None = None) -> list[tinycss2.ast.Node]:
     """Return a stylesheet's top-level rules, parsed, without comments and whitespace: browl's, or some CSS."""
     if css is None:
         css = (STATIC_DIR / "browl.css").read_text()
-    return tinycss2.parse_stylesheet(css, skip_comments=True, skip_whitespace=True)
+    return list(tinycss2.parse_stylesheet(css, skip_comments=True, skip_whitespace=True))
 
 
 def css_text(tokens: Iterable[tinycss2.ast.Node]) -> str:
@@ -1115,7 +1124,7 @@ def selectors(rule: tinycss2.ast.QualifiedRule) -> list[str]:
 
 def contents(rule: tinycss2.ast.QualifiedRule | tinycss2.ast.AtRule) -> list[tinycss2.ast.Node]:
     """Return a rule's block parsed: its declarations, and the rules in it (nested, or in `@media`)."""
-    return tinycss2.parse_blocks_contents(rule.content or [], skip_comments=True, skip_whitespace=True)
+    return list(tinycss2.parse_blocks_contents(rule.content or [], skip_comments=True, skip_whitespace=True))
 
 
 def rule_declarations(

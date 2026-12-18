@@ -20,6 +20,7 @@ from browl.precache.names import names
 from browl.precache.stage import HOOKS, pre_caching_stage
 from browl.precache.values import annotation_values
 from browl.prefixes import read_prefixes
+from browl.rdf import IRI
 from browl.search import search_properties
 from browl.settings import Settings
 from tests.conftest import DATA
@@ -65,7 +66,7 @@ def entity_names(settings: Settings, generation: int) -> dict[tuple[str, str], t
     """Return each entity's display name and CURIE, by its IRI and type."""
     with closing(connect(settings, generation, HOOKS_USED)) as connection:
         found = connection.execute("SELECT iri, type, display_name, curie FROM entity").fetchall()
-    return {(str(iri), str(kind)): (str(name), curie) for iri, kind, name, curie in found}  # type: ignore[misc]
+    return {(str(iri), str(kind)): (str(name), curie) for iri, kind, name, curie in found}
 
 
 def name_values(settings: Settings, generation: int) -> list[tuple[object, ...]]:
@@ -198,7 +199,7 @@ async def test_curies(data_dir: Path) -> None:
     }
     assert found[(f"{EX}d#e", "class")] == ("d:e", "d:e")  # the CURIE is the display name without a name value
     with closing(connect(settings, 1, HOOKS_USED)) as connection:
-        stored = dict(connection.execute("SELECT prefix, namespace FROM prefix"))  # type: ignore[arg-type]
+        stored = dict(connection.execute("SELECT prefix, namespace FROM prefix"))
     assert stored == BUILTIN_PREFIXES | context.prefixes | settings.extra_prefixes
     assert stored["owl"] == "http://example.org/not-owl#"
 
@@ -215,8 +216,8 @@ async def test_property_curies(data_dir: Path) -> None:
         f"@prefix : <{EX}d#> .\n@prefix d: <{EX}d#> .\n@prefix yy: <{SKOS}> .\n@prefix a: <{EX}z/> .\n"
     )
     context.prefixes = read_upload_prefixes(settings.data_dir, 1)
-    declared = f"{EX}d#declared"
-    properties = [declared, f"{EX}d#p", f"{SKOS}p", f"{EX}z/p"]
+    declared = IRI(f"{EX}d#declared")
+    properties = [declared, IRI(f"{EX}d#p"), IRI(f"{SKOS}p"), IRI(f"{EX}z/p")]
     rows = "".join(f'<{EX}d#thing>\t<{p}>\t"v"\t\n' for p in properties)
     entity_rows = entity_result((f"{EX}d#thing", "Class"), (declared, "AnnotationProperty"))
     bodies = (

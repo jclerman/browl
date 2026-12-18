@@ -870,7 +870,12 @@ async def test_upload_progress(data_dir: Path, monkeypatch: pytest.MonkeyPatch) 
     runner = await open_runner(data_dir)
     writes: list[JobState] = []
     write = runner._store.write
-    monkeypatch.setattr(runner._store, "write", lambda state: (writes.append(state), write(state))[1])
+
+    def recorded(state: JobState) -> None:
+        writes.append(state)
+        write(state)
+
+    monkeypatch.setattr(runner._store, "write", recorded)
     async with runner.upload(Reasoner.NONE, "onto.ttl", "Turtle") as context:
         context.upload_bytes = 5
         await runner.record_upload_progress(context)  # too soon after the claim
@@ -1487,7 +1492,12 @@ async def test_progress_rate_limited(data_dir: Path, monkeypatch: pytest.MonkeyP
 
 async def test_progress_dropped_at_stage_end(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that progress not yet recorded when its stage ends is dropped, so it can't show under the next stage."""
-    runner = await open_runner(data_dir, {JobStage.IMPORTS: lambda context: asyncio.sleep(0, context.report("soon"))})
+
+    async def report_soon(context: JobContext) -> None:
+        context.report("soon")
+        await asyncio.sleep(0)
+
+    runner = await open_runner(data_dir, {JobStage.IMPORTS: report_soon})
     writes = recording_writes(runner, monkeypatch)
     await run_job(runner)
     assert [write.detail for write in writes] == [None] * len(writes)
