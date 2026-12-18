@@ -376,7 +376,7 @@ def keep_media(page: Page, session: CDPSession) -> None:
         features = [{"name": "prefers-color-scheme", "value": emulated.get("color_scheme") or ""}]
         session.send("Emulation.setEmulatedMedia", {"media": emulated.get("media") or "", "features": features})
 
-    page.emulate_media = emulate  # type: ignore[method-assign]
+    page.emulate_media = emulate  # type: ignore[method-assign]  # wraps this page's method, for the page's lifetime
 
 
 def find_robot_jar() -> Path:

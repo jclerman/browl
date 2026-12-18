@@ -50,7 +50,7 @@ from browl.precache.keys import build_keys
 from browl.precache.search import search
 from browl.precache.stage import HOOKS, build, pre_cache, pre_caching_stage, rebuild, remove_previous
 from browl.precache.values import annotation_values
-from browl.rdf import IRI, RDFS
+from browl.rdf import IRI, RDFS, Literal
 from browl.settings import Settings
 from tests.conftest import DATA
 from tests.helpers import (
@@ -640,7 +640,9 @@ async def test_stage_on_real_fuseki(settings: Settings, loaded: tuple[httpx2.Asy
         plain = await context.sparql.select(
             context.dataset, f"SELECT (COUNT(*) AS ?n) {union_from} WHERE {{ ?s ?p ?o }}"
         )
-        counts["expected"] = int(plain.rows[0][0].value)  # type: ignore[union-attr]
+        ((expected,),) = plain.rows
+        assert isinstance(expected, Literal)
+        counts["expected"] = int(expected.value)
 
     context = job(settings, generation, [ImportResult(f"{EX}imported", triples=20_000)])
     await pre_caching_stage(context, http, hooks=[count])

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import jpype
 import pytest
-from rdflib import Graph
+from rdflib import Graph, Variable
 
 from browl.annotation_properties import (
     ANNOTATION_PROPERTY,
@@ -184,7 +184,7 @@ def test_structural() -> None:
     graph = Graph().parse(data=ONTOLOGY, format="turtle")
     properties = {str(term) for triple in graph for term in triple if str(term).startswith(EX)}
     query = entities.STRUCTURAL.replace("$properties", " ".join(f"<{iri}>" for iri in sorted(properties)))
-    found = {str(row[0]) for row in graph.query(PREFIXES + query)}  # type: ignore[index]
+    found = {str(row[Variable("property")]) for row in graph.query(PREFIXES + query).bindings}
     assert found == STRUCTURAL | {f"{EX}op", f"{EX}dp"}  # declared, so never asked about
 
 
