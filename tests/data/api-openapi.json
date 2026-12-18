@@ -794,6 +794,7 @@
           },
           "type_counts": {
             "additionalProperties": {
+              "minimum": 0.0,
               "type": "integer"
             },
             "description": "How many entities of each type have it, among the types `type=` allows, e.g. `{\"class\": 2291619}`.",
@@ -1590,6 +1591,7 @@
         "type": "object"
       },
       "Download": {
+        "additionalProperties": false,
         "description": "A version of the served ontology to download, as the home page offers it.",
         "properties": {
           "gzip_href": {
@@ -1600,6 +1602,7 @@
           "gzip_sha256": {
             "anyOf": [
               {
+                "pattern": "^[0-9a-f]{64}$",
                 "type": "string"
               },
               {
@@ -1637,6 +1640,7 @@
           "sha256": {
             "anyOf": [
               {
+                "pattern": "^[0-9a-f]{64}$",
                 "type": "string"
               },
               {
@@ -1648,6 +1652,7 @@
           },
           "size": {
             "description": "Its size in bytes as stored: gzipped if `gzipped`.",
+            "minimum": 0.0,
             "title": "Size",
             "type": "integer"
           },
@@ -2138,6 +2143,7 @@
         "properties": {
           "hits": {
             "description": "How many calls found a result.",
+            "minimum": 0.0,
             "title": "Hits",
             "type": "integer"
           },
@@ -2151,6 +2157,7 @@
           "maxsize": {
             "anyOf": [
               {
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -2162,6 +2169,7 @@
           },
           "misses": {
             "description": "How many didn't.",
+            "minimum": 0.0,
             "title": "Misses",
             "type": "integer"
           },
@@ -2172,6 +2180,7 @@
           },
           "size": {
             "description": "How many results it has.",
+            "minimum": 0.0,
             "title": "Size",
             "type": "integer"
           }
@@ -2363,6 +2372,7 @@
         "properties": {
           "children": {
             "description": "How many immediate children it has.",
+            "minimum": 0.0,
             "title": "Children",
             "type": "integer"
           },
@@ -2374,12 +2384,14 @@
           },
           "descendants": {
             "description": "How many distinct descendants it has.",
+            "minimum": 0.0,
             "title": "Descendants",
             "type": "integer"
           },
           "equivalent_count": {
             "default": 0,
             "description": "How many other members its group has in all.",
+            "minimum": 0.0,
             "title": "Equivalent Count",
             "type": "integer"
           },
@@ -2539,6 +2551,7 @@
           "triples": {
             "anyOf": [
               {
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -2647,6 +2660,7 @@
         "description": "browl's own name and version.",
         "properties": {
           "name": {
+            "const": "browl",
             "description": "Always \"browl\".",
             "title": "Name",
             "type": "string"
@@ -2927,7 +2941,7 @@
           "language": {
             "anyOf": [
               {
-                "pattern": "^[a-z]+(-[a-z0-9]+)*$",
+                "pattern": "^[a-z]+(?:-[a-z0-9]+)*$",
                 "type": "string"
               },
               {
@@ -4015,11 +4029,13 @@
         "properties": {
           "bytes": {
             "description": "How many bytes its pages take: their bodies and headers.",
+            "minimum": 0.0,
             "title": "Bytes",
             "type": "integer"
           },
           "hits": {
             "description": "How many lookups found a page.",
+            "minimum": 0.0,
             "title": "Hits",
             "type": "integer"
           },
@@ -4033,6 +4049,7 @@
           "largest": {
             "anyOf": [
               {
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -4045,6 +4062,7 @@
           "maxbytes": {
             "anyOf": [
               {
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -4056,31 +4074,37 @@
           },
           "maxentrybytes": {
             "description": "The most bytes one page takes; a larger page isn't kept.",
+            "minimum": 0.0,
             "title": "Maxentrybytes",
             "type": "integer"
           },
           "maxsize": {
             "description": "The most pages it keeps; 0 if it's off.",
+            "minimum": 0.0,
             "title": "Maxsize",
             "type": "integer"
           },
           "misses": {
             "description": "How many didn't.",
+            "minimum": 0.0,
             "title": "Misses",
             "type": "integer"
           },
           "name": {
+            "const": "page",
             "description": "Always \"page\".",
             "title": "Name",
             "type": "string"
           },
           "rejected": {
             "description": "How many times a page wasn't kept as larger than `maxentrybytes`; each request for one counts.",
+            "minimum": 0.0,
             "title": "Rejected",
             "type": "integer"
           },
           "size": {
             "description": "How many pages it has.",
+            "minimum": 0.0,
             "title": "Size",
             "type": "integer"
           }
@@ -4455,6 +4479,7 @@
           "language": {
             "anyOf": [
               {
+                "pattern": "^[a-z]+(?:-[a-z0-9]+)*$",
                 "type": "string"
               },
               {

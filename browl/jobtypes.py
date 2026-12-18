@@ -4,7 +4,7 @@ They're apart from the job runner (`browl.jobs`) so that pre-caching's build key
 imports, don't cover the runner (DESIGN.md §2.5, Build keys).
 """
 
-from pydantic import ConfigDict
+from pydantic import ConfigDict, NonNegativeInt
 from pydantic.dataclasses import dataclass as validated_dataclass
 
 
@@ -24,7 +24,7 @@ class ImportResult:
     iri: str
     imported_by: str | None = None
     reason: str | None = None
-    triples: int | None = None
+    triples: NonNegativeInt | None = None
 
     @property
     def dropped(self) -> bool:

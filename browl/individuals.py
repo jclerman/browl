@@ -10,7 +10,7 @@ import sqlite3
 
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, NonNegativeInt, PositiveInt
 
 from browl.derived import ALL_INDIVIDUALS
 from browl.links import EntityLink, read_entity_links
@@ -55,7 +55,7 @@ class Member(BaseModel):
 
     iri: IRI
     types: list[IRI]
-    more_types: int = Field(ge=0)
+    more_types: NonNegativeInt
 
 
 class MemberPage(BaseModel):
@@ -72,10 +72,10 @@ class MemberPage(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    count: int = Field(ge=0)
-    page: int = Field(ge=1)
-    page_size: int = Field(ge=1)
-    pages: int = Field(ge=1)
+    count: NonNegativeInt
+    page: PositiveInt
+    page_size: PositiveInt
+    pages: PositiveInt
     members: list[Member]
     links: dict[str, EntityLink]
 

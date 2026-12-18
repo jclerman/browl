@@ -65,9 +65,9 @@ class TreeNode(BaseModel):
     id: int
     link: EntityLink
     equivalents: list[EntityLink] = []
-    more_equivalents: int = 0
-    children: int
-    descendants: int
+    more_equivalents: NonNegativeInt = 0
+    children: NonNegativeInt
+    descendants: NonNegativeInt
     individual: bool = False
     undeclared: bool = False
     undeclared_equivalents: frozenset[IRI] = frozenset()

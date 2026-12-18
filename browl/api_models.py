@@ -16,7 +16,7 @@ from collections.abc import Iterable, Mapping
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt, StringConstraints, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt, TypeAdapter
 
 import browl.annotations
 import browl.axioms
@@ -32,7 +32,7 @@ from browl.hierarchy import TreeNode
 from browl.jobtypes import ImportResult
 from browl.links import EntityLink, no_link
 from browl.overview import shown_name
-from browl.rdf import IRI, PrefixName
+from browl.rdf import IRI, LanguageTag, PrefixName
 
 API_TITLE = "browl JSON API"
 """The title of the API's OpenAPI schema and docs page."""
@@ -148,7 +148,7 @@ class Info(Documented, BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    name: str
+    name: Literal["browl"]
     version: str
 
 
@@ -168,10 +168,10 @@ class FunctionCacheStats(Documented, BaseModel):
 
     kind: Literal["function"] = "function"
     name: str
-    hits: int
-    misses: int
-    maxsize: int | None
-    size: int
+    hits: NonNegativeInt
+    misses: NonNegativeInt
+    maxsize: NonNegativeInt | None
+    size: NonNegativeInt
 
 
 class PageCacheStats(Documented, BaseModel):
@@ -194,16 +194,16 @@ class PageCacheStats(Documented, BaseModel):
     model_config = ConfigDict(frozen=True)
 
     kind: Literal["page"] = "page"
-    name: str
-    hits: int
-    misses: int
-    maxsize: int
-    size: int
-    bytes: int
-    maxbytes: int | None
-    maxentrybytes: int
-    rejected: int
-    largest: int | None
+    name: Literal["page"]
+    hits: NonNegativeInt
+    misses: NonNegativeInt
+    maxsize: NonNegativeInt
+    size: NonNegativeInt
+    bytes: NonNegativeInt
+    maxbytes: NonNegativeInt | None
+    maxentrybytes: NonNegativeInt
+    rejected: NonNegativeInt
+    largest: NonNegativeInt | None
 
 
 type CacheStats = Annotated[FunctionCacheStats | PageCacheStats, Field(discriminator="kind")]
@@ -305,7 +305,7 @@ class LiteralValue(Documented, BaseModel):
     type: Literal["literal"] = "literal"
     lexical: str
     datatype: IRI
-    language: Annotated[str, StringConstraints(pattern=r"^[a-z]+(-[a-z0-9]+)*$")] | None = None
+    language: LanguageTag | None = None
     direction: Literal["ltr", "rtl"] | None = None
     annotations: list[owl.Annotation] = []
 
@@ -525,10 +525,10 @@ class HierarchyNode(LinkedEntity):
     """
 
     equivalents: list[EntityLink]
-    equivalent_count: int = 0
+    equivalent_count: NonNegativeInt = 0
     more_equivalents: bool = False
-    children: int
-    descendants: int
+    children: NonNegativeInt
+    descendants: NonNegativeInt
     undeclared: bool = False
     undeclared_equivalents: list[IRI] = []
 
@@ -648,7 +648,7 @@ class SearchResult(LinkedEntity):
 
     types: list[EntityType]
     value: str
-    language: str | None
+    language: LanguageTag | None
     property: PropertyRef | None
     matched_by: MatchedBy
     exact: bool
@@ -674,7 +674,7 @@ class CommonMatch(Documented, BaseModel):
 
     value: str
     property: PropertyRef
-    type_counts: dict[EntityType, int]
+    type_counts: dict[EntityType, NonNegativeInt]
     exact: bool
 
 

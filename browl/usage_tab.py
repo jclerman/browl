@@ -19,7 +19,7 @@ from itertools import batched
 from typing import NamedTuple
 
 from fastapi import Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, NonNegativeFloat, NonNegativeInt, PositiveInt
 
 from browl import owl
 from browl.annotations import axiom_uris
@@ -153,13 +153,13 @@ class UsageTab(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    count: int | None
-    page: int
-    pages: int | None
+    count: NonNegativeInt | None
+    page: PositiveInt
+    pages: PositiveInt | None
     groups: list[UsageGroup] | None
-    subjects: int | None = None
+    subjects: NonNegativeInt | None = None
     preparing: bool = False
-    remaining_s: float | None = None
+    remaining_s: NonNegativeFloat | None = None
     too_many: bool = False
     table_failed: bool = False
     annotations_left_out: AnnotationsLeftOut | None = None

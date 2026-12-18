@@ -129,8 +129,8 @@ class Settings(BaseSettings):
     reasoner_max_heap: str = "8g"
     materialize_properties: list[CurieOrIRI] = []
     render_workers: int = Field(default=3, gt=0)
-    render_wait_s: float = Field(default=1.0, gt=0)
-    render_deadline_s: float = Field(default=3.0, gt=0)
+    render_wait_s: float = Field(default=1.0, gt=0, allow_inf_nan=False)
+    render_deadline_s: float = Field(default=3.0, gt=0, allow_inf_nan=False)
     render_max_bytes: int = Field(default=4_000_000, gt=0)
     render_worker_heap: str = "64m"
     render_worker_max_rss: str = "300m"

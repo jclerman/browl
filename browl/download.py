@@ -25,6 +25,8 @@ import anyio
 import anyio.to_thread
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi import Path as PathParameter
+from pydantic import ConfigDict, NonNegativeInt, StringConstraints
+from pydantic.dataclasses import dataclass as validated_dataclass
 from python_multipart.multipart import parse_options_header
 from starlette.datastructures import Headers
 from starlette.responses import FileResponse, JSONResponse, Response
@@ -174,7 +176,11 @@ class OntologyFile:
     single_gzip_member: bool = False
 
 
-@dataclass(frozen=True)
+Sha256Hex = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+"""A SHA-256 in lowercase hex, as `hashlib` and `shasum -a 256` give it."""
+
+
+@validated_dataclass(frozen=True, config=ConfigDict(extra="forbid"))  # its bounds hold, as its schema says
 class Download:
     """A version of the served ontology to download, as the home page offers it.
 
@@ -204,9 +210,9 @@ class Download:
     syntax: str
     media_type: str
     gzipped: bool
-    size: int
-    sha256: str | None
-    gzip_sha256: str | None
+    size: NonNegativeInt
+    sha256: Sha256Hex | None
+    gzip_sha256: Sha256Hex | None
 
 
 class DownloadNotFoundError(Exception):

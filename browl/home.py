@@ -10,7 +10,7 @@ import sqlite3
 from functools import cached_property
 
 from fastapi import Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, NonNegativeInt, PositiveInt
 
 from browl.annotations import value_uris
 from browl.derived import Meta, read_axiom_counts, read_type_counts
@@ -79,11 +79,11 @@ class Home(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     meta: Meta
-    entity_counts: dict[EntityType, int]
-    axiom_counts: dict[AxiomCountKind, int]
+    entity_counts: dict[EntityType, PositiveInt]
+    axiom_counts: dict[AxiomCountKind, NonNegativeInt]
     prefixes: dict[str, IRI]
-    prefix_count: int
-    triples: int | None
+    prefix_count: NonNegativeInt
+    triples: NonNegativeInt | None
     imports: tuple[ImportResult, ...] | None
     annotations: AnnotationsPanel
     links: dict[str, EntityLink]

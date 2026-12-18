@@ -8,14 +8,14 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import cache, cached_property
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from browl import enums, owl, rdf
 from browl.fuseki import FusekiClient, ResultTooLargeError, SparqlError, filled_query
 from browl.names import language_rank
 from browl.nesting import annotation_sources
 from browl.precache.core import PREFIXES, sparql_file
-from browl.rdf import IRI, BlankNode, Term
+from browl.rdf import IRI, BlankNode, LanguageTag, Term
 
 _ANNOTATIONS = PREFIXES + sparql_file("entity-annotations.rq")
 _VALUE_ANNOTATIONS = PREFIXES + sparql_file("entity-value-annotations.rq")
@@ -76,7 +76,7 @@ class LiteralValue(BaseModel):
     type: Literal["literal"] = "literal"
     lexical: str
     datatype: IRI
-    language: Annotated[str, StringConstraints(pattern=r"^[a-z]+(-[a-z0-9]+)*$")] | None = None
+    language: LanguageTag | None = None
     direction: Literal["ltr", "rtl"] | None = None
     annotations: tuple[owl.Annotation, ...] = ()
 

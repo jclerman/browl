@@ -103,6 +103,8 @@ Only its syntax is checked: whether its prefix is known depends on the prefixes 
 _IRI_VALUE = re.compile(rf"{_SCHEME}{_IRI_CHAR}*")
 _BLANK_NODE_VALUE = re.compile(_BLANK_NODE_LABEL)
 _LOWERCASE_LANGUAGE_TAG = re.compile(r"[a-z]+(?:-[a-z0-9]+)*")
+LanguageTag = Annotated[str, *_matching(_LOWERCASE_LANGUAGE_TAG, "a lowercase language tag")]
+"""A language tag as browl keeps one: lowercased, as RDF compares tags case-insensitively (P-2)."""
 
 _IRI_TERM = re.compile(_iri_pattern("iri"))
 _IRI_SCHEME = re.compile(_SCHEME)
