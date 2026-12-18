@@ -12,7 +12,7 @@ every route but `info` and the docs with 503 (`browl.pages.unavailable_json`). R
 import logging
 import sqlite3
 from collections.abc import Sequence
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Final, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.encoders import jsonable_encoder
@@ -132,7 +132,7 @@ MAX_SEARCH_PROPERTIES = 100
 MAX_PAGE = 1_000_000_000
 """The largest `page` any paged route takes: far past any ontology's last, but small enough to keep offsets in range."""
 
-PAGE_CACHE = "page"
+PAGE_CACHE: Final = "page"
 """The page cache's name in the caches' statistics (`cache_stats`)."""
 
 UNGATED_PATHS = ("info", "docs", "openapi.json")
