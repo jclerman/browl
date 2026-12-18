@@ -168,7 +168,8 @@ async def test_curies(data_dir: Path) -> None:
     iris = [f"{EX}a/b/c", f"{EX}a/x", f"{EX}a/", f"{EX}d#e", f"{EX}obo/f", "http://purl.obolibrary.org/obo/g", "urn:x"]
     iris.append(f"{SKOS}x")
     context = job(settings, 1)
-    context.upload.write_text(  # type: ignore[union-attr]
+    assert context.upload is not None
+    context.upload.write_text(
         f"@prefix ab: <{EX}a/b/> .\n@prefix : <{EX}d#> .\n@prefix d: <{EX}d#> .\n@prefix mine: <{EX}ignored/> .\n"
         "@prefix owl: <http://example.org/not-owl#> .\n"
         f"@prefix zz: <{SKOS}> .\n"  # declared, for a built-in prefix's namespace
@@ -212,7 +213,8 @@ async def test_property_curies(data_dir: Path) -> None:
     """
     settings = make_settings({"EXTRA_PREFIXES": {"zz": f"{EX}z/"}})
     context = job(settings, 1)
-    context.upload.write_text(  # type: ignore[union-attr]
+    assert context.upload is not None
+    context.upload.write_text(
         f"@prefix : <{EX}d#> .\n@prefix d: <{EX}d#> .\n@prefix yy: <{SKOS}> .\n@prefix a: <{EX}z/> .\n"
     )
     context.prefixes = read_upload_prefixes(settings.data_dir, 1)

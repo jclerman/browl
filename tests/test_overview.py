@@ -537,7 +537,7 @@ def test_panels_checked() -> None:
         browl.overview.AnnotationsPanel.model_validate({"groups": ["not a group"]})
     panel = browl.overview.AxiomsPanel(groups=None)
     with pytest.raises(ValidationError):
-        panel.too_many = True  # type: ignore[misc]
+        panel.too_many = True  # type: ignore[misc]  # the model is frozen: the assignment is meant to fail
 
 
 def test_panels_read_concurrently(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

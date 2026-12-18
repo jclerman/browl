@@ -1,11 +1,11 @@
 """Tests for search (P-19): the search hook's index and `SqliteSearch`'s ranking, filters and paging."""
 
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
-from typing import TypedDict, Unpack
+from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
@@ -52,6 +52,9 @@ from tests.helpers import (
     make_settings,
 )
 from tests.test_precache_names import PREF_LABEL, SKOS, entity_result, name_result
+
+if TYPE_CHECKING:  # `_typeshed` exists only for type checkers; sqlite3's parameters are typed with it
+    from _typeshed import SupportsLenAndGetItem
 
 pytestmark = pytest.mark.anyio
 
@@ -702,10 +705,12 @@ class CountingCursor(sqlite3.Cursor):
 class CountingConnection(sqlite3.Connection):
     """A connection whose reads of `search_value` are on `CountingCursor`s."""
 
-    def execute(self, sql: str, parameters: object = (), /) -> sqlite3.Cursor:
+    def execute(
+        self, sql: str, parameters: "SupportsLenAndGetItem[object] | Mapping[str, object]" = (), /
+    ) -> sqlite3.Cursor:
         """Execute, on a counting cursor if it reads `search_value`."""
         cursor = self.cursor(CountingCursor) if "FROM search_value" in sql else self.cursor()
-        return cursor.execute(sql, parameters)  # type: ignore[arg-type]
+        return cursor.execute(sql, parameters)
 
 
 async def test_cursors_closed_per_length(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:

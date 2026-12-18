@@ -8,6 +8,7 @@ import sqlite3
 from collections import Counter
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import closing, contextmanager
+from pathlib import Path
 from typing import Any
 
 import httpx2
@@ -27,6 +28,7 @@ import browl.usages
 from browl import nesting, owl, usage_axioms
 from browl.axioms import axioms_about, convert_axioms, entity_axioms, fetch_fragment, is_declaration
 from browl.caches import LRUCache
+from browl.derived import DerivedReader
 from browl.enums import AnnotationsLeftOut, EntityKind, JobStage, RenderPanel, UsageRootKind, UsageSource
 from browl.frames import frame_groups
 from browl.fuseki import CONSTRUCT_MAX_BYTES, FusekiClient
@@ -48,7 +50,7 @@ from browl.usage_tab import (
     sorted_usages,
     usage_label,
 )
-from browl.usages import Usage, UsageStore, read_usages
+from browl.usages import MAX_STREAMED_USAGES, Usage, UsageStore, read_usages
 from tests.helpers import (
     LocalRenderer,
     TestClient,
@@ -310,7 +312,11 @@ def columns_shown(page: str) -> list[tuple[str, str] | str]:
 
 def annotated_lines(page: str) -> list[tuple[str, str]]:
     """Return a panel's lines, each as its text without annotations, and its annotations' text, if any."""
-    return [tuple(map(plain, split_annotations(line))) for _, line in LINE.findall(page)]  # type: ignore[misc]
+    lines = []
+    for _, line in LINE.findall(page):
+        text, annotations = split_annotations(line)
+        lines.append((plain(text), plain(annotations)))
+    return lines
 
 
 def annotations_shown(page: str) -> list[str]:
@@ -734,6 +740,18 @@ LIMIT_LINE = f"<{NS}Cat> <http://www.w3.org/2000/01/rdf-schema#subClassOf> <{NS}
 LIMIT_USAGE = Usage(UsageSource.OBJECT, IRI(f"{NS}Cat"), IRI("http://www.w3.org/2000/01/rdf-schema#subClassOf"))
 
 
+class NoDerived(DerivedReader):
+    """A derived database reader that fails any read, for a store whose test reads only from Fuseki."""
+
+    def __init__(self) -> None:
+        """Read from no directory."""
+        super().__init__(Path(), {})
+
+    async def read[T](self, generation: int, function: Callable[[sqlite3.Connection], T]) -> T:
+        """Fail: the test reads only from Fuseki."""
+        raise AssertionError("the derived database was read")
+
+
 def limit_store(types: str, annotations: str = "") -> UsageStore:
     """Return a store whose Fuseki answers the types query with `types`, the annotations' with `annotations`."""
 
@@ -748,7 +766,7 @@ def limit_store(types: str, annotations: str = "") -> UsageStore:
         return httpx2.Response(200, text=text, headers={"Content-Type": "application/n-triples"})
 
     client = httpx2.AsyncClient(transport=httpx2.MockTransport(fuseki), base_url="http://fuseki")
-    return UsageStore(FusekiClient(client), None, 1, ())  # type: ignore[arg-type]  # no derived database is read
+    return UsageStore(FusekiClient(client), NoDerived(), 1, ())
 
 
 def types_of(size: int) -> str:
@@ -951,8 +969,8 @@ def test_unlisted(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(browl.usage_tab, "PAGE_USAGES", 1)
     listed = browl.usage_tab.read_usages
 
-    async def fewer(*args: object) -> list[Usage]:
-        return (await listed(*args))[:-1]  # type: ignore[arg-type]
+    async def fewer(store: UsageStore, iri: str, limit: int = MAX_STREAMED_USAGES) -> list[Usage]:
+        return (await listed(store, iri, limit))[:-1]
 
     monkeypatch.setattr(browl.usage_tab, "read_usages", fewer)
     assert re.search(r'max="4"\s+value="4"', panel(client, "Dog", page="4").text)  # its count is 5

@@ -51,13 +51,16 @@ from rdflib.plugins.sparql.parserutils import CompValue
 from rdflib.plugins.sparql.sparql import Query
 from rdflib.query import ResultRow
 from rdflib.term import Identifier, Variable
+from starlette.applications import Starlette
+from starlette.datastructures import State
+from starlette.requests import Request
 
 from browl import auth, derived, outbox, render_worker, search
 from browl.annotations import AnnotationValue, LiteralValue
 from browl.app import create_app
 from browl.derived import DerivedReader
 from browl.enums import EntityType, Reasoner
-from browl.fuseki import END_VARIABLE, NTRIPLES, TSV, UNION_GRAPHS, FusekiClient
+from browl.fuseki import END_VARIABLE, NTRIPLES, TSV, UNION_GRAPHS, FusekiClient, SelectResult
 from browl.imports import OWL_IMPORTS
 from browl.jobs import JobContext, StageFunction
 from browl.jobtypes import ImportResult
@@ -72,7 +75,7 @@ from browl.precache.deprecated import mark_deprecated
 from browl.precache.entities import Reserved, fill_hash_prefix, fill_type_count, insert_entities
 from browl.precache.keys import build_keys
 from browl.precache.stage import HOOKS, pre_cache
-from browl.rdf import IRI, RDF, RDFS, XSD_STRING
+from browl.rdf import IRI, RDF, RDFS, XSD_STRING, Literal
 from browl.render import Renderer
 from browl.sandbox import Runner
 from browl.settings import Settings
@@ -225,6 +228,13 @@ def make_app(
         stages=None if real_stages else {},
         usage_tables=usage_tables,
     )
+
+
+def app_request(**state: object) -> Request:
+    """Return a request to an app whose state (`app.state`) is `state`, for code that reads only the app's state."""
+    app = Starlette()
+    app.state = State(state)
+    return Request({"type": "http", "app": app})
 
 
 def session_cookie(data_dir: Path, email: str, signed_in_at: bool = True) -> str:
@@ -797,6 +807,13 @@ def empty_answer(query: str) -> tuple[str, str]:
     except Exception as error:
         raise _stand_in_error(f"rdflib couldn't run a query ({error!r}): {query}") from error
     raise _stand_in_error(f"empty_answer doesn't answer {result.type} queries: {query}")
+
+
+def count_of(result: SelectResult) -> int:
+    """Return a count query's count: its one row's one cell, a number."""
+    ((count,),) = result.rows
+    assert isinstance(count, Literal)
+    return int(count.value)
 
 
 def dataset_clause(query: str) -> list[CompValue]:

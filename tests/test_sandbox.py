@@ -466,7 +466,9 @@ async def test_run_cancelled_while_starting(short_dir: Path, monkeypatch: pytest
     handle = runner.handle
 
     async def recorded(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        handlers.append(asyncio.current_task())  # type: ignore[arg-type]
+        task = asyncio.current_task()
+        assert task is not None
+        handlers.append(task)
         await handle(reader, writer)
 
     monkeypatch.setattr(runner, "handle", recorded)

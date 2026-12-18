@@ -7,7 +7,6 @@ their section, as annotations are under theirs (P-47).
 """
 
 import functools
-import typing
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from enum import StrEnum
 from typing import Annotated, TypeGuard
@@ -315,7 +314,7 @@ type _Merged = tuple[FrameLine, dict[owl.Annotation, None], dict[AnyAxiom, None]
 
 def _annotated(axiom: AnyAxiom, annotations: tuple[owl.Annotation, ...]) -> AnyAxiom:
     """Return an axiom with annotations: a line's, unannotated, with those of the stated axiom it shows."""
-    return typing.cast(AnyAxiom, axiom.model_copy(update={"annotations": annotations}))
+    return axiom.model_copy(update={"annotations": annotations})
 
 
 def _sections(axiom: AnyAxiom, iri: str) -> Iterator[tuple[_Key, FrameLine]]:

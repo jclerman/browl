@@ -7,7 +7,6 @@ import urllib.parse
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
-from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -22,7 +21,7 @@ from browl.lookup import request_path
 from browl.pages import MAX_NAME_CHARS, NO_LINK, OntologyLink, PageFrame
 from browl.static import STATIC_DIR
 from browl.usage_tab import PageNotFoundError, UsageTab
-from tests.helpers import TestClient, derived_stage, iso, make_app, static_href
+from tests.helpers import TestClient, app_request, derived_stage, iso, make_app, static_href
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -995,11 +994,10 @@ def test_frame_link_read_again_after_rebuild() -> None:
                 raise NotCurrentError("rebuilding")
             return OntologyLink("Onto", "/onto")
 
-    app = SimpleNamespace(state=SimpleNamespace(jobs=Jobs(), derived=Derived()))
-    request = SimpleNamespace(app=app)
-    frame = PageFrame(app, [], [])  # type: ignore[arg-type]
-    assert asyncio.run(frame.ontology_link(request)) == NO_LINK  # type: ignore[arg-type]
-    assert asyncio.run(frame.ontology_link(request)) == NO_LINK  # type: ignore[arg-type]
+    request = app_request(jobs=Jobs(), derived=Derived())
+    frame = PageFrame(request.app, [], [])
+    assert asyncio.run(frame.ontology_link(request)) == NO_LINK
+    assert asyncio.run(frame.ontology_link(request)) == NO_LINK
     assert reads == [1]  # the failure is cached while the rebuild runs
     job = replace(job, stage=JobStage.READY, finished_at=datetime.now(UTC))
-    assert asyncio.run(frame.ontology_link(request)) == OntologyLink("Onto", "/onto")  # type: ignore[arg-type]
+    assert asyncio.run(frame.ontology_link(request)) == OntologyLink("Onto", "/onto")

@@ -23,6 +23,13 @@ repos:
         types_or: [python, pyi]
         exclude: '^research/'
         require_serial: true
+      # Every `# type: ignore` and `cast` says why, beside or directly above it (docs/CODING-STANDARDS.md, Typing).
+      - id: type-ignore-reasons
+        name: type ignores and casts give a reason
+        entry: poetry run python scripts/check_type_ignore_reasons.py
+        language: system
+        types: [python]
+        files: ^(browl|tests|docker|scripts)/
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0

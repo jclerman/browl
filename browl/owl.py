@@ -1206,7 +1206,7 @@ class Axiom(Node):
 
     annotations: tuple[Annotation, ...] = ()
 
-    @computed_field  # type: ignore[prop-decorator]
+    @computed_field  # type: ignore[prop-decorator]  # mypy rejects decorators on a property; Pydantic documents this
     @property
     def manchester(self) -> str:
         """Return the axiom in Manchester syntax, on one line, every entity in it written as its full IRI, `<…>`."""

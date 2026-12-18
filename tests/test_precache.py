@@ -14,7 +14,6 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
 
 import httpx2
 import pytest
@@ -73,7 +72,9 @@ from tests.helpers import (
     TestClient,
     algebra_nodes,
     answer,
+    app_request,
     connect,
+    count_of,
     entities_graphs,
     entities_results,
     entity_result,
@@ -637,10 +638,8 @@ async def test_stage_on_real_fuseki(settings: Settings, loaded: tuple[httpx2.Asy
             counts["own"] = len([row async for row in stream])
         # Named by `FROM` here, so the protocol parameters the bulk queries are sent with are checked against it.
         union_from = " ".join(f"FROM <{graph}>" for graph in UNION_GRAPHS)
-        plain = await context.sparql.select(
-            context.dataset, f"SELECT (COUNT(*) AS ?n) {union_from} WHERE {{ ?s ?p ?o }}"
-        )
-        counts["expected"] = int(plain.rows[0][0].value)  # type: ignore[union-attr]
+        total = f"SELECT (COUNT(*) AS ?n) {union_from} WHERE {{ ?s ?p ?o }}"
+        counts["expected"] = count_of(await context.sparql.select(context.dataset, total))
 
     context = job(settings, generation, [ImportResult(f"{EX}imported", triples=20_000)])
     await pre_caching_stage(context, http, hooks=[count])
@@ -1023,7 +1022,7 @@ async def test_read_derived_without_ready_generation() -> None:
         async def current(self) -> JobState:
             return JobState()
 
-    request = Request({"type": "http", "app": SimpleNamespace(state=SimpleNamespace(jobs=Jobs()))})
+    request = app_request(jobs=Jobs())
     with pytest.raises(NotCurrentError, match="no generation is ready"):
         await read_derived(request, read_meta)
 

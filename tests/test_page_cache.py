@@ -15,11 +15,13 @@ from browl.auth import SESSION_COOKIE
 from browl.axioms import Fragment
 from browl.caches import CacheInfo
 from browl.enums import AnnotationsLeftOut, EntityType
-from browl.fuseki import SparqlError
+from browl.fuseki import FusekiClient, SparqlError
 from browl.jobs import JobState
 from browl.lookup import POLL_ID
+from browl.overview import Overview
 from browl.page_cache import MAX_CACHED_PAGE_BYTES, CachedPage, cached_page, page_size
 from browl.pages import NO_LINK, PANEL_HEADERS, OntologyLink, PageFrame
+from browl.rdf import IRI
 from browl.render import NoWorkerError
 from browl.usage_tab import PageNotFoundError, UsageTab
 from tests.helpers import AUTH_ON, SEED_ADMIN, TestClient, make_app, session_cookie
@@ -57,9 +59,9 @@ def overviews(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     read: list[str] = []
     real = browl.lookup.read_overview
 
-    async def recorded(request: object, state: object, iri: str, **kwargs: bool) -> object:
+    async def recorded(request: Request, state: JobState, iri: str, *, individual: bool = False) -> Overview:
         read.append(iri)
-        return await real(request, state, iri, **kwargs)  # type: ignore[arg-type]
+        return await real(request, state, iri, individual=individual)
 
     monkeypatch.setattr(browl.lookup, "read_overview", recorded)
     return read
@@ -231,8 +233,10 @@ def test_not_cached_axioms_without_annotations(client: TestClient, monkeypatch: 
     """Check that axioms shown without their annotations, as those couldn't be read, aren't cached."""
     real = browl.overview.fetch_fragment
 
-    async def left_out(*args: object, **kwargs: object) -> Fragment:
-        fragment = await real(*args, **kwargs)  # type: ignore[arg-type]
+    async def left_out(
+        sparql: FusekiClient, dataset: str, iri: str, default_graphs: tuple[IRI, ...] = (), *, max_bytes: int
+    ) -> Fragment:
+        fragment = await real(sparql, dataset, iri, default_graphs, max_bytes=max_bytes)
         return dataclasses.replace(fragment, annotations_left_out=AnnotationsLeftOut.FAILED)
 
     monkeypatch.setattr(browl.overview, "fetch_fragment", left_out)
@@ -299,8 +303,8 @@ def test_link_in_key(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> Non
     first = client.get(ENTITY)
     real = PageFrame.ontology_link
 
-    async def other_link(self: PageFrame, request: object) -> object:
-        return dataclasses.replace(await real(self, request), name="Another name", load=1)  # type: ignore[arg-type]
+    async def other_link(self: PageFrame, request: Request) -> OntologyLink:
+        return dataclasses.replace(await real(self, request), name="Another name", load=1)
 
     monkeypatch.setattr(PageFrame, "ontology_link", other_link)
     second = client.get(ENTITY)

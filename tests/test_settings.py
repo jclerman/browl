@@ -303,7 +303,7 @@ def test_settings_are_immutable(settings_env: pytest.MonkeyPatch) -> None:
     """Check that settings can't be changed after loading."""
     s = load_settings()
     with pytest.raises(ValidationError):
-        s.page_cache_size = 5  # type: ignore[misc]
+        s.page_cache_size = 5  # type: ignore[misc]  # settings are frozen: the assignment is meant to fail
 
 
 def test_max_rss_above_heap(settings_env: pytest.MonkeyPatch) -> None:

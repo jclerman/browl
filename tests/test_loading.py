@@ -28,7 +28,7 @@ from browl.process import Completed
 from browl.rdf import IRI
 from browl.settings import Settings
 from tests.conftest import DATA, find_robot_jar
-from tests.helpers import StaticServer, TestClient, fresh_generation, make_app, make_settings, turtle
+from tests.helpers import StaticServer, TestClient, count_of, fresh_generation, make_app, make_settings, turtle
 
 pytestmark = pytest.mark.anyio
 
@@ -79,8 +79,7 @@ def job(
 
 async def count(http: httpx2.AsyncClient, dataset: str, default_graphs: tuple[IRI, ...] = ()) -> int:
     """Return how many triples a query with these default graphs sees."""
-    result = await FusekiClient(http).select(dataset, COUNT, default_graphs=default_graphs)
-    return int(result.rows[0][0].value)  # type: ignore[union-attr]
+    return count_of(await FusekiClient(http).select(dataset, COUNT, default_graphs=default_graphs))
 
 
 async def browl_datasets(http: httpx2.AsyncClient) -> list[str]:
