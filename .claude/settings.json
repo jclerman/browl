@@ -1,0 +1,6 @@
+{
+  "env": {
+    "POETRY_DYNAMIC_VERSIONING_COMMANDS": "build,install,sync",
+    "POETRY_DYNAMIC_VERSIONING_COMMANDS_NO_IO": "install,sync"
+  }
+}
