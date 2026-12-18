@@ -355,8 +355,7 @@ def test_labeled_built_ins_uploaded(
     with TestClient(app) as client:
         files = {"ontology": ("labeled-built-ins.ttl", (DATA / "labeled-built-ins.ttl").read_bytes())}
         assert client.post("/_browl/admin/upload", data={"reasoner": "none"}, files=files).status_code == 200
-        assert client.portal is not None
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.wait)
         assert app.state.jobs.state.stage == JobStage.READY
 
         def built_in(fragment: str) -> str:

@@ -51,8 +51,8 @@ def client() -> Iterator[TestClient]:
     app = make_app(httpx2.MockTransport(fuseki_error))
     with TestClient(app) as test_client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(IRI, EntityType.CLASS)]))
-        test_client.portal.call(app.state.jobs.start)
-        test_client.portal.call(app.state.jobs.wait)
+        test_client.call(app.state.jobs.start)
+        test_client.call(app.state.jobs.wait)
         yield test_client
 
 
@@ -123,8 +123,8 @@ def test_axioms_fail_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     with TestClient(app) as test_client:
         entities = [(IRI, EntityType.CLASS), (prop, EntityType.ANNOTATION_PROPERTY)]
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities))
-        test_client.portal.call(app.state.jobs.start)
-        test_client.portal.call(app.state.jobs.wait)
+        test_client.call(app.state.jobs.start)
+        test_client.call(app.state.jobs.wait)
         page = test_client.get("/_browl/hash", params=PANEL).text
     assert "This entity has too many axioms to show here." in page
     assert '<dt><a href="/onto#note">' in page
@@ -146,8 +146,8 @@ def test_frame(no_annotations: None, monkeypatch: pytest.MonkeyPatch) -> None:
             entities, names={c.iri: ("cee", None), d.iri: ("dee", None)}, equivalence_groups=[[a.iri, c.iri, d.iri]]
         )
         app.state.jobs.register(JobStage.PRE_CACHING, stage)
-        test_client.portal.call(app.state.jobs.start)
-        test_client.portal.call(app.state.jobs.wait)
+        test_client.call(app.state.jobs.start)
+        test_client.call(app.state.jobs.wait)
         page = test_client.get("/_browl/hash", params=PANEL).text
     assert re.search(r'<dt>SubClass Of</dt>\s*<dd dir="ltr"><a href="/onto#AB">', page)
     implied = '<dd dir="ltr"><a href="/onto#AD"><bdi>dee</bdi></a> <small class="implied">(implied)</small></dd>'
@@ -170,8 +170,8 @@ def test_implied_equivalents(
     with TestClient(app) as test_client:
         stage = derived_stage([(each, EntityType.CLASS) for each in (a, b, c, d)], equivalence_groups=[[a, c, d]])
         app.state.jobs.register(JobStage.PRE_CACHING, stage)
-        test_client.portal.call(app.state.jobs.start)
-        test_client.portal.call(app.state.jobs.wait)
+        test_client.call(app.state.jobs.start)
+        test_client.call(app.state.jobs.wait)
         page = test_client.get("/_browl/hash", params={**PANEL, "fragment": f"A{viewed}"}).text
     assert page.count("(implied)") == implied
     assert ("This class has more equivalents than can be shown here." in page) == more
@@ -293,8 +293,8 @@ def test_escaped_illegal_iri(no_annotations: None, caplog: pytest.LogCaptureFixt
     app = make_app(httpx2.MockTransport(fuseki))
     with TestClient(app) as test_client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(IRI, EntityType.CLASS)]))
-        test_client.portal.call(app.state.jobs.start)
-        test_client.portal.call(app.state.jobs.wait)
+        test_client.call(app.state.jobs.start)
+        test_client.call(app.state.jobs.wait)
         with caplog.at_level(logging.ERROR, logger="browl.overview"):
             page = test_client.get("/_browl/hash", params=PANEL)
     assert page.status_code == 200
@@ -326,8 +326,8 @@ def test_render_failure(no_annotations: None, caplog: pytest.LogCaptureFixture, 
     with TestClient(app) as test_client:
         app.state.renderer = Failing()
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(IRI, EntityType.CLASS)]))
-        test_client.portal.call(app.state.jobs.start)
-        test_client.portal.call(app.state.jobs.wait)
+        test_client.call(app.state.jobs.start)
+        test_client.call(app.state.jobs.wait)
         generation = ready_state(test_client).generation
         with caplog.at_level(logging.WARNING, logger="browl.overview"):
             page = test_client.get("/_browl/hash", params=PANEL)
@@ -380,7 +380,7 @@ def test_annotated_fragment_loses_worker(
 
 def ready_state(client: TestClient) -> JobState:
     """Return the client's app's job state, with its generation ready."""
-    state: JobState = client.portal.call(client.app.state.jobs.current)
+    state: JobState = client.call(client.app.state.jobs.current)
     assert state.ready_generation is not None and state.generation == state.ready_generation
     return state
 
@@ -493,8 +493,8 @@ def test_too_many(no_annotations: None, caplog: pytest.LogCaptureFixture, monkey
     app = make_app(httpx2.MockTransport(fuseki))
     with TestClient(app) as test_client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(IRI, EntityType.CLASS)]))
-        test_client.portal.call(app.state.jobs.start)
-        test_client.portal.call(app.state.jobs.wait)
+        test_client.call(app.state.jobs.start)
+        test_client.call(app.state.jobs.wait)
         with caplog.at_level(logging.WARNING, logger="browl.overview"):
             page = test_client.get("/_browl/hash", params=PANEL)
     assert page.status_code == 200

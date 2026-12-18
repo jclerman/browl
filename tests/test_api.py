@@ -163,8 +163,8 @@ def load(client: TestClient, app: FastAPI, deprecated: Sequence[str] = ()) -> No
     stage = derived_stage(ENTITIES, ex("onto"), "Onto", names=NAMES, edges=EDGES, annotation_values=VALUES, types=TYPES,
                            sub_properties=SUB_PROPERTIES, deprecated=deprecated)  # fmt: skip
     app.state.jobs.register(JobStage.PRE_CACHING, stage)
-    client.portal.call(app.state.jobs.start)
-    client.portal.call(app.state.jobs.wait)
+    client.call(app.state.jobs.start)
+    client.call(app.state.jobs.wait)
 
 
 @pytest.fixture
@@ -241,8 +241,8 @@ def test_ontology_without_iri(app: FastAPI) -> None:
     """Check that an ontology without an IRI has its metadata, without annotations, which need one."""
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(ex("A"), CLASS)]))
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         home = get(client, "ontology")
     assert home["meta"]["ontology_iri"] is None
     assert home["annotations"]["groups"] == []
@@ -923,8 +923,8 @@ def test_undeclared_annotation_properties(app: FastAPI) -> None:
     stage = derived_stage(entities, ex("onto"), "Onto", names=names, edges=edges, undeclared=[ex("loose")])
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, stage)
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         assert get(client, "entity", iri=ex("loose"))["undeclared"] is True
         header = get(client, "entity", iri=comment)
         assert (header["name"], header["curie"], header["undeclared"]) == ("rdfs:comment", "rdfs:comment", False)
@@ -1415,8 +1415,8 @@ def test_no_individuals(app: FastAPI) -> None:
     """Check that an ontology with no individuals gives an empty first page."""
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(ex("A"), CLASS)]))
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         page = get(client, "individuals")
     assert (page["total"], page["items"]) == (0, [])
 
@@ -1654,8 +1654,8 @@ def test_search_by_curie(data_dir: Path) -> None:
     stage = derived_stage(ENTITIES, ex("onto"), "Onto", names=NAMES, annotation_values=VALUES, curies=True)
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, stage)
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         [result] = get(client, "search", q="ex:Top")["items"]
         assert result | {"name": None} == {
             "iri": ex("Top"),

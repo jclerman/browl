@@ -67,8 +67,8 @@ def ontology_stage(iri: str = ONTOLOGY, title: str | None = "The <Onto>") -> Sta
 def ready(app: FastAPI, client: TestClient, stage: StageFunction | None = None) -> None:
     """Run a load job with this pre-caching stage, by default `ontology_stage()`."""
     app.state.jobs.register(JobStage.PRE_CACHING, stage or ontology_stage())
-    client.portal.call(app.state.jobs.start)
-    client.portal.call(app.state.jobs.wait)
+    client.call(app.state.jobs.start)
+    client.call(app.state.jobs.wait)
 
 
 def _then(stage: StageFunction, change: Callable[[sqlite3.Connection], object]) -> StageFunction:
@@ -138,7 +138,7 @@ def panel_of(text: str, name: str) -> str:
 
 def with_state(client: TestClient, monkeypatch: pytest.MonkeyPatch, **changes: object) -> None:
     """Make the app's job state the current one with these changes, e.g. the imports the loading stage would record."""
-    state: JobState = client.portal.call(client.app.state.jobs.current)
+    state: JobState = client.call(client.app.state.jobs.current)
     changed = dataclasses.replace(state, **changes)
 
     async def current() -> JobState:
@@ -298,7 +298,7 @@ def test_one_dropped_import(annotations: list[str], client: TestClient, monkeypa
 
 def test_newer_job(annotations: list[str], client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a newer job's triples and imports aren't shown as the ready generation's."""
-    state: JobState = client.portal.call(client.app.state.jobs.current)
+    state: JobState = client.call(client.app.state.jobs.current)
     assert state.generation is not None
     with_state(client, monkeypatch, generation=state.generation + 1, triples=500, imports=IMPORTS)
     text = client.get("/onto").text
@@ -309,7 +309,7 @@ def test_newer_job(annotations: list[str], client: TestClient, monkeypatch: pyte
 
 def test_type_count(app: FastAPI, client: TestClient) -> None:
     """Check that `type_count` counts each type's entities, a punned IRI once per type, the ontology too."""
-    generation = client.portal.call(app.state.jobs.current).ready_generation
+    generation = client.call(app.state.jobs.current).ready_generation
     with contextlib.closing(connect(app.state.settings, generation)) as connection, connection:
         assert read_type_counts(connection) == {
             EntityType.ONTOLOGY: 1,

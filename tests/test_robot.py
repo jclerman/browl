@@ -526,8 +526,7 @@ def test_app_runs_stage(
         files = {"ontology": ("o.ttl", b"@prefix ex: <http://example.org/> .\nex:a a ex:B .\n")}
         response = client.post("/_browl/admin/upload", data={"reasoner": "elk"}, files=files, follow_redirects=False)
         assert response.status_code == 303
-        assert client.portal is not None
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.wait)
     state = app.state.jobs.state
     assert (state.stage, state.reason) == (stage, reason)
     assert (data_dir / "uploads" / "1" / REASONED).exists() is (reason is None)

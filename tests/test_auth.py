@@ -136,8 +136,8 @@ def run_job(client: TestClient) -> None:
         [("http://example.org/x", EntityType.CLASS)], "http://example.org/onto", title="Onto", edges=[]
     )
     app.state.jobs.register(JobStage.PRE_CACHING, stage)
-    client.portal.call(app.state.jobs.start)
-    client.portal.call(app.state.jobs.wait)
+    client.call(app.state.jobs.start)
+    client.call(app.state.jobs.wait)
 
 
 @pytest.fixture

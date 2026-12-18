@@ -85,8 +85,8 @@ def run(
     """Run a load job whose derived database holds the entities, with `NAMES` and the types."""
     stage = derived_stage(entities, f"{EX}onto", "Onto", names=NAMES, types=types)
     app.state.jobs.register(JobStage.PRE_CACHING, stage)
-    client.portal.call(app.state.jobs.start)
-    client.portal.call(app.state.jobs.wait)
+    client.call(app.state.jobs.start)
+    client.call(app.state.jobs.wait)
 
 
 @pytest.fixture

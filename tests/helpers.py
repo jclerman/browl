@@ -18,7 +18,18 @@ import threading
 import time
 import urllib.parse
 from collections import Counter, defaultdict
-from collections.abc import AsyncIterator, Callable, Collection, Coroutine, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Coroutine,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
+from concurrent.futures import Future
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -31,6 +42,7 @@ import pytest
 import tinycss2
 import tinycss2.ast
 import uvicorn
+from anyio.from_thread import BlockingPortal
 from fastapi import FastAPI, testclient
 from rdflib import Dataset
 from rdflib.plugins.sparql import prepareQuery
@@ -100,9 +112,25 @@ class TestClient(testclient.TestClient):
     Starlette's default host, `testserver`, isn't one (`browl.app.allowed_hosts`).
     """
 
-    def __init__(self, app: Any, base_url: str = TEST_URL, **kwargs: Any) -> None:
+    app: FastAPI
+
+    def __init__(self, app: FastAPI, base_url: str = TEST_URL, **kwargs: Any) -> None:
         """Make a client of the app, at `base_url`."""
         super().__init__(app, base_url=base_url, **kwargs)
+
+    def started_portal(self) -> BlockingPortal:
+        """Return the portal to the app's event loop, which the client has only while started (in `with`)."""
+        if self.portal is None:
+            raise RuntimeError("the test client isn't started: use it in `with`")
+        return self.portal
+
+    def call[*Ts, T](self, func: Callable[[*Ts], Awaitable[T]], *args: *Ts) -> T:
+        """Run a coroutine function on the app's event loop, as the app's own code runs, and return its result."""
+        return self.started_portal().call(func, *args)
+
+    def start_task_soon[*Ts, T](self, func: Callable[[*Ts], Awaitable[T]], *args: *Ts) -> Future[T]:
+        """Start a coroutine function on the app's event loop, and return a future of its result."""
+        return self.started_portal().start_task_soon(func, *args)
 
 
 def empty_reply(request: render_worker.Request) -> render_worker.Reply | None:

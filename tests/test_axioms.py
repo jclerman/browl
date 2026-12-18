@@ -862,8 +862,8 @@ def test_page(data_dir: Path, fuseki_url: str, dataset: str, monkeypatch: pytest
     app = make_app(FUSEKI_URL=fuseki_url)
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(ENTITIES, names=NAMES))
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         page = client.get("/_browl/hash", params={"path": "/axioms", "fragment": "Heart"}).text
         person = client.get("/_browl/hash", params={"path": "/axioms", "fragment": "Person", "panel": "1"}).text
         comment = client.get("/_browl/hash", params={"path": "/axioms", "fragment": "comment", "panel": "1"}).text
@@ -942,8 +942,8 @@ def test_individual_page(data_dir: Path, fuseki_url: str, dataset: str, monkeypa
     app = make_app(FUSEKI_URL=fuseki_url)
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(INDIVIDUALS))
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         pages = {
             name: client.get("/_browl/hash", params={"path": "/axioms", "fragment": name, "panel": "1"}).text
             for name in ("alice", "bob", "carol", "Dog")
@@ -1004,8 +1004,8 @@ def test_individual_column(data_dir: Path, fuseki_url: str, dataset: str, monkey
     with TestClient(app) as client:
         edges = [(f"{NS}Dog", f"{RDFS}subClassOf", f"{NS}Animal")]
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(INDIVIDUALS, edges=edges))
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         page = client.get("/_browl/hash", params={"path": "/axioms", "fragment": "rex"})
     assert page.status_code == 200
     column = page.text[page.text.index('<nav class="hierarchy-column"') :].split("</nav>")[0]

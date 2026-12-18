@@ -203,8 +203,8 @@ def test_api_docs_are_under_admin(prefix: str) -> None:
     with TestClient(make_app(RESERVED_PREFIX=prefix)) as client:
         jobs = client.app.state.jobs  # type: ignore[attr-defined]
         jobs.register(JobStage.PRE_CACHING, derived_stage())
-        client.portal.call(jobs.start)
-        client.portal.call(jobs.wait)
+        client.call(jobs.start)
+        client.call(jobs.wait)
         page = client.get(f"/{prefix}/admin/docs").text
         assert f'url: "/{prefix}/admin/openapi.json"' in page
         assert f'window.location.origin + "/{prefix}/admin/docs/oauth2-redirect"' in page
@@ -293,8 +293,8 @@ def test_usage_table_start_failure(
         jobs = client.app.state.jobs  # type: ignore[attr-defined]
         jobs.register(JobStage.PRE_CACHING, derived_stage())
         for _ in range(2):
-            client.portal.call(jobs.start)
-            client.portal.call(jobs.wait)
+            client.call(jobs.start)
+            client.call(jobs.wait)
     assert "Couldn't start the usage table build of generation 2" in caplog.text
     assert sorted(path.name for path in (data_dir / "derived").glob("*.sqlite3")) == ["2.sqlite3"]
 
@@ -310,14 +310,14 @@ def test_shutdown_cancels_usage_table(data_dir: Path, monkeypatch: pytest.Monkey
     with TestClient(app) as client:
         jobs = app.state.jobs
         jobs.register(JobStage.PRE_CACHING, derived_stage())
-        client.portal.call(jobs.start)
-        client.portal.call(jobs.wait)
+        client.call(jobs.start)
+        client.call(jobs.wait)
         assert app.state.usage_tables.building(1)
         temp = data_dir / "usages" / "1.sqlite3.tmp"
         for _ in range(100):
             if temp.exists():
                 break
-            client.portal.call(asyncio.sleep, 0.02)
+            client.call(asyncio.sleep, 0.02)
         assert temp.exists()
     assert not app.state.usage_tables.building(1)
     assert sorted(path.name for path in (data_dir / "usages").iterdir()) == ["build.lock"]

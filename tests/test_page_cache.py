@@ -359,7 +359,7 @@ def test_latest_generation(client: TestClient, monkeypatch: pytest.MonkeyPatch) 
     """Check that the home page is cached apart for the latest job, as it leaves out a newer job's counts."""
     client.get("/onto")
     jobs = client.app.state.jobs  # type: ignore[attr-defined]
-    state: JobState = client.portal.call(jobs.current)  # type: ignore[union-attr]
+    state: JobState = client.call(jobs.current)  # type: ignore[union-attr]
     assert state.generation is not None
     newer = dataclasses.replace(state, generation=state.generation + 1)
 

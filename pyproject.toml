@@ -120,6 +120,7 @@ tinycss2 = "^1.5.1"
 types-authlib = "^1.9.10.20261123"
 axe-playwright-python = "^0.1.10"
 regress = "^2026.9.1"
+types-tinycss2 = "^1.5.1.20261216"
 
 [tool.pytest]
 # An xfail test that unexpectedly passes is a failure, not a silent pass.
@@ -176,6 +177,13 @@ show_contexts = true
 
 [tool.mypy]
 disallow_untyped_defs = true
+# Pydantic's plugin checks models' constructors by their fields' names, which browl's models take as well as aliases.
+plugins = ["pydantic.mypy"]
+
+[tool.pydantic-mypy]
+# Check constructor arguments against fields' types, as mypy does without the plugin, and refuse unknown ones.
+init_typed = true
+init_forbid_extra = true
 
 [[tool.mypy.overrides]]
 # JPype has no type annotations; Java objects reached through it are Any (docs/CODING-STANDARDS.md).

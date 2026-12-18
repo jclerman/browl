@@ -100,8 +100,8 @@ def run_job(client: TestClient, app: FastAPI, reasoning: str | None = None) -> N
     if reasoning is not None:
         app.state.jobs.register(JobStage.REASONING, fail)
     app.state.jobs.register(JobStage.PRE_CACHING, derived_stage())
-    client.portal.call(app.state.jobs.start)
-    client.portal.call(app.state.jobs.wait)
+    client.call(app.state.jobs.start)
+    client.call(app.state.jobs.wait)
 
 
 def start_job(client: TestClient, app: FastAPI) -> None:
@@ -113,7 +113,7 @@ def start_job(client: TestClient, app: FastAPI) -> None:
         await asyncio.Event().wait()
 
     app.state.jobs.register(JobStage.LOADING, forever)
-    client.portal.call(app.state.jobs.start)
+    client.call(app.state.jobs.start)
     assert loading.wait(timeout=5)
 
 
@@ -203,7 +203,7 @@ def test_loading_shows_progress(client: TestClient, app: FastAPI, monkeypatch: p
         await asyncio.Event().wait()
 
     app.state.jobs.register(JobStage.LOADING, reporting)
-    client.portal.call(app.state.jobs.start)
+    client.call(app.state.jobs.start)
     assert loading.wait(timeout=5)
     until_sync(lambda: app.state.jobs.state.detail is not None, "the report to be recorded")
     freeze_clock(monkeypatch)  # the page and the fragment, fetched later, show the same times
@@ -239,7 +239,7 @@ def test_loading_leaves_out_iri(client: TestClient, app: FastAPI, monkeypatch: p
         await asyncio.Event().wait()
 
     app.state.jobs.register(JobStage.IMPORTS, imports)
-    client.portal.call(app.state.jobs.start)
+    client.call(app.state.jobs.start)
     assert reported.wait(timeout=5)
     html = " ".join(client.get("/example.org/onto").text.split())
     assert '<p class="step-detail"><span>Fetching &lt;import&gt; 1</span></p>' in html
@@ -576,7 +576,7 @@ def test_status_running_progress(client: TestClient, app: FastAPI, monkeypatch: 
         await asyncio.Event().wait()
 
     app.state.jobs.register(JobStage.LOADING, loading)
-    client.portal.call(app.state.jobs.start)
+    client.call(app.state.jobs.start)
     assert reported.wait(timeout=5)
     html = fragment(client)
     took = '<span class="step-time"><span class="visually-hidden">took </span>0 s</span>'

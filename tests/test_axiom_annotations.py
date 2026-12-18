@@ -517,8 +517,8 @@ def overviews(dataset: str, fuseki_url: str, monkeypatch: pytest.MonkeyPatch, *f
     app = make_app(FUSEKI_URL=fuseki_url)
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(ENTITIES, names=NAMES))
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         pages = [
             client.get("/_browl/hash", params={"path": "/axioms", "fragment": fragment, "panel": "1"})
             for fragment in fragments
@@ -569,8 +569,8 @@ def test_any_uri_page(data_dir: Path, dataset: str, fuseki_url: str, monkeypatch
     app = make_app(FUSEKI_URL=fuseki_url)
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(ENTITIES, names=NAMES))
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         page = client.get("/_browl/hash", params={"path": "/axioms", "fragment": "Heart", "panel": "1"}).text
         served = client.get("/_browl/api/v1/entity/axioms", params={"iri": f"{NS}Heart"}).json()
     web = '<a href="https://example.org/heart" rel="nofollow noreferrer"><code dir="ltr">https://example.org/heart</code></a>'

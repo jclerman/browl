@@ -183,8 +183,8 @@ def client(fuseki_url: str, ntriples: bytes, tmp_path_factory: pytest.TempPathFa
 
         with TestClient(app) as test_client:
             app.state.jobs.register(JobStage.PRE_CACHING, stage)
-            test_client.portal.call(app.state.jobs.start)
-            test_client.portal.call(app.state.jobs.wait)
+            test_client.call(app.state.jobs.start)
+            test_client.call(app.state.jobs.wait)
             yield test_client
 
 
@@ -201,15 +201,14 @@ def usage_table(client: TestClient) -> Iterator[None]:
     tables = browl.usage_tables.UsageTables(settings.data_dir, state.sparql, state.derived.keys)
     kept = state.usage_tables, state.usage_counts
     state.usage_tables, state.usage_counts = tables, browl.usages.UsageCounts()
-    assert client.portal is not None
     try:
-        client.portal.call(tables.start, generation, ())
-        client.portal.call(tables.wait)
+        client.call(tables.start, generation, ())
+        client.call(tables.wait)
         assert not tables.failed(generation)
         yield
     finally:
         state.usage_tables, state.usage_counts = kept
-        client.portal.call(tables.close)
+        client.call(tables.close)
         browl.usage_tables.table_path(settings.data_dir, generation).unlink(missing_ok=True)
 
 
@@ -592,7 +591,7 @@ def tab_iris(client: TestClient) -> list[str]:
     """Return the IRIs of the entities the client's app serves."""
     app = client.app
     generation = app.state.jobs.state.ready_generation  # type: ignore[attr-defined]
-    rows = client.portal.call(  # type: ignore[union-attr]
+    rows = client.call(  # type: ignore[union-attr]
         app.state.derived.read,  # type: ignore[attr-defined]
         generation,
         lambda connection: connection.execute("SELECT DISTINCT iri FROM entity WHERE type != 'ontology'").fetchall(),

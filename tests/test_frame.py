@@ -147,8 +147,8 @@ def run(
 ) -> None:
     """Run a load job whose derived database holds the ontology, if given, with a title, and the entities."""
     app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, ontology, title=title))
-    client.portal.call(app.state.jobs.start)
-    client.portal.call(app.state.jobs.wait)
+    client.call(app.state.jobs.start)
+    client.call(app.state.jobs.wait)
 
 
 def title(client: TestClient, path: str = "/example.org/x") -> str:
@@ -246,7 +246,7 @@ def test_frame_on_unavailable_pages(app: FastAPI, loaded: bool) -> None:
         if loaded:
             run(client, app)
             app.state.jobs.register(JobStage.LOADING, stall)
-            client.portal.call(app.state.jobs.start)
+            client.call(app.state.jobs.start)
         response = client.get("/onto")
         assert response.status_code == 503
         assert ("Retry-After" in response.headers) is loaded
@@ -518,7 +518,7 @@ def test_static_links_versioned(data_dir: Path) -> None:
             await asyncio.Event().wait()
 
         client.app.state.jobs.register(JobStage.LOADING, forever)  # type: ignore[attr-defined]
-        client.portal.call(client.app.state.jobs.start)  # type: ignore[attr-defined]
+        client.call(client.app.state.jobs.start)  # type: ignore[attr-defined]
         assert loading.wait(timeout=5)
         loading_page = client.get("/onto")
     assert [not_available.status_code, loading_page.status_code] == [503, 503]

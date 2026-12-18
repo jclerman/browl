@@ -384,8 +384,7 @@ def test_app_loads_and_restarts(
     with TestClient(app) as client:
         files = {"ontology": ("o.ttl", turtle(f"{EX}o", direct, missing).encode())}
         assert client.post("/_browl/admin/upload", data={"reasoner": "none"}, files=files).status_code == 200
-        assert client.portal is not None
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.wait)
         state = app.state.jobs.state
         assert (state.stage, state.reason) == (JobStage.READY, None)
         assert state.triples == 3
@@ -403,7 +402,7 @@ def test_app_loads_and_restarts(
             async with httpx2.AsyncClient(base_url=fuseki_url) as http:
                 return await browl_datasets(http)
 
-        before = client.portal.call(datasets)
+        before = client.call(datasets)
     store = store_path(settings, generation)
     modified = store.stat().st_mtime_ns
     built = derived.derived_path(settings.data_dir, generation).stat().st_mtime_ns
@@ -412,8 +411,7 @@ def test_app_loads_and_restarts(
     with TestClient(restarted) as client:
         assert restarted.state.jobs.state.ready_generation == generation
         assert restarted.state.jobs.state.site == SiteState.AVAILABLE
-        assert client.portal is not None
-        assert client.portal.call(datasets) == before == [dataset_name(generation)]
+        assert client.call(datasets) == before == [dataset_name(generation)]
         assert store.stat().st_mtime_ns == modified
         assert derived.derived_path(settings.data_dir, generation).stat().st_mtime_ns == built  # reused, not rebuilt
 
@@ -421,7 +419,7 @@ def test_app_loads_and_restarts(
             async with httpx2.AsyncClient(base_url=fuseki_url) as http:
                 return await count(http, dataset_name(generation), UNION_GRAPHS)
 
-        assert client.portal.call(served) == 3 + 2 + 2
+        assert client.call(served) == 3 + 2 + 2
 
 
 @pytest.mark.parametrize(
@@ -495,8 +493,7 @@ def test_app_loads_each_syntax(
         uploaded = gzip.compress(data) if gzipped else data
         files = {"ontology": (name, uploaded)}
         assert client.post("/_browl/admin/upload", data={"reasoner": "none"}, files=files).status_code == 200
-        assert client.portal is not None
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.wait)
         # The upload is served as uploaded (U-37), and an OFN one's Turtle is offered too, each with the SHA-256 of
         # its bytes, which its `ETag` is (`If-None-Match` then gets 304).
         identity = {"Accept-Encoding": "identity"}  # the test client accepts gzip, which would add `+gzip` to the tag
@@ -546,8 +543,7 @@ def test_app_reasons_gzipped_upload(java: None, settings: Settings, fuseki_url: 
         uploaded = gzip.compress(content.encode())
         files = {"ontology": ("o.ttl.gz", uploaded)}
         assert client.post("/_browl/admin/upload", data={"reasoner": "elk"}, files=files).status_code == 200
-        assert client.portal is not None
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.wait)
         # The reasoned ontology is served (U-37), and the upload offered as uploaded.
         reasoned = settings.data_dir / "uploads" / str(app.state.jobs.state.ready_generation) / "reasoned.ttl"
         identity = {"Accept-Encoding": "identity"}  # not gzipped, which would keep a gzipped copy in the directory
@@ -585,8 +581,7 @@ def test_app_failed_load(
     with TestClient(app) as client:
         files = {"ontology": ("o.ttl", f"<{EX}a> <{EX}p> <{EX}b> .\n".encode())}
         client.post("/_browl/admin/upload", data={"reasoner": "none"}, files=files)
-        assert client.portal is not None
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.wait)
         state = app.state.jobs.state
         assert state.failed_stage == JobStage.LOADING
         assert state.reason is not None and state.reason.startswith("Fuseki serves")
@@ -609,8 +604,7 @@ def test_app_refuses_invalid_iris(settings: Settings, fuseki_url: str, fuseki_ba
         ontology = turtle(f"{EX}o", extra=f"<{EX}a|b> <{EX}p> <{EX}c^d> .")
         files = {"ontology": ("o.ttl", ontology.encode())}
         assert client.post("/_browl/admin/upload", data={"reasoner": "none"}, files=files).status_code == 200
-        assert client.portal is not None
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.wait)
         state = app.state.jobs.state
         assert state.failed_stage == JobStage.IMPORTS
         assert state.reason == (

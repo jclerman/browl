@@ -168,8 +168,8 @@ def test_page(data_dir: Path, fuseki_url: str, dataset: str, monkeypatch: pytest
     app = make_app(FUSEKI_URL=fuseki_url, NAME_PROPERTIES=["rdfs:label", "skos:prefLabel"])
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(ENTITIES, names=NAMES))
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         page = client.get("/_browl/hash", params=PANEL).text
         served = client.get("/_browl/api/v1/entity/annotations", params={"iri": A}).json()
     terms = re.findall(r"<dt[^>]*>(.*?)</dt>", page)
@@ -343,8 +343,8 @@ def test_too_many_page(data_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: 
     app = make_app()
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(A, EntityType.CLASS)]))
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         with caplog.at_level(logging.WARNING, logger="browl.overview"):
             page = client.get("/_browl/hash", params=PANEL).text
     assert "This entity has too many annotations to show here." in page
@@ -649,8 +649,8 @@ def test_values_folded_page(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> 
     app = make_app()
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(A, EntityType.CLASS)]))
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         page = client.get("/_browl/hash", params=PANEL).text
         served = client.get("/_browl/api/v1/entity/annotations", params={"iri": A}).json()
     assert f"<summary>{count - VALUE_FOLD.shown} more values</summary>" in page

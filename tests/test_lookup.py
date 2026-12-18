@@ -75,8 +75,8 @@ def run(
     `names` gives IRIs' display names and CURIEs.
     """
     app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, ontology, title, names))
-    client.portal.call(app.state.jobs.start)
-    client.portal.call(app.state.jobs.wait)
+    client.call(app.state.jobs.start)
+    client.call(app.state.jobs.wait)
 
 
 @pytest.fixture
@@ -843,8 +843,8 @@ def test_entity_header_undeclared(app: FastAPI) -> None:
         app.state.jobs.register(
             JobStage.PRE_CACHING, derived_stage(entities, ONTOLOGY, names=names, undeclared=[loose])
         )
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         text = client.get("/other.org/loose").text
         built_in = client.get(
             "/_browl/hash", params={"path": "/www.w3.org/2000/01/rdf-schema", "fragment": "comment"}
@@ -871,8 +871,8 @@ def test_entity_header_deprecated(app: FastAPI) -> None:
     with TestClient(app) as client:
         stage = derived_stage(ENTITIES, ONTOLOGY, deprecated=["http://other.org/y", "https://other.org/x"])
         app.state.jobs.register(JobStage.PRE_CACHING, stage)
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         punned = client.get("/other.org/y").text
         choose = client.get("/other.org/x").text
         plain = client.get("/_browl/hash", params={"path": "/other.org/vocab", "fragment": "C"}).text

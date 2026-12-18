@@ -110,8 +110,7 @@ def post(
 
 def finish(client: TestClient, app: FastAPI) -> None:
     """Wait for the running job, if any, to end."""
-    assert client.portal is not None
-    client.portal.call(app.state.jobs.wait)
+    client.call(app.state.jobs.wait)
 
 
 def test_upload_page(client: TestClient) -> None:
@@ -1146,10 +1145,11 @@ def test_check_syntax_indistinct(syntax: FileSyntax) -> None:
 def test_upload_progress_shown(client: TestClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that while a file uploads, the status shows how much has arrived so far."""
     monkeypatch.setattr(browl.jobs, "PROGRESS_S", 0)
-    assert client.portal is not None
-    with client.portal.wrap_async_context_manager(app.state.jobs.upload(Reasoner.NONE, "big.ttl", "Turtle")) as context:
+    with client.started_portal().wrap_async_context_manager(
+        app.state.jobs.upload(Reasoner.NONE, "big.ttl", "Turtle")
+    ) as context:
         context.upload_bytes = 2_500_000
-        client.portal.call(app.state.jobs.record_upload_progress, context)
+        client.call(app.state.jobs.record_upload_progress, context)
         text = " ".join(client.get(UPLOAD).text.split())
     assert '<span title="2,500,000 bytes">2.5 MB</span> received so far.' in text
     assert "File <code>big.ttl</code>, Turtle" in text

@@ -197,8 +197,8 @@ def loaded(app: FastAPI, stage: object, root_path: str = "") -> Iterator[TestCli
     """Yield a test client for the app, under a root path, with a stage's hierarchies loaded."""
     with TestClient(app, root_path=root_path) as test_client:
         app.state.jobs.register(JobStage.PRE_CACHING, stage)
-        test_client.portal.call(app.state.jobs.start)
-        test_client.portal.call(app.state.jobs.wait)
+        test_client.call(app.state.jobs.start)
+        test_client.call(app.state.jobs.wait)
         yield test_client
 
 

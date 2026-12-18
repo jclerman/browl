@@ -874,8 +874,7 @@ def test_restart_rebuilds(settings: Settings, prepare: Callable[[Settings], obje
         assert (response.status_code, response.headers["Retry-After"]) == (503, str(RETRY_AFTER_S))
         assert '<span class="step-label">Pre-Caching</span>' in status(client)
         fuseki.released.set()
-        assert client.portal is not None
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.wait)
         state = app.state.jobs.state
         assert (state.generation, state.stage, state.ready_generation, state.started_at) == (
             2,
@@ -916,8 +915,7 @@ def test_restart_rebuild_keeps_prefixes(
         path.write_text(upload)
     app = restart(StubFuseki())
     with TestClient(app) as client:
-        assert client.portal is not None
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.wait)
     assert JobStore(settings.data_dir / STATE_DB).read().prefixes == expected
     with closing(connect(settings, 2)) as connection:
         assert connection.execute("SELECT curie FROM entity WHERE iri = ?", (f"{EX}onto#A",)).fetchone() == (
@@ -932,8 +930,7 @@ def test_restart_rebuild_fails(settings: Settings) -> None:
     JobStore(settings.data_dir / STATE_DB).write(READY)
     app = restart(StubFuseki(status=500))
     with TestClient(app) as client:
-        assert client.portal is not None
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.wait)
         response = client.get("/probe")
         assert response.status_code == 503 and "<h1>Not available</h1>" in response.text
         assert "<strong>Pre-Caching Failed</strong>: rebuilding after a restart: pre-caching query" in (status(client))
@@ -1392,16 +1389,14 @@ def test_restart_builds_usage_table(settings: Settings) -> None:
     fuseki = StubFuseki()
     app = make_app(fuseki.transport, real_stages=True, usage_tables=True)
     with TestClient(app) as client:
-        assert client.portal is not None
-        client.portal.call(app.state.usage_tables.wait)
+        client.call(app.state.usage_tables.wait)
         assert usage_tables.is_current(settings.data_dir, 2, app.state.usage_tables.key)
     assert fuseki.requests == [f"/{dataset_name(2)}/sparql"] * 2  # the count and the scan
     assert usage_files(settings) == ["2.sqlite3"]
     again = StubFuseki()
     app = make_app(again.transport, real_stages=True, usage_tables=True)
     with TestClient(app) as client:
-        assert client.portal is not None
-        client.portal.call(app.state.usage_tables.wait)
+        client.call(app.state.usage_tables.wait)
     assert again.requests == []
 
 
@@ -1411,9 +1406,8 @@ def test_restart_rebuild_then_usage_table(settings: Settings) -> None:
     fuseki = StubFuseki()
     app = make_app(fuseki.transport, real_stages=True, usage_tables=True)
     with TestClient(app) as client:
-        assert client.portal is not None
-        client.portal.call(app.state.jobs.wait)
-        client.portal.call(app.state.usage_tables.wait)
+        client.call(app.state.jobs.wait)
+        client.call(app.state.usage_tables.wait)
         assert usage_tables.is_current(settings.data_dir, 2, app.state.usage_tables.key)
     assert fuseki.requests[-2:] == [f"/{dataset_name(2)}/sparql"] * 2
 
@@ -1436,13 +1430,12 @@ def test_ready_job_builds_usage_table(settings: Settings) -> None:
     fuseki = StubFuseki()
     app = make_app(fuseki.transport, usage_tables=True)
     with TestClient(app) as client:
-        assert client.portal is not None
         jobs = app.state.jobs
         jobs.register(JobStage.PRE_CACHING, functools.partial(pre_cache, http=app.state.fuseki_http))
         for _ in range(2):
-            client.portal.call(jobs.start)
-            client.portal.call(jobs.wait)
-        client.portal.call(app.state.usage_tables.wait)
+            client.call(jobs.start)
+            client.call(jobs.wait)
+        client.call(app.state.usage_tables.wait)
         generation = jobs.state.ready_generation
         assert usage_tables.is_current(settings.data_dir, generation, app.state.usage_tables.key)
     assert usage_files(settings) == [f"{generation}.sqlite3"]
