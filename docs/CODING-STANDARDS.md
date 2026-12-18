@@ -45,8 +45,10 @@ instructions specific to coding agents. Requirements and architecture are in [`D
 
 ## Typing
 
-- Checked with mypy (`disallow_untyped_defs`, `warn_unused_ignores`), with Pydantic's plugin, tests included.
-- A `cast` or `# type: ignore` is a last resort: say why in a comment beside it. Prefer narrowing with an assert, a
+- Checked with mypy (`disallow_untyped_defs`, `warn_unused_ignores`, `warn_redundant_casts`), with Pydantic's plugin,
+  tests included.
+- A `cast` or `# type: ignore` is a last resort: say why in a comment beside it or directly above (the pre-commit hook
+  `type-ignore-reasons` checks there is one), and give an ignore its error code. Prefer narrowing with an assert, a
   precise annotation, or for input that's invalid on purpose, validating it (`model_validate`, `TypeAdapter`).
 - Fully type every function and method signature. Elsewhere, annotate where it isn't redundant or unidiomatic (e.g. not
   `x = 0`).

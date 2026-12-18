@@ -183,6 +183,9 @@ show_contexts = true
 disallow_untyped_defs = true
 # Report a `# type: ignore` that no longer hides an error, so ignores don't outlive their reason.
 warn_unused_ignores = true
+# Report a `# type: ignore` with no error code, so it hides only the error it's for, and a cast that changes nothing.
+enable_error_code = ["ignore-without-code"]
+warn_redundant_casts = true
 # Pydantic's plugin checks models' constructors by their fields' names, which browl's models take as well as aliases.
 plugins = ["pydantic.mypy"]
 

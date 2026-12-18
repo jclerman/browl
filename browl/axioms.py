@@ -298,6 +298,7 @@ def _literal(converter: _Converter, literal: Any) -> owl.Node:
 
 
 def _facet(converter: _Converter, restriction: Any) -> owl.Node:
+    # The converter returns any node, so the cast narrows it for mypy; Pydantic checks its type when the model's made.
     return owl.FacetRestriction(
         facet=IRI(str(restriction.getFacet().getIRI())), value=cast(owl.Literal, converter(restriction.getFacetValue()))
     )
@@ -306,6 +307,7 @@ def _facet(converter: _Converter, restriction: Any) -> owl.Node:
 def _annotation(converter: _Converter, annotation: Any) -> owl.Node:
     """Make an annotation, with its own annotations unless it's `MAX_ANNOTATION_DEPTH` deep, when they're left out."""
     nested = converter.value(annotation.getAnnotations()) if converter.depth < MAX_ANNOTATION_DEPTH else ()
+    # The converter returns any node, so the casts narrow each for mypy; Pydantic checks them when the model's made.
     return owl.Annotation(
         property=cast(owl.Entity, converter(annotation.getProperty())),
         value=cast(owl.IRIReference | owl.AnonymousIndividual | owl.Literal, converter(annotation.getValue())),
@@ -318,6 +320,7 @@ def _iri(converter: _Converter, iri: Any) -> owl.Node:
 
 
 def _annotation_domain(converter: _Converter, axiom: Any) -> owl.Node:
+    # The converter returns any node, so the cast narrows it for mypy; Pydantic checks its type when the model's made.
     return owl.AnnotationPropertyDomain(
         property=cast(owl.Entity, converter(axiom.getProperty())),
         domain=owl.IRIReference(iri=IRI(str(axiom.getDomain()))),
@@ -325,6 +328,7 @@ def _annotation_domain(converter: _Converter, axiom: Any) -> owl.Node:
 
 
 def _annotation_range(converter: _Converter, axiom: Any) -> owl.Node:
+    # The converter returns any node, so the cast narrows it for mypy; Pydantic checks its type when the model's made.
     return owl.AnnotationPropertyRange(
         property=cast(owl.Entity, converter(axiom.getProperty())),
         range=owl.IRIReference(iri=IRI(str(axiom.getRange()))),
@@ -676,6 +680,7 @@ def _axiom_node(converter: _Converter, axiom: Any) -> owl.AnyAxiom:
             logger.warning("Not showing an axiom's annotations, as browl can't hold them as nodes: %s", error)
         else:
             node = node.model_copy(update={"annotations": annotations})
+    # mypy can't narrow an Axiom to AnyAxiom, the union of its subclasses, which are all the axiom nodes there are.
     return cast(owl.AnyAxiom, node)
 
 
