@@ -163,11 +163,11 @@ class UsageTab(BaseModel):
     too_many: bool = False
     table_failed: bool = False
     annotations_left_out: AnnotationsLeftOut | None = None
-    links: dict[str, EntityLink] = {}
-    uri_links: dict[str, EntityLink] = {}
+    links: dict[IRI, EntityLink] = {}
+    uri_links: dict[IRI, EntityLink] = {}
 
     @cached_property
-    def page_links(self) -> dict[str, EntityLink]:
+    def page_links(self) -> dict[IRI, EntityLink]:
         """Return the links the page shows its usages with: `links`, and `uri_links` for the `xsd:anyURI` values."""
         return self.uri_links | self.links
 

@@ -244,7 +244,7 @@ def frame_groups(
     axioms: Iterable[AnyAxiom],
     iri: str,
     equivalents: Iterable[IRI],
-    shown_name: Callable[[str], str],
+    shown_name: Callable[[IRI], str],
     *,
     individual: bool = False,
 ) -> list[AxiomGroup]:
@@ -387,7 +387,7 @@ def _member(members: Sequence[owl.Node], iri: str) -> Entity | None:
     return next((member for member in members if _is(member, iri)), None)
 
 
-def _section_key(key: _Key, shown_name: Callable[[str], str]) -> tuple[int, int, str, str]:
+def _section_key(key: _Key, shown_name: Callable[[IRI], str]) -> tuple[int, int, str, str]:
     """Order groups by kind, a class's first, then by the kind's order of sections, then by property name and IRI.
 
     Other axioms come last.
@@ -399,7 +399,7 @@ def _section_key(key: _Key, shown_name: Callable[[str], str]) -> tuple[int, int,
     return _KIND_INDEX[kind], _SECTION_INDEX[kind][section], name, by_iri
 
 
-def _shown_text(tokens: Iterable[Token], shown_name: Callable[[str], str]) -> str:
+def _shown_text(tokens: Iterable[Token], shown_name: Callable[[IRI], str]) -> str:
     """Return tokens as text, each IRI by the name the page shows for it, for sorting."""
     return "".join(
         f"{' ' if token.space else ''}{shown_name(token.iri) if token.iri is not None else token.text}"

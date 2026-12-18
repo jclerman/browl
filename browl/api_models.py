@@ -291,7 +291,7 @@ EntityRefs = Annotated[dict[IRI, EntityRef], Field(json_schema_extra=_keyed_by_p
 """An `entities` map: the name and page of each IRI an object mentions, by IRI."""
 
 
-def entity_refs(iris: Iterable[IRI], links: Mapping[str, EntityLink]) -> dict[IRI, EntityRef]:
+def entity_refs(iris: Iterable[IRI], links: Mapping[IRI, EntityLink]) -> dict[IRI, EntityRef]:
     """Return an `entities` map: each IRI's name, page and deprecation, by IRI, from the links read for them."""
     found = {iri: links.get(iri) or no_link(iri) for iri in iris}
     return {
@@ -398,7 +398,7 @@ class AnnotationsPanel(Documented, BaseModel):
     entities: EntityRefs
 
 
-def annotations_panel(panel: browl.overview.AnnotationsPanel, links: Mapping[str, EntityLink]) -> AnnotationsPanel:
+def annotations_panel(panel: browl.overview.AnnotationsPanel, links: Mapping[IRI, EntityLink]) -> AnnotationsPanel:
     """Return an annotations panel as the API gives it, with the links read for the IRIs it mentions."""
     return AnnotationsPanel(
         groups=annotation_groups(panel.groups),
@@ -717,7 +717,7 @@ class SearchPage(Page[SearchResult]):
     common: list[CommonMatch] = []
 
 
-def _link(iri: IRI, links: Mapping[str, EntityLink]) -> EntityLink:
+def _link(iri: IRI, links: Mapping[IRI, EntityLink]) -> EntityLink:
     return links.get(iri) or no_link(iri)
 
 
@@ -726,7 +726,7 @@ def axiom_iris(axioms: Iterable[owl.Axiom]) -> list[IRI]:
     return list(dict.fromkeys(iri for axiom in axioms for iri in axiom.iris()))
 
 
-def _section(group: AxiomGroup, links: Mapping[str, EntityLink]) -> AxiomSection:
+def _section(group: AxiomGroup, links: Mapping[IRI, EntityLink]) -> AxiomSection:
     # Each stated axiom once, with exactly its own annotations, in the order of the first line that shows it: a line
     # may show several (`FrameLine.stated`), and an n-ary axiom is on several lines. A line with no axiom is an implied
     # equivalent.
@@ -749,7 +749,7 @@ def _section(group: AxiomGroup, links: Mapping[str, EntityLink]) -> AxiomSection
 
 
 def axiom_sections(
-    groups: Iterable[AxiomGroup], links: Mapping[str, EntityLink]
+    groups: Iterable[AxiomGroup], links: Mapping[IRI, EntityLink]
 ) -> tuple[list[AxiomSection], dict[IRI, EntityRef]]:
     """Return a frame's sections (`browl.frames.frame_groups`), their axioms whole, and the `entities` map for them."""
     sections = [_section(group, links) for group in groups]
@@ -775,7 +775,7 @@ def hierarchy_node(node: TreeNode) -> HierarchyNode:
     )
 
 
-def linked(iris: Iterable[IRI], links: Mapping[str, EntityLink]) -> list[EntityLink]:
+def linked(iris: Iterable[IRI], links: Mapping[IRI, EntityLink]) -> list[EntityLink]:
     """Return IRIs' links, an IRI without a page as text (`browl.links.no_link`)."""
     return [_link(iri, links) for iri in iris]
 

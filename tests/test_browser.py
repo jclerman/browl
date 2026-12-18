@@ -3382,7 +3382,7 @@ def page_usage(monkeypatch: pytest.MonkeyPatch) -> None:
         entity = owl.Entity(kind=EntityKind.CLASS, iri=IRI(iri))
         note = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(f"{EX}/a-long-annotation-property"))
         groups: list[UsageGroup] = []
-        links: dict[str, EntityLink] = {}
+        links: dict[IRI, EntityLink] = {}
         for index in range(USAGE_SUBJECTS):
             subject = IRI(f"{EX}/subject{index}")
             links[subject] = EntityLink(subject, f"subject {'x' * 4 * index}", f"/subject{index}")

@@ -1342,7 +1342,7 @@ def usage(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
         top, hash_ = (owl.Entity(kind=EntityKind.CLASS, iri=each) for each in (ex("Top"), HASH))
         axiom = owl.SubClassOf(sub=top, super=hash_)
         group = UsageGroup(subject=ex("Top"), axioms=[axiom], usages=60)
-        links: dict[str, browl.links.EntityLink] = {ex("Top"): browl.links.EntityLink(ex("Top"), "Heart", "/Top")}
+        links: dict[IRI, browl.links.EntityLink] = {ex("Top"): browl.links.EntityLink(ex("Top"), "Heart", "/Top")}
         return UsageTab(count=61, page=page, pages=1, groups=[group], subjects=2, links=links)
 
     monkeypatch.setattr(browl.api, "read_usage_tab", read)
