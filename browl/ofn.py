@@ -30,7 +30,7 @@ class InvalidIRIs:
     """The IRIs in a document that Turtle and N-Triples don't allow (IRIREF), as the imports stage finds them (§2.4).
 
     Attributes:
-        examples: The first few found, unescaped, each once.
+        examples: The first few found, unescaped, each once, cut to one more character than an error quotes.
         count: How many distinct ones were found, counted up to one more than `browl.imports.MAX_INVALID_COUNTED`.
         unchecked: Why part of the document couldn't be checked, e.g. an IRI too long to hold; None if all of it was.
     """

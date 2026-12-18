@@ -199,6 +199,20 @@ def test_import_lines_iri_count(monkeypatch: pytest.MonkeyPatch) -> None:
     assert check_lines(lines) == InvalidIRIs((f"{EX}0|", f"{EX}1|", f"{EX}2|"), 4)
 
 
+def test_import_lines_long_iris_not_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that long bad IRIs are counted, each once, but none kept whole: a hostile import's could be huge (S1)."""
+    monkeypatch.setattr(browl.imports, "MAX_INVALID_COUNTED", 5)
+    long = [f"{EX}{number}{'x' * 1000}\\u007C" for number in range(4)]
+    lines = [ntriple(f"<{iri}>") for iri in long + long]
+    collect = _ImportLines({})
+    collect(("\n".join(lines) + "\n").encode())
+    found = collect.invalid_iris
+    assert found is not None and found.count == 4
+    assert [len(example) for example in found.examples] == [browl.imports.SHOWN_IRI_CHARS + 1] * 3
+    assert found.examples[0] == f"{EX}0{'x' * 1000}"[: browl.imports.SHOWN_IRI_CHARS + 1]
+    assert collect._invalid == {hashlib.sha256(f"{EX}{number}{'x' * 1000}|".encode()).digest() for number in range(4)}
+
+
 @pytest.mark.parametrize(
     ("line", "found"),
     [

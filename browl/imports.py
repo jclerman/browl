@@ -22,6 +22,7 @@ Gzipped uploads and imports: DESIGN.md §2.4 "Gzipped files".
 """
 
 import asyncio
+import hashlib
 import ipaddress
 import logging
 import re
@@ -31,7 +32,6 @@ import xml.etree.ElementTree as ET
 from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
-from itertools import islice
 from pathlib import Path
 from typing import BinaryIO
 
@@ -170,7 +170,10 @@ class _ImportLines:
         self._skipping = False  # whether the current line is too long to read
         self._start = b""  # a line too long to read: its start, and its end so far, each `KEPT_LINE_BYTES` at most
         self._end = b""
-        self._invalid: dict[str, None] = {}  # the IRIs that Turtle doesn't allow, up to `MAX_INVALID_COUNTED` + 1
+        # The distinct IRIs that Turtle doesn't allow, by digest, up to `MAX_INVALID_COUNTED` + 1, and the first few,
+        # cut as quoted: a hostile document's IRIs can be long, so none is kept whole.
+        self._invalid: set[bytes] = set()
+        self._examples: list[str] = []
         self._unchecked: str | None = None  # why part of the document couldn't be checked
 
     @property
@@ -178,7 +181,7 @@ class _ImportLines:
         """The IRIs found that Turtle and N-Triples don't allow, or part that couldn't be checked; None if neither."""
         if not self._invalid and self._unchecked is None:
             return None
-        return InvalidIRIs(tuple(islice(self._invalid, MAX_INVALID_SHOWN)), len(self._invalid), self._unchecked)
+        return InvalidIRIs(tuple(self._examples), len(self._invalid), self._unchecked)
 
     def __call__(self, chunk: bytes) -> None:
         self.triples += chunk.count(b"\n")
@@ -247,7 +250,11 @@ class _ImportLines:
         for iri in iris:
             if len(self._invalid) > MAX_INVALID_COUNTED:
                 return
-            self._invalid[iri] = None
+            digest = hashlib.sha256(iri.encode("utf-8", "surrogatepass")).digest()
+            if digest not in self._invalid:
+                self._invalid.add(digest)
+                if len(self._examples) < MAX_INVALID_SHOWN:
+                    self._examples.append(iri[: SHOWN_IRI_CHARS + 1])  # one more, so `_shown` still marks the cut
 
     def _not_checked(self, reason: str) -> None:
         if self._unchecked is None:
