@@ -51,6 +51,9 @@ from rdflib.plugins.sparql.parserutils import CompValue
 from rdflib.plugins.sparql.sparql import Query
 from rdflib.query import ResultRow
 from rdflib.term import Identifier, Variable
+from starlette.applications import Starlette
+from starlette.datastructures import State
+from starlette.requests import Request
 
 from browl import auth, derived, outbox, render_worker, search
 from browl.annotations import AnnotationValue, LiteralValue
@@ -225,6 +228,13 @@ def make_app(
         stages=None if real_stages else {},
         usage_tables=usage_tables,
     )
+
+
+def app_request(**state: object) -> Request:
+    """Return a request to an app whose state (`app.state`) is `state`, for code that reads only the app's state."""
+    app = Starlette()
+    app.state = State(state)
+    return Request({"type": "http", "app": app})
 
 
 def session_cookie(data_dir: Path, email: str, signed_in_at: bool = True) -> str:

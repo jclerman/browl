@@ -21,7 +21,7 @@ from browl.lookup import request_path
 from browl.pages import MAX_NAME_CHARS, NO_LINK, OntologyLink, PageFrame
 from browl.static import STATIC_DIR
 from browl.usage_tab import PageNotFoundError, UsageTab
-from tests.helpers import TestClient, derived_stage, iso, make_app, static_href
+from tests.helpers import TestClient, app_request, derived_stage, iso, make_app, static_href
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -994,10 +994,8 @@ def test_frame_link_read_again_after_rebuild() -> None:
                 raise NotCurrentError("rebuilding")
             return OntologyLink("Onto", "/onto")
 
-    app = FastAPI()
-    app.state.jobs, app.state.derived = Jobs(), Derived()
-    request = Request({"type": "http", "app": app})
-    frame = PageFrame(app, [], [])
+    request = app_request(jobs=Jobs(), derived=Derived())
+    frame = PageFrame(request.app, [], [])
     assert asyncio.run(frame.ontology_link(request)) == NO_LINK
     assert asyncio.run(frame.ontology_link(request)) == NO_LINK
     assert reads == [1]  # the failure is cached while the rebuild runs

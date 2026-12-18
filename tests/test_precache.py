@@ -14,7 +14,6 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
 
 import httpx2
 import pytest
@@ -73,6 +72,7 @@ from tests.helpers import (
     TestClient,
     algebra_nodes,
     answer,
+    app_request,
     connect,
     entities_graphs,
     entities_results,
@@ -1025,7 +1025,7 @@ async def test_read_derived_without_ready_generation() -> None:
         async def current(self) -> JobState:
             return JobState()
 
-    request = Request({"type": "http", "app": SimpleNamespace(state=SimpleNamespace(jobs=Jobs()))})
+    request = app_request(jobs=Jobs())
     with pytest.raises(NotCurrentError, match="no generation is ready"):
         await read_derived(request, read_meta)
 

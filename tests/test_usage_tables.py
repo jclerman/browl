@@ -12,9 +12,6 @@ from pathlib import Path
 
 import httpx2
 import pytest
-from starlette.applications import Starlette
-from starlette.datastructures import State
-from starlette.requests import Request
 
 import browl.precache.stage
 import browl.precache.usage_table
@@ -42,7 +39,7 @@ from browl.usage_tables import (
     table_path,
 )
 from browl.usages import Usage, UsageCounts, UsageStore, count_usages, read_table_page, read_table_subjects, read_usages
-from tests.helpers import WAIT_S, LocalRenderer, loaded, make_settings, ontology_ntriples, until
+from tests.helpers import WAIT_S, LocalRenderer, app_request, loaded, make_settings, ontology_ntriples, until
 from tests.helpers import connect as connect_derived
 
 pytestmark = pytest.mark.anyio
@@ -151,18 +148,14 @@ async def tab_page(
     per_subject: int | None = None,
 ) -> UsageTab:
     """Return a page of an entity's Usage tab, as the app reads it from the store; by subject with `per_subject`."""
-    app = Starlette()
-    app.state = State(
-        {
-            "sparql": store.sparql,
-            "derived": store.derived,
-            "usage_tables": store.tables,
-            "usage_counts": UsageCounts(),
-            "settings": settings,
-            "renderer": LocalRenderer(),
-        }
+    request = app_request(
+        sparql=store.sparql,
+        derived=store.derived,
+        usage_tables=store.tables,
+        usage_counts=UsageCounts(),
+        settings=settings,
+        renderer=LocalRenderer(),
     )
-    request = Request({"type": "http", "app": app})
     jobs = JobState(generation=store.generation, ready_generation=store.generation)
     return await read_usage_tab(request, jobs, iri, page, page_size, per_subject)
 
