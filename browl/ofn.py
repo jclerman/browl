@@ -17,10 +17,11 @@ from pathlib import Path
 
 from browl.compressed import is_gzipped, open_file
 from browl.jobtypes import StageError
-from browl.outbox import clear_outbox, move_output, outbox_path, remove_entry
+from browl.outbox import clean_up, move_output, outbox_path
 from browl.process import NO_NETWORK_JAVA_OPTIONS, run_process
 from browl.robot import KILLED_STATUS, OUT_OF_MEMORY_STATUS, killed_reason
 from browl.settings import Settings
+from browl.tasks import to_thread_shielded
 
 OUT_OF_MEMORY = "OutOfMemoryError"
 
@@ -69,7 +70,7 @@ which are undeclared, as a reasoning run declares every entity (`browl.precache.
 
 
 async def convert_ofn(source: Path, output: Path, settings: Settings) -> Listing:
-    """Convert an OFN document to Turtle at `output`, returning its imports; on failure, nothing is left there.
+    """Convert an OFN document to Turtle at `output`, returning its imports; failed or stopped, it leaves nothing there.
 
     Runs within the reasoner limits (`REASONER_TIMEOUT_S`, `REASONER_MAX_HEAP`), as ROBOT's conversion did, and in the
     sandbox, if there is one (`SANDBOX_SOCKET`). The Turtle and the imports' listing are written to the outbox, then
@@ -111,15 +112,14 @@ async def convert_ofn(source: Path, output: Path, settings: Settings) -> Listing
             raise StageError(killed_reason("the OFN conversion"))
         if not completed.ok:
             raise StageError(f"parse error: the OWLAPI couldn't read it as OWL Functional Syntax:\n{completed.output}")
-        await asyncio.to_thread(move_output, partial, output)
-        await asyncio.to_thread(move_output, listed_partial, listed)
+        # Shielded: a cancel waits for the move, so the cleanup can't run before it.
+        await to_thread_shielded(move_output, partial, output)
+        await to_thread_shielded(move_output, listed_partial, listed)
         found = json.loads(await asyncio.to_thread(_read, listed))
+        await to_thread_shielded(clean_up, settings.data_dir, listed)
     except BaseException:
-        await asyncio.to_thread(remove_entry, output)
+        await to_thread_shielded(clean_up, settings.data_dir, output, listed)
         raise
-    finally:
-        await asyncio.to_thread(remove_entry, listed)
-        await asyncio.to_thread(clear_outbox, settings.data_dir)
     declared = found["declared"]
     return Listing(
         found["imports"], frozenset(found["names"]), declared=None if declared is None else frozenset(declared)

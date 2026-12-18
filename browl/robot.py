@@ -21,9 +21,10 @@ from browl.compressed import plain_path
 from browl.enums import Reasoner
 from browl.jobs import JobContext
 from browl.jobtypes import StageError
-from browl.outbox import clear_outbox, move_output, outbox_path
+from browl.outbox import clean_up, clear_outbox, move_output, outbox_path
 from browl.process import NO_NETWORK_JAVA_OPTIONS, Completed, free_bytes, java, run_process
 from browl.settings import Settings
+from browl.tasks import to_thread_shielded
 from browl.upload import FREE_SPACE_MARGIN_BYTES, file_sha256
 
 logger = logging.getLogger(__name__)
@@ -260,16 +261,20 @@ async def robot_to_file(
     """Run ROBOT writing to `partial` in the outbox, moved to `output` once it succeeds (`browl.outbox.move_output`).
 
     The outbox is emptied after, so a run that fails or is stopped leaves nothing there, nor anything else a tool left
-    (one job runs at a time). The free-space watch is on `output`'s directory, on the jobs volume, as the outbox is.
+    (one job runs at a time), and nothing at `output`. The free-space watch is on `output`'s directory, on the jobs
+    volume, as the outbox is.
 
     Raises:
         StageError: ROBOT failed, or its output isn't a regular file with one link.
     """
     try:
         await run_robot(args, output.parent, settings, report)
-        await asyncio.to_thread(move_output, partial, output)
-    finally:
-        await asyncio.to_thread(clear_outbox, settings.data_dir)
+        # Shielded: a cancel waits for the move, so the cleanup can't run before it.
+        await to_thread_shielded(move_output, partial, output)
+        await to_thread_shielded(clear_outbox, settings.data_dir)
+    except BaseException:
+        await to_thread_shielded(clean_up, settings.data_dir, output)
+        raise
 
 
 async def reasoning_stage(context: JobContext) -> None:

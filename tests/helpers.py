@@ -52,7 +52,7 @@ from rdflib.plugins.sparql.sparql import Query
 from rdflib.query import ResultRow
 from rdflib.term import Identifier, Variable
 
-from browl import auth, derived, render_worker, search
+from browl import auth, derived, outbox, render_worker, search
 from browl.annotations import AnnotationValue, LiteralValue
 from browl.app import create_app
 from browl.derived import DerivedReader
@@ -410,6 +410,64 @@ WAIT_S = 10.0
 
 GONE_S = 5.0
 """How long `left_in_group` waits for a process group to empty."""
+
+RACE_DELAY_S = stress.scaled(0.2)
+"""How long `CancelInMove`'s move waits for its output's removal, which a cleanup that waits for the move never does."""
+
+
+def cancel_from_thread(loop: asyncio.AbstractEventLoop, task: asyncio.Task[Any]) -> None:
+    """Cancel a task from another thread, such as a patched function's it awaits; return once the cancel is requested.
+
+    From Python 3.13.12 and 3.14.3, a thread already done when `asyncio.to_thread` chains its future doesn't make the
+    await yield, so without this wait the task's next step could run before the cancel lands (#312).
+    """
+    requested = threading.Event()
+
+    def cancel() -> None:
+        task.cancel()
+        requested.set()
+
+    loop.call_soon_threadsafe(cancel)
+    assert requested.wait(WAIT_S)
+
+
+@dataclasses.dataclass
+class CancelInMove:
+    """Patches that cancel a task from inside a stage's move of `target` (`browl.outbox.move_output`), before it (#314).
+
+    The move then waits for `target`'s removal, up to `RACE_DELAY_S`, and the removal for the move, so a cleanup that
+    didn't wait for the move would remove `target` first, and it be moved in after. Set `task` before the move runs.
+    """
+
+    target: Path
+    task: asyncio.Task[Any] | None = None
+
+    def patch(self, monkeypatch: pytest.MonkeyPatch, module: object) -> None:
+        """Patch `module`'s `move_output`, and `browl.outbox.remove_entry`, which the cleanup removes outputs with."""
+        move_output, remove_entry = outbox.move_output, outbox.remove_entry
+        loop = asyncio.get_running_loop()
+        removed, moved = threading.Event(), threading.Event()
+
+        def cancelled_move(source: Path, target: Path) -> None:
+            try:
+                if target == self.target:
+                    assert self.task is not None
+                    cancel_from_thread(loop, self.task)
+                    removed.wait(RACE_DELAY_S)
+                move_output(source, target)
+            finally:
+                if target == self.target:
+                    moved.set()
+
+        def racing_remove(path: Path) -> None:
+            remove_entry(path)
+            if path == self.target:
+                removed.set()
+                moved.wait(WAIT_S)
+
+        monkeypatch.setattr(module, "move_output", cancelled_move)
+        monkeypatch.setattr(outbox, "remove_entry", racing_remove)
+
 
 AXIOMS_ONTOLOGY = Path(__file__).parent / "data" / "axioms.ofn"
 """A small ontology with every kind of OWL 2 axiom, in functional syntax."""
