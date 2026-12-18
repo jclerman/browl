@@ -361,7 +361,7 @@ def test_too_many_page(data_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: 
     assert record.getMessage() == f"Not showing the annotations of {A}: the entity has more than 1000 annotation values"
 
 
-def rendered(value: IRIValue | LiteralValue, links: dict[str, EntityLink] | None = None) -> str:
+def rendered(value: IRIValue | LiteralValue, links: dict[IRI, EntityLink] | None = None) -> str:
     """Return a value's HTML, as the panel renders it."""
     template = templates.env.from_string(
         '{% from "annotations.html" import annotation_value %}{{ annotation_value(value, links) }}'
@@ -457,7 +457,7 @@ def test_any_uri_text(lexical: str, looked_up: bool) -> None:
     Whether or not its IRI was looked up and found to have no page (`browl.links.no_link`), as an IRI value's would be.
     """
     iri = uri(lexical).uri
-    links: dict[str, EntityLink] = {iri: no_link(iri)} if looked_up and iri is not None else {}
+    links: dict[IRI, EntityLink] = {iri: no_link(iri)} if looked_up and iri is not None else {}
     assert rendered(uri(lexical), links) == rendered(literal(lexical))
 
 
@@ -468,13 +468,13 @@ def test_string_url_text() -> None:
 
 def test_any_uri_entity() -> None:
     """Check that an `xsd:anyURI` literal naming an entity with a page links to it, by name, as its IRI value would."""
-    links = {f"{NS}B": EntityLink(IRI(f"{NS}B"), "Lung", "/ann#B")}
+    links = {IRI(f"{NS}B"): EntityLink(IRI(f"{NS}B"), "Lung", "/ann#B")}
     assert rendered(uri(f" {NS}B "), links) == '<a href="/ann#B"><bdi>Lung</bdi></a>'
     long = f"{NS}{'b' * MAX_IRI_CHARS}"  # too long to link to itself, but shown by its name
-    links = {long: EntityLink(IRI(long), "Long", "/ann#long")}
+    links = {IRI(long): EntityLink(IRI(long), "Long", "/ann#long")}
     assert rendered(uri(long), links) == '<a href="/ann#long"><bdi>Long</bdi></a>'
     urn = "urn:example:entity"  # not a web IRI, but an entity's, so a link to its page
-    links = {urn: EntityLink(IRI(urn), "An entity", "/_browl/entity/1")}
+    links = {IRI(urn): EntityLink(IRI(urn), "An entity", "/_browl/entity/1")}
     assert rendered(uri(urn), links) == '<a href="/_browl/entity/1"><bdi>An entity</bdi></a>'
 
 
@@ -500,7 +500,7 @@ def test_any_uri_axiom_annotation() -> None:
         annotations=(source,),
     )
     assert axiom_uris([axiom]) == [IRI("https://example.org/paper"), IRI(f"{NS}B")]
-    links = {f"{NS}B": EntityLink(IRI(f"{NS}B"), "Lung", "/ann#B")}
+    links = {IRI(f"{NS}B"): EntityLink(IRI(f"{NS}B"), "Lung", "/ann#B")}
     template = templates.env.from_string(
         '{% from "annotations.html" import axiom_annotations %}{{ axiom_annotations(annotations, links) }}'
     )
@@ -573,7 +573,7 @@ def test_distinct_values() -> None:
         uri("urn:example:b"),
         uri("urn:example:b"),
     ]
-    links = {"urn:example:b": EntityLink(IRI("urn:example:b"), "B", "/b")}
+    links = {IRI("urn:example:b"): EntityLink(IRI("urn:example:b"), "B", "/b")}
     assert browl.overview.distinct_values(values, links)[1:] == [entity]
     panel = browl.overview.AnnotationsPanel(groups=[AnnotationGroup(property=IRI(f"{NS}p"), values=tuple(values))])
     template = templates.env.from_string(

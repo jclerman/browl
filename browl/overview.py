@@ -116,16 +116,16 @@ class Overview(BaseModel):
 
     annotations: AnnotationsPanel
     axioms: AxiomsPanel
-    links: dict[str, EntityLink]
-    uri_links: dict[str, EntityLink] = {}
+    links: dict[IRI, EntityLink]
+    uri_links: dict[IRI, EntityLink] = {}
 
     @cached_property
-    def page_links(self) -> dict[str, EntityLink]:
+    def page_links(self) -> dict[IRI, EntityLink]:
         """Return the links the page shows the panels with: `links`, and `uri_links` for the `xsd:anyURI` values."""
         return self.uri_links | self.links
 
 
-def shown_name(iri: str, links: Mapping[str, EntityLink], text: str | None = None) -> str:
+def shown_name(iri: IRI, links: Mapping[IRI, EntityLink], text: str | None = None) -> str:
     """Return the name a page shows for an IRI (`templates/links.html`'s `named_iri` shows it).
 
     That's its link's name if it has a page, else its prefixed name if it's in a standard vocabulary (`rdfs:label`),
@@ -137,12 +137,12 @@ def shown_name(iri: str, links: Mapping[str, EntityLink], text: str | None = Non
     return prefixed_name(iri) or (iri if text is None else text)
 
 
-def page_annotations(annotations: Iterable[Annotation], links: Mapping[str, EntityLink]) -> list[AnnotationGroup]:
+def page_annotations(annotations: Iterable[Annotation], links: Mapping[IRI, EntityLink]) -> list[AnnotationGroup]:
     """Return axiom annotations as a page shows them (`browl.annotations.shown_annotations`), with `links`' names."""
     return shown_annotations(annotations, lambda each: shown_name(each, links))
 
 
-def shown_iri(value: AnnotationValue, links: Mapping[str, EntityLink]) -> str | None:
+def shown_iri(value: AnnotationValue, links: Mapping[IRI, EntityLink]) -> str | None:
     """Return the IRI a page shows an annotation's value as, from `links`; None if it shows it as a literal.
 
     An IRI value is shown as its IRI. So is an `xsd:anyURI` literal (`browl.annotations.LiteralValue.uri`), if it'd be a
@@ -157,7 +157,7 @@ def shown_iri(value: AnnotationValue, links: Mapping[str, EntityLink]) -> str | 
     return iri if (link is not None and link.href is not None) or is_linkable_web_iri(iri) else None
 
 
-def distinct_values(values: Iterable[AnnotationValue], links: Mapping[str, EntityLink]) -> list[AnnotationValue]:
+def distinct_values(values: Iterable[AnnotationValue], links: Mapping[IRI, EntityLink]) -> list[AnnotationValue]:
     """Return a property's values as a page shows them, from `links`: those shown as the same IRI only once (P-58).
 
     An IRI value and `xsd:anyURI` literals of its IRI are distinct values, but would show the same link (`shown_iri`).
@@ -242,7 +242,7 @@ async def read_overview(request: Request, state: JobState, iri: str, *, individu
 
     def read_links(
         connection: sqlite3.Connection,
-    ) -> tuple[ReadAnnotations, tuple[dict[str, EntityLink], list[AxiomGroup] | None, bool], dict[str, EntityLink]]:
+    ) -> tuple[ReadAnnotations, tuple[dict[IRI, EntityLink], list[AxiomGroup] | None, bool], dict[IRI, EntityLink]]:
         kept = annotation_properties_kept(connection, annotations)
         frame = _frame(connection, iri, axioms, mentioned, prefix, root, individual)
         return kept, frame, read_page_links(connection, uris, prefix, root)
@@ -258,7 +258,7 @@ async def read_overview(request: Request, state: JobState, iri: str, *, individu
 
 async def read_annotations_panel(
     request: Request, state: JobState, iri: str
-) -> tuple[AnnotationsPanel, dict[str, EntityLink]]:
+) -> tuple[AnnotationsPanel, dict[IRI, EntityLink]]:
     """Return an entity's annotations panel alone, with the links of the IRIs it mentions, for the JSON API.
 
     Raises:
@@ -271,7 +271,7 @@ async def read_annotations_panel(
     mentioned = annotation_iris(annotations.pairs)
     uris = value_uris(annotations.pairs)
 
-    def read(connection: sqlite3.Connection) -> tuple[ReadAnnotations, dict[str, EntityLink], dict[str, EntityLink]]:
+    def read(connection: sqlite3.Connection) -> tuple[ReadAnnotations, dict[IRI, EntityLink], dict[IRI, EntityLink]]:
         return (
             annotation_properties_kept(connection, annotations),
             read_entity_links(connection, mentioned, prefix, root),
@@ -285,7 +285,7 @@ async def read_annotations_panel(
 
 async def read_axioms_panel(
     request: Request, state: JobState, iri: str, *, individual: bool = False
-) -> tuple[AxiomsPanel, dict[str, EntityLink]]:
+) -> tuple[AxiomsPanel, dict[IRI, EntityLink]]:
     """Return an entity's logical-axioms panel alone, with the links of the IRIs it mentions, for the JSON API.
 
     Args:
@@ -302,7 +302,7 @@ async def read_axioms_panel(
     prefix, root = links_root(request)
     mentioned = [each for axiom in read.axioms or () for each in axiom.iris()]
 
-    def read_links(connection: sqlite3.Connection) -> tuple[dict[str, EntityLink], list[AxiomGroup] | None, bool]:
+    def read_links(connection: sqlite3.Connection) -> tuple[dict[IRI, EntityLink], list[AxiomGroup] | None, bool]:
         return _frame(connection, iri, read.axioms, mentioned, prefix, root, individual)
 
     links, groups, more = await read_derived(request, read_links, state)
@@ -326,7 +326,7 @@ def _frame(
     prefix: str,
     root: str,
     individual: bool,
-) -> tuple[dict[str, EntityLink], list[AxiomGroup] | None, bool]:
+) -> tuple[dict[IRI, EntityLink], list[AxiomGroup] | None, bool]:
     """Return the links of the IRIs mentioned, the axioms' frame sections, and whether equivalents are left out.
 
     It reads the class's implied equivalents too, and, as grouping is CPU-bound, runs off the event loop.
@@ -426,7 +426,7 @@ def annotation_iris(annotations: Iterable[tuple[IRI, AnnotationValue]] | None) -
 
 
 def annotations_panel(
-    read: ReadAnnotations, links: Mapping[str, EntityLink], settings: Settings, first: Sequence[str] = ()
+    read: ReadAnnotations, links: Mapping[IRI, EntityLink], settings: Settings, first: Sequence[str] = ()
 ) -> AnnotationsPanel:
     """Return the annotations panel for annotations `read_annotations` read, with their IRIs' links.
 

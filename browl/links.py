@@ -51,7 +51,7 @@ def no_link(iri: IRI) -> EntityLink:
 
 def read_entity_links(
     connection: sqlite3.Connection, iris: Iterable[IRI], prefix: str, root: str
-) -> dict[str, EntityLink]:
+) -> dict[IRI, EntityLink]:
     """Return how a page shows each IRI it mentions, from the derived database.
 
     An entity links to its page: at its own URL, or at its fallback URL if other IRIs share its URL, so the link doesn't
@@ -65,7 +65,7 @@ def read_entity_links(
         root: The app's root path, for links (`browl.pages.link_root`).
     """
     wanted = list(dict.fromkeys(iris))
-    links: dict[str, EntityLink] = {}
+    links: dict[IRI, EntityLink] = {}
     for batch in batched(wanted, LOOKUP_BATCH):
         rows = connection.execute(
             "SELECT DISTINCT e.iri, e.path, e.fragment, e.display_name, e.deprecated, EXISTS (SELECT 1 FROM entity AS o"
@@ -73,15 +73,16 @@ def read_entity_links(
             f" FROM entity AS e WHERE e.iri IN ({', '.join('?' * len(batch))})",
             batch,
         )
-        for iri, path, fragment, display_name, deprecated, shared in rows:
+        for raw, path, fragment, display_name, deprecated, shared in rows:
+            iri = IRI.trusted(raw)
             link = join_link(root, fallback_path(prefix, iri)) if shared else join_link(root, path, fragment)
-            links[iri] = EntityLink(IRI.trusted(iri), _name(display_name, iri), link, bool(deprecated))
+            links[iri] = EntityLink(iri, _name(display_name, iri), link, bool(deprecated))
     return {iri: links.get(iri) or no_link(iri) for iri in wanted}
 
 
 def read_page_links(
     connection: sqlite3.Connection, iris: Iterable[IRI], prefix: str, root: str
-) -> dict[str, EntityLink]:
+) -> dict[IRI, EntityLink]:
     """Return the links of those IRIs that have a page here (`read_entity_links`), by IRI; the others are left out.
 
     For the IRIs of `xsd:anyURI` values (`browl.annotations.value_uris`), which a page links to an entity's page only

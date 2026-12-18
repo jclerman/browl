@@ -86,12 +86,12 @@ class Home(BaseModel):
     triples: NonNegativeInt | None
     imports: tuple[ImportResult, ...] | None
     annotations: AnnotationsPanel
-    links: dict[str, EntityLink]
-    uri_links: dict[str, EntityLink] = {}
+    links: dict[IRI, EntityLink]
+    uri_links: dict[IRI, EntityLink] = {}
     downloads: tuple[Download, ...]
 
     @cached_property
-    def page_links(self) -> dict[str, EntityLink]:
+    def page_links(self) -> dict[IRI, EntityLink]:
         """Return the links the page shows the annotations with: `links`, and `uri_links` for `xsd:anyURI` values."""
         return self.uri_links | self.links
 
@@ -147,8 +147,8 @@ async def read_home(request: Request, state: JobState, meta: Meta) -> Home:
         dict[AxiomCountKind, int],
         tuple[dict[str, IRI], int],
         ReadAnnotations,
-        dict[str, EntityLink],
-        dict[str, EntityLink],
+        dict[IRI, EntityLink],
+        dict[IRI, EntityLink],
     ]:
         return (
             read_type_counts(connection),

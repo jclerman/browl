@@ -1467,7 +1467,7 @@ def test_highlight_and_columns_rendered() -> None:
     disjoint = owl.DisjointClasses(members=(z, a))
     annotated = owl.SubClassOf(sub=z, super=z, annotations=(annotation, any_uri))
     general = owl.SubClassOf(sub=owl.ObjectComplementOf(operand=a), super=z)
-    links: dict[str, EntityLink] = {
+    links: dict[IRI, EntityLink] = {
         each: EntityLink(each, each.removeprefix(NS).lower(), f"/{each.removeprefix(NS)}") for each in (a.iri, z.iri)
     }
     tab = UsageTab(

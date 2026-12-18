@@ -227,11 +227,12 @@ def _nodes(
 ) -> list[TreeNode]:
     """Return the nodes for rows of (representative, IRI, children, descendants, undeclared), with groups and links."""
     groups = _group_members(connection, [row[0] for row in rows], group_names)
-    iris = [IRI.trusted(row[1]) for row in rows] + [iri for members, _ in groups.values() for iri, _ in members]
+    row_iris = [IRI.trusted(row[1]) for row in rows]
+    iris = row_iris + [iri for members, _ in groups.values() for iri, _ in members]
     links = read_entity_links(connection, iris, prefix, root)
     curies = _built_in_curies(connection, iris) if hierarchy == EntityType.ANNOTATION_PROPERTY else {}
     nodes = []
-    for node, iri, children, descendants, undeclared in rows:
+    for (node, _, children, descendants, undeclared), iri in zip(rows, row_iris, strict=True):
         members, more = groups.get(node, ([], 0))
         equivalents = [links[member] for member, _ in members]
         nodes.append(

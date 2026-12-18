@@ -76,13 +76,13 @@ def test_read_entity_links_many(connection: sqlite3.Connection) -> None:
     iris = [IRI(f"http://nowhere.org/{number}") for number in range(1200)] + [IRI("http://example.org/a")]
     links = read_entity_links(connection, iris, "_browl", "")
     assert list(links) == iris
-    assert links["http://example.org/a"].href == "/a"
+    assert links[IRI("http://example.org/a")].href == "/a"
 
 
 def test_read_entity_links_long_name(connection: sqlite3.Connection) -> None:
     """Check that a long display name is cut short."""
     set_names(connection, {"http://example.org/a": ("x" * 500, None)})
-    name = read_entity_links(connection, [IRI("http://example.org/a")], "_browl", "")["http://example.org/a"].name
+    name = read_entity_links(connection, [IRI("http://example.org/a")], "_browl", "")[IRI("http://example.org/a")].name
     assert name == "x" * (MAX_NAME_CHARS - 1) + "…"
 
 

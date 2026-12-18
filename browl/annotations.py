@@ -270,7 +270,7 @@ def annotated(
     ]
 
 
-def shown_annotations(annotations: Iterable[owl.Annotation], shown_name: Callable[[str], str]) -> list[AnnotationGroup]:
+def shown_annotations(annotations: Iterable[owl.Annotation], shown_name: Callable[[IRI], str]) -> list[AnnotationGroup]:
     """Return axiom annotations as a page shows them, after what they annotate (DESIGN.md §2.8, Axiom annotations).
 
     They're grouped by property, each value once with the union of its own annotations, sorted as the annotations
@@ -362,7 +362,7 @@ def _annotation_uris(annotations: Iterable[owl.Annotation]) -> Iterator[IRI]:
 def group_annotations(
     pairs: Iterable[tuple[IRI, AnnotationValue]],
     first: Sequence[str],
-    shown_name: Callable[[str], str],
+    shown_name: Callable[[IRI], str],
     ranking: Sequence[str],
 ) -> list[AnnotationGroup]:
     """Return annotations grouped by property, each value once, in the order the page shows them (DESIGN.md §2.8).
@@ -385,7 +385,7 @@ def group_annotations(
         groups.setdefault(property_, {})[value] = None
     position = {iri: index for index, iri in enumerate(dict.fromkeys(first))}
 
-    def property_key(iri: str) -> tuple[int, str, str]:
+    def property_key(iri: IRI) -> tuple[int, str, str]:
         return position.get(iri, len(position)), shown_name(iri).casefold(), iri
 
     @cache

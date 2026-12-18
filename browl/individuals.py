@@ -77,7 +77,7 @@ class MemberPage(BaseModel):
     page_size: PositiveInt
     pages: PositiveInt
     members: list[Member]
-    links: dict[str, EntityLink]
+    links: dict[IRI, EntityLink]
 
     @property
     def first(self) -> int:
