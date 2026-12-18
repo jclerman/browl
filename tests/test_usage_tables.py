@@ -660,7 +660,10 @@ async def test_cancel_stops_later_statements(tmp_path: Path, monkeypatch: pytest
 def test_scan_rows_checked() -> None:
     """Check that a scan row the query can't give, or a count that isn't one, fails the build."""
     scan = browl.precache.usage_table._Scan({}, [])
-    with closing(sqlite3.connect(":memory:")) as unused, pytest.raises(SparqlError, match="gave a predicate or object"):
+    with (
+        closing(sqlite3.connect(":memory:")) as unused,
+        pytest.raises(SparqlError, match="gave a predicate or object it can't"),
+    ):
         scan.add([(IRI(f"{NS}a"), IRI(f"{NS}p"), Literal("x"))], unused)
     with pytest.raises(SparqlError, match="the triple count query gave"):
         browl.precache.usage_table._count([(IRI(f"{NS}a"),)])
