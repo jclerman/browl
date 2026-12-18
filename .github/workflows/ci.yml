@@ -160,6 +160,8 @@ jobs:
         uses: py-cov-action/python-coverage-comment-action@281cb0dcb5b15d4773037d51873558fddc5a7df8  # v4.7
         with:
           GITHUB_TOKEN: ${{ github.token }}
+          # TEMPORARY, to test the badge before the merge: write the data branch from this PR's run.
+          ACTIVITY: save_coverage_data_files
           # Green from the minimum that pyproject.toml's fail_under sets.
           MINIMUM_GREEN: 90
           MINIMUM_ORANGE: 80
