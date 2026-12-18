@@ -353,7 +353,7 @@ def test_hash_pages_past_last_not_cached(monkeypatch: pytest.MonkeyPatch) -> Non
     So a crawler walking `page=` doesn't fill the page cache.
     """
     monkeypatch.setattr(browl.individuals, "PAGE_MEMBERS", 1)
-    app = make_app(PAGE_CACHE_SIZE=10)
+    app = make_app(settings={"PAGE_CACHE_SIZE": 10})
     with TestClient(app) as client:
         run(client, app, entities=HASHED, types=HASHED_TYPES)
         for page in ("2", "3", "4"):

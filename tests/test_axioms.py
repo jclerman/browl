@@ -859,7 +859,7 @@ NAMES = {
 def test_page(data_dir: Path, fuseki_url: str, dataset: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check an entity page's axioms: entity links with escaped names, keywords, other IRIs and literals as text."""
     monkeypatch.setattr(browl.overview, "dataset_name", lambda generation: dataset)
-    app = make_app(FUSEKI_URL=fuseki_url)
+    app = make_app(settings={"FUSEKI_URL": fuseki_url})
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(ENTITIES, names=NAMES))
         client.call(app.state.jobs.start)
@@ -939,7 +939,7 @@ INDIVIDUALS = [
 def test_individual_page(data_dir: Path, fuseki_url: str, dataset: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check an individual's frame: its sections, each property's assertions under its name, and a punned IRI's."""
     monkeypatch.setattr(browl.overview, "dataset_name", lambda generation: dataset)
-    app = make_app(FUSEKI_URL=fuseki_url)
+    app = make_app(settings={"FUSEKI_URL": fuseki_url})
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(INDIVIDUALS))
         client.call(app.state.jobs.start)
@@ -1000,7 +1000,7 @@ def test_individual_column(data_dir: Path, fuseki_url: str, dataset: str, monkey
     """Check that an individual's full page reads its types from Fuseki for its column's tree."""
     monkeypatch.setattr(browl.overview, "dataset_name", lambda generation: dataset)
     monkeypatch.setattr(browl.lookup, "dataset_name", lambda generation: dataset)
-    app = make_app(FUSEKI_URL=fuseki_url)
+    app = make_app(settings={"FUSEKI_URL": fuseki_url})
     with TestClient(app) as client:
         edges = [(f"{NS}Dog", f"{RDFS}subClassOf", f"{NS}Animal")]
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(INDIVIDUALS, edges=edges))

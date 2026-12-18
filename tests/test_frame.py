@@ -262,7 +262,7 @@ def test_admin_link(auth_disabled: bool) -> None:
 
     `tests/test_auth.py` checks the bar of a signed-in user.
     """
-    app = make_app(**({} if auth_disabled else AUTH_ON))
+    app = make_app(settings={} if auth_disabled else AUTH_ON)
     with TestClient(app) as client:
         run(client, app)
         nav = frame(client).nav
@@ -333,7 +333,7 @@ def test_button_classes(data_dir: Path) -> None:
 
     Primary for a form's main action, danger for one that removes something, secondary for the rest.
     """
-    with TestClient(make_app(**AUTH_ON), follow_redirects=False) as client:
+    with TestClient(make_app(settings=AUTH_ON), follow_redirects=False) as client:
         run(client, client.app)  # type: ignore[arg-type]
         client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, AUTH_ON["SEED_ADMINS"][0]))
         same_site = {"Sec-Fetch-Site": "same-origin"}
@@ -532,7 +532,7 @@ def test_static_links_versioned(data_dir: Path) -> None:
         "/_browl/admin/tokens",
         "/_browl/admin/docs",
     ]
-    with TestClient(make_app(**AUTH_ON)) as client:
+    with TestClient(make_app(settings=AUTH_ON)) as client:
         run(client, client.app)  # type: ignore[arg-type]
         client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, AUTH_ON["SEED_ADMINS"][0]))
         responses = [client.get(path) for path in paths]

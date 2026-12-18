@@ -334,7 +334,7 @@ def test_build_keys_independent_of_process(data_dir: Path, tmp_path: Path) -> No
 def test_keys_follow_settings(settings: Settings, overrides: dict[str, object], changed: set[str]) -> None:
     """Check that a setting changes the key of each component that declares it, and only those."""
     before = build_keys(settings, HOOKS)
-    after = build_keys(make_settings(**overrides), HOOKS)
+    after = build_keys(make_settings(overrides), HOOKS)
     assert {component for component in before if before[component] != after[component]} == changed
 
 

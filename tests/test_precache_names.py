@@ -87,7 +87,7 @@ def name_result(*values: tuple[str, str, str, str]) -> str:
 
 async def test_display_names(data_dir: Path) -> None:
     """Check the display name ranking: property, language, direct, length, then lexical order; then CURIE, then IRI."""
-    settings = make_settings(NAME_PROPERTIES=["rdfs:label", "skos:prefLabel"], LANGUAGE_RANKING=["fr", "en"])
+    settings = make_settings({"NAME_PROPERTIES": ["rdfs:label", "skos:prefLabel"], "LANGUAGE_RANKING": ["fr", "en"]})
     sub = f"<{EX}sub>"
     names = ["property", "language", "direct", "length", "lexical", "blank", "x"]
     classes = [(f"{EX}{name}", "Class") for name in names]
@@ -163,7 +163,7 @@ async def test_curies(data_dir: Path) -> None:
     `EXTRA_PREFIXES` overrides the ontology's prefixes, which override the built-in ones; an IRI that is a namespace
     itself gets no CURIE.
     """
-    settings = make_settings(EXTRA_PREFIXES={"mine": f"{EX}a/", "obo": f"{EX}obo/"})
+    settings = make_settings({"EXTRA_PREFIXES": {"mine": f"{EX}a/", "obo": f"{EX}obo/"}})
     iris = [f"{EX}a/b/c", f"{EX}a/x", f"{EX}a/", f"{EX}d#e", f"{EX}obo/f", "http://purl.obolibrary.org/obo/g", "urn:x"]
     iris.append(f"{SKOS}x")
     context = job(settings, 1)
@@ -209,7 +209,7 @@ async def test_property_curies(data_dir: Path) -> None:
     A declared property's is its entity's; an undeclared one's follows the same rule: the configured, then the
     declared, then a named prefix, whatever their names' order.
     """
-    settings = make_settings(EXTRA_PREFIXES={"zz": f"{EX}z/"})
+    settings = make_settings({"EXTRA_PREFIXES": {"zz": f"{EX}z/"}})
     context = job(settings, 1)
     context.upload.write_text(  # type: ignore[union-attr]
         f"@prefix : <{EX}d#> .\n@prefix d: <{EX}d#> .\n@prefix yy: <{SKOS}> .\n@prefix a: <{EX}z/> .\n"
@@ -241,7 +241,7 @@ async def test_property_curies(data_dir: Path) -> None:
 
 async def test_no_valid_name_property(data_dir: Path) -> None:
     """Check that without a name property that's an IRI, no name values are queried, and names fall back."""
-    settings = make_settings(NAME_PROPERTIES=["_nope:label"])
+    settings = make_settings({"NAME_PROPERTIES": ["_nope:label"]})
     queries: list[str] = []
     async with fuseki(HEADER + END, *entities_results(entity_result((f"{EX}A", "Class"))), queries=queries) as http:
         await pre_caching_stage(job(settings, 1), http, hooks=HOOKS_USED)
@@ -255,7 +255,7 @@ async def test_names_on_real_fuseki(fuseki_url: str, data_dir: Path) -> None:
     Of two name properties, one a sub-property of the other, each stores its own values; a value that isn't a literal
     isn't a name.
     """
-    settings = make_settings(NAME_PROPERTIES=["rdfs:label", "skos:prefLabel"])
+    settings = make_settings({"NAME_PROPERTIES": ["rdfs:label", "skos:prefLabel"]})
     ns = "http://example.org/names#"
     imported = f'<{EX}imported#C> a <{OWL}Class> ; <http://www.w3.org/2000/01/rdf-schema#label> "imported"@en .\n'
     async with httpx2.AsyncClient(base_url=fuseki_url, timeout=60) as http:
@@ -351,7 +351,10 @@ def test_labeled_built_ins_uploaded(
     (rdfs:label)", and `rdfs:seeAlso` once; their pages' headers, the Annotations panel and the JSON API show the names
     alone, and the home page counts all three. The OWLAPI renders the pages' frames (`jvm`).
     """
-    app = make_app(real_stages=True, FUSEKI_URL=fuseki_url, FUSEKI_BASE=str(fuseki_base), JENA_HOME=str(jena_home))
+    app = make_app(
+        real_stages=True,
+        settings={"FUSEKI_URL": fuseki_url, "FUSEKI_BASE": str(fuseki_base), "JENA_HOME": str(jena_home)},
+    )
     with TestClient(app) as client:
         files = {"ontology": ("labeled-built-ins.ttl", (DATA / "labeled-built-ins.ttl").read_bytes())}
         assert client.post("/_browl/admin/upload", data={"reasoner": "none"}, files=files).status_code == 200

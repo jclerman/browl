@@ -375,7 +375,7 @@ def test_reserved_not_found(client: TestClient, path: str) -> None:
 
 def test_reserved_prefix_setting() -> None:
     """Check that the reserved prefix comes from the settings: in 404s, the choose page's links and the hash script."""
-    app = make_app(RESERVED_PREFIX="_site")
+    app = make_app(settings={"RESERVED_PREFIX": "_site"})
     with TestClient(app) as client:
         run(client, app)
         for path in ("/_site/x", "/%5Fsite/x"):
@@ -402,7 +402,7 @@ def test_ontology_iri_shared() -> None:
 
 def test_base_url_with_path() -> None:
     """Check that native entities are served under a base URL with a path, relative to it."""
-    app = make_app(BASE_URL="http://example.org/base/")
+    app = make_app(settings={"BASE_URL": "http://example.org/base/"})
     with TestClient(app) as client:
         run(client, app, [("http://example.org/base/A", EntityType.CLASS)], ontology="http://example.org/base/onto")
         assert f"{CODE}http://example.org/base/A</code>" in client.get("/A").text

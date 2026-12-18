@@ -142,7 +142,7 @@ def serve_routing(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     That's the manual setup `tests/data/routing.ttl` describes. Authentication is on, so the bar shows "Admin sign-in",
     as to a visitor.
     """
-    server = live_server(make_app(BASE_URL="http://localhost:8000/", **AUTH_ON))
+    server = live_server(make_app(settings=AUTH_ON | {"BASE_URL": "http://localhost:8000/"}))
     run_job(server)
     return server
 
@@ -253,7 +253,7 @@ def test_root_hash_prefix(
 
     From a fragment's entity, emptying the fragment goes home too.
     """
-    server = live_server(make_app(BASE_URL=f"{EX}/"))
+    server = live_server(make_app(settings={"BASE_URL": f"{EX}/"}))
     server.app.state.jobs.register(
         JobStage.PRE_CACHING, derived_stage([(f"{EX}/#A", EntityType.CLASS)], f"{EX}/onto", title=TITLE)
     )
@@ -755,7 +755,7 @@ def test_upload_refused_early(
 
     The server answers once it has read the first bytes, and closes the connection without reading the rest.
     """
-    server = live_server(make_app(**({} if limit is None else {"MAX_UPLOAD_BYTES": limit})))
+    server = live_server(make_app(settings={} if limit is None else {"MAX_UPLOAD_BYTES": limit}))
     upload = tmp_path / name
     with upload.open("wb") as file:
         file.write(b'<?xml version="1.0"?>\n<rdf:RDF ')
@@ -1594,7 +1594,7 @@ def test_tab_swaps_panel(page: Page, server: LiveServer) -> None:
 
 def test_tabs_from_page_cache(page: Page, live_server: Callable[[FastAPI], LiveServer]) -> None:
     """Check that tabs, history and hash-IRI pages work on pages and panels served from the page cache (P-21)."""
-    server = live_server(make_app(BASE_URL="http://localhost:8000/", PAGE_CACHE_SIZE=10, **AUTH_ON))
+    server = live_server(make_app(settings=AUTH_ON | {"BASE_URL": "http://localhost:8000/", "PAGE_CACHE_SIZE": 10}))
     run_job(server)
     url = f"{server.url}/example.org/plain"
     for _ in range(2):  # the second round's panels are served from the cache
@@ -3107,7 +3107,7 @@ def headed(live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.Mon
     vary_overview(monkeypatch)
     pun = f"{EX}/{PUN}"
     entities = [(pun, kind) for kind in (EntityType.CLASS, EntityType.OBJECT_PROPERTY, EntityType.ANNOTATION_PROPERTY)]
-    server = live_server(make_app(BASE_URL="http://localhost:8000/"))
+    server = live_server(make_app(settings={"BASE_URL": "http://localhost:8000/"}))
     stage = derived_stage([*entities, (f"{EX}/{FEW}", EntityType.CLASS)], names={pun: ("A pun", PUN_CURIE)})
     server.app.state.jobs.register(JobStage.PRE_CACHING, stage)
     server.call(server.app.state.jobs.start())
@@ -3527,7 +3527,7 @@ def test_usage_label_fills_in_on_usage_tab(page: Page, live_server: Callable[[Fa
     fetch is its own, not the selected tab's, which isn't fetched again.
     """
     failing = httpx2.MockTransport(lambda request: httpx2.Response(503, text="Service Unavailable"))
-    server = live_server(make_app(failing, BASE_URL="http://localhost:8000/", **AUTH_ON))
+    server = live_server(make_app(failing, settings=AUTH_ON | {"BASE_URL": "http://localhost:8000/"}))
     run_job(server)
     page.route(
         re.compile(r"/_browl/usage-count\?"), lambda route: route.fulfill(body="Usage (7)", content_type="text/html")
@@ -5513,7 +5513,7 @@ SUGGEST = re.compile(r"/_browl/search\?suggest=1")
 
 def serve_search(live_server: Callable[[FastAPI], LiveServer], deprecated: Sequence[str] = ()) -> LiveServer:
     """Return a live server with `tests.test_search_page`' names loaded and indexed, with these IRIs deprecated."""
-    server = live_server(make_app(NAME_PROPERTIES=["rdfs:label", SYNONYM]))
+    server = live_server(make_app(settings={"NAME_PROPERTIES": ["rdfs:label", SYNONYM]}))
     server.app.state.jobs.register(JobStage.PRE_CACHING, search_stage(deprecated))
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
@@ -7075,7 +7075,7 @@ def serve_downloads(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     Its home page offers all three versions to download (U-37): the reasoned one, served, the upload and its Turtle,
     each with its SHA-256.
     """
-    server = live_server(make_app(BASE_URL="http://localhost:8000/", **AUTH_ON))
+    server = live_server(make_app(settings=AUTH_ON | {"BASE_URL": "http://localhost:8000/"}))
     ontology, entities = routing_entities()
     build = derived_stage(entities, ontology, title=TITLE)
 
@@ -7490,7 +7490,7 @@ def open_deprecated_suggestions(
     page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Type in the search box what a deprecated entity's name matches, whose suggestion strikes it through (U-46)."""
-    server = serve(make_app(NAME_PROPERTIES=["rdfs:label", SYNONYM]))
+    server = serve(make_app(settings={"NAME_PROPERTIES": ["rdfs:label", SYNONYM]}))
     server.app.state.jobs.register(JobStage.PRE_CACHING, search_stage(deprecated=[f"{EX}/myoblast"]))
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())

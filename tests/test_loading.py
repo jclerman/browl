@@ -39,7 +39,7 @@ COUNT = "SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?o }"
 @pytest.fixture
 def settings(data_dir: Path, fuseki_url: str, fuseki_base: Path, jena_home: Path) -> Settings:
     """Return settings for the tests' Fuseki, its base directory, and Jena's tools."""
-    return make_settings(FUSEKI_URL=fuseki_url, FUSEKI_BASE=str(fuseki_base), JENA_HOME=str(jena_home))
+    return make_settings({"FUSEKI_URL": fuseki_url, "FUSEKI_BASE": str(fuseki_base), "JENA_HOME": str(jena_home)})
 
 
 @pytest.fixture
@@ -313,7 +313,7 @@ async def test_loader_limits(
     data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, completed: Completed, match: str
 ) -> None:
     """Check that a loader stopped at a limit fails the stage saying which, and that it watches both volumes."""
-    settings = make_settings(FUSEKI_BASE=str(tmp_path / "fuseki"))
+    settings = make_settings({"FUSEKI_BASE": str(tmp_path / "fuseki")})
     watched: list[object] = []
 
     async def run_process(*args: object, watch: list[Path], **kwargs: object) -> Completed:
@@ -380,7 +380,7 @@ def test_app_loads_and_restarts(
     direct = site.page("/d.ttl", turtle(site.url + "/d.ttl", nested))
     missing = site.url + "/missing.ttl"
     overrides = {"FUSEKI_URL": fuseki_url, "FUSEKI_BASE": str(fuseki_base), "JENA_HOME": str(settings.jena_home)}
-    app = make_app(real_stages=True, **overrides)
+    app = make_app(real_stages=True, settings=overrides)
     with TestClient(app) as client:
         files = {"ontology": ("o.ttl", turtle(f"{EX}o", direct, missing).encode())}
         assert client.post("/_browl/admin/upload", data={"reasoner": "none"}, files=files).status_code == 200
@@ -407,7 +407,7 @@ def test_app_loads_and_restarts(
     modified = store.stat().st_mtime_ns
     built = derived.derived_path(settings.data_dir, generation).stat().st_mtime_ns
 
-    restarted = make_app(real_stages=True, **overrides)
+    restarted = make_app(real_stages=True, settings=overrides)
     with TestClient(restarted) as client:
         assert restarted.state.jobs.state.ready_generation == generation
         assert restarted.state.jobs.state.site == SiteState.AVAILABLE
@@ -486,7 +486,7 @@ def test_app_loads_each_syntax(
         "JENA_HOME": str(settings.jena_home),
         "ROBOT_JAR": str(find_robot_jar()),
     }
-    app = make_app(real_stages=True, **overrides)
+    app = make_app(real_stages=True, settings=overrides)
     with TestClient(app) as client:
         data = content.encode()
         gzipped = name.endswith(".gz")
@@ -538,7 +538,7 @@ def test_app_reasons_gzipped_upload(java: None, settings: Settings, fuseki_url: 
         "ex:o a owl:Ontology ; owl:imports <dep.ttl> .\n"
         "ex:A a owl:Class ; rdfs:subClassOf ex:B .\nex:B a owl:Class ; rdfs:subClassOf ex:C .\nex:C a owl:Class .\n"
     )
-    app = make_app(real_stages=True, **overrides)
+    app = make_app(real_stages=True, settings=overrides)
     with TestClient(app) as client:
         uploaded = gzip.compress(content.encode())
         files = {"ontology": ("o.ttl.gz", uploaded)}
@@ -577,7 +577,7 @@ def test_app_failed_load(
 
     monkeypatch.setattr(browl.loading, "count_store", wrong)
     overrides = {"FUSEKI_URL": fuseki_url, "FUSEKI_BASE": str(fuseki_base), "JENA_HOME": str(settings.jena_home)}
-    app = make_app(real_stages=True, **overrides)
+    app = make_app(real_stages=True, settings=overrides)
     with TestClient(app) as client:
         files = {"ontology": ("o.ttl", f"<{EX}a> <{EX}p> <{EX}b> .\n".encode())}
         client.post("/_browl/admin/upload", data={"reasoner": "none"}, files=files)
@@ -595,7 +595,7 @@ def test_app_refuses_invalid_iris(settings: Settings, fuseki_url: str, fuseki_ba
     load fails in the imports stage instead, before anything reaches the store, so the dataset isn't replaced.
     """
     overrides = {"FUSEKI_URL": fuseki_url, "FUSEKI_BASE": str(fuseki_base), "JENA_HOME": str(settings.jena_home)}
-    app = make_app(real_stages=True, **overrides)
+    app = make_app(real_stages=True, settings=overrides)
     # The job is generation 1, as its data directory is new; Fuseki's base is shared, so another test may have built
     # that store already, but this job mustn't touch it.
     store = store_path(settings, 1)

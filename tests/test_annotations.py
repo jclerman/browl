@@ -165,7 +165,7 @@ def test_page(data_dir: Path, fuseki_url: str, dataset: str, monkeypatch: pytest
     """
     monkeypatch.setattr(browl.overview, "dataset_name", lambda generation: dataset)
     monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
-    app = make_app(FUSEKI_URL=fuseki_url, NAME_PROPERTIES=["rdfs:label", "skos:prefLabel"])
+    app = make_app(settings={"FUSEKI_URL": fuseki_url, "NAME_PROPERTIES": ["rdfs:label", "skos:prefLabel"]})
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(ENTITIES, names=NAMES))
         client.call(app.state.jobs.start)

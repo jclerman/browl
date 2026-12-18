@@ -35,7 +35,7 @@ INDIVIDUAL = "http://other.org/rex"
 @pytest.fixture
 def app() -> FastAPI:
     """Return an app whose page cache holds 10 pages."""
-    return make_app(PAGE_CACHE_SIZE=10)
+    return make_app(settings={"PAGE_CACHE_SIZE": 10})
 
 
 @pytest.fixture
@@ -130,7 +130,7 @@ def test_key_parts(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_roles(data_dir: Path) -> None:
     """Check that the signed-out, a signed-in user and an admin each get their own entry, with their own frame."""
-    app = make_app(PAGE_CACHE_SIZE=10, **AUTH_ON)
+    app = make_app(settings=AUTH_ON | {"PAGE_CACHE_SIZE": 10})
     with TestClient(app) as client:
         run(client, app)
         pages = {}
@@ -159,7 +159,7 @@ def test_generation(client: TestClient, app: FastAPI, overviews: list[str]) -> N
 
 def test_off(data_dir: Path) -> None:
     """Check that `PAGE_CACHE_SIZE=0` turns the cache off."""
-    app = make_app(PAGE_CACHE_SIZE=0)
+    app = make_app(settings={"PAGE_CACHE_SIZE": 0})
     with TestClient(app) as client:
         run(client, app)
         assert client.get(ENTITY).content == client.get(ENTITY).content
@@ -168,7 +168,7 @@ def test_off(data_dir: Path) -> None:
 
 def test_eviction(data_dir: Path, overviews: list[str]) -> None:
     """Check that the least recently used page is evicted once the cache is full."""
-    app = make_app(PAGE_CACHE_SIZE=2)
+    app = make_app(settings={"PAGE_CACHE_SIZE": 2})
     with TestClient(app) as client:
         run(client, app)
         for path in [ENTITY, "/other.org/z", ENTITY, "/other.org/café", ENTITY, "/other.org/z"]:
@@ -242,7 +242,7 @@ def test_not_cached_axioms_without_annotations(client: TestClient, monkeypatch: 
 
 def test_not_cached_individual_types(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that an individual's page whose types couldn't be read, for its column, isn't cached."""
-    app = make_app(PAGE_CACHE_SIZE=10)
+    app = make_app(settings={"PAGE_CACHE_SIZE": 10})
     with TestClient(app) as client:
         run(client, app, entities=[*ENTITIES, (INDIVIDUAL, EntityType.NAMED_INDIVIDUAL)])
         path = INDIVIDUAL.removeprefix("http:/")
@@ -343,7 +343,7 @@ def test_not_cached_too_large(client: TestClient) -> None:
 
 def test_not_cached_gated(data_dir: Path) -> None:
     """Check that the loading page, and admin pages, aren't cached, and that an entity's page is, once loaded."""
-    app = make_app(PAGE_CACHE_SIZE=10)
+    app = make_app(settings={"PAGE_CACHE_SIZE": 10})
     with TestClient(app, follow_redirects=False) as client:
         assert client.get(ENTITY).status_code == 503  # loading
         assert client.get("/_browl/admin/upload").status_code == 200
@@ -432,7 +432,7 @@ def test_stats_route(client: TestClient) -> None:
 )
 def test_byte_limit(data_dir: Path, max_mb: int, maxbytes: int | None, max_page: int) -> None:
     """Check that `PAGE_CACHE_MAX_MB` limits the cache's bytes, 0 not at all, and a page to a quarter at most."""
-    cache = make_app(PAGE_CACHE_MAX_MB=max_mb).state.page_cache
+    cache = make_app(settings={"PAGE_CACHE_MAX_MB": max_mb}).state.page_cache
     assert (cache.maxbytes, cache.maxentrybytes) == (maxbytes, max_page)
 
 

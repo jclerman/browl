@@ -193,7 +193,7 @@ async def test_whole_value_before_word(data_dir: Path) -> None:
 
     A whole value's match ranks first even under a later name property, in a worse language, or longer.
     """
-    settings = make_settings(NAME_PROPERTIES=["rdfs:label", "skos:prefLabel"], LANGUAGE_RANKING=["en"])
+    settings = make_settings({"NAME_PROPERTIES": ["rdfs:label", "skos:prefLabel"], "LANGUAGE_RANKING": ["en"]})
     await build(
         settings,
         [
@@ -287,7 +287,7 @@ async def test_word_paging(data_dir: Path) -> None:
 
 async def test_word_filters(data_dir: Path) -> None:
     """Check that the property, type and entailment filters choose word lanes as they do whole-value ones."""
-    settings = make_settings(NAME_PROPERTIES=["rdfs:label", "skos:prefLabel"])
+    settings = make_settings({"NAME_PROPERTIES": ["rdfs:label", "skos:prefLabel"]})
     values = [
         ("label", LABEL, LABEL, '"a cell"@en'),
         ("pref", PREF_LABEL, PREF_LABEL, '"b cell"@en'),
@@ -305,7 +305,7 @@ async def test_word_filters(data_dir: Path) -> None:
 
 async def test_word_rows_one_per_language_rank(data_dir: Path) -> None:
     """Check that a value in two languages that rank alike gets one word row, as it gets one whole-value row."""
-    settings = make_settings(LANGUAGE_RANKING=["en"])
+    settings = make_settings({"LANGUAGE_RANKING": ["en"]})
     await build(settings, [("x", LABEL, LABEL, '"T-cell"@de'), ("x", LABEL, LABEL, '"T-cell"@fr')])
     with closing(connect(settings, 1, HOOKS_USED)) as connection:
         rows = connection.execute("SELECT word, language FROM search_value ORDER BY word").fetchall()
@@ -314,7 +314,7 @@ async def test_word_rows_one_per_language_rank(data_dir: Path) -> None:
 
 async def test_exact_match_first(data_dir: Path) -> None:
     """Check that an exact match ranks first, even under a later name property and a worse language (rule 1)."""
-    settings = make_settings(NAME_PROPERTIES=["rdfs:label", "skos:prefLabel"])
+    settings = make_settings({"NAME_PROPERTIES": ["rdfs:label", "skos:prefLabel"]})
     await build(settings, [("prefix", LABEL, LABEL, '"bones"@en'), ("exact", PREF_LABEL, PREF_LABEL, '"Bone"@de')])
     results = find(settings, "bone")
     assert [(hit.iri, hit.exact) for hit in results.hits] == [(f"{EX}exact", True), (f"{EX}prefix", False)]
@@ -322,14 +322,14 @@ async def test_exact_match_first(data_dir: Path) -> None:
 
 async def test_property_position(data_dir: Path) -> None:
     """Check that a value of an earlier name property ranks first, even if it's longer (rule 3)."""
-    settings = make_settings(NAME_PROPERTIES=["skos:prefLabel", "rdfs:label"])
+    settings = make_settings({"NAME_PROPERTIES": ["skos:prefLabel", "rdfs:label"]})
     await build(settings, [("label", LABEL, LABEL, '"cat"@en'), ("pref", PREF_LABEL, PREF_LABEL, '"catalogue"@en')])
     assert found(settings, "ca") == ["pref", "label"]
 
 
 async def test_language_position(data_dir: Path) -> None:
     """Check that values rank by language: listed first, then unlisted, then untagged (rule 4, O-5)."""
-    settings = make_settings(LANGUAGE_RANKING=["fr", "en"])
+    settings = make_settings({"LANGUAGE_RANKING": ["fr", "en"]})
     values = [
         ("untagged", LABEL, LABEL, '"do"'),
         ("unlisted", LABEL, LABEL, '"dog"@de'),
@@ -343,7 +343,7 @@ async def test_language_position(data_dir: Path) -> None:
 
 async def test_unlisted_languages_tie(data_dir: Path) -> None:
     """Check that unlisted languages rank alike, so length decides between them."""
-    settings = make_settings(LANGUAGE_RANKING=["en"])
+    settings = make_settings({"LANGUAGE_RANKING": ["en"]})
     await build(settings, [("de", LABEL, LABEL, '"hunde"@de'), ("it", LABEL, LABEL, '"hu"@it')])
     assert found(settings, "h") == ["it", "de"]
 
@@ -396,21 +396,21 @@ async def test_alphabetical_across_lanes(data_dir: Path) -> None:
 )
 async def test_rule_order(data_dir: Path, values: list[Value], expected: list[str]) -> None:
     """Check that the rules after exact match apply in order: property, then language, then direct (rules 3-5)."""
-    settings = make_settings(NAME_PROPERTIES=["rdfs:label", "skos:prefLabel"], LANGUAGE_RANKING=["en"])
+    settings = make_settings({"NAME_PROPERTIES": ["rdfs:label", "skos:prefLabel"], "LANGUAGE_RANKING": ["en"]})
     await build(settings, values)
     assert found(settings, "c") == expected
 
 
 async def test_exact_matches_in_tier_order(data_dir: Path) -> None:
     """Check that exact matches rank among themselves by the later rules, here the property's position."""
-    settings = make_settings(NAME_PROPERTIES=["skos:prefLabel", "rdfs:label"])
+    settings = make_settings({"NAME_PROPERTIES": ["skos:prefLabel", "rdfs:label"]})
     await build(settings, [("label", LABEL, LABEL, '"bone"@en'), ("pref", PREF_LABEL, PREF_LABEL, '"Bone"@en')])
     assert found(settings, "bone") == ["pref", "label"]
 
 
 async def test_best_value_found_later(data_dir: Path) -> None:
     """Check that an IRI's best value is its exact match, even under a later property than a prefix match."""
-    settings = make_settings(NAME_PROPERTIES=["rdfs:label", "skos:prefLabel"])
+    settings = make_settings({"NAME_PROPERTIES": ["rdfs:label", "skos:prefLabel"]})
     await build(settings, [("x", LABEL, LABEL, '"bones"@en'), ("x", PREF_LABEL, PREF_LABEL, '"bone"@en')])
     assert [(hit.value, hit.exact) for hit in find(settings, "bone").hits] == [("bone", True)]
 
@@ -420,7 +420,7 @@ async def test_best_value_found_later(data_dir: Path) -> None:
 )
 async def test_same_value_languages_alike(data_dir: Path, ranking: list[str], tags: tuple[str, str]) -> None:
     """Check that one value in two languages that rank alike is indexed once, under the first tag."""
-    settings = make_settings(LANGUAGE_RANKING=ranking)
+    settings = make_settings({"LANGUAGE_RANKING": ranking})
     await build(settings, [("x", LABEL, LABEL, f'"Bone"@{tag}') for tag in tags])
     assert [(hit.value, hit.language) for hit in find(settings, "bone").hits] == [("Bone", tags[0].lower())]
 
@@ -514,7 +514,7 @@ async def test_nothing_to_find(data_dir: Path) -> None:
 
 async def test_grouped_per_iri(data_dir: Path) -> None:
     """Check that an IRI is one hit with its best value, and that a punned IRI is one hit listing its types."""
-    settings = make_settings(NAME_PROPERTIES=["rdfs:label", "skos:prefLabel"])
+    settings = make_settings({"NAME_PROPERTIES": ["rdfs:label", "skos:prefLabel"]})
     values = [
         ("x", PREF_LABEL, PREF_LABEL, '"tree"@en'),
         ("x", LABEL, LABEL, '"treelike"@en'),
@@ -535,7 +535,7 @@ async def test_grouped_per_iri(data_dir: Path) -> None:
 
 async def test_filters(data_dir: Path) -> None:
     """Check the filters by entity type, name property, and direct values only (U-10)."""
-    settings = make_settings(NAME_PROPERTIES=["rdfs:label", "skos:prefLabel"])
+    settings = make_settings({"NAME_PROPERTIES": ["rdfs:label", "skos:prefLabel"]})
     values = [
         ("class", LABEL, LABEL, '"ka"@en'),
         ("property", LABEL, LABEL, '"kb"@en'),
@@ -1024,7 +1024,7 @@ async def test_iri_found_first(data_dir: Path) -> None:
 
 async def test_curie_prefixes(data_dir: Path) -> None:
     """Check CURIEs under a built-in prefix, under `EXTRA_PREFIXES`, and under another prefix for the same IRI."""
-    settings = make_settings(EXTRA_PREFIXES={"GO": GO})
+    settings = make_settings({"EXTRA_PREFIXES": {"GO": GO}})
     entities = [(f"{GO}0008150", "Class"), (f"{GO}0008152", "Class")]
     await build_ids(settings, entities, [(f"{GO}0008150", '"biological_process"'), (f"{GO}0008152", '"metabolism"')])
     assert id_hits(settings, "rdfs:label") == [(RDFS_LABEL, "rdfs:label", SearchMatchedBy.CURIE, True)]
@@ -1035,7 +1035,7 @@ async def test_curie_prefixes(data_dir: Path) -> None:
 
 async def test_partial_curie_completes(data_dir: Path) -> None:
     """Check that the start of a CURIE finds the entities whose CURIEs start with it, by CURIE, not those of others."""
-    settings = make_settings(EXTRA_PREFIXES={"GO": GO})
+    settings = make_settings({"EXTRA_PREFIXES": {"GO": GO}})
     entities = [(f"{GO}0008152", "Class"), (f"{GO}0008150", "ObjectProperty"), (f"{GO}0009000", "Class")]
     await build_ids(settings, entities, [(f"{GO}0008150", '"biological_process"')])
     assert id_hits(settings, "GO:0008") == [
@@ -1059,7 +1059,7 @@ async def test_partial_curie_completes(data_dir: Path) -> None:
 )
 async def test_prefix_case_ignored_if_unambiguous(data_dir: Path, text: str, value: str, exact: bool) -> None:
     """Check that a prefix typed in another case is taken if only one prefix matches it, case ignored."""
-    settings = make_settings(EXTRA_PREFIXES={"GO": GO})
+    settings = make_settings({"EXTRA_PREFIXES": {"GO": GO}})
     await build_ids(settings, [(f"{GO}0008150", "Class")], [(f"{GO}0008150", '"biological_process"')])
     assert [(hit.value, hit.by, hit.exact) for hit in find(settings, text).hits] == [
         (value, SearchMatchedBy.CURIE, exact)
@@ -1068,7 +1068,7 @@ async def test_prefix_case_ignored_if_unambiguous(data_dir: Path, text: str, val
 
 async def test_ambiguous_prefix_case_not_matched(data_dir: Path) -> None:
     """Check that a prefix that matches several prefixes, case ignored, matches none, and the rest's case counts."""
-    settings = make_settings(EXTRA_PREFIXES={"Ex": f"{EX}other/"})
+    settings = make_settings({"EXTRA_PREFIXES": {"Ex": f"{EX}other/"}})
     await build_hearts(settings)
     assert id_hits(settings, "ex:heart")[0] == (f"{EX}heart", "ex:heart", SearchMatchedBy.CURIE, True)
     assert [by for _, _, by, _ in id_hits(settings, "EX:heart")] == [SearchMatchedBy.VALUE, SearchMatchedBy.VALUE]
@@ -1114,7 +1114,7 @@ async def test_prefix_start_completes(data_dir: Path, text: str) -> None:
 
     A prefix that starts with the text only with case ignored is taken, as it's the only one of its name.
     """
-    settings = make_settings(EXTRA_PREFIXES={"GO": GO})
+    settings = make_settings({"EXTRA_PREFIXES": {"GO": GO}})
     await build_go(settings)
     assert id_hits(settings, text) == [
         (f"{EX}golgi", "Golgi apparatus", SearchMatchedBy.VALUE, False),
@@ -1136,7 +1136,7 @@ async def test_built_in_prefix_start_completes(data_dir: Path, text: str) -> Non
 
 async def test_prefix_start_case_ambiguous(data_dir: Path) -> None:
     """Check that a prefix the text starts only case ignored isn't taken if another differs from it only in case."""
-    settings = make_settings(EXTRA_PREFIXES={"Ex": "http://other.org/"})
+    settings = make_settings({"EXTRA_PREFIXES": {"Ex": "http://other.org/"}})
     await build_ids(settings, [(f"{EX}heart", "Class"), ("http://other.org/lung", "Class")], prefixes={"ex": EX})
     classes = frozenset({EntityType.CLASS})
     assert [value for _, value, _, _ in id_hits(settings, "e", types=classes)] == ["ex:heart"]
@@ -1155,7 +1155,7 @@ def curie_seeks(settings: Settings, text: str) -> int:
 
 async def test_prefix_start_checked_first(data_dir: Path) -> None:
     """Check that text that starts no prefix's name seeks no CURIEs, and that text that does seeks each such prefix."""
-    settings = make_settings(EXTRA_PREFIXES={"GO": GO})
+    settings = make_settings({"EXTRA_PREFIXES": {"GO": GO}})
     await build_go(settings)
     assert curie_seeks(settings, "zz") == 0
     assert curie_seeks(settings, "rdf") == 2 * len(EntityType)  # rdf: and rdfs:
@@ -1167,7 +1167,7 @@ async def test_prefix_start_checked_first(data_dir: Path) -> None:
 )
 async def test_local_part_matches(data_dir: Path, text: str, value: str) -> None:
     """Check that the start of a CURIE's local part finds it, normalized as values are, as a later word."""
-    settings = make_settings(EXTRA_PREFIXES={"GO": GO})
+    settings = make_settings({"EXTRA_PREFIXES": {"GO": GO}})
     await build_go(settings)
     [hit] = find(settings, text).hits
     assert (hit.value, hit.by, hit.exact, hit.property) == (value, SearchMatchedBy.CURIE, False, None)
@@ -1177,7 +1177,7 @@ async def test_local_part_matches(data_dir: Path, text: str, value: str) -> None
 
 async def test_local_part_type_filter(data_dir: Path) -> None:
     """Check that a local part matches only entities of the types the query allows, by local part, then entity."""
-    settings = make_settings(EXTRA_PREFIXES={"GO": GO})
+    settings = make_settings({"EXTRA_PREFIXES": {"GO": GO}})
     entities = [(f"{GO}0008152", "Class"), (f"{GO}0008150", "ObjectProperty"), (f"{GO}0009000", "Class")]
     await build_ids(settings, entities)
     assert [value for _, value, _, _ in id_hits(settings, "000")] == ["GO:0008150", "GO:0008152", "GO:0009000"]
@@ -1288,7 +1288,7 @@ async def test_default_prefix(data_dir: Path) -> None:
 
 async def test_prefix_precedence(data_dir: Path) -> None:
     """Check that the ontology's prefixes override the built-in ones, and `EXTRA_PREFIXES` the ontology's."""
-    settings = make_settings(EXTRA_PREFIXES={"ex": f"{EX}other/"})
+    settings = make_settings({"EXTRA_PREFIXES": {"ex": f"{EX}other/"}})
     entities = [(f"{EX}heart", "Class"), (f"{EX}other/heart", "Class")]
     await build_ids(settings, entities, prefixes={"ex": EX, "rdfs": EX})
     assert id_hits(settings, "rdfs:heart", exact=True) == [(f"{EX}heart", "rdfs:heart", SearchMatchedBy.CURIE, True)]
@@ -1412,7 +1412,7 @@ async def test_deprecated_after_ties_across_types(data_dir: Path) -> None:
 async def test_deprecated_after_local_part_ties(data_dir: Path) -> None:
     """Check that among entities whose CURIEs' local parts tie, the deprecated come last; and so for a CURIE's start."""
     xo = "http://example.org/XO_"
-    settings = make_settings(EXTRA_PREFIXES={"GO": GO, "XO": xo})
+    settings = make_settings({"EXTRA_PREFIXES": {"GO": GO, "XO": xo}})
     classes = [(f"{GO}0001", "Class"), (f"{xo}0001", "Class"), (f"{GO}0002", "Class")]
     await build_ids(settings, classes)
     assert [value for _, value, _, _ in id_hits(settings, "0001")] == ["GO:0001", "XO:0001"]

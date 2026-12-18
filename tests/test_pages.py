@@ -475,7 +475,7 @@ def test_links_ignore_request_host(data_dir: Path) -> None:
 
     With authentication on: with it off, another host is refused (`browl.app.allowed_hosts`).
     """
-    app = make_app(**AUTH_ON)
+    app = make_app(settings=AUTH_ON)
     forged = {"Host": "evil.example", "X-Forwarded-Host": "evil.example"}
     with TestClient(app) as client:
         client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, "seed@example.org"))

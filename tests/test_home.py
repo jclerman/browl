@@ -361,7 +361,7 @@ def test_annotations_from_fuseki(fuseki_url: str, monkeypatch: pytest.MonkeyPatc
     """
     with fuseki_dataset(fuseki_url, {None: ONTOLOGY_TRIPLES}) as dataset:
         monkeypatch.setattr(browl.home, "dataset_name", lambda generation: dataset)
-        app = make_app(FUSEKI_URL=fuseki_url)
+        app = make_app(settings={"FUSEKI_URL": fuseki_url})
         with TestClient(app) as client:
             title = "http://purl.org/dc/terms/title"
             ready(app, client, derived_stage([*ENTITIES, (title, EntityType.ANNOTATION_PROPERTY)], ONTOLOGY, "x"))
@@ -571,7 +571,7 @@ def test_well_known_first(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None
 
 def test_well_known_name_property(monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a name property that is also well known keeps its place among the name properties."""
-    app = make_app(NAME_PROPERTIES=["rdfs:label", "dc:title", "skos:prefLabel"])
+    app = make_app(settings={"NAME_PROPERTIES": ["rdfs:label", "dc:title", "skos:prefLabel"]})
     pref_label = "http://www.w3.org/2004/02/skos/core#prefLabel"
     extra = f"{EX}aaa"
     properties = [extra, f"{DC}contributor", f"{DCTERMS}title", pref_label, f"{DC}title"]

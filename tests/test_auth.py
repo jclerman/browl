@@ -6,7 +6,7 @@ import os
 import pkgutil
 import sqlite3
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -124,9 +124,9 @@ def google(signing_key: RSAKey) -> FakeGoogle:
     return FakeGoogle(signing_key)
 
 
-def auth_app(google: FakeGoogle, **overrides: object) -> FastAPI:
-    """Return an app with authentication on, signing in with the fake Google."""
-    return make_app(oidc_transport=google.transport, **(AUTH_ON | overrides))
+def auth_app(google: FakeGoogle, settings: Mapping[str, object] = {}) -> FastAPI:
+    """Return an app with authentication on, signing in with the fake Google, and any other `settings` given."""
+    return make_app(oidc_transport=google.transport, settings=AUTH_ON | dict(settings))
 
 
 def run_job(client: TestClient) -> None:
@@ -468,7 +468,7 @@ def test_session_cookie(data_dir: Path, google: FakeGoogle, base_url: str, secur
 
     Lax, so the cookie comes back with Google's redirect to the callback.
     """
-    with TestClient(auth_app(google, BASE_URL=base_url), follow_redirects=False) as client:
+    with TestClient(auth_app(google, settings={"BASE_URL": base_url}), follow_redirects=False) as client:
         cookie = client.get(SIGN_IN).headers["Set-Cookie"].lower()
     assert cookie.startswith(f"{SESSION_COOKIE}=")
     assert "httponly" in cookie
@@ -515,7 +515,7 @@ def test_session_key_synced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
 
 def test_callback_url_from_base_url(data_dir: Path) -> None:
     """Check that the callback URL comes from `BASE_URL`, its path included, and the route's path."""
-    app = make_app(**AUTH_ON, BASE_URL="https://Example.org/onto/", RESERVED_PREFIX="_site")
+    app = make_app(settings=AUTH_ON | {"BASE_URL": "https://Example.org/onto/", "RESERVED_PREFIX": "_site"})
     assert callback_url(app) == "https://example.org/onto/_site/admin/oidc-callback"
 
 
@@ -548,7 +548,7 @@ def test_every_admin_route_protected(client: TestClient, google: FakeGoogle) -> 
 
 def test_under_root_path(data_dir: Path, google: FakeGoogle) -> None:
     """Check sign-in's links and redirects under a root path, with another reserved prefix (S9)."""
-    app = auth_app(google, BASE_URL="http://example.org/root/", RESERVED_PREFIX="_site")
+    app = auth_app(google, settings={"BASE_URL": "http://example.org/root/", "RESERVED_PREFIX": "_site"})
     with TestClient(app, root_path="/root", follow_redirects=False) as client:
         response = client.get("/root/_site/admin/upload")
         location = urlsplit(response.headers["Location"])

@@ -174,7 +174,8 @@ def client(fuseki_url: str, ntriples: bytes, tmp_path_factory: pytest.TempPathFa
         patch.setenv("DATA_DIR", str(tmp_path_factory.mktemp("app")))
         for module in (browl.precache.stage, browl.usages, browl.usage_tables):
             patch.setattr(module, "dataset_name", name_of)
-        app = make_app(FUSEKI_URL=fuseki_url)  # its tests build the usage table when they need it (`usage_table`)
+        # Its tests build the usage table when they need it (`usage_table`).
+        app = make_app(settings={"FUSEKI_URL": fuseki_url})
 
         async def stage(context: JobContext) -> None:
             generations.append(context.generation)

@@ -405,7 +405,7 @@ async def test_ontology_header_query(data_dir: Path, caplog: pytest.LogCaptureFi
     """Check that the query asks for the titles and the configured name properties, expanded, but no non-IRIs."""
     queries: list[str] = []
     names = ["skos:prefLabel", "ex:name", "dc:title", "_nope:label"]
-    settings = make_settings(NAME_PROPERTIES=names, EXTRA_PREFIXES={"ex": EX})
+    settings = make_settings({"NAME_PROPERTIES": names, "EXTRA_PREFIXES": {"ex": EX}})
     async with fuseki(queries=queries) as http:
         await ontology_header(FusekiClient(http), "gen-1", settings)
     [listed] = [node.other for node in algebra_nodes(queries[0], "RelationalExpression") if node.op == "IN"]
@@ -856,7 +856,7 @@ def stale_schema(settings: Settings) -> None:
         pytest.param(stale_schema, id="stale schema"),
         pytest.param(lambda settings: make_previous(settings, 1), id="other generation"),
         pytest.param(
-            lambda settings: make_previous(make_settings(BASE_URL="http://example.com/"), 2), id="other base url"
+            lambda settings: make_previous(make_settings({"BASE_URL": "http://example.com/"}), 2), id="other base url"
         ),
     ],
 )

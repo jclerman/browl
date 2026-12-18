@@ -113,7 +113,7 @@ def search_stage(deprecated: Sequence[str] = ()) -> object:
 @pytest.fixture
 def app() -> FastAPI:
     """Return an app that searches labels, then exact synonyms."""
-    return make_app(NAME_PROPERTIES=["rdfs:label", SYNONYM])
+    return make_app(settings={"NAME_PROPERTIES": ["rdfs:label", SYNONYM]})
 
 
 @pytest.fixture
@@ -481,7 +481,9 @@ def test_property_labelled_as_set() -> None:
 
     Its IRI is in two prefixes' namespaces, so a CURIE made from them could differ from the setting's.
     """
-    app = make_app(NAME_PROPERTIES=["rdfs:label", "exa:name"], EXTRA_PREFIXES={"ex": EX, "exa": f"{EX}a/"})
+    app = make_app(
+        settings={"NAME_PROPERTIES": ["rdfs:label", "exa:name"], "EXTRA_PREFIXES": {"ex": EX, "exa": f"{EX}a/"}}
+    )
     stage = derived_stage([(ex("a"), EntityType.CLASS)], annotation_values=[(ex("a"), f"{EX}a/name", "a", None)])
     with loaded(app, stage) as client:
         text = client.get(SEARCH, params={"q": "a"}).text
@@ -851,7 +853,7 @@ def id_stage() -> object:
 @pytest.fixture
 def id_client() -> Iterator[TestClient]:
     """Yield a test client for an app with `id_stage` loaded."""
-    app = make_app(EXTRA_PREFIXES={"ex": EX, "GO": GO})
+    app = make_app(settings={"EXTRA_PREFIXES": {"ex": EX, "GO": GO}})
     with loaded(app, id_stage()) as test_client:
         yield test_client
 
@@ -969,7 +971,7 @@ def test_results_list_curie_words(id_client: TestClient) -> None:
 
 def test_redirect_under_root_path() -> None:
     """Check that a CURIE that names one entity opens its page under the app's root path."""
-    app = make_app(EXTRA_PREFIXES={"ex": EX, "GO": GO})
+    app = make_app(settings={"EXTRA_PREFIXES": {"ex": EX, "GO": GO}})
     with loaded(app, id_stage(), root_path="/root") as client:
         response = client.get(SEARCH, params={"q": "ex:heart"}, follow_redirects=False)
         assert (response.status_code, response.headers["Location"]) == (303, "/root/heart")
@@ -985,7 +987,7 @@ def test_redirect_reads_only_its_link(id_client: TestClient, monkeypatch: pytest
 @pytest.fixture
 def edge_client() -> Iterator[TestClient]:
     """Yield a test client for an app with a hash IRI, an IRI outside the base URL, and a prefix for the ontology."""
-    app = make_app(EXTRA_PREFIXES={"ex": EX, "onto": ex("onto"), "oth": "http://other.org/"})
+    app = make_app(settings={"EXTRA_PREFIXES": {"ex": EX, "onto": ex("onto"), "oth": "http://other.org/"}})
     entities = [(ex("doc#part"), EntityType.CLASS), ("http://other.org/thing", EntityType.CLASS)]
     stage = derived_stage([*entities, (ex("ontoHeart"), EntityType.CLASS)], ontology_iri=ex("onto"), curies=True)
     with loaded(app, stage) as test_client:

@@ -236,7 +236,7 @@ def test_make_app_stand_in(
     """
     transports = []
     monkeypatch.setattr(helpers, "create_app", lambda settings, **kwargs: transports.append(kwargs["fuseki_transport"]))
-    helpers.make_app(**overrides)
+    helpers.make_app(settings=overrides)
     assert isinstance(transports[0], httpx2.MockTransport) is stand_in
 
 

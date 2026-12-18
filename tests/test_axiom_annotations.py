@@ -514,7 +514,7 @@ def link(name: str) -> str:
 def overviews(dataset: str, fuseki_url: str, monkeypatch: pytest.MonkeyPatch, *fragments: str) -> list[str]:
     """Return the Overview of each test class, by its IRI's fragment, from the store, checking each is served."""
     monkeypatch.setattr(browl.overview, "dataset_name", lambda generation: dataset)
-    app = make_app(FUSEKI_URL=fuseki_url)
+    app = make_app(settings={"FUSEKI_URL": fuseki_url})
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(ENTITIES, names=NAMES))
         client.call(app.state.jobs.start)
@@ -566,7 +566,7 @@ def test_any_uri_page(data_dir: Path, dataset: str, fuseki_url: str, monkeypatch
     axioms API's `entities` has none of their IRIs: they're data values, not references to entities.
     """
     monkeypatch.setattr(browl.overview, "dataset_name", lambda generation: dataset)
-    app = make_app(FUSEKI_URL=fuseki_url)
+    app = make_app(settings={"FUSEKI_URL": fuseki_url})
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(ENTITIES, names=NAMES))
         client.call(app.state.jobs.start)

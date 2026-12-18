@@ -633,7 +633,7 @@ def test_loading(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         assert response.headers["retry-after"]
         assert "text/html" in response.headers["content-type"]
     (tmp_path / "empty").mkdir()
-    with TestClient(make_app(DATA_DIR=str(tmp_path / "empty"))) as client:
+    with TestClient(make_app(settings={"DATA_DIR": str(tmp_path / "empty")})) as client:
         response = client.get(f"{DOWNLOAD}/served")
     assert response.status_code == 503
     assert "retry-after" not in response.headers
@@ -1363,7 +1363,7 @@ def test_too_many_streams() -> None:
 
     A file sent from disk, or `HEAD`, which streams nothing, isn't.
     """
-    app = make_app(MAX_DOWNLOAD_STREAMS="1")
+    app = make_app(settings={"MAX_DOWNLOAD_STREAMS": "1"})
     with serving({"ontology.ttl.gz": GZIPPED_TURTLE}, app=app) as client:
         open_streams: anyio.CapacityLimiter = app.state.open_streams
         other = object()
@@ -1383,7 +1383,7 @@ def test_too_many_streams() -> None:
 
 def test_public_with_authentication() -> None:
     """Check that with sign-in on, downloads and the API's `ontology` route that lists them need no sign-in or token."""
-    with serving({"ontology.ttl": TURTLE}, app=make_app(**AUTH_ON)) as client:
+    with serving({"ontology.ttl": TURTLE}, app=make_app(settings=AUTH_ON)) as client:
         plain = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
         gzipped = client.get(f"{DOWNLOAD}/served.gz")
         offered = downloads(client)

@@ -66,7 +66,7 @@ def allow_all(address: object) -> bool:
 @pytest.fixture
 def settings(data_dir: Path, jena_home: Path) -> Settings:
     """Return settings with the tests' Jena and robot.jar."""
-    return make_settings(JENA_HOME=str(jena_home), ROBOT_JAR=str(find_robot_jar()))
+    return make_settings({"JENA_HOME": str(jena_home), "ROBOT_JAR": str(find_robot_jar())})
 
 
 def store_upload(data_dir: Path, content: str, suffix: str = ".ttl") -> Path:
@@ -606,7 +606,7 @@ async def test_fetch_refused(
         iri = site.url + iri
     async with fetch_client(allow_all) as client:
         with pytest.raises(FetchError, match=match):
-            await fetch(client, iri, tmp_path / "f", make_settings(MAX_UPLOAD_BYTES=50))
+            await fetch(client, iri, tmp_path / "f", make_settings({"MAX_UPLOAD_BYTES": 50}))
     assert not (tmp_path / "f").exists()
 
 
@@ -969,7 +969,7 @@ async def test_stage_byte_budget(site: StaticServer, data_dir: Path, jena_home: 
     first = site.page("/1.ttl", body, "text/turtle")
     second = site.page("/2.ttl", turtle("urn:2"))
     size = max(len(content), len(body))
-    settings = make_settings(JENA_HOME=str(jena_home), MAX_UPLOAD_BYTES=str(size + 20))
+    settings = make_settings({"JENA_HOME": str(jena_home), "MAX_UPLOAD_BYTES": str(size + 20)})
     context = JobContext(1, settings, upload=store_upload(data_dir, turtle(f"{EX}o", first, second)))
     await imports_stage(context, allow_all)
     assert [result.reason for result in context.imports] == [

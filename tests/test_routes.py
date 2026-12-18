@@ -16,7 +16,7 @@ METHODS = {"upload": {"GET", "POST"}, "status": {"GET"}, "ontology": {"GET"}}
 @pytest.mark.parametrize("reserved_prefix", [DEFAULT_RESERVED_PREFIX, "_other"])
 def test_the_app_serves_each_route(data_dir: Path, reserved_prefix: str) -> None:
     """Each of `ROUTES` is a path the app serves, under the reserved prefix, with the methods its clients use."""
-    app = make_app(RESERVED_PREFIX=reserved_prefix)
+    app = make_app(settings={"RESERVED_PREFIX": reserved_prefix})
     served: dict[str | None, set[str]] = {}
     for context in iter_route_contexts(app.routes):
         served.setdefault(context.path_format, set()).update(context.methods or ())

@@ -494,7 +494,7 @@ async def test_robot_in_sandbox(
         f"<http://example.org/o> a owl:Ontology ; owl:imports <{site.url}/missing> .\n"
     )
     async with serve_runs(short_dir) as socket:
-        settings = make_settings(ROBOT_JAR=str(find_robot_jar()), SANDBOX_SOCKET=str(socket))
+        settings = make_settings({"ROBOT_JAR": str(find_robot_jar()), "SANDBOX_SOCKET": str(socket)})
         context = job(settings, Reasoner.ELK, path)
         with (
             caplog.at_level(logging.INFO, "browl.sandbox"),
@@ -531,7 +531,7 @@ async def test_tools_use_sandbox(
 
     monkeypatch.setattr(module, "run_process", run_process)
     with pytest.raises(StageError):
-        await call(tmp_path / "out", make_settings(SANDBOX_SOCKET="/sandbox/socket"))
+        await call(tmp_path / "out", make_settings({"SANDBOX_SOCKET": "/sandbox/socket"}))
     [kwargs] = calls
     assert kwargs["sandbox"] == Path("/sandbox/socket")
     assert kwargs["watch"] == [tmp_path / "out"]

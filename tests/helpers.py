@@ -86,7 +86,7 @@ AUTH_ON = {
     "OIDC_CLIENT_SECRET": "test-secret",
     "SEED_ADMINS": ["seed@example.org"],
 }
-"""Overrides for `make_settings` and `make_app` that turn authentication on, with a seed admin."""
+"""Settings for `make_settings` and `make_app` that turn authentication on, with a seed admin."""
 
 TEST_URL = "http://example.org"
 """`make_settings`'s `BASE_URL`, without the path: where `TestClient` sends its requests."""
@@ -161,8 +161,8 @@ class LocalRenderer(Renderer):
         return render_worker.REPLY.validate_json(render_worker.REPLY.dump_json(reply))
 
 
-def make_settings(**overrides: object) -> Settings:
-    """Return settings for tests: authentication off, DATA_DIR from the environment, and any overrides.
+def make_settings(settings: Mapping[str, object] = {}) -> Settings:
+    """Return settings for tests: authentication off, DATA_DIR from the environment, and any `settings` given.
 
     The page cache is off, as many tests change what a page shows (with `monkeypatch`) between requests for it, without
     a load; `tests/test_page_cache.py` turns it on.
@@ -173,7 +173,7 @@ def make_settings(**overrides: object) -> Settings:
         "DATA_DIR": os.environ["DATA_DIR"],
         "PAGE_CACHE_SIZE": 0,
     }
-    return Settings.model_validate(defaults | overrides)
+    return Settings.model_validate(defaults | dict(settings))
 
 
 def make_app(
@@ -181,19 +181,23 @@ def make_app(
     oidc_transport: httpx2.AsyncBaseTransport | None = None,
     real_stages: bool = False,
     usage_tables: bool = False,
-    **overrides: object,
+    settings: Mapping[str, object] = {},
 ) -> FastAPI:
-    """Return an app with `make_settings(**overrides)` and the transports given, rendering in the test process.
+    """Return an app with `make_settings(settings)` and the transports given, rendering in the test process.
 
-    Without a `fuseki_transport` or a `FUSEKI_URL` override, an app whose `FUSEKI_URL` is at `DEFAULT_FUSEKI_HOST`
+    Without a `fuseki_transport` or a `FUSEKI_URL` in `settings`, an app whose `FUSEKI_URL` is at `DEFAULT_FUSEKI_HOST`
     gets `empty_fuseki`'s (`tests.fuseki_guard`). Its renderer is a `LocalRenderer`. Its load jobs run no background
     stages, unless `real_stages`, when they run the app's own; it builds no usage tables unless `usage_tables`.
     """
-    settings = make_settings(**overrides)
-    if fuseki_transport is None and "FUSEKI_URL" not in overrides and settings.fuseki_url.host == DEFAULT_FUSEKI_HOST:
+    app_settings = make_settings(settings)
+    if (
+        fuseki_transport is None
+        and "FUSEKI_URL" not in settings
+        and app_settings.fuseki_url.host == DEFAULT_FUSEKI_HOST
+    ):
         fuseki_transport = httpx2.MockTransport(empty_fuseki)
     return create_app(
-        settings,
+        app_settings,
         fuseki_transport=fuseki_transport,
         oidc_transport=oidc_transport,
         renderer=LocalRenderer(),

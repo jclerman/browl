@@ -3,7 +3,7 @@
 import asyncio
 import os
 import subprocess
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -35,7 +35,9 @@ Answer = httpx2.Response | Exception | Callable[[httpx2.Request], Awaitable[http
 """What the fake Fuseki does with a request: return a response, raise an exception, or call an async handler."""
 
 
-def check_health(answer: Answer, path: str = "/_browl/health", **overrides: object) -> tuple[Any, list[httpx2.Request]]:
+def check_health(
+    answer: Answer, path: str = "/_browl/health", settings: Mapping[str, object] = {}
+) -> tuple[Any, list[httpx2.Request]]:
     """Call the health route of an app whose Fuseki client, built from the settings, gets this answer.
 
     Returns:
@@ -51,7 +53,7 @@ def check_health(answer: Answer, path: str = "/_browl/health", **overrides: obje
             return answer
         return await answer(request)
 
-    with TestClient(make_app(httpx2.MockTransport(handler), **overrides)) as client:
+    with TestClient(make_app(httpx2.MockTransport(handler), settings=settings)) as client:
         response = client.get(path)
     assert response.status_code == 200
     return response.json(), requests
@@ -81,7 +83,7 @@ def test_health_fuseki_up() -> None:
 )
 def test_health_pings_fuseki_url(fuseki_url: str, ping_url: str) -> None:
     """Check that the ping goes to FUSEKI_URL, including one with a path, with or without a trailing slash."""
-    _, requests = check_health(httpx2.Response(200), FUSEKI_URL=fuseki_url)
+    _, requests = check_health(httpx2.Response(200), settings={"FUSEKI_URL": fuseki_url})
     assert [str(request.url) for request in requests] == [ping_url]
 
 
@@ -110,15 +112,15 @@ def test_health_fuseki_slow(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_health_fuseki_unreachable() -> None:
     """Check that the app's default transport reports a refused connection as down."""
-    with TestClient(make_app(FUSEKI_URL=UNREACHABLE)) as client:
+    with TestClient(make_app(settings={"FUSEKI_URL": UNREACHABLE})) as client:
         assert client.get("/_browl/health").json() == {"status": "ok", "fuseki": "down"}
 
 
 def test_reserved_prefix() -> None:
     """Check that the service's own routes live under RESERVED_PREFIX."""
-    body, _ = check_health(httpx2.Response(200), path="/_site/health", RESERVED_PREFIX="_site")
+    body, _ = check_health(httpx2.Response(200), path="/_site/health", settings={"RESERVED_PREFIX": "_site"})
     assert body["fuseki"] == "up"
-    with TestClient(make_app(RESERVED_PREFIX="_site")) as client:
+    with TestClient(make_app(settings={"RESERVED_PREFIX": "_site"})) as client:
         # An ordinary path now, so with no ontology loaded it gets the "not available" page.
         assert client.get("/_browl/health").status_code == 503
 
@@ -134,9 +136,9 @@ INFO = "/_browl/api/v1/info"
 """A route that needs no ontology, Fuseki or sign-in."""
 
 
-def host_status(host: str, **overrides: object) -> int:
+def host_status(host: str, settings: Mapping[str, object] = {}) -> int:
     """Return the status of a request for `INFO` with this `Host`, to an app with these settings."""
-    with TestClient(make_app(**overrides)) as client:
+    with TestClient(make_app(settings=settings)) as client:
         return client.get(INFO, headers={"Host": host}).status_code
 
 
@@ -156,13 +158,13 @@ def test_auth_off_refuses_other_hosts(host: str) -> None:
 
 def test_auth_off_allows_base_url_host() -> None:
     """Check that with authentication off, the host allowed besides this machine's comes from `BASE_URL`."""
-    assert host_status("onto.example:8080", BASE_URL="http://onto.example:8080/") == 200
-    assert host_status("example.org", BASE_URL="http://onto.example:8080/") == 400
+    assert host_status("onto.example:8080", settings={"BASE_URL": "http://onto.example:8080/"}) == 200
+    assert host_status("example.org", settings={"BASE_URL": "http://onto.example:8080/"}) == 400
 
 
 def test_auth_on_serves_any_host() -> None:
     """Check that with authentication on, any host is served, as behind a proxy that checks it."""
-    assert host_status("evil.example", **AUTH_ON) == 200
+    assert host_status("evil.example", settings=AUTH_ON) == 200
 
 
 def test_admin_docs_order(client: TestClient) -> None:
@@ -200,7 +202,7 @@ def test_api_docs_are_under_admin(prefix: str) -> None:
 
     An ontology is loaded, so the gate passes requests through and the default paths reach the catch-all route.
     """
-    with TestClient(make_app(RESERVED_PREFIX=prefix)) as client:
+    with TestClient(make_app(settings={"RESERVED_PREFIX": prefix})) as client:
         jobs = client.app.state.jobs  # type: ignore[attr-defined]
         jobs.register(JobStage.PRE_CACHING, derived_stage())
         client.call(jobs.start)
@@ -231,7 +233,7 @@ def test_startup_starts_render_pool(monkeypatch: pytest.MonkeyPatch, robot_jar: 
     monkeypatch.setattr(RenderPool, "start", record)
     monkeypatch.setattr(RenderPool, "close", record)
     settings = make_settings(
-        ROBOT_JAR=str(robot_jar), RENDER_WORKERS="2", RENDER_WORKER_HEAP="48m", RENDER_WORKER_MAX_RSS="1g"
+        {"ROBOT_JAR": str(robot_jar), "RENDER_WORKERS": "2", "RENDER_WORKER_HEAP": "48m", "RENDER_WORKER_MAX_RSS": "1g"}
     )
     app = create_app(settings)
     with TestClient(app):
@@ -249,7 +251,7 @@ def test_startup_fails_without_robot_jar(tmp_path: Path) -> None:
     """Check that the app doesn't start when ROBOT_JAR doesn't exist."""
     with (
         pytest.raises(FileNotFoundError, match="ROBOT_JAR"),
-        TestClient(create_app(make_settings(ROBOT_JAR=str(tmp_path / "robot.jar")))),
+        TestClient(create_app(make_settings({"ROBOT_JAR": str(tmp_path / "robot.jar")}))),
     ):
         pass
 

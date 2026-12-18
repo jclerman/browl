@@ -321,7 +321,8 @@ def test_render_failure(no_annotations: None, caplog: pytest.LogCaptureFixture, 
         return httpx2.Response(200, text=line, headers={"Content-Type": "application/n-triples"})
 
     app = make_app(
-        httpx2.MockTransport(fuseki), RENDER_MAX_BYTES=str(len(line) - 1 if failure == "too-large" else 1000)
+        httpx2.MockTransport(fuseki),
+        settings={"RENDER_MAX_BYTES": str(len(line) - 1 if failure == "too-large" else 1000)},
     )
     with TestClient(app) as test_client:
         app.state.renderer = Failing()
