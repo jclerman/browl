@@ -15,7 +15,7 @@ from starlette.requests import Request
 
 import browl.lookup
 import browl.pages
-from browl.derived import NotCurrentError, read_meta
+from browl.derived import Meta, NotCurrentError, read_meta
 from browl.enums import EntityType, JobStage
 from browl.jobs import JobState
 from browl.lookup import request_path
@@ -75,8 +75,8 @@ def run(
     `names` gives IRIs' display names and CURIEs.
     """
     app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, ontology, title, names))
-    client.portal.call(app.state.jobs.start)
-    client.portal.call(app.state.jobs.wait)
+    client.call(app.state.jobs.start)
+    client.call(app.state.jobs.wait)
 
 
 @pytest.fixture
@@ -375,7 +375,7 @@ def test_reserved_not_found(client: TestClient, path: str) -> None:
 
 def test_reserved_prefix_setting() -> None:
     """Check that the reserved prefix comes from the settings: in 404s, the choose page's links and the hash script."""
-    app = make_app(RESERVED_PREFIX="_site")
+    app = make_app(settings={"RESERVED_PREFIX": "_site"})
     with TestClient(app) as client:
         run(client, app)
         for path in ("/_site/x", "/%5Fsite/x"):
@@ -402,7 +402,7 @@ def test_ontology_iri_shared() -> None:
 
 def test_base_url_with_path() -> None:
     """Check that native entities are served under a base URL with a path, relative to it."""
-    app = make_app(BASE_URL="http://example.org/base/")
+    app = make_app(settings={"BASE_URL": "http://example.org/base/"})
     with TestClient(app) as client:
         run(client, app, [("http://example.org/base/A", EntityType.CLASS)], ontology="http://example.org/base/onto")
         assert f"{CODE}http://example.org/base/A</code>" in client.get("/A").text
@@ -551,7 +551,12 @@ def test_hash_script_contract(client: TestClient) -> None:
 def test_meta_read_for_home_only(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that the meta is read only for the home page, the one page that shows it."""
     reads: list[None] = []
-    monkeypatch.setattr(browl.lookup, "read_meta", lambda connection: reads.append(None) or read_meta(connection))
+
+    def counted_read_meta(connection: sqlite3.Connection) -> Meta:
+        reads.append(None)
+        return read_meta(connection)
+
+    monkeypatch.setattr(browl.lookup, "read_meta", counted_read_meta)
     for path in ("/other.org/y", "/other.org/x", iri_link("urn:example:fallback"), "/other.org/vocab"):
         assert client.get(path).status_code == 200
     assert reads == []
@@ -843,8 +848,8 @@ def test_entity_header_undeclared(app: FastAPI) -> None:
         app.state.jobs.register(
             JobStage.PRE_CACHING, derived_stage(entities, ONTOLOGY, names=names, undeclared=[loose])
         )
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         text = client.get("/other.org/loose").text
         built_in = client.get(
             "/_browl/hash", params={"path": "/www.w3.org/2000/01/rdf-schema", "fragment": "comment"}
@@ -871,8 +876,8 @@ def test_entity_header_deprecated(app: FastAPI) -> None:
     with TestClient(app) as client:
         stage = derived_stage(ENTITIES, ONTOLOGY, deprecated=["http://other.org/y", "https://other.org/x"])
         app.state.jobs.register(JobStage.PRE_CACHING, stage)
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         punned = client.get("/other.org/y").text
         choose = client.get("/other.org/x").text
         plain = client.get("/_browl/hash", params={"path": "/other.org/vocab", "fragment": "C"}).text

@@ -124,7 +124,7 @@ async def test_inferred_members(java: None, fuseki_url: str, data_dir: Path) -> 
 
     Reasoning materializes only direct types, so an indirect one isn't a membership.
     """
-    settings = make_settings(ROBOT_JAR=str(find_robot_jar()))
+    settings = make_settings({"ROBOT_JAR": str(find_robot_jar())})
     upload = data_dir / "uploads" / "1" / "ontology.ttl"
     upload.parent.mkdir(parents=True)
     upload.write_text(INFERRED)

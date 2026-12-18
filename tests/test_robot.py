@@ -70,7 +70,7 @@ def output_of(*lines: str) -> RobotOutput:
 @pytest.fixture
 def settings(data_dir: Path) -> Settings:
     """Return test settings with the tests' robot.jar."""
-    return make_settings(ROBOT_JAR=str(find_robot_jar()))
+    return make_settings({"ROBOT_JAR": str(find_robot_jar())})
 
 
 @pytest.fixture(params=["here", "sandbox"])
@@ -213,7 +213,7 @@ async def test_long_lines_cut(
     """Check that a long output line is cut short."""
     fake_java(tmp_path, monkeypatch, "printf '%010000d\n'; exit 1")
     with pytest.raises(StageError) as raised:
-        await run_robot([], tmp_path, make_settings(**where))
+        await run_robot([], tmp_path, make_settings(where))
     assert str(raised.value).endswith("\n" + "0" * browl.process.MAX_LINE_CHARS)
 
 
@@ -225,7 +225,7 @@ def test_reason_args(data_dir: Path) -> None:
     assert "materialize" not in plain
     assert plain[-5:] == ["query", "--update", str(browl.robot.SHORTCUTS_QUERY), "--output", "out.ttl"]
     properties = [f"{NS}part_of", f"{NS}has_part"]
-    settings = make_settings(MATERIALIZE_PROPERTIES=properties)
+    settings = make_settings({"MATERIALIZE_PROPERTIES": properties})
     materialized = reason_args(Reasoner.ELK, source, out, settings, Path("catalog.xml"))
     start = materialized.index("materialize")
     assert materialized[start : start + 7] == [
@@ -241,7 +241,7 @@ def test_reason_args(data_dir: Path) -> None:
 
 async def test_no_upload_skips(data_dir: Path) -> None:
     """Check that a job with a reasoner but nothing uploaded (`JobRunner.start`) skips reasoning."""
-    context = JobContext(1, make_settings(ROBOT_JAR="/nonexistent"), Reasoner.ELK)
+    context = JobContext(1, make_settings({"ROBOT_JAR": "/nonexistent"}), Reasoner.ELK)
     await reasoning_stage(context)
     assert context.reasoned is context.ontology is None
 
@@ -251,7 +251,7 @@ async def test_none_skips(data_dir: Path) -> None:
     path = data_dir / "uploads" / "1" / "ontology.ttl"
     path.parent.mkdir(parents=True)
     path.write_text("<http://example.org/a> a <http://example.org/B> .\n")
-    context = job(make_settings(ROBOT_JAR="/nonexistent"), Reasoner.NONE, path)
+    context = job(make_settings({"ROBOT_JAR": "/nonexistent"}), Reasoner.NONE, path)
     await reasoning_stage(context)
     assert context.reasoned is None
     assert context.ontology == context.upload
@@ -267,7 +267,7 @@ async def test_output_handling(
         f"printf 'start\\n%0100000d\\nThere are 1 unsatisfiable classes\\nunsatisfiable: {NS}A'; exit 1",
     )
     with pytest.raises(StageError, match=f"^1 unsatisfiable classes: {NS}A$"):
-        await run_robot([], tmp_path, make_settings(**where))
+        await run_robot([], tmp_path, make_settings(where))
 
 
 async def test_out_of_memory_line(
@@ -276,7 +276,7 @@ async def test_out_of_memory_line(
     """Check that the JVM's out-of-memory exit gives the memory-limit reason, here and through the sandbox."""
     fake_java(tmp_path, monkeypatch, f"echo '{OUT_OF_MEMORY}: Java heap space'; exit 3")
     with pytest.raises(StageError, match=r"^memory limit: reasoning needed more than REASONER_MAX_HEAP \(8g\)$"):
-        await run_robot([], tmp_path, make_settings(**where))
+        await run_robot([], tmp_path, make_settings(where))
 
 
 async def test_output_split_characters(
@@ -286,7 +286,7 @@ async def test_output_split_characters(
     fake_java(tmp_path, monkeypatch, f"printf 'There are 1 unsatisfiable classes\\nunsatisfiable: {NS}Bär→'; exit 1")
     monkeypatch.setattr(browl.process, "READ_BYTES", 1)
     with pytest.raises(StageError, match=f"^1 unsatisfiable classes: {NS}Bär→$"):
-        await run_robot([], tmp_path, make_settings(**where))
+        await run_robot([], tmp_path, make_settings(where))
 
 
 async def test_stops_group_on_cancel(
@@ -296,7 +296,7 @@ async def test_stops_group_on_cancel(
     pid_file = tmp_path / "pid"
     fake_java(tmp_path, monkeypatch, f"trap '' TERM; sleep 60 & echo $$ > {pid_file}; wait")
     monkeypatch.setattr(browl.process, "TERM_GRACE_S", 0.2)
-    task = asyncio.create_task(run_robot([], tmp_path, make_settings(**where)))
+    task = asyncio.create_task(run_robot([], tmp_path, make_settings(where)))
     with group_killed(pid_file):
         await wait_for(pid_file, task)
         task.cancel()
@@ -340,7 +340,7 @@ async def test_stops_group_on_second_cancel(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path, where: dict[str, str]
 ) -> None:
     """Check that a run cancelled again while its process group is being stopped still waits for it to stop."""
-    await check_stops_group_on_cancels(tmp_path, monkeypatch, make_settings(**where), cancels=2)
+    await check_stops_group_on_cancels(tmp_path, monkeypatch, make_settings(where), cancels=2)
 
 
 @pytest.mark.parametrize("cancels", [1, 2])
@@ -378,7 +378,7 @@ async def test_failed_run_leaves_no_output(
 ) -> None:
     """Check that a run that fails after writing its output leaves neither a partial nor a reasoned file."""
     fake_java(tmp_path, monkeypatch, f'{OUTPUT_ARG}; echo x > "$out"; echo boom; exit 1')
-    context = job(make_settings(**where), Reasoner.ELK, upload(data_dir, "ok.ofn"))
+    context = job(make_settings(where), Reasoner.ELK, upload(data_dir, "ok.ofn"))
     with pytest.raises(StageError, match=r"^reasoner failed \(ROBOT exit status 1\):\nboom$"):
         await reasoning_stage(context)
     assert context.reasoned is None
@@ -399,7 +399,7 @@ async def test_bad_output_fails(
 ) -> None:
     """Check that ROBOT's output that isn't a regular file with one link fails the stage, naming it, and isn't kept."""
     fake_java(tmp_path, monkeypatch, f"{OUTPUT_ARG}; {script}")
-    context = job(make_settings(**where), Reasoner.ELK, upload(data_dir, "ok.ofn"))
+    context = job(make_settings(where), Reasoner.ELK, upload(data_dir, "ok.ofn"))
     with pytest.raises(StageError, match=f"^{REASONED} {reason}$"):
         await reasoning_stage(context)
     assert context.reasoned is None
@@ -411,8 +411,9 @@ async def test_output_written_to_outbox(
 ) -> None:
     """Check that ROBOT writes to the outbox, and its output is moved beside the upload (P-64)."""
     fake_java(tmp_path, monkeypatch, f'{OUTPUT_ARG}; echo "$out" > "$out"')
-    context = job(make_settings(**where), Reasoner.ELK, upload(data_dir, "ok.ofn"))
+    context = job(make_settings(where), Reasoner.ELK, upload(data_dir, "ok.ofn"))
     await reasoning_stage(context)
+    assert context.upload is not None and context.reasoned is not None
     assert context.reasoned == context.upload.with_name(REASONED)
     written = Path(context.reasoned.read_text().strip())
     assert written.parent == outbox_dir(data_dir)
@@ -427,7 +428,7 @@ async def test_cancelled_stage_leaves_no_output(
     pid_file = tmp_path / "pid"
     fake_java(tmp_path, monkeypatch, f'{OUTPUT_ARG}; echo x > "$out"; sleep 60 & echo $$ > {pid_file}; wait')
     monkeypatch.setattr(browl.process, "TERM_GRACE_S", 0.2)
-    context = job(make_settings(**where), Reasoner.ELK, upload(data_dir, "ok.ofn"))
+    context = job(make_settings(where), Reasoner.ELK, upload(data_dir, "ok.ofn"))
     task = asyncio.create_task(reasoning_stage(context))
     with group_killed(pid_file):
         await wait_for(pid_file, task)
@@ -446,7 +447,7 @@ async def test_time_limit_stops_group(
         tmp_path, monkeypatch, f"{OUTPUT_ARG}; echo x > \"$out\"; trap '' TERM; sleep 60 & echo $$ > {pid_file}; wait"
     )
     monkeypatch.setattr(browl.process, "TERM_GRACE_S", 0.2)
-    settings = make_settings(**where, REASONER_TIMEOUT_S=1)
+    settings = make_settings(where | {"REASONER_TIMEOUT_S": 1})
     context = job(settings, Reasoner.ELK, upload(data_dir, "ok.ofn"))
     with pytest.raises(StageError, match=r"^time limit: "):
         await reasoning_stage(context)
@@ -461,7 +462,7 @@ async def test_stops_group_after_robot_exits(
     pid_file = tmp_path / "pid"
     fake_java(tmp_path, monkeypatch, f"echo $$ > {pid_file}; sleep 60 &")  # the sleep holds the output open
     with pytest.raises(StageError, match=r"^time limit: "):
-        await run_robot([], tmp_path, make_settings(**where, REASONER_TIMEOUT_S=1))
+        await run_robot([], tmp_path, make_settings(where | {"REASONER_TIMEOUT_S": 1}))
     assert await left_in_group(int(pid_file.read_text())) == []
 
 
@@ -477,7 +478,7 @@ async def test_low_space_stops(
         browl.process, "free_bytes", lambda path: margin - bool(pid_file.exists() and pid_file.read_text())
     )
     monkeypatch.setattr(browl.process, "SPACE_CHECK_S", 0.05)
-    context = job(make_settings(**where), Reasoner.ELK, upload(data_dir, "ok.ofn"))
+    context = job(make_settings(where), Reasoner.ELK, upload(data_dir, "ok.ofn"))
     with pytest.raises(
         StageError, match=r"^disk space: a volume fell below 1,000,000,000 bytes free while reasoning ran$"
     ):
@@ -526,8 +527,7 @@ def test_app_runs_stage(
         files = {"ontology": ("o.ttl", b"@prefix ex: <http://example.org/> .\nex:a a ex:B .\n")}
         response = client.post("/_browl/admin/upload", data={"reasoner": "elk"}, files=files, follow_redirects=False)
         assert response.status_code == 303
-        assert client.portal is not None
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.wait)
     state = app.state.jobs.state
     assert (state.stage, state.reason) == (stage, reason)
     assert (data_dir / "uploads" / "1" / REASONED).exists() is (reason is None)
@@ -537,6 +537,7 @@ def test_app_runs_stage(
 async def test_success(java: None, settings: Settings, data_dir: Path, tmp_path: Path, reasoner: Reasoner) -> None:
     """Check that a reasoned ontology replaces the upload as the one served, with inferred parents."""
     context = await reason(settings, data_dir, "ok.ofn", reasoner)
+    assert context.upload is not None and context.reasoned is not None
     assert context.reasoned == context.ontology == context.upload.with_name(REASONED)
     assert not list(outbox_dir(data_dir).iterdir())
     assert context.sha256 == {REASONED: hashlib.sha256(context.reasoned.read_bytes()).hexdigest()}  # for its download
@@ -545,8 +546,9 @@ async def test_success(java: None, settings: Settings, data_dir: Path, tmp_path:
 
 async def test_materialize_and_shortcuts(java: None, settings: Settings, data_dir: Path, tmp_path: Path) -> None:
     """Check reasoning's result: materialized restrictions added, shortcuts removed, all else and equivalences kept."""
-    settings = make_settings(ROBOT_JAR=str(find_robot_jar()), MATERIALIZE_PROPERTIES=[f"{NS}part_of"])
+    settings = make_settings({"ROBOT_JAR": str(find_robot_jar()), "MATERIALIZE_PROPERTIES": [f"{NS}part_of"]})
     context = await reason(settings, data_dir, "shortcuts.ofn")
+    assert context.reasoned is not None
     some = "SubClassOf({} ObjectSomeValuesFrom({} {}))".format
     assert await axioms(context.reasoned, NS, settings, tmp_path) == {
         "SubClassOf(A B)",
@@ -617,12 +619,13 @@ async def test_reasons_over_converted(java: None, jena_home: Path, data_dir: Pat
 
     The imports stage checks the Turtle's IRIs with Jena's `riot`.
     """
-    settings = make_settings(ROBOT_JAR=str(find_robot_jar()), JENA_HOME=str(jena_home))
+    settings = make_settings({"ROBOT_JAR": str(find_robot_jar()), "JENA_HOME": str(jena_home)})
     context = JobContext(1, settings, Reasoner.ELK, upload(data_dir, "ok.ofn"))
     await imports_stage(context)
-    assert context.converted is not None
+    assert context.converted is not None and context.upload is not None
     context.upload.unlink()  # only the converted file is read from here on
     await reasoning_stage(context)
+    assert context.reasoned is not None
     assert context.reasoned == context.ontology
     assert "SubClassOf(Dog Pet)" in await axioms(context.reasoned, "http://example.org/s2/", settings, tmp_path)
 
@@ -659,7 +662,7 @@ async def test_gzipped_upload_resolves_as_plain(
     dropped, maps to an empty ontology through the catalog, and the entities' IRIs resolve against the same name. The
     plain file is deleted after the run, whether it succeeds or fails.
     """
-    settings = make_settings(ROBOT_JAR=str(find_robot_jar()), JENA_HOME=str(jena_home))
+    settings = make_settings({"ROBOT_JAR": str(find_robot_jar()), "JENA_HOME": str(jena_home)})
     reasoned = []
     for generation, gzipped in ((1, False), (2, True)):
         path = data_dir / "uploads" / str(generation) / f"ontology{suffix}{'.gz' if gzipped else ''}"
@@ -712,7 +715,7 @@ async def test_gzipped_upload_low_space(settings: Settings, data_dir: Path, monk
 
 async def test_time_limit(java: None, data_dir: Path) -> None:
     """Check that a run past REASONER_TIMEOUT_S is killed, and the job records the time limit."""
-    settings = make_settings(ROBOT_JAR=str(find_robot_jar()), REASONER_TIMEOUT_S=1)
+    settings = make_settings({"ROBOT_JAR": str(find_robot_jar()), "REASONER_TIMEOUT_S": 1})
     context = job(settings, Reasoner.HERMIT, pigeonhole(data_dir / "uploads" / "1" / "ontology.ofn", 9))
     started = asyncio.get_running_loop().time()
     with pytest.raises(StageError, match=r"^time limit: reasoning took longer than REASONER_TIMEOUT_S \(1 s\)$"):
@@ -722,7 +725,7 @@ async def test_time_limit(java: None, data_dir: Path) -> None:
 
 async def test_memory_limit(java: None, data_dir: Path) -> None:
     """Check that a heap breach ends ROBOT, and the job records the memory limit."""
-    settings = make_settings(ROBOT_JAR=str(find_robot_jar()), REASONER_MAX_HEAP="8m")
+    settings = make_settings({"ROBOT_JAR": str(find_robot_jar()), "REASONER_MAX_HEAP": "8m"})
     with pytest.raises(StageError, match=r"^memory limit: reasoning needed more than REASONER_MAX_HEAP \(8m\)$"):
         await reason(settings, data_dir, "ok.ofn")
 

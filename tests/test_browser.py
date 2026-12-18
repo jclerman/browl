@@ -19,7 +19,7 @@ import urllib.parse
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx2
 import pytest
@@ -27,7 +27,7 @@ import rdflib
 from axe_playwright_python.sync_playwright import Axe
 from fastapi import FastAPI, Response
 from fastapi import Request as HTTPRequest
-from playwright.sync_api import Dialog, FloatRect, Locator, Page, Request, Route, expect
+from playwright.sync_api import Dialog, FloatRect, Locator, Page, Request, Route, ViewportSize, expect
 from playwright.sync_api import Error as PlaywrightError
 from rdflib.namespace import OWL, RDF
 
@@ -58,6 +58,7 @@ from browl.usage_tab import PageNotFoundError, UsageGroup, UsageTab
 from tests.conftest import DATA
 from tests.helpers import (
     AUTH_ON,
+    SEED_ADMIN,
     THEME_NAMES,
     WAIT_S,
     LiveServer,
@@ -91,6 +92,9 @@ HASH_ROUTE = re.compile(r"/_browl/hash\?")
 
 NO_JS = pytest.mark.browser_context_args(java_script_enabled=False)
 """Run a test's `page` with JavaScript disabled; its parser then shows `<noscript>`'s content."""
+
+ColorScheme = Literal["light", "dark"]
+"""A color scheme the tests emulate (`page.emulate_media`), and a theme chosen on the switch other than "auto"."""
 
 
 def routing_entities() -> tuple[str, list[tuple[str, EntityType]]]:
@@ -142,7 +146,7 @@ def serve_routing(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     That's the manual setup `tests/data/routing.ttl` describes. Authentication is on, so the bar shows "Admin sign-in",
     as to a visitor.
     """
-    server = live_server(make_app(BASE_URL="http://localhost:8000/", **AUTH_ON))
+    server = live_server(make_app(settings=AUTH_ON | {"BASE_URL": "http://localhost:8000/"}))
     run_job(server)
     return server
 
@@ -164,7 +168,7 @@ def fail_next_load(server: LiveServer) -> None:
     server.call(server.app.state.jobs.wait())
 
 
-def sign_in(page: Page, server: LiveServer, email: str = AUTH_ON["SEED_ADMINS"][0]) -> None:
+def sign_in(page: Page, server: LiveServer, email: str = SEED_ADMIN) -> None:
     """Sign the page's browser in with an email address, by default `serve_routing`'s seed admin's."""
     cookie = session_cookie(server.app.state.settings.data_dir, email)
     page.context.add_cookies([{"name": SESSION_COOKIE, "value": cookie, "url": server.url}])
@@ -253,7 +257,7 @@ def test_root_hash_prefix(
 
     From a fragment's entity, emptying the fragment goes home too.
     """
-    server = live_server(make_app(BASE_URL=f"{EX}/"))
+    server = live_server(make_app(settings={"BASE_URL": f"{EX}/"}))
     server.app.state.jobs.register(
         JobStage.PRE_CACHING, derived_stage([(f"{EX}/#A", EntityType.CLASS)], f"{EX}/onto", title=TITLE)
     )
@@ -755,7 +759,7 @@ def test_upload_refused_early(
 
     The server answers once it has read the first bytes, and closes the connection without reading the rest.
     """
-    server = live_server(make_app(**({} if limit is None else {"MAX_UPLOAD_BYTES": limit})))
+    server = live_server(make_app(settings={} if limit is None else {"MAX_UPLOAD_BYTES": limit}))
     upload = tmp_path / name
     with upload.open("wb") as file:
         file.write(b'<?xml version="1.0"?>\n<rdf:RDF ')
@@ -997,8 +1001,8 @@ def test_file_dropped_on_disabled_upload_form(page: Page, status_server: LiveSer
 # The page frame (P-14a, DESIGN.md §2.9)
 
 TREES = [tree.label for tree in browl.pages.TREES]
-WIDE = {"width": 1280, "height": 800}
-NARROW = {"width": 375, "height": 700}
+WIDE: ViewportSize = {"width": 1280, "height": 800}
+NARROW: ViewportSize = {"width": 375, "height": 700}
 """Viewports either side of the navigation bar's breakpoint (48rem)."""
 
 
@@ -1033,7 +1037,7 @@ def test_navigation_bar_wide(page: Page, server: LiveServer) -> None:
 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["wide", "narrow"])
-def test_signed_in_bar(page: Page, server: LiveServer, size: dict[str, int]) -> None:
+def test_signed_in_bar(page: Page, server: LiveServer, size: ViewportSize) -> None:
     """Check that, signed in, "Sign out" sits over the credit at the bar's end, and signs out (review S11)."""
     sign_in(page, server)
     page.set_viewport_size(size)
@@ -1082,9 +1086,9 @@ BACKGROUNDS = {"light": "rgb(246, 245, 241)", "dark": "rgb(26, 28, 30)"}
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_theme_follows_browser(page: Page, server: LiveServer, scheme: str) -> None:
+def test_theme_follows_browser(page: Page, server: LiveServer, scheme: ColorScheme) -> None:
     """Check that the palette follows the browser's color scheme."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.goto(f"{server.url}/example.org/thing")
     assert page.evaluate("getComputedStyle(document.body).backgroundColor") == BACKGROUNDS[scheme]
 
@@ -1094,7 +1098,7 @@ def test_theme_follows_browser(page: Page, server: LiveServer, scheme: str) -> N
 THEME_KEY = "browl.theme"
 """Where `static/theme.js` keeps the chosen theme in localStorage."""
 
-OTHER = {"light": "dark", "dark": "light"}
+OTHER: dict[ColorScheme, ColorScheme] = {"light": "dark", "dark": "light"}
 
 
 def theme_switch(page: Page) -> Locator:
@@ -1140,7 +1144,7 @@ def test_theme_switch_hidden_without_javascript(page: Page, server: LiveServer) 
 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["wide", "narrow"])
-def test_theme_switch_shown(page: Page, server: LiveServer, size: dict[str, int]) -> None:
+def test_theme_switch_shown(page: Page, server: LiveServer, size: ViewportSize) -> None:
     """Check that, with JavaScript, the theme switch is shown in the bar, on "auto", and the page fits."""
     page.set_viewport_size(size)
     page.goto(f"{server.url}/example.org/thing")
@@ -1172,9 +1176,9 @@ def test_theme_switch_in_first_paint(page: Page, server: LiveServer) -> None:
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
-def test_theme_overrides_browser(page: Page, server: LiveServer, theme: str) -> None:
+def test_theme_overrides_browser(page: Page, server: LiveServer, theme: ColorScheme) -> None:
     """Check that a theme chosen applies over the browser's opposite setting, and persists across reloads, pages."""
-    page.emulate_media(color_scheme=OTHER[theme])  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=OTHER[theme])
     page.goto(f"{server.url}/example.org/thing")
     expect_theme(page, None, OTHER[theme])
     choose_theme(page, theme)
@@ -1281,12 +1285,12 @@ TEXT_COLORS = {"light": "rgb(43, 43, 43)", "dark": "rgb(220, 220, 214)"}
 @pytest.mark.parametrize(
     ("scheme", "theme"), [("dark", "auto"), ("light", "dark")], ids=["browser-dark", "chosen-dark"]
 )
-def test_theme_printed_light(page: Page, server: LiveServer, scheme: str, theme: str) -> None:
+def test_theme_printed_light(page: Page, server: LiveServer, scheme: ColorScheme, theme: str) -> None:
     """Check that a page prints in the light theme, whatever's chosen or the browser's setting, as paper is white.
 
     Browsers don't print backgrounds, so the dark theme's light text would be on white.
     """
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.goto(f"{server.url}/example.org/thing")
     choose_theme(page, theme)
     expect(page.locator("body")).to_have_css("color", TEXT_COLORS["dark"])
@@ -1320,16 +1324,21 @@ def test_theme_chosen_in_forced_colors(page: Page, server: LiveServer) -> None:
     ids=["auto-light", "auto-dark", "chosen-dark", "chosen-light", "printed"],
 )
 def test_wordmark_follows_theme(
-    page: Page, server: LiveServer, scheme: str, theme: str, media: str, shown: str
+    page: Page,
+    server: LiveServer,
+    scheme: ColorScheme,
+    theme: str,
+    media: Literal["screen", "print"],
+    shown: ColorScheme,
 ) -> None:
     """Check that the bar's wordmark is drawn for the page's theme, not the browser's setting; light when printed.
 
     One of its two variants is shown, as WebKit draws an SVG in an `<img>` for the browser's setting (#275).
     """
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.goto(f"{server.url}/example.org/thing")
     choose_theme(page, theme)
-    page.emulate_media(media=media)  # type: ignore[arg-type]
+    page.emulate_media(media=media)
     credit = page.get_by_role("link", name="hosted with browl")
     expect(credit.locator(f"img.wordmark-{shown}")).to_be_visible()
     expect(credit.locator(f"img.wordmark-{OTHER[shown]}")).to_be_hidden()
@@ -1432,13 +1441,13 @@ COLOR_AND_LINE = "(each) => [getComputedStyle(each).color, getComputedStyle(each
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["wide", "narrow"])
-def test_bar_links_look(page: Page, trees: LiveServer, scheme: str, size: dict[str, int]) -> None:
+def test_bar_links_look(page: Page, trees: LiveServer, scheme: ColorScheme, size: ViewportSize) -> None:
     """Check the bar's tree links and Admin, in the bar or the narrow menu's panel, and "Advanced search" (#181).
 
     The tree links and Admin are in the text's color, the accent and underlined on hover and focus; the tree page shown
     is bold, with the accent's underline. "Advanced search" is small and muted.
     """
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.set_viewport_size(size)
     page.goto(f"{trees.url}/_browl/tree/classes")
     nav = page.get_by_role("navigation", name="Site")
@@ -1594,7 +1603,7 @@ def test_tab_swaps_panel(page: Page, server: LiveServer) -> None:
 
 def test_tabs_from_page_cache(page: Page, live_server: Callable[[FastAPI], LiveServer]) -> None:
     """Check that tabs, history and hash-IRI pages work on pages and panels served from the page cache (P-21)."""
-    server = live_server(make_app(BASE_URL="http://localhost:8000/", PAGE_CACHE_SIZE=10, **AUTH_ON))
+    server = live_server(make_app(settings=AUTH_ON | {"BASE_URL": "http://localhost:8000/", "PAGE_CACHE_SIZE": 10}))
     run_job(server)
     url = f"{server.url}/example.org/plain"
     for _ in range(2):  # the second round's panels are served from the cache
@@ -1868,9 +1877,9 @@ def test_tabs_under_policy(page: Page, server: LiveServer) -> None:
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_tabs_look(page: Page, server: LiveServer, scheme: str) -> None:
+def test_tabs_look(page: Page, server: LiveServer, scheme: ColorScheme) -> None:
     """Check that the tabs are underlined text on the page background, unlike the tinted navigation bar."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.goto(f"{server.url}/example.org/plain")
     style = """(element) => {
         const style = getComputedStyle(element);
@@ -1903,9 +1912,9 @@ def test_entity_header_iri_folded(page: Page, server: LiveServer) -> None:
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_entity_header_look(page: Page, server: LiveServer, scheme: str) -> None:
+def test_entity_header_look(page: Page, server: LiveServer, scheme: ColorScheme) -> None:
     """Check that the header's types are accent-colored badges, and the IRI's summary muted (#180)."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.goto(f"{server.url}/example.org/plain")
     color = "(element) => getComputedStyle(element).color"
     muted = token_color(page, "muted")
@@ -1933,7 +1942,7 @@ def annotated(server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> LiveServer
     """
     label, comment, see_also = (IRI(f"{RDFS}{name}") for name in ("label", "comment", "seeAlso"))
     string, lang_string = IRI(f"{XSD}string"), IRI(f"{RDF_NS}langString")
-    pairs = [
+    pairs: list[tuple[IRI, AnnotationValue]] = [
         (label, LiteralValue(lexical="thing", datatype=lang_string, language="en")),
         (label, LiteralValue(lexical="Ding", datatype=lang_string, language="de")),
         (comment, LiteralValue(lexical=LONG_VALUE, datatype=string)),
@@ -2066,7 +2075,7 @@ def annotate_comment(monkeypatch: pytest.MonkeyPatch, notes: tuple[owl.Annotatio
 def test_annotation_box_whole(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that an axiom annotation's box doesn't split across lines: after a value that wraps, at any phone width."""
     note = owl.Annotation(
-        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{EX}/note"),
+        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(f"{EX}/note")),
         value=owl.Literal(lexical=BOX_TEXT, datatype=IRI(f"{XSD}string")),
     )
     annotate_comment(monkeypatch, (note,), LONG_VALUE)
@@ -2080,7 +2089,7 @@ def test_annotation_box_whole(page: Page, server: LiveServer, monkeypatch: pytes
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_annotation_property_quiet(
-    page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch, scheme: str
+    page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch, scheme: ColorScheme
 ) -> None:
     """Check that an axiom annotation's property is a semibold label, not underlined, but a value's link is.
 
@@ -2088,10 +2097,10 @@ def test_annotation_property_quiet(
     one, in the accent and underlined, when hovered or focused. One box's property has a page, so it's a link; the
     other's has none, so its value's link comes first in it. Each box has a thin full border.
     """
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
-    elsewhere = owl.IRIReference(iri="https://example.org/elsewhere")
+    page.emulate_media(color_scheme=scheme)
+    elsewhere = owl.IRIReference(iri=IRI("https://example.org/elsewhere"))
     linked, unlinked = (
-        owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=iri) for iri in (f"{EX}/thing", "urn:example:note")
+        owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(iri)) for iri in (f"{EX}/thing", "urn:example:note")
     )
     notes = (owl.Annotation(property=linked, value=elsewhere), owl.Annotation(property=unlinked, value=elsewhere))
     annotate_comment(monkeypatch, notes, "a value")
@@ -2123,13 +2132,15 @@ def test_annotation_property_quiet(
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_label_columns_alike(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch, scheme: str) -> None:
+def test_label_columns_alike(
+    page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch, scheme: ColorScheme
+) -> None:
     """Check that both Overview panels' labels look alike: muted plain text, where a link shows as one only when needed.
 
     The annotations panel's label links to its property's page; the axioms panel's doesn't. Both sit as far into their
     panels. Hovered or focused, the link is in the accent and underlined.
     """
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.set_viewport_size(WIDE)
     thing = f"{EX}/thing"
 
@@ -2137,7 +2148,7 @@ def test_label_columns_alike(page: Page, server: LiveServer, monkeypatch: pytest
         return literals(thing, ["a value"])
 
     async def read_axioms(*args: object) -> ReadAxioms:
-        entity, other = (owl.Entity(kind=EntityKind.CLASS, iri=iri) for iri in (thing, f"{EX}/Type"))
+        entity, other = (owl.Entity(kind=EntityKind.CLASS, iri=IRI(iri)) for iri in (thing, f"{EX}/Type"))
         return ReadAxioms([owl.SubClassOf(sub=entity, super=other)])
 
     monkeypatch.setattr(browl.overview, "fetch_annotations", fetched)
@@ -2173,13 +2184,15 @@ def framed(server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> LiveServer:
     Under "Class", SubClass Of has a long IRI, which wraps on a phone; under "Named individual", Types, then one
     object property's assertion.
     """
-    thing, individual = f"{EX}/thing", EntityKind.NAMED_INDIVIDUAL
+    thing, individual = IRI(f"{EX}/thing"), EntityKind.NAMED_INDIVIDUAL
     entity, its = owl.Entity(kind=EntityKind.CLASS, iri=thing), owl.Entity(kind=individual, iri=thing)
-    likes = owl.Entity(kind=EntityKind.OBJECT_PROPERTY, iri=f"{EX}/likes")
-    axioms = [
-        owl.SubClassOf(sub=entity, super=owl.Entity(kind=EntityKind.CLASS, iri=f"{EX}/{'long' * 40}")),
-        owl.ClassAssertion(individual=its, class_=owl.Entity(kind=EntityKind.CLASS, iri=f"{EX}/Type")),
-        owl.ObjectPropertyAssertion(subject=its, property=likes, object=owl.Entity(kind=individual, iri=f"{EX}/x")),
+    likes = owl.Entity(kind=EntityKind.OBJECT_PROPERTY, iri=IRI(f"{EX}/likes"))
+    axioms: list[owl.AnyAxiom] = [
+        owl.SubClassOf(sub=entity, super=owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{EX}/{'long' * 40}"))),
+        owl.ClassAssertion(individual=its, class_=owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{EX}/Type"))),
+        owl.ObjectPropertyAssertion(
+            subject=its, property=likes, object=owl.Entity(kind=individual, iri=IRI(f"{EX}/x"))
+        ),
     ]
 
     async def read_axioms(*args: object) -> ReadAxioms:
@@ -2272,9 +2285,9 @@ def test_broken_axiom_layout(page: Page, server: LiveServer, monkeypatch: pytest
 
     Copied, the text is the axiom, with a line break at each break (DESIGN.md §2.8, Axiom layout).
     """
-    thing, a = (owl.Entity(kind=EntityKind.CLASS, iri=f"{EX}/{name}") for name in ("thing", "A"))
-    p = owl.Entity(kind=EntityKind.OBJECT_PROPERTY, iri=f"{EX}/p")
-    long = owl.Entity(kind=EntityKind.CLASS, iri=f"{EX}/{'long' * 40}")
+    thing, a = (owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{EX}/{name}")) for name in ("thing", "A"))
+    p = owl.Entity(kind=EntityKind.OBJECT_PROPERTY, iri=IRI(f"{EX}/p"))
+    long = owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{EX}/{'long' * 40}"))
     inner = owl.ObjectSomeValuesFrom(property=p, filler=long)
     super_ = owl.ObjectSomeValuesFrom(property=p, filler=owl.ObjectIntersectionOf(operands=(a, inner)))
 
@@ -2315,9 +2328,9 @@ def test_broken_axiom_layout(page: Page, server: LiveServer, monkeypatch: pytest
 
 # The window-filling frame (P-16d, DESIGN.md §2.9, U-30, U-44)
 
-MEDIUM = {"width": 800, "height": 800}
+MEDIUM: ViewportSize = {"width": 800, "height": 800}
 """Between the frame's breakpoints, 40rem and 64rem wide: the panels one above the other."""
-SHORT = {"width": 1280, "height": 500}
+SHORT: ViewportSize = {"width": 1280, "height": 500}
 """Shorter than 36rem: the one-page view."""
 FEW, MANY = "plain", "thing"
 """Entities with one annotation, and with `MANY_VALUES`."""
@@ -2340,8 +2353,8 @@ def vary_overview(monkeypatch: pytest.MonkeyPatch) -> None:
     async def read_axioms(request: object, dataset: object, iri: str, *args: object) -> ReadAxioms:
         if not iri.endswith(f"/{MANY}"):
             return ReadAxioms([])
-        entity = owl.Entity(kind=EntityKind.CLASS, iri=iri)
-        supers = (owl.Entity(kind=EntityKind.CLASS, iri=f"{EX}/super{i}") for i in range(MANY_VALUES))
+        entity = owl.Entity(kind=EntityKind.CLASS, iri=IRI(iri))
+        supers = (owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{EX}/super{i}")) for i in range(MANY_VALUES))
         return ReadAxioms([owl.SubClassOf(sub=entity, super=each) for each in supers])
 
     monkeypatch.setattr(browl.overview, "fetch_annotations", fetched)
@@ -2375,7 +2388,7 @@ def overflows(locator: Locator) -> bool:
 
 
 @pytest.mark.parametrize("size", [WIDE, MEDIUM], ids=["wide", "medium"])
-def test_panels_fixed(page: Page, varied: LiveServer, size: dict[str, int]) -> None:
+def test_panels_fixed(page: Page, varied: LiveServer, size: ViewportSize) -> None:
     """Check that the panels have the same boxes on every entity page, whatever its content, filling the window.
 
     Wide, they're side by side, annotations on the left, each full height; medium, annotations on top, 40% to 60%. The
@@ -2554,7 +2567,7 @@ def test_disabled_button_faded(page: Page, status_server: LiveServer) -> None:
     expect(upload).to_have_css("cursor", "not-allowed")
 
 
-def assert_card(page: Page, card: Locator, scheme: str) -> None:
+def assert_card(page: Page, card: Locator, scheme: ColorScheme) -> None:
     """Check that an element is a card: on the surface, not the page; its edge an inset ring; no border; rounded.
 
     Light, it has a faint shadow; dark, none, or a transparent one (`light-dark()` takes colors only, so the dark
@@ -2592,9 +2605,11 @@ def assert_card(page: Page, card: Locator, scheme: str) -> None:
         ("/_browl/admin/upload", ".upload-controls > fieldset", NARROW),
     ],
 )
-def test_cards_look(page: Page, trees: LiveServer, scheme: str, path: str, selector: str, size: dict[str, int]) -> None:
+def test_cards_look(
+    page: Page, trees: LiveServer, scheme: ColorScheme, path: str, selector: str, size: ViewportSize
+) -> None:
     """Check that the panels, the hierarchy column, a tree page's tree and the upload's Reasoner group are cards."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.set_viewport_size(size)
     page.goto(f"{trees.url}{path}")
     assert_card(page, page.locator(selector), scheme)
@@ -2602,13 +2617,13 @@ def test_cards_look(page: Page, trees: LiveServer, scheme: str, path: str, selec
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["wide", "narrow"])
-def test_search_cards_look(page: Page, searchable: LiveServer, scheme: str, size: dict[str, int]) -> None:
+def test_search_cards_look(page: Page, searchable: LiveServer, scheme: ColorScheme, size: ViewportSize) -> None:
     """Check that the search filters' groups, each, and the results are cards, beside each other or stacked.
 
     Each group's legend is its title, at a panel heading's size and weight in the text's color, its hint small and
     muted; the properties' two groups' legends, within it, are small, muted and uppercase (#224).
     """
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.set_viewport_size(size)
     page.goto(f"{searchable.url}/_browl/search?q=item")
     groups = page.locator(".search-filters > fieldset")
@@ -2646,9 +2661,9 @@ def test_filter_groups_named_by_legends(page: Page, searchable: LiveServer) -> N
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_upload_card_title(page: Page, trees: LiveServer, scheme: str) -> None:
+def test_upload_card_title(page: Page, trees: LiveServer, scheme: ColorScheme) -> None:
     """Check that the upload form's Reasoner group is named by its legend, its card's title (#224)."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.goto(f"{trees.url}/_browl/admin/upload")
     group = page.get_by_role("group", name="Reasoner", exact=True)
     expect(group).to_have_count(1)
@@ -2656,9 +2671,9 @@ def test_upload_card_title(page: Page, trees: LiveServer, scheme: str) -> None:
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_usage_card_look(page: Page, paged: LiveServer, scheme: str) -> None:
+def test_usage_card_look(page: Page, paged: LiveServer, scheme: ColorScheme) -> None:
     """Check that the Usage tab's usages are a card, and its pager isn't: it stays on the page."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.set_viewport_size(WIDE)
     page.goto(f"{paged.url}{THING}?tab=usage")
     assert_card(page, page.locator(".usage-frame"), scheme)
@@ -2672,9 +2687,9 @@ STUCK_ROW = ".tree li:has(> [role='group']:not([hidden])) > .tree-row"
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 @pytest.mark.parametrize("selector", [".panel h2", ".hierarchy-column h2"], ids=["panel-heading", "column-heading"])
-def test_sticky_on_card_surface(page: Page, trees: LiveServer, scheme: str, selector: str) -> None:
+def test_sticky_on_card_surface(page: Page, trees: LiveServer, scheme: ColorScheme, selector: str) -> None:
     """Check that what sticks within a card has its surface, so what scrolls under it isn't seen through it."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.set_viewport_size(WIDE)
     page.goto(f"{trees.url}/Bottom")
     stuck = page.locator(selector)
@@ -2686,9 +2701,9 @@ def test_sticky_on_card_surface(page: Page, trees: LiveServer, scheme: str, sele
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_results_head_on_card_surface(page: Page, searchable: LiveServer, scheme: str) -> None:
+def test_results_head_on_card_surface(page: Page, searchable: LiveServer, scheme: ColorScheme) -> None:
     """Check that the results' table head, sticking as the hits scroll beside the filters, has the card's surface."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.set_viewport_size(WIDE)
     page.goto(f"{searchable.url}/_browl/search?q=item")
     head = page.locator(".search-results thead th").first
@@ -2699,7 +2714,7 @@ def test_results_head_on_card_surface(page: Page, searchable: LiveServer, scheme
 @pytest.mark.parametrize(
     "size", [WIDE, NARROW, {"width": 320, "height": 700}], ids=["beside", "stacked", "stacked-320"]
 )
-def test_search_filters_layout(page: Page, searchable: LiveServer, size: dict[str, int]) -> None:
+def test_search_filters_layout(page: Page, searchable: LiveServer, size: ViewportSize) -> None:
     """Check the search filters' groups: blocks beside the results, else a flexbox; one to a row on a phone.
 
     Either way, each fills its row, so their right edges line up (#224), 16px below the one before.
@@ -2725,7 +2740,7 @@ def expect_one_page(page: Page) -> None:
 
 
 @pytest.mark.parametrize("size", [NARROW, SHORT], ids=["narrow", "short"])
-def test_small_windows_one_page(page: Page, varied: LiveServer, size: dict[str, int]) -> None:
+def test_small_windows_one_page(page: Page, varied: LiveServer, size: ViewportSize) -> None:
     """Check that a narrow or short window gets the one-page view, without the toggle, which would change nothing."""
     page.set_viewport_size(size)
     page.goto(f"{varied.url}/example.org/{MANY}")
@@ -2745,7 +2760,7 @@ def test_small_windows_one_page(page: Page, varied: LiveServer, size: dict[str, 
     ],
     ids=lambda each: f"{each['width']}x{each['height']}" if isinstance(each, dict) else each,
 )
-def test_breakpoints(page: Page, varied: LiveServer, size: dict[str, int], layout: str) -> None:
+def test_breakpoints(page: Page, varied: LiveServer, size: ViewportSize, layout: str) -> None:
     """Check the layout either side of each breakpoint: 64rem and 40rem wide, 36rem tall."""
     page.set_viewport_size(size)
     page.goto(f"{varied.url}/example.org/{MANY}")
@@ -3008,7 +3023,7 @@ def test_header_fixed_height(page: Page, varied: LiveServer) -> None:
 
 
 @pytest.mark.parametrize("size", [MEDIUM, NARROW], ids=["toggled", "narrow"])
-def test_header_one_page_whole(page: Page, varied: LiveServer, size: dict[str, int]) -> None:
+def test_header_one_page_whole(page: Page, varied: LiveServer, size: ViewportSize) -> None:
     """Check that the one-page view shows a long name whole, and many long types whole, wrapping in their column.
 
     The types stay clear of the name, and the CURIE's line stays under the name, however many lines the types take.
@@ -3033,7 +3048,7 @@ def test_header_one_page_whole(page: Page, varied: LiveServer, size: dict[str, i
 
 
 @pytest.mark.parametrize("size", [WIDE, MEDIUM], ids=["wide", "medium"])
-def test_header_alike_across_pages(page: Page, headed: LiveServer, size: dict[str, int]) -> None:
+def test_header_alike_across_pages(page: Page, headed: LiveServer, size: ViewportSize) -> None:
     """Check that the panels start at the same place with a CURIE and several types as with neither.
 
     On both, the line under the name starts where the name starts.
@@ -3107,7 +3122,7 @@ def headed(live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.Mon
     vary_overview(monkeypatch)
     pun = f"{EX}/{PUN}"
     entities = [(pun, kind) for kind in (EntityType.CLASS, EntityType.OBJECT_PROPERTY, EntityType.ANNOTATION_PROPERTY)]
-    server = live_server(make_app(BASE_URL="http://localhost:8000/"))
+    server = live_server(make_app(settings={"BASE_URL": "http://localhost:8000/"}))
     stage = derived_stage([*entities, (f"{EX}/{FEW}", EntityType.CLASS)], names={pun: ("A pun", PUN_CURIE)})
     server.app.state.jobs.register(JobStage.PRE_CACHING, stage)
     server.call(server.app.state.jobs.start())
@@ -3204,9 +3219,9 @@ def test_copy_button_fails(page: Page, headed: LiveServer) -> None:
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_copy_button_look(page: Page, headed: LiveServer, scheme: str) -> None:
+def test_copy_button_look(page: Page, headed: LiveServer, scheme: ColorScheme) -> None:
     """Check that a copy button is muted, and the success color once it has copied."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     allow_clipboard(page)
     page.goto(f"{headed.url}/example.org/{PUN}")
     button = copy_button(page, "Copy the CURIE")
@@ -3364,18 +3379,19 @@ def page_usage(monkeypatch: pytest.MonkeyPatch) -> None:
     """
 
     async def read_usage_tab(request: object, state: object, iri: str, page: int) -> UsageTab:
-        entity = owl.Entity(kind=EntityKind.CLASS, iri=iri)
-        note = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{EX}/a-long-annotation-property")
-        groups, links = [], {}
+        entity = owl.Entity(kind=EntityKind.CLASS, iri=IRI(iri))
+        note = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(f"{EX}/a-long-annotation-property"))
+        groups: list[UsageGroup] = []
+        links: dict[str, EntityLink] = {}
         for index in range(USAGE_SUBJECTS):
             subject = IRI(f"{EX}/subject{index}")
             links[subject] = EntityLink(subject, f"subject {'x' * 4 * index}", f"/subject{index}")
             node = owl.Entity(kind=EntityKind.CLASS, iri=subject)
             assertion = owl.AnnotationAssertion(
-                subject=owl.IRIReference(iri=subject), property=note, value=owl.IRIReference(iri=iri)
+                subject=owl.IRIReference(iri=subject), property=note, value=owl.IRIReference(iri=IRI(iri))
             )
             half = USAGE_LINES // 2
-            axioms: list[owl.AnyAxiom] = [owl.SubClassOf(sub=node, super=entity)] * half + [assertion] * half
+            axioms: list[owl.AnyAxiom] = [*[owl.SubClassOf(sub=node, super=entity)] * half, *[assertion] * half]
             groups.append(UsageGroup(subject=subject, axioms=axioms))
         count = USAGE_PAGES * USAGE_SUBJECTS * USAGE_LINES
         return UsageTab(count=count, page=page, pages=USAGE_PAGES, groups=groups, links=links)
@@ -3451,7 +3467,7 @@ def test_usage_tab_look(page: Page, paged: LiveServer) -> None:
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_pager_look(page: Page, paged: LiveServer, scheme: str) -> None:
+def test_pager_look(page: Page, paged: LiveServer, scheme: ColorScheme) -> None:
     """Check the pager's look (#221) in each theme: bare arrow icons, tinted on hover, and no Go button.
 
     The page box, reached with Tab, goes to the page on Enter, keeping the focus. On the last page the next page
@@ -3527,7 +3543,7 @@ def test_usage_label_fills_in_on_usage_tab(page: Page, live_server: Callable[[Fa
     fetch is its own, not the selected tab's, which isn't fetched again.
     """
     failing = httpx2.MockTransport(lambda request: httpx2.Response(503, text="Service Unavailable"))
-    server = live_server(make_app(failing, BASE_URL="http://localhost:8000/", **AUTH_ON))
+    server = live_server(make_app(failing, settings=AUTH_ON | {"BASE_URL": "http://localhost:8000/"}))
     run_job(server)
     page.route(
         re.compile(r"/_browl/usage-count\?"), lambda route: route.fulfill(body="Usage (7)", content_type="text/html")
@@ -3559,7 +3575,7 @@ def test_usage_preparing_polls(page: Page, server: LiveServer, monkeypatch: pyte
         subject = IRI(f"{EX}/subject")
         axiom = owl.SubClassOf(
             sub=owl.Entity(kind=EntityKind.CLASS, iri=subject),
-            super=owl.Entity(kind=EntityKind.CLASS, iri=iri),
+            super=owl.Entity(kind=EntityKind.CLASS, iri=IRI(iri)),
         )
         groups = [UsageGroup(subject=subject, axioms=[axiom])]
         return UsageTab(count=30_000, page=number, pages=600, groups=groups)
@@ -3597,7 +3613,7 @@ def test_usage_poll_past_listed(page: Page, server: LiveServer, monkeypatch: pyt
         subject = IRI(f"{EX}/subject")
         axiom = owl.SubClassOf(
             sub=owl.Entity(kind=EntityKind.CLASS, iri=subject),
-            super=owl.Entity(kind=EntityKind.CLASS, iri=iri),
+            super=owl.Entity(kind=EntityKind.CLASS, iri=IRI(iri)),
         )
         return UsageTab(count=30_000, page=number, pages=1, groups=[UsageGroup(subject=subject, axioms=[axiom])])
 
@@ -3907,7 +3923,9 @@ ALT_CLICK = pytest.param(
 
 @pytest.mark.parametrize("name", ["Previous page", "Next page"])
 @pytest.mark.parametrize("modifier", ["ControlOrMeta", "Shift", ALT_CLICK])
-def test_usage_pager_modifier_click_left_to_browser(page: Page, paged: LiveServer, modifier: str, name: str) -> None:
+def test_usage_pager_modifier_click_left_to_browser(
+    page: Page, paged: LiveServer, modifier: Literal["ControlOrMeta", "Shift", "Alt"], name: str
+) -> None:
     """Check that an arrow clicked with a modifier key is left to the browser, and leaves this tab alone.
 
     The browser opens the page in a new browser tab or window, or, with Alt, downloads it.
@@ -3991,13 +4009,14 @@ def test_hash_entity_usage_pages(page: Page, paged: LiveServer) -> None:
     expect(page.locator("main h1")).to_have_text(f"{EX}/vocab#Gamma")
     mark(page)
     hash_panel = {"path": [VOCAB], "fragment": ["Gamma"], "tab": ["usage"], "panel": ["1"]}
-    for step, query, number in [
+    steps: list[tuple[Callable[[], object], str, int]] = [
         (lambda: pager_link(page, "Next page").click(), "?tab=usage&page=2", 2),
         (lambda: go_to(page, "4"), "?tab=usage&page=4", 4),
         (page.go_back, "?tab=usage&page=2", 2),
         (page.go_back, "?tab=usage", 1),
         (page.go_forward, "?tab=usage&page=2", 2),
-    ]:
+    ]
+    for step, query, number in steps:
         with page.expect_request(PANEL) as request:
             step()
         assert HASH_ROUTE.search(request.value.url)
@@ -4179,9 +4198,11 @@ def test_tree_toggle_hover(page: Page, trees: LiveServer) -> None:
 
 
 @pytest.mark.parametrize(("motion", "duration"), [("no-preference", "0.15s"), ("reduce", "0s")])
-def test_tree_toggle_motion(page: Page, trees: LiveServer, motion: str, duration: str) -> None:
+def test_tree_toggle_motion(
+    page: Page, trees: LiveServer, motion: Literal["no-preference", "reduce"], duration: str
+) -> None:
     """Check that a chevron turns in a short rotation, and at once under reduced motion (#289)."""
-    page.emulate_media(reduced_motion=motion)  # type: ignore[arg-type]
+    page.emulate_media(reduced_motion=motion)
     page.goto(f"{trees.url}/_browl/tree/classes")
     chevron = tree_toggle(page, "Top").locator("svg")
     expect(chevron).to_have_css("transition-duration", duration)
@@ -4337,9 +4358,9 @@ def test_tree_lines_scale(page: Page, trees: LiveServer, root: str) -> None:
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_tree_line_color(page: Page, trees: LiveServer, scheme: str) -> None:
+def test_tree_line_color(page: Page, trees: LiveServer, scheme: ColorScheme) -> None:
     """Check that the tree lines are faint on a card, 1.6 to 1.9:1, in each theme (#290)."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
     line = tree_toggle(page, "Big").evaluate("""(toggle) => getComputedStyle(toggle.closest("li"), "::before")
         .borderLeftColor""")
@@ -4425,13 +4446,13 @@ where its own tick ends, the clear strip's width, and how far right of its left 
     [("/Bottom", ".hierarchy-column"), (f"/_browl/tree/classes?{TOP_AND_BIG}", ".tree-page")],
     ids=["column", "tree-page"],
 )
-def test_stuck_tree_row_surface(page: Page, trees: LiveServer, scheme: str, path: str, scope: str) -> None:
+def test_stuck_tree_row_surface(page: Page, trees: LiveServer, scheme: ColorScheme, path: str, scope: str) -> None:
     """Check that a stuck tree row has a card's surface, but clear where its own tick runs in (#290).
 
     Nothing scrolling under it reaches that strip, as deeper lines are further right; its content still starts at its
     left.
     """
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.set_viewport_size(WIDE)
     page.goto(f"{trees.url}{path}")
     stuck = page.locator(f"{scope} {STUCK_ROW}")
@@ -4724,10 +4745,12 @@ def hierarchy_column(page: Page) -> Locator:
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_deprecated_reference_marked(page: Page, live_server: Callable[[FastAPI], LiveServer], scheme: str) -> None:
+def test_deprecated_reference_marked(
+    page: Page, live_server: Callable[[FastAPI], LiveServer], scheme: ColorScheme
+) -> None:
     """Check that a reference to a deprecated entity in its column has its struck-through name marked, not its note."""
     server = serve_trees(live_server, deprecated=[f"{EX}/Bottom"])
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.goto(f"{server.url}/Bottom")
     reference = hierarchy_column(page).locator(".tree-current-reference")
     expect(reference.locator("s bdi")).to_have_css("background-color", token_color(page, "mark-bg"))
@@ -4735,7 +4758,7 @@ def test_deprecated_reference_marked(page: Page, live_server: Callable[[FastAPI]
 
 
 @pytest.mark.parametrize("size", [WIDE, MEDIUM], ids=["wide", "medium"])
-def test_column_beside_panels(page: Page, trees: LiveServer, size: dict[str, int]) -> None:
+def test_column_beside_panels(page: Page, trees: LiveServer, size: ViewportSize) -> None:
     """Check that the column is on the left of the tabs and the panel, and that folding it gives them its room.
 
     Its fold control is on its far left, and stays there once it's folded. The panels keep their layout, side by side
@@ -4770,7 +4793,7 @@ def test_column_beside_panels(page: Page, trees: LiveServer, size: dict[str, int
 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["beside", "above"])
-def test_iri_box_over_column(page: Page, trees: LiveServer, size: dict[str, int]) -> None:
+def test_iri_box_over_column(page: Page, trees: LiveServer, size: ViewportSize) -> None:
     """Check that the opened IRI box is drawn over the hierarchy column, whose sticky heading it overlaps."""
     page.set_viewport_size(size)
     page.goto(f"{trees.url}/Bottom")
@@ -4785,7 +4808,7 @@ def test_iri_box_over_column(page: Page, trees: LiveServer, size: dict[str, int]
 
 
 @pytest.mark.parametrize("size", [NARROW, WIDE], ids=["narrow", "toggled"])
-def test_column_above_in_one_page_view(page: Page, trees: LiveServer, size: dict[str, int]) -> None:
+def test_column_above_in_one_page_view(page: Page, trees: LiveServer, size: ViewportSize) -> None:
     """Check that the one-page view puts the column above the tabs, and the "Hierarchy" toggle hides it.
 
     The view is a narrow window's, or a wide one's with "Scroll as one page" checked.
@@ -5306,12 +5329,12 @@ def test_column_row_leaves_under_parents(page: Page, trees: LiveServer) -> None:
     assert "Top" in hit and "Big" not in hit
 
 
-WRAPPED_BAR = {"width": 780, "height": 800}
+WRAPPED_BAR: ViewportSize = {"width": 780, "height": 800}
 """A window in which the navigation bar wraps, onto two lines."""
 
 
 @pytest.mark.parametrize("size", [WIDE, WRAPPED_BAR], ids=["wide", "wrapped"])
-def test_tree_page_rows_stick(page: Page, trees: LiveServer, size: dict[str, int]) -> None:
+def test_tree_page_rows_stick(page: Page, trees: LiveServer, size: ViewportSize) -> None:
     """Check that, on a tree page, open nodes' rows stick below the navigation bar as their children scroll past.
 
     The bar's height is measured, so this holds where it wraps too.
@@ -5370,7 +5393,7 @@ def expect_current_in_view(page: Page) -> None:
 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["framed", "one-page"])
-def test_column_shows_entity(page: Page, deep: LiveServer, size: dict[str, int]) -> None:
+def test_column_shows_entity(page: Page, deep: LiveServer, size: ViewportSize) -> None:
     """Check that a long column scrolls within itself to show the page's entity, and that the page doesn't scroll."""
     page.set_viewport_size(size)
     page.goto(f"{deep.url}/e")
@@ -5513,7 +5536,7 @@ SUGGEST = re.compile(r"/_browl/search\?suggest=1")
 
 def serve_search(live_server: Callable[[FastAPI], LiveServer], deprecated: Sequence[str] = ()) -> LiveServer:
     """Return a live server with `tests.test_search_page`' names loaded and indexed, with these IRIs deprecated."""
-    server = live_server(make_app(NAME_PROPERTIES=["rdfs:label", SYNONYM]))
+    server = live_server(make_app(settings={"NAME_PROPERTIES": ["rdfs:label", SYNONYM]}))
     server.app.state.jobs.register(JobStage.PRE_CACHING, search_stage(deprecated))
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
@@ -5574,7 +5597,7 @@ def end_padding(search: Locator) -> str:
 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["wide", "narrow"])
-def test_search_box_icon_and_hint(page: Page, searchable: LiveServer, size: dict[str, int]) -> None:
+def test_search_box_icon_and_hint(page: Page, searchable: LiveServer, size: ViewportSize) -> None:
     """Check the box's magnifier at its start and its `/` hint at its end, hidden on focus and with text (#181).
 
     Both are muted, and the text runs from after the icon to before the hint; with the hint hidden, to the box's end
@@ -5993,7 +6016,9 @@ def suggest_myo(page: Page) -> str:
 
 def search_href(filters: list[list[str]]) -> str:
     """Return the search page's link with filters, as the bar's "Advanced search" carries them."""
-    return "/_browl/search" + (f"?{urllib.parse.urlencode([tuple(each) for each in filters])}" if filters else "")
+    return "/_browl/search" + (
+        f"?{urllib.parse.urlencode([(name, value) for name, value in filters])}" if filters else ""
+    )
 
 
 def expect_applied(page: Page, filters: list[list[str]]) -> None:
@@ -6145,10 +6170,10 @@ def test_saved_filters_row_follows_changes(page: Page, searchable: LiveServer) -
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_filtered_look(page: Page, searchable: LiveServer, scheme: str) -> None:
+def test_filtered_look(page: Page, searchable: LiveServer, scheme: ColorScheme) -> None:
     """Check that "Filtered" is an "on" chip, the sliders icon and its word in the "done" colors, without violations."""
     watch_policy(page)
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     store_filters(page, searchable, SYNONYM_FILTER)
     page.goto(searchable.url + TREE)
     chip = filtered(page)
@@ -6725,9 +6750,9 @@ def underlines(page: Page, link: Locator) -> tuple[str, ...]:
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_link_underlines(page: Page, paged: LiveServer, scheme: str) -> None:
+def test_link_underlines(page: Page, paged: LiveServer, scheme: ColorScheme) -> None:
     """Check the links' underlines on an entity's Usage tab, signed in: labels, pager and navigation bar."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     sign_in(page, paged)
     page.set_viewport_size(WIDE)
     page.goto(f"{paged.url}{THING}?tab=usage")
@@ -6740,18 +6765,18 @@ def test_link_underlines(page: Page, paged: LiveServer, scheme: str) -> None:
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_value_link_underlined(page: Page, annotated: LiveServer, scheme: str) -> None:
+def test_value_link_underlined(page: Page, annotated: LiveServer, scheme: ColorScheme) -> None:
     """Check that a link in a value, as in running text and axioms, has a faint underline, full on hover and focus."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.goto(f"{annotated.url}/example.org/thing")
     link = page.locator(".annotations dd a", has_text="https://example.org/elsewhere")
     assert underlines(page, link) == UNDERLINED
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_tree_link_underlines(page: Page, trees: LiveServer, scheme: str) -> None:
+def test_tree_link_underlines(page: Page, trees: LiveServer, scheme: ColorScheme) -> None:
     """Check that a tree's items and paging links are underlined on hover only, and outlined on keyboard focus."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
     item, more = tree_item(page, "Top"), page.get_by_role("treeitem", name="Show the next 500")
     for each in (item, more):
@@ -6760,9 +6785,9 @@ def test_tree_link_underlines(page: Page, trees: LiveServer, scheme: str) -> Non
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_suggestion_not_underlined(page: Page, searchable: LiveServer, scheme: str) -> None:
+def test_suggestion_not_underlined(page: Page, searchable: LiveServer, scheme: ColorScheme) -> None:
     """Check that the search box's suggestions aren't underlined, even on hover, though the bar's other links are."""
-    page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+    page.emulate_media(color_scheme=scheme)
     typed(page, searchable, "myo")
     suggestion = page.get_by_role("option").first
     page.mouse.move(0, 0)
@@ -7075,7 +7100,7 @@ def serve_downloads(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     Its home page offers all three versions to download (U-37): the reasoned one, served, the upload and its Turtle,
     each with its SHA-256.
     """
-    server = live_server(make_app(BASE_URL="http://localhost:8000/", **AUTH_ON))
+    server = live_server(make_app(settings=AUTH_ON | {"BASE_URL": "http://localhost:8000/"}))
     ontology, entities = routing_entities()
     build = derived_stage(entities, ontology, title=TITLE)
 
@@ -7452,7 +7477,7 @@ def open_individual(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypa
     """Open a named individual's page, whose hierarchy column shows its types, given without a query."""
 
     async def fetch_types(*args: object) -> IndividualTypes:
-        return IndividualTypes((f"{EX}/Dog", f"{EX}/Animal"), more=False)
+        return IndividualTypes((IRI(f"{EX}/Dog"), IRI(f"{EX}/Animal")), more=False)
 
     monkeypatch.setattr(browl.lookup, "fetch_types", fetch_types)
     page.goto(f"{serve_individuals(serve, monkeypatch).url}/rex")
@@ -7490,7 +7515,7 @@ def open_deprecated_suggestions(
     page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Type in the search box what a deprecated entity's name matches, whose suggestion strikes it through (U-46)."""
-    server = serve(make_app(NAME_PROPERTIES=["rdfs:label", SYNONYM]))
+    server = serve(make_app(settings={"NAME_PROPERTIES": ["rdfs:label", SYNONYM]}))
     server.app.state.jobs.register(JobStage.PRE_CACHING, search_stage(deprecated=[f"{EX}/myoblast"]))
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
@@ -7502,7 +7527,12 @@ def watch_requests(page: Page) -> tuple[set[Request], list[str]]:
     """Return the set of the page's requests not yet finished, kept up to date, and a list of all their URLs."""
     pending: set[Request] = set()
     urls: list[str] = []
-    page.on("request", lambda request: (pending.add(request), urls.append(request.url)))
+
+    def started(request: Request) -> None:
+        pending.add(request)
+        urls.append(request.url)
+
+    page.on("request", started)
     page.on("requestfinished", pending.discard)
     page.on("requestfailed", pending.discard)
     return pending, urls
@@ -7543,7 +7573,7 @@ def axe_scan(page: Page, name: str, pending: set[Request]) -> None:
     """
     found: dict[str, list[dict[str, Any]]] = {}
     for scheme in ("light", "dark"):
-        page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
+        page.emulate_media(color_scheme=scheme)
         expect(page.locator("body")).to_have_css("background-color", BACKGROUNDS[scheme])
         page_until(page, lambda: not pending, "the page's requests to finish")
         if violations := axe_violations(page, name):

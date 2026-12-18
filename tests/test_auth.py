@@ -6,7 +6,7 @@ import os
 import pkgutil
 import sqlite3
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -124,20 +124,20 @@ def google(signing_key: RSAKey) -> FakeGoogle:
     return FakeGoogle(signing_key)
 
 
-def auth_app(google: FakeGoogle, **overrides: object) -> FastAPI:
-    """Return an app with authentication on, signing in with the fake Google."""
-    return make_app(oidc_transport=google.transport, **(AUTH_ON | overrides))
+def auth_app(google: FakeGoogle, settings: Mapping[str, object] = {}) -> FastAPI:
+    """Return an app with authentication on, signing in with the fake Google, and any other `settings` given."""
+    return make_app(oidc_transport=google.transport, settings=AUTH_ON | dict(settings))
 
 
 def run_job(client: TestClient) -> None:
     """Run a load job that serves an ontology at `/onto`, with a class."""
-    app: FastAPI = client.app  # type: ignore[assignment]
+    app = client.app
     stage = derived_stage(
         [("http://example.org/x", EntityType.CLASS)], "http://example.org/onto", title="Onto", edges=[]
     )
     app.state.jobs.register(JobStage.PRE_CACHING, stage)
-    client.portal.call(app.state.jobs.start)
-    client.portal.call(app.state.jobs.wait)
+    client.call(app.state.jobs.start)
+    client.call(app.state.jobs.wait)
 
 
 @pytest.fixture
@@ -326,7 +326,7 @@ def test_callback_when_signed_in(client: TestClient, google: FakeGoogle) -> None
 
 def test_token_exchanges_limited(client: TestClient, google: FakeGoogle) -> None:
     """Check that past the app-wide limit, the callback answers 429 without calling Google (review C11)."""
-    client.app.state.exchange_limit = ExchangeLimit(per_minute=1)  # type: ignore[attr-defined]
+    client.app.state.exchange_limit = ExchangeLimit(per_minute=1)
     assert sign_in(client, google, VISITOR).status_code == 303
     response = sign_in(client, google, VISITOR)
     assert response.status_code == 429
@@ -468,7 +468,7 @@ def test_session_cookie(data_dir: Path, google: FakeGoogle, base_url: str, secur
 
     Lax, so the cookie comes back with Google's redirect to the callback.
     """
-    with TestClient(auth_app(google, BASE_URL=base_url), follow_redirects=False) as client:
+    with TestClient(auth_app(google, settings={"BASE_URL": base_url}), follow_redirects=False) as client:
         cookie = client.get(SIGN_IN).headers["Set-Cookie"].lower()
     assert cookie.startswith(f"{SESSION_COOKIE}=")
     assert "httponly" in cookie
@@ -505,17 +505,22 @@ def test_session_key_too_short(tmp_path: Path, stored: str) -> None:
 
 def test_session_key_synced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a new key is synced to disk before it's linked into place, so a crash can't leave it empty (S1)."""
-    calls = []
+    calls: list[str] = []
     real_link = os.link
+
+    def link(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        calls.append("link")
+        real_link(src, dst)
+
     monkeypatch.setattr(browl.auth.os, "fsync", lambda fd: calls.append("fsync"))
-    monkeypatch.setattr(browl.auth.os, "link", lambda *args: (calls.append("link"), real_link(*args)))
+    monkeypatch.setattr(browl.auth.os, "link", link)
     session_key(tmp_path)
     assert calls == ["fsync", "link"]
 
 
 def test_callback_url_from_base_url(data_dir: Path) -> None:
     """Check that the callback URL comes from `BASE_URL`, its path included, and the route's path."""
-    app = make_app(**AUTH_ON, BASE_URL="https://Example.org/onto/", RESERVED_PREFIX="_site")
+    app = make_app(settings=AUTH_ON | {"BASE_URL": "https://Example.org/onto/", "RESERVED_PREFIX": "_site"})
     assert callback_url(app) == "https://example.org/onto/_site/admin/oidc-callback"
 
 
@@ -534,7 +539,7 @@ def test_every_admin_route_protected(client: TestClient, google: FakeGoogle) -> 
             for router in routers
             for route in router.routes
             if isinstance(route, APIRoute) and route.path.startswith("/admin/")
-            for method in route.methods
+            for method in route.methods or ()
         }
     )
     assert len(admin) >= 6  # upload (GET and POST), status, docs, its OAuth2 redirect, openapi.json
@@ -548,7 +553,7 @@ def test_every_admin_route_protected(client: TestClient, google: FakeGoogle) -> 
 
 def test_under_root_path(data_dir: Path, google: FakeGoogle) -> None:
     """Check sign-in's links and redirects under a root path, with another reserved prefix (S9)."""
-    app = auth_app(google, BASE_URL="http://example.org/root/", RESERVED_PREFIX="_site")
+    app = auth_app(google, settings={"BASE_URL": "http://example.org/root/", "RESERVED_PREFIX": "_site"})
     with TestClient(app, root_path="/root", follow_redirects=False) as client:
         response = client.get("/root/_site/admin/upload")
         location = urlsplit(response.headers["Location"])

@@ -29,7 +29,7 @@ def left(data_dir: Path) -> list[str]:
 @pytest.fixture
 def settings(data_dir: Path) -> Settings:
     """Return test settings with the tests' robot.jar."""
-    return make_settings(ROBOT_JAR=str(find_robot_jar()), REASONER_MAX_HEAP="512m")
+    return make_settings({"ROBOT_JAR": str(find_robot_jar()), "REASONER_MAX_HEAP": "512m"})
 
 
 async def test_lists_what_the_owlapi_reads(java: None, site: StaticServer, settings: Settings, tmp_path: Path) -> None:
@@ -98,7 +98,7 @@ async def test_parse_error(java: None, settings: Settings, tmp_path: Path) -> No
 
 async def test_time_limit(java: None, tmp_path: Path, data_dir: Path) -> None:
     """Check that the conversion is held to the reasoner time limit: its source is a pipe nothing is written to."""
-    settings = make_settings(ROBOT_JAR=str(find_robot_jar()), REASONER_TIMEOUT_S="1")
+    settings = make_settings({"ROBOT_JAR": str(find_robot_jar()), "REASONER_TIMEOUT_S": "1"})
     source = tmp_path / "o.ofn"
     os.mkfifo(source)
     with pytest.raises(

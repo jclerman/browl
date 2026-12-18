@@ -67,7 +67,7 @@ async def stored_counts(
     fuseki_url: str, settings: Settings, ntriples: bytes, imports: Mapping[str, bytes] | None = None
 ) -> Counter[AxiomCountKind]:
     """Return the axiom counts the pre-caching stage stores for an ontology's N-Triples, with its imports' by graph."""
-    async with loaded(fuseki_url, settings, {None: ntriples, **(imports or {})}, ()) as store:
+    async with loaded(fuseki_url, settings, {None: ntriples} | dict(imports or {}), ()) as store:
         with closing(connect(settings, store.generation)) as connection:
             return Counter(read_axiom_counts(connection))
 
@@ -140,7 +140,7 @@ def test_property_assertion_kind(iri: str, kinds: set[EntityType], kind: AxiomCo
 
 def test_adjustments() -> None:
     """Check the corrections: annotation property axioms and datatype definitions move; the others add or subtract."""
-    triples = {(f"{RDFS}subPropertyOf", None): 5, (f"{OWL}equivalentClass", None): 4}
+    triples: dict[tuple[str, str | None], int] = {(f"{RDFS}subPropertyOf", None): 5, (f"{OWL}equivalentClass", None): 4}
     adjustments = {"datatype_definition": 1, "symmetric": 1, "node": 3}
     # An annotation property's axioms move; a punned one's, or another property's, stay logical.
     property_axioms = {f"{EX}note": 2, f"{EX}punned": 1, f"{EX}undeclared": 1}

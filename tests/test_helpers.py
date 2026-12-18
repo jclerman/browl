@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx2
 import pytest
+from fastapi import FastAPI
 
 from browl import render_worker
 from browl.axioms import Fragment, fetch_fragment
@@ -16,7 +17,16 @@ from browl.loading import count_fuseki, dataset_name
 from browl.precache.core import PREFIXES, sparql_file
 from browl.rdf import XSD, Literal
 from tests import helpers
-from tests.helpers import StandInError, fresh_generation, new_dataset, new_test_dataset, serial, until, until_sync
+from tests.helpers import (
+    StandInError,
+    TestClient,
+    fresh_generation,
+    new_dataset,
+    new_test_dataset,
+    serial,
+    until,
+    until_sync,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -186,6 +196,13 @@ def test_until_sync_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
         until_sync(lambda: False, "nothing")
 
 
+def test_client_call_unstarted() -> None:
+    """Check that `TestClient.call` fails, saying why, outside `with`, where the client has no event loop to call on."""
+    client = TestClient(FastAPI())
+    with pytest.raises(RuntimeError, match="isn't started"):
+        client.call(asyncio.sleep, 0)
+
+
 @pytest.mark.parametrize(
     "request_",
     [
@@ -209,8 +226,8 @@ TRIPLE = f"<{helpers.EX}A> <{helpers.EX}p> <{helpers.EX}B> .\n"
     [
         render_worker.OverviewRequest(ntriples=TRIPLE, iri=f"{helpers.EX}A"),
         *(
-            render_worker.UsageRequest(
-                **{"subject": "", "general": "", field: TRIPLE}, iri=f"{helpers.EX}A", subjects={}
+            render_worker.UsageRequest(subject="", general="", iri=f"{helpers.EX}A", subjects={}).model_copy(
+                update={field: TRIPLE}
             )
             for field in ("subject", "general", "annotations", "assertions")
         ),
@@ -236,7 +253,7 @@ def test_make_app_stand_in(
     """
     transports = []
     monkeypatch.setattr(helpers, "create_app", lambda settings, **kwargs: transports.append(kwargs["fuseki_transport"]))
-    helpers.make_app(**overrides)
+    helpers.make_app(settings=overrides)
     assert isinstance(transports[0], httpx2.MockTransport) is stand_in
 
 

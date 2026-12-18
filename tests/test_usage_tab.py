@@ -1,5 +1,6 @@
 """Tests for the Usage tab (P-27b): its order, pages, axioms, label and failures, on the test ontology in Fuseki."""
 
+import functools
 import html
 import math
 import re
@@ -35,7 +36,6 @@ from browl.loading import dataset_name
 from browl.owlapi import ntriples_ontology
 from browl.page_cache import PageCache
 from browl.pager import PageLink, Pager
-from browl.pages import templates
 from browl.precache.stage import pre_cache
 from browl.rdf import IRI, RDF, XSD_ANY_URI
 from browl.render import STRIKES, FailureKey, Reply, WorkerLostError
@@ -60,6 +60,7 @@ from tests.helpers import (
     make_app,
     make_settings,
     ontology_ntriples,
+    render_macro,
 )
 from tests.test_axiom_annotations import AXIOM, CYCLE, depth, nested_chain, note
 from tests.test_usages import is_anonymous_assertion, usage_triples
@@ -137,7 +138,7 @@ async def test_every_usage_once(
     monkeypatch.setattr(browl.usage_tab, "PAGE_USAGES", size)
     for iri in entity_iris(settings, store):
         usages = await read_usages(store, iri)
-        ordered = await store.derived.read(store.generation, lambda c, found=usages: sorted_usages(c, found))
+        ordered = await store.derived.read(store.generation, functools.partial(sorted_usages, usages=usages))
         expected: Counter[tuple[str | None, str]] = Counter()
         for usage in usages:
             closure = usage.root is not None and usage.root.kind != UsageRootKind.ASSERTION
@@ -174,7 +175,8 @@ def client(fuseki_url: str, ntriples: bytes, tmp_path_factory: pytest.TempPathFa
         patch.setenv("DATA_DIR", str(tmp_path_factory.mktemp("app")))
         for module in (browl.precache.stage, browl.usages, browl.usage_tables):
             patch.setattr(module, "dataset_name", name_of)
-        app = make_app(FUSEKI_URL=fuseki_url)  # its tests build the usage table when they need it (`usage_table`)
+        # Its tests build the usage table when they need it (`usage_table`).
+        app = make_app(settings={"FUSEKI_URL": fuseki_url})
 
         async def stage(context: JobContext) -> None:
             generations.append(context.generation)
@@ -183,8 +185,8 @@ def client(fuseki_url: str, ntriples: bytes, tmp_path_factory: pytest.TempPathFa
 
         with TestClient(app) as test_client:
             app.state.jobs.register(JobStage.PRE_CACHING, stage)
-            test_client.portal.call(app.state.jobs.start)
-            test_client.portal.call(app.state.jobs.wait)
+            test_client.call(app.state.jobs.start)
+            test_client.call(app.state.jobs.wait)
             yield test_client
 
 
@@ -201,15 +203,14 @@ def usage_table(client: TestClient) -> Iterator[None]:
     tables = browl.usage_tables.UsageTables(settings.data_dir, state.sparql, state.derived.keys)
     kept = state.usage_tables, state.usage_counts
     state.usage_tables, state.usage_counts = tables, browl.usages.UsageCounts()
-    assert client.portal is not None
     try:
-        client.portal.call(tables.start, generation, ())
-        client.portal.call(tables.wait)
+        client.call(tables.start, generation, ())
+        client.call(tables.wait)
         assert not tables.failed(generation)
         yield
     finally:
         state.usage_tables, state.usage_counts = kept
-        client.portal.call(tables.close)
+        client.call(tables.close)
         browl.usage_tables.table_path(settings.data_dir, generation).unlink(missing_ok=True)
 
 
@@ -441,7 +442,7 @@ def test_annotation_property_linked(client: TestClient) -> None:
 
 def annotation_pairs(axiom: owl.AnyAxiom) -> list[tuple[str, str]]:
     """Return an axiom's annotations' properties and values: an IRI, or a literal's lexical form."""
-    pairs = []
+    pairs: list[tuple[str, str]] = []
     for each in axiom.annotations:
         value = each.value
         shown = value.iri if isinstance(value, owl.IRIReference) else getattr(value, "lexical", "")
@@ -580,8 +581,8 @@ def test_table_pages(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> Non
     kept = state.usage_tables, state.usage_counts
     with usage_table(client):
         for name, (pages, count) in expected.items():
-            for number, page in enumerate(pages, 1):
-                assert panel(client, name, **({"page": str(number)} if number > 1 else {})).text == page, (name, number)
+            for number, text in enumerate(pages, 1):
+                assert panel(client, name, **({"page": str(number)} if number > 1 else {})).text == text, (name, number)
             assert panel(client, name, page=str(len(pages) + 1)).status_code == 404
             assert client.get("/_browl/usage-count", params={"iri": f"{NS}{name}"}).text == count
     assert state.usage_tables is kept[0]
@@ -591,9 +592,9 @@ def test_table_pages(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> Non
 def tab_iris(client: TestClient) -> list[str]:
     """Return the IRIs of the entities the client's app serves."""
     app = client.app
-    generation = app.state.jobs.state.ready_generation  # type: ignore[attr-defined]
-    rows = client.portal.call(  # type: ignore[union-attr]
-        app.state.derived.read,  # type: ignore[attr-defined]
+    generation = app.state.jobs.state.ready_generation
+    rows = client.call(
+        app.state.derived.read,
         generation,
         lambda connection: connection.execute("SELECT DISTINCT iri FROM entity WHERE type != 'ontology'").fetchall(),
     )
@@ -621,7 +622,7 @@ def test_preparing_polls(client: TestClient, monkeypatch: pytest.MonkeyPatch) ->
     """
     monkeypatch.setattr(browl.usage_tab, "MAX_STREAMED_USAGES", 4)
     monkeypatch.setattr(browl.usage_tab, "PAGE_USAGES", 3)
-    tables = client.app.state.usage_tables  # type: ignore[attr-defined]
+    tables = client.app.state.usage_tables
     poll = POLL.replace("&amp;panel=1", "&amp;page=2&amp;panel=1")
     assert preparing(panel(client, "Animal", page="2").text) == ("10 usages. Preparing…", poll)
     monkeypatch.setattr(tables, "remaining_s", lambda generation: 130.0)
@@ -664,7 +665,7 @@ def test_failure(
         raise (browl.render.RenderFailedError if failing == "render" else browl.fuseki.SparqlError)("no luck")
 
     if failing == "render":  # the app's renderer, as the page reaches it
-        monkeypatch.setattr(client.app.state.renderer, "usage_axioms", fail)  # type: ignore[attr-defined]
+        monkeypatch.setattr(client.app.state.renderer, "usage_axioms", fail)
     else:
         monkeypatch.setattr(browl.usage_tab, failing, fail)
     response = panel(client, "Dog")
@@ -689,13 +690,13 @@ def test_failure_keys(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> No
 
     monkeypatch.setattr(browl.usage_tab, "PAGE_USAGES", 1)
     renderer = OutOfHeap()
-    monkeypatch.setitem(client.app.state._state, "renderer", renderer)  # type: ignore[attr-defined]
+    monkeypatch.setitem(client.app.state._state, "renderer", renderer)
     for _ in range(2):
         assert MESSAGE in panel(client, "Dog").text
     assert len(calls) == 1  # failed at once, so not rendered again
     assert MESSAGE in panel(client, "Dog", page="2").text
     assert len(calls) == 2
-    generation = client.app.state.jobs.state.ready_generation  # type: ignore[attr-defined]
+    generation = client.app.state.jobs.state.ready_generation
     key = FailureKey(generation, f"{NS}Dog", RenderPanel.USAGE, (1, 1, None))
     assert renderer.failures._strikes == {key: STRIKES, key._replace(page=(2, 1, None)): STRIKES}
 
@@ -724,7 +725,7 @@ def limit_input(client: TestClient, monkeypatch: pytest.MonkeyPatch, max_bytes: 
     """Set the client's app's limit on a render's input (`RENDER_MAX_BYTES`)."""
     # Into `State`'s dict: monkeypatch's `setitem` needs a `get`, which `State` lacks, and its `setattr` would delete
     # the attribute on undo, as it isn't in the instance's `__dict__`.
-    state = client.app.state._state  # type: ignore[attr-defined]
+    state = client.app.state._state
     monkeypatch.setitem(state, "settings", state["settings"].model_copy(update={"render_max_bytes": max_bytes}))
 
 
@@ -971,9 +972,9 @@ def test_unlisted(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_tab_json() -> None:
     """Check that a page of the tab round-trips through JSON, its axioms with their fields and annotations."""
-    note = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}note")
-    cat, animal = (owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}{name}") for name in ("Cat", "Animal"))
-    value = owl.Literal(lexical="x", datatype="http://www.w3.org/2001/XMLSchema#string")
+    note = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(f"{NS}note"))
+    cat, animal = (owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{NS}{name}")) for name in ("Cat", "Animal"))
+    value = owl.Literal(lexical="x", datatype=IRI("http://www.w3.org/2001/XMLSchema#string"))
     annotated = owl.SubClassOf(sub=cat, super=animal, annotations=(owl.Annotation(property=note, value=value),))
     assertion = owl.AnnotationAssertion(subject=owl.IRIReference(iri=cat.iri), property=note, value=value)
     tab = UsageTab(
@@ -1026,7 +1027,7 @@ def test_pager_hash_route() -> None:
 def test_pager_digits(pages: int, digits: str) -> None:
     """Check that the page box's `--digits` is the page count's, which the stylesheet raises to at least 2."""
     pager = Pager(name="Usage", page=1, pages=pages, more=False, previous=None, next=None, action="/x", fields=[])
-    nav = str(templates.env.get_template("pager.html").module.pager_nav(pager))
+    nav = render_macro("pager.html", "pager_nav", pager)
     assert re.search(rf'max="{pages}"\s+value="1" id="usage-page" required style="--digits: {digits}">', nav)
     assert f"of {pages:,}</label>" in nav
 
@@ -1115,7 +1116,7 @@ async def test_imports(fuseki_url: str, ntriples: bytes, settings: Settings, sto
             pages = []
             for each in (store, split):
                 usages = await read_usages(each, iri)
-                ordered = await each.derived.read(each.generation, lambda c, found=usages: sorted_usages(c, found))
+                ordered = await each.derived.read(each.generation, functools.partial(sorted_usages, usages=usages))
                 pages.append(
                     (
                         await read_usage_page(
@@ -1432,7 +1433,7 @@ async def test_nested_annotations(jvm: None, fuseki_url: str, settings: Settings
 
 def render_usage(tab: UsageTab, iri: str) -> str:
     """Return a page of the Usage tab as the template renders it, for the entity with this IRI."""
-    return str(templates.env.get_template("usage.html").module.usage_panel(tab, None, iri))
+    return render_macro("usage.html", "usage_panel", tab, None, iri)
 
 
 def test_highlight_and_columns_rendered() -> None:
@@ -1440,15 +1441,15 @@ def test_highlight_and_columns_rendered() -> None:
 
     A line in columns has its subject in text only screen readers read, not a link; one with no subject spans both.
     """
-    a, z = (owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}{name}") for name in "AZ")
-    note = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}note")
+    a, z = (owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{NS}{name}")) for name in "AZ")
+    note = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(f"{NS}note"))
     annotation = owl.Annotation(property=note, value=owl.IRIReference(iri=a.iri))
-    aside = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}aside")
+    aside = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(f"{NS}aside"))
     any_uri = owl.Annotation(property=aside, value=owl.Literal(lexical=a.iri, datatype=IRI(XSD_ANY_URI)))
     disjoint = owl.DisjointClasses(members=(z, a))
     annotated = owl.SubClassOf(sub=z, super=z, annotations=(annotation, any_uri))
     general = owl.SubClassOf(sub=owl.ObjectComplementOf(operand=a), super=z)
-    links = {
+    links: dict[str, EntityLink] = {
         each: EntityLink(each, each.removeprefix(NS).lower(), f"/{each.removeprefix(NS)}") for each in (a.iri, z.iri)
     }
     tab = UsageTab(
@@ -1475,15 +1476,15 @@ def test_highlight_and_columns_rendered() -> None:
     assert "<mark>" not in "".join(re.findall(r"<dt>.*?</dt>", page, re.DOTALL))
     assert '<span class="visually-hidden"><bdi>a</bdi> </span>' in page
     # An xsd:anyURI literal of the entity's IRI is a link to its page, but no reference to it, so not marked (P-58).
-    aside = f'<code dir="ltr">{NS}aside</code>: <a href="/A"><bdi>a</bdi></a>'
-    assert boxed(aside, f'<code dir="ltr">{NS}note</code>: {mark}') in page
+    aside_shown = f'<code dir="ltr">{NS}aside</code>: <a href="/A"><bdi>a</bdi></a>'
+    assert boxed(aside_shown, f'<code dir="ltr">{NS}note</code>: {mark}') in page
 
 
 def test_broken_lines_rendered() -> None:
     """Check that a long axiom breaks across lines in its column, or across both, its annotations on its last line."""
-    a, z = (owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}{name}") for name in "AZ")
-    p = owl.Entity(kind=EntityKind.OBJECT_PROPERTY, iri=f"{NS}p")
-    note = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}note")
+    a, z = (owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{NS}{name}")) for name in "AZ")
+    p = owl.Entity(kind=EntityKind.OBJECT_PROPERTY, iri=IRI(f"{NS}p"))
+    note = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(f"{NS}note"))
     long = owl.ObjectSomeValuesFrom(
         property=p, filler=owl.ObjectIntersectionOf(operands=(z, owl.ObjectSomeValuesFrom(property=p, filler=a)))
     )

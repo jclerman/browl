@@ -24,7 +24,7 @@ def test_reasoner_named() -> None:
 
 def test_no_reasoner_failed() -> None:
     """Check that a job with no reasoner that failed in reasoning shows that stage as failed, not skipped."""
-    job = JobState(1, JobStage.REASONING, NOW, NOW, JobStage.REASONING, "boom", Reasoner.NONE)
+    job = JobState(1, JobStage.REASONING, NOW, NOW, JobStage.REASONING, "boom", reasoner=Reasoner.NONE)
     step = job_steps(job)[2]
     assert (step.state, step.label, step.note) == (StepState.FAILED, "Inference Failed", None)
 
@@ -46,7 +46,9 @@ def test_step_times() -> None:
     seconds = {JobStage.UPLOADING: 3.0, JobStage.IMPORTS: 72.0, JobStage.REASONING: 0.1}
     running = JobState(1, JobStage.LOADING, NOW, stage_started_at=NOW - timedelta(seconds=5), stage_seconds=seconds)
     assert [step.time for step in job_steps(running, NOW)] == ["3 s", "1 min 12 s", None, "5 s", None, None]
-    failed = JobState(1, JobStage.REASONING, NOW, NOW, JobStage.REASONING, "boom", Reasoner.ELK, stage_seconds=seconds)
+    failed = JobState(
+        1, JobStage.REASONING, NOW, NOW, JobStage.REASONING, "boom", reasoner=Reasoner.ELK, stage_seconds=seconds
+    )
     assert [step.time for step in job_steps(failed, NOW)][:4] == ["3 s", "1 min 12 s", "0 s", None]
 
 

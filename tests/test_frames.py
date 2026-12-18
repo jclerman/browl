@@ -7,13 +7,14 @@ from browl import owl
 from browl.enums import AxiomTokenKind, EntityKind
 from browl.frames import AxiomGroup, FrameLine, Section, by_kind, frame_groups
 from browl.owl import Entity
+from browl.rdf import IRI
 
 NS = "http://example.org/onto#"
 
 
 def entity(name: str, kind: EntityKind = EntityKind.CLASS) -> Entity:
     """Return the entity of a name in the test namespace."""
-    return Entity(kind=kind, iri=f"{NS}{name}")
+    return Entity(kind=kind, iri=IRI(f"{NS}{name}"))
 
 
 def shown_name(iri: str) -> str:
@@ -39,7 +40,7 @@ HAS_PART = entity("hasPart", EntityKind.OBJECT_PROPERTY)
 def test_class_frame() -> None:
     """Check a class's sections, in order: named parents before expressions, each axiom by its other operands."""
     some = owl.ObjectSomeValuesFrom(property=HAS_PART, filler=MUSCLE)
-    axioms = [
+    axioms: list[owl.AnyAxiom] = [
         owl.SubClassOf(sub=HEART, super=some),
         owl.SubClassOf(sub=HEART, super=ORGAN),
         owl.SubClassOf(sub=HEART, super=entity("zebra")),  # shown as "Aebra", so before Organ
@@ -51,7 +52,7 @@ def test_class_frame() -> None:
         owl.SubClassOf(sub=some, super=HEART),  # a general class axiom
         owl.ClassAssertion(individual=entity("Heart", EntityKind.NAMED_INDIVIDUAL), class_=ORGAN),  # punning
     ]
-    groups = frame_groups(axioms, HEART.iri, [f"{NS}Herz"], shown_name)
+    groups = frame_groups(axioms, HEART.iri, [IRI(f"{NS}Herz")], shown_name)
     some_text = f"{iri('hasPart')} some {iri('M')}"
     assert text(groups) == [
         ("Equivalent To", [iri("Cor"), iri("Herz"), f"{iri('Organ')} and ({some_text})"]),
@@ -79,11 +80,11 @@ def test_class_frame() -> None:
 
 def test_equivalent_once() -> None:
     """Check that an equivalent stated twice, and in the class's equivalence group too, has one line, from an axiom."""
-    axioms = [
+    axioms: list[owl.AnyAxiom] = [
         owl.EquivalentClasses(members=(HEART, entity("Cor"))),
         owl.EquivalentClasses(members=(entity("Cor"), HEART)),
     ]
-    [group] = frame_groups(axioms, HEART.iri, [f"{NS}Cor"], shown_name)
+    [group] = frame_groups(axioms, HEART.iri, [IRI(f"{NS}Cor")], shown_name)
     [line] = group.lines
     assert line.axiom is axioms[0]
 
@@ -91,7 +92,7 @@ def test_equivalent_once() -> None:
 def test_property_frame() -> None:
     """Check an object property's sections, in order, with characteristics by keyword and chains joined by `o`."""
     p, q, r = (entity(name, EntityKind.OBJECT_PROPERTY) for name in "pqr")
-    axioms = [
+    axioms: list[owl.AnyAxiom] = [
         owl.TransitiveObjectProperty(property=p),
         owl.FunctionalObjectProperty(property=p),
         owl.ObjectPropertyRange(property=p, range=LUNG),
@@ -124,8 +125,8 @@ def test_property_frame() -> None:
 def test_data_and_annotation_properties() -> None:
     """Check a data property's and an annotation property's domains, ranges and super-properties."""
     d, e = (entity(name, EntityKind.DATA_PROPERTY) for name in "de")
-    integer = Entity(kind=EntityKind.DATATYPE, iri="http://www.w3.org/2001/XMLSchema#integer")
-    data = [
+    integer = Entity(kind=EntityKind.DATATYPE, iri=IRI("http://www.w3.org/2001/XMLSchema#integer"))
+    data: list[owl.AnyAxiom] = [
         owl.DataPropertyDomain(property=d, domain=HEART),
         owl.DataPropertyRange(property=d, range=integer),
         owl.FunctionalDataProperty(property=d),
@@ -140,7 +141,7 @@ def test_data_and_annotation_properties() -> None:
         ("Disjoint With", [iri("e")]),
     ]
     a, b = (entity(name, EntityKind.ANNOTATION_PROPERTY) for name in "ab")
-    annotation = [
+    annotation: list[owl.AnyAxiom] = [
         owl.AnnotationPropertyDomain(property=a, domain=owl.IRIReference(iri=HEART.iri)),
         owl.AnnotationPropertyRange(property=a, range=owl.IRIReference(iri=LUNG.iri)),
         owl.SubAnnotationPropertyOf(sub=a, super=b),
@@ -161,7 +162,7 @@ def test_punned_labels() -> None:
     """Check that a punned IRI's sections are under a heading for each kind, in order, their labels without it."""
     p = entity("p", EntityKind.OBJECT_PROPERTY)
     d = entity("p", EntityKind.DATA_PROPERTY)
-    axioms = [
+    axioms: list[owl.AnyAxiom] = [
         owl.EquivalentObjectProperties(members=(p, entity("q", EntityKind.OBJECT_PROPERTY))),
         owl.EquivalentDataProperties(members=(d, entity("e", EntityKind.DATA_PROPERTY))),
         owl.ObjectPropertyDomain(property=p, domain=HEART),
@@ -178,7 +179,7 @@ def test_punned_labels() -> None:
 def test_punned_equivalents() -> None:
     """Check that a punned IRI's kinds each show an equivalent they share, and an implied class equivalent too."""
     p, q = entity("p", EntityKind.OBJECT_PROPERTY), entity("q", EntityKind.OBJECT_PROPERTY)
-    axioms = [
+    axioms: list[owl.AnyAxiom] = [
         owl.EquivalentObjectProperties(members=(p, q)),
         owl.EquivalentDataProperties(
             members=(entity("p", EntityKind.DATA_PROPERTY), entity("q", EntityKind.DATA_PROPERTY))
@@ -193,7 +194,10 @@ def test_punned_equivalents() -> None:
 def test_equivalent_expression_once() -> None:
     """Check that an equivalent expression two axioms state has one line, from the first."""
     both = owl.ObjectIntersectionOf(operands=(ORGAN, MUSCLE))
-    axioms = [owl.EquivalentClasses(members=(HEART, both)), owl.EquivalentClasses(members=(HEART, LUNG, both))]
+    axioms: list[owl.AnyAxiom] = [
+        owl.EquivalentClasses(members=(HEART, both)),
+        owl.EquivalentClasses(members=(HEART, LUNG, both)),
+    ]
     [group] = frame_groups(axioms, HEART.iri, [], shown_name)
     assert text([group]) == [("Equivalent To", [iri("Lung"), f"{iri('Organ')} and {iri('M')}"])]
     assert group.lines[1].axiom is axioms[0]
@@ -207,7 +211,7 @@ def test_order() -> None:
         return names.get(each.removeprefix(NS), each)
 
     r, s = (entity(name, EntityKind.OBJECT_PROPERTY) for name in "rs")
-    axioms = [
+    axioms: list[owl.AnyAxiom] = [
         owl.SubClassOf(sub=HEART, super=entity("Apple")),
         owl.SubClassOf(sub=HEART, super=entity("Bee")),
         owl.SubClassOf(sub=HEART, super=entity("Cat")),
@@ -237,7 +241,7 @@ def test_order() -> None:
 def test_json() -> None:
     """Check that sections round-trip through JSON, operands and axioms with their fields, implied lines too."""
     some = owl.ObjectSomeValuesFrom(property=HAS_PART, filler=MUSCLE)
-    groups = frame_groups([owl.SubClassOf(sub=HEART, super=some)], HEART.iri, [f"{NS}Cor"], shown_name)
+    groups = frame_groups([owl.SubClassOf(sub=HEART, super=some)], HEART.iri, [IRI(f"{NS}Cor")], shown_name)
     adapter = TypeAdapter(list[AxiomGroup])
     assert adapter.validate_json(adapter.dump_json(groups)) == groups
     assert FrameLine.model_validate_json(groups[1].lines[0].model_dump_json()).operands == (some,)
@@ -291,7 +295,7 @@ def test_edge_cases(axiom: owl.AnyAxiom, page: Entity, expected: list[tuple[str,
 
 def test_class_and_property_labels() -> None:
     """Check that a punned class's and object property's sections are under a heading for each."""
-    axioms = [
+    axioms: list[owl.AnyAxiom] = [
         owl.DisjointClasses(members=(entity("p"), HEART)),
         owl.DisjointObjectProperties(members=(P, Q)),
     ]
@@ -307,8 +311,8 @@ def test_object_and_annotation_property() -> None:
     An inverse property's domain is shown whole, under Other axioms, which no heading is over.
     """
     note = entity("p", EntityKind.ANNOTATION_PROPERTY)
-    axioms = [
-        owl.AnnotationPropertyRange(property=note, range=owl.IRIReference(iri=f"{NS}Range")),
+    axioms: list[owl.AnyAxiom] = [
+        owl.AnnotationPropertyRange(property=note, range=owl.IRIReference(iri=IRI(f"{NS}Range"))),
         owl.ObjectPropertyDomain(property=owl.ObjectInverseOf(property=P), domain=HEART),
         owl.SubObjectPropertyOf(sub=P, super=Q),
     ]
@@ -321,7 +325,7 @@ def test_object_and_annotation_property() -> None:
 
 def test_one_kind_unheaded() -> None:
     """Check that an entity with one kind's sections, its Other axioms besides, has them all under no heading."""
-    axioms = [
+    axioms: list[owl.AnyAxiom] = [
         owl.ObjectPropertyDomain(property=owl.ObjectInverseOf(property=P), domain=HEART),
         owl.SubObjectPropertyOf(sub=P, super=Q),
     ]
@@ -360,8 +364,8 @@ def test_individual_frame() -> None:
     age, zip_code = (entity(name, EntityKind.DATA_PROPERTY) for name in ("age", "zeta"))  # zeta is shown as "Aeta"
     b, c = entity("B", EntityKind.NAMED_INDIVIDUAL), entity("C", EntityKind.NAMED_INDIVIDUAL)
     anonymous = owl.AnonymousIndividual(id="_:x")
-    forty = owl.Literal(lexical="40", datatype="http://www.w3.org/2001/XMLSchema#integer")
-    axioms = [
+    forty = owl.Literal(lexical="40", datatype=IRI("http://www.w3.org/2001/XMLSchema#integer"))
+    axioms: list[owl.AnyAxiom] = [
         owl.ObjectPropertyAssertion(subject=Z, property=likes, object=b),
         owl.ObjectPropertyAssertion(subject=Z, property=knows, object=c),
         owl.ObjectPropertyAssertion(subject=Z, property=knows, object=anonymous),
@@ -408,8 +412,8 @@ def test_individual_json() -> None:
     assertion's operands, and an empty Types section.
     """
     knows, age = entity("knows", EntityKind.OBJECT_PROPERTY), entity("age", EntityKind.DATA_PROPERTY)
-    forty = owl.Literal(lexical="40", datatype="http://www.w3.org/2001/XMLSchema#integer")
-    axioms = [
+    forty = owl.Literal(lexical="40", datatype=IRI("http://www.w3.org/2001/XMLSchema#integer"))
+    axioms: list[owl.AnyAxiom] = [
         owl.ObjectPropertyAssertion(subject=Z, property=knows, object=owl.AnonymousIndividual(id="_:x")),
         owl.DataPropertyAssertion(subject=Z, property=age, object=forty),
         owl.NegativeObjectPropertyAssertion(subject=Z, property=knows, object=A),

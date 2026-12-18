@@ -18,11 +18,22 @@ import threading
 import time
 import urllib.parse
 from collections import Counter, defaultdict
-from collections.abc import AsyncIterator, Callable, Collection, Coroutine, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Coroutine,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
+from concurrent.futures import Future
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, overload
 
 import httpx2
 import itsdangerous
@@ -31,12 +42,14 @@ import pytest
 import tinycss2
 import tinycss2.ast
 import uvicorn
+from anyio.from_thread import BlockingPortal
 from fastapi import FastAPI, testclient
 from rdflib import Dataset
 from rdflib.plugins.sparql import prepareQuery
 from rdflib.plugins.sparql.algebra import traverse
 from rdflib.plugins.sparql.parserutils import CompValue
 from rdflib.plugins.sparql.sparql import Query
+from rdflib.query import ResultRow
 from rdflib.term import Identifier, Variable
 
 from browl import auth, derived, render_worker, search
@@ -51,6 +64,7 @@ from browl.jobtypes import ImportResult
 from browl.loading import dataset_name
 from browl.names import curie_prefixes, name_property_iris
 from browl.overview import ReadAxioms
+from browl.pages import templates
 from browl.precache import hierarchies, members, values
 from browl.precache import names as precache_names
 from browl.precache.core import Hook
@@ -68,13 +82,16 @@ from browl.usages import UsageStore
 from tests import stress
 from tests.fuseki_guard import DEFAULT_FUSEKI_HOST
 
+SEED_ADMIN = "seed@example.org"
+"""`AUTH_ON`'s seed admin."""
+
 AUTH_ON = {
     "AUTH_DISABLED": False,
     "OIDC_CLIENT_ID": "browl-test",
     "OIDC_CLIENT_SECRET": "test-secret",
-    "SEED_ADMINS": ["seed@example.org"],
+    "SEED_ADMINS": [SEED_ADMIN],
 }
-"""Overrides for `make_settings` and `make_app` that turn authentication on, with a seed admin."""
+"""Settings for `make_settings` and `make_app` that turn authentication on, with a seed admin."""
 
 TEST_URL = "http://example.org"
 """`make_settings`'s `BASE_URL`, without the path: where `TestClient` sends its requests."""
@@ -89,6 +106,12 @@ STATIC_PREFIX = "/_browl/static/"
 """The path the app serves its static files under."""
 
 
+def render_macro(template: str, macro: str, *args: object) -> str:
+    """Return what a template's macro renders with these arguments, importing it as the app's templates do."""
+    source = f'{{% from "{template}" import {macro} as macro %}}' + "{{ macro(*args) }}"
+    return templates.env.from_string(source).render(args=args)
+
+
 def static_href(name: str, root_path: str = "") -> str:
     """Return the versioned URL pages link a static file by (`browl.static.static_url`)."""
     return f"{root_path}{STATIC_PREFIX}{name}?{VERSION_PARAM}={file_version(STATIC_DIR / name)}"
@@ -100,9 +123,35 @@ class TestClient(testclient.TestClient):
     Starlette's default host, `testserver`, isn't one (`browl.app.allowed_hosts`).
     """
 
-    def __init__(self, app: Any, base_url: str = TEST_URL, **kwargs: Any) -> None:
+    app: FastAPI
+
+    def __init__(self, app: FastAPI, base_url: str = TEST_URL, **kwargs: Any) -> None:
         """Make a client of the app, at `base_url`."""
         super().__init__(app, base_url=base_url, **kwargs)
+
+    def started_portal(self) -> BlockingPortal:
+        """Return the portal to the app's event loop, which the client has only while started (in `with`)."""
+        if self.portal is None:
+            raise RuntimeError("the test client isn't started: use it in `with`")
+        return self.portal
+
+    @overload
+    def call[*Ts, T](self, func: Callable[[*Ts], Awaitable[T]], *args: *Ts) -> T: ...
+
+    @overload
+    def call[*Ts, T](self, func: Callable[[*Ts], T], *args: *Ts) -> T: ...
+
+    def call[*Ts, T](self, func: Callable[[*Ts], Awaitable[T] | T], *args: *Ts) -> Awaitable[T] | T:
+        """Call a function with its arguments on the app's event loop, as the app's own code runs; return its result.
+
+        It takes the function and its arguments, as anyio's `BlockingPortal.call` does, awaiting a coroutine function's
+        result; `LiveServer.call` takes a coroutine instead.
+        """
+        return self.started_portal().call(func, *args)
+
+    def start_task_soon[*Ts, T](self, func: Callable[[*Ts], Awaitable[T]], *args: *Ts) -> Future[T]:
+        """Start a coroutine function on the app's event loop, and return a future of its result."""
+        return self.started_portal().start_task_soon(func, *args)
 
 
 def empty_reply(request: render_worker.Request) -> render_worker.Reply | None:
@@ -133,8 +182,8 @@ class LocalRenderer(Renderer):
         return render_worker.REPLY.validate_json(render_worker.REPLY.dump_json(reply))
 
 
-def make_settings(**overrides: object) -> Settings:
-    """Return settings for tests: authentication off, DATA_DIR from the environment, and any overrides.
+def make_settings(settings: Mapping[str, object] = {}) -> Settings:
+    """Return settings for tests: authentication off, DATA_DIR from the environment, and any `settings` given.
 
     The page cache is off, as many tests change what a page shows (with `monkeypatch`) between requests for it, without
     a load; `tests/test_page_cache.py` turns it on.
@@ -145,7 +194,7 @@ def make_settings(**overrides: object) -> Settings:
         "DATA_DIR": os.environ["DATA_DIR"],
         "PAGE_CACHE_SIZE": 0,
     }
-    return Settings.model_validate(defaults | overrides)
+    return Settings.model_validate(defaults | dict(settings))
 
 
 def make_app(
@@ -153,19 +202,23 @@ def make_app(
     oidc_transport: httpx2.AsyncBaseTransport | None = None,
     real_stages: bool = False,
     usage_tables: bool = False,
-    **overrides: object,
+    settings: Mapping[str, object] = {},
 ) -> FastAPI:
-    """Return an app with `make_settings(**overrides)` and the transports given, rendering in the test process.
+    """Return an app with `make_settings(settings)` and the transports given, rendering in the test process.
 
-    Without a `fuseki_transport` or a `FUSEKI_URL` override, an app whose `FUSEKI_URL` is at `DEFAULT_FUSEKI_HOST`
+    Without a `fuseki_transport` or a `FUSEKI_URL` in `settings`, an app whose `FUSEKI_URL` is at `DEFAULT_FUSEKI_HOST`
     gets `empty_fuseki`'s (`tests.fuseki_guard`). Its renderer is a `LocalRenderer`. Its load jobs run no background
     stages, unless `real_stages`, when they run the app's own; it builds no usage tables unless `usage_tables`.
     """
-    settings = make_settings(**overrides)
-    if fuseki_transport is None and "FUSEKI_URL" not in overrides and settings.fuseki_url.host == DEFAULT_FUSEKI_HOST:
+    app_settings = make_settings(settings)
+    if (
+        fuseki_transport is None
+        and "FUSEKI_URL" not in settings
+        and app_settings.fuseki_url.host == DEFAULT_FUSEKI_HOST
+    ):
         fuseki_transport = httpx2.MockTransport(empty_fuseki)
     return create_app(
-        settings,
+        app_settings,
         fuseki_transport=fuseki_transport,
         oidc_transport=oidc_transport,
         renderer=LocalRenderer(),
@@ -301,7 +354,10 @@ class LiveServer:
         self.url = f"http://127.0.0.1:{port}"
 
     def call[T](self, coroutine: Coroutine[Any, Any, T]) -> T:
-        """Run a coroutine on the server's event loop, as the app's own code runs, and return its result."""
+        """Run a coroutine on the server's event loop, as the app's own code runs, and return its result.
+
+        It takes a coroutine, not a function and its arguments as `TestClient.call` does.
+        """
         return asyncio.run_coroutine_threadsafe(coroutine, self._loop).result(WAIT_S)
 
     def close(self) -> None:
@@ -389,7 +445,7 @@ def until_sync(condition: Callable[[], object], what: str) -> None:
         time.sleep(_POLL_S)
 
 
-async def wait_for(path: Path, run: asyncio.Future[object] | None = None) -> int:
+async def wait_for[T](path: Path, run: asyncio.Future[T] | None = None) -> int:
     """Wait for a file to hold a number, such as a pid a run writes, and return it.
 
     Raises:
@@ -456,8 +512,8 @@ def hold_pipes(monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
 # Stubs and helpers for the pre-caching tests: a stubbed Fuseki's answers, a job, and its derived database.
 
 EX = "http://example.org/"
-ONTOLOGY = f"{EX}onto"
-VERSION = f"{EX}onto/1.0"
+ONTOLOGY = IRI(f"{EX}onto")
+VERSION = IRI(f"{EX}onto/1.0")
 OWL = "http://www.w3.org/2002/07/owl#"
 VERSION_IRI = f"<{OWL}versionIRI>"
 VERSION_INFO = f"<{OWL}versionInfo>"
@@ -589,7 +645,7 @@ def answer(query: str) -> str:
 
     A query with none (`CANNED_ANSWERS`), such as the axiom counts', gets its result on no data (`empty_answer`).
     """
-    variables = frozenset(str(variable) for variable in _prepared(query).algebra.get("PV", ()))
+    variables = frozenset(str(variable) for variable in _prepared(query).algebra.PV or ())
     return CANNED_ANSWERS.get(variables) or empty_answer(query)[1]
 
 
@@ -672,10 +728,14 @@ def empty_answer(query: str) -> tuple[str, str]:
         result = _EMPTY_DATASET.query(_prepared(query))
         if result.type == "SELECT":
             lines = ["\t".join(f"?{variable}" for variable in result.vars or ())]
-            lines += ["\t".join("" if term is None else term.n3() for term in row) for row in result]
+            for row in result:
+                assert isinstance(row, ResultRow)  # a SELECT query's rows
+                lines.append("\t".join("" if term is None else term.n3() for term in row))
             return TSV, "".join(f"{line}\n" for line in lines)
         if result.type in ("CONSTRUCT", "DESCRIBE"):
-            return NTRIPLES, result.serialize(format="nt").decode()
+            serialized = result.serialize(format="nt")
+            assert serialized is not None  # without a destination, rdflib returns the bytes
+            return NTRIPLES, serialized.decode()
     except Exception as error:
         raise _stand_in_error(f"rdflib couldn't run a query ({error!r}): {query}") from error
     raise _stand_in_error(f"empty_answer doesn't answer {result.type} queries: {query}")
@@ -797,7 +857,8 @@ def derived_stage(
     def build(context: JobContext) -> None:
         settings = context.settings
         mapper = URLMapper(settings.base_url, settings.reserved_prefix)
-        meta = derived.Meta(context.generation, context.reasoner, LOADED_AT, ontology_iri=ontology_iri, title=title)
+        ontology = IRI(ontology_iri) if ontology_iri else None
+        meta = derived.Meta(context.generation, context.reasoner, LOADED_AT, ontology_iri=ontology, title=title)
         rows = [*([(ontology_iri, EntityType.ONTOLOGY)] if ontology_iri else []), *entities]
         with derived.build(settings.data_dir, meta, build_keys(settings, HOOKS)) as connection:
             insert_entities(rows, mapper, Reserved(), connection, set(undeclared))
@@ -1053,7 +1114,7 @@ class Elements(html.parser.HTMLParser):
         return parent is not None
 
 
-def stylesheet(css: str | None = None) -> list[tinycss2.ast.Node]:
+def stylesheet(css: str | None = None) -> Sequence[tinycss2.ast.Node]:
     """Return a stylesheet's top-level rules, parsed, without comments and whitespace: browl's, or some CSS."""
     if css is None:
         css = (STATIC_DIR / "browl.css").read_text()
@@ -1081,13 +1142,13 @@ def selectors(rule: tinycss2.ast.QualifiedRule) -> list[str]:
     return [css_text(part) for part in parts]
 
 
-def contents(rule: tinycss2.ast.QualifiedRule | tinycss2.ast.AtRule) -> list[tinycss2.ast.Node]:
+def contents(rule: tinycss2.ast.QualifiedRule | tinycss2.ast.AtRule) -> Sequence[tinycss2.ast.Node]:
     """Return a rule's block parsed: its declarations, and the rules in it (nested, or in `@media`)."""
     return tinycss2.parse_blocks_contents(rule.content or [], skip_comments=True, skip_whitespace=True)
 
 
 def rule_declarations(
-    selector: str, rules: list[tinycss2.ast.Node] | None = None
+    selector: str, rules: Sequence[tinycss2.ast.Node] | None = None
 ) -> dict[str, list[tinycss2.ast.Node]]:
     """Return the declarations of the rule with a selector, as name to value tokens (with whitespace).
 
@@ -1102,7 +1163,7 @@ def rule_declarations(
     return {each.name: each.value for each in contents(rule) if isinstance(each, tinycss2.ast.Declaration)}
 
 
-def all_declarations(rules: list[tinycss2.ast.Node]) -> Iterator[tinycss2.ast.Declaration]:
+def all_declarations(rules: Sequence[tinycss2.ast.Node]) -> Iterator[tinycss2.ast.Declaration]:
     """Yield the declarations in some rules, and in the rules within them, in order."""
     for rule in rules:
         if isinstance(rule, tinycss2.ast.Declaration):

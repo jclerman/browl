@@ -110,8 +110,7 @@ def post(
 
 def finish(client: TestClient, app: FastAPI) -> None:
     """Wait for the running job, if any, to end."""
-    assert client.portal is not None
-    client.portal.call(app.state.jobs.wait)
+    client.call(app.state.jobs.wait)
 
 
 def test_upload_page(client: TestClient) -> None:
@@ -562,7 +561,7 @@ def test_gzip_failed_after_claim(data_dir: Path, content: bytes, max_bytes: int,
     It's cut short, isn't gzip past its start, decompresses to more than `MAX_UPLOAD_BYTES`, or is far larger than its
     content (`browl.compressed.INPUT_SLACK_BYTES`). Each passes the check of its start, before the claim.
     """
-    app = make_app(MAX_UPLOAD_BYTES=max_bytes)
+    app = make_app(settings={"MAX_UPLOAD_BYTES": max_bytes})
     with TestClient(app) as client:
         response = post(client, "onto.ttl.gz", content)
     assert response.status_code == status_code
@@ -595,7 +594,7 @@ async def test_gzip_bomb_stopped(data_dir: Path, monkeypatch: pytest.MonkeyPatch
         return {"type": "http.request", "body": chunk, "more_body": bool(chunks)}
 
     request = asgi_request(receive)
-    request.app.state.settings = make_settings(MAX_UPLOAD_BYTES=1_000_000)
+    request.app.state.settings = make_settings({"MAX_UPLOAD_BYTES": 1_000_000})
     runner = await JobRunner.open(request.app.state.settings)
     try:
         with pytest.raises(UploadError, match="it decompresses to more than 1,000,000 bytes") as raised:
@@ -621,7 +620,7 @@ async def test_gzip_unsized_refused_too_large(data_dir: Path) -> None:
         return messages.pop(0)
 
     request = asgi_request(receive)
-    request.app.state.settings = make_settings(MAX_UPLOAD_BYTES=5 * (len(content) - 1))
+    request.app.state.settings = make_settings({"MAX_UPLOAD_BYTES": 5 * (len(content) - 1)})
     runner = await JobRunner.open(request.app.state.settings)
     try:
         with pytest.raises(UploadError, match="the gzipped upload is larger than the limit") as raised:
@@ -639,7 +638,7 @@ def test_gzip_refused_too_large(data_dir: Path) -> None:
     An uncompressed upload of that size is accepted.
     """
     content = os.urandom(500)
-    app = make_app(MAX_UPLOAD_BYTES=2000)
+    app = make_app(settings={"MAX_UPLOAD_BYTES": 2000})
     with TestClient(app) as client:
         response = post(client, "onto.ttl.gz", gz(content))
         assert response.status_code == 413
@@ -665,7 +664,7 @@ async def test_gzip_streamed_over_limit(data_dir: Path) -> None:
         return messages.pop(0)
 
     request = asgi_request(receive)
-    request.app.state.settings = make_settings(MAX_UPLOAD_BYTES=5 * (len(content) - 1))
+    request.app.state.settings = make_settings({"MAX_UPLOAD_BYTES": 5 * (len(content) - 1)})
     runner = await JobRunner.open(request.app.state.settings)
     try:
         with pytest.raises(UploadError, match="the gzipped upload is larger than the limit") as raised:
@@ -772,7 +771,7 @@ def test_refused_too_large(
     """Check that an upload whose size, from `Content-Length`, is over the limit or the free space starts no job."""
     usage = shutil.disk_usage(data_dir)
     monkeypatch.setattr(browl.upload.shutil, "disk_usage", lambda path: usage._replace(free=free))
-    app = make_app(**overrides)
+    app = make_app(settings=overrides)
     with TestClient(app) as client:
         response = post(client)
     assert response.status_code == status_code
@@ -812,7 +811,7 @@ async def test_streamed_over_limit(data_dir: Path, max_bytes: int, claimed: bool
         return messages.pop(0)
 
     request = asgi_request(receive)
-    request.app.state.settings = make_settings(MAX_UPLOAD_BYTES=max_bytes)
+    request.app.state.settings = make_settings({"MAX_UPLOAD_BYTES": max_bytes})
     runner = await JobRunner.open(request.app.state.settings)
     try:
         with pytest.raises(UploadError, match="larger than the limit") as raised:
@@ -1146,10 +1145,11 @@ def test_check_syntax_indistinct(syntax: FileSyntax) -> None:
 def test_upload_progress_shown(client: TestClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that while a file uploads, the status shows how much has arrived so far."""
     monkeypatch.setattr(browl.jobs, "PROGRESS_S", 0)
-    assert client.portal is not None
-    with client.portal.wrap_async_context_manager(app.state.jobs.upload(Reasoner.NONE, "big.ttl", "Turtle")) as context:
+    with client.started_portal().wrap_async_context_manager(
+        app.state.jobs.upload(Reasoner.NONE, "big.ttl", "Turtle")
+    ) as context:
         context.upload_bytes = 2_500_000
-        client.portal.call(app.state.jobs.record_upload_progress, context)
+        client.call(app.state.jobs.record_upload_progress, context)
         text = " ".join(client.get(UPLOAD).text.split())
     assert '<span title="2,500,000 bytes">2.5 MB</span> received so far.' in text
     assert "File <code>big.ttl</code>, Turtle" in text

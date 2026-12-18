@@ -14,7 +14,7 @@ import tempfile
 import threading
 import tracemalloc
 import zlib
-from collections.abc import Iterator
+from collections.abc import Iterator, MutableMapping
 from pathlib import Path
 from typing import Any
 
@@ -110,8 +110,8 @@ def serving(
     app = app or make_app()
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, files_stage(files, iri, hashed))
-        client.portal.call(app.state.jobs.start, reasoner)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start, reasoner)
+        client.call(app.state.jobs.wait)
         yield client
 
 
@@ -587,7 +587,7 @@ def test_failed_write(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCapture
 
     def full(**kwargs: Any) -> Any:
         file = temporary(**kwargs)
-        file.write = disk_full
+        monkeypatch.setattr(file, "write", disk_full)
         return file
 
     monkeypatch.setattr(browl.download.tempfile, "NamedTemporaryFile", full)
@@ -633,7 +633,7 @@ def test_loading(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         assert response.headers["retry-after"]
         assert "text/html" in response.headers["content-type"]
     (tmp_path / "empty").mkdir()
-    with TestClient(make_app(DATA_DIR=str(tmp_path / "empty"))) as client:
+    with TestClient(make_app(settings={"DATA_DIR": str(tmp_path / "empty")})) as client:
         response = client.get(f"{DOWNLOAD}/served")
     assert response.status_code == 503
     assert "retry-after" not in response.headers
@@ -661,7 +661,7 @@ async def _send_get(
         await (started if disconnect else done).wait()
         return {"type": "http.disconnect"}
 
-    async def send(message: dict[str, Any]) -> None:
+    async def send(message: MutableMapping[str, Any]) -> None:
         nonlocal length
         if message["type"] == "http.response.start":
             start.update(message)
@@ -731,7 +731,7 @@ def test_large_file_streamed(
                 file.truncate(LARGE_BYTES)  # sparse: it takes no space
         tracemalloc.start()
         try:
-            status, response_headers, length = client.portal.call(_send_get, client.app, f"{DOWNLOAD}/{path}", headers)
+            status, response_headers, length = client.call(_send_get, client.app, f"{DOWNLOAD}/{path}", headers)
             _, peak = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
@@ -750,7 +750,7 @@ def test_disconnect_stops_stream(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(browl.download, "STREAM_CHUNK_BYTES", 16)
     random = os.urandom(1 << 20)  # doesn't compress, so its output comes in many chunks
     with serving({"ontology.ttl": random}) as client:
-        status, _, length = client.portal.call(_send_get, client.app, f"{DOWNLOAD}/served.gz", {}, True)
+        status, _, length = client.call(_send_get, client.app, f"{DOWNLOAD}/served.gz", {}, True)
         directory = uploads(client) / CACHE_DIR
         assert client.app.state.open_streams.borrowed_tokens == 0
     assert status == 200
@@ -766,7 +766,7 @@ def test_copy_written_whole(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(browl.download, "STREAM_CHUNK_BYTES", 16)
     random = os.urandom(1 << 20)
     with serving({"ontology.ttl": random}) as client:
-        status, _, length = client.portal.call(_send_get, client.app, f"{DOWNLOAD}/served.gz", {}, True)
+        status, _, length = client.call(_send_get, client.app, f"{DOWNLOAD}/served.gz", {}, True)
         cache = uploads(client) / CACHE_DIR / "ontology.ttl.gz"
         assert gzip.decompress(cache.read_bytes()) == random
         assert [path.name for path in cache.parent.iterdir()] == [cache.name]
@@ -908,8 +908,8 @@ def test_same_bytes_reloaded() -> None:
     with serving(files) as client:
         paths = [("served", IDENTITY), ("served", GZIP), ("served.gz", {})]
         before = [client.head(f"{DOWNLOAD}/{path}", headers=headers).headers["etag"] for path, headers in paths]
-        client.portal.call(client.app.state.jobs.start, Reasoner.NONE)
-        client.portal.call(client.app.state.jobs.wait)
+        client.call(client.app.state.jobs.start, Reasoner.NONE)
+        client.call(client.app.state.jobs.wait)
         assert client.app.state.jobs.state.ready_generation == 2
         for (path, headers), etag in zip(paths, before, strict=True):
             response = client.get(f"{DOWNLOAD}/{path}", headers={**headers, "If-None-Match": etag})
@@ -1143,8 +1143,8 @@ def test_imports_note() -> None:
             await stage(context)
 
         app.state.jobs.register(JobStage.PRE_CACHING, with_imports)
-        client.portal.call(app.state.jobs.start, Reasoner.NONE)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start, Reasoner.NONE)
+        client.call(app.state.jobs.wait)
         text = squeezed(client.get(PAGE).text)
     note = '<dd class="note">Without its imports, which it names, as the Imports panel lists them</dd>'
     assert f"</details></dd> {note} </dl>" in text
@@ -1160,8 +1160,8 @@ def test_new_bytes_reloaded() -> None:
     with serving({"ontology.ttl.gz": GZIPPED_TURTLE}, app=app) as client:
         before = [client.head(f"{DOWNLOAD}/{path}", headers=headers).headers["etag"] for path, headers in paths]
         app.state.jobs.register(JobStage.PRE_CACHING, files_stage({"ontology.ttl": REASONED}))
-        client.portal.call(app.state.jobs.start, Reasoner.NONE)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start, Reasoner.NONE)
+        client.call(app.state.jobs.wait)
         assert app.state.jobs.state.sha256 == {"ontology.ttl": sha(REASONED)}
         for (path, headers), etag in zip(paths, before, strict=True):
             response, body = raw(client, f"{DOWNLOAD}/{path}", {**headers, "If-None-Match": etag})
@@ -1188,9 +1188,9 @@ def test_concurrent_first_gzip_requests(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(browl.download, "_write_copy", held)
     with serving({"ontology.ttl": TURTLE}) as client:
         cache = uploads(client) / CACHE_DIR / "ontology.ttl.gz"
-        first = client.portal.start_task_soon(_send_get, client.app, f"{DOWNLOAD}/served.gz", {})
+        first = client.start_task_soon(_send_get, client.app, f"{DOWNLOAD}/served.gz", {})
         until_sync(writing.is_set, "the first request to write the copy")
-        second = client.portal.start_task_soon(_send_get, client.app, f"{DOWNLOAD}/served.gz", {})
+        second = client.start_task_soon(_send_get, client.app, f"{DOWNLOAD}/served.gz", {})
         until_sync(
             lambda: browl.download._writes[cache].done.statistics().tasks_waiting == 1, "the second request to wait"
         )
@@ -1363,15 +1363,16 @@ def test_too_many_streams() -> None:
 
     A file sent from disk, or `HEAD`, which streams nothing, isn't.
     """
-    app = make_app(MAX_DOWNLOAD_STREAMS="1")
+    app = make_app(settings={"MAX_DOWNLOAD_STREAMS": "1"})
     with serving({"ontology.ttl.gz": GZIPPED_TURTLE}, app=app) as client:
         open_streams: anyio.CapacityLimiter = app.state.open_streams
         other = object()
-        client.portal.call(open_streams.acquire_on_behalf_of, other)
+
+        client.call(open_streams.acquire_on_behalf_of, other)
         refused = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
         head = client.head(f"{DOWNLOAD}/served", headers=IDENTITY)
         stored = client.get(f"{DOWNLOAD}/served.gz")
-        client.portal.call(open_streams.release_on_behalf_of, other)
+        client.call(open_streams.release_on_behalf_of, other)
         sent = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
         assert open_streams.borrowed_tokens == 0
     assert refused.status_code == 503
@@ -1383,7 +1384,7 @@ def test_too_many_streams() -> None:
 
 def test_public_with_authentication() -> None:
     """Check that with sign-in on, downloads and the API's `ontology` route that lists them need no sign-in or token."""
-    with serving({"ontology.ttl": TURTLE}, app=make_app(**AUTH_ON)) as client:
+    with serving({"ontology.ttl": TURTLE}, app=make_app(settings=AUTH_ON)) as client:
         plain = client.get(f"{DOWNLOAD}/served", headers=IDENTITY)
         gzipped = client.get(f"{DOWNLOAD}/served.gz")
         offered = downloads(client)

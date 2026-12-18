@@ -5,7 +5,8 @@ import dataclasses
 import logging
 import re
 import sqlite3
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
+from typing import TypedDict, Unpack
 
 import httpx2
 import pytest
@@ -13,7 +14,7 @@ from fastapi import FastAPI
 
 import browl.home
 import browl.overview
-from browl.annotations import IRIValue, LiteralValue
+from browl.annotations import AnnotationValue, IRIValue, LiteralValue
 from browl.derived import derived_path, read_type_counts
 from browl.enums import EntityType, JobStage, Reasoner
 from browl.fuseki import SparqlError
@@ -67,8 +68,8 @@ def ontology_stage(iri: str = ONTOLOGY, title: str | None = "The <Onto>") -> Sta
 def ready(app: FastAPI, client: TestClient, stage: StageFunction | None = None) -> None:
     """Run a load job with this pre-caching stage, by default `ontology_stage()`."""
     app.state.jobs.register(JobStage.PRE_CACHING, stage or ontology_stage())
-    client.portal.call(app.state.jobs.start)
-    client.portal.call(app.state.jobs.wait)
+    client.call(app.state.jobs.start)
+    client.call(app.state.jobs.wait)
 
 
 def _then(stage: StageFunction, change: Callable[[sqlite3.Connection], object]) -> StageFunction:
@@ -83,7 +84,7 @@ def _then(stage: StageFunction, change: Callable[[sqlite3.Connection], object]) 
     return changed
 
 
-def _with_rows(stage: StageFunction, table: str, rows: dict[str, object]) -> StageFunction:
+def _with_rows(stage: StageFunction, table: str, rows: Mapping[str, object]) -> StageFunction:
     """Return the stage with these (key, value) rows in a two-column table after it runs, as a hook would write them."""
     return _then(stage, lambda connection: connection.executemany(f"INSERT INTO {table} VALUES (?, ?)", rows.items()))
 
@@ -136,9 +137,17 @@ def panel_of(text: str, name: str) -> str:
     return text[text.index(f'<h2 id="{name}-heading">') :].split("</section>")[0]
 
 
-def with_state(client: TestClient, monkeypatch: pytest.MonkeyPatch, **changes: object) -> None:
+class _StateChanges(TypedDict, total=False):
+    """The `JobState` fields that `with_state` changes."""
+
+    generation: int
+    triples: int
+    imports: tuple[ImportResult, ...]
+
+
+def with_state(client: TestClient, monkeypatch: pytest.MonkeyPatch, **changes: Unpack[_StateChanges]) -> None:
     """Make the app's job state the current one with these changes, e.g. the imports the loading stage would record."""
-    state: JobState = client.portal.call(client.app.state.jobs.current)
+    state: JobState = client.call(client.app.state.jobs.current)
     changed = dataclasses.replace(state, **changes)
 
     async def current() -> JobState:
@@ -298,7 +307,7 @@ def test_one_dropped_import(annotations: list[str], client: TestClient, monkeypa
 
 def test_newer_job(annotations: list[str], client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a newer job's triples and imports aren't shown as the ready generation's."""
-    state: JobState = client.portal.call(client.app.state.jobs.current)
+    state: JobState = client.call(client.app.state.jobs.current)
     assert state.generation is not None
     with_state(client, monkeypatch, generation=state.generation + 1, triples=500, imports=IMPORTS)
     text = client.get("/onto").text
@@ -309,7 +318,7 @@ def test_newer_job(annotations: list[str], client: TestClient, monkeypatch: pyte
 
 def test_type_count(app: FastAPI, client: TestClient) -> None:
     """Check that `type_count` counts each type's entities, a punned IRI once per type, the ontology too."""
-    generation = client.portal.call(app.state.jobs.current).ready_generation
+    generation = client.call(app.state.jobs.current).ready_generation
     with contextlib.closing(connect(app.state.settings, generation)) as connection, connection:
         assert read_type_counts(connection) == {
             EntityType.ONTOLOGY: 1,
@@ -361,7 +370,7 @@ def test_annotations_from_fuseki(fuseki_url: str, monkeypatch: pytest.MonkeyPatc
     """
     with fuseki_dataset(fuseki_url, {None: ONTOLOGY_TRIPLES}) as dataset:
         monkeypatch.setattr(browl.home, "dataset_name", lambda generation: dataset)
-        app = make_app(FUSEKI_URL=fuseki_url)
+        app = make_app(settings={"FUSEKI_URL": fuseki_url})
         with TestClient(app) as client:
             title = "http://purl.org/dc/terms/title"
             ready(app, client, derived_stage([*ENTITIES, (title, EntityType.ANNOTATION_PROPERTY)], ONTOLOGY, "x"))
@@ -492,7 +501,7 @@ def test_imports_folded(
 def test_annotations_folded(app: FastAPI, monkeypatch: pytest.MonkeyPatch, values: int) -> None:
     """Check that the home page folds an ontology annotation's many values, as an entity page does."""
 
-    async def fetched(*args: object) -> list[object]:
+    async def fetched(*args: object) -> list[tuple[IRI, AnnotationValue]]:
         return literals(f"{RDFS}comment", (f"c{i}" for i in range(values)))
 
     monkeypatch.setattr(browl.overview, "fetch_annotations", fetched)
@@ -510,7 +519,7 @@ def test_any_uri_linked(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     """
     homepage, license_ = "http://uberon.org", "http://creativecommons.org/licenses/by/3.0/"
 
-    async def fetched(*args: object) -> list[object]:
+    async def fetched(*args: object) -> list[tuple[IRI, AnnotationValue]]:
         return [
             (IRI(f"{FOAF}homepage"), LiteralValue(lexical=homepage, datatype=IRI(f"{XSD}anyURI"))),
             (IRI(f"{DCTERMS}license"), IRIValue(iri=IRI(license_))),
@@ -536,7 +545,7 @@ def annotations_order(app: FastAPI, monkeypatch: pytest.MonkeyPatch, properties:
     They're declared annotation properties, so none is left out.
     """
 
-    async def fetched(*args: object) -> list[object]:
+    async def fetched(*args: object) -> list[tuple[IRI, AnnotationValue]]:
         return [pair for iri in properties for pair in literals(iri, [iri])]
 
     monkeypatch.setattr(browl.overview, "fetch_annotations", fetched)
@@ -571,7 +580,7 @@ def test_well_known_first(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None
 
 def test_well_known_name_property(monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a name property that is also well known keeps its place among the name properties."""
-    app = make_app(NAME_PROPERTIES=["rdfs:label", "dc:title", "skos:prefLabel"])
+    app = make_app(settings={"NAME_PROPERTIES": ["rdfs:label", "dc:title", "skos:prefLabel"]})
     pref_label = "http://www.w3.org/2004/02/skos/core#prefLabel"
     extra = f"{EX}aaa"
     properties = [extra, f"{DC}contributor", f"{DCTERMS}title", pref_label, f"{DC}title"]

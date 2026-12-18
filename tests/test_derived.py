@@ -29,6 +29,7 @@ from browl.derived import (
     remove_others,
 )
 from browl.enums import EntityType, Reasoner
+from browl.rdf import IRI
 
 COLUMNS = {
     "build_key": [("component", "TEXT", 1, 1), ("key", "TEXT", 1, 0)],
@@ -174,8 +175,8 @@ def meta(generation: int) -> Meta:
         generation=generation,
         reasoner=Reasoner.ELK,
         loaded_at=datetime(2026, 11, 17, 12, 30, tzinfo=UTC),
-        ontology_iri="http://example.org/onto",
-        version_iri="http://example.org/onto/1.0",
+        ontology_iri=IRI("http://example.org/onto"),
+        version_iri=IRI("http://example.org/onto/1.0"),
         title="Onto",
         version_info="1.0-dev",
     )
@@ -226,8 +227,8 @@ def test_entities_with_iri(tmp_path: Path) -> None:
         )
     with closing(connect(tmp_path, 1, KEYS)) as connection:
         assert entities_with_iri(connection, "urn:x:p") == [
-            Entity(2, "urn:x:p", EntityType.CLASS, "/_browl/iri?iri=urn%3Ax%3Ap", None),
-            Entity(1, "urn:x:p", EntityType.OBJECT_PROPERTY, "/_browl/iri?iri=urn%3Ax%3Ap", None),
+            Entity(2, IRI("urn:x:p"), EntityType.CLASS, "/_browl/iri?iri=urn%3Ax%3Ap", None),
+            Entity(1, IRI("urn:x:p"), EntityType.OBJECT_PROPERTY, "/_browl/iri?iri=urn%3Ax%3Ap", None),
         ]
         assert entities_with_iri(connection, "urn:x:nothing") == []
 

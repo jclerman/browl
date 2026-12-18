@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import CodeType, SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pydantic import Secret, SecretBytes, SecretStr
@@ -36,6 +36,7 @@ from browl.precache.core import Hook, PreCacheContext, hook
 from browl.precache.keys import Closure, build_keys, closure, code_digest
 from browl.precache.stage import HOOKS, build, on_thread
 from browl.precache.usage_table import Progress, fill_usage_table
+from browl.rdf import IRI
 from browl.settings import Settings
 from browl.usage_tables import build_file
 from tests.helpers import LOADED_AT, fuseki, make_settings, serial
@@ -334,7 +335,7 @@ def test_build_keys_independent_of_process(data_dir: Path, tmp_path: Path) -> No
 def test_keys_follow_settings(settings: Settings, overrides: dict[str, object], changed: set[str]) -> None:
     """Check that a setting changes the key of each component that declares it, and only those."""
     before = build_keys(settings, HOOKS)
-    after = build_keys(make_settings(**overrides), HOOKS)
+    after = build_keys(make_settings(overrides), HOOKS)
     assert {component for component in before if before[component] != after[component]} == changed
 
 
@@ -399,6 +400,9 @@ class RecordingSettings:
 
     Anything but a field, such as `model_dump`, `__dict__` (it has slots, so `__dict__` goes through `__getattr__`) or
     iteration, could read every field unrecorded, so it's recorded in `bulk` instead.
+
+    It stands in for `Settings` by passing reads on, so it isn't one: an `isinstance` check, and special methods such as
+    `==` and `repr`, which Python looks up on the class rather than through `__getattr__`, don't see through it.
 
     Attributes:
         read: The names of the fields read.
@@ -512,12 +516,12 @@ def uncovered(
 def traced_job(settings: Settings) -> tuple[JobContext, RecordingSettings]:
     """Return a job whose settings record what's read, and those settings."""
     recording = RecordingSettings(settings)
-    job: Any = JobContext(
+    job = JobContext(
         1,
-        recording,
+        cast(Settings, recording),  # a stand-in: see RecordingSettings
         Reasoner.ELK,
         imports=[ImportResult(f"{EX}i", triples=1)],
-        started_at=LOADED_AT,  # type: ignore[arg-type]
+        started_at=LOADED_AT,
     )
     return job, recording
 
@@ -541,7 +545,7 @@ async def test_hook_key_covers_hook(settings: Settings, index: int) -> None:
     The hooks before it run first, untraced, as it may read their tables.
     """
     job, recording = traced_job(settings)
-    meta = Meta(1, Reasoner.ELK, LOADED_AT, ontology_iri=f"{EX}onto")
+    meta = Meta(1, Reasoner.ELK, LOADED_AT, ontology_iri=IRI(f"{EX}onto"))
     traced = HOOKS[index]
     async with fuseki() as http, build(settings.data_dir, meta, build_keys(settings, HOOKS)) as db:
         context = PreCacheContext(job, FusekiClient(http), dataset_name(1), db)
@@ -559,7 +563,7 @@ async def test_hook_key_covers_hook(settings: Settings, index: int) -> None:
 async def test_usage_table_key_covers_build(settings: Settings) -> None:
     """Check that the usage table's key covers the code its build runs and the files it opens; it reads no settings."""
     job, recording = traced_job(settings)
-    meta = Meta(1, Reasoner.ELK, LOADED_AT, ontology_iri=f"{EX}onto")
+    meta = Meta(1, Reasoner.ELK, LOADED_AT, ontology_iri=IRI(f"{EX}onto"))
     async with fuseki() as http:
         async with build(settings.data_dir, meta, build_keys(settings, HOOKS)) as db:
             context = PreCacheContext(job, FusekiClient(http), dataset_name(1), db)

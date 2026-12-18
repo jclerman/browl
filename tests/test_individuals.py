@@ -1,6 +1,7 @@
 """Tests for the Individuals tab on class pages and the list of every named individual (U-18, P-48)."""
 
 import re
+import sqlite3
 import urllib.parse
 from collections.abc import Callable, Iterator
 from contextlib import closing
@@ -85,8 +86,8 @@ def run(
     """Run a load job whose derived database holds the entities, with `NAMES` and the types."""
     stage = derived_stage(entities, f"{EX}onto", "Onto", names=NAMES, types=types)
     app.state.jobs.register(JobStage.PRE_CACHING, stage)
-    client.portal.call(app.state.jobs.start)
-    client.portal.call(app.state.jobs.wait)
+    client.call(app.state.jobs.start)
+    client.call(app.state.jobs.wait)
 
 
 @pytest.fixture
@@ -110,6 +111,7 @@ def lines(page: str) -> list[str]:
 
 def members(app: FastAPI, class_iri: str | None) -> list[tuple[int, str, int | None, int]]:
     """Return a class's `member` rows, or the stand-in's for None: (position, individual, type index, count)."""
+    params: tuple[int] | tuple[str]
     with closing(connect(app.state.settings, 1)) as connection:
         if class_iri is None:
             where, params = "m.class = ?", (ALL_INDIVIDUALS,)
@@ -298,7 +300,7 @@ def test_count_read_once(client: TestClient, monkeypatch: pytest.MonkeyPatch) ->
     """Check that a page of a class's tab reads its member count once, as does the fallback route."""
     counted: list[int] = []
 
-    def member_count(connection: object, class_id: int) -> int:
+    def member_count(connection: sqlite3.Connection, class_id: int) -> int:
         counted.append(class_id)
         return count(connection, class_id)
 
@@ -353,7 +355,7 @@ def test_hash_pages_past_last_not_cached(monkeypatch: pytest.MonkeyPatch) -> Non
     So a crawler walking `page=` doesn't fill the page cache.
     """
     monkeypatch.setattr(browl.individuals, "PAGE_MEMBERS", 1)
-    app = make_app(PAGE_CACHE_SIZE=10)
+    app = make_app(settings={"PAGE_CACHE_SIZE": 10})
     with TestClient(app) as client:
         run(client, app, entities=HASHED, types=HASHED_TYPES)
         for page in ("2", "3", "4"):

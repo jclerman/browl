@@ -68,12 +68,12 @@ SAME_SITE = {"Sec-Fetch-Site": "same-origin"}
 EX = "http://example.org/"
 SUB_CLASS = f"{RDFS}subClassOf"
 EQUIVALENT = "http://www.w3.org/2002/07/owl#equivalentClass"
-LABEL = f"{RDFS}label"
+LABEL = IRI(f"{RDFS}label")
 OPENAPI_SNAPSHOT = Path(__file__).parent / "data" / "api-openapi.json"
 """The API's OpenAPI schema as `api/v1/openapi.json` serves it, but its version; `test_openapi_snapshot` checks it."""
 UPDATE_SNAPSHOT = "UPDATE_API_SNAPSHOT"
 """Set to 1 to have `test_openapi_snapshot` write the served schema to `OPENAPI_SNAPSHOT` rather than check it."""
-HASH = f"{EX}vocab#H"
+HASH = IRI(f"{EX}vocab#H")
 """A hash IRI, at /vocab#H."""
 SHARED = ("http://other.org/y", "https://other.org/y")
 """The `http` and `https` forms of an IRI, which share the URL /other.org/y."""
@@ -104,9 +104,9 @@ def kebab(name: str) -> str:
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", name).replace("_", "-").lower()
 
 
-def ex(name: str) -> str:
+def ex(name: str) -> IRI:
     """Return the IRI of a name in `EX`."""
-    return f"{EX}{name}"
+    return IRI(f"{EX}{name}")
 
 
 ENTITIES = [
@@ -135,7 +135,7 @@ EDGES = [
     (ex("d2"), f"{RDFS}subPropertyOf", ex("d")),
     (ex("subnote"), f"{RDFS}subPropertyOf", ex("note")),
 ]
-NAMES = {
+NAMES: dict[str, tuple[str | None, str | None]] = {
     ex("Top"): ("Heart", "ex:Top"),
     ex("Left"): ("Heart wall", None),
     ex("Right"): ("Right", None),
@@ -163,8 +163,8 @@ def load(client: TestClient, app: FastAPI, deprecated: Sequence[str] = ()) -> No
     stage = derived_stage(ENTITIES, ex("onto"), "Onto", names=NAMES, edges=EDGES, annotation_values=VALUES, types=TYPES,
                            sub_properties=SUB_PROPERTIES, deprecated=deprecated)  # fmt: skip
     app.state.jobs.register(JobStage.PRE_CACHING, stage)
-    client.portal.call(app.state.jobs.start)
-    client.portal.call(app.state.jobs.wait)
+    client.call(app.state.jobs.start)
+    client.call(app.state.jobs.wait)
 
 
 @pytest.fixture
@@ -184,7 +184,7 @@ def client(app: FastAPI) -> Iterator[TestClient]:
 @pytest.fixture
 def secured(data_dir: Path) -> Iterator[TestClient]:
     """Yield a client of an app with authentication on and the ontology loaded; it doesn't follow redirects."""
-    app = make_app(**AUTH_ON)
+    app = make_app(settings=AUTH_ON)
     with TestClient(app, follow_redirects=False) as test_client:
         load(test_client, app)
         yield test_client
@@ -241,8 +241,8 @@ def test_ontology_without_iri(app: FastAPI) -> None:
     """Check that an ontology without an IRI has its metadata, without annotations, which need one."""
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(ex("A"), CLASS)]))
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         home = get(client, "ontology")
     assert home["meta"]["ontology_iri"] is None
     assert home["annotations"]["groups"] == []
@@ -520,8 +520,8 @@ def test_loading(client: TestClient, app: FastAPI, monkeypatch: pytest.MonkeyPat
 
 def test_derived_not_current(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a derived database that isn't current yet gets 503 in JSON, not the "loading" page."""
-    client.app.state.derived.close()  # type: ignore[attr-defined]
-    monkeypatch.setattr(client.app.state.derived, "keys", {"other": "keys"})  # type: ignore[attr-defined]
+    client.app.state.derived.close()
+    monkeypatch.setattr(client.app.state.derived, "keys", {"other": "keys"})
     response = client.get(f"{API}/entity", params={"iri": HASH})
     assert response.status_code == 503
     assert response.headers["Retry-After"] == str(RETRY_AFTER_S)
@@ -588,7 +588,7 @@ def test_no_cors_with_auth_off(client: TestClient) -> None:
 def test_cors_gate_and_root_path(data_dir: Path) -> None:
     """Check that the gate's 503 has the CORS header, and that under a root path, errors are JSON with it too."""
     origin = ORIGIN
-    app = make_app(**AUTH_ON)
+    app = make_app(settings=AUTH_ON)
     with TestClient(app) as client:
         sign_in(client, data_dir, "seed@example.org")
         response = client.get(f"{API}/entity", params={"iri": HASH}, headers=origin)
@@ -689,7 +689,7 @@ def test_owner_no_longer_admin(secured: TestClient, data_dir: Path) -> None:
 
 def test_former_seed_admin_tokens(data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
     """Check that startup deletes the tokens of owners no longer admins, such as a seed admin dropped from settings."""
-    with TestClient(make_app(**AUTH_ON)):  # creates the database
+    with TestClient(make_app(settings=AUTH_ON)):  # creates the database
         pass
     store = TokenStore(data_dir / STATE_DB)
     now = datetime.now(UTC)
@@ -697,7 +697,7 @@ def test_former_seed_admin_tokens(data_dir: Path, caplog: pytest.LogCaptureFixtu
     dropped, _ = store.create("former@example.org", "former", now)
     listed, _ = store.create("listed@example.org", "listed", now)
     AdminStore(data_dir / STATE_DB).add("listed@example.org", SEED, now)
-    with caplog.at_level(logging.INFO), TestClient(make_app(**AUTH_ON)):
+    with caplog.at_level(logging.INFO), TestClient(make_app(settings=AUTH_ON)):
         pass
     assert [store.find(token) is not None for token in (kept, dropped, listed)] == [True, False, True]
     assert "Deleted 1 API tokens" in caplog.text
@@ -710,7 +710,7 @@ def test_former_admin_tokens_unreadable(data_dir: Path, monkeypatch: pytest.Monk
         raise sqlite3.OperationalError("disk I/O error")
 
     monkeypatch.setattr(TokenStore, "remove_orphans", broken)
-    with TestClient(make_app(**AUTH_ON)) as client:
+    with TestClient(make_app(settings=AUTH_ON)) as client:
         assert client.get(f"{API}/info").status_code == 200
 
 
@@ -857,7 +857,7 @@ def test_server_error(overrides: dict[str, object], cors: str | None, monkeypatc
 
     monkeypatch.setattr(browl.api, "read_home", broken)
     monkeypatch.setattr(browl.app, "ping", broken)
-    app = make_app(**overrides)
+    app = make_app(settings=overrides)
     with TestClient(app, raise_server_exceptions=False) as client:
         load(client, app)
         response = client.get(f"{API}/ontology", headers=ORIGIN)
@@ -923,8 +923,8 @@ def test_undeclared_annotation_properties(app: FastAPI) -> None:
     stage = derived_stage(entities, ex("onto"), "Onto", names=names, edges=edges, undeclared=[ex("loose")])
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, stage)
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         assert get(client, "entity", iri=ex("loose"))["undeclared"] is True
         header = get(client, "entity", iri=comment)
         assert (header["name"], header["curie"], header["undeclared"]) == ("rdfs:comment", "rdfs:comment", False)
@@ -979,7 +979,7 @@ def overview(monkeypatch: pytest.MonkeyPatch) -> None:
         hash_, top = (owl.Entity(kind=EntityKind.CLASS, iri=iri) for iri in (HASH, ex("Top")))
         part = owl.Entity(kind=EntityKind.OBJECT_PROPERTY, iri=ex("p"))
         note = owl.Annotation(
-            property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{RDFS}comment"),
+            property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(f"{RDFS}comment")),
             value=owl.Literal(lexical="why", datatype=XSD_STRING),
         )
         return ReadAxioms(
@@ -996,7 +996,7 @@ def overview(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 RDF_LANG = "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString"
-XSD_STRING = "http://www.w3.org/2001/XMLSchema#string"
+XSD_STRING = IRI("http://www.w3.org/2001/XMLSchema#string")
 
 
 def test_annotations(client: TestClient, overview: None) -> None:
@@ -1074,7 +1074,7 @@ def test_annotations_iri_value(client: TestClient, monkeypatch: pytest.MonkeyPat
     """Check that an IRI-valued annotation is given by its IRI, which `entities` names."""
 
     async def annotations(*args: object) -> list[object]:
-        return [(IRI(f"{RDFS}seeAlso"), IRIValue(iri=IRI(ex("Top"))))]
+        return [(IRI(f"{RDFS}seeAlso"), IRIValue(iri=ex("Top")))]
 
     monkeypatch.setattr(browl.overview, "fetch_annotations", annotations)
     monkeypatch.setattr(browl.overview, "fetch_value_annotations", no_value_annotations)
@@ -1122,7 +1122,7 @@ def test_axioms_nary_once(client: TestClient, monkeypatch: pytest.MonkeyPatch) -
     """Check that an axiom the frame shows on several lines is in its section once, with its annotations."""
     hash_, top, other = (owl.Entity(kind=EntityKind.CLASS, iri=iri) for iri in (HASH, ex("Top"), ex("Other")))
     note = owl.Annotation(
-        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{RDFS}comment"),
+        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(f"{RDFS}comment")),
         value=owl.Literal(lexical="why", datatype=XSD_STRING),
     )
     axiom = owl.EquivalentClasses(members=(hash_, top, other), annotations=(note,))
@@ -1141,7 +1141,7 @@ def test_axioms_nary_once(client: TestClient, monkeypatch: pytest.MonkeyPatch) -
 def note(text: str) -> owl.Annotation:
     """Return an `rdfs:comment` annotation."""
     return owl.Annotation(
-        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{RDFS}comment"),
+        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=IRI(f"{RDFS}comment")),
         value=owl.Literal(lexical=text, datatype=XSD_STRING),
     )
 
@@ -1288,9 +1288,11 @@ def test_no_node(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_page_upper_bound(client: TestClient) -> None:
     """Check that a page past `MAX_PAGE` is refused, on every paged route."""
-    for route, params in [("entity/children", {"iri": ex("Top")}), ("tree/classes/roots", {}), ("individuals", {}),
-                          ("class/individuals", {"iri": ex("Top")}), ("entity/usage", {"iri": HASH}),
-                          ("search", {"q": "x"})]:  # fmt: skip
+    paged: list[tuple[str, dict[str, str]]] = [
+        ("entity/children", {"iri": ex("Top")}), ("tree/classes/roots", {}), ("individuals", {}),
+        ("class/individuals", {"iri": ex("Top")}), ("entity/usage", {"iri": HASH}), ("search", {"q": "x"}),
+    ]  # fmt: skip
+    for route, params in paged:
         assert error(client, route, 400, page=MAX_PAGE + 1, **params)[0]["loc"] == ["query", "page"]
     assert "past the last" in error(client, "individuals", 404, page=MAX_PAGE)
 
@@ -1339,8 +1341,8 @@ def usage(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
             raise PageNotFoundError(page)
         top, hash_ = (owl.Entity(kind=EntityKind.CLASS, iri=each) for each in (ex("Top"), HASH))
         axiom = owl.SubClassOf(sub=top, super=hash_)
-        group = UsageGroup(subject=IRI(ex("Top")), axioms=[axiom], usages=60)
-        links = {ex("Top"): browl.links.EntityLink(ex("Top"), "Heart", "/Top")}
+        group = UsageGroup(subject=ex("Top"), axioms=[axiom], usages=60)
+        links: dict[str, browl.links.EntityLink] = {ex("Top"): browl.links.EntityLink(ex("Top"), "Heart", "/Top")}
         return UsageTab(count=61, page=page, pages=1, groups=[group], subjects=2, links=links)
 
     monkeypatch.setattr(browl.api, "read_usage_tab", read)
@@ -1415,8 +1417,8 @@ def test_no_individuals(app: FastAPI) -> None:
     """Check that an ontology with no individuals gives an empty first page."""
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(ex("A"), CLASS)]))
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         page = get(client, "individuals")
     assert (page["total"], page["items"]) == (0, [])
 
@@ -1555,7 +1557,7 @@ def test_clear_caches(secured: TestClient, data_dir: Path, monkeypatch: pytest.M
     """Check that an admin, by session from this site or by token, clears the page cache and the failure record."""
     cleared: list[None] = []
     monkeypatch.setattr(browl.api, "clear_page_cache", lambda _: cleared.append(None))
-    failures = secured.app.state.renderer.failures  # type: ignore[attr-defined]
+    failures = secured.app.state.renderer.failures
     key = FailureKey(1, HASH, RenderPanel.OVERVIEW)
 
     def clear(headers: dict[str, str] | None = None) -> int:
@@ -1650,12 +1652,12 @@ def test_clear_caches_database_error(secured: TestClient, monkeypatch: pytest.Mo
 
 def test_search_by_curie(data_dir: Path) -> None:
     """Check that search finds an entity by its CURIE first, saying so, without a property; by its start with `all`."""
-    app = make_app(EXTRA_PREFIXES={"ex": EX})
+    app = make_app(settings={"EXTRA_PREFIXES": {"ex": EX}})
     stage = derived_stage(ENTITIES, ex("onto"), "Onto", names=NAMES, annotation_values=VALUES, curies=True)
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, stage)
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         [result] = get(client, "search", q="ex:Top")["items"]
         assert result | {"name": None} == {
             "iri": ex("Top"),

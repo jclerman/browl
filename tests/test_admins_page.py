@@ -8,7 +8,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
 
 from browl.admins import Admin, AdminStore, canonical_email, parse_email
 from browl.admins_page import MAX_FORM_BYTES
@@ -26,7 +25,7 @@ SAME_SITE = {"Sec-Fetch-Site": "same-origin"}
 @pytest.fixture
 def client(data_dir: Path) -> Iterator[TestClient]:
     """Yield a client of an app with authentication on, signed in as the seed admin; it doesn't follow redirects."""
-    with TestClient(make_app(**AUTH_ON), follow_redirects=False) as test_client:
+    with TestClient(make_app(settings=AUTH_ON), follow_redirects=False) as test_client:
         sign_in_as(test_client, data_dir, SEED)
         yield test_client
 
@@ -38,7 +37,7 @@ def sign_in_as(client: TestClient, data_dir: Path, email: str) -> None:
 
 def store(client: TestClient) -> AdminStore:
     """Return the app's admin store."""
-    app: FastAPI = client.app  # type: ignore[assignment]
+    app = client.app
     result: AdminStore = app.state.admins
     return result
 
@@ -82,7 +81,7 @@ def test_add_and_remove(client: TestClient, data_dir: Path) -> None:
 def test_survives_restart(client: TestClient, data_dir: Path) -> None:
     """Check that an admin added is still one after a restart: they're in the database on the data volume (O-9)."""
     add(client, "kept@example.org")
-    with TestClient(make_app(**AUTH_ON), follow_redirects=False) as restarted:
+    with TestClient(make_app(settings=AUTH_ON), follow_redirects=False) as restarted:
         sign_in_as(restarted, data_dir, "kept@example.org")
         assert restarted.get(UPLOAD).status_code == 200
         assert "kept@example.org" in restarted.get(ADMINS).text
@@ -139,7 +138,9 @@ def test_gmail_dots_shown_but_ignored(client: TestClient, data_dir: Path) -> Non
 
 def test_gmail_seed_dots_ignored(data_dir: Path) -> None:
     """Check that a seed admin's Gmail address is shown as configured, and matches however they sign in."""
-    with TestClient(make_app(**(AUTH_ON | {"SEED_ADMINS": ["J.Doe@gmail.com"]})), follow_redirects=False) as client:
+    with TestClient(
+        make_app(settings=AUTH_ON | {"SEED_ADMINS": ["J.Doe@gmail.com"]}), follow_redirects=False
+    ) as client:
         sign_in_as(client, data_dir, "jdoe@gmail.com")
         page = client.get(ADMINS)
         assert page.status_code == 200
@@ -235,7 +236,7 @@ def test_list_unreadable(client: TestClient, monkeypatch: pytest.MonkeyPatch) ->
 def test_list_order(data_dir: Path) -> None:
     """Check that the seed admins come first, as configured, then the admins added here, by address."""
     seeds = ["zed@example.org", "amy@example.org"]
-    with TestClient(make_app(**(AUTH_ON | {"SEED_ADMINS": seeds})), follow_redirects=False) as client:
+    with TestClient(make_app(settings=AUTH_ON | {"SEED_ADMINS": seeds}), follow_redirects=False) as client:
         sign_in_as(client, data_dir, "amy@example.org")
         for email in ["mo@example.org", "bo@example.org"]:
             add(client, email)
@@ -320,7 +321,7 @@ def test_body_capped_before_sign_in(data_dir: Path, path: str) -> None:
     """
     big = b"email=" + b"x" * MAX_FORM_BYTES
     form = {"Content-Type": "application/x-www-form-urlencoded", "Sec-Fetch-Site": "cross-site"}
-    with TestClient(make_app(**AUTH_ON), follow_redirects=False) as client:
+    with TestClient(make_app(settings=AUTH_ON), follow_redirects=False) as client:
         assert client.post(path, content=big, headers=form).status_code == 413
         assert client.post(path, content=iter([big]), headers=form).status_code == 413
         assert client.post(path, files={"f": ("f", b"x")}).status_code == 400

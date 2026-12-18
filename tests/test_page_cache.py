@@ -22,7 +22,7 @@ from browl.page_cache import MAX_CACHED_PAGE_BYTES, CachedPage, cached_page, pag
 from browl.pages import NO_LINK, PANEL_HEADERS, OntologyLink, PageFrame
 from browl.render import NoWorkerError
 from browl.usage_tab import PageNotFoundError, UsageTab
-from tests.helpers import AUTH_ON, TestClient, make_app, session_cookie
+from tests.helpers import AUTH_ON, SEED_ADMIN, TestClient, make_app, session_cookie
 from tests.test_lookup import ENTITIES, iri_link, run
 
 pytestmark = pytest.mark.usefixtures("data_dir")
@@ -35,7 +35,7 @@ INDIVIDUAL = "http://other.org/rex"
 @pytest.fixture
 def app() -> FastAPI:
     """Return an app whose page cache holds 10 pages."""
-    return make_app(PAGE_CACHE_SIZE=10)
+    return make_app(settings={"PAGE_CACHE_SIZE": 10})
 
 
 @pytest.fixture
@@ -48,7 +48,7 @@ def client(app: FastAPI) -> Iterator[TestClient]:
 
 def info(client: TestClient) -> CacheInfo:
     """Return the page cache's statistics."""
-    return client.app.state.page_cache.cache_info()  # type: ignore[attr-defined,no-any-return]
+    return client.app.state.page_cache.cache_info()
 
 
 @pytest.fixture
@@ -130,11 +130,11 @@ def test_key_parts(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_roles(data_dir: Path) -> None:
     """Check that the signed-out, a signed-in user and an admin each get their own entry, with their own frame."""
-    app = make_app(PAGE_CACHE_SIZE=10, **AUTH_ON)
+    app = make_app(settings=AUTH_ON | {"PAGE_CACHE_SIZE": 10})
     with TestClient(app) as client:
         run(client, app)
         pages = {}
-        for email in (None, "someone@example.org", AUTH_ON["SEED_ADMINS"][0]):
+        for email in (None, "someone@example.org", SEED_ADMIN):
             client.cookies.clear()
             if email is not None:
                 client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, email))
@@ -159,7 +159,7 @@ def test_generation(client: TestClient, app: FastAPI, overviews: list[str]) -> N
 
 def test_off(data_dir: Path) -> None:
     """Check that `PAGE_CACHE_SIZE=0` turns the cache off."""
-    app = make_app(PAGE_CACHE_SIZE=0)
+    app = make_app(settings={"PAGE_CACHE_SIZE": 0})
     with TestClient(app) as client:
         run(client, app)
         assert client.get(ENTITY).content == client.get(ENTITY).content
@@ -168,7 +168,7 @@ def test_off(data_dir: Path) -> None:
 
 def test_eviction(data_dir: Path, overviews: list[str]) -> None:
     """Check that the least recently used page is evicted once the cache is full."""
-    app = make_app(PAGE_CACHE_SIZE=2)
+    app = make_app(settings={"PAGE_CACHE_SIZE": 2})
     with TestClient(app) as client:
         run(client, app)
         for path in [ENTITY, "/other.org/z", ENTITY, "/other.org/café", ENTITY, "/other.org/z"]:
@@ -242,7 +242,7 @@ def test_not_cached_axioms_without_annotations(client: TestClient, monkeypatch: 
 
 def test_not_cached_individual_types(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that an individual's page whose types couldn't be read, for its column, isn't cached."""
-    app = make_app(PAGE_CACHE_SIZE=10)
+    app = make_app(settings={"PAGE_CACHE_SIZE": 10})
     with TestClient(app) as client:
         run(client, app, entities=[*ENTITIES, (INDIVIDUAL, EntityType.NAMED_INDIVIDUAL)])
         path = INDIVIDUAL.removeprefix("http:/")
@@ -257,7 +257,7 @@ def test_not_cached_individual_types(data_dir: Path, monkeypatch: pytest.MonkeyP
 
 def test_not_cached_no_worker(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a page whose axioms found no render worker free isn't cached."""
-    renderer = client.app.state.renderer  # type: ignore[attr-defined]
+    renderer = client.app.state.renderer
     monkeypatch.setattr(renderer, "entity_axioms", fail_with(NoWorkerError("no worker free")))
     assert client.get(ENTITY).status_code == 200
     assert info(client).currsize == 0
@@ -325,7 +325,7 @@ def test_not_cached_poll_past_last(client: TestClient, monkeypatch: pytest.Monke
 
 def test_not_cached_too_large(client: TestClient) -> None:
     """Check that a page over the per-page cap, with its headers, isn't kept but is counted, and one of that size is."""
-    cache = client.app.state.page_cache  # type: ignore[attr-defined]
+    cache = client.app.state.page_cache
     client.get(ENTITY)
     size = cache.currbytes
     assert size > len(client.get(ENTITY).content)
@@ -343,7 +343,7 @@ def test_not_cached_too_large(client: TestClient) -> None:
 
 def test_not_cached_gated(data_dir: Path) -> None:
     """Check that the loading page, and admin pages, aren't cached, and that an entity's page is, once loaded."""
-    app = make_app(PAGE_CACHE_SIZE=10)
+    app = make_app(settings={"PAGE_CACHE_SIZE": 10})
     with TestClient(app, follow_redirects=False) as client:
         assert client.get(ENTITY).status_code == 503  # loading
         assert client.get("/_browl/admin/upload").status_code == 200
@@ -358,8 +358,8 @@ def test_not_cached_gated(data_dir: Path) -> None:
 def test_latest_generation(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that the home page is cached apart for the latest job, as it leaves out a newer job's counts."""
     client.get("/onto")
-    jobs = client.app.state.jobs  # type: ignore[attr-defined]
-    state: JobState = client.portal.call(jobs.current)  # type: ignore[union-attr]
+    jobs = client.app.state.jobs
+    state: JobState = client.call(jobs.current)
     assert state.generation is not None
     newer = dataclasses.replace(state, generation=state.generation + 1)
 
@@ -409,7 +409,7 @@ def test_stats_route(client: TestClient) -> None:
     client.get(ENTITY)
     client.get(ENTITY)
     response = client.get("/_browl/api/v1/caches")
-    size = client.app.state.page_cache.currbytes  # type: ignore[attr-defined]
+    size = client.app.state.page_cache.currbytes
     stats = {
         "kind": "page",
         "name": "page",
@@ -432,7 +432,7 @@ def test_stats_route(client: TestClient) -> None:
 )
 def test_byte_limit(data_dir: Path, max_mb: int, maxbytes: int | None, max_page: int) -> None:
     """Check that `PAGE_CACHE_MAX_MB` limits the cache's bytes, 0 not at all, and a page to a quarter at most."""
-    cache = make_app(PAGE_CACHE_MAX_MB=max_mb).state.page_cache
+    cache = make_app(settings={"PAGE_CACHE_MAX_MB": max_mb}).state.page_cache
     assert (cache.maxbytes, cache.maxentrybytes) == (maxbytes, max_page)
 
 

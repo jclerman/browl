@@ -97,8 +97,10 @@ def test_normalize_ascii(text: str) -> None:
 def test_name_property_iris(data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
     """Name properties are expanded with the built-in and configured prefixes; repeats and non-IRIs are left out."""
     settings = make_settings(
-        NAME_PROPERTIES=["skos:prefLabel", "ex:name", "http://example.org/name", "rdfs:label", "_nope:label"],
-        EXTRA_PREFIXES={"ex": "http://example.org/"},
+        {
+            "NAME_PROPERTIES": ["skos:prefLabel", "ex:name", "http://example.org/name", "rdfs:label", "_nope:label"],
+            "EXTRA_PREFIXES": {"ex": "http://example.org/"},
+        }
     )
     assert name_property_iris(settings) == [
         "http://www.w3.org/2004/02/skos/core#prefLabel",

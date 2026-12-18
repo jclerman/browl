@@ -44,10 +44,10 @@ STARTUP_S = 10.0
 """How long the runner, started as a subprocess, gets to start serving."""
 
 
-async def sandboxed(socket: Path, script: str, **kwargs: object) -> tuple[browl.process.Completed, list[str]]:
+async def sandboxed(socket: Path, script: str, timeout_s: float = 10) -> tuple[browl.process.Completed, list[str]]:
     """Run a shell script through the sandbox, returning how it ended and its output lines."""
     lines: list[str] = []
-    completed = await run_process(["sh", "-c", script], lines.append, sandbox=socket, **{"timeout_s": 10, **kwargs})
+    completed = await run_process(["sh", "-c", script], lines.append, sandbox=socket, timeout_s=timeout_s)
     return completed, lines
 
 
@@ -494,7 +494,7 @@ async def test_robot_in_sandbox(
         f"<http://example.org/o> a owl:Ontology ; owl:imports <{site.url}/missing> .\n"
     )
     async with serve_runs(short_dir) as socket:
-        settings = make_settings(ROBOT_JAR=str(find_robot_jar()), SANDBOX_SOCKET=str(socket))
+        settings = make_settings({"ROBOT_JAR": str(find_robot_jar()), "SANDBOX_SOCKET": str(socket)})
         context = job(settings, Reasoner.ELK, path)
         with (
             caplog.at_level(logging.INFO, "browl.sandbox"),
@@ -531,7 +531,7 @@ async def test_tools_use_sandbox(
 
     monkeypatch.setattr(module, "run_process", run_process)
     with pytest.raises(StageError):
-        await call(tmp_path / "out", make_settings(SANDBOX_SOCKET="/sandbox/socket"))
+        await call(tmp_path / "out", make_settings({"SANDBOX_SOCKET": "/sandbox/socket"}))
     [kwargs] = calls
     assert kwargs["sandbox"] == Path("/sandbox/socket")
     assert kwargs["watch"] == [tmp_path / "out"]

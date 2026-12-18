@@ -14,6 +14,7 @@ from rdflib.paths import Path as PropertyPath
 from rdflib.plugins.sparql import prepareQuery, prepareUpdate
 from rdflib.plugins.sparql.algebra import traverse
 from rdflib.plugins.sparql.parser import parseQuery, parseUpdate
+from rdflib.query import ResultRow
 from rdflib.term import Variable
 
 import browl
@@ -163,8 +164,13 @@ def test_count_triples() -> None:
     default.add((a, p, b))
     default.add((b, p, c))
     dataset.graph(g).add((a, p, b))
-    rows = dataset.query((SPARQL_DIR / "count-triples.rq").read_text())
-    assert {(row[0], row[1].toPython()) for row in rows} == {(None, 2), (g, 1)}  # type: ignore[index]
+    counts = set()
+    for row in dataset.query((SPARQL_DIR / "count-triples.rq").read_text()):
+        assert isinstance(row, ResultRow)
+        graph, count = row
+        assert isinstance(count, Literal)
+        counts.add((graph, count.toPython()))
+    assert counts == {(None, 2), (g, 1)}
 
 
 E = "<http://example.org/e>"

@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 import urllib.parse
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -50,7 +50,7 @@ from browl.precache.keys import build_keys
 from browl.precache.search import search
 from browl.precache.stage import HOOKS, build, pre_cache, pre_caching_stage, rebuild, remove_previous
 from browl.precache.values import annotation_values
-from browl.rdf import RDFS
+from browl.rdf import IRI, RDFS
 from browl.settings import Settings
 from tests.conftest import DATA
 from tests.helpers import (
@@ -305,7 +305,7 @@ async def test_stage_skipped_without_ontology(settings: Settings) -> None:
                 f'<{EX}b>\t{DCTERMS_TITLE}\t"B"\t\n<{EX}a>\t{VERSION_IRI}\t<{EX}a/1>\t\n'
                 f'<{EX}c>\t{DCTERMS_TITLE}\t"C"\t\n<{EX}b>\t{VERSION_INFO}\t"b"\t\n'
             ),
-            OntologyHeader(f"{EX}a", f"{EX}a/1"),
+            OntologyHeader(IRI(f"{EX}a"), IRI(f"{EX}a/1")),
             f"declares 3 ontology IRIs; taking '{EX}a', not ['{EX}b', '{EX}c']",
         ),
         (
@@ -313,7 +313,7 @@ async def test_stage_skipped_without_ontology(settings: Settings) -> None:
                 f"<{ONTOLOGY}>\t{VERSION_IRI}\t<{EX}v2>\t\n<{ONTOLOGY}>\t{VERSION_IRI}\t<{EX}v1>\t\n"
                 f'<{ONTOLOGY}>\t{VERSION_IRI}\t"v0"\t\n'
             ),
-            OntologyHeader(ONTOLOGY, f"{EX}v1"),
+            OntologyHeader(ONTOLOGY, IRI(f"{EX}v1")),
             "several version IRIs",
         ),
         (
@@ -394,7 +394,7 @@ async def test_ontology_header_limits(
     rows = "".join(f"<{EX}{name}>\t\t\t\n" for name in "dcba")
     async with fuseki(f"{HEADER}{rows}{END}") as http:
         with caplog.at_level(logging.WARNING, logger="browl.precache"):
-            assert await ontology_header(FusekiClient(http), "gen-1", settings) == OntologyHeader(f"{EX}a")
+            assert await ontology_header(FusekiClient(http), "gen-1", settings) == OntologyHeader(IRI(f"{EX}a"))
     assert f"declares 4 ontology IRIs; taking '{EX}a', not ['{EX}b', '{EX}c'] …" in caplog.text
     async with fuseki(f"{HEADER}{rows}<{EX}e>\t\t\t\n{END}") as http:
         with pytest.raises(StageError, match=r"^the ontology header query returned more than 4 rows$"):
@@ -405,7 +405,7 @@ async def test_ontology_header_query(data_dir: Path, caplog: pytest.LogCaptureFi
     """Check that the query asks for the titles and the configured name properties, expanded, but no non-IRIs."""
     queries: list[str] = []
     names = ["skos:prefLabel", "ex:name", "dc:title", "_nope:label"]
-    settings = make_settings(NAME_PROPERTIES=names, EXTRA_PREFIXES={"ex": EX})
+    settings = make_settings({"NAME_PROPERTIES": names, "EXTRA_PREFIXES": {"ex": EX}})
     async with fuseki(queries=queries) as http:
         await ontology_header(FusekiClient(http), "gen-1", settings)
     [listed] = [node.other for node in algebra_nodes(queries[0], "RelationalExpression") if node.op == "IN"]
@@ -545,7 +545,7 @@ async def test_runner_cleanup_after_ready(settings: Settings) -> None:
             raise SparqlError("Fuseki answered 500: boom")
 
     async with fuseki() as http:
-        stages = {
+        stages: dict[JobStage, Callable[[JobContext], Awaitable[None]]] = {
             JobStage.IMPORTS: upload_stage,
             JobStage.PRE_CACHING: functools.partial(pre_caching_stage, http=http, hooks=[flaky]),
         }
@@ -728,7 +728,10 @@ async def test_ontology_header_on_real_fuseki(fuseki_url: str, settings: Setting
 """
     async with httpx2.AsyncClient(base_url=fuseki_url, timeout=60) as http:
         name = dataset_name(await new_dataset(http))
-        datasets = [(name, [(None, own), (f"{EX}a-imported", imported)]), (f"{name}-radlex", [(None, radlex)])]
+        datasets: list[tuple[str, list[tuple[str | None, str]]]] = [
+            (name, [(None, own), (f"{EX}a-imported", imported)]),
+            (f"{name}-radlex", [(None, radlex)]),
+        ]
         try:
             for dataset, graphs in datasets:
                 if dataset != name:  # new_dataset made that one
@@ -744,10 +747,10 @@ async def test_ontology_header_on_real_fuseki(fuseki_url: str, settings: Setting
                     response.raise_for_status()
             sparql = FusekiClient(http)
             assert await ontology_header(sparql, name, settings) == OntologyHeader(
-                f"{EX}main", f"{EX}main/1", "Main", "1.0"
+                IRI(f"{EX}main"), IRI(f"{EX}main/1"), "Main", "1.0"
             )
             header = await ontology_header(sparql, f"{name}-radlex", settings)
-            assert header == OntologyHeader("http://radlex.org/RID/", None, "RadLex radiology ontology", "4.4-dev")
+            assert header == OntologyHeader(IRI("http://radlex.org/RID/"), None, "RadLex radiology ontology", "4.4-dev")
         finally:
             for dataset, _ in datasets:
                 await http.delete(f"/$/datasets/{dataset}")
@@ -856,7 +859,7 @@ def stale_schema(settings: Settings) -> None:
         pytest.param(stale_schema, id="stale schema"),
         pytest.param(lambda settings: make_previous(settings, 1), id="other generation"),
         pytest.param(
-            lambda settings: make_previous(make_settings(BASE_URL="http://example.com/"), 2), id="other base url"
+            lambda settings: make_previous(make_settings({"BASE_URL": "http://example.com/"}), 2), id="other base url"
         ),
     ],
 )
@@ -874,8 +877,7 @@ def test_restart_rebuilds(settings: Settings, prepare: Callable[[Settings], obje
         assert (response.status_code, response.headers["Retry-After"]) == (503, str(RETRY_AFTER_S))
         assert '<span class="step-label">Pre-Caching</span>' in status(client)
         fuseki.released.set()
-        assert client.portal is not None
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.wait)
         state = app.state.jobs.state
         assert (state.generation, state.stage, state.ready_generation, state.started_at) == (
             2,
@@ -916,8 +918,7 @@ def test_restart_rebuild_keeps_prefixes(
         path.write_text(upload)
     app = restart(StubFuseki())
     with TestClient(app) as client:
-        assert client.portal is not None
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.wait)
     assert JobStore(settings.data_dir / STATE_DB).read().prefixes == expected
     with closing(connect(settings, 2)) as connection:
         assert connection.execute("SELECT curie FROM entity WHERE iri = ?", (f"{EX}onto#A",)).fetchone() == (
@@ -932,8 +933,7 @@ def test_restart_rebuild_fails(settings: Settings) -> None:
     JobStore(settings.data_dir / STATE_DB).write(READY)
     app = restart(StubFuseki(status=500))
     with TestClient(app) as client:
-        assert client.portal is not None
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.wait)
         response = client.get("/probe")
         assert response.status_code == 503 and "<h1>Not available</h1>" in response.text
         assert "<strong>Pre-Caching Failed</strong>: rebuilding after a restart: pre-caching query" in (status(client))
@@ -1392,16 +1392,14 @@ def test_restart_builds_usage_table(settings: Settings) -> None:
     fuseki = StubFuseki()
     app = make_app(fuseki.transport, real_stages=True, usage_tables=True)
     with TestClient(app) as client:
-        assert client.portal is not None
-        client.portal.call(app.state.usage_tables.wait)
+        client.call(app.state.usage_tables.wait)
         assert usage_tables.is_current(settings.data_dir, 2, app.state.usage_tables.key)
     assert fuseki.requests == [f"/{dataset_name(2)}/sparql"] * 2  # the count and the scan
     assert usage_files(settings) == ["2.sqlite3"]
     again = StubFuseki()
     app = make_app(again.transport, real_stages=True, usage_tables=True)
     with TestClient(app) as client:
-        assert client.portal is not None
-        client.portal.call(app.state.usage_tables.wait)
+        client.call(app.state.usage_tables.wait)
     assert again.requests == []
 
 
@@ -1411,9 +1409,8 @@ def test_restart_rebuild_then_usage_table(settings: Settings) -> None:
     fuseki = StubFuseki()
     app = make_app(fuseki.transport, real_stages=True, usage_tables=True)
     with TestClient(app) as client:
-        assert client.portal is not None
-        client.portal.call(app.state.jobs.wait)
-        client.portal.call(app.state.usage_tables.wait)
+        client.call(app.state.jobs.wait)
+        client.call(app.state.usage_tables.wait)
         assert usage_tables.is_current(settings.data_dir, 2, app.state.usage_tables.key)
     assert fuseki.requests[-2:] == [f"/{dataset_name(2)}/sparql"] * 2
 
@@ -1426,7 +1423,7 @@ def test_restart_without_ready_generation(settings: Settings) -> None:
         assert not app.state.usage_tables.building(2)
     JobStore(settings.data_dir / STATE_DB).write(READY)
     with TestClient(make_app(fuseki.transport, usage_tables=True)) as client:
-        assert not client.app.state.usage_tables.building(2)  # type: ignore[attr-defined]
+        assert not client.app.state.usage_tables.building(2)
     assert fuseki.requests == []
     assert usage_files(settings) == []
 
@@ -1436,13 +1433,12 @@ def test_ready_job_builds_usage_table(settings: Settings) -> None:
     fuseki = StubFuseki()
     app = make_app(fuseki.transport, usage_tables=True)
     with TestClient(app) as client:
-        assert client.portal is not None
         jobs = app.state.jobs
         jobs.register(JobStage.PRE_CACHING, functools.partial(pre_cache, http=app.state.fuseki_http))
         for _ in range(2):
-            client.portal.call(jobs.start)
-            client.portal.call(jobs.wait)
-        client.portal.call(app.state.usage_tables.wait)
+            client.call(jobs.start)
+            client.call(jobs.wait)
+        client.call(app.state.usage_tables.wait)
         generation = jobs.state.ready_generation
         assert usage_tables.is_current(settings.data_dir, generation, app.state.usage_tables.key)
     assert usage_files(settings) == [f"{generation}.sqlite3"]

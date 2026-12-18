@@ -32,7 +32,7 @@ from browl.fuseki import CONSTRUCT_MAX_BYTES, FusekiClient, filled_query
 from browl.links import EntityLink
 from browl.nesting import annotation_sources
 from browl.pages import templates
-from browl.rdf import IRI, OWL, RDF, RDFS, XSD, BlankNode, Literal
+from browl.rdf import IRI, OWL, RDF, RDFS, XSD, BlankNode, Literal, Term
 from tests.helpers import TestClient, boxed, derived_stage, fills, fuseki_dataset, make_app, ontology_ntriples
 
 NS = "http://example.org/axioms#"
@@ -206,11 +206,11 @@ def test_deep_conversion() -> None:
 # The annotations panel's (`browl.annotations.value_annotations`).
 
 
-def rows(*triples: tuple[str, str, str, str, str, object]) -> list[tuple[object, ...]]:
+def rows(*triples: tuple[str, str, str, str | Literal, str, str | Literal]) -> list[tuple[Term, ...]]:
     """Return the query's rows: node, its source, property and target, an annotation's property and value."""
 
-    def term(text: object) -> object:
-        if not isinstance(text, str):
+    def term(text: str | Literal) -> Term:
+        if isinstance(text, Literal):
             return text
         return BlankNode(text[2:]) if text.startswith("_:") else IRI(text)
 
@@ -309,7 +309,7 @@ async def test_fetch(fuseki_url: str, dataset: str) -> None:
     rein = LiteralValue(lexical="rein", datatype=IRI(f"{RDF}langString"), language="fr")
     assert found[COMMENT, rein] == (note("en français"),)
     see_also = found[IRI(f"{RDFS}seeAlso"), IRIValue(iri=BLADDER)]
-    assert [(each.property.iri, each.value) for each in see_also] == [(REMARK, owl.IRIReference(iri=f"{NS}Organ"))]
+    assert [(each.property.iri, each.value) for each in see_also] == [(REMARK, owl.IRIReference(iri=IRI(f"{NS}Organ")))]
 
 
 @pytest.mark.anyio
@@ -514,11 +514,11 @@ def link(name: str) -> str:
 def overviews(dataset: str, fuseki_url: str, monkeypatch: pytest.MonkeyPatch, *fragments: str) -> list[str]:
     """Return the Overview of each test class, by its IRI's fragment, from the store, checking each is served."""
     monkeypatch.setattr(browl.overview, "dataset_name", lambda generation: dataset)
-    app = make_app(FUSEKI_URL=fuseki_url)
+    app = make_app(settings={"FUSEKI_URL": fuseki_url})
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(ENTITIES, names=NAMES))
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         pages = [
             client.get("/_browl/hash", params={"path": "/axioms", "fragment": fragment, "panel": "1"})
             for fragment in fragments
@@ -566,11 +566,11 @@ def test_any_uri_page(data_dir: Path, dataset: str, fuseki_url: str, monkeypatch
     axioms API's `entities` has none of their IRIs: they're data values, not references to entities.
     """
     monkeypatch.setattr(browl.overview, "dataset_name", lambda generation: dataset)
-    app = make_app(FUSEKI_URL=fuseki_url)
+    app = make_app(settings={"FUSEKI_URL": fuseki_url})
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(ENTITIES, names=NAMES))
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         page = client.get("/_browl/hash", params={"path": "/axioms", "fragment": "Heart", "panel": "1"}).text
         served = client.get("/_browl/api/v1/entity/axioms", params={"iri": f"{NS}Heart"}).json()
     web = '<a href="https://example.org/heart" rel="nofollow noreferrer"><code dir="ltr">https://example.org/heart</code></a>'
@@ -636,9 +636,12 @@ def test_left_out_notes() -> None:
     """Check each panel's note when its axiom annotations are left out, too many or failed."""
     panel = '{% from "annotations.html" import annotation_list %}{{ annotation_list(panel, {}) }}'
     group = browl.annotations.AnnotationGroup(property=NOTE, values=(IRIValue(iri=BLADDER),))
-    a, b = (owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}{name}") for name in "AB")
+    a, b = (owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{NS}{name}")) for name in "AB")
     lines = frames.frame_groups([owl.SubClassOf(sub=a, super=b)], a.iri, [], str)
-    for left_out, text in [("too_many", "are too many to show here"), ("failed", "can't be shown just now")]:
+    for left_out, text in [
+        (AnnotationsLeftOut.TOO_MANY, "are too many to show here"),
+        (AnnotationsLeftOut.FAILED, "can't be shown just now"),
+    ]:
         shown = render(panel, panel=browl.overview.AnnotationsPanel(groups=[group], annotations_left_out=left_out))
         assert f"These annotations' own annotations {text}." in shown
         axioms_panel = browl.overview.AxiomsPanel(groups=lines, annotations_left_out=left_out)
@@ -667,7 +670,7 @@ def test_rendering() -> None:
 
 def test_merged_equivalents() -> None:
     """Check that an equivalent stated by two axioms, each annotated, is one line with both annotations, each once."""
-    a, b, c = (owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}{name}") for name in "ABC")
+    a, b, c = (owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{NS}{name}")) for name in "ABC")
     two = owl.EquivalentClasses(members=(a, b), annotations=(note("one"), note("both")))
     three = owl.EquivalentClasses(members=(a, b, c), annotations=(note("both"), note("three")))
     [group] = frames.frame_groups([two, three], a.iri, [], str)
@@ -680,7 +683,7 @@ def test_merged_equivalents() -> None:
 
 def test_merged_line_rendered() -> None:
     """Check that a merged frame line shows both its axioms' annotations, each once, in one box per property."""
-    a, b = (owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}{name}") for name in "AB")
+    a, b = (owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{NS}{name}")) for name in "AB")
     one = owl.EquivalentClasses(members=(a, b), annotations=(note("one"), note("both")))
     two = owl.EquivalentClasses(members=(b, a), annotations=(note("both"), note("two")))
     axioms_panel = browl.overview.AxiomsPanel(groups=frames.frame_groups([one, two], a.iri, [], str))
@@ -694,9 +697,9 @@ def test_merged_line_rendered() -> None:
 
 def test_broken_line_rendered() -> None:
     """Check that a frame line broken across lines escapes its literals, its annotations' box on its last line."""
-    a, b = (owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}{name}") for name in "AB")
-    p = owl.Entity(kind=EntityKind.OBJECT_PROPERTY, iri=f"{NS}p")
-    d = owl.Entity(kind=EntityKind.DATA_PROPERTY, iri=f"{NS}d")
+    a, b = (owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{NS}{name}")) for name in "AB")
+    p = owl.Entity(kind=EntityKind.OBJECT_PROPERTY, iri=IRI(f"{NS}p"))
+    d = owl.Entity(kind=EntityKind.DATA_PROPERTY, iri=IRI(f"{NS}d"))
     hostile = "</bdi><img src=x onerror=alert(1)>"
     filler = owl.ObjectUnionOf(operands=(b, owl.DataHasValue(property=d, filler=owl_literal(hostile))))
     super_ = owl.ObjectIntersectionOf(operands=(b, owl.ObjectSomeValuesFrom(property=p, filler=filler)))
@@ -740,7 +743,7 @@ def test_json() -> None:
     panel = browl.overview.AnnotationsPanel(groups=[group])
     adapter = TypeAdapter(browl.overview.AnnotationsPanel)
     assert adapter.validate_json(adapter.dump_json(panel)) == panel
-    a, b = (owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}{name}") for name in "AB")
+    a, b = (owl.Entity(kind=EntityKind.CLASS, iri=IRI(f"{NS}{name}")) for name in "AB")
     groups = frames.frame_groups([owl.SubClassOf(sub=a, super=b, annotations=(note("x"),))], a.iri, [], str)
     axioms_panel = browl.overview.AxiomsPanel(groups=groups)
     axioms_adapter = TypeAdapter(browl.overview.AxiomsPanel)

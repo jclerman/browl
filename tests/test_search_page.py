@@ -7,6 +7,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from typing import NamedTuple
 
+import httpx2
 import pytest
 from fastapi import FastAPI
 
@@ -14,6 +15,7 @@ from browl import search, search_page
 from browl.derived import NotCurrentError
 from browl.enums import EntityType, SearchMatchedBy
 from browl.pages import MAX_NAME_CHARS
+from browl.rdf import IRI
 from browl.search import MAX_QUERY_CHARS, SearchHit, SearchQuery, SearchResults
 from browl.search_page import (
     COUNT_TO,
@@ -113,7 +115,7 @@ def search_stage(deprecated: Sequence[str] = ()) -> object:
 @pytest.fixture
 def app() -> FastAPI:
     """Return an app that searches labels, then exact synonyms."""
-    return make_app(NAME_PROPERTIES=["rdfs:label", SYNONYM])
+    return make_app(settings={"NAME_PROPERTIES": ["rdfs:label", SYNONYM]})
 
 
 @pytest.fixture
@@ -221,9 +223,14 @@ def suggest(client: TestClient, text: str) -> Hits:
     return Hits(response.text)
 
 
-def results(client: TestClient, params: list[tuple[str, str]]) -> Hits:
+def fetch(client: TestClient, params: Sequence[tuple[str, str]], *, follow_redirects: bool = True) -> httpx2.Response:
+    """Get the search page with these query parameters, in order and repeated as given."""
+    return client.get(SEARCH, params=tuple(params), follow_redirects=follow_redirects)
+
+
+def results(client: TestClient, params: Sequence[tuple[str, str]]) -> Hits:
     """Return the full results page's hits, checking that it's served."""
-    response = client.get(SEARCH, params=params)
+    response = fetch(client, params)
     assert response.status_code == 200, response.text
     assert '<meta name="robots" content="noindex">' in response.text
     return Hits(response.text)
@@ -456,7 +463,7 @@ def test_filters_shown_checked(client: TestClient) -> None:
     """Check that the form shows the filters the URL asks for, each once, and labels name properties as it should."""
     params = [("q", "a"), ("type", "class"), ("type", "object_property"), ("type", "class")]
     params += [("property", SYNONYM), ("property", LABEL), ("values", "direct")]
-    text = client.get(SEARCH, params=params).text
+    text = fetch(client, params).text
     assert Checked(text).checked == [
         ("type", "class"),
         ("type", "object_property"),
@@ -481,7 +488,9 @@ def test_property_labelled_as_set() -> None:
 
     Its IRI is in two prefixes' namespaces, so a CURIE made from them could differ from the setting's.
     """
-    app = make_app(NAME_PROPERTIES=["rdfs:label", "exa:name"], EXTRA_PREFIXES={"ex": EX, "exa": f"{EX}a/"})
+    app = make_app(
+        settings={"NAME_PROPERTIES": ["rdfs:label", "exa:name"], "EXTRA_PREFIXES": {"ex": EX, "exa": f"{EX}a/"}}
+    )
     stage = derived_stage([(ex("a"), EntityType.CLASS)], annotation_values=[(ex("a"), f"{EX}a/name", "a", None)])
     with loaded(app, stage) as client:
         text = client.get(SEARCH, params={"q": "a"}).text
@@ -497,7 +506,7 @@ def test_paging(client: TestClient) -> None:
     assert "Previous page" not in links
     params = urllib.parse.parse_qsl(urllib.parse.urlsplit(links["Next page"]).query)
     assert params == [("q", "item"), ("type", "class"), ("values", "direct"), ("page", "2")]
-    response = client.get(SEARCH, params=params)
+    response = fetch(client, params)
     assert re.search(rf"Showing {PAGE_SIZE + 1}–{MANY} of\s+{MANY}<", response.text)
     second = Hits(response.text)
     assert [hit.name for hit in second.hits] == [f"item {n:03}" for n in range(PAGE_SIZE, MANY)]
@@ -512,7 +521,7 @@ def test_paging(client: TestClient) -> None:
 def test_no_results_note(client: TestClient, text: str, page: int | None, note: str) -> None:
     """Check that a page with no results says there are none, or past the last page, no more, without a pager."""
     params = [("q", text)] + ([("page", str(page))] if page else [])
-    response = client.get(SEARCH, params=params)
+    response = fetch(client, params)
     assert Hits(response.text).hits == []
     assert f'<p class="note">{note}</p>' in response.text
     assert '<nav class="pager"' not in response.text
@@ -542,7 +551,7 @@ def test_filters_in_fixed_order(client: TestClient) -> None:
 )
 def test_first_page_redirected(client: TestClient, params: list[tuple[str, str]], location: str) -> None:
     """Check that `page=1` is redirected to the first page's URL, without it, so each page has one URL."""
-    response = client.get(SEARCH, params=params, follow_redirects=False)
+    response = fetch(client, params, follow_redirects=False)
     assert response.status_code == 301
     assert response.headers["Location"] == location
 
@@ -626,7 +635,7 @@ def test_only_results_page_counts(
 
     monkeypatch.setattr(app.state.search, "search", spy)
     params = [("q", "item")] + ([("suggest", "1")] if suggest else [])
-    assert client.get(SEARCH, params=params).status_code == 200
+    assert fetch(client, params).status_code == 200
     assert [query.count_to for query in queries] == [count_to]
 
 
@@ -657,7 +666,7 @@ def test_only_results_page_counts(
 )
 def test_not_found(client: TestClient, params: list[tuple[str, str]]) -> None:
     """Check that a repeated or invalid parameter gets the "not found" page."""
-    assert client.get(SEARCH, params=params).status_code == 404
+    assert fetch(client, params).status_code == 404
 
 
 def test_not_current(app: FastAPI, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -851,7 +860,7 @@ def id_stage() -> object:
 @pytest.fixture
 def id_client() -> Iterator[TestClient]:
     """Yield a test client for an app with `id_stage` loaded."""
-    app = make_app(EXTRA_PREFIXES={"ex": EX, "GO": GO})
+    app = make_app(settings={"EXTRA_PREFIXES": {"ex": EX, "GO": GO}})
     with loaded(app, id_stage()) as test_client:
         yield test_client
 
@@ -916,7 +925,7 @@ def test_punned_iri_listed(id_client: TestClient) -> None:
 )
 def test_no_redirect(id_client: TestClient, params: list[tuple[str, str]]) -> None:
     """Check that the autocomplete, a CURIE's start, its prefix or local part, and other text don't open a page."""
-    assert id_client.get(SEARCH, params=params, follow_redirects=False).status_code == 200
+    assert fetch(id_client, params, follow_redirects=False).status_code == 200
 
 
 def test_results_say_how_ids_matched(id_client: TestClient) -> None:
@@ -969,7 +978,7 @@ def test_results_list_curie_words(id_client: TestClient) -> None:
 
 def test_redirect_under_root_path() -> None:
     """Check that a CURIE that names one entity opens its page under the app's root path."""
-    app = make_app(EXTRA_PREFIXES={"ex": EX, "GO": GO})
+    app = make_app(settings={"EXTRA_PREFIXES": {"ex": EX, "GO": GO}})
     with loaded(app, id_stage(), root_path="/root") as client:
         response = client.get(SEARCH, params={"q": "ex:heart"}, follow_redirects=False)
         assert (response.status_code, response.headers["Location"]) == (303, "/root/heart")
@@ -985,7 +994,7 @@ def test_redirect_reads_only_its_link(id_client: TestClient, monkeypatch: pytest
 @pytest.fixture
 def edge_client() -> Iterator[TestClient]:
     """Yield a test client for an app with a hash IRI, an IRI outside the base URL, and a prefix for the ontology."""
-    app = make_app(EXTRA_PREFIXES={"ex": EX, "onto": ex("onto"), "oth": "http://other.org/"})
+    app = make_app(settings={"EXTRA_PREFIXES": {"ex": EX, "onto": ex("onto"), "oth": "http://other.org/"}})
     entities = [(ex("doc#part"), EntityType.CLASS), ("http://other.org/thing", EntityType.CLASS)]
     stage = derived_stage([*entities, (ex("ontoHeart"), EntityType.CLASS)], ontology_iri=ex("onto"), curies=True)
     with loaded(app, stage) as test_client:
@@ -1008,7 +1017,7 @@ def test_empty_local_part_lists(edge_client: TestClient) -> None:
 
 def id_hit(by: SearchMatchedBy, exact: bool = True, iri: str = "urn:a") -> SearchHit:
     """Return a hit of one type, by what it matched by."""
-    return SearchHit(iri, (EntityType.CLASS,), "x", None, None, exact, 0, by)
+    return SearchHit(IRI(iri), (EntityType.CLASS,), "x", None, None, exact, 0, by)
 
 
 @pytest.mark.parametrize(

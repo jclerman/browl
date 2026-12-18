@@ -24,6 +24,9 @@ pytestmark = pytest.mark.usefixtures("jvm")
 ONTOLOGY = Path(__file__).parent / "data" / "axioms.ofn"
 NS = "http://example.org/axioms#"
 
+type Rendered = tuple[list[owl.AnyAxiom], dict[str, list[owl.AnyAxiom]]]
+"""The ontology's axioms, and each entity's, as `whole` returns them."""
+
 
 def kinds() -> set[str]:
     """Return every kind of OWL 2 axiom but declarations and rules, by its OWLAPI interface.
@@ -47,7 +50,7 @@ def ntriples() -> bytes:
     return bytes(out.toByteArray())
 
 
-def whole(ntriples: bytes) -> tuple[list[owl.Axiom], dict[str, list[owl.Axiom]]]:
+def whole(ntriples: bytes) -> Rendered:
     """Parse the whole ontology; return all its axioms but declarations and annotation assertions, and each entity's."""
     with owlapi.ntriples_ontology(ntriples) as ontology:
         every = [
@@ -62,7 +65,7 @@ def whole(ntriples: bytes) -> tuple[list[owl.Axiom], dict[str, list[owl.Axiom]]]
 
 
 @pytest.fixture(scope="module")
-def rendered(ntriples: bytes) -> tuple[list[owl.Axiom], dict[str, list[owl.Axiom]]]:
+def rendered(ntriples: bytes) -> Rendered:
     """Return `whole` for the test ontology."""
     return whole(ntriples)
 
@@ -417,7 +420,7 @@ def test_facets() -> None:
     assert {str(facet.getIRI()): str(facet.getSymbolicForm()) for facet in facets.values()} == owl.FACETS
 
 
-def test_every_kind(rendered: tuple[list[owl.Axiom], dict[str, list[owl.Axiom]]]) -> None:
+def test_every_kind(rendered: Rendered) -> None:
     """Check that the test ontology has every kind of axiom, each on one line."""
     every, _ = rendered
     # A rule's kind, though no `NodeType`'s; `whole` leaves out annotation assertions, as an Overview does.
@@ -427,14 +430,14 @@ def test_every_kind(rendered: tuple[list[owl.Axiom], dict[str, list[owl.Axiom]]]
         assert "\n" not in axiom.manchester
 
 
-def test_json_round_trip(rendered: tuple[list[owl.Axiom], dict[str, list[owl.Axiom]]]) -> None:
+def test_json_round_trip(rendered: Rendered) -> None:
     """Check that every axiom of the test ontology round-trips through JSON."""
     every, _ = rendered
     adapter = TypeAdapter(list[owl.AnyAxiom])
     assert adapter.validate_json(adapter.dump_json(every)) == every
 
 
-def test_closure(rendered: tuple[list[owl.Axiom], dict[str, list[owl.Axiom]]]) -> None:
+def test_closure(rendered: Rendered) -> None:
     """Check some entities' axioms: n-ary ones, general class axioms, property chains, keys, annotations stripped."""
     _, closures = rendered
 
@@ -457,7 +460,7 @@ def test_closure(rendered: tuple[list[owl.Axiom], dict[str, list[owl.Axiom]]]) -
     assert texts("Adulthood") == ["<Adulthood> EquivalentTo <http://www.w3.org/2001/XMLSchema#integer>[>= 18]"]
 
 
-def test_roles(rendered: tuple[list[owl.Axiom], dict[str, list[owl.Axiom]]]) -> None:
+def test_roles(rendered: Rendered) -> None:
     """Check axioms' roles: what each field holds, for the kinds whose functional syntax orders them otherwise."""
     _, closures = rendered
 
@@ -502,7 +505,7 @@ HOSTILE = '5 " <http://example.org/B> \u202e and'
 DATA_PROPERTY = f"<{NS}p> <{RDF}type> <http://www.w3.org/2002/07/owl#DatatypeProperty> .\n"
 
 
-def hostile_assertions() -> tuple[set[str], list[tuple[str, owl.Axiom]]]:
+def hostile_assertions() -> tuple[set[str], list[tuple[str, owl.AnyAxiom]]]:
     """Return the built-in datatypes whose literals the OWLAPI's renderer writes unquoted, and `HOSTILE` in each.
 
     The built-in datatypes are OWLAPI's `OWL2Datatype`; `HOSTILE` is in a data property assertion, for each of them and
@@ -712,7 +715,7 @@ def test_too_many(ntriples: bytes, monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(axioms.entity_axioms(ntriples, f"{NS}Cat")) == 3
 
 
-def annotated_twice() -> list[owl.Axiom]:
+def annotated_twice() -> list[owl.AnyAxiom]:
     """Return the axioms of `:Cat` in an ontology with `SubClassOf(:Cat :Animal)` with an annotation and without."""
     manager = jpype.JClass("org.semanticweb.owlapi.apibinding.OWLManager").createOWLOntologyManager()
     factory = manager.getOWLDataFactory()
@@ -766,6 +769,7 @@ def test_axiom_annotations() -> None:
     """Check that an axiom keeps its annotations, sorted, nested ones under theirs, anonymous individuals relabelled."""
     for _ in range(2):
         [axiom] = converted_annotated(ANNOTATED)
+        assert isinstance(axiom, owl.SubClassOf)
         assert axiom.manchester == f"<{NS}A> SubClassOf <{NS}B>"
         shown = [
             (owl.manchester_text(each.manchester_tokens()).replace(NS, ""), len(each.annotations))
@@ -814,7 +818,7 @@ async def test_empty_fragment(fuseki_url: str, dataset: str) -> None:
 )
 async def test_fragment_matches_whole(
     fuseki_url: str,
-    rendered: tuple[list[owl.Axiom], dict[str, list[owl.Axiom]]],
+    rendered: Rendered,
     request: pytest.FixtureRequest,
     fixture: str,
     graphs: tuple[IRI, ...],
@@ -859,11 +863,11 @@ NAMES = {
 def test_page(data_dir: Path, fuseki_url: str, dataset: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check an entity page's axioms: entity links with escaped names, keywords, other IRIs and literals as text."""
     monkeypatch.setattr(browl.overview, "dataset_name", lambda generation: dataset)
-    app = make_app(FUSEKI_URL=fuseki_url)
+    app = make_app(settings={"FUSEKI_URL": fuseki_url})
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(ENTITIES, names=NAMES))
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         page = client.get("/_browl/hash", params={"path": "/axioms", "fragment": "Heart"}).text
         person = client.get("/_browl/hash", params={"path": "/axioms", "fragment": "Person", "panel": "1"}).text
         comment = client.get("/_browl/hash", params={"path": "/axioms", "fragment": "comment", "panel": "1"}).text
@@ -939,11 +943,11 @@ INDIVIDUALS = [
 def test_individual_page(data_dir: Path, fuseki_url: str, dataset: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check an individual's frame: its sections, each property's assertions under its name, and a punned IRI's."""
     monkeypatch.setattr(browl.overview, "dataset_name", lambda generation: dataset)
-    app = make_app(FUSEKI_URL=fuseki_url)
+    app = make_app(settings={"FUSEKI_URL": fuseki_url})
     with TestClient(app) as client:
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(INDIVIDUALS))
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         pages = {
             name: client.get("/_browl/hash", params={"path": "/axioms", "fragment": name, "panel": "1"}).text
             for name in ("alice", "bob", "carol", "Dog")
@@ -1000,12 +1004,12 @@ def test_individual_column(data_dir: Path, fuseki_url: str, dataset: str, monkey
     """Check that an individual's full page reads its types from Fuseki for its column's tree."""
     monkeypatch.setattr(browl.overview, "dataset_name", lambda generation: dataset)
     monkeypatch.setattr(browl.lookup, "dataset_name", lambda generation: dataset)
-    app = make_app(FUSEKI_URL=fuseki_url)
+    app = make_app(settings={"FUSEKI_URL": fuseki_url})
     with TestClient(app) as client:
         edges = [(f"{NS}Dog", f"{RDFS}subClassOf", f"{NS}Animal")]
         app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(INDIVIDUALS, edges=edges))
-        client.portal.call(app.state.jobs.start)
-        client.portal.call(app.state.jobs.wait)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
         page = client.get("/_browl/hash", params={"path": "/axioms", "fragment": "rex"})
     assert page.status_code == 200
     column = page.text[page.text.index('<nav class="hierarchy-column"') :].split("</nav>")[0]

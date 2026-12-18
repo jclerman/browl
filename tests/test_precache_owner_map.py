@@ -1,7 +1,7 @@
 """Tests for the owner-map pre-caching hook (P-27a) on a stubbed Fuseki; tests/test_usages.py uses a real one."""
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import closing
 from pathlib import Path
 
@@ -310,12 +310,12 @@ async def test_owner_map_annotated_class_expression_assertion(settings: Settings
     assert sorted(iri for iri, _ in refs) == [B.strip("<>"), P.strip("<>")]
 
 
-class CountedEdges(set):
+class CountedEdges(set[tuple[str, str | int]]):
     """A node's edges that count how many times they're iterated."""
 
     iterations = 0
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[tuple[str, str | int]]:
         """Count an iteration, and iterate."""
         self.iterations += 1
         return super().__iter__()
@@ -341,4 +341,8 @@ def test_owner_map_reified_edges_scanned_once() -> None:
         )
     triples.children["s"] = CountedEdges({(f"{OWL}onProperty", P.strip("<>"))})
     owner_map_module._Walk(triples)
-    assert max(edges.iterations for edges in triples.children.values()) <= 4
+    iterations = []
+    for edges in triples.children.values():
+        assert isinstance(edges, CountedEdges)
+        iterations.append(edges.iterations)
+    assert max(iterations) <= 4
