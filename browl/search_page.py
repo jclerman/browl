@@ -11,7 +11,8 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 from pydantic import ValidationError
 
-from browl.derived import TYPE_LABELS, EntityType, ready_generation
+from browl.derived import TYPE_LABELS, ready_generation
+from browl.enums import EntityType, SearchMatchedBy
 from browl.links import EntityLink, read_entity_links
 from browl.names import name_properties, normalize
 from browl.pager import PAGE_PARAM, first_page_redirect, make_pager, page_count, read_page
@@ -29,12 +30,12 @@ from browl.pages import (
     single_params,
     templates,
 )
+from browl.rdf import IRI
 from browl.search import (
     MAX_OFFSET,
     MAX_QUERY_CHARS,
     SEARCH_LIMIT,
     CommonValue,
-    MatchedBy,
     SearchBackend,
     SearchHit,
     SearchProperty,
@@ -79,7 +80,7 @@ TYPE_PLURALS = {
 }
 """Each entity type's name for a count of them, as the results page's common values show it."""
 
-MATCHED_BY_LABELS = {MatchedBy.CURIE: "CURIE", MatchedBy.IRI: "IRI"}
+MATCHED_BY_LABELS = {SearchMatchedBy.CURIE: "CURIE", SearchMatchedBy.IRI: "IRI"}
 """What the results page's Property column shows for a match by CURIE or IRI (U-21)."""
 
 router = APIRouter()
@@ -163,7 +164,7 @@ class PropertyChoice:
         checked: Whether the query names it.
     """
 
-    iri: str
+    iri: IRI
     label: str
     values: int
     sub_values: int
@@ -375,7 +376,7 @@ def share(part: int, whole: int) -> str:
     return f"{percent}%" if percent else "<1%"
 
 
-def shown_common(common: Sequence[CommonValue], labels: Mapping[str, str]) -> list[ShownCommon]:
+def shown_common(common: Sequence[CommonValue], labels: Mapping[IRI, str]) -> list[ShownCommon]:
     """Return how the results page shows common values, each property by its label (`property_label`)."""
     return [
         ShownCommon(
@@ -387,7 +388,7 @@ def shown_common(common: Sequence[CommonValue], labels: Mapping[str, str]) -> li
     ]
 
 
-def _property_shown(hit: SearchHit, labels: Mapping[str, str]) -> str | None:
+def _property_shown(hit: SearchHit, labels: Mapping[IRI, str]) -> str | None:
     """Return what the results page's Property column shows for a hit: its property's label, or how else it matched."""
     if hit.property is None:
         return MATCHED_BY_LABELS[hit.by]
@@ -400,7 +401,7 @@ def named_hit(hits: Sequence[SearchHit]) -> int | None:
     None if it names none, or more than one: a punned IRI, of more than one type the query allows, or an IRI that's
     another's CURIE too.
     """
-    named = [n for n, hit in enumerate(hits) if hit.exact and hit.by is not MatchedBy.VALUE]
+    named = [n for n, hit in enumerate(hits) if hit.exact and hit.by is not SearchMatchedBy.VALUE]
     if len(named) == 1 and len(hits[named[0]].types) == 1:
         return named[0]
     return None

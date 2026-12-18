@@ -64,9 +64,9 @@ async def collect(url: str, name: str, top: int, sample: int, extra: list[str]) 
     from browl import usage_tab
     from browl.axioms import TooManyAxiomsError, fetch_fragment
     from browl.derived import DerivedReader, derived_path
+    from browl.enums import Reasoner
     from browl.fuseki import FusekiClient
     from browl.jobs import JobContext
-    from browl.jobtypes import Reasoner
     from browl.precache.keys import build_keys
     from browl.precache.stage import HOOKS, on_thread, pre_cache
     from browl.precache.usage_table import Progress, fill_usage_table

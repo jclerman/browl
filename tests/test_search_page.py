@@ -11,9 +11,10 @@ import pytest
 from fastapi import FastAPI
 
 from browl import search, search_page
-from browl.derived import EntityType, NotCurrentError
+from browl.derived import NotCurrentError
+from browl.enums import EntityType, SearchMatchedBy
 from browl.pages import MAX_NAME_CHARS
-from browl.search import MAX_QUERY_CHARS, MatchedBy, SearchHit, SearchQuery, SearchResults
+from browl.search import MAX_QUERY_CHARS, SearchHit, SearchQuery, SearchResults
 from browl.search_page import (
     COUNT_TO,
     LAST_PAGE,
@@ -1005,7 +1006,7 @@ def test_empty_local_part_lists(edge_client: TestClient) -> None:
     ]
 
 
-def id_hit(by: MatchedBy, exact: bool = True, iri: str = "urn:a") -> SearchHit:
+def id_hit(by: SearchMatchedBy, exact: bool = True, iri: str = "urn:a") -> SearchHit:
     """Return a hit of one type, by what it matched by."""
     return SearchHit(iri, (EntityType.CLASS,), "x", None, None, exact, 0, by)
 
@@ -1013,10 +1014,13 @@ def id_hit(by: MatchedBy, exact: bool = True, iri: str = "urn:a") -> SearchHit:
 @pytest.mark.parametrize(
     ("hits", "named"),
     [
-        ([id_hit(MatchedBy.CURIE), id_hit(MatchedBy.VALUE, iri="urn:b")], 0),  # a label that's the CURIE
-        ([id_hit(MatchedBy.VALUE), id_hit(MatchedBy.IRI, iri="urn:b")], 1),
-        ([id_hit(MatchedBy.IRI), id_hit(MatchedBy.CURIE, iri="urn:b")], None),  # an IRI that's another's CURIE
-        ([id_hit(MatchedBy.CURIE, exact=False)], None),
+        ([id_hit(SearchMatchedBy.CURIE), id_hit(SearchMatchedBy.VALUE, iri="urn:b")], 0),  # a label that's the CURIE
+        ([id_hit(SearchMatchedBy.VALUE), id_hit(SearchMatchedBy.IRI, iri="urn:b")], 1),
+        (
+            [id_hit(SearchMatchedBy.IRI), id_hit(SearchMatchedBy.CURIE, iri="urn:b")],
+            None,
+        ),  # an IRI that's another's CURIE
+        ([id_hit(SearchMatchedBy.CURIE, exact=False)], None),
     ],
 )
 def test_named_hit(hits: list[SearchHit], named: int | None) -> None:

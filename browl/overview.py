@@ -30,8 +30,9 @@ from browl.annotations import (
     shown_annotations,
     value_uris,
 )
-from browl.axioms import LeftOut, TooManyAxiomsError, fetch_fragment, fragment_predicates, with_declarations
-from browl.derived import DerivedReader, EntityType
+from browl.axioms import TooManyAxiomsError, fetch_fragment, fragment_predicates, with_declarations
+from browl.derived import DerivedReader
+from browl.enums import AnnotationsLeftOut, EntityType, RenderPanel
 from browl.frames import AxiomGroup, KindGroups, by_kind, frame_groups
 from browl.fuseki import SparqlError
 from browl.jobs import JobState
@@ -44,7 +45,7 @@ from browl.page_cache import not_cached
 from browl.pages import is_linkable_web_iri, links_root, read_derived, templates
 from browl.precache.core import logged_iri
 from browl.rdf import IRI, RDFSyntaxError
-from browl.render import FailureKey, Panel, Renderer, RenderError, RenderFailedError
+from browl.render import FailureKey, Renderer, RenderError, RenderFailedError
 from browl.settings import Settings
 from browl.tasks import caught, task_group
 from browl.usages import ready_store
@@ -71,7 +72,7 @@ class AnnotationsPanel(BaseModel):
 
     groups: list[AnnotationGroup] | None
     too_many: bool = False
-    annotations_left_out: LeftOut | None = None
+    annotations_left_out: AnnotationsLeftOut | None = None
 
 
 class AxiomsPanel(BaseModel):
@@ -92,7 +93,7 @@ class AxiomsPanel(BaseModel):
     groups: list[AxiomGroup] | None
     too_many: bool = False
     more_equivalents: bool = False
-    annotations_left_out: LeftOut | None = None
+    annotations_left_out: AnnotationsLeftOut | None = None
 
     def kind_groups(self) -> list[KindGroups]:
         """Return the sections under their kinds' headings, if a punned IRI has sections for several (`by_kind`)."""
@@ -186,7 +187,7 @@ class ReadAnnotations(NamedTuple):
 
     pairs: list[tuple[IRI, AnnotationValue]] | None
     too_many: bool = False
-    annotations_left_out: LeftOut | None = None
+    annotations_left_out: AnnotationsLeftOut | None = None
 
 
 class ReadAxioms(NamedTuple):
@@ -200,7 +201,7 @@ class ReadAxioms(NamedTuple):
 
     axioms: list[AnyAxiom] | None
     too_many: bool = False
-    annotations_left_out: LeftOut | None = None
+    annotations_left_out: AnnotationsLeftOut | None = None
 
 
 # Globals, so `named_iri` and the annotations' sort share one rule; this module is imported with the entity pages.
@@ -321,7 +322,7 @@ def _frame(
     connection: sqlite3.Connection,
     iri: str,
     axioms: list[AnyAxiom] | None,
-    mentioned: list[str],
+    mentioned: list[IRI],
     prefix: str,
     root: str,
     individual: bool,
@@ -363,13 +364,13 @@ async def read_annotations(request: Request, dataset: str, iri: str, graphs: tup
         logger.warning(
             "Showing the annotations of %s without their axiom annotations: %s", logged_iri(iri), annotations
         )
-        return ReadAnnotations(pairs, annotations_left_out=LeftOut.TOO_MANY)
+        return ReadAnnotations(pairs, annotations_left_out=AnnotationsLeftOut.TOO_MANY)
     if isinstance(annotations, Exception):
         logger.error(
             "Couldn't show the axiom annotations on the annotations of %s", logged_iri(iri), exc_info=annotations
         )
         not_cached()
-        return ReadAnnotations(pairs, annotations_left_out=LeftOut.FAILED)
+        return ReadAnnotations(pairs, annotations_left_out=AnnotationsLeftOut.FAILED)
     return ReadAnnotations(annotated(pairs, annotations))
 
 
@@ -413,9 +414,9 @@ def annotation_properties_kept(connection: sqlite3.Connection, read: ReadAnnotat
     return read._replace(pairs=[(property_, value) for property_, value in read.pairs if property_ in kept])
 
 
-def annotation_iris(annotations: Iterable[tuple[IRI, AnnotationValue]] | None) -> list[str]:
+def annotation_iris(annotations: Iterable[tuple[IRI, AnnotationValue]] | None) -> list[IRI]:
     """Return the IRIs annotations mention, their properties', IRI values' and axiom annotations', for their links."""
-    mentioned: list[str] = []
+    mentioned: list[IRI] = []
     for property_, value in annotations or ():
         mentioned.append(property_)
         if isinstance(value, IRIValue):
@@ -451,7 +452,7 @@ async def _read_axioms(request: Request, generation: int, iri: str, graphs: tupl
     """
     settings: Settings = request.app.state.settings
     renderer: Renderer = request.app.state.renderer
-    key = FailureKey(generation, iri, Panel.OVERVIEW)
+    key = FailureKey(generation, iri, RenderPanel.OVERVIEW)
     try:
         fragment = await fetch_fragment(
             request.app.state.sparql, dataset_name(generation), iri, graphs, max_bytes=settings.render_max_bytes
@@ -471,7 +472,7 @@ async def _read_axioms(request: Request, generation: int, iri: str, graphs: tupl
                 "Showing the axioms of %s without their annotations, which couldn't be read: %s", logged_iri(iri), error
             )
             axioms = await renderer.entity_axioms(key._replace(without_annotations=True), fragment.axioms, iri)
-            left_out = LeftOut.FAILED
+            left_out = AnnotationsLeftOut.FAILED
     except TooManyAxiomsError as error:
         logger.warning("Not showing the axioms of %s: %s", logged_iri(iri), error)
         return ReadAxioms(None, too_many=True)
@@ -483,7 +484,7 @@ async def _read_axioms(request: Request, generation: int, iri: str, graphs: tupl
         logger.exception("Couldn't show the axioms of %s", logged_iri(iri))
         not_cached()
         return ReadAxioms(None)
-    if left_out == LeftOut.FAILED:  # here, or reading the fragment (`fetch_fragment`)
+    if left_out == AnnotationsLeftOut.FAILED:  # here, or reading the fragment (`fetch_fragment`)
         not_cached()
     return ReadAxioms(axioms, annotations_left_out=left_out)
 
@@ -511,10 +512,5 @@ def read_equivalents(connection: sqlite3.Connection, iri: str) -> tuple[list[IRI
         " WHERE e.iri = ? AND e.type = ? AND o.id != e.id LIMIT ?",
         (iri, EntityType.CLASS, MAX_EQUIVALENTS + 1),
     )
-    equivalents = []
-    for (each,) in rows:
-        try:
-            equivalents.append(IRI(each))
-        except RDFSyntaxError:  # the loaders check IRIs, so it shouldn't happen; but it fails only this line
-            logger.warning("Not showing an equivalent of %s with an invalid IRI: %s", logged_iri(iri), logged_iri(each))
+    equivalents = [IRI.trusted(each) for (each,) in rows]
     return equivalents[:MAX_EQUIVALENTS], len(equivalents) > MAX_EQUIVALENTS

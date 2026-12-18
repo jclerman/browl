@@ -17,7 +17,6 @@ import re
 import shutil
 from collections.abc import AsyncGenerator, Callable
 from contextlib import AsyncExitStack, aclosing, suppress
-from enum import StrEnum
 from pathlib import Path, PureWindowsPath
 from typing import IO, Any
 
@@ -34,8 +33,9 @@ from browl.compressed import (
     is_gzipped,
     plain_path,
 )
+from browl.enums import FileSyntax, Reasoner
 from browl.jobs import JobContext, JobRunner
-from browl.jobtypes import Reasoner, StageError
+from browl.jobtypes import StageError
 from browl.outbox import OUTBOX_DIR, UPLOADS_DIR, check_regular, clear_outbox, remove_entry
 from browl.page_cache import clear_page_cache
 from browl.settings import Settings
@@ -46,24 +46,14 @@ REASONER_FIELD = "reasoner"
 FILE_FIELD = "ontology"
 
 
-class Syntax(StrEnum):
-    """What `sniff_syntax` can find a file to be; the first three are the syntaxes accepted (A-2)."""
-
-    TURTLE = "Turtle"
-    RDF_XML = "RDF/XML"
-    OFN = "OWL Functional Syntax"
-    OWL_XML = "OWL/XML"
-    COMPRESSED = "compressed"
-
-
-FORMATS = {".ttl": Syntax.TURTLE, ".rdf": Syntax.RDF_XML, ".owl": Syntax.RDF_XML, ".ofn": Syntax.OFN}
+FORMATS = {".ttl": FileSyntax.TURTLE, ".rdf": FileSyntax.RDF_XML, ".owl": FileSyntax.RDF_XML, ".ofn": FileSyntax.OFN}
 """The file name suffixes accepted, and the syntax each says; an `.owl` file is taken to be RDF/XML, as OBO's are. Each
 may be followed by `.gz` for a gzipped file."""
 
 OTHER_COMPRESSION = frozenset({".zip", ".bz2", ".xz", ".zst", ".7z", ".tgz", ".z", ".lz", ".lzma", ".br"})
 """Suffixes of compressed files other than gzip, which are refused with a hint to use gzip."""
 
-STORED_SUFFIXES = {Syntax.TURTLE: ".ttl", Syntax.RDF_XML: ".rdf", Syntax.OFN: ".ofn"}
+STORED_SUFFIXES = {FileSyntax.TURTLE: ".ttl", FileSyntax.RDF_XML: ".rdf", FileSyntax.OFN: ".ofn"}
 """The suffix a file in each accepted syntax is stored with, which tells the later stages its syntax."""
 
 GZIP_LIMIT_DIVISOR = 5
@@ -124,16 +114,16 @@ def upload_path(data_dir: Path, generation: int, suffix: str) -> Path:
     return data_dir / UPLOADS_DIR / str(generation) / f"ontology{suffix}"
 
 
-def stored_suffix(syntax: Syntax, gzipped: bool) -> str:
+def stored_suffix(syntax: FileSyntax, gzipped: bool) -> str:
     """Return the suffix a file in an accepted syntax is stored with (`STORED_SUFFIXES`), with `.gz` if it's gzipped.
 
-    >>> stored_suffix(Syntax.RDF_XML, gzipped=True)
+    >>> stored_suffix(FileSyntax.RDF_XML, gzipped=True)
     '.rdf.gz'
     """
     return STORED_SUFFIXES[syntax] + (GZIP_SUFFIX if gzipped else "")
 
 
-def stored_syntax(path: Path) -> Syntax:
+def stored_syntax(path: Path) -> FileSyntax:
     """Return the syntax a stored file's suffix names, before any `.gz` (`STORED_SUFFIXES`)."""
     return FORMATS[plain_path(path).suffix]
 
@@ -168,7 +158,7 @@ def file_sha256(path: Path) -> str:
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def file_syntax(filename: str) -> tuple[Syntax, bool]:
+def file_syntax(filename: str) -> tuple[FileSyntax, bool]:
     """Return the syntax a file's name says it's in, and whether it says it's gzipped.
 
     Raises:
@@ -263,33 +253,33 @@ def _end_of(text: str, marker: str, start: int = 0) -> int:
     return -1 if index < 0 else index + len(marker)
 
 
-def sniff_syntax(sample: bytes | bytearray) -> Syntax | None:
+def sniff_syntax(sample: bytes | bytearray) -> FileSyntax | None:
     """Return the syntax the start of a file looks like, or None if it isn't distinctive.
 
     It's a heuristic, from the first token or XML element after any comments: a file that looks right can still fail
     to parse later in the job.
     """
     if sample.startswith((b"\x1f\x8b", b"PK\x03\x04", b"BZh", b"\xfd7zXZ")):  # gzip, zip, bzip2, xz
-        return Syntax.COMPRESSED
+        return FileSyntax.COMPRESSED
     text = sample.decode("utf-8", "replace").removeprefix("\ufeff")
     while (text := text.lstrip()).startswith("#"):  # Turtle comments; the OWLAPI allows them in OWL Functional Syntax
         text = text.partition("\n")[2]
     if _OFN_START.match(text):
-        return Syntax.OFN
+        return FileSyntax.OFN
     if _TURTLE_START.match(text):
-        return Syntax.TURTLE
+        return FileSyntax.TURTLE
     if not text.startswith("<"):
         return None
     root = _XML_ROOT.match(_skip_xml_prologue(text))
     if root is None:
-        return Syntax.RDF_XML  # still in the prologue: XML, so RDF/XML is the only accepted syntax it can be
+        return FileSyntax.RDF_XML  # still in the prologue: XML, so RDF/XML is the only accepted syntax it can be
     prefix, name, attributes = root.groups()
     if name == "Ontology" and (prefix is None or "ontologyIRI" in attributes):
-        return Syntax.OWL_XML
-    return Syntax.RDF_XML
+        return FileSyntax.OWL_XML
+    return FileSyntax.RDF_XML
 
 
-def check_syntax(sample: bytes | bytearray, expected: Syntax, gzipped: bool = False) -> None:
+def check_syntax(sample: bytes | bytearray, expected: FileSyntax, gzipped: bool = False) -> None:
     """Check that the start of a file looks like the syntax its name says, and isn't compressed unless it says gzipped.
 
     A file whose start isn't distinctive passes, except as RDF/XML or OWL Functional Syntax, which must start with an
@@ -300,15 +290,15 @@ def check_syntax(sample: bytes | bytearray, expected: Syntax, gzipped: bool = Fa
             twice.
     """
     found = sniff_syntax(sample)
-    if found == expected or (found is None and expected == Syntax.TURTLE):
+    if found == expected or (found is None and expected == FileSyntax.TURTLE):
         return
-    if found == Syntax.COMPRESSED:
+    if found == FileSyntax.COMPRESSED:
         if gzipped:
             raise UploadError("the file is compressed twice; gzip the uncompressed file")
         if sample.startswith(GZIP_MAGIC):
             raise UploadError(f"the file looks gzipped, but its name doesn't end in {GZIP_SUFFIX} (e.g. .ttl.gz)")
         raise UploadError("the file looks compressed, but not with gzip; upload it uncompressed or gzipped")
-    if found == Syntax.OWL_XML:
+    if found == FileSyntax.OWL_XML:
         raise UploadError(
             "the file looks like OWL/XML, which isn't supported; convert it to RDF/XML, Turtle or OWL Functional"
             " Syntax, e.g. with ROBOT convert"
@@ -365,7 +355,7 @@ class _Upload:
         self.stack = stack
         self.settings: Settings = request.app.state.settings
         self.reasoner: Reasoner | None = None
-        self.syntax: Syntax | None = None  # the syntax the file's name says, once its part has started
+        self.syntax: FileSyntax | None = None  # the syntax the file's name says, once its part has started
         self.gunzip: Gunzip | None = None  # a gzipped file's decompression, which counts its size and hashes it
         self.sha256 = hashlib.sha256()  # the file's, as stored
         self.name: str | None = None  # the file's name, without any directory a browser sent

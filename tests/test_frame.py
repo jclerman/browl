@@ -21,8 +21,9 @@ from fastapi import FastAPI
 import browl.pages
 import browl.static
 from browl.auth import SESSION_COOKIE
-from browl.derived import EntityType, NotCurrentError
-from browl.jobs import JobContext, Stage
+from browl.derived import NotCurrentError
+from browl.enums import EntityType, JobStage
+from browl.jobs import JobContext
 from browl.pages import CONTENT_SECURITY_POLICY, MAX_NAME_CHARS, PROJECT_URL, SECURITY_HEADERS, TREES, templates
 from browl.static import IMMUTABLE, REVALIDATE, STATIC_DIR, VERSION_CHARS, VERSION_PARAM, file_version
 from tests.helpers import (
@@ -145,7 +146,7 @@ def run(
     entities: Sequence[tuple[str, EntityType]] = ENTITIES,
 ) -> None:
     """Run a load job whose derived database holds the ontology, if given, with a title, and the entities."""
-    app.state.jobs.register(Stage.PRE_CACHING, derived_stage(entities, ontology, title=title))
+    app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, ontology, title=title))
     client.portal.call(app.state.jobs.start)
     client.portal.call(app.state.jobs.wait)
 
@@ -244,7 +245,7 @@ def test_frame_on_unavailable_pages(app: FastAPI, loaded: bool) -> None:
     with TestClient(app) as client:
         if loaded:
             run(client, app)
-            app.state.jobs.register(Stage.LOADING, stall)
+            app.state.jobs.register(JobStage.LOADING, stall)
             client.portal.call(app.state.jobs.start)
         response = client.get("/onto")
         assert response.status_code == 503
@@ -516,7 +517,7 @@ def test_static_links_versioned(data_dir: Path) -> None:
             loading.set()
             await asyncio.Event().wait()
 
-        client.app.state.jobs.register(Stage.LOADING, forever)  # type: ignore[attr-defined]
+        client.app.state.jobs.register(JobStage.LOADING, forever)  # type: ignore[attr-defined]
         client.portal.call(client.app.state.jobs.start)  # type: ignore[attr-defined]
         assert loading.wait(timeout=5)
         loading_page = client.get("/onto")

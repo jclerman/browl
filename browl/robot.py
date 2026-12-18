@@ -18,8 +18,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from browl.compressed import plain_path
+from browl.enums import Reasoner
 from browl.jobs import JobContext
-from browl.jobtypes import Reasoner, StageError
+from browl.jobtypes import StageError
 from browl.outbox import clear_outbox, move_output, outbox_path
 from browl.process import NO_NETWORK_JAVA_OPTIONS, Completed, free_bytes, java, run_process
 from browl.settings import Settings

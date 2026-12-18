@@ -15,8 +15,9 @@ from starlette.requests import Request
 
 import browl.lookup
 import browl.pages
-from browl.derived import EntityType, NotCurrentError, read_meta
-from browl.jobs import JobState, Stage
+from browl.derived import NotCurrentError, read_meta
+from browl.enums import EntityType, JobStage
+from browl.jobs import JobState
 from browl.lookup import request_path
 from browl.pages import MAX_NAME_CHARS, NO_LINK, OntologyLink, PageFrame
 from browl.static import STATIC_DIR
@@ -39,14 +40,15 @@ ENTITIES = [
     ("http://other.org/z#D", EntityType.CLASS),
     ("http://other.org/café", EntityType.CLASS),
     ("http://other.org/a%2Fb", EntityType.CLASS),
-    ("http://other.org/a|b", EntityType.CLASS),
-    ("http://other.org/vocab#f{g}", EntityType.CLASS),
+    ("http://other.org/a%7cb", EntityType.CLASS),
+    ("http://other.org/vocab#f%7bg%7d", EntityType.CLASS),
     ("urn:example:fallback", EntityType.DATA_PROPERTY),
     ("urn:example:p", EntityType.CLASS),
     ("urn:example:p", EntityType.OBJECT_PROPERTY),
     ("http://_browl/x", EntityType.CLASS),
 ]
-"""Proxied entities, under http://other.org/; fallback URNs, one punned; one whose URL would be under the prefix."""
+"""Proxied entities, under http://other.org/, two with lowercase percent-escapes; fallback URNs, one punned; one whose
+URL would be under the prefix."""
 
 HASH_SCRIPT = f'<script src="{static_href("hash.js")}"'
 CODE = '<code dir="ltr">'
@@ -72,7 +74,7 @@ def run(
 
     `names` gives IRIs' display names and CURIEs.
     """
-    app.state.jobs.register(Stage.PRE_CACHING, derived_stage(entities, ontology, title, names))
+    app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, ontology, title, names))
     client.portal.call(app.state.jobs.start)
     client.portal.call(app.state.jobs.wait)
 
@@ -228,29 +230,29 @@ def test_fallback_route_shared_hash_url(client: TestClient, iri: str) -> None:
         ("http://other.org/y", "/other.org/y"),
         ("http://other.org/vocab#C", "/other.org/vocab#C"),
         (ONTOLOGY, "/onto"),
-        ("http://other.org/a|b", "/other.org/a%7Cb"),
-        ("http://other.org/vocab#f{g}", "/other.org/vocab#f%7Bg%7D"),
+        ("http://other.org/a%7cb", "/other.org/a%7Cb"),
+        ("http://other.org/vocab#f%7bg%7d", "/other.org/vocab#f%7Bg%7D"),
     ],
 )
 def test_fallback_route_redirects(client: TestClient, iri: str, location: str) -> None:
-    """Check that the fallback route redirects an entity that has a URL of its own there, as stored, in URI form."""
+    """Check that the fallback route redirects an entity with a URL of its own there, as stored: escapes uppercased."""
     response = client.get(iri_link(iri), follow_redirects=False)
     assert response.status_code == 302
     assert response.headers["Location"] == location
 
 
-SHARED_PATH_IRIS = ["http://other.org/s|t", "http://other.org/s%7Ct", "http://other.org/s%7ct"]
-"""IRIs whose paths differ only in `|`'s being escaped, and in the escape's case, so share a URL."""
-SHARED_FRAGMENT_IRIS = ["http://other.org/vocab#a|b", "http://other.org/vocab#a%7Cb"]
-"""IRIs whose fragments differ only in `|`'s being escaped, so share a URL."""
+SHARED_PATH_IRIS = ["http://other.org/s%7Ct", "http://other.org/s%7ct"]
+"""IRIs whose paths differ only in the case of an escaped `|`, so share a URL."""
+SHARED_FRAGMENT_IRIS = ["http://other.org/vocab#a%7Cb", "http://other.org/vocab#a%7cb"]
+"""IRIs whose fragments differ only in the case of an escaped `|`, so share a URL."""
 SPECIAL_ENTITIES = [
-    ("http://other.org/p|q^r", EntityType.CLASS),
-    ("http://other.org/vocab#u{v|w}^x\\y", EntityType.CLASS),
-    ("http://other.org/v|w#x", EntityType.CLASS),
+    ("http://other.org/p%7Cq%5Er", EntityType.CLASS),
+    ("http://other.org/vocab#u%7bv%7cw%7d%5ex%5cy", EntityType.CLASS),
+    ("http://other.org/v%7Cw#x", EntityType.CLASS),
     *[(iri, EntityType.CLASS) for iri in SHARED_PATH_IRIS + SHARED_FRAGMENT_IRIS],
 ]
-"""IRIs with characters only some browsers escape (#229): in a path, in a fragment, in a hash IRI's path, and IRIs that
-share a URL with them escaped."""
+"""IRIs with escapes of characters only some browsers escape (#229), which IRIs can't hold raw: in a path, in a
+fragment (lowercase), in a hash IRI's path, and IRIs that share a URL, differing only in an escape's case."""
 
 
 @pytest.fixture
@@ -267,17 +269,17 @@ def special_client(app: FastAPI) -> Iterator[TestClient]:
     ids=["raw", "escaped", "mixed", "lowercase"],
 )
 def test_special_path(special_client: TestClient, path: str) -> None:
-    """Check that a path with `|` and `^` is served whether a browser escaped both, one or neither (#229)."""
+    """Check that a path with escaped `|` and `^` is served whether a browser escaped both, one or neither (#229)."""
     response = special_client.get(path)
     assert response.status_code == 200
-    assert f"{CODE}http://other.org/p|q^r</code>" in response.text
+    assert f"{CODE}http://other.org/p%7Cq%5Er</code>" in response.text
 
 
 @pytest.mark.parametrize(
     "path", ["/other.org/s|t", "/other.org/s%7Ct", "/other.org/s%7ct"], ids=["raw", "escaped", "lowercase"]
 )
 def test_special_path_shared(special_client: TestClient, path: str) -> None:
-    """Check that IRIs with `|`, `%7C` and `%7c` share a URL, which serves a disambiguation page linking each (#229)."""
+    """Check that IRIs with `%7C` and `%7c` share a URL, which `|` reaches too, a page linking each (#229)."""
     response = special_client.get(path)
     assert response.status_code == 200
     assert "<h1>Choose an entity</h1>" in response.text
@@ -292,7 +294,7 @@ def test_special_path_not_escaped_twice(special_client: TestClient) -> None:
 
 @pytest.mark.parametrize("iri", SHARED_PATH_IRIS + SHARED_FRAGMENT_IRIS)
 def test_special_shared_fallback(special_client: TestClient, iri: str) -> None:
-    """Check that the fallback route serves each IRI that shares a URL with `|` escaped, rather than redirecting."""
+    """Check that the fallback route serves each IRI that shares a URL, rather than redirecting."""
     response = special_client.get(iri_link(iri), follow_redirects=False)
     assert response.status_code == 200
     assert f"{CODE}{iri}</code>" in response.text
@@ -304,15 +306,18 @@ def test_special_shared_fallback(special_client: TestClient, iri: str) -> None:
     ids=["raw", "escaped", "mixed"],
 )
 def test_special_fragment(special_client: TestClient, fragment: str) -> None:
-    r"""Check that the hash route finds a fragment with `{ } | ^ \` whether a browser escaped them or not (#229)."""
+    r"""Check that the hash route finds a fragment with escaped `{ } | ^ \` whether or not a browser escaped them.
+
+    The IRI's escapes are lowercase, and match the request's, raw or escaped, uppercase (#229).
+    """
     response = special_client.get("/_browl/hash", params={"path": "/other.org/vocab", "fragment": fragment})
     assert response.status_code == 200
-    assert entity_heading("http://other.org/vocab#u{v|w}^x\\y") in response.text
+    assert entity_heading("http://other.org/vocab#u%7bv%7cw%7d%5ex%5cy") in response.text
 
 
 @pytest.mark.parametrize("fragment", ["a|b", "a%7Cb", "a%7cb"], ids=["raw", "escaped", "lowercase"])
 def test_special_fragment_shared(special_client: TestClient, fragment: str) -> None:
-    """Check that hash IRIs with `|` and `%7C` in their fragments share a URL, a disambiguation page's (#229)."""
+    """Check that hash IRIs with `%7C` and `%7c` in their fragments share a URL, which `|` reaches too (#229)."""
     response = special_client.get("/_browl/hash", params={"path": "/other.org/vocab", "fragment": fragment})
     assert response.status_code == 200
     assert "<h1>Choose an entity</h1>" in response.text
@@ -322,15 +327,15 @@ def test_special_fragment_shared(special_client: TestClient, fragment: str) -> N
 
 @pytest.mark.parametrize("path", ["/other.org/v|w", "/other.org/v%7Cw", "/other.org/v%7cw"])
 def test_special_hash_path(special_client: TestClient, path: str) -> None:
-    """Check that the hash route finds a hash IRI with `|` in its path whether a browser escaped it or not (#229)."""
+    """Check that the hash route finds a hash IRI with `%7C` in its path whether a browser escaped `|` or not (#229)."""
     response = special_client.get("/_browl/hash", params={"path": path, "fragment": "x"})
     assert response.status_code == 200
-    assert entity_heading("http://other.org/v|w#x") in response.text
+    assert entity_heading("http://other.org/v%7Cw#x") in response.text
 
 
 def test_special_fragment_redirect(special_client: TestClient) -> None:
-    r"""Check that the fallback route redirects a hash IRI with `{ } | ^ \` to its fragment escaped, as stored."""
-    response = special_client.get(iri_link("http://other.org/vocab#u{v|w}^x\\y"), follow_redirects=False)
+    r"""Check that the fallback route redirects a hash IRI with escaped `{ } | ^ \` to its fragment as stored."""
+    response = special_client.get(iri_link("http://other.org/vocab#u%7bv%7cw%7d%5ex%5cy"), follow_redirects=False)
     assert (response.status_code, response.headers["Location"]) == (302, "/other.org/vocab#u%7Bv%7Cw%7D%5Ex%5Cy")
 
 
@@ -427,7 +432,7 @@ def test_root_redirects_home(client: TestClient, method: str) -> None:
     ("ontology", "root_path", "location"),
     [
         ("http://other.org/vocab#O", "", "/other.org/vocab#O"),
-        ("http://other.org/a|b", "", "/other.org/a%7Cb"),
+        ("http://other.org/a%7cb", "", "/other.org/a%7Cb"),
         (ONTOLOGY, "/site", "/site/onto"),
     ],
     ids=["fragment", "escaped", "root-path"],
@@ -503,12 +508,12 @@ def test_under_root_path(app: FastAPI) -> None:
         assert f"{CODE}http://other.org/y</code>" in client.get("/site/other.org/y").text
         assert f"{CODE}http://other.org/café</code>" in client.get("/site/other.org/caf%C3%A9").text
         for path in ("/site/other.org/a|b", "/site/other.org/a%7cb"):
-            assert f"{CODE}http://other.org/a|b</code>" in client.get(path).text
+            assert f"{CODE}http://other.org/a%7cb</code>" in client.get(path).text
         choose = client.get("/site/other.org/x").text
         assert f'href="{iri_link("http://other.org/x", "/site")}"' in choose
         redirect = client.get(iri_link("http://other.org/y", "/site"), follow_redirects=False)
         assert redirect.headers["Location"] == "/site/other.org/y"
-        redirect = client.get(iri_link("http://other.org/a|b", "/site"), follow_redirects=False)
+        redirect = client.get(iri_link("http://other.org/a%7cb", "/site"), follow_redirects=False)
         assert redirect.headers["Location"] == "/site/other.org/a%7Cb"
         assert 'data-lookup="/site/_browl/hash"' in client.get("/site/onto").text
 
@@ -835,7 +840,9 @@ def test_entity_header_undeclared(app: FastAPI) -> None:
     ]
     names = {comment: ("rdfs:comment", "rdfs:comment")}
     with TestClient(app) as client:
-        app.state.jobs.register(Stage.PRE_CACHING, derived_stage(entities, ONTOLOGY, names=names, undeclared=[loose]))
+        app.state.jobs.register(
+            JobStage.PRE_CACHING, derived_stage(entities, ONTOLOGY, names=names, undeclared=[loose])
+        )
         client.portal.call(app.state.jobs.start)
         client.portal.call(app.state.jobs.wait)
         text = client.get("/other.org/loose").text
@@ -863,7 +870,7 @@ def test_entity_header_deprecated(app: FastAPI) -> None:
     """
     with TestClient(app) as client:
         stage = derived_stage(ENTITIES, ONTOLOGY, deprecated=["http://other.org/y", "https://other.org/x"])
-        app.state.jobs.register(Stage.PRE_CACHING, stage)
+        app.state.jobs.register(JobStage.PRE_CACHING, stage)
         client.portal.call(app.state.jobs.start)
         client.portal.call(app.state.jobs.wait)
         punned = client.get("/other.org/y").text
@@ -969,7 +976,7 @@ def test_disambiguation_long_name(app: FastAPI) -> None:
 def test_frame_link_read_again_after_rebuild() -> None:
     """Check that a link that couldn't be read during a rebuild is read again once it ends, without waiting (#153)."""
     started = datetime.now(UTC)
-    job = JobState(1, Stage.PRE_CACHING, started, ready_generation=1)
+    job = JobState(1, JobStage.PRE_CACHING, started, ready_generation=1)
     reads: list[int] = []
 
     class Jobs:
@@ -989,5 +996,5 @@ def test_frame_link_read_again_after_rebuild() -> None:
     assert asyncio.run(frame.ontology_link(request)) == NO_LINK  # type: ignore[arg-type]
     assert asyncio.run(frame.ontology_link(request)) == NO_LINK  # type: ignore[arg-type]
     assert reads == [1]  # the failure is cached while the rebuild runs
-    job = replace(job, stage=Stage.READY, finished_at=datetime.now(UTC))
+    job = replace(job, stage=JobStage.READY, finished_at=datetime.now(UTC))
     assert asyncio.run(frame.ontology_link(request)) == OntologyLink("Onto", "/onto")  # type: ignore[arg-type]

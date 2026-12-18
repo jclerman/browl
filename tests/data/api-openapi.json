@@ -141,6 +141,7 @@
         "properties": {
           "property": {
             "description": "The annotation property's IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Property",
             "type": "string"
           },
@@ -280,6 +281,9 @@
               "$ref": "#/components/schemas/EntityRef"
             },
             "description": "The name and page of each IRI they mention, properties included, by IRI.",
+            "propertyNames": {
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$"
+            },
             "title": "Entities",
             "type": "object"
           },
@@ -584,6 +588,7 @@
             "default": [],
             "description": "Under Equivalent To, the IRIs of the equivalent classes that no axiom states, only the class's equivalence group implies, through a chain of equivalences or a cycle of subclass axioms; else empty.",
             "items": {
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
               "type": "string"
             },
             "title": "Implied Equivalents",
@@ -789,6 +794,7 @@
           },
           "type_counts": {
             "additionalProperties": {
+              "minimum": 0.0,
               "type": "integer"
             },
             "description": "How many entities of each type have it, among the types `type=` allows, e.g. `{\"class\": 2291619}`.",
@@ -1585,6 +1591,7 @@
         "type": "object"
       },
       "Download": {
+        "additionalProperties": false,
         "description": "A version of the served ontology to download, as the home page offers it.",
         "properties": {
           "gzip_href": {
@@ -1595,6 +1602,7 @@
           "gzip_sha256": {
             "anyOf": [
               {
+                "pattern": "^[0-9a-f]{64}$",
                 "type": "string"
               },
               {
@@ -1632,6 +1640,7 @@
           "sha256": {
             "anyOf": [
               {
+                "pattern": "^[0-9a-f]{64}$",
                 "type": "string"
               },
               {
@@ -1643,6 +1652,7 @@
           },
           "size": {
             "description": "Its size in bytes as stored: gzipped if `gzipped`.",
+            "minimum": 0.0,
             "title": "Size",
             "type": "integer"
           },
@@ -1688,6 +1698,7 @@
         "properties": {
           "iri": {
             "description": "Its IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
@@ -1729,11 +1740,15 @@
               "$ref": "#/components/schemas/EntityRef"
             },
             "description": "The name and page of each IRI the sections' axioms, their annotations and implied equivalents mention, by IRI.",
+            "propertyNames": {
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$"
+            },
             "title": "Entities",
             "type": "object"
           },
           "iri": {
             "description": "The entity's IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
@@ -1816,6 +1831,7 @@
           },
           "iri": {
             "description": "Its IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
@@ -1892,6 +1908,7 @@
           },
           "iri": {
             "description": "The entity's IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
@@ -2098,6 +2115,7 @@
         "properties": {
           "facet": {
             "description": "The facet's IRI, such as `xsd:minInclusive`'s; Manchester syntax writes those OWL 2 names as symbols.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Facet",
             "type": "string"
           },
@@ -2125,6 +2143,7 @@
         "properties": {
           "hits": {
             "description": "How many calls found a result.",
+            "minimum": 0.0,
             "title": "Hits",
             "type": "integer"
           },
@@ -2138,6 +2157,7 @@
           "maxsize": {
             "anyOf": [
               {
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -2149,6 +2169,7 @@
           },
           "misses": {
             "description": "How many didn't.",
+            "minimum": 0.0,
             "title": "Misses",
             "type": "integer"
           },
@@ -2159,6 +2180,7 @@
           },
           "size": {
             "description": "How many results it has.",
+            "minimum": 0.0,
             "title": "Size",
             "type": "integer"
           }
@@ -2345,11 +2367,23 @@
         "title": "HasKey",
         "type": "object"
       },
+      "Hierarchy": {
+        "description": "A hierarchy, by its tree page's slug: of classes, or of a kind of property.",
+        "enum": [
+          "classes",
+          "object-properties",
+          "data-properties",
+          "annotation-properties"
+        ],
+        "title": "Hierarchy",
+        "type": "string"
+      },
       "HierarchyNode": {
         "description": "A node of a hierarchy: an entity, or a group of equivalent classes, which its representative stands for.",
         "properties": {
           "children": {
             "description": "How many immediate children it has.",
+            "minimum": 0.0,
             "title": "Children",
             "type": "integer"
           },
@@ -2361,12 +2395,14 @@
           },
           "descendants": {
             "description": "How many distinct descendants it has.",
+            "minimum": 0.0,
             "title": "Descendants",
             "type": "integer"
           },
           "equivalent_count": {
             "default": 0,
             "description": "How many other members its group has in all.",
+            "minimum": 0.0,
             "title": "Equivalent Count",
             "type": "integer"
           },
@@ -2392,6 +2428,7 @@
           },
           "iri": {
             "description": "Its representative's IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
@@ -2416,6 +2453,7 @@
             "default": [],
             "description": "The IRIs of the `equivalents` that are such annotation properties; a declared member doesn't make the others declared.",
             "items": {
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
               "type": "string"
             },
             "title": "Undeclared Equivalents",
@@ -2438,6 +2476,7 @@
         "properties": {
           "iri": {
             "description": "The IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
@@ -2469,6 +2508,7 @@
           },
           "iri": {
             "description": "The IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
@@ -2487,6 +2527,7 @@
         "type": "object"
       },
       "ImportResult": {
+        "additionalProperties": false,
         "description": "An ontology the served ontology imports, directly or not, and whether it was loaded.",
         "properties": {
           "imported_by": {
@@ -2521,6 +2562,7 @@
           "triples": {
             "anyOf": [
               {
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -2560,11 +2602,13 @@
           },
           "iri": {
             "description": "Its IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
           "more_types": {
             "description": "How many more types it has.",
+            "minimum": 0.0,
             "title": "More Types",
             "type": "integer"
           },
@@ -2597,6 +2641,7 @@
         "properties": {
           "iri": {
             "description": "The individual's IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
@@ -2626,6 +2671,7 @@
         "description": "browl's own name and version.",
         "properties": {
           "name": {
+            "const": "browl",
             "description": "Always \"browl\".",
             "title": "Name",
             "type": "string"
@@ -2833,6 +2879,7 @@
         "properties": {
           "datatype": {
             "description": "Its datatype's IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Datatype",
             "type": "string"
           },
@@ -2882,6 +2929,7 @@
           },
           "datatype": {
             "description": "Its datatype's IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Datatype",
             "type": "string"
           },
@@ -2904,7 +2952,7 @@
           "language": {
             "anyOf": [
               {
-                "pattern": "^[a-z]+(-[a-z0-9]+)*$",
+                "pattern": "^[a-z]+(?:-[a-z0-9]+)*$",
                 "type": "string"
               },
               {
@@ -2949,6 +2997,7 @@
         "properties": {
           "generation": {
             "description": "The load job's generation number.",
+            "exclusiveMinimum": 0.0,
             "title": "Generation",
             "type": "integer"
           },
@@ -2961,6 +3010,7 @@
           "ontology_iri": {
             "anyOf": [
               {
+                "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
                 "type": "string"
               },
               {
@@ -3001,6 +3051,7 @@
           "version_iri": {
             "anyOf": [
               {
+                "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
                 "type": "string"
               },
               {
@@ -3845,6 +3896,7 @@
           },
           "axiom_counts": {
             "additionalProperties": {
+              "minimum": 0.0,
               "type": "integer"
             },
             "description": "How many of the ontology's own axioms, without its imports, there are of each kind.",
@@ -3864,6 +3916,7 @@
           },
           "entity_counts": {
             "additionalProperties": {
+              "exclusiveMinimum": 0.0,
               "type": "integer"
             },
             "description": "How many entities have each type, the ontology's own left out; a type with none has no key.",
@@ -3894,20 +3947,26 @@
           },
           "prefix_count": {
             "description": "How many prefixes there are in all.",
+            "minimum": 0.0,
             "title": "Prefix Count",
             "type": "integer"
           },
           "prefixes": {
             "additionalProperties": {
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
               "type": "string"
             },
             "description": "The prefixes the site's CURIEs use, name \u2192 namespace, by name: the first 1,000.",
+            "propertyNames": {
+              "pattern": "^([A-Za-z_][A-Za-z0-9._-]*)?$"
+            },
             "title": "Prefixes",
             "type": "object"
           },
           "triples": {
             "anyOf": [
               {
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -3981,11 +4040,13 @@
         "properties": {
           "bytes": {
             "description": "How many bytes its pages take: their bodies and headers.",
+            "minimum": 0.0,
             "title": "Bytes",
             "type": "integer"
           },
           "hits": {
             "description": "How many lookups found a page.",
+            "minimum": 0.0,
             "title": "Hits",
             "type": "integer"
           },
@@ -3999,6 +4060,7 @@
           "largest": {
             "anyOf": [
               {
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -4011,6 +4073,7 @@
           "maxbytes": {
             "anyOf": [
               {
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -4022,31 +4085,37 @@
           },
           "maxentrybytes": {
             "description": "The most bytes one page takes; a larger page isn't kept.",
+            "minimum": 0.0,
             "title": "Maxentrybytes",
             "type": "integer"
           },
           "maxsize": {
             "description": "The most pages it keeps; 0 if it's off.",
+            "minimum": 0.0,
             "title": "Maxsize",
             "type": "integer"
           },
           "misses": {
             "description": "How many didn't.",
+            "minimum": 0.0,
             "title": "Misses",
             "type": "integer"
           },
           "name": {
+            "const": "page",
             "description": "Always \"page\".",
             "title": "Name",
             "type": "string"
           },
           "rejected": {
             "description": "How many times a page wasn't kept as larger than `maxentrybytes`; each request for one counts.",
+            "minimum": 0.0,
             "title": "Rejected",
             "type": "integer"
           },
           "size": {
             "description": "How many pages it has.",
+            "minimum": 0.0,
             "title": "Size",
             "type": "integer"
           }
@@ -4079,16 +4148,19 @@
           },
           "page": {
             "description": "The page's number, starting at 1.",
+            "exclusiveMinimum": 0.0,
             "title": "Page",
             "type": "integer"
           },
           "page_size": {
             "description": "The most items a page holds. Every page has this many items except the last, which may have fewer.",
+            "exclusiveMinimum": 0.0,
             "title": "Page Size",
             "type": "integer"
           },
           "total": {
             "description": "The number of items across all pages. If `total_exact` is false, the true number may be higher.",
+            "minimum": 0.0,
             "title": "Total",
             "type": "integer"
           },
@@ -4121,16 +4193,19 @@
           },
           "page": {
             "description": "The page's number, starting at 1.",
+            "exclusiveMinimum": 0.0,
             "title": "Page",
             "type": "integer"
           },
           "page_size": {
             "description": "The most items a page holds. Every page has this many items except the last, which may have fewer.",
+            "exclusiveMinimum": 0.0,
             "title": "Page Size",
             "type": "integer"
           },
           "total": {
             "description": "The number of items across all pages. If `total_exact` is false, the true number may be higher.",
+            "minimum": 0.0,
             "title": "Total",
             "type": "integer"
           },
@@ -4154,12 +4229,12 @@
         "description": "An entity's direct parents in a hierarchy.",
         "properties": {
           "hierarchy": {
-            "description": "The hierarchy's slug.",
-            "title": "Hierarchy",
-            "type": "string"
+            "$ref": "#/components/schemas/Hierarchy",
+            "description": "The hierarchy."
           },
           "iri": {
             "description": "The entity's IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
@@ -4191,6 +4266,7 @@
         "properties": {
           "iri": {
             "description": "Its IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
@@ -4346,16 +4422,19 @@
           },
           "page": {
             "description": "The page's number, starting at 1.",
+            "exclusiveMinimum": 0.0,
             "title": "Page",
             "type": "integer"
           },
           "page_size": {
             "description": "The most items a page holds. Every page has this many items except the last, which may have fewer.",
+            "exclusiveMinimum": 0.0,
             "title": "Page Size",
             "type": "integer"
           },
           "total": {
             "description": "The number of items across all pages. If `total_exact` is false, the true number may be higher.",
+            "minimum": 0.0,
             "title": "Total",
             "type": "integer"
           },
@@ -4403,12 +4482,14 @@
           },
           "iri": {
             "description": "Its IRI; a punned IRI is one result.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
           "language": {
             "anyOf": [
               {
+                "pattern": "^[a-z]+(?:-[a-z0-9]+)*$",
                 "type": "string"
               },
               {
@@ -4908,6 +4989,7 @@
           },
           "usages": {
             "description": "How many usages the subject has in all. Its axioms are those of its first 50, so they may be fewer.",
+            "minimum": 0.0,
             "title": "Usages",
             "type": "integer"
           }
@@ -4939,6 +5021,9 @@
               "$ref": "#/components/schemas/EntityRef"
             },
             "description": "The name and page of each IRI the page's axioms and their annotations mention, by IRI.",
+            "propertyNames": {
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$"
+            },
             "title": "Entities",
             "type": "object"
           },
@@ -4952,16 +5037,19 @@
           },
           "page": {
             "description": "The page's number, starting at 1.",
+            "exclusiveMinimum": 0.0,
             "title": "Page",
             "type": "integer"
           },
           "page_size": {
             "description": "The most items a page holds. Every page has this many items except the last, which may have fewer.",
+            "exclusiveMinimum": 0.0,
             "title": "Page Size",
             "type": "integer"
           },
           "total": {
             "description": "The number of items across all pages. If `total_exact` is false, the true number may be higher.",
+            "minimum": 0.0,
             "title": "Total",
             "type": "integer"
           },
@@ -4973,6 +5061,7 @@
           },
           "usages": {
             "description": "How many usages the entity has in all, as its Usage tab's label counts them; some may not be listed.",
+            "minimum": 0.0,
             "title": "Usages",
             "type": "integer"
           }
@@ -5105,7 +5194,7 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "minLength": 1,
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
               "title": "Iri",
               "type": "string"
             }
@@ -5150,15 +5239,30 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -5184,7 +5288,7 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "minLength": 1,
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
               "title": "Iri",
               "type": "string"
             }
@@ -5201,15 +5305,30 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -5235,7 +5354,7 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "minLength": 1,
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
               "title": "Iri",
               "type": "string"
             }
@@ -5252,15 +5371,30 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -5286,7 +5420,7 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "minLength": 1,
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
               "title": "Iri",
               "type": "string"
             }
@@ -5303,15 +5437,30 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -5337,26 +5486,26 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "minLength": 1,
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
               "title": "Iri",
               "type": "string"
             }
           },
           {
-            "description": "The hierarchy, by its tree page's slug: `classes`, `object-properties`, `data-properties` or `annotation-properties`. Left out, the hierarchy of the entity's type; an IRI with types in several (punning) must choose.",
+            "description": "The hierarchy. Left out, the hierarchy of the entity's type; an IRI with types in several (punning) must choose.",
             "in": "query",
             "name": "hierarchy",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Hierarchy"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "The hierarchy, by its tree page's slug: `classes`, `object-properties`, `data-properties` or `annotation-properties`. Left out, the hierarchy of the entity's type; an IRI with types in several (punning) must choose.",
+              "description": "The hierarchy. Left out, the hierarchy of the entity's type; an IRI with types in several (punning) must choose.",
               "title": "Hierarchy"
             }
           },
@@ -5400,15 +5549,30 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -5434,26 +5598,26 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "minLength": 1,
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
               "title": "Iri",
               "type": "string"
             }
           },
           {
-            "description": "The hierarchy, by its tree page's slug: `classes`, `object-properties`, `data-properties` or `annotation-properties`. Left out, the hierarchy of the entity's type; an IRI with types in several (punning) must choose.",
+            "description": "The hierarchy. Left out, the hierarchy of the entity's type; an IRI with types in several (punning) must choose.",
             "in": "query",
             "name": "hierarchy",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Hierarchy"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "The hierarchy, by its tree page's slug: `classes`, `object-properties`, `data-properties` or `annotation-properties`. Left out, the hierarchy of the entity's type; an IRI with types in several (punning) must choose.",
+              "description": "The hierarchy. Left out, the hierarchy of the entity's type; an IRI with types in several (punning) must choose.",
               "title": "Hierarchy"
             }
           }
@@ -5469,15 +5633,30 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -5503,7 +5682,7 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "minLength": 1,
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
               "title": "Iri",
               "type": "string"
             }
@@ -5548,15 +5727,30 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -5582,7 +5776,7 @@
             "required": true,
             "schema": {
               "description": "The entity's IRI.",
-              "minLength": 1,
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
               "title": "Iri",
               "type": "string"
             }
@@ -5599,15 +5793,30 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -5666,15 +5875,30 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -5863,15 +6087,30 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
           }
         },
         "security": [
@@ -5887,7 +6126,7 @@
     },
     "/_browl/api/v1/tree/{hierarchy}/roots": {
       "get": {
-        "description": "Return a page of a hierarchy's roots, by name, with their counts.\n\nThe hierarchy is its tree page's slug: `classes`, `object-properties`, `data-properties` or\n`annotation-properties`.",
+        "description": "Return a page of a hierarchy's roots, by name, with their counts.",
         "operationId": "tree_roots__browl_api_v1_tree__hierarchy__roots_get",
         "parameters": [
           {
@@ -5895,8 +6134,7 @@
             "name": "hierarchy",
             "required": true,
             "schema": {
-              "title": "Hierarchy",
-              "type": "string"
+              "$ref": "#/components/schemas/Hierarchy"
             }
           },
           {
@@ -5939,15 +6177,30 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
           }
         },
         "security": [

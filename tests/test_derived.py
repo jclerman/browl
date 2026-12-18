@@ -16,7 +16,6 @@ from browl.derived import (
     DERIVED_DIR,
     DerivedReader,
     Entity,
-    EntityType,
     Meta,
     NotCurrentError,
     build,
@@ -29,7 +28,7 @@ from browl.derived import (
     read_meta,
     remove_others,
 )
-from browl.jobtypes import Reasoner
+from browl.enums import EntityType, Reasoner
 
 COLUMNS = {
     "build_key": [("component", "TEXT", 1, 1), ("key", "TEXT", 1, 0)],

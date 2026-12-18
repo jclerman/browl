@@ -10,7 +10,7 @@ import sqlite3
 
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, NonNegativeInt, PositiveInt
 
 from browl.derived import ALL_INDIVIDUALS
 from browl.links import EntityLink, read_entity_links
@@ -25,6 +25,7 @@ from browl.pages import (
     read_derived,
     templates,
 )
+from browl.rdf import IRI
 from browl.tabs import read_tab_query
 
 PAGE_MEMBERS = 50
@@ -52,9 +53,9 @@ class Member(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    iri: str
-    types: list[str]
-    more_types: int = Field(ge=0)
+    iri: IRI
+    types: list[IRI]
+    more_types: NonNegativeInt
 
 
 class MemberPage(BaseModel):
@@ -71,10 +72,10 @@ class MemberPage(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    count: int = Field(ge=0)
-    page: int = Field(ge=1)
-    page_size: int = Field(ge=1)
-    pages: int = Field(ge=1)
+    count: NonNegativeInt
+    page: PositiveInt
+    page_size: PositiveInt
+    pages: PositiveInt
     members: list[Member]
     links: dict[str, EntityLink]
 
@@ -136,7 +137,7 @@ def read_member_page(
         span,
     ).fetchall()
     # One read of the page's types, at most one past the line's for each, as one may be the class shown.
-    types: dict[int, list[str]] = {individual: [] for individual, _, _ in rows}
+    types: dict[int, list[IRI]] = {individual: [] for individual, _, _ in rows}
     for individual, type_iri in connection.execute(
         "SELECT t.individual, e.iri FROM member AS m JOIN member AS t ON t.individual = m.individual"
         " JOIN entity AS e ON e.id = t.class"
@@ -144,12 +145,12 @@ def read_member_page(
         " ORDER BY t.individual, t.type_index",
         (*span, MAX_MEMBER_TYPES, class_id),
     ):
-        types[individual].append(type_iri)
+        types[individual].append(IRI.trusted(type_iri))
     shown_class = 0 if class_id == ALL_INDIVIDUALS else 1
     members = []
     for individual, iri, type_count in rows:
         shown = types[individual][:MAX_MEMBER_TYPES]
-        members.append(Member(iri=iri, types=shown, more_types=type_count - shown_class - len(shown)))
+        members.append(Member(iri=IRI.trusted(iri), types=shown, more_types=type_count - shown_class - len(shown)))
     iris = [iri for member in members for iri in (member.iri, *member.types)]
     links = read_entity_links(connection, iris, prefix, root)
     return MemberPage(count=count, page=page, page_size=page_size, pages=pages, members=members, links=links)

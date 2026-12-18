@@ -19,7 +19,8 @@ import browl.ofn
 import browl.process
 import browl.robot
 import browl.sandbox
-from browl.jobtypes import Reasoner, StageError
+from browl.enums import Reasoner
+from browl.jobtypes import StageError
 from browl.outbox import OUTBOX_DIR
 from browl.process import run_process
 from browl.robot import reasoning_stage

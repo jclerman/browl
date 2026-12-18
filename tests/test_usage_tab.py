@@ -24,12 +24,12 @@ import browl.usage_tab
 import browl.usage_tables
 import browl.usages
 from browl import nesting, owl, usage_axioms
-from browl.axioms import LeftOut, axioms_about, convert_axioms, entity_axioms, fetch_fragment, is_declaration
+from browl.axioms import axioms_about, convert_axioms, entity_axioms, fetch_fragment, is_declaration
 from browl.caches import LRUCache
-from browl.derived import UsageRootKind
+from browl.enums import AnnotationsLeftOut, EntityKind, JobStage, RenderPanel, UsageRootKind, UsageSource
 from browl.frames import frame_groups
 from browl.fuseki import CONSTRUCT_MAX_BYTES, FusekiClient
-from browl.jobs import JobContext, Stage
+from browl.jobs import JobContext
 from browl.links import EntityLink
 from browl.loading import dataset_name
 from browl.owlapi import ntriples_ontology
@@ -38,7 +38,7 @@ from browl.pager import PageLink, Pager
 from browl.pages import templates
 from browl.precache.stage import pre_cache
 from browl.rdf import IRI, RDF, XSD_ANY_URI
-from browl.render import STRIKES, FailureKey, Panel, Reply, WorkerLostError
+from browl.render import STRIKES, FailureKey, Reply, WorkerLostError
 from browl.settings import Settings
 from browl.usage_tab import (
     UsageGroup,
@@ -48,7 +48,7 @@ from browl.usage_tab import (
     sorted_usages,
     usage_label,
 )
-from browl.usages import Usage, UsageSource, UsageStore, read_usages
+from browl.usages import Usage, UsageStore, read_usages
 from tests.helpers import (
     LocalRenderer,
     TestClient,
@@ -182,7 +182,7 @@ def client(fuseki_url: str, ntriples: bytes, tmp_path_factory: pytest.TempPathFa
                 await pre_cache(context, http)
 
         with TestClient(app) as test_client:
-            app.state.jobs.register(Stage.PRE_CACHING, stage)
+            app.state.jobs.register(JobStage.PRE_CACHING, stage)
             test_client.portal.call(app.state.jobs.start)
             test_client.portal.call(app.state.jobs.wait)
             yield test_client
@@ -696,7 +696,7 @@ def test_failure_keys(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> No
     assert MESSAGE in panel(client, "Dog", page="2").text
     assert len(calls) == 2
     generation = client.app.state.jobs.state.ready_generation  # type: ignore[attr-defined]
-    key = FailureKey(generation, f"{NS}Dog", Panel.USAGE, (1, 1, None))
+    key = FailureKey(generation, f"{NS}Dog", RenderPanel.USAGE, (1, 1, None))
     assert renderer.failures._strikes == {key: STRIKES, key._replace(page=(2, 1, None)): STRIKES}
 
 
@@ -778,7 +778,7 @@ async def test_limit_annotations_after_types(caplog: pytest.LogCaptureFixture) -
     size = len(fragments.subject) + len(fragments.annotations)  # each with the types
     fragments = await fetch_usage_fragments(store, f"{NS}Animal", [LIMIT_USAGE], size - 1)
     assert fragments.annotations == b""
-    assert fragments.annotations_left_out == LeftOut.TOO_MANY
+    assert fragments.annotations_left_out == AnnotationsLeftOut.TOO_MANY
     assert fragments.subject == (LIMIT_LINE + types).encode()
     assert caplog.text.count("without their annotations, which are too many") == 1
 
@@ -971,8 +971,8 @@ def test_unlisted(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_tab_json() -> None:
     """Check that a page of the tab round-trips through JSON, its axioms with their fields and annotations."""
-    note = owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}note")
-    cat, animal = (owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{NS}{name}") for name in ("Cat", "Animal"))
+    note = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}note")
+    cat, animal = (owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}{name}") for name in ("Cat", "Animal"))
     value = owl.Literal(lexical="x", datatype="http://www.w3.org/2001/XMLSchema#string")
     annotated = owl.SubClassOf(sub=cat, super=animal, annotations=(owl.Annotation(property=note, value=value),))
     assertion = owl.AnnotationAssertion(subject=owl.IRIReference(iri=cat.iri), property=note, value=value)
@@ -1440,10 +1440,10 @@ def test_highlight_and_columns_rendered() -> None:
 
     A line in columns has its subject in text only screen readers read, not a link; one with no subject spans both.
     """
-    a, z = (owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{NS}{name}") for name in "AZ")
-    note = owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}note")
+    a, z = (owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}{name}") for name in "AZ")
+    note = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}note")
     annotation = owl.Annotation(property=note, value=owl.IRIReference(iri=a.iri))
-    aside = owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}aside")
+    aside = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}aside")
     any_uri = owl.Annotation(property=aside, value=owl.Literal(lexical=a.iri, datatype=IRI(XSD_ANY_URI)))
     disjoint = owl.DisjointClasses(members=(z, a))
     annotated = owl.SubClassOf(sub=z, super=z, annotations=(annotation, any_uri))
@@ -1481,9 +1481,9 @@ def test_highlight_and_columns_rendered() -> None:
 
 def test_broken_lines_rendered() -> None:
     """Check that a long axiom breaks across lines in its column, or across both, its annotations on its last line."""
-    a, z = (owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{NS}{name}") for name in "AZ")
-    p = owl.Entity(kind=owl.EntityKind.OBJECT_PROPERTY, iri=f"{NS}p")
-    note = owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}note")
+    a, z = (owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}{name}") for name in "AZ")
+    p = owl.Entity(kind=EntityKind.OBJECT_PROPERTY, iri=f"{NS}p")
+    note = owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=f"{NS}note")
     long = owl.ObjectSomeValuesFrom(
         property=p, filler=owl.ObjectIntersectionOf(operands=(z, owl.ObjectSomeValuesFrom(property=p, filler=a)))
     )

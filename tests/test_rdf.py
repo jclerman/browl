@@ -4,7 +4,8 @@ import copy
 import pickle
 
 import pytest
-from pydantic import BaseModel, ValidationError
+import regress
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from browl.rdf import (
     IRI,
@@ -211,6 +212,27 @@ def test_iri_rejects(value: str) -> None:
     """Check that an IRI must be absolute, with only characters IRIs allow."""
     with pytest.raises(RDFSyntaxError, match="not a valid IRI"):
         IRI(value)
+
+
+IRI_SAMPLES = [
+    *("http://example.org/a", "urn:x", "a:", "ht-tp+a.b:x", "mailto:a@b", "http://x/[1]", "http://x/%"),
+    *("HTTP://x/é/𝄞", "http://x/\u00a0", "http://x/\x7f", "", "http", ":x", "1http:x", "ht_tp:x"),
+    *(f"http://x/{char}" for char in ' <>"{}|^`\\\n\x00'),
+]
+
+
+@pytest.mark.parametrize("value", IRI_SAMPLES)
+def test_iri_json_schema_pattern(value: str) -> None:
+    """Check that the JSON Schema's pattern is ECMA-262, as JSON Schema needs, and matches just what `IRI` accepts."""
+    schema = TypeAdapter(IRI).json_schema()
+    assert schema["type"] == "string"
+    try:
+        IRI(value)
+    except RDFSyntaxError:
+        accepted = False
+    else:
+        accepted = True
+    assert (regress.Regex(schema["pattern"], "u").find(value) is not None) == accepted
 
 
 @pytest.mark.parametrize("value", ["", "b 0", "-b0", "b0.", "_:b0"])

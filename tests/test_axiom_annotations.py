@@ -26,10 +26,9 @@ from browl.annotations import (
     fetch_value_annotations,
     value_annotations,
 )
-from browl.axioms import LeftOut, fetch_fragment, pruned_annotations
-from browl.derived import EntityType
+from browl.axioms import fetch_fragment, pruned_annotations
+from browl.enums import AnnotationsLeftOut, EntityKind, EntityType, JobStage
 from browl.fuseki import CONSTRUCT_MAX_BYTES, FusekiClient, filled_query
-from browl.jobs import Stage
 from browl.links import EntityLink
 from browl.nesting import annotation_sources
 from browl.pages import templates
@@ -50,7 +49,7 @@ def owl_literal(text: str) -> owl.Literal:
 def note(value: str, *nested: owl.Annotation) -> owl.Annotation:
     """Return a `:note` annotation with a string value, and its own annotations."""
     return owl.Annotation(
-        property=owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=NOTE),
+        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=NOTE),
         value=owl_literal(value),
         annotations=nested,
     )
@@ -236,7 +235,7 @@ def test_value_annotations() -> None:
         ),
     )
     remark = owl.Annotation(
-        property=owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=REMARK), value=owl.IRIReference(iri=BLADDER)
+        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=REMARK), value=owl.IRIReference(iri=BLADDER)
     )
     value = LiteralValue(lexical="filters blood", datatype=IRI(XSD_STRING))
     assert found[COMMENT, value] == (note("a source", remark), note("second"))
@@ -303,7 +302,7 @@ async def test_fetch(fuseki_url: str, dataset: str) -> None:
     async with httpx2.AsyncClient(base_url=fuseki_url) as http:
         found = await fetch_value_annotations(FusekiClient(http), dataset, KIDNEY)
     remark = owl.Annotation(
-        property=owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=REMARK), value=owl.IRIReference(iri=BLADDER)
+        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=REMARK), value=owl.IRIReference(iri=BLADDER)
     )
     filters = LiteralValue(lexical="filters blood", datatype=IRI(XSD_STRING))
     assert found[COMMENT, filters] == (note("a source", remark), note("second"))
@@ -374,11 +373,11 @@ ANNOTATION = f"_:ax <{OWL}annotatedSource> <{NS}A> .\n_:ax <{NOTE}> <{NS}C> .\n_
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ("max_iris", "max_bytes", "left_out"),
-    [(10, 10**6, None), (5, 10**6, LeftOut.TOO_MANY), (10, len(OWN) + 10, LeftOut.TOO_MANY)],
+    [(10, 10**6, None), (5, 10**6, AnnotationsLeftOut.TOO_MANY), (10, len(OWN) + 10, AnnotationsLeftOut.TOO_MANY)],
     ids=["shown", "too-many-iris", "too-large"],
 )
 async def test_fragment_caps(
-    monkeypatch: pytest.MonkeyPatch, max_iris: int, max_bytes: int, left_out: LeftOut | None
+    monkeypatch: pytest.MonkeyPatch, max_iris: int, max_bytes: int, left_out: AnnotationsLeftOut | None
 ) -> None:
     """Check that annotations that would take the fragment past its caps are left out, and the axioms still fetched."""
     monkeypatch.setattr(axioms, "MAX_FRAGMENT_IRIS", max_iris)
@@ -398,7 +397,7 @@ async def test_fragment_too_many_annotations(caplog: pytest.LogCaptureFixture) -
     annotations = many_annotations(3_000)
     sparql = fuseki_stub(own=OWN, annotations=annotations)
     fragment = await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=CONSTRUCT_MAX_BYTES)
-    assert fragment == axioms.Fragment(OWN.encode(), annotations_left_out=LeftOut.TOO_MANY)
+    assert fragment == axioms.Fragment(OWN.encode(), annotations_left_out=AnnotationsLeftOut.TOO_MANY)
     assert "without their annotations, which are too many" in caplog.text
 
 
@@ -407,7 +406,7 @@ async def test_fragment_result_too_large(caplog: pytest.LogCaptureFixture) -> No
     """Check that annotations whose query's result is past a render's input limit are too many."""
     sparql = fuseki_stub(own=OWN, annotations=ANNOTATION)
     fragment = await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=len(OWN))
-    assert fragment == axioms.Fragment(OWN.encode(), annotations_left_out=LeftOut.TOO_MANY)
+    assert fragment == axioms.Fragment(OWN.encode(), annotations_left_out=AnnotationsLeftOut.TOO_MANY)
     assert "without their annotations, which are too many" in caplog.text
 
 
@@ -420,7 +419,7 @@ async def test_fragment_types_too_large(caplog: pytest.LogCaptureFixture) -> Non
     fragment = await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=within)
     assert fragment.annotations_left_out is None
     fragment = await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=within - 1)
-    assert fragment == axioms.Fragment((OWN + types).encode(), annotations_left_out=LeftOut.TOO_MANY)
+    assert fragment == axioms.Fragment((OWN + types).encode(), annotations_left_out=AnnotationsLeftOut.TOO_MANY)
     assert "without their annotations, which are too many" in caplog.text
 
 
@@ -477,7 +476,7 @@ async def test_fragment_query_fails(caplog: pytest.LogCaptureFixture) -> None:
     sparql = fuseki_stub(own=OWN, annotations=failed)
     with caplog.at_level(logging.ERROR, logger="browl.axioms"):
         fragment = await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=CONSTRUCT_MAX_BYTES)
-    assert fragment.annotations_left_out == LeftOut.FAILED
+    assert fragment.annotations_left_out == AnnotationsLeftOut.FAILED
     assert "without their annotations, which couldn't be read" in caplog.text
     caplog.clear()
     with pytest.raises(axioms.SparqlError):
@@ -517,7 +516,7 @@ def overviews(dataset: str, fuseki_url: str, monkeypatch: pytest.MonkeyPatch, *f
     monkeypatch.setattr(browl.overview, "dataset_name", lambda generation: dataset)
     app = make_app(FUSEKI_URL=fuseki_url)
     with TestClient(app) as client:
-        app.state.jobs.register(Stage.PRE_CACHING, derived_stage(ENTITIES, names=NAMES))
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(ENTITIES, names=NAMES))
         client.portal.call(app.state.jobs.start)
         client.portal.call(app.state.jobs.wait)
         pages = [
@@ -569,7 +568,7 @@ def test_any_uri_page(data_dir: Path, dataset: str, fuseki_url: str, monkeypatch
     monkeypatch.setattr(browl.overview, "dataset_name", lambda generation: dataset)
     app = make_app(FUSEKI_URL=fuseki_url)
     with TestClient(app) as client:
-        app.state.jobs.register(Stage.PRE_CACHING, derived_stage(ENTITIES, names=NAMES))
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(ENTITIES, names=NAMES))
         client.portal.call(app.state.jobs.start)
         client.portal.call(app.state.jobs.wait)
         page = client.get("/_browl/hash", params={"path": "/axioms", "fragment": "Heart", "panel": "1"}).text
@@ -637,7 +636,7 @@ def test_left_out_notes() -> None:
     """Check each panel's note when its axiom annotations are left out, too many or failed."""
     panel = '{% from "annotations.html" import annotation_list %}{{ annotation_list(panel, {}) }}'
     group = browl.annotations.AnnotationGroup(property=NOTE, values=(IRIValue(iri=BLADDER),))
-    a, b = (owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{NS}{name}") for name in "AB")
+    a, b = (owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}{name}") for name in "AB")
     lines = frames.frame_groups([owl.SubClassOf(sub=a, super=b)], a.iri, [], str)
     for left_out, text in [("too_many", "are too many to show here"), ("failed", "can't be shown just now")]:
         shown = render(panel, panel=browl.overview.AnnotationsPanel(groups=[group], annotations_left_out=left_out))
@@ -650,11 +649,11 @@ def test_left_out_notes() -> None:
 def test_rendering() -> None:
     """Check the markup: boxes outside each value's `<bdi>`, blank values left out, the entity marked."""
     anonymous = owl.Annotation(
-        property=owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=REMARK),
+        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=REMARK),
         value=owl.AnonymousIndividual(id="_:b1"),
     )
     marked = owl.Annotation(
-        property=owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=REMARK), value=owl.IRIReference(iri=KIDNEY)
+        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=REMARK), value=owl.IRIReference(iri=KIDNEY)
     )
     template = '{% from "annotations.html" import axiom_annotations %}{{ axiom_annotations(a, links, mark) }}'
     links = {KIDNEY: EntityLink(KIDNEY, "kidney", "/axioms#Kidney")}
@@ -668,7 +667,7 @@ def test_rendering() -> None:
 
 def test_merged_equivalents() -> None:
     """Check that an equivalent stated by two axioms, each annotated, is one line with both annotations, each once."""
-    a, b, c = (owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{NS}{name}") for name in "ABC")
+    a, b, c = (owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}{name}") for name in "ABC")
     two = owl.EquivalentClasses(members=(a, b), annotations=(note("one"), note("both")))
     three = owl.EquivalentClasses(members=(a, b, c), annotations=(note("both"), note("three")))
     [group] = frames.frame_groups([two, three], a.iri, [], str)
@@ -681,7 +680,7 @@ def test_merged_equivalents() -> None:
 
 def test_merged_line_rendered() -> None:
     """Check that a merged frame line shows both its axioms' annotations, each once, in one box per property."""
-    a, b = (owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{NS}{name}") for name in "AB")
+    a, b = (owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}{name}") for name in "AB")
     one = owl.EquivalentClasses(members=(a, b), annotations=(note("one"), note("both")))
     two = owl.EquivalentClasses(members=(b, a), annotations=(note("both"), note("two")))
     axioms_panel = browl.overview.AxiomsPanel(groups=frames.frame_groups([one, two], a.iri, [], str))
@@ -695,9 +694,9 @@ def test_merged_line_rendered() -> None:
 
 def test_broken_line_rendered() -> None:
     """Check that a frame line broken across lines escapes its literals, its annotations' box on its last line."""
-    a, b = (owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{NS}{name}") for name in "AB")
-    p = owl.Entity(kind=owl.EntityKind.OBJECT_PROPERTY, iri=f"{NS}p")
-    d = owl.Entity(kind=owl.EntityKind.DATA_PROPERTY, iri=f"{NS}d")
+    a, b = (owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}{name}") for name in "AB")
+    p = owl.Entity(kind=EntityKind.OBJECT_PROPERTY, iri=f"{NS}p")
+    d = owl.Entity(kind=EntityKind.DATA_PROPERTY, iri=f"{NS}d")
     hostile = "</bdi><img src=x onerror=alert(1)>"
     filler = owl.ObjectUnionOf(operands=(b, owl.DataHasValue(property=d, filler=owl_literal(hostile))))
     super_ = owl.ObjectIntersectionOf(operands=(b, owl.ObjectSomeValuesFrom(property=p, filler=filler)))
@@ -727,7 +726,7 @@ def test_metacharacters() -> None:
 def test_shown_tag(language: str, shown: str | None) -> None:
     """Check an axiom annotation's language tag as shown: lowercased; or left out if the OWLAPI took one that isn't."""
     tagged = owl.Annotation(
-        property=owl.Entity(kind=owl.EntityKind.ANNOTATION_PROPERTY, iri=NOTE),
+        property=owl.Entity(kind=EntityKind.ANNOTATION_PROPERTY, iri=NOTE),
         value=owl.Literal(lexical="colour", datatype=IRI(f"{RDF}langString"), language=language),
     )
     [group] = browl.annotations.shown_annotations([tagged], str)
@@ -741,7 +740,7 @@ def test_json() -> None:
     panel = browl.overview.AnnotationsPanel(groups=[group])
     adapter = TypeAdapter(browl.overview.AnnotationsPanel)
     assert adapter.validate_json(adapter.dump_json(panel)) == panel
-    a, b = (owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{NS}{name}") for name in "AB")
+    a, b = (owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}{name}") for name in "AB")
     groups = frames.frame_groups([owl.SubClassOf(sub=a, super=b, annotations=(note("x"),))], a.iri, [], str)
     axioms_panel = browl.overview.AxiomsPanel(groups=groups)
     axioms_adapter = TypeAdapter(browl.overview.AxiomsPanel)

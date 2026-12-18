@@ -17,7 +17,7 @@ from fastapi import FastAPI
 import browl.hierarchy
 import browl.hierarchy_column
 import browl.lookup
-from browl.derived import EntityType
+from browl.enums import EntityType
 from browl.fuseki import UNION_GRAPHS, FusekiClient, SelectResult, SparqlError, SparqlTimeoutError
 from browl.hierarchy import CHILD_PAGE
 from browl.hierarchy_column import MAX_COLUMN_DEPTH, MORE_TYPES, NO_NAMED_TYPE, IndividualTypes, fetch_types

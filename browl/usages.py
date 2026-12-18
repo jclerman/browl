@@ -22,16 +22,15 @@ import time
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
-from enum import StrEnum
 from itertools import batched
 
-from browl.derived import DerivedReader, UsageRootKind, ready_generation
+from browl.derived import DerivedReader, ready_generation
+from browl.enums import UsageRootKind, UsageSource, UsageTableSource
 from browl.fuseki import UNION_GRAPHS, FusekiClient, SparqlError, dataset_graphs, filled_query
 from browl.jobs import JobState
 from browl.links import LOOKUP_BATCH
 from browl.loading import dataset_name
 from browl.precache.core import PREFIXES, has_loaded_imports, logged_iri, sparql_file
-from browl.precache.usage_table import Source
 from browl.rdf import IRI, BlankNode, Literal, RDFSyntaxError, Term, ntriples_term
 from browl.tasks import task_group
 from browl.usage_tables import TableNotReadyError, UsageTables
@@ -64,20 +63,6 @@ _ROWS = (
 
 class TooManyUsagesError(Exception):
     """An entity has more usages than `read_usages` was asked to read."""
-
-
-class UsageSource(StrEnum):
-    """Where a usage was found.
-
-    Attributes:
-        OBJECT: A triple with the entity as object (`?s ?p <entity>`).
-        PREDICATE: A triple with the entity as predicate (`?s <entity> ?o`).
-        ROOT: A root of the blank-node owner map that names the entity (`usage_root`).
-    """
-
-    OBJECT = "object"
-    PREDICATE = "predicate"
-    ROOT = "root"
 
 
 @dataclass(frozen=True, slots=True)
@@ -324,8 +309,8 @@ def _root_usages(connection: sqlite3.Connection, iri: str, limit: int) -> list[U
     return [
         Usage(
             UsageSource.ROOT,
-            None if owner is None else IRI(owner),
-            predicate=None if predicate is None else IRI(predicate),
+            IRI.trusted_or_none(owner),
+            predicate=IRI.trusted_or_none(predicate),
             root=UsageRoot(number, UsageRootKind(kind), BlankNode(label), object_),
         )
         for number, kind, label, object_, owner, predicate in rows
@@ -561,17 +546,17 @@ def _table_usages(connection: sqlite3.Connection, rows: list[_TableRow]) -> list
     roots = _by_id(
         connection,
         "SELECT id, kind, label, object FROM usage_root",
-        {row[5] for row in rows if row[3] == Source.ROOT},
+        {row[5] for row in rows if row[3] == UsageTableSource.ROOT},
     )
     usages = []
     for _, subject_id, subject_iri, source, predicate, detail in rows:
-        subject = IRI(subjects[subject_id][0]) if subject_id is not None else None
+        subject = IRI.trusted(subjects[subject_id][0]) if subject_id is not None else None
         if subject_iri is not None:
-            subject = IRI(subject_iri)
-        iri = None if predicate is None else IRI(predicate)
-        if source == Source.OBJECT:
+            subject = IRI.trusted(subject_iri)
+        iri = IRI.trusted_or_none(predicate)
+        if source == UsageTableSource.OBJECT:
             usages.append(Usage(UsageSource.OBJECT, subject, predicate=iri))
-        elif source == Source.PREDICATE:
+        elif source == UsageTableSource.PREDICATE:
             usages.append(Usage(UsageSource.PREDICATE, subject, index=detail))
         else:
             kind, label, object_ = roots[detail]

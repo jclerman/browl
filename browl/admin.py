@@ -11,13 +11,13 @@ from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.openapi.docs import get_swagger_ui_oauth2_redirect_html
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
-from browl.api_models import named_unions
+from browl.api_models import bad_parameters_as_400, named_unions
 from browl.auth import require_admin
 from browl.compressed import GZIP_SUFFIX
+from browl.enums import Reasoner
 from browl.job_view import Activity, progress_context, usage_table_activity
 from browl.jobs import JobRunningError, JobState
-from browl.jobtypes import Reasoner
-from browl.pages import is_htmx, link_root, same_origin, templates
+from browl.pages import API_PATH, is_htmx, link_root, same_origin, templates
 from browl.routes import router_path
 from browl.swagger_ui import swagger_ui_html
 from browl.upload import FORMATS, StorageError, UploadError, receive_upload
@@ -173,7 +173,8 @@ async def openapi(request: Request) -> JSONResponse:
     """
     schema: dict[str, Any] | None = getattr(request.app.state, "admin_openapi", None)
     if schema is None:
-        schema = request.app.state.admin_openapi = named_unions(request.app.openapi())
+        api_root = f"/{request.app.state.settings.reserved_prefix}/{API_PATH}"  # as `is_api` has it
+        schema = request.app.state.admin_openapi = bad_parameters_as_400(named_unions(request.app.openapi()), api_root)
     return JSONResponse(with_root_server(schema, request))
 
 

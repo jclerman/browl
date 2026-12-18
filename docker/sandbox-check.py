@@ -29,9 +29,10 @@ from pathlib import Path
 from unittest import mock
 
 import browl.robot
+from browl.enums import Reasoner
 from browl.imports import write_catalog
 from browl.jobs import STATE_DB
-from browl.jobtypes import Reasoner, StageError
+from browl.jobtypes import StageError
 from browl.ofn import convert_ofn
 from browl.outbox import clear_outbox, move_output, outbox_dir, outbox_path
 from browl.process import run_process

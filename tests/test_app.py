@@ -17,8 +17,9 @@ import browl.app
 import browl.usage_tables
 from browl import admin
 from browl.app import _start_usage_table, create_app
+from browl.enums import JobStage, SiteState
 from browl.fuseki import FusekiClient
-from browl.jobs import JobRunner, JobState, Site, Stage
+from browl.jobs import JobRunner, JobState
 from browl.render import RenderPool
 from browl.swagger_ui import SWAGGER_UI_URL
 from browl.usage_tables import UsageTables
@@ -201,7 +202,7 @@ def test_api_docs_are_under_admin(prefix: str) -> None:
     """
     with TestClient(make_app(RESERVED_PREFIX=prefix)) as client:
         jobs = client.app.state.jobs  # type: ignore[attr-defined]
-        jobs.register(Stage.PRE_CACHING, derived_stage())
+        jobs.register(JobStage.PRE_CACHING, derived_stage())
         client.portal.call(jobs.start)
         client.portal.call(jobs.wait)
         page = client.get(f"/{prefix}/admin/docs").text
@@ -257,7 +258,7 @@ def test_startup_opens_job_database(data_dir: Path) -> None:
     """Check that startup opens the job runner on its database in DATA_DIR, with no job yet."""
     app = make_app()
     with TestClient(app):
-        assert app.state.jobs.state.site == Site.NOT_AVAILABLE
+        assert app.state.jobs.state.site == SiteState.NOT_AVAILABLE
     assert (data_dir / "state.sqlite3").is_file()
 
 
@@ -270,11 +271,11 @@ def test_usage_table_waits_for_running_job(monkeypatch: pytest.MonkeyPatch) -> N
             started.append(generation)
 
     monkeypatch.setattr(browl.app.derived, "is_current", lambda *args: True)
-    running = JobState(generation=2, stage=Stage.LOADING, started_at=datetime.now(UTC), ready_generation=1)
+    running = JobState(generation=2, stage=JobStage.LOADING, started_at=datetime.now(UTC), ready_generation=1)
     asyncio.run(_start_usage_table(Tables(), running, make_settings(), {}))  # type: ignore[arg-type]
     assert started == []
     now = datetime.now(UTC)
-    idle = JobState(generation=1, stage=Stage.READY, started_at=now, finished_at=now, ready_generation=1)
+    idle = JobState(generation=1, stage=JobStage.READY, started_at=now, finished_at=now, ready_generation=1)
     asyncio.run(_start_usage_table(Tables(), idle, make_settings(), {}))  # type: ignore[arg-type]
     assert started == [1]
 
@@ -290,7 +291,7 @@ def test_usage_table_start_failure(
     monkeypatch.setattr(UsageTables, "start", fail)
     with TestClient(make_app(usage_tables=True)) as client:
         jobs = client.app.state.jobs  # type: ignore[attr-defined]
-        jobs.register(Stage.PRE_CACHING, derived_stage())
+        jobs.register(JobStage.PRE_CACHING, derived_stage())
         for _ in range(2):
             client.portal.call(jobs.start)
             client.portal.call(jobs.wait)
@@ -308,7 +309,7 @@ def test_shutdown_cancels_usage_table(data_dir: Path, monkeypatch: pytest.Monkey
     app = make_app(usage_tables=True)
     with TestClient(app) as client:
         jobs = app.state.jobs
-        jobs.register(Stage.PRE_CACHING, derived_stage())
+        jobs.register(JobStage.PRE_CACHING, derived_stage())
         client.portal.call(jobs.start)
         client.portal.call(jobs.wait)
         assert app.state.usage_tables.building(1)

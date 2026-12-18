@@ -35,7 +35,7 @@ def invoke(argv: list[str]) -> Result:
     return CliRunner().invoke(cli.main, argv, prog_name="browl")
 
 
-CLI_MODULES = frozenset({"browl", "browl.cli", "browl.jobtypes", "browl.routes"})
+CLI_MODULES = frozenset({"browl", "browl.cli", "browl.enums", "browl.routes"})
 """The browl modules the command imports: none of the app's, which need its dependencies (#257)."""
 
 

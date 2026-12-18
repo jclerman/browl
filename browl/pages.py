@@ -25,9 +25,10 @@ from starlette.responses import JSONResponse, Response
 from starlette.templating import Jinja2Templates
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from browl.derived import DerivedReader, EntityType, NotCurrentError, entities_with_iri, read_meta, ready_generation
+from browl.derived import DerivedReader, NotCurrentError, entities_with_iri, read_meta, ready_generation
+from browl.enums import EntityType, SiteState
 from browl.job_view import progress_context
-from browl.jobs import JobState, Site
+from browl.jobs import JobState
 from browl.owl import manchester_lines
 from browl.search import MAX_QUERY_CHARS
 from browl.static import static_url
@@ -413,10 +414,10 @@ def loading_context(job: JobState) -> dict[str, Any]:
     return {"refresh_s": RETRY_AFTER_S, "running": job.running, **progress_context(job)}
 
 
-def unavailable_page(request: Request, site: Site, job: JobState) -> Response:
+def unavailable_page(request: Request, site: SiteState, job: JobState) -> Response:
     """Return the "loading" or "not available" page, as the gate serves it."""
     headers = {"Cache-Control": "no-store"}
-    if site == Site.LOADING:
+    if site == SiteState.LOADING:
         headers["Retry-After"] = str(RETRY_AFTER_S)
         template, context = "loading.html", loading_context(job)
     else:
@@ -430,8 +431,8 @@ async def serves_loading(request: Request, job: JobState) -> bool:
     It does while a job runs (`SiteGate`), and while the ready generation's derived database isn't current
     (`derived_not_current`).
     """
-    if job.site != Site.AVAILABLE:
-        return job.site == Site.LOADING
+    if job.site != SiteState.AVAILABLE:
+        return job.site == SiteState.LOADING
     try:
         await read_derived(request, lambda _: None, job)
     except NotCurrentError:
@@ -464,10 +465,10 @@ def is_api(scope: Scope) -> bool:
     return is_under(app_path(scope), f"/{scope['app'].state.settings.reserved_prefix}/{API_PATH}")
 
 
-def unavailable_json(site: Site) -> Response:
+def unavailable_json(site: SiteState) -> Response:
     """Return the JSON API's answer while no ontology is ready: 503, with `Retry-After` while a load runs."""
     headers = {"Cache-Control": "no-store"}
-    if site == Site.LOADING:
+    if site == SiteState.LOADING:
         headers["Retry-After"] = str(RETRY_AFTER_S)
         detail = "The ontology is loading. Try again shortly."
     else:
@@ -505,13 +506,13 @@ async def derived_not_current(request: Request, error: Exception) -> Response:
     """
     logger.warning("Serving the loading page for %s: %s", request.url.path, error)
     if is_api(request.scope):
-        return unavailable_json(Site.LOADING)
+        return unavailable_json(SiteState.LOADING)
     try:
         job = await request.app.state.jobs.current()
     except (sqlite3.Error, OSError):
         logger.warning("Couldn't read the job state, for the loading page's progress", exc_info=True)
         job = JobState()
-    return unavailable_page(request, Site.LOADING, job)
+    return unavailable_page(request, SiteState.LOADING, job)
 
 
 def link_root(scope: Scope) -> str:
@@ -575,7 +576,7 @@ class SiteGate:
             return
         request = Request(scope)
         job = await request.app.state.jobs.current()
-        if job.site == Site.AVAILABLE or self.is_exempt(app_path(scope)):
+        if job.site == SiteState.AVAILABLE or self.is_exempt(app_path(scope)):
             await self.app(scope, receive, send)
             return
         response = unavailable_json(job.site) if is_api(scope) else unavailable_page(request, job.site, job)

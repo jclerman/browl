@@ -118,7 +118,7 @@
           "name": "source",
           "type": "INTEGER",
           "nullable": false,
-          "comment": "Where it was found (browl.precache.usage_table.Source): 0, a triple with the entity as object; 1, as predicate; 2, a root of the owner map."
+          "comment": "Where it was found (browl.enums.UsageTableSource): 0, a triple with the entity as object; 1, as predicate; 2, a root of the owner map."
         },
         {
           "name": "kind",

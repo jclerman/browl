@@ -19,12 +19,13 @@ import browl.precache.usage_table
 import browl.usage_tab
 import browl.usage_tables
 import browl.usages
+from browl.enums import UsageSource, UsageTableSource
 from browl.fuseki import UNION_GRAPHS, FusekiClient, SparqlError
 from browl.jobs import JobLock, JobState
 from browl.precache.core import DerivedWriter
 from browl.precache.keys import build_keys
 from browl.precache.stage import HOOKS, on_thread
-from browl.precache.usage_table import Progress, Source, UsageKind, fill_usage_table
+from browl.precache.usage_table import Progress, UsageKind, fill_usage_table
 from browl.rdf import IRI, OWL, RDF, RDFS, Literal
 from browl.settings import Settings
 from browl.usage_tab import PageNotFoundError, UsageGroup, UsageTab, read_usage_tab, sorted_usages
@@ -38,16 +39,7 @@ from browl.usage_tables import (
     remove_others,
     table_path,
 )
-from browl.usages import (
-    Usage,
-    UsageCounts,
-    UsageSource,
-    UsageStore,
-    count_usages,
-    read_table_page,
-    read_table_subjects,
-    read_usages,
-)
+from browl.usages import Usage, UsageCounts, UsageStore, count_usages, read_table_page, read_table_subjects, read_usages
 from tests.helpers import WAIT_S, LocalRenderer, loaded, make_settings, ontology_ntriples, until
 from tests.helpers import connect as connect_derived
 
@@ -316,7 +308,7 @@ async def test_kinds(store: UsageStore) -> None:
     assert tables is not None
     names = await store.derived.read(store.generation, lambda c: dict(c.execute("SELECT id, iri FROM entity")))
 
-    async def rows(name: str) -> list[tuple[str | None, Source, UsageKind, str | None]]:
+    async def rows(name: str) -> list[tuple[str | None, UsageTableSource, UsageKind, str | None]]:
         """Return an entity's usages' subjects, by local name if they're entities, sources, kinds and predicates."""
         entity = await store.derived.read(store.generation, lambda c: browl.usages._entity_id(c, f"{NS}{name}"))
         found = await tables.read(
@@ -329,43 +321,48 @@ async def test_kinds(store: UsageStore) -> None:
             ).fetchall(),
         )
         return [
-            (term if subject is None else names[subject].removeprefix(NS), Source(source), UsageKind(kind), predicate)
+            (
+                term if subject is None else names[subject].removeprefix(NS),
+                UsageTableSource(source),
+                UsageKind(kind),
+                predicate,
+            )
             for subject, term, source, kind, predicate in found
         ]
 
-    subclass, general = f"{RDFS}subClassOf", (None, Source.ROOT, UsageKind.NO_SUBJECT, None)
+    subclass, general = f"{RDFS}subClassOf", (None, UsageTableSource.ROOT, UsageKind.NO_SUBJECT, None)
     assert await rows("partOf") == [
-        ("Heart", Source.ROOT, UsageKind.SUB_CLASS_OF, subclass),
-        ("Fruit", Source.ROOT, UsageKind.SUB_CLASS_OF, subclass),
-        ("hasPart", Source.OBJECT, UsageKind.INVERSE_OF, f"{OWL}inverseOf"),
-        ("Kidney", Source.ROOT, UsageKind.SUB_CLASS_OF, subclass),
-        ("Kidney", Source.ROOT, UsageKind.SUB_CLASS_OF, subclass),
-        ("Liver", Source.ROOT, UsageKind.SUB_CLASS_OF, subclass),
-        ("Mineral", Source.ROOT, UsageKind.DISJOINT_CLASS, f"{OWL}disjointWith"),
+        ("Heart", UsageTableSource.ROOT, UsageKind.SUB_CLASS_OF, subclass),
+        ("Fruit", UsageTableSource.ROOT, UsageKind.SUB_CLASS_OF, subclass),
+        ("hasPart", UsageTableSource.OBJECT, UsageKind.INVERSE_OF, f"{OWL}inverseOf"),
+        ("Kidney", UsageTableSource.ROOT, UsageKind.SUB_CLASS_OF, subclass),
+        ("Kidney", UsageTableSource.ROOT, UsageKind.SUB_CLASS_OF, subclass),
+        ("Liver", UsageTableSource.ROOT, UsageKind.SUB_CLASS_OF, subclass),
+        ("Mineral", UsageTableSource.ROOT, UsageKind.DISJOINT_CLASS, f"{OWL}disjointWith"),
         general,
         general,
         general,
     ]
     annotation, comment = UsageKind.AXIOM_ANNOTATION, f"{NS}comment"
     assert await rows("note") == [
-        ("Bladder", Source.ROOT, annotation, comment),
-        ("Bladder", Source.ROOT, annotation, f"{OWL}disjointWith"),
-        ("carol", Source.ROOT, annotation, f"{NS}knows"),  # carol is an entity (P-47)
-        ("carol", Source.ROOT, annotation, f"{NS}weight"),
-        ("Cat", Source.ROOT, annotation, subclass),
-        ("Kidney", Source.ROOT, annotation, comment),
-        ("Kidney", Source.ROOT, annotation, comment),
-        ("Kidney", Source.ROOT, annotation, subclass),
-        ("Liver", Source.ROOT, annotation, subclass),
+        ("Bladder", UsageTableSource.ROOT, annotation, comment),
+        ("Bladder", UsageTableSource.ROOT, annotation, f"{OWL}disjointWith"),
+        ("carol", UsageTableSource.ROOT, annotation, f"{NS}knows"),  # carol is an entity (P-47)
+        ("carol", UsageTableSource.ROOT, annotation, f"{NS}weight"),
+        ("Cat", UsageTableSource.ROOT, annotation, subclass),
+        ("Kidney", UsageTableSource.ROOT, annotation, comment),
+        ("Kidney", UsageTableSource.ROOT, annotation, comment),
+        ("Kidney", UsageTableSource.ROOT, annotation, subclass),
+        ("Liver", UsageTableSource.ROOT, annotation, subclass),
         general,
         general,
-        (None, Source.ROOT, UsageKind.ASSERTION, f"{NS}likes"),  # on an anonymous individual's assertion
+        (None, UsageTableSource.ROOT, UsageKind.ASSERTION, f"{NS}likes"),  # on an anonymous individual's assertion
     ]
     animal = await rows("Animal")
-    assert ("Dog", Source.OBJECT, UsageKind.TYPE, f"{RDF}type") in animal
-    assert ("note", Source.OBJECT, UsageKind.DOMAIN, f"{RDFS}domain") in animal
+    assert ("Dog", UsageTableSource.OBJECT, UsageKind.TYPE, f"{RDF}type") in animal
+    assert ("note", UsageTableSource.OBJECT, UsageKind.DOMAIN, f"{RDFS}domain") in animal
     assert animal[-1] == general
-    assert ("Cat", Source.PREDICATE, UsageKind.ASSERTION, f"{NS}remark") in await rows("remark")
+    assert ("Cat", UsageTableSource.PREDICATE, UsageKind.ASSERTION, f"{NS}remark") in await rows("remark")
     kinds = await tables.read(store.generation, lambda c: {kind for (kind,) in c.execute("SELECT kind FROM usage")})
     assert kinds >= {UsageKind.RANGE, UsageKind.EQUIVALENT_CLASS}
 
@@ -689,7 +686,7 @@ async def test_count_is_scanned(plain: UsageStore, settings: Settings, tmp_path:
 
 def test_sources_in_tab_order() -> None:
     """Check that the table's sources are the stream's, in the order the tab sorts them (`sorted_usages`)."""
-    assert [UsageSource[source.name] for source in sorted(Source)] == sorted(UsageSource)
+    assert [UsageSource[source.name] for source in sorted(UsageTableSource)] == sorted(UsageSource)
 
 
 async def test_derived_rebuilt(tables: UsageTables, tmp_path: Path) -> None:

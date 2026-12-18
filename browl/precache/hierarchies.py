@@ -11,7 +11,7 @@ import numpy as np
 import numpy.typing as npt
 from pyroaring import BitMap
 
-from browl.derived import EntityType
+from browl.enums import EntityType
 from browl.jobtypes import StageError
 from browl.precache.components import Edges, strongly_connected, weakly_connected
 from browl.precache.core import PreCacheContext, batched, hook, logged_iri

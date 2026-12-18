@@ -8,6 +8,7 @@ from itertools import batched
 from browl.derived import Entity
 from browl.documented import Documented
 from browl.pages import cut_name, join_link
+from browl.rdf import IRI
 from browl.urls import fallback_path
 
 LOOKUP_BATCH = 500
@@ -27,7 +28,7 @@ class EntityLink(Documented):
             struck through (U-46).
     """
 
-    iri: str
+    iri: IRI
     name: str
     href: str | None
     deprecated: bool = False
@@ -43,13 +44,13 @@ def entity_name(entity: Entity) -> str:
     return _name(entity.display_name, entity.iri)
 
 
-def no_link(iri: str) -> EntityLink:
+def no_link(iri: IRI) -> EntityLink:
     """Return how a page shows an IRI that has no page: as text."""
     return EntityLink(iri, cut_name(iri), None)
 
 
 def read_entity_links(
-    connection: sqlite3.Connection, iris: Iterable[str], prefix: str, root: str
+    connection: sqlite3.Connection, iris: Iterable[IRI], prefix: str, root: str
 ) -> dict[str, EntityLink]:
     """Return how a page shows each IRI it mentions, from the derived database.
 
@@ -74,12 +75,12 @@ def read_entity_links(
         )
         for iri, path, fragment, display_name, deprecated, shared in rows:
             link = join_link(root, fallback_path(prefix, iri)) if shared else join_link(root, path, fragment)
-            links[iri] = EntityLink(iri, _name(display_name, iri), link, bool(deprecated))
+            links[iri] = EntityLink(IRI.trusted(iri), _name(display_name, iri), link, bool(deprecated))
     return {iri: links.get(iri) or no_link(iri) for iri in wanted}
 
 
 def read_page_links(
-    connection: sqlite3.Connection, iris: Iterable[str], prefix: str, root: str
+    connection: sqlite3.Connection, iris: Iterable[IRI], prefix: str, root: str
 ) -> dict[str, EntityLink]:
     """Return the links of those IRIs that have a page here (`read_entity_links`), by IRI; the others are left out.
 

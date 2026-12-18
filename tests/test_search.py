@@ -9,7 +9,8 @@ import pytest
 from pydantic import ValidationError
 
 from browl import search as search_module
-from browl.derived import SCHEMA, DerivedReader, EntityType
+from browl.derived import SCHEMA, DerivedReader
+from browl.enums import EntityType, SearchMatchedBy
 from browl.fuseki import END_VARIABLE
 from browl.names import name_property_iris
 from browl.precache.core import Hook, PreCacheContext, hook
@@ -26,7 +27,6 @@ from browl.search import (
     MAX_LIMIT,
     MAX_OFFSET,
     MAX_QUERY_CHARS,
-    MatchedBy,
     SearchQuery,
     SearchResults,
     SqliteSearch,
@@ -977,7 +977,7 @@ async def build_ids(
         await pre_caching_stage(context, http, hooks=HOOKS_USED)
 
 
-def id_hits(settings: Settings, text: str, **filters: object) -> list[tuple[str, str, MatchedBy, bool]]:
+def id_hits(settings: Settings, text: str, **filters: object) -> list[tuple[str, str, SearchMatchedBy, bool]]:
     """Return a query's hits as (IRI, value, what it matched by, whether exactly)."""
     return [(hit.iri, hit.value, hit.by, hit.exact) for hit in find(settings, text, **filters).hits]
 
@@ -1002,10 +1002,10 @@ async def test_curie_found_first(data_dir: Path) -> None:
     settings = make_settings()
     await build_hearts(settings)
     assert id_hits(settings, "ex:heart") == [
-        (f"{EX}heart", "ex:heart", MatchedBy.CURIE, True),
-        (f"{EX}named", "ex:heart", MatchedBy.VALUE, True),
-        (f"{EX}heartwall", "ex:heartwall", MatchedBy.CURIE, False),
-        (f"{EX}notes", "ex:heart notes", MatchedBy.VALUE, False),
+        (f"{EX}heart", "ex:heart", SearchMatchedBy.CURIE, True),
+        (f"{EX}named", "ex:heart", SearchMatchedBy.VALUE, True),
+        (f"{EX}heartwall", "ex:heartwall", SearchMatchedBy.CURIE, False),
+        (f"{EX}notes", "ex:heart notes", SearchMatchedBy.VALUE, False),
     ]
     [hit, *_] = find(settings, "ex:heart").hits
     assert (hit.property, hit.language, hit.word_start, hit.types) == (None, None, 0, (EntityType.CLASS,))
@@ -1016,8 +1016,8 @@ async def test_iri_found_first(data_dir: Path) -> None:
     """Check that an entity's IRI finds it first, whitespace around it ignored; and that an IRI isn't a CURIE."""
     settings = make_settings()
     await build_hearts(settings)
-    assert id_hits(settings, f" {EX}heart\n") == [(f"{EX}heart", f"{EX}heart", MatchedBy.IRI, True)]
-    assert id_hits(settings, f"{EX}heart", exact=True) == [(f"{EX}heart", f"{EX}heart", MatchedBy.IRI, True)]
+    assert id_hits(settings, f" {EX}heart\n") == [(f"{EX}heart", f"{EX}heart", SearchMatchedBy.IRI, True)]
+    assert id_hits(settings, f"{EX}heart", exact=True) == [(f"{EX}heart", f"{EX}heart", SearchMatchedBy.IRI, True)]
     assert id_hits(settings, f"{EX}hea") == []  # IRIs don't complete
     assert id_hits(settings, f"{EX}nothing") == []
 
@@ -1027,10 +1027,10 @@ async def test_curie_prefixes(data_dir: Path) -> None:
     settings = make_settings(EXTRA_PREFIXES={"GO": GO})
     entities = [(f"{GO}0008150", "Class"), (f"{GO}0008152", "Class")]
     await build_ids(settings, entities, [(f"{GO}0008150", '"biological_process"'), (f"{GO}0008152", '"metabolism"')])
-    assert id_hits(settings, "rdfs:label") == [(RDFS_LABEL, "rdfs:label", MatchedBy.CURIE, True)]
-    assert id_hits(settings, "GO:0008150") == [(f"{GO}0008150", "GO:0008150", MatchedBy.CURIE, True)]
+    assert id_hits(settings, "rdfs:label") == [(RDFS_LABEL, "rdfs:label", SearchMatchedBy.CURIE, True)]
+    assert id_hits(settings, "GO:0008150") == [(f"{GO}0008150", "GO:0008150", SearchMatchedBy.CURIE, True)]
     # The built-in obo prefix expands to the same IRI, though its pages show GO's CURIE.
-    assert id_hits(settings, "obo:GO_0008150") == [(f"{GO}0008150", "obo:GO_0008150", MatchedBy.CURIE, True)]
+    assert id_hits(settings, "obo:GO_0008150") == [(f"{GO}0008150", "obo:GO_0008150", SearchMatchedBy.CURIE, True)]
 
 
 async def test_partial_curie_completes(data_dir: Path) -> None:
@@ -1039,14 +1039,14 @@ async def test_partial_curie_completes(data_dir: Path) -> None:
     entities = [(f"{GO}0008152", "Class"), (f"{GO}0008150", "ObjectProperty"), (f"{GO}0009000", "Class")]
     await build_ids(settings, entities, [(f"{GO}0008150", '"biological_process"')])
     assert id_hits(settings, "GO:0008") == [
-        (f"{GO}0008150", "GO:0008150", MatchedBy.CURIE, False),
-        (f"{GO}0008152", "GO:0008152", MatchedBy.CURIE, False),
+        (f"{GO}0008150", "GO:0008150", SearchMatchedBy.CURIE, False),
+        (f"{GO}0008152", "GO:0008152", SearchMatchedBy.CURIE, False),
     ]
     assert id_hits(settings, "GO:0008", types=frozenset({EntityType.CLASS})) == [
-        (f"{GO}0008152", "GO:0008152", MatchedBy.CURIE, False)
+        (f"{GO}0008152", "GO:0008152", SearchMatchedBy.CURIE, False)
     ]
     assert id_hits(settings, "GO:0008", exact=True) == []
-    assert id_hits(settings, "rdfs:lab") == [(RDFS_LABEL, "rdfs:label", MatchedBy.CURIE, False)]
+    assert id_hits(settings, "rdfs:lab") == [(RDFS_LABEL, "rdfs:label", SearchMatchedBy.CURIE, False)]
     assert [hit[0] for hit in id_hits(settings, "GO:")] == [f"{GO}0008150", f"{GO}0008152", f"{GO}0009000"]
     assert id_hits(settings, "obo:GO_0008") == []  # pages show these CURIEs with GO, not obo
     paged = find(settings, "GO:", limit=1, offset=1, count_to=10)
@@ -1061,16 +1061,18 @@ async def test_prefix_case_ignored_if_unambiguous(data_dir: Path, text: str, val
     """Check that a prefix typed in another case is taken if only one prefix matches it, case ignored."""
     settings = make_settings(EXTRA_PREFIXES={"GO": GO})
     await build_ids(settings, [(f"{GO}0008150", "Class")], [(f"{GO}0008150", '"biological_process"')])
-    assert [(hit.value, hit.by, hit.exact) for hit in find(settings, text).hits] == [(value, MatchedBy.CURIE, exact)]
+    assert [(hit.value, hit.by, hit.exact) for hit in find(settings, text).hits] == [
+        (value, SearchMatchedBy.CURIE, exact)
+    ]
 
 
 async def test_ambiguous_prefix_case_not_matched(data_dir: Path) -> None:
     """Check that a prefix that matches several prefixes, case ignored, matches none, and the rest's case counts."""
     settings = make_settings(EXTRA_PREFIXES={"Ex": f"{EX}other/"})
     await build_hearts(settings)
-    assert id_hits(settings, "ex:heart")[0] == (f"{EX}heart", "ex:heart", MatchedBy.CURIE, True)
-    assert [by for _, _, by, _ in id_hits(settings, "EX:heart")] == [MatchedBy.VALUE, MatchedBy.VALUE]
-    assert [by for _, _, by, _ in id_hits(settings, "ex:HEART")] == [MatchedBy.VALUE, MatchedBy.VALUE]
+    assert id_hits(settings, "ex:heart")[0] == (f"{EX}heart", "ex:heart", SearchMatchedBy.CURIE, True)
+    assert [by for _, _, by, _ in id_hits(settings, "EX:heart")] == [SearchMatchedBy.VALUE, SearchMatchedBy.VALUE]
+    assert [by for _, _, by, _ in id_hits(settings, "ex:HEART")] == [SearchMatchedBy.VALUE, SearchMatchedBy.VALUE]
 
 
 async def test_punned_iri_one_hit(data_dir: Path) -> None:
@@ -1081,7 +1083,7 @@ async def test_punned_iri_one_hit(data_dir: Path) -> None:
     [hit, completion] = find(settings, "ex:pun").hits
     assert (hit.iri, hit.by, hit.exact, hit.types) == (
         f"{EX}pun",
-        MatchedBy.CURIE,
+        SearchMatchedBy.CURIE,
         True,
         (EntityType.CLASS, EntityType.ANNOTATION_PROPERTY),
     )
@@ -1096,7 +1098,7 @@ async def test_not_a_curie(data_dir: Path, text: str) -> None:
     """Check that text that isn't an entity's CURIE or IRI, nor starts a CURIE or its local part, finds only values."""
     settings = make_settings()
     await build_hearts(settings)
-    assert all(by is MatchedBy.VALUE for _, _, by, _ in id_hits(settings, text))
+    assert all(by is SearchMatchedBy.VALUE for _, _, by, _ in id_hits(settings, text))
 
 
 async def build_go(settings: Settings) -> None:
@@ -1115,9 +1117,9 @@ async def test_prefix_start_completes(data_dir: Path, text: str) -> None:
     settings = make_settings(EXTRA_PREFIXES={"GO": GO})
     await build_go(settings)
     assert id_hits(settings, text) == [
-        (f"{EX}golgi", "Golgi apparatus", MatchedBy.VALUE, False),
-        (f"{GO}0008150", "GO:0008150", MatchedBy.CURIE, False),
-        (f"{GO}0009000", "GO:0009000", MatchedBy.CURIE, False),
+        (f"{EX}golgi", "Golgi apparatus", SearchMatchedBy.VALUE, False),
+        (f"{GO}0008150", "GO:0008150", SearchMatchedBy.CURIE, False),
+        (f"{GO}0009000", "GO:0009000", SearchMatchedBy.CURIE, False),
     ]
     assert id_hits(settings, text, exact=True) == []
     [*_, hit] = find(settings, text).hits
@@ -1129,7 +1131,7 @@ async def test_built_in_prefix_start_completes(data_dir: Path, text: str) -> Non
     """Check that the start of a built-in prefix's name completes its CURIEs: `rdf` completes `rdfs:` ones too."""
     settings = make_settings()
     await build_ids(settings, [(f"{EX}heart", "Class")])
-    assert id_hits(settings, text) == [(RDFS_LABEL, "rdfs:label", MatchedBy.CURIE, False)]
+    assert id_hits(settings, text) == [(RDFS_LABEL, "rdfs:label", SearchMatchedBy.CURIE, False)]
 
 
 async def test_prefix_start_case_ambiguous(data_dir: Path) -> None:
@@ -1168,7 +1170,7 @@ async def test_local_part_matches(data_dir: Path, text: str, value: str) -> None
     settings = make_settings(EXTRA_PREFIXES={"GO": GO})
     await build_go(settings)
     [hit] = find(settings, text).hits
-    assert (hit.value, hit.by, hit.exact, hit.property) == (value, MatchedBy.CURIE, False, None)
+    assert (hit.value, hit.by, hit.exact, hit.property) == (value, SearchMatchedBy.CURIE, False, None)
     assert hit.word_start == len(value.partition(":")[0]) + 1
     assert find(settings, text, exact=True).hits == ()
 
@@ -1193,10 +1195,10 @@ async def test_curie_matches_rank_after_values(data_dir: Path) -> None:
     labels = [(f"{EX}exam", '"Exam"'), (f"{EX}notes", '"notes on ex"'), (f"{EX}extra", '"Additional"')]
     await build_ids(settings, entities, labels, {"ex": EX})
     assert id_hits(settings, "ex", types=frozenset({EntityType.CLASS})) == [
-        (f"{EX}exam", "Exam", MatchedBy.VALUE, False),
-        (f"{EX}notes", "notes on ex", MatchedBy.VALUE, False),
-        (f"{EX}extra", "ex:extra", MatchedBy.CURIE, False),
-        (f"{EX}heart", "ex:heart", MatchedBy.CURIE, False),
+        (f"{EX}exam", "Exam", SearchMatchedBy.VALUE, False),
+        (f"{EX}notes", "notes on ex", SearchMatchedBy.VALUE, False),
+        (f"{EX}extra", "ex:extra", SearchMatchedBy.CURIE, False),
+        (f"{EX}heart", "ex:heart", SearchMatchedBy.CURIE, False),
     ]
     paged = find(settings, "ex", limit=1, offset=2, count_to=10)
     assert ([hit.iri for hit in paged.hits], paged.more, paged.count) == ([f"{EX}extra"], True, 5)  # and the ontology
@@ -1225,7 +1227,7 @@ async def test_ids_whatever_the_properties(data_dir: Path) -> None:
     settings = make_settings()
     await build_hearts(settings)
     assert id_hits(settings, "ex:heartw", properties=frozenset()) == [
-        (f"{EX}heartwall", "ex:heartwall", MatchedBy.CURIE, False)
+        (f"{EX}heartwall", "ex:heartwall", SearchMatchedBy.CURIE, False)
     ]
 
 
@@ -1251,7 +1253,7 @@ async def test_empty_local_part_not_exact(data_dir: Path) -> None:
     """
     settings = make_settings()
     await build_ids(settings, [(f"{EX}ontoHeart", "Class")], prefixes={"onto": f"{EX}onto"})
-    assert id_hits(settings, "onto:") == [(f"{EX}ontoHeart", "onto:Heart", MatchedBy.CURIE, False)]
+    assert id_hits(settings, "onto:") == [(f"{EX}ontoHeart", "onto:Heart", SearchMatchedBy.CURIE, False)]
     assert id_hits(settings, "onto:", exact=True) == []
 
 
@@ -1260,7 +1262,7 @@ async def test_prefix_text_normalized(data_dir: Path, text: str, found: list[str
     """Check that text ending in whitespace, a finished word, completes no CURIE, and that prefixes match in NFKC."""
     settings = make_settings()
     await build_ids(settings, [(f"{EX}heart", "Class")])
-    assert [value for _, value, by, _ in id_hits(settings, text) if by is MatchedBy.CURIE] == found
+    assert [value for _, value, by, _ in id_hits(settings, text) if by is SearchMatchedBy.CURIE] == found
 
 
 async def test_prefix_counts_read_once(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1279,8 +1281,8 @@ async def test_default_prefix(data_dir: Path) -> None:
     settings = make_settings()
     await build_ids(settings, [(f"{EX}heart", "Class"), (f"{EX}heartwall", "Class")], prefixes={"": EX})
     assert id_hits(settings, ":heart") == [
-        (f"{EX}heart", ":heart", MatchedBy.CURIE, True),
-        (f"{EX}heartwall", ":heartwall", MatchedBy.CURIE, False),
+        (f"{EX}heart", ":heart", SearchMatchedBy.CURIE, True),
+        (f"{EX}heartwall", ":heartwall", SearchMatchedBy.CURIE, False),
     ]
 
 
@@ -1289,8 +1291,8 @@ async def test_prefix_precedence(data_dir: Path) -> None:
     settings = make_settings(EXTRA_PREFIXES={"ex": f"{EX}other/"})
     entities = [(f"{EX}heart", "Class"), (f"{EX}other/heart", "Class")]
     await build_ids(settings, entities, prefixes={"ex": EX, "rdfs": EX})
-    assert id_hits(settings, "rdfs:heart", exact=True) == [(f"{EX}heart", "rdfs:heart", MatchedBy.CURIE, True)]
-    assert id_hits(settings, "ex:heart", exact=True) == [(f"{EX}other/heart", "ex:heart", MatchedBy.CURIE, True)]
+    assert id_hits(settings, "rdfs:heart", exact=True) == [(f"{EX}heart", "rdfs:heart", SearchMatchedBy.CURIE, True)]
+    assert id_hits(settings, "ex:heart", exact=True) == [(f"{EX}other/heart", "ex:heart", SearchMatchedBy.CURIE, True)]
 
 
 def entity_seeks(settings: Settings, text: str) -> int:

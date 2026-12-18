@@ -26,16 +26,8 @@ from starlette.routing import Match
 from starlette.types import Scope
 
 from browl.admin import REASONER_LABELS
-from browl.derived import (
-    TYPE_LABELS,
-    Entity,
-    EntityType,
-    Meta,
-    entities_at,
-    entities_with_iri,
-    is_hash_prefix,
-    read_meta,
-)
+from browl.derived import TYPE_LABELS, Entity, Meta, entities_at, entities_with_iri, is_hash_prefix, read_meta
+from browl.enums import EntityType
 from browl.fuseki import SparqlError, SparqlTimeoutError
 from browl.hierarchy_column import IndividualTypes, fetch_types, read_column
 from browl.home import read_home
@@ -63,7 +55,7 @@ from browl.pages import (
     tree_href,
 )
 from browl.precache.core import logged_iri
-from browl.rdf import RDFSyntaxError
+from browl.rdf import IRI, RDFSyntaxError
 from browl.tabs import (
     PANEL_PARAM,
     TAB_PARAM,
@@ -298,7 +290,7 @@ async def _page(
         lenient: Whether to show the first tab rather than 404 a tab the page lacks (`choose_tab`); always so with
             `hash_path`.
     """
-    names: dict[str, str] = {}  # each IRI's name, in order
+    names: dict[IRI, str] = {}  # each IRI's name, in order
     for entity in found.entities:
         names.setdefault(entity.iri, entity_name(entity))
     is_home = any(entity.type == EntityType.ONTOLOGY for entity in found.entities)
@@ -340,7 +332,7 @@ async def _render_page(
     found: _Found,
     query: TabQuery,
     at: _TabUrls,
-    names: dict[str, str],
+    names: dict[IRI, str],
     tabs: tuple[Tab, ...],
     tab: Tab | None,
     page: int | None,

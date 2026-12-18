@@ -9,9 +9,10 @@ import httpx2
 import numpy as np
 import pytest
 
+from browl.enums import Reasoner
 from browl.fuseki import UNION_GRAPHS
 from browl.jobs import JobContext
-from browl.jobtypes import ImportResult, Reasoner, StageError
+from browl.jobtypes import ImportResult, StageError
 from browl.loading import dataset_name
 from browl.precache import hierarchies as hierarchies_module
 from browl.precache.core import Hook

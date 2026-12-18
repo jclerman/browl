@@ -18,13 +18,13 @@ from pydantic import TypeAdapter, ValidationError
 import browl.axioms
 import browl.render
 from browl import owl
+from browl.enums import EntityKind, RenderPanel
 from browl.render import (
     STRIKES,
     WORKER_ENVIRONMENT,
     FailureKey,
     FailureRecord,
     NoWorkerError,
-    Panel,
     Renderer,
     RenderFailedError,
     RenderPool,
@@ -63,7 +63,7 @@ SLOW_JAVA = 40_000
 so many (`browl.axioms.MAX_FRAGMENT_ANNOTATIONS`)."""
 SLOW_PYTHON = 40_000
 """How many usages on a page make their conversion to nodes take seconds."""
-KEY = FailureKey(1, f"{NS}A", Panel.OVERVIEW)
+KEY = FailureKey(1, f"{NS}A", RenderPanel.OVERVIEW)
 FAST_S = 1.0
 """Ample for rendering `SMALL`, which takes milliseconds."""
 
@@ -156,7 +156,7 @@ async def timed[T](awaitable: Awaitable[T]) -> tuple[T, float]:
 def test_failure_record() -> None:
     """Check the two strikes: a lost worker fails a key the second time, running out of heap at once."""
     record = FailureRecord()
-    other = KEY._replace(panel=Panel.USAGE, page=(1, 50, None))
+    other = KEY._replace(panel=RenderPanel.USAGE, page=(1, 50, None))
     record.strike(KEY, out_of_heap=False)
     assert not record.failed(KEY)
     record.strike(KEY, out_of_heap=False)
@@ -227,7 +227,9 @@ async def test_renders(started: list[RenderPool], robot_jar: Path, monkeypatch: 
     assert isinstance(axiom, owl.SubClassOf) and axiom.manchester == f"<{NS}A> SubClassOf <{NS}B>"
     subject, subjects = subclasses(2)
     monkeypatch.setattr(browl.render, "THREAD_VALIDATION_BYTES", 0)  # validated in a thread, as a large reply is
-    by_subject, general = await pool.usage_axioms(KEY._replace(panel=Panel.USAGE), subject, b"", f"{NS}A", subjects)
+    by_subject, general = await pool.usage_axioms(
+        KEY._replace(panel=RenderPanel.USAGE), subject, b"", f"{NS}A", subjects
+    )
     assert [len(each) for each in by_subject.values()] == [1, 1] and general == []
     assert pids(pool) == {pid}
 
@@ -254,7 +256,7 @@ async def test_deadline(started: list[RenderPool], robot_jar: Path, slow: str) -
         key = KEY
         render = lambda: pool.entity_axioms(key, annotated(SLOW_JAVA), f"{NS}A")  # noqa: E731
     else:
-        key = KEY._replace(panel=Panel.USAGE, page=(1, 50, None))
+        key = KEY._replace(panel=RenderPanel.USAGE, page=(1, 50, None))
         subject, subjects = subclasses(SLOW_PYTHON)
         render = lambda: pool.usage_axioms(key, subject, b"", f"{NS}A", subjects)  # noqa: E731
     before = pids(pool)
@@ -413,8 +415,8 @@ class Stub(Renderer):
 async def test_shared_render() -> None:
     """Check that requests for one key at once share its render, which a request cancelled leaves to the others."""
     axiom = owl.SubClassOf(
-        sub=owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{NS}A"),
-        super=owl.Entity(kind=owl.EntityKind.CLASS, iri=f"{NS}B"),
+        sub=owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}A"),
+        super=owl.Entity(kind=EntityKind.CLASS, iri=f"{NS}B"),
     )
     renderer = Stub(OverviewReply(axioms=[axiom]))
     first, second, cancelled = (asyncio.create_task(renderer.entity_axioms(KEY, SMALL, f"{NS}A")) for _ in range(3))
@@ -460,7 +462,7 @@ async def test_shared_render_left() -> None:
 
 async def test_usage_reply_subjects() -> None:
     """Check that a Usage reply whose subjects aren't the page's counts as a lost worker, not a 500."""
-    key = KEY._replace(panel=Panel.USAGE, page=(1, 50, None))
+    key = KEY._replace(panel=RenderPanel.USAGE, page=(1, 50, None))
     renderer = Stub(UsageReply(by_subject={f"{NS}C0": []}, general=[]))
     renderer.go.set()
     with pytest.raises(RenderFailedError, match="isn't for the page's subjects"):

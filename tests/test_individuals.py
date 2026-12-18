@@ -11,9 +11,9 @@ from playwright.sync_api import Locator, Page, expect
 
 import browl.individuals
 import browl.lookup
-from browl.derived import ALL_INDIVIDUALS, EntityType
+from browl.derived import ALL_INDIVIDUALS
+from browl.enums import EntityType, JobStage
 from browl.individuals import MAX_MEMBER_TYPES, PAGE_MEMBERS, read_member_page
-from browl.jobs import Stage
 from browl.usage_tab import UsageTab
 from tests.helpers import LiveServer, TestClient, connect, derived_stage, make_app
 from tests.test_browser import PHONE_FONTS, PHONE_WIDTHS, assert_fits_phone, expect_beside, settled
@@ -84,7 +84,7 @@ def run(
 ) -> None:
     """Run a load job whose derived database holds the entities, with `NAMES` and the types."""
     stage = derived_stage(entities, f"{EX}onto", "Onto", names=NAMES, types=types)
-    app.state.jobs.register(Stage.PRE_CACHING, stage)
+    app.state.jobs.register(JobStage.PRE_CACHING, stage)
     client.portal.call(app.state.jobs.start)
     client.portal.call(app.state.jobs.wait)
 
@@ -400,7 +400,7 @@ def server(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     """Return a live server with `ENTITIES` loaded."""
     server = live_server(make_app())
     stage = derived_stage(ENTITIES, f"{EX}onto", "Onto", names=NAMES, types=TYPES)
-    server.app.state.jobs.register(Stage.PRE_CACHING, stage)
+    server.app.state.jobs.register(JobStage.PRE_CACHING, stage)
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
     return server

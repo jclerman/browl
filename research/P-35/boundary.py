@@ -29,8 +29,9 @@ from typing import Any
 
 from browl import render_worker
 from browl.axioms import TooManyAxiomsError
+from browl.enums import RenderPanel
 from browl.owlapi import FragmentError
-from browl.render import FailureKey, Panel, RenderError, RenderPool, process_rss
+from browl.render import FailureKey, RenderError, RenderPool, process_rss
 from browl.render_worker import REPLY, REQUEST, OverviewRequest, UsageRequest
 
 HERE = Path(__file__).parent
@@ -58,7 +59,7 @@ async def through_pool(pool: RenderPool, each: dict[str, Any], key: FailureKey) 
     if each["kind"] == "overview":
         await pool.entity_axioms(key, *each["args"])
     else:
-        await pool.usage_axioms(key._replace(panel=Panel.USAGE), *each["args"])
+        await pool.usage_axioms(key._replace(panel=RenderPanel.USAGE), *each["args"])
 
 
 def median_ms(times: list[float]) -> float:
@@ -75,7 +76,7 @@ async def measure(paths: list[str], runs: int) -> dict[str, Any]:
     try:
         for index, each in enumerate(inputs):
             request = request_of(each)
-            key = FailureKey(1, f"{each['iri']}#{index}", Panel.OVERVIEW)
+            key = FailureKey(1, f"{each['iri']}#{index}", RenderPanel.OVERVIEW)
             direct, through, web = [], [], []
             reply_bytes = 0
             for run in range(runs + 1):

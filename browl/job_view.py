@@ -10,8 +10,8 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from browl.jobs import JobState, Stage
-from browl.jobtypes import Reasoner
+from browl.enums import JobStage, Reasoner
+from browl.jobs import JobState
 from browl.progress_text import count_of, format_duration
 
 if TYPE_CHECKING:  # not imported: pre-caching imports `browl.pages` (via `browl.loading`), which imports this
@@ -42,36 +42,36 @@ class StageLabels(NamedTuple):
 
 
 STAGE_LABELS = {
-    Stage.UPLOADING: StageLabels("Upload", "Uploading", "Uploaded", "Upload Failed", "Receive the ontology file."),
-    Stage.IMPORTS: StageLabels(
+    JobStage.UPLOADING: StageLabels("Upload", "Uploading", "Uploaded", "Upload Failed", "Receive the ontology file."),
+    JobStage.IMPORTS: StageLabels(
         "Read Ontology",
         "Reading Ontology",
         "Ontology Read",
         "Ontology Read Failed",
         "Parse the ontology, count its triples, and fetch its imports.",
     ),
-    Stage.REASONING: StageLabels(
+    JobStage.REASONING: StageLabels(
         "Infer Axioms",
         "Inferring Axioms",
         "Axioms Inferred",
         "Inference Failed",
         "Add the axioms the chosen reasoner infers.",
     ),
-    Stage.LOADING: StageLabels(
+    JobStage.LOADING: StageLabels(
         "Store Triples",
         "Storing Triples",
         "Triples Stored",
         "Storing Failed",
         "Write the triples into a new Fuseki store and index them.",
     ),
-    Stage.PRE_CACHING: StageLabels(
+    JobStage.PRE_CACHING: StageLabels(
         "Pre-Cache",
         "Pre-Caching",
         "Pre-Cached",
         "Pre-Caching Failed",
         "Compute whole-ontology data and the search index.",
     ),
-    Stage.READY: StageLabels(
+    JobStage.READY: StageLabels(
         "Publish", "Publishing", "Published", "Publishing Failed", "Switch the site over to this load."
     ),
 }
@@ -103,7 +103,7 @@ class Step:
         time: How long it took, if it's done or failed, or has run so far, if it's current; None if not known.
     """
 
-    stage: Stage
+    stage: JobStage
     state: StepState
     label: str
     tooltip: str
@@ -139,16 +139,16 @@ def job_steps(job: JobState, now: datetime | None = None) -> list[Step]:
 
     >>> from datetime import UTC
     >>> now = datetime.now(UTC)
-    >>> [(step.state, step.label) for step in job_steps(JobState(1, Stage.LOADING, now))][2:4]
+    >>> [(step.state, step.label) for step in job_steps(JobState(1, JobStage.LOADING, now))][2:4]
     [(<StepState.SKIPPED: 'skipped'>, 'No Reasoner'), (<StepState.CURRENT: 'current'>, 'Storing Triples')]
     """
     if job.stage is None:
         raise ValueError("the job hasn't started")
     now = datetime.now(UTC) if now is None else now
-    current = list(Stage).index(job.stage)
-    ready = job.stage is Stage.READY and not job.running and job.failed_stage is None
+    current = list(JobStage).index(job.stage)
+    ready = job.stage is JobStage.READY and not job.running and job.failed_stage is None
     steps = []
-    for index, stage in enumerate(Stage):
+    for index, stage in enumerate(JobStage):
         if index < current or ready:
             state = StepState.DONE
         elif index > current:
@@ -158,7 +158,7 @@ def job_steps(job: JobState, now: datetime | None = None) -> list[Step]:
         else:
             state = StepState.CURRENT
         labels, note = STAGE_LABELS[stage], None
-        if stage is Stage.REASONING:
+        if stage is JobStage.REASONING:
             note = REASONER_NAMES.get(job.reasoner)
             if note is None and state is not StepState.FAILED:
                 labels, state = NO_REASONER, StepState.SKIPPED
@@ -167,7 +167,7 @@ def job_steps(job: JobState, now: datetime | None = None) -> list[Step]:
     return steps
 
 
-def _step_time(job: JobState, stage: Stage, state: StepState, now: datetime) -> str | None:
+def _step_time(job: JobState, stage: JobStage, state: StepState, now: datetime) -> str | None:
     if state is StepState.CURRENT and job.stage_started_at is not None:
         return format_duration((now - job.stage_started_at).total_seconds())
     if state in (StepState.DONE, StepState.FAILED) and (seconds := job.stage_seconds.get(stage)) is not None:

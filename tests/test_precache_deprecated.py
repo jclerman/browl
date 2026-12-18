@@ -7,8 +7,9 @@ from pathlib import Path
 import httpx2
 import pytest
 
+from browl.enums import Reasoner
 from browl.jobs import JobContext
-from browl.jobtypes import ImportResult, Reasoner
+from browl.jobtypes import ImportResult
 from browl.loading import dataset_name
 from browl.precache import deprecated as deprecated_module
 from browl.precache.core import Hook

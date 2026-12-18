@@ -24,7 +24,8 @@ from rdflib import Graph
 import browl.precache.stage
 from browl import derived, durable, usage_tables
 from browl.annotation_properties import ANNOTATION_PROPERTY
-from browl.derived import EntityType, Meta, NotCurrentError, derived_path, entities_at, read_meta
+from browl.derived import Meta, NotCurrentError, derived_path, entities_at, read_meta
+from browl.enums import EntityType, JobStage, Reasoner, SiteState
 from browl.fuseki import END_VARIABLE, TSV, UNION_GRAPHS, FusekiClient, SparqlError
 from browl.jobs import (
     INTERRUPTED_BY_SHUTDOWN,
@@ -36,10 +37,8 @@ from browl.jobs import (
     JobRunner,
     JobState,
     JobStore,
-    Site,
-    Stage,
 )
-from browl.jobtypes import ImportResult, Reasoner, StageError
+from browl.jobtypes import ImportResult, StageError
 from browl.loading import dataset_name
 from browl.pages import RETRY_AFTER_S, read_derived
 from browl.precache import header, stage
@@ -405,7 +404,7 @@ async def test_ontology_header_limits(
 async def test_ontology_header_query(data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
     """Check that the query asks for the titles and the configured name properties, expanded, but no non-IRIs."""
     queries: list[str] = []
-    names = ["skos:prefLabel", "ex:name", "dc:title", "not an IRI"]
+    names = ["skos:prefLabel", "ex:name", "dc:title", "_nope:label"]
     settings = make_settings(NAME_PROPERTIES=names, EXTRA_PREFIXES={"ex": EX})
     async with fuseki(queries=queries) as http:
         await ontology_header(FusekiClient(http), "gen-1", settings)
@@ -547,14 +546,14 @@ async def test_runner_cleanup_after_ready(settings: Settings) -> None:
 
     async with fuseki() as http:
         stages = {
-            Stage.IMPORTS: upload_stage,
-            Stage.PRE_CACHING: functools.partial(pre_caching_stage, http=http, hooks=[flaky]),
+            JobStage.IMPORTS: upload_stage,
+            JobStage.PRE_CACHING: functools.partial(pre_caching_stage, http=http, hooks=[flaky]),
         }
         runner = await JobRunner.open(settings, stages, on_ready=remove_previous)
         try:
             await runner.start()
             await runner.wait()
-            assert (runner.state.stage, runner.state.ready_generation) == (Stage.READY, 1)
+            assert (runner.state.stage, runner.state.ready_generation) == (JobStage.READY, 1)
             assert derived_files(settings) == ["1.sqlite3"]
 
             fail = True
@@ -562,9 +561,9 @@ async def test_runner_cleanup_after_ready(settings: Settings) -> None:
             await runner.wait()
             state = runner.state
             assert (state.failed_stage, state.ready_generation, state.site) == (
-                Stage.PRE_CACHING,
+                JobStage.PRE_CACHING,
                 1,
-                Site.NOT_AVAILABLE,
+                SiteState.NOT_AVAILABLE,
             )
             assert state.reason == "pre-caching query failed (flaky): Fuseki answered 500: boom"
             assert derived_files(settings) == ["1.sqlite3"]
@@ -572,7 +571,7 @@ async def test_runner_cleanup_after_ready(settings: Settings) -> None:
             fail = False
             await runner.start()
             await runner.wait()
-            assert (runner.state.stage, runner.state.ready_generation) == (Stage.READY, 3)
+            assert (runner.state.stage, runner.state.ready_generation) == (JobStage.READY, 3)
             assert derived_files(settings) == ["3.sqlite3"]
         finally:
             await runner.close()
@@ -766,7 +765,7 @@ async def test_build_fails_to_start(tmp_path: Path) -> None:
 STARTED = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 READY = JobState(
     generation=2,
-    stage=Stage.READY,
+    stage=JobStage.READY,
     started_at=STARTED,
     finished_at=STARTED + timedelta(minutes=1),
     ready_generation=2,
@@ -878,7 +877,12 @@ def test_restart_rebuilds(settings: Settings, prepare: Callable[[Settings], obje
         assert client.portal is not None
         client.portal.call(app.state.jobs.wait)
         state = app.state.jobs.state
-        assert (state.generation, state.stage, state.ready_generation, state.started_at) == (2, Stage.READY, 2, STARTED)
+        assert (state.generation, state.stage, state.ready_generation, state.started_at) == (
+            2,
+            JobStage.READY,
+            2,
+            STARTED,
+        )
         assert client.get("/probe").json() == 2
     # The header's, then the hooks': none for search's, two for the annotation values (values, sub-properties)
     hook_queries = {search: 0, entities: ENTITIES_QUERIES, annotation_values: 2, axiom_counts: 4}
@@ -944,7 +948,7 @@ def test_restart_rebuild_shutdown(settings: Settings) -> None:
         until_sync(lambda: len(fuseki.requests) == 2, "the ping, then the query")
     state = JobStore(settings.data_dir / STATE_DB).read()
     assert (state.failed_stage, state.reason) == (
-        Stage.PRE_CACHING,
+        JobStage.PRE_CACHING,
         f"{REBUILDING}: {INTERRUPTED_BY_SHUTDOWN}",
     )
     assert derived_files(settings) == []
@@ -978,16 +982,16 @@ async def test_restart_rebuild_shutdown_during_swap(settings: Settings, monkeypa
         release.set()
         await closed
         state = JobStore(settings.data_dir / STATE_DB).read()
-        assert (state.failed_stage, state.reason) == (Stage.PRE_CACHING, f"{REBUILDING}: {INTERRUPTED_BY_SHUTDOWN}")
+        assert (state.failed_stage, state.reason) == (JobStage.PRE_CACHING, f"{REBUILDING}: {INTERRUPTED_BY_SHUTDOWN}")
         assert derived_files(settings) == ["2.sqlite3"]
         monkeypatch.undo()
         restarted = await JobRunner.open(settings, on_ready=remove_previous)
-        assert restarted.state.site == Site.NOT_AVAILABLE
+        assert restarted.state.site == SiteState.NOT_AVAILABLE
         assert not await restarted.rebuild(function, current)
     assert (restarted.state.stage, restarted.state.ready_generation, restarted.state.site) == (
-        Stage.READY,
+        JobStage.READY,
         2,
-        Site.AVAILABLE,
+        SiteState.AVAILABLE,
     )
     assert JobStore(settings.data_dir / STATE_DB).read() == restarted.state
 
@@ -1434,7 +1438,7 @@ def test_ready_job_builds_usage_table(settings: Settings) -> None:
     with TestClient(app) as client:
         assert client.portal is not None
         jobs = app.state.jobs
-        jobs.register(Stage.PRE_CACHING, functools.partial(pre_cache, http=app.state.fuseki_http))
+        jobs.register(JobStage.PRE_CACHING, functools.partial(pre_cache, http=app.state.fuseki_http))
         for _ in range(2):
             client.portal.call(jobs.start)
             client.portal.call(jobs.wait)

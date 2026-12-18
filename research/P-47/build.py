@@ -23,8 +23,8 @@ import httpx2
 
 import browl
 from browl.derived import derived_path
+from browl.enums import Reasoner
 from browl.jobs import JobContext
-from browl.jobtypes import Reasoner
 from browl.precache.stage import FINISHING, HOOKS, pre_cache
 from browl.settings import Settings
 

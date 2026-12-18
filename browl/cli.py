@@ -3,7 +3,7 @@
 browl needs Java, ROBOT, Jena, Fuseki and the sandbox, so the command runs the compose file packaged with browl
 (`browl/deploy/docker-compose.yml`) rather than browl itself: a deployment in the current directory, or a demo of its
 own. It imports only click, the standard library and browl's modules that use only those (`browl.routes`,
-`browl.jobtypes`), so it starts quickly and needs none of the app's dependencies (`tests/test_cli.py`).
+`browl.enums`), so it starts quickly and needs none of the app's dependencies (`tests/test_cli.py`).
 """
 
 import http.client
@@ -24,7 +24,7 @@ from pathlib import Path
 import click
 
 import browl
-from browl.jobtypes import Reasoner
+from browl.enums import Reasoner
 from browl.routes import route_path
 
 DEPLOY = Path(__file__).parent / "deploy"

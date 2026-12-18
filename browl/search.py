@@ -12,15 +12,16 @@ from collections import Counter
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
-from enum import StrEnum
 from operator import itemgetter
 from typing import TYPE_CHECKING, Annotated, Any, NamedTuple
 
 from pydantic import AfterValidator, Field
 from pydantic.dataclasses import dataclass as validated_dataclass
 
-from browl.derived import DerivedReader, EntityType
+from browl.derived import DerivedReader
+from browl.enums import EntityType, SearchMatchedBy
 from browl.names import LAST_CHAR, language_ranks, normalize
+from browl.rdf import IRI
 
 if TYPE_CHECKING:
     from browl.precache.core import PreCacheContext
@@ -72,7 +73,7 @@ class SearchQuery:
     A word starts after a character that isn't a letter or digit (`word_starts`),
     within a value's first `MAX_QUERY_CHARS` normalized characters. The text also finds the entity it's the IRI or
     CURIE of, and the entities whose CURIEs start with it, or whose CURIE's local part does, as a word; text without a
-    colon also completes the CURIEs whose prefix starts with it (U-21, `MatchedBy`).
+    colon also completes the CURIEs whose prefix starts with it (U-21, `SearchMatchedBy`).
 
     Attributes:
         text: What the values, or their later words, start with; leading whitespace is ignored, and a query of only
@@ -105,20 +106,6 @@ class SearchQuery:
     count_to: Annotated[int, Field(ge=0, le=MAX_COUNT)] = 0
 
 
-class MatchedBy(StrEnum):
-    """What a search hit matched by (§2.6, CURIEs and IRIs).
-
-    Attributes:
-        VALUE: An annotation value.
-        CURIE: The entity's CURIE, as the query gives it or as its pages show it (`entity.curie`).
-        IRI: The entity's IRI.
-    """
-
-    VALUE = "value"
-    CURIE = "curie"
-    IRI = "iri"
-
-
 @dataclass(frozen=True)
 class SearchHit:
     """An IRI that matches, with its best-matching value (U-12).
@@ -136,14 +123,14 @@ class SearchHit:
         by: What it matched by.
     """
 
-    iri: str
+    iri: IRI
     types: tuple[EntityType, ...]
     value: str
-    property: str | None
+    property: IRI | None
     language: str | None
     exact: bool
     word_start: int
-    by: MatchedBy = MatchedBy.VALUE
+    by: SearchMatchedBy = SearchMatchedBy.VALUE
 
 
 @dataclass(frozen=True)
@@ -163,7 +150,7 @@ class SearchProperty:
             also reaches.
     """
 
-    iri: str
+    iri: IRI
     name: str | None
     curie: str | None
     prose: bool
@@ -190,7 +177,7 @@ class CommonValue:
     """
 
     value: str
-    property: str
+    property: IRI
     counts: tuple[tuple[EntityType, int, int], ...]
     exact: bool
 
@@ -478,7 +465,7 @@ class _Lane(NamedTuple):
     language_rank: int
     word: bool
     max_length: int
-    iri: str
+    iri: IRI
     rank: int
     entailed: bool
 
@@ -510,7 +497,7 @@ class _IdMatch(NamedTuple):
 
     iri: str
     value: str
-    by: MatchedBy
+    by: SearchMatchedBy
     word_start: int = 0
 
 
@@ -618,10 +605,12 @@ def _hit(
 ) -> SearchHit:
     """Return a match as a hit, with its types; a word row's with its whole value (`_with_value`)."""
     if isinstance(match, _IdMatch):
-        return SearchHit(match.iri, types, match.value, None, None, exact, match.word_start, match.by)
+        return SearchHit(IRI.trusted(match.iri), types, match.value, None, None, exact, match.word_start, match.by)
     if match.lane.word and len(match.value) == KEY_CHARS:
         match = _with_value(connection, match)
-    return SearchHit(match.iri, types, match.value, match.lane.iri, match.language, exact, match.word_start)
+    return SearchHit(
+        IRI.trusted(match.iri), types, match.value, match.lane.iri, match.language, exact, match.word_start
+    )
 
 
 class _Curie(NamedTuple):
@@ -744,13 +733,13 @@ def _exact_ids(
     Text without a colon is no IRI. A CURIE with no local part (`ex:`) names no entity, as a CURIE needs a proper
     prefix of the IRI (§2.7), though its namespace may be an entity's IRI, such as the ontology's.
     """
-    candidates = [(text, text, MatchedBy.IRI)] if ":" in text else []
+    candidates = [(text, text, SearchMatchedBy.IRI)] if ":" in text else []
     if curie is not None and curie.local:
-        candidates.append((curie.namespace + curie.local, str(curie), MatchedBy.CURIE))
+        candidates.append((curie.namespace + curie.local, str(curie), SearchMatchedBy.CURIE))
     for iri, value, by in candidates:
-        found = connection.execute("SELECT type FROM entity WHERE iri = ?", (iri,)).fetchall()
-        if any(kind in kinds for (kind,) in found):
-            yield _IdMatch(iri, value, by)
+        found = connection.execute("SELECT type, iri FROM entity WHERE iri = ?", (iri,)).fetchall()
+        if stored := next((stored for kind, stored in found if kind in kinds), None):
+            yield _IdMatch(stored, value, by)  # the stored IRI, not the text, as it's trusted (`IRI.trusted`)
 
 
 _CURIE_STARTS = "SELECT curie, iri FROM entity WHERE type = ? AND curie >= ? AND curie < ? ORDER BY curie"
@@ -777,7 +766,7 @@ def _curie_completions(
     params = [(kind, key, key + LAST_CHAR) for key in keys for kind in kinds]
     with closing(_merged(connection, _CURIE_STARTS, params, key=itemgetter(0))) as rows:
         for value, iri in rows:
-            yield _IdMatch(iri, value, MatchedBy.CURIE)
+            yield _IdMatch(iri, value, SearchMatchedBy.CURIE)
 
 
 def _local_part_matches(
@@ -798,7 +787,7 @@ def _local_part_matches(
     params = [(kind, text, text + LAST_CHAR) for kind in kinds]
     with closing(_merged(connection, _LOCAL_PARTS, params, key=itemgetter(0, 1))) as rows:
         for _, _, curie, iri in rows:
-            yield _IdMatch(iri, curie, MatchedBy.CURIE, starts[curie.partition(":")[0]])
+            yield _IdMatch(iri, curie, SearchMatchedBy.CURIE, starts[curie.partition(":")[0]])
 
 
 def _merged(
@@ -873,7 +862,12 @@ class _Fixed:
             " LEFT JOIN entity AS e ON e.id = (SELECT id FROM entity WHERE entity.iri = p.iri ORDER BY type LIMIT 1)"
         )
         properties = tuple(
-            (id_, SearchProperty(iri, name, curie, bool(prose), bool(default), count, sub_values.get(id_, 0)))
+            (
+                id_,
+                SearchProperty(
+                    IRI.trusted(iri), name, curie, bool(prose), bool(default), count, sub_values.get(id_, 0)
+                ),
+            )
             for id_, iri, name, curie, prose, default, count in rows
         )
         subs: dict[int, list[int]] = {}
@@ -912,14 +906,14 @@ type _Places = dict[int, tuple[int, bool]]
 """Each property a query searches, by id, with its place in the walk: its rank, and whether it's entailed."""
 
 
-def _lanes(fixed: _Fixed, query: SearchQuery) -> tuple[list[_Lane], _Places, dict[int, str]]:
+def _lanes(fixed: _Fixed, query: SearchQuery) -> tuple[list[_Lane], _Places, dict[int, IRI]]:
     """Return the lanes the query's filters allow, in tier order, and the properties it searches, with their IRIs.
 
     Each chosen property's lanes take its place in the walk; with entailed values, so do its sub-properties' lanes,
     after its own (rule 5). A lane reached through several chosen properties takes its best place.
     """
     properties = _walk(fixed.properties, query.order)
-    ids = {found.iri: id_ for id_, found in properties}
+    ids: dict[str, int] = {found.iri: id_ for id_, found in properties}
     iris = {id_: found.iri for id_, found in properties}
     rank = {id_: n for n, (id_, _) in enumerate(properties)}
     if query.properties is None:
@@ -940,7 +934,7 @@ def _lanes(fixed: _Fixed, query: SearchQuery) -> tuple[list[_Lane], _Places, dic
 
 
 def _common(
-    fixed: _Fixed, query: SearchQuery, text: str, places: _Places, iris: dict[int, str]
+    fixed: _Fixed, query: SearchQuery, text: str, places: _Places, iris: dict[int, IRI]
 ) -> tuple[CommonValue, ...]:
     """Return the common values that match a normalized query, of the properties and types it searches.
 

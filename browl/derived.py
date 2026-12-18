@@ -14,14 +14,15 @@ import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import closing, contextmanager, suppress
 from datetime import datetime
-from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+from pydantic import PositiveInt
 from pydantic.dataclasses import dataclass as validated_dataclass
 
 from browl.durable import replace_durably
-from browl.jobtypes import Reasoner
+from browl.enums import AxiomCountKind, EntityType, Reasoner
+from browl.rdf import IRI
 
 if TYPE_CHECKING:
     from browl.jobs import JobState
@@ -246,64 +247,17 @@ class Meta:
         version_info: Its `owl:versionInfo`; None if it has none.
     """
 
-    generation: int
+    generation: PositiveInt
     reasoner: Reasoner
     loaded_at: datetime
-    ontology_iri: str | None = None
-    version_iri: str | None = None
+    ontology_iri: IRI | None = None
+    version_iri: IRI | None = None
     title: str | None = None
     version_info: str | None = None
 
 
-class EntityType(StrEnum):
-    """An entity's type, as `entity.type` stores it.
-
-    Declared in the navigation bar's order, as `browl.owl.EntityKind` is, in which pages list an IRI's types.
-    """
-
-    ONTOLOGY = "ontology"
-    CLASS = "class"
-    OBJECT_PROPERTY = "object_property"
-    DATA_PROPERTY = "data_property"
-    ANNOTATION_PROPERTY = "annotation_property"
-    NAMED_INDIVIDUAL = "named_individual"
-
-
 PROPERTY_TYPES = frozenset({EntityType.OBJECT_PROPERTY, EntityType.DATA_PROPERTY, EntityType.ANNOTATION_PROPERTY})
 """The entity types that are properties."""
-
-
-class AxiomKind(StrEnum):
-    """A kind of axiom the home page counts, as `axiom_count.kind` stores it (`browl.precache.axiom_counts`).
-
-    Attributes:
-        LOGICAL: A logical axiom: a class, property or individual axiom, a key, or a SWRL rule.
-        DECLARATION: A declaration.
-        ANNOTATION: An annotation assertion, or an annotation property's sub-property, domain or range.
-        DATATYPE_DEFINITION: A datatype definition.
-    """
-
-    LOGICAL = "logical"
-    DECLARATION = "declaration"
-    ANNOTATION = "annotation"
-    DATATYPE_DEFINITION = "datatype_definition"
-
-
-class UsageRootKind(StrEnum):
-    """What a root of the blank-node owner map is, as `usage_root.kind` stores it (DESIGN.md §2.5).
-
-    Attributes:
-        TRIPLE: A triple with an IRI subject, its owner, and a blank object (`owner predicate _:label`).
-        AXIOM: A reified axiom (`_:label a owl:Axiom`), owned by its `owl:annotatedSource` if that's an IRI.
-        GENERAL: A blank node nothing links to, with no owner: a general class axiom, an n-ary axiom, a negative
-            property assertion, a SWRL rule.
-        ASSERTION: A triple whose subject is an anonymous individual (`_:label predicate object`), with no owner.
-    """
-
-    TRIPLE = "triple"
-    AXIOM = "axiom"
-    GENERAL = "general"
-    ASSERTION = "assertion"
 
 
 TYPE_LABELS = {
@@ -334,7 +288,7 @@ class Entity:
     """
 
     id: int
-    iri: str
+    iri: IRI
     type: EntityType
     path: str
     fragment: str | None
@@ -357,7 +311,7 @@ def entities_at(connection: sqlite3.Connection, path: str, fragment: str | None 
         " ORDER BY iri, type",
         (path, fragment),
     )
-    return [Entity(*row) for row in rows]
+    return [_entity(row) for row in rows]
 
 
 def entities_with_iri(connection: sqlite3.Connection, iri: str) -> list[Entity]:
@@ -367,7 +321,12 @@ def entities_with_iri(connection: sqlite3.Connection, iri: str) -> list[Entity]:
         " WHERE iri = ? ORDER BY type",
         (iri,),
     )
-    return [Entity(*row) for row in rows]
+    return [_entity(row) for row in rows]
+
+
+def _entity(row: tuple[Any, ...]) -> Entity:
+    """Return an `entity` row as an `Entity`, its IRI unchecked: the load-time check passed it."""
+    return Entity(row[0], IRI.trusted(row[1]), *row[2:])
 
 
 def is_hash_prefix(connection: sqlite3.Connection, path: str) -> bool:
@@ -565,9 +524,9 @@ def read_type_counts(connection: sqlite3.Connection) -> dict[EntityType, int]:
     return {EntityType(kind): count for kind, count in connection.execute("SELECT type, count FROM type_count")}
 
 
-def read_axiom_counts(connection: sqlite3.Connection) -> dict[AxiomKind, int]:
+def read_axiom_counts(connection: sqlite3.Connection) -> dict[AxiomCountKind, int]:
     """Return how many of the ontology's own axioms there are of each kind (the `axiom_count` table)."""
-    return {AxiomKind(kind): count for kind, count in connection.execute("SELECT kind, count FROM axiom_count")}
+    return {AxiomCountKind(kind): count for kind, count in connection.execute("SELECT kind, count FROM axiom_count")}
 
 
 def read_meta(connection: sqlite3.Connection) -> Meta:
@@ -575,7 +534,16 @@ def read_meta(connection: sqlite3.Connection) -> Meta:
     row = connection.execute(
         "SELECT generation, reasoner, loaded_at, ontology_iri, version_iri, title, version_info FROM meta"
     ).fetchone()
-    return Meta(*row)
+    generation, reasoner, loaded_at, ontology_iri, version_iri, title, version_info = row
+    return Meta(
+        generation,
+        reasoner,
+        loaded_at,
+        IRI.trusted_or_none(ontology_iri),
+        IRI.trusted_or_none(version_iri),
+        title,
+        version_info,
+    )
 
 
 class DerivedReader:

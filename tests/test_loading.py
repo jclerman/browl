@@ -17,8 +17,9 @@ import browl.loading
 from browl import derived
 from browl.derived import read_meta
 from browl.download import kept_hashes
+from browl.enums import JobStage, SiteState
 from browl.fuseki import UNION_GRAPHS, FusekiAdmin, FusekiAdminError, FusekiClient, SparqlError, dataset_graphs
-from browl.jobs import JobContext, Site, Stage
+from browl.jobs import JobContext
 from browl.jobtypes import ImportResult, StageError
 from browl.loading import LoaderProgress, count_store, dataset_name, loading_stage, store_path
 from browl.precache.keys import build_keys
@@ -386,7 +387,7 @@ def test_app_loads_and_restarts(
         assert client.portal is not None
         client.portal.call(app.state.jobs.wait)
         state = app.state.jobs.state
-        assert (state.stage, state.reason) == (Stage.READY, None)
+        assert (state.stage, state.reason) == (JobStage.READY, None)
         assert state.triples == 3
         assert [(result.iri, result.dropped, result.triples) for result in state.imports] == [
             (direct, False, 2),
@@ -410,7 +411,7 @@ def test_app_loads_and_restarts(
     restarted = make_app(real_stages=True, **overrides)
     with TestClient(restarted) as client:
         assert restarted.state.jobs.state.ready_generation == generation
-        assert restarted.state.jobs.state.site == Site.AVAILABLE
+        assert restarted.state.jobs.state.site == SiteState.AVAILABLE
         assert client.portal is not None
         assert client.portal.call(datasets) == before == [dataset_name(generation)]
         assert store.stat().st_mtime_ns == modified
@@ -515,7 +516,7 @@ def test_app_loads_each_syntax(
             headers = {**identity, "If-None-Match": turtle.headers["etag"]}
             assert client.get("/_browl/download/uploaded-turtle", headers=headers).status_code == 304
     state = app.state.jobs.state
-    assert (state.stage, state.reason, state.triples) == (Stage.READY, None, triples)
+    assert (state.stage, state.reason, state.triples) == (JobStage.READY, None, triples)
     assert kept_hashes(settings.data_dir, replace(state, sha256={}, single_gzip_member=False)) == state  # as a restart
     assert state.prefixes["ex"] == EX
     assert state.ready_generation is not None
@@ -560,7 +561,7 @@ def test_app_reasons_gzipped_upload(java: None, settings: Settings, fuseki_url: 
             (hashlib.sha256(content.encode()).hexdigest(), hashlib.sha256(uploaded).hexdigest()),
         ]
     state = app.state.jobs.state
-    assert (state.stage, state.reason) == (Stage.READY, None)
+    assert (state.stage, state.reason) == (JobStage.READY, None)
     assert kept_hashes(settings.data_dir, replace(state, sha256={}, single_gzip_member=False)) == state
     assert [result.dropped for result in state.imports] == [True]
     assert state.ready_generation is not None
@@ -587,9 +588,39 @@ def test_app_failed_load(
         assert client.portal is not None
         client.portal.call(app.state.jobs.wait)
         state = app.state.jobs.state
-        assert state.failed_stage == Stage.LOADING
+        assert state.failed_stage == JobStage.LOADING
         assert state.reason is not None and state.reason.startswith("Fuseki serves")
         assert client.get("/anything").status_code == 503
+
+
+def test_app_refuses_invalid_iris(settings: Settings, fuseki_url: str, fuseki_base: Path) -> None:
+    """Check that an upload with `|` and `^` in IRIs, which Jena loads with a warning, fails early, naming them (#267).
+
+    Fuseki would serve them, and browl's strict parsing of its results then fail pre-caching with a SPARQL error. The
+    load fails in the imports stage instead, before anything reaches the store, so the dataset isn't replaced.
+    """
+    overrides = {"FUSEKI_URL": fuseki_url, "FUSEKI_BASE": str(fuseki_base), "JENA_HOME": str(settings.jena_home)}
+    app = make_app(real_stages=True, **overrides)
+    # The job is generation 1, as its data directory is new; Fuseki's base is shared, so another test may have built
+    # that store already, but this job mustn't touch it.
+    store = store_path(settings, 1)
+    before = store.stat().st_mtime_ns if store.exists() else None
+    with TestClient(app) as client:
+        ontology = turtle(f"{EX}o", extra=f"<{EX}a|b> <{EX}p> <{EX}c^d> .")
+        files = {"ontology": ("o.ttl", ontology.encode())}
+        assert client.post("/_browl/admin/upload", data={"reasoner": "none"}, files=files).status_code == 200
+        assert client.portal is not None
+        client.portal.call(app.state.jobs.wait)
+        state = app.state.jobs.state
+        assert state.failed_stage == JobStage.IMPORTS
+        assert state.reason == (
+            "invalid IRIs: the uploaded file holds 2 IRIs that Turtle and N-Triples don't allow (with a space, a"
+            " control character, or one of <>\"{}|^`\\): 'http://example.org/a|b', 'http://example.org/c^d'. Correct"
+            " the IRIs, and upload it again."
+        )
+        assert state.generation == 1
+        assert (store.stat().st_mtime_ns if store.exists() else None) == before
+        assert "upload it again" in client.get("/_browl/admin/status").text
 
 
 @pytest.mark.parametrize(

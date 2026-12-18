@@ -58,8 +58,8 @@ class OntologyHeader:
         version_info: Its `owl:versionInfo`, the lexical form.
     """
 
-    iri: str | None = None
-    version_iri: str | None = None
+    iri: IRI | None = None
+    version_iri: IRI | None = None
     title: str | None = None
     version_info: str | None = None
 
@@ -87,8 +87,8 @@ async def ontology_header(sparql: FusekiClient, dataset: str, settings: Settings
     """
     titles = title_properties(settings)
     properties = ", ".join(f"<{iri}>" for iri in [OWL_VERSION_IRI, OWL_VERSION_INFO, *titles])
-    iri: str | None = None
-    others: set[str] = set()
+    iri: IRI | None = None
+    others: set[IRI] = set()
     values: dict[str, list[Term]] = {}  # iri's
     async with sparql.bulk_select(dataset, ONTOLOGY_HEADER.format(properties=properties), PREFIXES) as stream:
         columns = [stream.variables.index(name) for name in ("ontology", "property", "value")]
@@ -98,14 +98,14 @@ async def ontology_header(sparql: FusekiClient, dataset: str, settings: Settings
             if count > HEADER_MAX_ROWS:
                 raise StageError(f"the ontology header query returned more than {HEADER_MAX_ROWS:,} rows")
             ontology, prop, value = (row[column] for column in columns)
-            if ontology is None:
+            if not isinstance(ontology, IRI):  # unbound; the query's isIRI filter leaves nothing else
                 continue
-            if iri is None or str(ontology) < iri:
+            if iri is None or ontology < iri:
                 if iri is not None:
                     others.add(iri)
-                iri, values = str(ontology), {}
+                iri, values = ontology, {}
             elif ontology != iri:
-                others.add(str(ontology))
+                others.add(ontology)
                 continue
             if prop is not None and value is not None:
                 values.setdefault(str(prop), []).append(value)
@@ -120,7 +120,7 @@ async def ontology_header(sparql: FusekiClient, dataset: str, settings: Settings
             " …" if len(others) > _LOGGED_IRIS else "",
         )
 
-    versions = sorted({str(version) for version in values.get(OWL_VERSION_IRI, []) if isinstance(version, IRI)})
+    versions = sorted({version for version in values.get(OWL_VERSION_IRI, []) if isinstance(version, IRI)})
     if len(versions) > 1:
         logger.warning("The ontology %r has several version IRIs; taking %r", iri, versions[0])
 

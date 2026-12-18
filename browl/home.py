@@ -10,11 +10,12 @@ import sqlite3
 from functools import cached_property
 
 from fastapi import Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, NonNegativeInt, PositiveInt
 
 from browl.annotations import value_uris
-from browl.derived import AxiomKind, EntityType, Meta, read_axiom_counts, read_type_counts
+from browl.derived import Meta, read_axiom_counts, read_type_counts
 from browl.download import Download, read_downloads
+from browl.enums import AxiomCountKind, EntityType
 from browl.jobs import JobState
 from browl.jobtypes import ImportResult
 from browl.links import EntityLink, read_entity_links, read_page_links
@@ -28,7 +29,7 @@ from browl.overview import (
     read_annotations,
 )
 from browl.pages import LIST_FOLD, link_root, read_derived
-from browl.rdf import DC, DCTERMS, FOAF, OWL, RDFS
+from browl.rdf import DC, DCTERMS, FOAF, IRI, OWL, RDFS
 from browl.settings import Settings
 from browl.usages import ready_store
 
@@ -78,11 +79,11 @@ class Home(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     meta: Meta
-    entity_counts: dict[EntityType, int]
-    axiom_counts: dict[AxiomKind, int]
-    prefixes: dict[str, str]
-    prefix_count: int
-    triples: int | None
+    entity_counts: dict[EntityType, PositiveInt]
+    axiom_counts: dict[AxiomCountKind, NonNegativeInt]
+    prefixes: dict[str, IRI]
+    prefix_count: NonNegativeInt
+    triples: NonNegativeInt | None
     imports: tuple[ImportResult, ...] | None
     annotations: AnnotationsPanel
     links: dict[str, EntityLink]
@@ -143,8 +144,8 @@ async def read_home(request: Request, state: JobState, meta: Meta) -> Home:
         connection: sqlite3.Connection,
     ) -> tuple[
         dict[EntityType, int],
-        dict[AxiomKind, int],
-        tuple[dict[str, str], int],
+        dict[AxiomCountKind, int],
+        tuple[dict[str, IRI], int],
         ReadAnnotations,
         dict[str, EntityLink],
         dict[str, EntityLink],
@@ -179,12 +180,15 @@ async def read_home(request: Request, state: JobState, meta: Meta) -> Home:
     )
 
 
-def _read_prefixes(connection: sqlite3.Connection) -> tuple[dict[str, str], int]:
-    """Return the first `MAX_PREFIXES` prefixes of the `prefix` table, by name, and how many it holds in all."""
+def _read_prefixes(connection: sqlite3.Connection) -> tuple[dict[str, IRI], int]:
+    """Return the first `MAX_PREFIXES` prefixes of the `prefix` table, by name, and how many it holds in all.
+
+    Each namespace was checked as an IRI before it was stored, the configured ones at startup (`Settings`).
+    """
     rows = connection.execute(
         "SELECT prefix, namespace FROM prefix ORDER BY prefix COLLATE NOCASE, prefix LIMIT ?", (MAX_PREFIXES,)
     )
-    prefixes = dict(rows.fetchall())
+    prefixes = {prefix: IRI.trusted(namespace) for prefix, namespace in rows}
     count = len(prefixes)
     if count == MAX_PREFIXES:
         count = connection.execute("SELECT count(*) FROM prefix").fetchone()[0]

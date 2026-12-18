@@ -25,6 +25,8 @@ import anyio
 import anyio.to_thread
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi import Path as PathParameter
+from pydantic import ConfigDict, NonNegativeInt, StringConstraints
+from pydantic.dataclasses import dataclass as validated_dataclass
 from python_multipart.multipart import parse_options_header
 from starlette.datastructures import Headers
 from starlette.responses import FileResponse, JSONResponse, Response
@@ -44,9 +46,10 @@ from browl.compressed import (
 from browl.derived import Meta, NotCurrentError, read_meta
 from browl.documented import Documented
 from browl.durable import replace_durably
+from browl.enums import FileSyntax, Reasoner
 from browl.imports import CONVERTED
 from browl.jobs import JobState
-from browl.jobtypes import Reasoner, StageError
+from browl.jobtypes import StageError
 from browl.pages import href, read_derived
 from browl.process import free_bytes
 from browl.robot import REASONED
@@ -56,7 +59,6 @@ from browl.upload import (
     FREE_SPACE_MARGIN_BYTES,
     STORED_SUFFIXES,
     UPLOADS_DIR,
-    Syntax,
     check_job_file,
     file_sha256,
     stored_suffix,
@@ -69,9 +71,9 @@ DOWNLOAD_PATH = "download"
 """The downloads' path under the reserved prefix; each route adds its version (`DownloadVersion`)."""
 
 MEDIA_TYPES = {
-    Syntax.TURTLE: "text/turtle",
-    Syntax.RDF_XML: "application/rdf+xml",
-    Syntax.OFN: "text/owl-functional",
+    FileSyntax.TURTLE: "text/turtle",
+    FileSyntax.RDF_XML: "application/rdf+xml",
+    FileSyntax.OFN: "text/owl-functional",
 }
 """The media type of a file in each syntax served, as registered (Turtle, RDF/XML) or as OWL 2 names it (OFN)."""
 
@@ -165,7 +167,7 @@ class OntologyFile:
 
     version: DownloadVersion
     path: Path
-    syntax: Syntax
+    syntax: FileSyntax
     gzipped: bool
     stat: os.stat_result
     name: str
@@ -174,7 +176,11 @@ class OntologyFile:
     single_gzip_member: bool = False
 
 
-@dataclass(frozen=True)
+Sha256Hex = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+"""A SHA-256 in lowercase hex, as `hashlib` and `shasum -a 256` give it."""
+
+
+@validated_dataclass(frozen=True, config=ConfigDict(extra="forbid"))  # its bounds hold, as its schema says
 class Download:
     """A version of the served ontology to download, as the home page offers it.
 
@@ -204,9 +210,9 @@ class Download:
     syntax: str
     media_type: str
     gzipped: bool
-    size: int
-    sha256: str | None
-    gzip_sha256: str | None
+    size: NonNegativeInt
+    sha256: Sha256Hex | None
+    gzip_sha256: Sha256Hex | None
 
 
 class DownloadNotFoundError(Exception):
@@ -217,7 +223,7 @@ router = APIRouter(prefix=f"/{DOWNLOAD_PATH}", tags=["Download"])
 """The download routes, under the reserved prefix; public, and in the API's docs."""
 
 
-def download_name(ontology_iri: str | None, syntax: Syntax, version: DownloadVersion) -> str:
+def download_name(ontology_iri: str | None, syntax: FileSyntax, version: DownloadVersion) -> str:
     """Return a version's download name, from the last path segment of the ontology's IRI, else `DEFAULT_STEM`.
 
     The upload keeps the segment's own suffix if it names the upload's syntax (`FORMATS`), as `.owl` does RDF/XML;
@@ -225,13 +231,14 @@ def download_name(ontology_iri: str | None, syntax: Syntax, version: DownloadVer
     file's name is marked (`REASONED_MARK`). A segment that isn't a plain file name (`_is_plain_name`) isn't used.
 
     Examples:
-        >>> download_name("http://purl.obolibrary.org/obo/uberon.owl", Syntax.RDF_XML, DownloadVersion.UPLOADED)
+        >>> download_name("http://purl.obolibrary.org/obo/uberon.owl", FileSyntax.RDF_XML, DownloadVersion.UPLOADED)
         'uberon.owl'
-        >>> download_name("http://www.co-ode.org/ontologies/pizza/pizza.owl", Syntax.TURTLE, DownloadVersion.REASONED)
+        >>> pizza = "http://www.co-ode.org/ontologies/pizza/pizza.owl"
+        >>> download_name(pizza, FileSyntax.TURTLE, DownloadVersion.REASONED)
         'pizza-reasoned.ttl'
-        >>> download_name("http://example.org/onto/", Syntax.TURTLE, DownloadVersion.UPLOADED_TURTLE)
+        >>> download_name("http://example.org/onto/", FileSyntax.TURTLE, DownloadVersion.UPLOADED_TURTLE)
         'onto.ttl'
-        >>> download_name("urn:uuid:1234", Syntax.OFN, DownloadVersion.UPLOADED)
+        >>> download_name("urn:uuid:1234", FileSyntax.OFN, DownloadVersion.UPLOADED)
         'ontology.ofn'
     """
     segment = PurePosixPath(urlsplit(ontology_iri or "").path).name
@@ -308,7 +315,7 @@ def kept_hashes(data_dir: Path, state: JobState) -> JobState:
     if (upload := _find_upload(data_dir, state.generation)) is not None:
         path, syntax, _ = upload
         paths.append(path)
-        if syntax is Syntax.OFN:
+        if syntax is FileSyntax.OFN:
             paths.append(directory / CONVERTED)
     if state.reasoner is not Reasoner.NONE:
         paths.append(directory / REASONED)
@@ -354,7 +361,7 @@ def _file(
     data_dir: Path,
     meta: Meta,
     version: DownloadVersion,
-    upload: tuple[Path, Syntax, bool] | None,
+    upload: tuple[Path, FileSyntax, bool] | None,
     recorded: JobState | None,
 ) -> OntologyFile:
     """Return a version's file, not `served`'s, given the load's upload (`_find_upload`) and its job state, if recorded.
@@ -366,20 +373,20 @@ def _file(
     if version is DownloadVersion.REASONED:
         if meta.reasoner is Reasoner.NONE:
             raise DownloadNotFoundError("This load ran no reasoner, so there's no reasoned ontology.")
-        return _checked(data_dir, meta, version, directory / REASONED, Syntax.TURTLE, False, recorded)
+        return _checked(data_dir, meta, version, directory / REASONED, FileSyntax.TURTLE, False, recorded)
     if upload is None:
         raise DownloadNotFoundError(_gone(version))
     path, syntax, gzipped = upload
     if version is DownloadVersion.UPLOADED:
         return _checked(data_dir, meta, version, path, syntax, gzipped, recorded)
-    if syntax is not Syntax.OFN:
+    if syntax is not FileSyntax.OFN:
         raise DownloadNotFoundError(
             f"Only an OWL Functional Syntax upload is converted to Turtle, and this one is {syntax}."
         )
-    return _checked(data_dir, meta, version, directory / CONVERTED, Syntax.TURTLE, False, recorded)
+    return _checked(data_dir, meta, version, directory / CONVERTED, FileSyntax.TURTLE, False, recorded)
 
 
-def _find_upload(data_dir: Path, generation: int) -> tuple[Path, Syntax, bool] | None:
+def _find_upload(data_dir: Path, generation: int) -> tuple[Path, FileSyntax, bool] | None:
     """Return the generation's upload, its syntax, and whether it's gzipped; None if there's none.
 
     A gzipped upload comes first: a plain file beside it is the reasoning stage's decompressed copy, left if the app
@@ -407,7 +414,7 @@ def _checked(
     meta: Meta,
     version: DownloadVersion,
     path: Path,
-    syntax: Syntax,
+    syntax: FileSyntax,
     gzipped: bool,
     recorded: JobState | None,
 ) -> OntologyFile:

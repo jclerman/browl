@@ -12,7 +12,7 @@ every route but `info` and the docs with 503 (`browl.pages.unavailable_json`). R
 import logging
 import sqlite3
 from collections.abc import Sequence
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Final, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.encoders import jsonable_encoder
@@ -26,7 +26,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 import browl
-from browl import caches, derived
+from browl import caches, enums
 from browl.admin import with_root_server
 from browl.api_models import (
     API_TITLE,
@@ -38,6 +38,7 @@ from browl.api_models import (
     EntityHeader,
     EntityType,
     FunctionCacheStats,
+    Hierarchy,
     HierarchyNode,
     Individual,
     IndividualTypes,
@@ -56,6 +57,7 @@ from browl.api_models import (
     api_value,
     axiom_iris,
     axiom_sections,
+    bad_parameters_as_400,
     entity_refs,
     hierarchy_node,
     left_out,
@@ -95,7 +97,7 @@ from browl.pages import (
     links_root,
     read_derived,
 )
-from browl.rdf import RDFSyntaxError
+from browl.rdf import IRI, RDFSyntaxError
 from browl.render import Renderer
 from browl.routes import router_path
 from browl.search import MAX_COUNT, MAX_LIMIT, MAX_OFFSET, SearchBackend, SearchQuery
@@ -132,7 +134,7 @@ MAX_SEARCH_PROPERTIES = 100
 MAX_PAGE = 1_000_000_000
 """The largest `page` any paged route takes: far past any ontology's last, but small enough to keep offsets in range."""
 
-PAGE_CACHE = "page"
+PAGE_CACHE: Final = "page"
 """The page cache's name in the caches' statistics (`cache_stats`)."""
 
 UNGATED_PATHS = ("info", "docs", "openapi.json")
@@ -147,22 +149,26 @@ _PREFLIGHT_MAX_AGE_S = 600
 _GROUP_NAMES = MAX_NODE_EQUIVALENTS + 1
 """The `group_names` of the hierarchy's reads (`browl.hierarchy.read_nodes`), which count the representative."""
 
+_TREES = {Hierarchy(tree.slug): tree for tree in TREES}
+"""Each hierarchy's tree page, by its slug as the API names it."""
+
 public = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Public"])
 """The routes anyone may use."""
 
 router = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Ontology"], dependencies=[Depends(require_api_access)])
 """The routes that need an API token, or an admin's session."""
 
-IRIParam = Annotated[str, Query(description="The entity's IRI.", min_length=1)]
+# An `IRI`, so a malformed one is a bad parameter (400, `validation_error`), and the schema gives its pattern; one that
+# names no entity is a 404.
+IRIParam = Annotated[IRI, Query(description="The entity's IRI.")]
 PageParam = Annotated[int, Query(ge=1, le=MAX_PAGE, description="The page's number, from 1.")]
 ChildPageSize = Annotated[int, Query(ge=1, le=MAX_CHILD_PAGE, description="How many nodes a page holds.")]
 MemberPageSize = Annotated[int, Query(ge=1, le=MAX_MEMBER_PAGE, description="How many individuals a page holds.")]
 HierarchyParam = Annotated[
-    str | None,
+    Hierarchy | None,
     Query(
-        description="The hierarchy, by its tree page's slug: `classes`, `object-properties`, `data-properties` or"
-        " `annotation-properties`. Left out, the hierarchy of the entity's type; an IRI with types in several (punning)"
-        " must choose."
+        description="The hierarchy. Left out, the hierarchy of the entity's type; an IRI with types in several"
+        " (punning) must choose."
     ),
 ]
 
@@ -204,16 +210,19 @@ async def api_openapi(request: Request) -> JSONResponse:
             for context in iter_route_contexts(request.app.routes)
             if context.path_format is not None and is_under_any(context.path_format, prefixes)
         ]
-        schema = request.app.state.api_openapi = named_unions(
-            get_openapi(
-                title=API_TITLE,
-                version=browl.__version__,
-                description="Read-only JSON of what browl's pages show, one admin route that clears caches, and the"
-                " public downloads of the ontology's files. Routes but the public ones need an API token, which an"
-                " admin creates on the admin pages' API tokens page, sent as `Authorization: Bearer …`.",
-                routes=routes,
-                tags=[{"name": name} for name in TAG_ORDER],
-            )
+        schema = request.app.state.api_openapi = bad_parameters_as_400(
+            named_unions(
+                get_openapi(
+                    title=API_TITLE,
+                    version=browl.__version__,
+                    description="Read-only JSON of what browl's pages show, one admin route that clears caches, and the"
+                    " public downloads of the ontology's files. Routes but the public ones need an API token, which an"
+                    " admin creates on the admin pages' API tokens page, sent as `Authorization: Bearer …`.",
+                    routes=routes,
+                    tags=[{"name": name} for name in TAG_ORDER],
+                )
+            ),
+            f"/{reserved}/{API_PATH}",  # as `is_api` has it
         )
     return JSONResponse(with_root_server(schema, request))
 
@@ -261,30 +270,23 @@ def _slugs(trees: Sequence[TreePage]) -> str:
     return ", ".join(tree.slug for tree in trees)
 
 
-def _tree(slug: str) -> TreePage | None:
-    """Return the hierarchy a slug names; None if none."""
-    return next((tree for tree in TREES if tree.slug == slug), None)
-
-
-def choose_hierarchy(entities: Sequence[Entity], slug: str | None) -> TreePage:
+def choose_hierarchy(entities: Sequence[Entity], hierarchy: Hierarchy | None) -> TreePage:
     """Return the hierarchy a request asks for, given its IRI's entities, else the one its type is in.
 
     Raises:
-        HTTPException: 400, the slug names no hierarchy, or one the IRI isn't in; or there's none, and the IRI is in
-            none, or in several (punning).
+        HTTPException: 400, the IRI isn't in the hierarchy asked for; or none is asked for, and the IRI is in none, or
+            in several (punning).
     """
     trees = _trees_of(entities)
-    if slug is None:
+    if hierarchy is None:
         if len(trees) == 1:
             return trees[0]
         if not trees:
             raise _bad("The entity is in no hierarchy. An individual's types are at individual/types.")
         raise _bad(f"The entity is in several hierarchies; choose one with hierarchy=: {_slugs(trees)}.")
-    tree = _tree(slug)
-    if tree is None:
-        raise _bad(f"No hierarchy is called {slug!r}; there are: {_slugs(TREES)}.")
+    tree = _TREES[hierarchy]
     if tree not in trees:
-        raise _bad(f"The entity isn't in the {slug} hierarchy; it's in: {_slugs(trees) or 'none'}.")
+        raise _bad(f"The entity isn't in the {hierarchy} hierarchy; it's in: {_slugs(trees) or 'none'}.")
     return tree
 
 
@@ -330,7 +332,7 @@ async def entity_axioms(request: Request, iri: IRIParam) -> EntityAxioms:
     """
     state = await request.app.state.jobs.current()
     entities = await _entities(request, state, iri)
-    individual = any(entity.type == derived.EntityType.NAMED_INDIVIDUAL for entity in entities)
+    individual = any(entity.type == enums.EntityType.NAMED_INDIVIDUAL for entity in entities)
     panel, links = await read_axioms_panel(request, state, iri, individual=individual)
     sections, refs = (None, {}) if panel.groups is None else axiom_sections(panel.groups, links)
     return EntityAxioms(
@@ -362,7 +364,7 @@ async def entity_parents(request: Request, iri: IRIParam, hierarchy: HierarchyPa
         nodes = read_nodes(connection, tree.hierarchy, parents[:MAX_ANCESTORS], prefix, root, _GROUP_NAMES)
         return Parents(
             iri=iri,
-            hierarchy=tree.slug,
+            hierarchy=Hierarchy(tree.slug),
             parents=[hierarchy_node(each) for each in nodes],
             more=len(parents) > MAX_ANCESTORS,
         )
@@ -412,16 +414,10 @@ async def entity_children(
 
 @router.get("/tree/{hierarchy}/roots")
 async def tree_roots(
-    request: Request, hierarchy: str, page: PageParam = 1, page_size: ChildPageSize = CHILD_PAGE
+    request: Request, hierarchy: Hierarchy, page: PageParam = 1, page_size: ChildPageSize = CHILD_PAGE
 ) -> Page[HierarchyNode]:
-    """Return a page of a hierarchy's roots, by name, with their counts.
-
-    The hierarchy is its tree page's slug: `classes`, `object-properties`, `data-properties` or
-    `annotation-properties`.
-    """
-    tree = _tree(hierarchy)
-    if tree is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No hierarchy is called {hierarchy!r}.")
+    """Return a page of a hierarchy's roots, by name, with their counts."""
+    tree = _TREES[hierarchy]
     prefix, root = links_root(request)
 
     def read(connection: sqlite3.Connection) -> tuple[int, list[HierarchyNode]]:
@@ -519,7 +515,7 @@ async def class_individuals(
     """Return a page of a class's Individuals tab: its named individuals, by name, each with some other types."""
     state = await request.app.state.jobs.current()
     entities = await _entities(request, state, iri)
-    class_ = next((each for each in entities if each.type == derived.EntityType.CLASS), None)
+    class_ = next((each for each in entities if each.type == enums.EntityType.CLASS), None)
     if class_ is None:
         raise _bad("The entity isn't a class.")
     return await _members(request, state, class_.id, page, page_size)
@@ -539,7 +535,7 @@ async def individual_types(request: Request, iri: IRIParam) -> IndividualTypes:
     """Return an individual's direct named types, as its hierarchy column reads them; at most `MAX_ANCESTORS`."""
     state = await request.app.state.jobs.current()
     entities = await _entities(request, state, iri)
-    if not any(each.type == derived.EntityType.NAMED_INDIVIDUAL for each in entities):
+    if not any(each.type == enums.EntityType.NAMED_INDIVIDUAL for each in entities):
         raise _bad("The entity isn't a named individual.")
     generation, graphs = ready_store(state)
     try:
@@ -597,7 +593,7 @@ async def search(
     try:
         query = SearchQuery(
             q,
-            types=frozenset(derived.EntityType[each.name] for each in type or ()) or None,
+            types=frozenset(enums.EntityType[each.name] for each in type or ()) or None,
             properties=frozenset(property or ()) or None,
             order=tuple(names),
             entailed=values == "all",
@@ -624,7 +620,7 @@ async def search(
     iris = [hit.iri for hit in results.hits]
     links = await read_derived(request, lambda connection: read_entity_links(connection, iris, prefix, root), state)
 
-    def ref(iri: str) -> PropertyRef:
+    def ref(iri: IRI) -> PropertyRef:
         return PropertyRef(iri=iri, name=labels.get(iri, iri))
 
     items = [

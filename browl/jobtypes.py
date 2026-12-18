@@ -1,22 +1,16 @@
-"""What load jobs share with the code of their stages: the reasoner chosen, the imports' results, and `StageError`.
+"""What load jobs share with the code of their stages: the imports' results, and `StageError`.
 
 They're apart from the job runner (`browl.jobs`) so that pre-caching's build keys, which cover the code pre-caching
 imports, don't cover the runner (DESIGN.md §2.5, Build keys).
 """
 
-from dataclasses import dataclass
-from enum import StrEnum
+from pydantic import ConfigDict, NonNegativeInt
+from pydantic.dataclasses import dataclass as validated_dataclass
 
 
-class Reasoner(StrEnum):
-    """The reasoner an admin chooses for a load job; `none` skips the reasoning stage."""
-
-    NONE = "none"
-    ELK = "elk"
-    HERMIT = "hermit"
-
-
-@dataclass(frozen=True)
+# Validated, so a bad value fails where it's made, and the bounds its JSON Schema advertises hold; `extra="forbid"`
+# keeps `ImportResult(**stored)` refusing unknown keys, as a stdlib dataclass does.
+@validated_dataclass(frozen=True, config=ConfigDict(extra="forbid"))
 class ImportResult:
     """An ontology the served ontology imports, directly or not, and whether it was loaded (A-4).
 
@@ -30,7 +24,7 @@ class ImportResult:
     iri: str
     imported_by: str | None = None
     reason: str | None = None
-    triples: int | None = None
+    triples: NonNegativeInt | None = None
 
     @property
     def dropped(self) -> bool:

@@ -21,11 +21,13 @@ from typing import Any
 import anyio
 import pytest
 from fastapi import FastAPI
+from pydantic import ValidationError
 
 import browl.download
 from browl.compressed import GZIP_WBITS, Gunzip, plain_path
 from browl.download import (
     CACHE_DIR,
+    Download,
     DownloadVersion,
     _Compressor,
     _write_copy,
@@ -33,9 +35,9 @@ from browl.download import (
     download_name,
     kept_hashes,
 )
-from browl.jobs import JOB_LOCK, STATE_DB, JobLock, JobState, JobStore, Stage, StageFunction
-from browl.jobtypes import ImportResult, Reasoner
-from browl.upload import Syntax
+from browl.enums import FileSyntax, JobStage, Reasoner
+from browl.jobs import JOB_LOCK, STATE_DB, JobLock, JobState, JobStore, StageFunction
+from browl.jobtypes import ImportResult
 from tests.helpers import AUTH_ON, WAIT_S, TestClient, derived_stage, make_app, until_sync
 
 pytestmark = pytest.mark.usefixtures("data_dir")
@@ -107,7 +109,7 @@ def serving(
     """
     app = app or make_app()
     with TestClient(app) as client:
-        app.state.jobs.register(Stage.PRE_CACHING, files_stage(files, iri, hashed))
+        app.state.jobs.register(JobStage.PRE_CACHING, files_stage(files, iri, hashed))
         client.portal.call(app.state.jobs.start, reasoner)
         client.portal.call(app.state.jobs.wait)
         yield client
@@ -147,26 +149,31 @@ def check_validators(response: Any, etag: str) -> None:
 @pytest.mark.parametrize(
     ("iri", "syntax", "version", "name"),
     [
-        ("http://purl.obolibrary.org/obo/uberon.owl", Syntax.RDF_XML, DownloadVersion.UPLOADED, "uberon.owl"),
-        ("http://purl.obolibrary.org/obo/uberon.owl", Syntax.TURTLE, DownloadVersion.UPLOADED, "uberon.ttl"),
-        ("http://purl.obolibrary.org/obo/uberon.owl", Syntax.TURTLE, DownloadVersion.REASONED, "uberon-reasoned.ttl"),
-        ("http://purl.obolibrary.org/obo/uberon.owl", Syntax.TURTLE, DownloadVersion.UPLOADED_TURTLE, "uberon.ttl"),
-        ("http://example.org/pizza.RDF", Syntax.RDF_XML, DownloadVersion.UPLOADED, "pizza.RDF"),
-        ("http://example.org/go.owl.gz", Syntax.RDF_XML, DownloadVersion.UPLOADED, "go.owl"),
-        ("http://example.org/onto#", Syntax.OFN, DownloadVersion.UPLOADED, "onto.ofn"),
-        ("http://example.org/onto/", Syntax.TURTLE, DownloadVersion.UPLOADED, "onto.ttl"),
-        ("http://example.org/v1.2", Syntax.TURTLE, DownloadVersion.UPLOADED, "v1.2.ttl"),
-        ("http://example.org/", Syntax.TURTLE, DownloadVersion.UPLOADED, "ontology.ttl"),
-        ("http://example.org/.owl", Syntax.RDF_XML, DownloadVersion.UPLOADED, "ontology.rdf"),
-        ("http://example.org/a%20b.owl", Syntax.RDF_XML, DownloadVersion.UPLOADED, "ontology.rdf"),
-        ('http://example.org/a"b', Syntax.TURTLE, DownloadVersion.UPLOADED, "ontology.ttl"),
-        ("http://example.org/" + "a" * 101, Syntax.TURTLE, DownloadVersion.UPLOADED, "ontology.ttl"),
-        ("http://example.org/ü.owl", Syntax.RDF_XML, DownloadVersion.UPLOADED, "ontology.rdf"),
-        ("urn:uuid:1234", Syntax.TURTLE, DownloadVersion.REASONED, "ontology-reasoned.ttl"),
-        (None, Syntax.TURTLE, DownloadVersion.UPLOADED, "ontology.ttl"),
+        ("http://purl.obolibrary.org/obo/uberon.owl", FileSyntax.RDF_XML, DownloadVersion.UPLOADED, "uberon.owl"),
+        ("http://purl.obolibrary.org/obo/uberon.owl", FileSyntax.TURTLE, DownloadVersion.UPLOADED, "uberon.ttl"),
+        (
+            "http://purl.obolibrary.org/obo/uberon.owl",
+            FileSyntax.TURTLE,
+            DownloadVersion.REASONED,
+            "uberon-reasoned.ttl",
+        ),
+        ("http://purl.obolibrary.org/obo/uberon.owl", FileSyntax.TURTLE, DownloadVersion.UPLOADED_TURTLE, "uberon.ttl"),
+        ("http://example.org/pizza.RDF", FileSyntax.RDF_XML, DownloadVersion.UPLOADED, "pizza.RDF"),
+        ("http://example.org/go.owl.gz", FileSyntax.RDF_XML, DownloadVersion.UPLOADED, "go.owl"),
+        ("http://example.org/onto#", FileSyntax.OFN, DownloadVersion.UPLOADED, "onto.ofn"),
+        ("http://example.org/onto/", FileSyntax.TURTLE, DownloadVersion.UPLOADED, "onto.ttl"),
+        ("http://example.org/v1.2", FileSyntax.TURTLE, DownloadVersion.UPLOADED, "v1.2.ttl"),
+        ("http://example.org/", FileSyntax.TURTLE, DownloadVersion.UPLOADED, "ontology.ttl"),
+        ("http://example.org/.owl", FileSyntax.RDF_XML, DownloadVersion.UPLOADED, "ontology.rdf"),
+        ("http://example.org/a%20b.owl", FileSyntax.RDF_XML, DownloadVersion.UPLOADED, "ontology.rdf"),
+        ('http://example.org/a"b', FileSyntax.TURTLE, DownloadVersion.UPLOADED, "ontology.ttl"),
+        ("http://example.org/" + "a" * 101, FileSyntax.TURTLE, DownloadVersion.UPLOADED, "ontology.ttl"),
+        ("http://example.org/ü.owl", FileSyntax.RDF_XML, DownloadVersion.UPLOADED, "ontology.rdf"),
+        ("urn:uuid:1234", FileSyntax.TURTLE, DownloadVersion.REASONED, "ontology-reasoned.ttl"),
+        (None, FileSyntax.TURTLE, DownloadVersion.UPLOADED, "ontology.ttl"),
     ],
 )
-def test_download_name(iri: str | None, syntax: Syntax, version: DownloadVersion, name: str) -> None:
+def test_download_name(iri: str | None, syntax: FileSyntax, version: DownloadVersion, name: str) -> None:
     """Check that a download is named from the IRI's last path segment, if it's a plain file name, else `ontology`."""
     assert download_name(iri, syntax, version) == name
 
@@ -194,6 +201,40 @@ def test_download_name(iri: str | None, syntax: Syntax, version: DownloadVersion
 def test_accepts_gzip(header: str | None, accepted: bool) -> None:
     """Check that `Accept-Encoding` accepts gzip only if it names it with a quality above 0."""
     assert accepts_gzip(header) is accepted
+
+
+DOWNLOAD_FIELDS: dict[str, Any] = {
+    "version": DownloadVersion.UPLOADED,
+    "served": True,
+    "href": "/_browl/download/uploaded",
+    "gzip_href": "/_browl/download/uploaded.gz",
+    "name": "o.ttl",
+    "syntax": "Turtle",
+    "media_type": "text/turtle",
+    "gzipped": False,
+    "size": 1,
+    "sha256": "0" * 64,
+    "gzip_sha256": None,
+}
+"""A valid `Download`'s fields."""
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"size": -1},
+        {"sha256": "A" * 64},
+        {"sha256": "0" * 63},
+        {"gzip_sha256": "x"},
+        {"version": "latest"},
+        {"unknown": 1},
+    ],
+)
+def test_download_refuses_bad_values(bad: dict[str, Any]) -> None:
+    """Check that a `Download` refuses what its schema doesn't allow: a negative size, a hash not in lowercase hex."""
+    assert Download(**DOWNLOAD_FIELDS).size == 1
+    with pytest.raises(ValidationError):
+        Download(**DOWNLOAD_FIELDS | bad)
 
 
 def test_upload_served(caplog: pytest.LogCaptureFixture) -> None:
@@ -1101,7 +1142,7 @@ def test_imports_note() -> None:
             context.imports = [ImportResult("http://example.org/imported.owl", triples=3)]
             await stage(context)
 
-        app.state.jobs.register(Stage.PRE_CACHING, with_imports)
+        app.state.jobs.register(JobStage.PRE_CACHING, with_imports)
         client.portal.call(app.state.jobs.start, Reasoner.NONE)
         client.portal.call(app.state.jobs.wait)
         text = squeezed(client.get(PAGE).text)
@@ -1118,7 +1159,7 @@ def test_new_bytes_reloaded() -> None:
     app = make_app()
     with serving({"ontology.ttl.gz": GZIPPED_TURTLE}, app=app) as client:
         before = [client.head(f"{DOWNLOAD}/{path}", headers=headers).headers["etag"] for path, headers in paths]
-        app.state.jobs.register(Stage.PRE_CACHING, files_stage({"ontology.ttl": REASONED}))
+        app.state.jobs.register(JobStage.PRE_CACHING, files_stage({"ontology.ttl": REASONED}))
         client.portal.call(app.state.jobs.start, Reasoner.NONE)
         client.portal.call(app.state.jobs.wait)
         assert app.state.jobs.state.sha256 == {"ontology.ttl": sha(REASONED)}

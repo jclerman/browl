@@ -12,9 +12,9 @@ import browl.lookup
 import browl.overview
 import browl.usage_tab
 from browl.auth import SESSION_COOKIE
-from browl.axioms import Fragment, LeftOut
+from browl.axioms import Fragment
 from browl.caches import CacheInfo
-from browl.derived import EntityType
+from browl.enums import AnnotationsLeftOut, EntityType
 from browl.fuseki import SparqlError
 from browl.jobs import JobState
 from browl.lookup import POLL_ID
@@ -233,7 +233,7 @@ def test_not_cached_axioms_without_annotations(client: TestClient, monkeypatch: 
 
     async def left_out(*args: object, **kwargs: object) -> Fragment:
         fragment = await real(*args, **kwargs)  # type: ignore[arg-type]
-        return dataclasses.replace(fragment, annotations_left_out=LeftOut.FAILED)
+        return dataclasses.replace(fragment, annotations_left_out=AnnotationsLeftOut.FAILED)
 
     monkeypatch.setattr(browl.overview, "fetch_fragment", left_out)
     assert client.get(ENTITY).status_code == 200

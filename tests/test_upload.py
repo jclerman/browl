@@ -26,14 +26,14 @@ from starlette.types import Message, Receive
 import browl.jobs
 import browl.upload
 from browl import routes
-from browl.jobs import JobContext, JobRunner, Stage
-from browl.jobtypes import Reasoner, StageError
+from browl.enums import FileSyntax, JobStage, Reasoner
+from browl.jobs import JobContext, JobRunner
+from browl.jobtypes import StageError
 from browl.outbox import OUTBOX_DIR, outbox_dir
 from browl.page_cache import PageCache
 from browl.upload import (
     SNIFF_BYTES,
     UPLOADS_DIR,
-    Syntax,
     UploadError,
     check_job_file,
     check_space,
@@ -96,7 +96,7 @@ def loading(app: FastAPI) -> threading.Event:
         started.set()
         await asyncio.Event().wait()
 
-    app.state.jobs.register(Stage.LOADING, forever)
+    app.state.jobs.register(JobStage.LOADING, forever)
     return started
 
 
@@ -159,7 +159,7 @@ def test_upload(client: TestClient, app: FastAPI, data_dir: Path, filename: str,
     assert response.headers["location"] == UPLOAD
     finish(client, app)
     state = app.state.jobs.state
-    assert (state.generation, state.stage, state.reasoner) == (1, Stage.READY, Reasoner.NONE)
+    assert (state.generation, state.stage, state.reasoner) == (1, JobStage.READY, Reasoner.NONE)
     assert upload_path(data_dir, 1, suffix).read_bytes() == content
     assert (state.upload_name, state.upload_bytes) == (filename, len(content))
     syntaxes = {".ttl": "Turtle", ".rdf": "RDF/XML", ".ofn": "OWL Functional Syntax"}
@@ -214,7 +214,7 @@ def test_upload_reasoner(client: TestClient, app: FastAPI, reasoner: Reasoner) -
     async def reasoning(context: JobContext) -> None:
         seen.append((context.reasoner, context.upload))
 
-    app.state.jobs.register(Stage.REASONING, reasoning)
+    app.state.jobs.register(JobStage.REASONING, reasoning)
     assert post(client, reasoner=reasoner).status_code == 303
     finish(client, app)
     assert seen == [(reasoner, upload_path(app.state.settings.data_dir, 1, ".ttl"))]
@@ -252,7 +252,7 @@ def test_upload_despite_leftovers(
     with caplog.at_level(logging.WARNING, logger="browl.upload"):
         post(client)
     finish(client, app)
-    assert app.state.jobs.state.stage is Stage.READY
+    assert app.state.jobs.state.stage is JobStage.READY
     assert leftover.is_dir()
     assert f"Couldn't remove all of {leftover}; the next upload tries again" in caplog.messages
     monkeypatch.setattr(browl.upload, "remove_entry", remove)
@@ -513,7 +513,7 @@ def test_failed_after_claim(
     assert response.status_code == 400
     assert escape(reason) in response.text
     state = app.state.jobs.state
-    assert (state.generation, state.failed_stage, state.reasoner) == (1, Stage.UPLOADING, Reasoner.ELK)
+    assert (state.generation, state.failed_stage, state.reasoner) == (1, JobStage.UPLOADING, Reasoner.ELK)
     assert reason in (state.reason or "")
     assert "<strong>Upload Failed</strong>" in response.text
     assert not upload_path(data_dir, 1, ".ttl").parent.exists()
@@ -568,7 +568,7 @@ def test_gzip_failed_after_claim(data_dir: Path, content: bytes, max_bytes: int,
     assert response.status_code == status_code
     assert escape(reason) in response.text
     state = app.state.jobs.state
-    assert (state.generation, state.failed_stage, state.reason) == (1, Stage.UPLOADING, reason)
+    assert (state.generation, state.failed_stage, state.reason) == (1, JobStage.UPLOADING, reason)
     assert not upload_path(data_dir, 1, ".ttl.gz").parent.exists()
 
 
@@ -603,7 +603,7 @@ async def test_gzip_bomb_stopped(data_dir: Path, monkeypatch: pytest.MonkeyPatch
     finally:
         await runner.close()
     assert raised.value.status_code == 413
-    assert runner.state.failed_stage == Stage.UPLOADING
+    assert runner.state.failed_stage == JobStage.UPLOADING
     assert len(writes) > 3
     assert not upload_path(data_dir, 1, ".ttl.gz").parent.exists()
 
@@ -673,7 +673,7 @@ async def test_gzip_streamed_over_limit(data_dir: Path) -> None:
     finally:
         await runner.close()
     assert raised.value.status_code == 413
-    assert (runner.state.failed_stage, runner.state.reason) == (Stage.UPLOADING, str(raised.value))
+    assert (runner.state.failed_stage, runner.state.reason) == (JobStage.UPLOADING, str(raised.value))
     assert not upload_path(data_dir, 1, ".ttl.gz").parent.exists()
 
 
@@ -700,7 +700,7 @@ def test_storage_error(
     reason = f"couldn't store the uploaded file: {os.strerror(code)}"
     assert escape(reason) in response.text
     state = app.state.jobs.state
-    assert (state.failed_stage, state.reason) == (Stage.UPLOADING, reason)
+    assert (state.failed_stage, state.reason) == (JobStage.UPLOADING, reason)
     assert not upload_path(data_dir, 1, ".ttl").parent.exists()
 
 
@@ -713,7 +713,7 @@ def test_open_fails(client: TestClient, app: FastAPI, data_dir: Path, monkeypatc
 
     monkeypatch.setattr(browl.upload, "_open", failing)
     assert post(client).status_code == 500
-    assert app.state.jobs.state.failed_stage == Stage.UPLOADING
+    assert app.state.jobs.state.failed_stage == JobStage.UPLOADING
     assert not upload_path(data_dir, 1, ".ttl").parent.exists()
 
 
@@ -751,7 +751,7 @@ async def test_cancelled_while_opening(data_dir: Path, monkeypatch: pytest.Monke
         await runner.close()
     assert opened[0].closed
     assert not upload_path(data_dir, 1, ".ttl").parent.exists()
-    assert runner.state.failed_stage == Stage.UPLOADING
+    assert runner.state.failed_stage == JobStage.UPLOADING
 
 
 @pytest.mark.parametrize(
@@ -820,7 +820,7 @@ async def test_streamed_over_limit(data_dir: Path, max_bytes: int, claimed: bool
     finally:
         await runner.close()
     assert raised.value.status_code == 413
-    assert runner.state.failed_stage == (Stage.UPLOADING if claimed else None)
+    assert runner.state.failed_stage == (JobStage.UPLOADING if claimed else None)
     assert not upload_path(data_dir, 1, ".ttl").parent.exists()
 
 
@@ -952,7 +952,7 @@ async def test_small_chunks(data_dir: Path) -> None:
     assert context.upload == upload_path(data_dir, 1, ".ttl")
     assert context.upload.read_bytes() == content
     assert runner.state.upload_bytes == len(content)
-    assert runner.state.stage == Stage.READY
+    assert runner.state.stage == JobStage.READY
 
 
 async def test_client_disconnect(data_dir: Path) -> None:
@@ -975,7 +975,7 @@ async def test_client_disconnect(data_dir: Path) -> None:
             await receive_upload(asgi_request(receive), runner)
     finally:
         await runner.close()
-    assert runner.state.failed_stage == Stage.UPLOADING
+    assert runner.state.failed_stage == JobStage.UPLOADING
     assert "client disconnected" in (runner.state.reason or "")
     assert not upload_path(data_dir, 1, ".ttl").parent.exists()
 
@@ -999,7 +999,7 @@ async def test_stalled(data_dir: Path, monkeypatch: pytest.MonkeyPatch, file: by
                 await receive_upload(asgi_request(receive), runner)
         assert str(raised.value) == reason
         if claimed:
-            assert (runner.state.failed_stage, runner.state.reason) == (Stage.UPLOADING, reason)
+            assert (runner.state.failed_stage, runner.state.reason) == (JobStage.UPLOADING, reason)
             assert not upload_path(data_dir, 1, ".ttl").parent.exists()
         else:
             assert runner.state.generation is None
@@ -1129,15 +1129,15 @@ def test_sniff_syntax_fast(sample: bytes) -> None:
 
 
 @pytest.mark.parametrize(
-    ("sample", "syntax"), [(b"ex:a a ex:B .", Syntax.TURTLE), (RDFXML, Syntax.RDF_XML), (OFN, Syntax.OFN)]
+    ("sample", "syntax"), [(b"ex:a a ex:B .", FileSyntax.TURTLE), (RDFXML, FileSyntax.RDF_XML), (OFN, FileSyntax.OFN)]
 )
-def test_check_syntax_passes(sample: bytes, syntax: Syntax) -> None:
+def test_check_syntax_passes(sample: bytes, syntax: FileSyntax) -> None:
     """Check that a file passes when it looks like its name's syntax, or, as Turtle, isn't distinctive."""
     check_syntax(sample, syntax)
 
 
-@pytest.mark.parametrize("syntax", [Syntax.RDF_XML, Syntax.OFN])
-def test_check_syntax_indistinct(syntax: Syntax) -> None:
+@pytest.mark.parametrize("syntax", [FileSyntax.RDF_XML, FileSyntax.OFN])
+def test_check_syntax_indistinct(syntax: FileSyntax) -> None:
     """Check that an RDF/XML or OWL Functional Syntax file must start distinctively."""
     with pytest.raises(UploadError, match="isn't recognizable"):
         check_syntax(b"ex:a a ex:B .", syntax)

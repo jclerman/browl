@@ -20,7 +20,6 @@ import logging
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from enum import StrEnum
 from typing import Any, cast
 
 import jpype
@@ -28,9 +27,9 @@ from pydantic import ValidationError
 
 from browl import owl
 from browl.annotation_properties import BUILT_IN, EXCLUDED_NAMESPACES
+from browl.enums import AnnotationsLeftOut, AxiomTokenKind, EntityKind
 from browl.fuseki import FusekiClient, ResultTooLargeError, SparqlError, filled_query
 from browl.nesting import MAX_ANNOTATION_DEPTH, MAX_DEPTH, annotation_sources
-from browl.owl import EntityKind
 from browl.owlapi import FragmentError, ntriples_ontology
 from browl.precache.core import PREFIXES, logged_iri, sparql_file
 from browl.rdf import IRI, OWL, RDF, RDFSyntaxError, ntriples_iris, ntriples_terms
@@ -67,13 +66,6 @@ class TooManyAxiomsError(Exception):
     """An entity's axioms are too many, or mention too many IRIs, to show on its page (DESIGN.md §2.8)."""
 
 
-class LeftOut(StrEnum):
-    """Why a panel's axiom annotations are left out, which the page says: too many, or they couldn't be read."""
-
-    TOO_MANY = "too_many"
-    FAILED = "failed"
-
-
 @dataclass(frozen=True, slots=True)
 class Fragment:
     """The triples from which the OWLAPI can parse an entity's axioms (`fetch_fragment`), as N-Triples.
@@ -87,7 +79,7 @@ class Fragment:
 
     axioms: bytes
     annotations: bytes = b""
-    annotations_left_out: LeftOut | None = None
+    annotations_left_out: AnnotationsLeftOut | None = None
 
     @property
     def ntriples(self) -> bytes:
@@ -140,18 +132,18 @@ async def fetch_fragment(
     mentioned = await asyncio.to_thread(fragment_iris, triples)
     annotation_triples, left_out = b"", None
     if isinstance(result := annotations.result(), ResultTooLargeError):
-        left_out = LeftOut.TOO_MANY
+        left_out = AnnotationsLeftOut.TOO_MANY
     elif isinstance(result, SparqlError):
         logger.error(
             "Showing the axioms of %s without their annotations, which couldn't be read",
             logged_iri(iri),
             exc_info=result,
         )
-        left_out = LeftOut.FAILED
+        left_out = AnnotationsLeftOut.FAILED
     elif result:
         checked = await asyncio.to_thread(_checked_annotations, result, len(triples), mentioned, max_bytes)
         if checked is None:
-            left_out = LeftOut.TOO_MANY
+            left_out = AnnotationsLeftOut.TOO_MANY
         else:
             annotation_triples, mentioned = checked
     if mentioned:
@@ -164,8 +156,8 @@ async def fetch_fragment(
         except ResultTooLargeError as error:
             raise TooManyAxiomsError(f"the fragment is too large with its IRIs' types: {error}") from error
         if len(triples) + len(annotation_triples) > max_bytes:  # the types of the annotations' IRIs took it past
-            annotation_triples, left_out = b"", LeftOut.TOO_MANY
-    if left_out == LeftOut.TOO_MANY:
+            annotation_triples, left_out = b"", AnnotationsLeftOut.TOO_MANY
+    if left_out == AnnotationsLeftOut.TOO_MANY:
         logger.warning("Showing the axioms of %s without their annotations, which are too many", logged_iri(iri))
     return Fragment(triples, annotation_triples, left_out)
 
@@ -657,7 +649,7 @@ def convert_axioms(axioms: Iterable[Any]) -> list[owl.AnyAxiom]:
     converter = _converter()
     axioms = list(axioms)
     nodes = [_axiom_node(converter, axiom) for axiom in axioms]
-    if any(token.kind == owl.TokenKind.BLANK_NODE for node in nodes for token in _tokens(node)):
+    if any(token.kind == AxiomTokenKind.BLANK_NODE for node in nodes for token in _tokens(node)):
         order = sorted(range(len(nodes)), key=lambda index: (nodes[index].kind, _unlabelled(nodes[index])))
         converter.labels = {}
         try:
@@ -700,7 +692,7 @@ def _tokens(node: owl.AnyAxiom) -> Iterator[owl.Token]:
 def _unlabelled(node: owl.AnyAxiom) -> str:
     """Return an axiom's text, and its annotations', without its anonymous individuals' labels."""
     return owl.manchester_text(
-        dataclasses.replace(token, text="_:") if token.kind == owl.TokenKind.BLANK_NODE else token
+        dataclasses.replace(token, text="_:") if token.kind == AxiomTokenKind.BLANK_NODE else token
         for token in _tokens(node)
     )
 

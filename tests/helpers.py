@@ -43,10 +43,11 @@ from browl import auth, derived, render_worker, search
 from browl.annotations import AnnotationValue, LiteralValue
 from browl.app import create_app
 from browl.derived import DerivedReader
+from browl.enums import EntityType, Reasoner
 from browl.fuseki import END_VARIABLE, NTRIPLES, TSV, UNION_GRAPHS, FusekiClient
 from browl.imports import OWL_IMPORTS
 from browl.jobs import JobContext, StageFunction
-from browl.jobtypes import ImportResult, Reasoner
+from browl.jobtypes import ImportResult
 from browl.loading import dataset_name
 from browl.names import curie_prefixes, name_property_iris
 from browl.overview import ReadAxioms
@@ -763,7 +764,7 @@ def set_names(connection: sqlite3.Connection, names: Mapping[str, tuple[str | No
 
 
 def derived_stage(
-    entities: Sequence[tuple[str, derived.EntityType]] = (),
+    entities: Sequence[tuple[str, EntityType]] = (),
     ontology_iri: str | None = None,
     title: str | None = None,
     names: Mapping[str, tuple[str | None, str | None]] | None = None,
@@ -797,7 +798,7 @@ def derived_stage(
         settings = context.settings
         mapper = URLMapper(settings.base_url, settings.reserved_prefix)
         meta = derived.Meta(context.generation, context.reasoner, LOADED_AT, ontology_iri=ontology_iri, title=title)
-        rows = [*([(ontology_iri, derived.EntityType.ONTOLOGY)] if ontology_iri else []), *entities]
+        rows = [*([(ontology_iri, EntityType.ONTOLOGY)] if ontology_iri else []), *entities]
         with derived.build(settings.data_dir, meta, build_keys(settings, HOOKS)) as connection:
             insert_entities(rows, mapper, Reserved(), connection, set(undeclared))
             mark_deprecated(deprecated, connection)

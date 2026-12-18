@@ -14,7 +14,8 @@ import sys
 import time
 from pathlib import Path
 
-from browl.derived import INDEXES, SCHEMA, EntityType
+from browl.derived import INDEXES, SCHEMA
+from browl.enums import EntityType
 from browl.search import SearchQuery, fill_index, search, word_starts
 
 QUERIES = [

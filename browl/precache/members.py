@@ -3,7 +3,8 @@
 import functools
 import sqlite3
 
-from browl.derived import ALL_INDIVIDUALS, EntityType
+from browl.derived import ALL_INDIVIDUALS
+from browl.enums import EntityType
 from browl.names import sort_name
 from browl.precache.core import PreCacheContext, batched, hook, sparql_file
 from browl.rdf import Term

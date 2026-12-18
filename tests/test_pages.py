@@ -16,16 +16,8 @@ import browl.job_view
 import browl.jobs
 from browl.auth import SESSION_COOKIE
 from browl.derived import DERIVED_DIR
-from browl.jobs import (
-    INTERRUPTED_BY_RESTART,
-    INTERRUPTED_BY_SHUTDOWN,
-    STATE_DB,
-    JobContext,
-    JobState,
-    JobStore,
-    Site,
-    Stage,
-)
+from browl.enums import JobStage, SiteState
+from browl.jobs import INTERRUPTED_BY_RESTART, INTERRUPTED_BY_SHUTDOWN, STATE_DB, JobContext, JobState, JobStore
 from browl.jobtypes import StageError
 from browl.pages import (
     LIST_FOLD,
@@ -106,8 +98,8 @@ def run_job(client: TestClient, app: FastAPI, reasoning: str | None = None) -> N
         raise StageError(reasoning)
 
     if reasoning is not None:
-        app.state.jobs.register(Stage.REASONING, fail)
-    app.state.jobs.register(Stage.PRE_CACHING, derived_stage())
+        app.state.jobs.register(JobStage.REASONING, fail)
+    app.state.jobs.register(JobStage.PRE_CACHING, derived_stage())
     client.portal.call(app.state.jobs.start)
     client.portal.call(app.state.jobs.wait)
 
@@ -120,7 +112,7 @@ def start_job(client: TestClient, app: FastAPI) -> None:
         loading.set()
         await asyncio.Event().wait()
 
-    app.state.jobs.register(Stage.LOADING, forever)
+    app.state.jobs.register(JobStage.LOADING, forever)
     client.portal.call(app.state.jobs.start)
     assert loading.wait(timeout=5)
 
@@ -170,7 +162,7 @@ def test_not_available_after_failure(client: TestClient, app: FastAPI) -> None:
     """Check that a failed load shows the "not available" page, without the failure reason."""
     run_job(client, app)
     run_job(client, app, reasoning=SECRET_REASON)
-    assert app.state.jobs.state.site == Site.NOT_AVAILABLE
+    assert app.state.jobs.state.site == SiteState.NOT_AVAILABLE
     response = client.get("/example.org/onto")
     assert response.status_code == 503
     assert "<h1>Not available</h1>" in response.text
@@ -210,7 +202,7 @@ def test_loading_shows_progress(client: TestClient, app: FastAPI, monkeypatch: p
         loading.set()
         await asyncio.Event().wait()
 
-    app.state.jobs.register(Stage.LOADING, reporting)
+    app.state.jobs.register(JobStage.LOADING, reporting)
     client.portal.call(app.state.jobs.start)
     assert loading.wait(timeout=5)
     until_sync(lambda: app.state.jobs.state.detail is not None, "the report to be recorded")
@@ -246,7 +238,7 @@ def test_loading_leaves_out_iri(client: TestClient, app: FastAPI, monkeypatch: p
         reported.set()
         await asyncio.Event().wait()
 
-    app.state.jobs.register(Stage.IMPORTS, imports)
+    app.state.jobs.register(JobStage.IMPORTS, imports)
     client.portal.call(app.state.jobs.start)
     assert reported.wait(timeout=5)
     html = " ".join(client.get("/example.org/onto").text.split())
@@ -339,7 +331,7 @@ def test_loading_context_leaves_out_job() -> None:
 
     So a later edit of the public template can't show them.
     """
-    job = JobState(1, Stage.LOADING, datetime.now(UTC), upload_name="secret.ttl")
+    job = JobState(1, JobStage.LOADING, datetime.now(UTC), upload_name="secret.ttl")
     assert set(loading_context(job)) == {"refresh_s", "running", "steps", "elapsed", "activity"}
     assert "secret.ttl" not in repr(loading_context(job))
 
@@ -406,17 +398,17 @@ def test_loading_other_methods(client: TestClient, app: FastAPI) -> None:
 def test_available(client: TestClient, app: FastAPI) -> None:
     """Check that once a load is ready the gate passes requests through to the routes."""
     run_job(client, app)
-    assert app.state.jobs.state.site == Site.AVAILABLE
+    assert app.state.jobs.state.site == SiteState.AVAILABLE
     response = client.get("/no/such/page")
     assert response.status_code == 404
     assert "<h1>Not found</h1>" in response.text
 
 
 @pytest.mark.parametrize("path", EXEMPT)
-@pytest.mark.parametrize("site", [Site.LOADING, Site.NOT_AVAILABLE])
-def test_exempt(client: TestClient, app: FastAPI, path: str, site: Site) -> None:
+@pytest.mark.parametrize("site", [SiteState.LOADING, SiteState.NOT_AVAILABLE])
+def test_exempt(client: TestClient, app: FastAPI, path: str, site: SiteState) -> None:
     """Check that the health, static and admin routes, including the API docs, are served whatever the job state."""
-    if site == Site.LOADING:
+    if site == SiteState.LOADING:
         start_job(client, app)
     assert app.state.jobs.state.site == site
     assert client.get(path).status_code == 200
@@ -583,7 +575,7 @@ def test_status_running_progress(client: TestClient, app: FastAPI, monkeypatch: 
         reported.set()
         await asyncio.Event().wait()
 
-    app.state.jobs.register(Stage.LOADING, loading)
+    app.state.jobs.register(JobStage.LOADING, loading)
     client.portal.call(app.state.jobs.start)
     assert reported.wait(timeout=5)
     html = fragment(client)
@@ -721,7 +713,7 @@ def test_shutdown_cancels_job(app: FastAPI, data_dir: Path) -> None:
     with TestClient(app) as client:
         start_job(client, app)
     state = JobStore(data_dir / STATE_DB).read()
-    assert (state.failed_stage, state.reason) == (Stage.LOADING, INTERRUPTED_BY_SHUTDOWN)
+    assert (state.failed_stage, state.reason) == (JobStage.LOADING, INTERRUPTED_BY_SHUTDOWN)
 
 
 def test_templates_autoescape() -> None:
@@ -744,7 +736,7 @@ def test_restart_after_interrupted_job(data_dir: Path) -> None:
     """Check that an app started after a process stopped mid-job shows "not available", and why, to admins."""
     started = datetime(2026, 1, 2, tzinfo=UTC)
     JobStore(data_dir / STATE_DB).write(
-        JobState(generation=2, stage=Stage.LOADING, started_at=started, ready_generation=1)
+        JobState(generation=2, stage=JobStage.LOADING, started_at=started, ready_generation=1)
     )
     with TestClient(make_app()) as client:
         response = client.get("/example.org/onto")

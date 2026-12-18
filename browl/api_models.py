@@ -16,11 +16,12 @@ from collections.abc import Iterable, Mapping
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt, TypeAdapter
 
 import browl.annotations
 import browl.axioms
 import browl.derived
+import browl.enums
 import browl.frames
 import browl.overview
 from browl import owl
@@ -31,6 +32,7 @@ from browl.hierarchy import TreeNode
 from browl.jobtypes import ImportResult
 from browl.links import EntityLink, no_link
 from browl.overview import shown_name
+from browl.rdf import IRI, LanguageTag, PrefixName
 
 API_TITLE = "browl JSON API"
 """The title of the API's OpenAPI schema and docs page."""
@@ -42,6 +44,25 @@ NAMED_UNIONS: dict[str, Any] = {
 }
 """The unions of `browl.owl`'s nodes that the OpenAPI schema names as schemas of their own (`named_unions`)."""
 
+BAD_PARAMETER = {
+    "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message",
+    "content": {
+        "application/json": {
+            "schema": {
+                "anyOf": [
+                    {"$ref": "#/components/schemas/HTTPValidationError"},
+                    {
+                        "type": "object",
+                        "properties": {"detail": {"type": "string"}},
+                        "required": ["detail"],
+                    },
+                ]
+            }
+        }
+    },
+}
+"""The API's answer to a bad parameter, 400 (`browl.api.validation_error`), as its schema gives it."""
+
 
 def api_value[E: StrEnum](enum: type[E], value: StrEnum) -> E:
     """Return the member of an API enum named as a source enum's member is, e.g. `EntityType.OBJECT_PROPERTY`."""
@@ -49,7 +70,7 @@ def api_value[E: StrEnum](enum: type[E], value: StrEnum) -> E:
 
 
 class EntityType(Documented, StrEnum):
-    """An entity's type (`browl.derived.EntityType`), as the API spells it, a punned IRI's each.
+    """An entity's type (`browl.enums.EntityType`), as the API spells it, a punned IRI's each.
 
     The same words name the kind of entity an axiom section is for (`SectionKind`), which adds `datatype`.
     """
@@ -63,7 +84,7 @@ class EntityType(Documented, StrEnum):
 
 
 class MatchedBy(Documented, StrEnum):
-    """What a search result matched by (`browl.search.MatchedBy`).
+    """What a search result matched by (`browl.enums.SearchMatchedBy`).
 
     Attributes:
         VALUE: An annotation value.
@@ -77,7 +98,7 @@ class MatchedBy(Documented, StrEnum):
 
 
 class SectionKind(Documented, StrEnum):
-    """The kind of entity an axiom section is for (`browl.owl.EntityKind`), as the API spells it.
+    """The kind of entity an axiom section is for (`browl.enums.EntityKind`), as the API spells it.
 
     Not an axiom's entities' kinds (`EntityKind`), which OWL 2 spells, as in `ObjectProperty`: the schema names the two
     apart.
@@ -89,6 +110,15 @@ class SectionKind(Documented, StrEnum):
     DATA_PROPERTY = "data-property"
     ANNOTATION_PROPERTY = "annotation-property"
     NAMED_INDIVIDUAL = "named-individual"
+
+
+class Hierarchy(Documented, StrEnum):
+    """A hierarchy, by its tree page's slug (`browl.pages.TREES`): of classes, or of a kind of property."""
+
+    CLASSES = "classes"
+    OBJECT_PROPERTIES = "object-properties"
+    DATA_PROPERTIES = "data-properties"
+    ANNOTATION_PROPERTIES = "annotation-properties"
 
 
 class Section(Documented, StrEnum):
@@ -116,14 +146,14 @@ class Section(Documented, StrEnum):
 
 
 class LeftOut(Documented, StrEnum):
-    """Why a panel's axiom annotations are left out (`browl.axioms.LeftOut`): too many to show, or unreadable."""
+    """Why a panel's axiom annotations are left out: too many to show, or unreadable."""
 
     TOO_MANY = "too-many"
     FAILED = "failed"
 
 
 class AxiomCountKind(Documented, StrEnum):
-    """A kind of axiom the ontology's counts count (`browl.derived.AxiomKind`), as the API spells it."""
+    """A kind of axiom the ontology's counts count (`browl.enums.AxiomCountKind`), as the API spells it."""
 
     LOGICAL = "logical"
     DECLARATION = "declaration"
@@ -131,7 +161,7 @@ class AxiomCountKind(Documented, StrEnum):
     DATATYPE_DEFINITION = "datatype-definition"
 
 
-def left_out(value: browl.axioms.LeftOut | None) -> LeftOut | None:
+def left_out(value: browl.enums.AnnotationsLeftOut | None) -> LeftOut | None:
     """Return why a panel's axiom annotations are left out as the API spells it; None if they aren't."""
     return None if value is None else api_value(LeftOut, value)
 
@@ -146,7 +176,7 @@ class Info(Documented, BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    name: str
+    name: Literal["browl"]
     version: str
 
 
@@ -166,10 +196,10 @@ class FunctionCacheStats(Documented, BaseModel):
 
     kind: Literal["function"] = "function"
     name: str
-    hits: int
-    misses: int
-    maxsize: int | None
-    size: int
+    hits: NonNegativeInt
+    misses: NonNegativeInt
+    maxsize: NonNegativeInt | None
+    size: NonNegativeInt
 
 
 class PageCacheStats(Documented, BaseModel):
@@ -192,16 +222,16 @@ class PageCacheStats(Documented, BaseModel):
     model_config = ConfigDict(frozen=True)
 
     kind: Literal["page"] = "page"
-    name: str
-    hits: int
-    misses: int
-    maxsize: int
-    size: int
-    bytes: int
-    maxbytes: int | None
-    maxentrybytes: int
-    rejected: int
-    largest: int | None
+    name: Literal["page"]
+    hits: NonNegativeInt
+    misses: NonNegativeInt
+    maxsize: NonNegativeInt
+    size: NonNegativeInt
+    bytes: NonNegativeInt
+    maxbytes: NonNegativeInt | None
+    maxentrybytes: NonNegativeInt
+    rejected: NonNegativeInt
+    largest: NonNegativeInt | None
 
 
 type CacheStats = Annotated[FunctionCacheStats | PageCacheStats, Field(discriminator="kind")]
@@ -223,9 +253,9 @@ class Page[T](Documented, BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    page: int
-    page_size: int
-    total: int
+    page: PositiveInt
+    page_size: PositiveInt
+    total: NonNegativeInt
     total_exact: bool = True
     items: list[T]
 
@@ -247,7 +277,21 @@ class EntityRef(Documented, BaseModel):
     deprecated: bool = False
 
 
-def entity_refs(iris: Iterable[str], links: Mapping[str, EntityLink]) -> dict[str, EntityRef]:
+def _keyed_by_pattern(schema: dict[str, Any]) -> None:
+    """Describe a map whose keys have a pattern, such as IRIs, by it (`propertyNames`), and its values for every key.
+
+    Pydantic gives a key's pattern as `patternProperties`, which leaves a key that doesn't match it unconstrained.
+    """
+    ((pattern, value),) = schema.pop("patternProperties").items()
+    schema["propertyNames"] = {"pattern": pattern}
+    schema["additionalProperties"] = value
+
+
+EntityRefs = Annotated[dict[IRI, EntityRef], Field(json_schema_extra=_keyed_by_pattern)]
+"""An `entities` map: the name and page of each IRI an object mentions, by IRI."""
+
+
+def entity_refs(iris: Iterable[IRI], links: Mapping[str, EntityLink]) -> dict[IRI, EntityRef]:
     """Return an `entities` map: each IRI's name, page and deprecation, by IRI, from the links read for them."""
     found = {iri: links.get(iri) or no_link(iri) for iri in iris}
     return {
@@ -268,7 +312,7 @@ class IRIValue(Documented, BaseModel):
     model_config = ConfigDict(frozen=True)
 
     type: Literal["iri"] = "iri"
-    iri: str
+    iri: IRI
     annotations: list[owl.Annotation] = []
 
 
@@ -288,8 +332,8 @@ class LiteralValue(Documented, BaseModel):
 
     type: Literal["literal"] = "literal"
     lexical: str
-    datatype: str
-    language: Annotated[str, StringConstraints(pattern=r"^[a-z]+(-[a-z0-9]+)*$")] | None = None
+    datatype: IRI
+    language: LanguageTag | None = None
     direction: Literal["ltr", "rtl"] | None = None
     annotations: list[owl.Annotation] = []
 
@@ -308,7 +352,7 @@ class AnnotationGroup(Documented, BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    property: str
+    property: IRI
     values: list[AnnotationValue]
 
 
@@ -351,7 +395,7 @@ class AnnotationsPanel(Documented, BaseModel):
     groups: list[AnnotationGroup] | None
     too_many: bool = False
     annotations_left_out: LeftOut | None = None
-    entities: dict[str, EntityRef]
+    entities: EntityRefs
 
 
 def annotations_panel(panel: browl.overview.AnnotationsPanel, links: Mapping[str, EntityLink]) -> AnnotationsPanel:
@@ -360,7 +404,7 @@ def annotations_panel(panel: browl.overview.AnnotationsPanel, links: Mapping[str
         groups=annotation_groups(panel.groups),
         too_many=panel.too_many,
         annotations_left_out=left_out(panel.annotations_left_out),
-        entities=entity_refs(links, links),
+        entities=entity_refs((link.iri for link in links.values()), links),
     )
 
 
@@ -387,11 +431,11 @@ class Ontology(Documented, BaseModel):
     model_config = ConfigDict(frozen=True)
 
     meta: Annotated[browl.derived.Meta, Described(browl.derived.Meta)]
-    entity_counts: dict[EntityType, int]
-    axiom_counts: dict[AxiomCountKind, int]
-    prefixes: dict[str, str]
-    prefix_count: int
-    triples: int | None
+    entity_counts: dict[EntityType, PositiveInt]
+    axiom_counts: dict[AxiomCountKind, NonNegativeInt]
+    prefixes: Annotated[dict[PrefixName, IRI], Field(json_schema_extra=_keyed_by_pattern)]
+    prefix_count: NonNegativeInt
+    triples: NonNegativeInt | None
     imports: list[Annotated[ImportResult, Described(ImportResult)]] | None
     annotations: AnnotationsPanel
     downloads: list[Annotated[Download, Described(Download)]]
@@ -410,7 +454,7 @@ class LinkedEntity(Documented, BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    iri: str
+    iri: IRI
     name: str
     href: str | None
     deprecated: bool = False
@@ -463,7 +507,7 @@ class AxiomSection(Documented, BaseModel):
     entity_kind: SectionKind | None
     property: EntityLink | None = None
     axioms: list[owl.AnyAxiom]
-    implied_equivalents: list[str] = []
+    implied_equivalents: list[IRI] = []
 
 
 class EntityAxioms(Documented, BaseModel):
@@ -481,12 +525,12 @@ class EntityAxioms(Documented, BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    iri: str
+    iri: IRI
     sections: list[AxiomSection] | None
     too_many: bool = False
     more_equivalents: bool = False
     annotations_left_out: LeftOut | None = None
-    entities: dict[str, EntityRef]
+    entities: EntityRefs
 
 
 class HierarchyNode(LinkedEntity):
@@ -509,12 +553,12 @@ class HierarchyNode(LinkedEntity):
     """
 
     equivalents: list[EntityLink]
-    equivalent_count: int = 0
+    equivalent_count: NonNegativeInt = 0
     more_equivalents: bool = False
-    children: int
-    descendants: int
+    children: NonNegativeInt
+    descendants: NonNegativeInt
     undeclared: bool = False
-    undeclared_equivalents: list[str] = []
+    undeclared_equivalents: list[IRI] = []
 
 
 class Parents(Documented, BaseModel):
@@ -522,15 +566,15 @@ class Parents(Documented, BaseModel):
 
     Attributes:
         iri: The entity's IRI.
-        hierarchy: The hierarchy's slug.
+        hierarchy: The hierarchy.
         parents: The parents, by name.
         more: Whether it has more than `browl.hierarchy.MAX_ANCESTORS` (300), left out.
     """
 
     model_config = ConfigDict(frozen=True)
 
-    iri: str
-    hierarchy: str
+    iri: IRI
+    hierarchy: Hierarchy
     parents: list[HierarchyNode]
     more: bool = False
 
@@ -548,7 +592,7 @@ class UsageGroup(Documented, BaseModel):
     model_config = ConfigDict(frozen=True)
 
     subject: EntityLink | None
-    usages: int
+    usages: NonNegativeInt
     axioms: list[owl.AnyAxiom]
 
 
@@ -563,9 +607,9 @@ class UsagePage(Page[UsageGroup]):
         entities: The name and page of each IRI the page's axioms and their annotations mention, by IRI.
     """
 
-    usages: int
+    usages: NonNegativeInt
     annotations_left_out: LeftOut | None = None
-    entities: dict[str, EntityRef]
+    entities: EntityRefs
 
 
 class Individual(LinkedEntity):
@@ -580,7 +624,7 @@ class Individual(LinkedEntity):
     """
 
     types: list[EntityLink]
-    more_types: int
+    more_types: NonNegativeInt
 
 
 class IndividualTypes(Documented, BaseModel):
@@ -594,7 +638,7 @@ class IndividualTypes(Documented, BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    iri: str
+    iri: IRI
     types: list[EntityLink]
     more: bool = False
 
@@ -609,7 +653,7 @@ class PropertyRef(Documented, BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    iri: str
+    iri: IRI
     name: str
 
 
@@ -632,7 +676,7 @@ class SearchResult(LinkedEntity):
 
     types: list[EntityType]
     value: str
-    language: str | None
+    language: LanguageTag | None
     property: PropertyRef | None
     matched_by: MatchedBy
     exact: bool
@@ -658,7 +702,7 @@ class CommonMatch(Documented, BaseModel):
 
     value: str
     property: PropertyRef
-    type_counts: dict[EntityType, int]
+    type_counts: dict[EntityType, NonNegativeInt]
     exact: bool
 
 
@@ -673,11 +717,11 @@ class SearchPage(Page[SearchResult]):
     common: list[CommonMatch] = []
 
 
-def _link(iri: str, links: Mapping[str, EntityLink]) -> EntityLink:
+def _link(iri: IRI, links: Mapping[str, EntityLink]) -> EntityLink:
     return links.get(iri) or no_link(iri)
 
 
-def axiom_iris(axioms: Iterable[owl.Axiom]) -> list[str]:
+def axiom_iris(axioms: Iterable[owl.Axiom]) -> list[IRI]:
     """Return the IRIs axioms and their annotations mention, each once, in order."""
     return list(dict.fromkeys(iri for axiom in axioms for iri in axiom.iris()))
 
@@ -687,7 +731,7 @@ def _section(group: AxiomGroup, links: Mapping[str, EntityLink]) -> AxiomSection
     # may show several (`FrameLine.stated`), and an n-ary axiom is on several lines. A line with no axiom is an implied
     # equivalent.
     axioms = dict.fromkeys(axiom for line in group.lines for axiom in line.stated)
-    implied: list[str] = [
+    implied: list[IRI] = [
         operand.iri
         for line in group.lines
         if line.axiom is None
@@ -706,7 +750,7 @@ def _section(group: AxiomGroup, links: Mapping[str, EntityLink]) -> AxiomSection
 
 def axiom_sections(
     groups: Iterable[AxiomGroup], links: Mapping[str, EntityLink]
-) -> tuple[list[AxiomSection], dict[str, EntityRef]]:
+) -> tuple[list[AxiomSection], dict[IRI, EntityRef]]:
     """Return a frame's sections (`browl.frames.frame_groups`), their axioms whole, and the `entities` map for them."""
     sections = [_section(group, links) for group in groups]
     axioms = [axiom for section in sections for axiom in section.axioms]
@@ -731,9 +775,25 @@ def hierarchy_node(node: TreeNode) -> HierarchyNode:
     )
 
 
-def linked(iris: Iterable[str], links: Mapping[str, EntityLink]) -> list[EntityLink]:
+def linked(iris: Iterable[IRI], links: Mapping[str, EntityLink]) -> list[EntityLink]:
     """Return IRIs' links, an IRI without a page as text (`browl.links.no_link`)."""
     return [_link(iri, links) for iri in iris]
+
+
+def bad_parameters_as_400(schema: dict[str, Any], api_root: str) -> dict[str, Any]:
+    """Return an OpenAPI schema whose API routes give a bad parameter as 400 (`BAD_PARAMETER`), as they answer it.
+
+    FastAPI documents 422 for a parameter that fails validation, but the API answers it with 400, as it does one its
+    routes refuse themselves (`browl.api.validation_error`); routes outside `api_root` keep FastAPI's 422.
+    """
+    for path, operations in schema.get("paths", {}).items():
+        if path != api_root and not path.startswith(f"{api_root}/"):
+            continue
+        for operation in operations.values():
+            responses = operation.get("responses", {})
+            if responses.pop("422", None) is not None:
+                responses["400"] = BAD_PARAMETER
+    return schema
 
 
 def named_unions(schema: dict[str, Any]) -> dict[str, Any]:

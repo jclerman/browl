@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, replace
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
-from browl.derived import EntityType
+from browl.enums import EntityType
 from browl.hierarchy import (
     CHILD_PAGE,
     ChildPage,
@@ -292,7 +292,9 @@ class _Builder:
     _closing: dict[int, list[str]] = field(default_factory=dict)  # each node shown open: the links' IRIs once closed
     _pages: dict[tuple[int | None, int], ChildPage] = field(default_factory=dict)
 
-    def build(self, parent: TreeNode | None, parent_id: str, offset: int, above: list[tuple[int, str]]) -> ShownList:
+    def build(
+        self, parent: TreeNode | None, parent_id: str, offset: int, above: Sequence[tuple[int, str]]
+    ) -> ShownList:
         """Return a page of a node's children, or of the roots, as shown, with the open nodes among them opened.
 
         Args:

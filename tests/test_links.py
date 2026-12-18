@@ -7,7 +7,8 @@ from contextlib import closing
 import pytest
 from pydantic import HttpUrl
 
-from browl.derived import SCHEMA, TYPE_LABELS, EntityType, create_indexes
+from browl.derived import SCHEMA, TYPE_LABELS, create_indexes
+from browl.enums import EntityType
 from browl.links import EntityLink, read_entity_links
 from browl.pages import MAX_NAME_CHARS, templates
 from browl.precache.deprecated import mark_deprecated

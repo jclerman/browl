@@ -70,7 +70,7 @@ comments:
         entity.
       subject_term: Its subject, by term.id, if that isn't an entity; else NULL.
       source: >-
-        Where it was found (browl.precache.usage_table.Source): 0, a triple with the entity as object; 1, as
+        Where it was found (browl.enums.UsageTableSource): 0, a triple with the entity as object; 1, as
         predicate; 2, a root of the owner map.
       kind: >-
         Its axiom's kind (browl.precache.usage_table.UsageKind), for U-34's filters: from its main predicate, an

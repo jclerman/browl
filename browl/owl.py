@@ -41,6 +41,7 @@ from pydantic import BaseModel, ConfigDict, Field, GetCoreSchemaHandler, NonNega
 from pydantic_core import CoreSchema
 
 from browl.documented import Documented
+from browl.enums import AxiomTokenKind, EntityKind
 from browl.names import BUILTIN_PREFIXES
 from browl.rdf import IRI, RDF, RDF_PLAIN_LITERAL, XSD, XSD_LEXICAL_FORMS, XSD_STRING
 
@@ -61,23 +62,6 @@ def prefixed_name(iri: str) -> str | None:
     return None
 
 
-class TokenKind(StrEnum):
-    """What a token is.
-
-    `KEYWORD` is an axiom's keyword (`SubClassOf`), `CONSTRUCTOR` an expression's (`some`, `and`, `o`); `TEXT` a
-    number or a facet; `FUNCTIONAL` an axiom in functional syntax (`OtherAxiom`).
-    """
-
-    KEYWORD = "keyword"
-    CONSTRUCTOR = "constructor"
-    IRI = "iri"
-    LITERAL = "literal"
-    BLANK_NODE = "blank_node"
-    PUNCTUATION = "punctuation"
-    TEXT = "text"
-    FUNCTIONAL = "functional"
-
-
 @dataclass(frozen=True, slots=True)
 class Token:
     """A piece of Manchester syntax.
@@ -90,26 +74,26 @@ class Token:
         space: Whether a space comes before it.
     """
 
-    kind: TokenKind
+    kind: AxiomTokenKind
     text: str
     iri: IRI | None = None
     space: bool = False
 
 
 def _keyword(text: str) -> Token:
-    return Token(TokenKind.KEYWORD, text)
+    return Token(AxiomTokenKind.KEYWORD, text)
 
 
 def _constructor(text: str) -> Token:
-    return Token(TokenKind.CONSTRUCTOR, text)
+    return Token(AxiomTokenKind.CONSTRUCTOR, text)
 
 
 def _punctuation(text: str) -> Token:
-    return Token(TokenKind.PUNCTUATION, text)
+    return Token(AxiomTokenKind.PUNCTUATION, text)
 
 
 def _iri_token(iri: IRI) -> Token:
-    return Token(TokenKind.IRI, f"<{iri}>", iri)
+    return Token(AxiomTokenKind.IRI, f"<{iri}>", iri)
 
 
 _OPEN, _CLOSE, _COMMA = _punctuation("("), _punctuation(")"), _punctuation(",")
@@ -124,8 +108,8 @@ def _manchester_spaced(tokens: Iterable[Token]) -> list[Token]:
         previous = result[-1] if result else None
         space = not (
             previous is None
-            or (previous.kind == TokenKind.PUNCTUATION and previous.text in _NO_SPACE_AFTER)
-            or (token.kind == TokenKind.PUNCTUATION and token.text in _NO_SPACE_BEFORE)
+            or (previous.kind == AxiomTokenKind.PUNCTUATION and previous.text in _NO_SPACE_AFTER)
+            or (token.kind == AxiomTokenKind.PUNCTUATION and token.text in _NO_SPACE_BEFORE)
         )
         result.append(replace(token, space=space) if space != token.space else token)
     return result
@@ -195,9 +179,9 @@ def _bracketed(tokens: Sequence[Token]) -> tuple[_Item, ...]:
     stack: list[tuple[Token, list[_Item]]] = []
     for token in tokens:
         items = stack[-1][1] if stack else root
-        if token.kind == TokenKind.PUNCTUATION and token.text in _BRACKETS:
+        if token.kind == AxiomTokenKind.PUNCTUATION and token.text in _BRACKETS:
             stack.append((token, []))
-        elif stack and token.kind == TokenKind.PUNCTUATION and token.text == _BRACKETS[stack[-1][0].text]:
+        elif stack and token.kind == AxiomTokenKind.PUNCTUATION and token.text == _BRACKETS[stack[-1][0].text]:
             opened, inside = stack.pop()
             (stack[-1][1] if stack else root).append(_Bracketed(opened, tuple(inside), token))
         else:
@@ -245,12 +229,12 @@ def _split(items: Sequence[_Item], test: typing.Callable[[Token], bool], *, befo
 
 
 def _is_keyword(item: _Item) -> TypeGuard[Token]:
-    return isinstance(item, Token) and item.kind == TokenKind.KEYWORD
+    return isinstance(item, Token) and item.kind == AxiomTokenKind.KEYWORD
 
 
 _SPLITS: tuple[tuple[typing.Callable[[Token], bool], bool], ...] = (
-    (lambda token: token.kind == TokenKind.PUNCTUATION and token.text == ",", False),
-    (lambda token: token.kind == TokenKind.CONSTRUCTOR and token.text in _LEADING_OPERATORS, True),
+    (lambda token: token.kind == AxiomTokenKind.PUNCTUATION and token.text == ",", False),
+    (lambda token: token.kind == AxiomTokenKind.CONSTRUCTOR and token.text in _LEADING_OPERATORS, True),
 )
 """Where a run of operands that needs breaking breaks, the first that splits it winning: each test, and whether the
 break comes before the token that passes it."""
@@ -559,7 +543,7 @@ class Node(Documented, FirstErrorOnly, BaseModel):
         """The tokens, made once per node, as a page sorts axioms by their text and then renders them."""
         return tuple(_manchester_spaced(self.unspaced_manchester_tokens()))
 
-    def iri_mentions(self) -> Iterator[str]:
+    def iri_mentions(self) -> Iterator[IRI]:
         """Yield each IRI the node mentions, repeats included, in its fields' order; `iris` drops the repeats."""
         for name in type(self).model_fields:
             value = getattr(self, name)
@@ -567,14 +551,14 @@ class Node(Documented, FirstErrorOnly, BaseModel):
                 if isinstance(each, Node):
                     yield from each.iri_mentions()
 
-    def iris(self) -> tuple[str, ...]:
+    def iris(self) -> tuple[IRI, ...]:
         """Return the IRIs the node mentions, each once, in its fields' order: entities' and literals' datatypes."""
         return tuple(dict.fromkeys(self.iri_mentions()))
 
 
 def _child_manchester_tokens(value: Node | int, nested: bool) -> Iterator[Token]:
     if isinstance(value, int):
-        yield Token(TokenKind.TEXT, str(value))
+        yield Token(AxiomTokenKind.TEXT, str(value))
         return
     wrap = nested and not isinstance(value, Entity)
     if wrap:
@@ -585,17 +569,6 @@ def _child_manchester_tokens(value: Node | int, nested: bool) -> Iterator[Token]
 
 
 # Leaves.
-
-
-class EntityKind(StrEnum):
-    """An entity's kind, by its OWL 2 name."""
-
-    CLASS = "Class"
-    DATATYPE = "Datatype"
-    OBJECT_PROPERTY = "ObjectProperty"
-    DATA_PROPERTY = "DataProperty"
-    ANNOTATION_PROPERTY = "AnnotationProperty"
-    NAMED_INDIVIDUAL = "NamedIndividual"
 
 
 class _Named(Node):
@@ -612,7 +585,7 @@ class _Named(Node):
         yield _iri_token(self.iri)
 
     @override
-    def iri_mentions(self) -> Iterator[str]:
+    def iri_mentions(self) -> Iterator[IRI]:
         yield self.iri
 
 
@@ -655,7 +628,7 @@ class AnonymousIndividual(Node):
 
     @override
     def unspaced_manchester_tokens(self) -> Iterator[Token]:
-        yield Token(TokenKind.BLANK_NODE, self.id)
+        yield Token(AxiomTokenKind.BLANK_NODE, self.id)
 
 
 _PLAIN = frozenset({XSD_STRING, RDF_PLAIN_LITERAL})
@@ -695,13 +668,13 @@ class Literal(Node):
         datatype; it writes an ill-typed number unquoted too, which could pass for IRIs and keywords.
         """
         if self.language:
-            yield Token(TokenKind.LITERAL, f"{self.quoted}@{self.language}")
+            yield Token(AxiomTokenKind.LITERAL, f"{self.quoted}@{self.language}")
             return
         pattern = XSD_LEXICAL_FORMS.get(self.datatype)
         if pattern is not None and pattern.fullmatch(self.lexical):
-            yield Token(TokenKind.LITERAL, f"{self.lexical}f" if self.datatype == _FLOAT else self.lexical)
+            yield Token(AxiomTokenKind.LITERAL, f"{self.lexical}f" if self.datatype == _FLOAT else self.lexical)
             return
-        yield Token(TokenKind.LITERAL, self.quoted)
+        yield Token(AxiomTokenKind.LITERAL, self.quoted)
         if self.datatype not in _PLAIN:
             yield _punctuation("^^")
             yield _iri_token(self.datatype)
@@ -713,7 +686,7 @@ class Literal(Node):
         return f'"{escaped}"'
 
     @override
-    def iri_mentions(self) -> Iterator[str]:
+    def iri_mentions(self) -> Iterator[IRI]:
         yield self.datatype
 
 
@@ -1172,11 +1145,11 @@ class FacetRestriction(Node):
     @override
     def unspaced_manchester_tokens(self) -> Iterator[Token]:
         symbol = FACETS.get(self.facet)
-        yield Token(TokenKind.TEXT, symbol) if symbol else _iri_token(self.facet)
+        yield Token(AxiomTokenKind.TEXT, symbol) if symbol else _iri_token(self.facet)
         yield from self.value.unspaced_manchester_tokens()
 
     @override
-    def iri_mentions(self) -> Iterator[str]:
+    def iri_mentions(self) -> Iterator[IRI]:
         if self.facet not in FACETS:
             yield self.facet
         yield from self.value.iri_mentions()
@@ -1283,7 +1256,7 @@ class Axiom(Node):
         subject = self._item_value(first)
         if not _is_named(subject, iri):
             return None
-        if isinstance(keyword, Token) and keyword.kind != TokenKind.KEYWORD:
+        if isinstance(keyword, Token) and keyword.kind != AxiomTokenKind.KEYWORD:
             return None
         if not isinstance(keyword, Token) and not isinstance(self._item_value(keyword), Entity):
             return None
@@ -1940,7 +1913,7 @@ class OtherAxiom(Axiom):
 
     @override
     def unspaced_manchester_tokens(self) -> Iterator[Token]:
-        yield Token(TokenKind.FUNCTIONAL, self.functional)
+        yield Token(AxiomTokenKind.FUNCTIONAL, self.functional)
 
     @property
     def kind(self) -> str:
