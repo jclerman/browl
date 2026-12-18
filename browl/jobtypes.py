@@ -4,10 +4,13 @@ They're apart from the job runner (`browl.jobs`) so that pre-caching's build key
 imports, don't cover the runner (DESIGN.md §2.5, Build keys).
 """
 
-from dataclasses import dataclass
+from pydantic import ConfigDict
+from pydantic.dataclasses import dataclass as validated_dataclass
 
 
-@dataclass(frozen=True)
+# Validated, so a bad value fails where it's made, and the bounds its JSON Schema advertises hold; `extra="forbid"`
+# keeps `ImportResult(**stored)` refusing unknown keys, as a stdlib dataclass does.
+@validated_dataclass(frozen=True, config=ConfigDict(extra="forbid"))
 class ImportResult:
     """An ontology the served ontology imports, directly or not, and whether it was loaded (A-4).
 

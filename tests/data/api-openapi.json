@@ -2490,6 +2490,7 @@
         "type": "object"
       },
       "ImportResult": {
+        "additionalProperties": false,
         "description": "An ontology the served ontology imports, directly or not, and whether it was loaded.",
         "properties": {
           "imported_by": {
