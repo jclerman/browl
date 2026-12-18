@@ -128,7 +128,6 @@ TURTLE_GZIP_SUFFIXES = (".ttl.gz", ".nt.gz")
 """The suffixes of a URL's path by which a gzipped import is Turtle, if its start isn't distinctive."""
 
 _IRI = r"[^\s<>\"{}|^`\\]*"
-_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 _NT_IMPORT = re.compile(rf"^(?:<({_IRI})>|_:\S+) <{re.escape(OWL_IMPORTS)}> <({_IRI})> \.$")
 _DECLARES_ANNOTATION_PROPERTY = f"> <{RDF}type> <{OWL}AnnotationProperty> ."
 _NT_DECLARATION = re.compile(rf"^<({_IRI}){re.escape(_DECLARES_ANNOTATION_PROPERTY)}$")
@@ -177,7 +176,7 @@ class _ImportLines:
         self._unchecked: str | None = None  # why part of the document couldn't be checked
 
     @property
-    def invalid_iris(self) -> InvalidIRIs | None:
+    def invalid_found(self) -> InvalidIRIs | None:
         """The IRIs found that Turtle and N-Triples don't allow, or part that couldn't be checked; None if neither."""
         if not self._invalid and self._unchecked is None:
             return None
@@ -316,7 +315,7 @@ async def list_rdf_imports(
     if not completed.ok:
         raise StageError(f"parse error: Jena couldn't read {path.name} as {SYNTAX_NAMES[syntax]}:\n{completed.output}")
     declared = None if lines.declared is None else frozenset(lines.declared)
-    return Listing(list(found), frozenset(lines.importers), lines.triples, declared, lines.invalid_iris)
+    return Listing(list(found), frozenset(lines.importers), lines.triples, declared, lines.invalid_found)
 
 
 def _shown(text: str, *, end: bool = False) -> str:
@@ -326,7 +325,7 @@ def _shown(text: str, *, end: bool = False) -> str:
     return repr(text)
 
 
-def invalid_iris_reason(invalid: InvalidIRIs, upload: bool) -> str:
+def invalid_iris_reason(invalid: InvalidIRIs, *, upload: bool) -> str:
     """Return why a document with IRIs that Turtle and N-Triples don't allow fails the load, or is dropped.
 
     Args:
@@ -753,7 +752,7 @@ class _Closure:
             try:
                 listing = await list_imports(document, self.settings, on_count)
                 if listing.invalid_iris is not None:
-                    raise StageError(invalid_iris_reason(listing.invalid_iris, document.iri is None))
+                    raise StageError(invalid_iris_reason(listing.invalid_iris, upload=document.iri is None))
             except StageError as error:
                 if document.iri is None:
                     raise

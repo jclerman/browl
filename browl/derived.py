@@ -535,12 +535,15 @@ def read_meta(connection: sqlite3.Connection) -> Meta:
         "SELECT generation, reasoner, loaded_at, ontology_iri, version_iri, title, version_info FROM meta"
     ).fetchone()
     generation, reasoner, loaded_at, ontology_iri, version_iri, title, version_info = row
-    return Meta(generation, reasoner, loaded_at, _trusted(ontology_iri), _trusted(version_iri), title, version_info)
-
-
-def _trusted(iri: str | None) -> IRI | None:
-    """Return an IRI read from the derived database as an `IRI`, unchecked: the load-time check passed it."""
-    return None if iri is None else IRI.trusted(iri)
+    return Meta(
+        generation,
+        reasoner,
+        loaded_at,
+        IRI.trusted_or_none(ontology_iri),
+        IRI.trusted_or_none(version_iri),
+        title,
+        version_info,
+    )
 
 
 class DerivedReader:

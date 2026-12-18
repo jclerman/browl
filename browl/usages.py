@@ -309,8 +309,8 @@ def _root_usages(connection: sqlite3.Connection, iri: str, limit: int) -> list[U
     return [
         Usage(
             UsageSource.ROOT,
-            None if owner is None else IRI.trusted(owner),
-            predicate=None if predicate is None else IRI.trusted(predicate),
+            IRI.trusted_or_none(owner),
+            predicate=IRI.trusted_or_none(predicate),
             root=UsageRoot(number, UsageRootKind(kind), BlankNode(label), object_),
         )
         for number, kind, label, object_, owner, predicate in rows
@@ -553,7 +553,7 @@ def _table_usages(connection: sqlite3.Connection, rows: list[_TableRow]) -> list
         subject = IRI.trusted(subjects[subject_id][0]) if subject_id is not None else None
         if subject_iri is not None:
             subject = IRI.trusted(subject_iri)
-        iri = None if predicate is None else IRI.trusted(predicate)
+        iri = IRI.trusted_or_none(predicate)
         if source == UsageTableSource.OBJECT:
             usages.append(Usage(UsageSource.OBJECT, subject, predicate=iri))
         elif source == UsageTableSource.PREDICATE:

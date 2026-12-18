@@ -9,7 +9,7 @@ from pydantic import AliasGenerator, Field, HttpUrl, SecretStr, ValidationInfo, 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from browl.admins import canonical_email, parse_email
-from browl.rdf import IRI, CurieOrIRI, PrefixName
+from browl.rdf import IRI, IRI_SCHEME, CurieOrIRI, PrefixName
 from browl.routes import DEFAULT_RESERVED_PREFIX
 
 logger = logging.getLogger(__name__)
@@ -23,7 +23,6 @@ heap, about 150–170 MB once settled (210–230 MB with a 64 MB heap; research/
 replaced after every render."""
 
 _RESERVED_PREFIX = re.compile(r"_[A-Za-z0-9._~-]+")  # one path segment of URL-safe characters
-_IRI_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 _SIZE = re.compile(r"[1-9][0-9]*[kKmMgG]")  # -Xmx syntax, with a unit: a bare number would be bytes
 _SIZE_UNITS = {"k": 2**10, "m": 2**20, "g": 2**30}
 
@@ -189,7 +188,7 @@ class Settings(BaseSettings):
 
         Their syntax is checked as `CurieOrIRI`'s; a prefix must also be one a scheme could be, as all of ROBOT's are.
         """
-        relative = [iri for iri in value if not _IRI_SCHEME.match(iri)]
+        relative = [iri for iri in value if not IRI_SCHEME.match(iri)]
         if relative:
             raise ValueError(f"not absolute IRIs, or CURIEs with a prefix ROBOT could know: {', '.join(relative)}")
         return value

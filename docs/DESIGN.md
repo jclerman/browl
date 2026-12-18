@@ -3264,7 +3264,7 @@ Settled in P-33:
 
 - **Hierarchies.** `hierarchy=` takes a tree page's slug (`classes`, `object-properties`, `data-properties`,
   `annotation-properties`), as the schema's `Hierarchy` enum lists them; relation trees (U-38) will add slugs from
-  O-12's configuration, and a response then also
+  O-12's configuration, so `Hierarchy` must then be built from it, or become a pattern, and a response then also
   names the tree's property by IRI. Left out, it's the hierarchy of the entity's type; an IRI with types in more than
   one hierarchy (punning) gets 400, listing them. A node of an equivalence group lists more of its members than a tree's
   label (`MAX_GROUP_NAMES`): up to `MAX_NODE_EQUIVALENTS` (100), with their count (`equivalent_count`) and whether some

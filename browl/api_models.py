@@ -44,6 +44,25 @@ NAMED_UNIONS: dict[str, Any] = {
 }
 """The unions of `browl.owl`'s nodes that the OpenAPI schema names as schemas of their own (`named_unions`)."""
 
+BAD_PARAMETER = {
+    "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message",
+    "content": {
+        "application/json": {
+            "schema": {
+                "anyOf": [
+                    {"$ref": "#/components/schemas/HTTPValidationError"},
+                    {
+                        "type": "object",
+                        "properties": {"detail": {"type": "string"}},
+                        "required": ["detail"],
+                    },
+                ]
+            }
+        }
+    },
+}
+"""The API's answer to a bad parameter, 400 (`browl.api.validation_error`), as its schema gives it."""
+
 
 def api_value[E: StrEnum](enum: type[E], value: StrEnum) -> E:
     """Return the member of an API enum named as a source enum's member is, e.g. `EntityType.OBJECT_PROPERTY`."""
@@ -127,7 +146,7 @@ class Section(Documented, StrEnum):
 
 
 class LeftOut(Documented, StrEnum):
-    """Why a panel's axiom annotations are left out: too many to show, or unreadable (`enums.AnnotationsLeftOut`)."""
+    """Why a panel's axiom annotations are left out: too many to show, or unreadable."""
 
     TOO_MANY = "too-many"
     FAILED = "failed"
@@ -759,26 +778,6 @@ def hierarchy_node(node: TreeNode) -> HierarchyNode:
 def linked(iris: Iterable[IRI], links: Mapping[str, EntityLink]) -> list[EntityLink]:
     """Return IRIs' links, an IRI without a page as text (`browl.links.no_link`)."""
     return [_link(iri, links) for iri in iris]
-
-
-BAD_PARAMETER = {
-    "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message",
-    "content": {
-        "application/json": {
-            "schema": {
-                "anyOf": [
-                    {"$ref": "#/components/schemas/HTTPValidationError"},
-                    {
-                        "type": "object",
-                        "properties": {"detail": {"type": "string"}},
-                        "required": ["detail"],
-                    },
-                ]
-            }
-        }
-    },
-}
-"""The API's answer to a bad parameter, 400 (`browl.api.validation_error`), as its schema gives it."""
 
 
 def bad_parameters_as_400(schema: dict[str, Any], api_root: str) -> dict[str, Any]:

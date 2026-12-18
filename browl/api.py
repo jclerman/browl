@@ -149,6 +149,9 @@ _PREFLIGHT_MAX_AGE_S = 600
 _GROUP_NAMES = MAX_NODE_EQUIVALENTS + 1
 """The `group_names` of the hierarchy's reads (`browl.hierarchy.read_nodes`), which count the representative."""
 
+_TREES = {Hierarchy(tree.slug): tree for tree in TREES}
+"""Each hierarchy's tree page, by its slug as the API names it."""
+
 public = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Public"])
 """The routes anyone may use."""
 
@@ -267,11 +270,7 @@ def _slugs(trees: Sequence[TreePage]) -> str:
     return ", ".join(tree.slug for tree in trees)
 
 
-_TREES = {Hierarchy(tree.slug): tree for tree in TREES}
-"""Each hierarchy's tree page, by its slug as the API names it."""
-
-
-def choose_hierarchy(entities: Sequence[Entity], slug: Hierarchy | None) -> TreePage:
+def choose_hierarchy(entities: Sequence[Entity], hierarchy: Hierarchy | None) -> TreePage:
     """Return the hierarchy a request asks for, given its IRI's entities, else the one its type is in.
 
     Raises:
@@ -279,15 +278,15 @@ def choose_hierarchy(entities: Sequence[Entity], slug: Hierarchy | None) -> Tree
             in several (punning).
     """
     trees = _trees_of(entities)
-    if slug is None:
+    if hierarchy is None:
         if len(trees) == 1:
             return trees[0]
         if not trees:
             raise _bad("The entity is in no hierarchy. An individual's types are at individual/types.")
         raise _bad(f"The entity is in several hierarchies; choose one with hierarchy=: {_slugs(trees)}.")
-    tree = _TREES[slug]
+    tree = _TREES[hierarchy]
     if tree not in trees:
-        raise _bad(f"The entity isn't in the {slug} hierarchy; it's in: {_slugs(trees) or 'none'}.")
+        raise _bad(f"The entity isn't in the {hierarchy} hierarchy; it's in: {_slugs(trees) or 'none'}.")
     return tree
 
 

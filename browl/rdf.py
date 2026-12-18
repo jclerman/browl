@@ -107,7 +107,8 @@ LanguageTag = Annotated[str, *_matching(_LOWERCASE_LANGUAGE_TAG, "a lowercase la
 """A language tag as browl keeps one: lowercased, as RDF compares tags case-insensitively (P-2)."""
 
 _IRI_TERM = re.compile(_iri_pattern("iri"))
-_IRI_SCHEME = re.compile(_SCHEME)
+IRI_SCHEME = re.compile(_SCHEME)
+"""An absolute IRI's scheme, with its colon, as `match` finds it at a string's start."""
 _BLANK_NODE_TERM = re.compile(_blank_node_pattern("label"))
 _LITERAL_TERM = re.compile(_literal_pattern(""))
 # Turtle's abbreviated literals, which SPARQL TSV may use.
@@ -198,6 +199,11 @@ class _CheckedStr(str):
         patterns. Never use it for input from a request, a setting or a file; construct those with the check.
         """
         return str.__new__(cls, value)
+
+    @classmethod
+    def trusted_or_none(cls, value: str | None) -> Self | None:
+        """Make one without the check, as `trusted`, or None from None, as a nullable column gives it."""
+        return None if value is None else cls.trusted(value)
 
     @classmethod
     def __get_pydantic_core_schema__(cls, source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
@@ -321,7 +327,7 @@ def _iri(value: str) -> IRI:
     Without escapes, the match already shows that IRIs allow every character, so only the scheme is left to check. An
     escape can stand for any character, so then the unescaped value is checked.
     """
-    if "\\" not in value and _IRI_SCHEME.match(value):
+    if "\\" not in value and IRI_SCHEME.match(value):
         return IRI.trusted(value)
     return IRI(_unescape(value))
 

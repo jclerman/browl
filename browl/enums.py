@@ -1,14 +1,10 @@
 """The enums that more than one browl module uses, apart from the API's (`browl.api_models`).
 
-It imports only the standard library, so that a module needing just an enum, such as the `browl` command
-(`browl.cli`), doesn't load the dependencies of the module that uses the enum most (`tests/test_enums.py`). An enum one
-module alone uses stays in it, and enums that mix in `browl.documented.Documented`, such as the API's own in
-`browl.api_models`, stay out, as it needs pydantic. An enum here that the API's schema shows is described by its
-docstring, which pydantic uses as it is, so that docstring is written for the API's users; where it can't be, the field
-is annotated with `browl.documented.Described` instead.
-
-`browl.derived` imports it, so it's in every pre-caching component's build key: editing any enum here makes the derived
-database out of date (DESIGN.md §2.5, Build keys).
+It imports only the standard library, so a module needing just an enum doesn't load its main user's dependencies
+(`tests/test_enums.py`). `browl.derived` imports it, so editing any enum here, but not a docstring, makes the derived
+database out of date, so pre-caching runs again (DESIGN.md §2.5, Build keys). An enum the API's schema shows is
+described there by its docstring, so write that for the API's users, or annotate the field with
+`browl.documented.Described`.
 """
 
 from enum import IntEnum, StrEnum
@@ -107,7 +103,7 @@ class EntityKind(StrEnum):
 
 
 class AxiomTokenKind(StrEnum):
-    """What a token is.
+    """What a token of an axiom's rendered Manchester syntax is (`browl.owl`).
 
     `KEYWORD` is an axiom's keyword (`SubClassOf`), `CONSTRUCTOR` an expression's (`some`, `and`, `o`); `TEXT` a
     number or a facet; `FUNCTIONAL` an axiom in functional syntax (`OtherAxiom`).
@@ -177,11 +173,14 @@ class UsageTableSource(IntEnum):
 
 
 class UsageSubjectGroup(IntEnum):
-    """A usage's subject's group, in the tab's order (`browl.usage_tab.sorted_usages`)."""
+    """A usage's subject's group, in the tab's order (`browl.usage_tab.sorted_usages`).
+
+    Attributes:
+        NAMED: An entity's IRI.
+        NO_SUBJECT: None: a root with no owner.
+        NOT_ENTITY: An IRI that's no entity's.
+    """
 
     NAMED = 0
-    """An entity's IRI."""
     NO_SUBJECT = 1
-    """None: a root with no owner."""
     NOT_ENTITY = 2
-    """An IRI that's no entity's."""

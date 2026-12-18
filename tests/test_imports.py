@@ -148,7 +148,7 @@ def check_lines(lines: list[str], size: int = 10_000) -> InvalidIRIs | None:
     collect = _ImportLines({})
     for start in range(0, len(data), size):
         collect(data[start : start + size])
-    return collect.invalid_iris
+    return collect.invalid_found
 
 
 def test_import_lines_iris_clean() -> None:
@@ -220,7 +220,7 @@ def test_import_lines_long_iris_not_kept(monkeypatch: pytest.MonkeyPatch) -> Non
     lines = [ntriple(f"<{iri}>") for iri in long + long]
     collect = _ImportLines({})
     collect(("\n".join(lines) + "\n").encode())
-    found = collect.invalid_iris
+    found = collect.invalid_found
     assert found is not None and found.count == 4
     assert [len(example) for example in found.examples] == [browl.imports.SHOWN_IRI_CHARS + 1] * 3
     assert found.examples[0] == f"{EX}0{'x' * 1000}"[: browl.imports.SHOWN_IRI_CHARS + 1]
@@ -329,7 +329,7 @@ def test_import_lines_not_a_triple() -> None:
 )
 def test_invalid_iris_reason(invalid: InvalidIRIs, upload: bool, reason: str) -> None:
     """Check the reasons a document with bad IRIs fails the load, or is dropped: how many, and the first few."""
-    assert invalid_iris_reason(invalid, upload) == reason
+    assert invalid_iris_reason(invalid, upload=upload) == reason
 
 
 @pytest.mark.parametrize("syntax", ["N-Triples", "Turtle"])
