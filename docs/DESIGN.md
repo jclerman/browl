@@ -346,7 +346,7 @@ and without `SANDBOX_SOCKET`, ROBOT and the OFN lister run beside it, unsandboxe
 | Configuration | pydantic-settings | Defaults in code; environment variables override. _(Q13)_ |
 | Ontology store | Apache Jena Fuseki with TDB2, in its own container | Queried with SPARQL over HTTP. Jena 6 needs Java 21. _(S-4)_ |
 | SPARQL client | HTTPX2 (async) | Pydantic's maintained continuation of HTTPX, which Starlette's test client also prefers. Plain SPARQL protocol; results read as TSV, fragments as N-Triples. |
-| Parsing results and RDF text | browl's own strict parsers (`browl.rdf`); rdflib in tests only | SPARQL TSV results and N-Triples are parsed as they stream, every cell and line checked, so error text Fuseki appends can't pass (2.14); fragments are pruned with the same N-Triples parser (2.8). rdflib's TSV parser doesn't stream and is slow, and its N-Triples parser accepts comments. pyoxigraph was tried for TSV and not adopted (#265; below the table). Two regex scans stay: `browl.imports`'s `_NT_IMPORT` matches only the lines a byte search finds in ROBOT's multi-GB output, cheaper than any full parse; `browl.prefixes`'s `_TURTLE_DIRECTIVE` reads directives from a file's truncated head, which a full parser rejects. Queries are filled from `.rq` templates (`browl.fuseki.filled_query`), their dataset sent as protocol parameters (2.4), so browl never edits query text otherwise; rdflib can't reliably turn algebra back into query text, and checks the templates in tests. |
+| Parsing results and RDF text | browl's own strict parsers (`browl.rdf`); rdflib in tests only | SPARQL TSV results and N-Triples are parsed as they stream, every cell and line checked, so error text Fuseki appends can't pass (2.14); fragments are pruned with the same N-Triples parser (2.8). rdflib's TSV parser doesn't stream and is slow, and its N-Triples parser accepts comments. pyoxigraph was tried for TSV and not adopted (#265; below the table). Two regex scans stay: `browl.imports`'s `_NT_IMPORT` matches only the lines a byte search finds in ROBOT's multi-GB output, cheaper than any full parse; `browl.prefixes`'s `_TURTLE_DIRECTIVE` reads directives from a file's truncated head, which a full parser rejects. The load-time IRI check (2.4, "IRIs") parses only the lines a byte search flags, with `browl.rdf`'s N-Triples patterns. Queries are filled from `.rq` templates (`browl.fuseki.filled_query`), their dataset sent as protocol parameters (2.4), so browl never edits query text otherwise; rdflib can't reliably turn algebra back into query text, and checks the templates in tests. |
 | Manchester rendering | browl's own, in Python, from a typed tree of the axioms the OWLAPI parses (`browl.owl`) | The OWLAPI, from the classes bundled in `robot.jar`, parses per-page fragments; see [2.8](#28-entity-pages). _(post-log; P-15b)_ |
 | Python ↔ Java bridge | JPype | One JVM per process, started at app startup. _(post-log)_ |
 | Derived store and search (v1) | SQLite (Python standard library), queried in a thread pool | FTS5 later for any-word search. _(Q8, Q11)_ |
@@ -397,8 +397,8 @@ uppercased (RFC 3986 §6.2.2.1, so `%7c` is `%7C`). Those ASCII characters are s
 path; WebKit escapes `^` in a path, `|` in one after a redirect, and `\ ^ { | }` in a redirect's fragment; and a browser
 reads `\` in a path as `/` ([#229](https://github.com/jclerman/browl/issues/229)). `BASE_URL`'s path is put in that
 form too. Paths and fragments are stored in that URI form, which browsers send unchanged, as a link's `href` has it.
-The IRIs themselves are kept as they are, so IRIs with `%7C`, `%7c` and `|` share a URL (below); RFC 3987 allows none
-of these characters raw, but Turtle and OFN uploads can have them.
+The IRIs themselves are kept as they are, so IRIs with `%7C` and `%7c` share a URL (below). Neither RFC 3987 nor
+Turtle allows these characters raw in an IRI, and a load refuses an IRI with one (2.4, "IRIs").
 
 For a hash IRI, the rules apply to the part before `#`, and the fragment is kept on the URL:
 `http://example.org/onto#Foo` → `/example.org/onto#Foo`. A fallback URL carries the whole IRI, fragment included, in its
@@ -417,7 +417,7 @@ fragment). A request is resolved by looking up the path (`browl.derived.entities
 | --- | --- |
 | the ontology IRI | Home page. If hash entities share this path, the page also includes the hash script below. |
 | one entity (non-hash) | That entity's page. An IRI declared with several types (punning) has a row for each, but is one entity here. |
-| several IRIs | Disambiguation page. _(Q1a)_ Mostly the `http` and `https` forms of an IRI (U-15); also IRIs whose hosts differ only in case, or that differ only in a default port or an empty path, a native IRI whose URL is a proxied one's (`BASE_URL`/`example.org/x` and `http://example.org/x`), and IRIs that differ only in a character's being percent-escaped, or in an escape's case (`…/a\|b`, `…/a%7Cb` and `…/a%7cb`, [#229](https://github.com/jclerman/browl/issues/229)). It links each IRI by its `iri?iri=…` URL. |
+| several IRIs | Disambiguation page. _(Q1a)_ Mostly the `http` and `https` forms of an IRI (U-15); also IRIs whose hosts differ only in case, or that differ only in a default port or an empty path, a native IRI whose URL is a proxied one's (`BASE_URL`/`example.org/x` and `http://example.org/x`), and IRIs that differ only in a character's being percent-escaped, or in an escape's case (`…/a%7Cb` and `…/a%7cb`, [#229](https://github.com/jclerman/browl/issues/229)). It links each IRI by its `iri?iri=…` URL. |
 | a hash prefix only | A small page with a script that reads the fragment and loads that entity, or shows "not found" when there is no fragment or no such entity. HTTP status 200, since the server can't see the fragment. _(Q2a)_ The script (`static/hash.js`) fetches the page from `hash?path=…&fragment=…` ([2.13](#213-url-space-for-the-services-own-pages)), passing on the URL's query (e.g. the tab), and shows its main content and title in place of its own page's. It runs again on `hashchange`, since a link between two hash entities under one path changes only the fragment. _(P-13)_ |
 | nothing | HTTP 404; but the site's root, `/`, redirects to the home page (below). |
 
@@ -785,17 +785,18 @@ without a reasoner, as revised in P-8's review (the OWLAPI lists OFN imports; RO
    P-51). A regex scan of OFN was replaced after P-8's review, which found crafted files that the
    OWLAPI read differently. RDF is still listed by `riot` when ROBOT will read it: a crafted RDF file can still differ,
    so ROBOT runs in a sandbox (P-30), and on its default, which fails the job on an import missing from the catalog,
-   naming it. [LOAD-FLOW.md](LOAD-FLOW.md) charts this.
+   naming it. [LOAD-FLOW.md](LOAD-FLOW.md) charts this. The `riot` pass also checks every IRI, an OFN document's
+   Turtle getting one only for that (IRIs, below).
 2. Fetch each import, recursively, into `imports/` beside the upload. Only `http` and `https` IRIs are fetched, never
    from loopback, private, link-local or other non-global addresses, nor from a port browsers block (the Fetch
    Standard's bad ports, such as mail's): the address is checked on each connection, so on each redirect too, and the
    connection made to the very address checked. Each fetch is limited to an hour; all of them together to
    `MAX_UPLOAD_BYTES` and two hours, and to 100 attempts, failed ones included. An import must be RDF/XML, Turtle or
    OWL Functional Syntax, optionally gzipped (see Gzipped files, above; an OFN import is converted to Turtle as it's
-   listed). An import that can't be fetched or read, or isn't allowed, or is past a limit, is dropped, and its file
-   deleted: its `owl:imports` declaration stays in the ontology as written, but nothing is loaded for it. A load whose
-   documents list more than 1000 distinct imports fails, since each needs a catalog entry and no real ontology has
-   that many.
+   listed). An import that can't be fetched or read, or isn't allowed, or holds an IRI that Turtle doesn't allow (IRIs,
+   below), or is past a limit, is dropped, and its file deleted: its `owl:imports` declaration stays in the ontology as
+   written, but nothing is loaded for it. A load whose documents list more than 1000 distinct imports fails, since
+   each needs a catalog entry and no real ontology has that many.
    An import of the ontology's own IRI (or version IRI, for OFN), by a cycle back to it, isn't fetched: its published
    version may differ from the upload, which ROBOT already holds. For RDF, the ontology's IRIs are taken to be those
    of the subjects of its `owl:imports` triples, as only an ontology that imports something can be in a cycle.
@@ -824,6 +825,33 @@ The job state keeps every import, whether it was loaded (with its triple count) 
 it. The status page lists them, and says in red how many were dropped; the ontology's home page warns the same way
 (P-17). Neither Jena nor the OWLAPI expands an RDF/XML upload's external XML entities (each reads one as empty), so a
 `DOCTYPE` can't read local files either.
+
+**IRIs** ([#267](https://github.com/jclerman/browl/issues/267)): browl accepts exactly the IRIs that Turtle and
+N-Triples can write, their `IRIREF`: a scheme, then no space, control character (U+0000 to U+0020), or any of
+`<>"{}|^` `` ` `` `\`, which is what `browl.rdf.IRI` checks. Every IRI is checked once, at load time, in the imports
+stage, on every path, so none that breaks this reaches Fuseki, ROBOT and the reasoners, or the derived database.
+
+- **Why:** a load should fail early, with a message an admin can act on, not late: Jena's loader takes `<a|b>` with
+  only a warning, and Fuseki then serves it, but browl's strict parsing of results (2.14) refuses it, so pre-caching
+  failed with a generic SPARQL error. One standard serves every tool: Jena, ROBOT and the OWLAPI, and browl's own
+  parsers, all accept `IRIREF`, and none needs RFC 3987, which would refuse IRIs that ontologies use and these tools
+  read (and RFC 3987 allows none of these characters either).
+- **How:** the `riot` pass that lists an RDF document's imports (Imports, step 1) checks its N-Triples as they stream.
+  Jena writes U+0000 to U+0013, space, ``"<>\^`{|}`` and U+007F in an IRI as `\u` escapes, and U+0014 to U+001F as they
+  are, so a chunk with no `\u`, `\U` or control character holds no such IRI; a byte search for those (about 500 MB/s,
+  0.1–0.2% of the load's time) finds the few lines that need the exact check, which parses them with `browl.rdf`'s
+  N-Triples patterns, then checks each IRI, a literal's datatype too. `tests/test_imports.py` pins that escape set. A
+  line longer than 1 MiB, which the listing doesn't hold, keeps its first and last 64 KiB, where its subject and
+  predicate, and its object or datatype IRI, are; an IRI longer than that fails the check, as it can't be checked.
+  An OFN document's Turtle, which the OWLAPI writes and which stands in for it, gets the same `riot` pass, only to be
+  checked: one checker for every path, for one more parse of the Turtle.
+- **The upload:** a bad IRI in it, or in the Turtle an OFN upload is converted to, fails the job in the imports stage,
+  saying how many IRIs and quoting the first three.
+- **An import:** a fetched import with a bad IRI is dropped, a warning like any other dropped import (A-4), its
+  reason quoting the first. Its own imports aren't read, and the catalog maps it to an empty ontology.
+- **Stricter by its parser:** `riot` refuses many `IRIREF`-valid IRIs in RDF/XML that RFC 3986 doesn't allow either,
+  as parse errors, so such an upload fails, and such an import is dropped, as unreadable. Jena resolves dot segments
+  (`a/../b` to `b`) in Turtle and RDF/XML; the check sees IRIs as resolved, as the loader loads them.
 
 **The sandbox** (P-30): ROBOT and the OFN lister (`browl.ofn`) run in the `sandbox` container, so an import that gets
 past the listing reaches no network and nothing secret; the job fails, naming it.

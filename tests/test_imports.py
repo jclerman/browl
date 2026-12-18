@@ -5,6 +5,7 @@ import gzip
 import hashlib
 import ipaddress
 import socket
+import subprocess
 import xml.etree.ElementTree as ET
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -30,12 +31,14 @@ from browl.imports import (
     fetch,
     fetch_client,
     imports_stage,
+    invalid_iris_reason,
     is_public,
     list_rdf_imports,
     write_catalog,
 )
 from browl.jobs import STATE_DB, JobContext, JobState, JobStore
 from browl.jobtypes import ImportResult, StageError
+from browl.ofn import InvalidIRIs
 from browl.pages import templates
 from browl.process import Completed
 from browl.rdf import OWL, RDF
@@ -131,6 +134,177 @@ def test_import_lines_declarations(monkeypatch: pytest.MonkeyPatch) -> None:
     collect = _ImportLines({})
     collect(data)
     assert collect.declared is None
+
+
+def ntriple(subject: str, obj: str = f"<{EX}o>") -> str:
+    """Return a triple, as Jena writes it, of the subject (an IRI term as written) and object, with predicate ex:p."""
+    return f"{subject} <{EX}p> {obj} ."
+
+
+def check_lines(lines: list[str], size: int = 10_000) -> InvalidIRIs | None:
+    """Return what the scan finds in the lines, as N-Triples arriving in chunks of `size` bytes."""
+    data = ("\n".join(lines) + "\n").encode()
+    collect = _ImportLines({})
+    for start in range(0, len(data), size):
+        collect(data[start : start + size])
+    return collect.invalid_iris
+
+
+def test_import_lines_iris_clean() -> None:
+    """Check that IRIs Turtle allows pass: non-ASCII ones, and U+007F, which Jena escapes."""
+    lines = [ntriple(f"<{EX}a>"), ntriple(f"<{EX}é>", '"plain"'), ntriple(f"<{EX}a\\u007Fb>", f'"x"^^<{EX}d>')]
+    assert check_lines(lines) is None
+
+
+@pytest.mark.parametrize("char", [chr(code) for code in range(0x21)] + list('<>"{}|^`\\'))
+def test_import_lines_iri_escaped(char: str) -> None:
+    """Check that each character IRIs don't allow, escaped as Jena writes it, fails, as subject, object or datatype."""
+    escaped = f"\\u{ord(char):04X}"
+    lines = [
+        ntriple(f"<{EX}s{escaped}>"),
+        ntriple(f"<{EX}a>", f"<{EX}o{escaped}>"),
+        ntriple(f"<{EX}a>", f'"v"^^<{EX}d{escaped}>'),
+    ]
+    assert check_lines(lines) == InvalidIRIs((f"{EX}s{char}", f"{EX}o{char}", f"{EX}d{char}"), 3)
+
+
+@pytest.mark.parametrize("char", [chr(code) for code in range(0x14, 0x20)])
+def test_import_lines_iri_raw_control(char: str) -> None:
+    """Check that U+0014 to U+001F, which Jena writes unescaped in an IRI, fail."""
+    assert check_lines([ntriple(f"<{EX}a{char}b>")]) == InvalidIRIs((f"{EX}a{char}b",), 1)
+
+
+def test_import_lines_escaped_literal() -> None:
+    """Check that escapes and control characters in literals, which the prefilter finds, aren't taken for IRIs'."""
+    lines = [
+        ntriple(f"<{EX}a>", '"C:\\\\users\\\\Ursula"'),  # `\u` and `\U`, escaped backslashes
+        ntriple(f"<{EX}a>", '"x\x01y\x15z\\u0000|<b>"@en'),
+        ntriple(f"<{EX}a>", f'"\\u007C"^^<{EX}d>'),
+    ]
+    assert check_lines(lines) is None
+
+
+@pytest.mark.parametrize("size", [1, 3, 7, 64])
+def test_import_lines_iri_across_chunks(size: int) -> None:
+    """Check that a bad IRI is found however the N-Triples is split, an escape or a line across chunks, once each."""
+    bad = f"<{EX}a\\u007Cb>"
+    lines = [ntriple(f"<{EX}x>"), ntriple(bad), ntriple(f"<{EX}y>", bad), ntriple(f"<{EX}c\x1fd>")]
+    assert check_lines(lines, size) == InvalidIRIs((f"{EX}a|b", f"{EX}c\x1fd"), 2)
+
+
+def test_import_lines_iri_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that distinct bad IRIs are counted up to one more than `MAX_INVALID_COUNTED`, the first few kept."""
+    monkeypatch.setattr(browl.imports, "MAX_INVALID_COUNTED", 3)
+    lines = [ntriple(f"<{EX}{number}\\u007C>") for number in range(10)]
+    assert check_lines(lines) == InvalidIRIs((f"{EX}0|", f"{EX}1|", f"{EX}2|"), 4)
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        pytest.param(ntriple(f"<{EX}a>", f'"{"x" * 300}"@en'), None, id="literal"),
+        pytest.param(ntriple(f"<{EX}a>", f'"{"x\\u0001" * 60}"'), None, id="escaped-literal"),
+        pytest.param(ntriple(f"<{EX}a>", f'"{"x>" * 150}" '), None, id="literal-ends-in-bracket"),
+        pytest.param(ntriple(f"<{EX}a\\u007Cb>", f'"{"x" * 300}"@en'), InvalidIRIs((f"{EX}a|b",), 1), id="head"),
+        pytest.param(ntriple(f"<{EX}a>", f'"{"<x>" * 100}"^^<{EX}d\\u005E>'), InvalidIRIs((f"{EX}d^",), 1), id="tail"),
+        pytest.param(
+            ntriple(f"<{EX}{'s' * 300}>"),
+            InvalidIRIs(unchecked=f"an IRI longer than 60 bytes, in a line starting '<{EX}{'s' * 40}'"),
+            id="long-subject",
+        ),
+        pytest.param(
+            ntriple(f"<{EX}a>", f"<{EX}{'o' * 300}>"),
+            InvalidIRIs(unchecked=f"an IRI longer than 60 bytes, in a line ending '{'o' * 57}> .'"),
+            id="long-object",
+        ),
+    ],
+)
+def test_import_lines_iris_long_line(monkeypatch: pytest.MonkeyPatch, line: str, found: InvalidIRIs | None) -> None:
+    """Check that a line too long to read has the IRIs at its ends checked, and one too long to keep fails the check.
+
+    The lines after it are still checked. A long line that arrives whole, in one chunk, is checked whole.
+    """
+    monkeypatch.setattr(browl.imports, "MAX_IMPORT_LINE_BYTES", 150)
+    monkeypatch.setattr(browl.imports, "KEPT_LINE_BYTES", 60)
+    for size in (1, 7, 64):
+        assert check_lines([ntriple(f"<{EX}x>"), line, ntriple(f"<{EX}z>")], size) == found
+    whole = None if found is None or found.unchecked is not None else found
+    assert check_lines([ntriple(f"<{EX}x>"), line, ntriple(f"<{EX}z>")], 10_000) == whole
+    after = check_lines([line, ntriple(f"<{EX}y\\u0020>")], 64)
+    assert after is not None and after.examples[-1] == f"{EX}y "
+
+
+def test_import_lines_not_a_triple() -> None:
+    """Check that a line the check can't read, e.g. an RDF 1.2 triple term, with an escape fails as unchecked."""
+    line = f"<{EX}a> <{EX}p> <<( <{EX}s\\u0020> <{EX}p> <{EX}o> )>> ."
+    found = check_lines([line])
+    assert found is not None and found.count == 0
+    assert found.unchecked is not None
+    assert found.unchecked.startswith("a line that isn't an N-Triples triple browl can check: ")
+
+
+@pytest.mark.parametrize(
+    ("invalid", "upload", "reason"),
+    [
+        (
+            InvalidIRIs((f"{EX}a|b", f"{EX}c^d", f"{EX}{'x' * 200}"), 4),
+            True,
+            (
+                "invalid IRIs: the uploaded file holds 4 IRIs that Turtle and N-Triples don't allow (with a space, a"
+                " control character, or one of <>\"{}|^`\\): 'http://example.org/a|b', 'http://example.org/c^d',"
+                f" 'http://example.org/{'x' * 81}…', and 1 more. Correct the IRIs, and upload it again."
+            ),
+        ),
+        (
+            InvalidIRIs((f"{EX}a|b", f"{EX}c^d"), 2),
+            False,
+            (
+                "invalid IRIs: it holds 2 IRIs that Turtle and N-Triples don't allow (with a space, a control"
+                " character, or one of <>\"{}|^`\\): 'http://example.org/a|b', and 1 more"
+            ),
+        ),
+        (
+            InvalidIRIs((f"{EX}a\x01",), 1001, "an IRI longer than 65,536 bytes, in a line starting '<…'"),
+            False,
+            (
+                "invalid IRIs: it holds more than 1,000 IRIs that Turtle and N-Triples don't allow (with a space, a"
+                " control character, or one of <>\"{}|^`\\): 'http://example.org/a\\x01', and more; and it holds an"
+                " IRI longer than 65,536 bytes, in a line starting '<…', which browl can't check"
+            ),
+        ),
+        (
+            InvalidIRIs(count=0, unchecked="an IRI longer than 65,536 bytes, in a line ending '…>'"),
+            True,
+            (
+                "invalid IRIs: the uploaded file holds an IRI longer than 65,536 bytes, in a line ending '…>', which"
+                " browl can't check. Correct the IRIs, and upload it again."
+            ),
+        ),
+    ],
+)
+def test_invalid_iris_reason(invalid: InvalidIRIs, upload: bool, reason: str) -> None:
+    """Check the reasons a document with bad IRIs fails the load, or is dropped: how many, and the first few."""
+    assert invalid_iris_reason(invalid, upload) == reason
+
+
+@pytest.mark.parametrize("syntax", ["N-Triples", "Turtle"])
+def test_riot_iri_escapes(jena_home: Path, tmp_path: Path, syntax: str) -> None:
+    """Pin which characters Jena's N-Triples writer escapes in an IRI, which `_SUSPECT` relies on.
+
+    Each ASCII character is read in an IRI as an escape, and a few that Turtle doesn't allow raw too, with a warning.
+    """
+    path = tmp_path / "chars.ttl"
+    raw = "|^{}`" if syntax == "Turtle" else ""
+    lines = [ntriple(f"<{EX}a\\u{code:04X}b>") for code in range(0x80)] + [ntriple(f"<{EX}raw{char}>") for char in raw]
+    path.write_text("\n".join(lines) + "\n")
+    riot = [str(jena_home / "bin" / "riot"), f"--syntax={syntax}", "--output=nt", str(path)]
+    written = subprocess.run(riot, check=True, capture_output=True).stdout.decode().split("\n")[:-1]
+    assert len(written) == len(lines)
+    escaped = {chr(code) for code in range(0x80) if f"<{EX}a\\u{code:04X}b>" in written[code]}
+    unescaped = {chr(code) for code in range(0x80) if f"<{EX}a{chr(code)}b>" in written[code]}
+    assert escaped == {chr(code) for code in [*range(0x14), 0x20, 0x7F]} | set('"<>\\^`{|}')
+    assert unescaped == {chr(code) for code in range(0x80)} - escaped
+    assert written[0x80:] == [ntriple(f"<{EX}raw\\u{ord(char):04X}>") for char in raw]
 
 
 async def test_rdf_imports(settings: Settings, tmp_path: Path) -> None:
@@ -629,6 +803,63 @@ async def test_stage_unreadable_import(site: StaticServer, settings: Settings, d
     [result] = context.imports
     assert result.dropped and result.reason is not None and result.reason.startswith("parse error")
     assert context.import_files == {}
+    assert sorted(path.name for path in (data_dir / "uploads" / "1" / "imports").iterdir()) == ["empty-0.ofn"]
+
+
+BAD_IRIS = f"<{EX}a|b> <{EX}p> <{EX}c^d> .\n<{EX}c^d> <{EX}p> <{EX}e> .\n"
+"""Turtle with IRIs that Turtle doesn't allow, which Jena reads with a warning."""
+
+
+async def test_stage_invalid_iris(settings: Settings, data_dir: Path) -> None:
+    """Check that an upload with IRIs that Turtle doesn't allow fails the stage, saying how many and quoting them."""
+    context = JobContext(1, settings, upload=store_upload(data_dir, turtle(f"{EX}o", extra=BAD_IRIS)))
+    reason = (
+        "invalid IRIs: the uploaded file holds 2 IRIs that Turtle and N-Triples don't allow (with a space, a control"
+        " character, or one of <>\"{}|^`\\): 'http://example.org/a|b', 'http://example.org/c^d'. Correct the IRIs,"
+        " and upload it again."
+    )
+    with pytest.raises(StageError) as raised:
+        await imports_stage(context, allow_all)
+    assert str(raised.value) == reason
+
+
+async def test_stage_import_invalid_iris(site: StaticServer, settings: Settings, data_dir: Path) -> None:
+    """Check that an import with IRIs that Turtle doesn't allow is dropped, its imports unread, the first IRI quoted."""
+    nested = site.page("/n.ttl", turtle(site.url + "/n.ttl"))
+    bad = site.page("/bad.ttl", turtle(site.url + "/bad.ttl", nested, extra=BAD_IRIS))
+    context = JobContext(1, settings, upload=store_upload(data_dir, turtle(f"{EX}o", bad)))
+    await imports_stage(context, allow_all)
+    assert context.imports == [
+        ImportResult(
+            bad,
+            reason="invalid IRIs: it holds 2 IRIs that Turtle and N-Triples don't allow (with a space, a control"
+            " character, or one of <>\"{}|^`\\): 'http://example.org/a|b', and 1 more",
+        )
+    ]
+    assert site.requested == ["/bad.ttl"]
+    assert context.import_files == {}
+    assert sorted(path.name for path in (data_dir / "uploads" / "1" / "imports").iterdir()) == ["empty-0.ofn"]
+
+
+async def test_ofn_upload_invalid_iris(java: None, settings: Settings, data_dir: Path) -> None:
+    """Check that an OFN upload with IRIs that Turtle doesn't allow, which the OWLAPI reads, fails the stage."""
+    ofn = f"Ontology(<{EX}o>\nDeclaration(Class(<{EX}a|b>))\nSubClassOf(<{EX}a|b> <{EX}c^d>)\n)\n"
+    context = JobContext(1, settings, upload=store_upload(data_dir, ofn, ".ofn"))
+    with pytest.raises(
+        StageError, match=r"^invalid IRIs: the uploaded file holds 2 IRIs .*: 'http://example.org/a\|b'"
+    ):
+        await imports_stage(context, allow_all)
+
+
+async def test_ofn_import_invalid_iris(java: None, site: StaticServer, settings: Settings, data_dir: Path) -> None:
+    """Check that an OFN import with an IRI that Turtle doesn't allow is dropped, and its file and Turtle deleted."""
+    bad = site.page("/bad.ofn", f"Ontology(<{site.url}/bad.ofn>\nDeclaration(Class(<{EX}a|b>))\n)\n")
+    context = JobContext(1, settings, upload=store_upload(data_dir, turtle(f"{EX}o", bad)))
+    await imports_stage(context, allow_all)
+    [result] = context.imports
+    assert result.reason is not None
+    assert result.reason.startswith("invalid IRIs: it holds an IRI that Turtle and N-Triples don't allow")
+    assert result.reason.endswith(": 'http://example.org/a|b'")
     assert sorted(path.name for path in (data_dir / "uploads" / "1" / "imports").iterdir()) == ["empty-0.ofn"]
 
 

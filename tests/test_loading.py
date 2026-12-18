@@ -593,6 +593,32 @@ def test_app_failed_load(
         assert client.get("/anything").status_code == 503
 
 
+def test_app_refuses_invalid_iris(settings: Settings, fuseki_url: str, fuseki_base: Path) -> None:
+    """Check that an upload with `|` and `^` in IRIs, which Jena loads with a warning, fails early, naming them (#267).
+
+    Fuseki would serve them, and browl's strict parsing of its results then fail pre-caching with a SPARQL error. The
+    load fails in the imports stage instead, before anything reaches the store, so the dataset isn't replaced.
+    """
+    overrides = {"FUSEKI_URL": fuseki_url, "FUSEKI_BASE": str(fuseki_base), "JENA_HOME": str(settings.jena_home)}
+    app = make_app(real_stages=True, **overrides)
+    with TestClient(app) as client:
+        ontology = turtle(f"{EX}o", extra=f"<{EX}a|b> <{EX}p> <{EX}c^d> .")
+        files = {"ontology": ("o.ttl", ontology.encode())}
+        assert client.post("/_browl/admin/upload", data={"reasoner": "none"}, files=files).status_code == 200
+        assert client.portal is not None
+        client.portal.call(app.state.jobs.wait)
+        state = app.state.jobs.state
+        assert state.failed_stage == JobStage.IMPORTS
+        assert state.reason == (
+            "invalid IRIs: the uploaded file holds 2 IRIs that Turtle and N-Triples don't allow (with a space, a"
+            " control character, or one of <>\"{}|^`\\): 'http://example.org/a|b', 'http://example.org/c^d'. Correct"
+            " the IRIs, and upload it again."
+        )
+        assert state.generation is not None
+        assert not store_path(settings, state.generation).exists()
+        assert "upload it again" in client.get("/_browl/admin/status").text
+
+
 @pytest.mark.parametrize(
     ("name", "total", "added"),
     [

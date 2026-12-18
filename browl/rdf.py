@@ -38,6 +38,7 @@ DIRECTIONS = frozenset({"ltr", "rtl"})
 # `_IRI_CHAR` and `_SCHEME` are also ECMA-262 (`u` flag), as `_IRI_VALUE`, built from them, is the pattern of `IRI`'s
 # JSON Schema: no possessive quantifiers, and in a class, `"` unescaped and `{`, `}` and `|` escaped.
 _IRI_CHAR = r'[^\x00-\x20<>"\{\}\|^`\\]'
+_WRITTEN_IRI_CHAR = r'[^\x00-\x13\x20<>"\{\}\|^`\\]'  # as Jena writes IRIs: U+0014–U+001F unescaped
 _SCHEME = r"[A-Za-z][A-Za-z0-9+.\-]*:"  # an absolute IRI's scheme, with its colon
 _BLANK_NODE_LABEL = r"[\w](?:[\w.\-\u00b7\u0300-\u036f\u203f\u2040]*[\w\-\u00b7\u0300-\u036f\u203f\u2040])?"
 _LANGUAGE_TAG = r"[a-zA-Z]+(?:-[a-zA-Z0-9]+)*"
@@ -49,9 +50,9 @@ _STRING = rf"(?:[^\"\\\n\r]++|\\[tbnrf\"'\\]|{_UCHAR})*+"  # between the quotes
 
 # The terms' patterns are built by functions, so that each copy of one in a pattern has groups of its own names, and
 # code reads groups by name: Python's `re` doesn't allow a name twice in a pattern.
-def _iri_pattern(name: str) -> str:
-    """Return the pattern of an IRI term, whose escaped value is group `name`."""
-    return rf"<(?P<{name}>(?:{_IRI_CHAR}++|{_UCHAR})*+)>"
+def _iri_pattern(name: str, iri_char: str = _IRI_CHAR) -> str:
+    """Return the pattern of an IRI term, whose escaped value is group `name`, its characters matching `iri_char`."""
+    return rf"<(?P<{name}>(?:{iri_char}++|{_UCHAR})*+)>"
 
 
 def _blank_node_pattern(name: str) -> str:
@@ -59,15 +60,15 @@ def _blank_node_pattern(name: str) -> str:
     return rf"_:(?P<{name}>{_BLANK_NODE_LABEL})"
 
 
-def _literal_pattern(prefix: str) -> str:
+def _literal_pattern(prefix: str, iri_char: str = _IRI_CHAR) -> str:
     """Return the pattern of a literal, whose parts are groups named `prefix` then `value`, `language`, … (`_literal`).
 
-    RDF 1.2 adds a base direction after the language tag.
+    RDF 1.2 adds a base direction after the language tag. The datatype IRI's characters match `iri_char`.
     """
     return (
         rf"\"(?P<{prefix}value>{_STRING})\""
         rf"(?:@(?P<{prefix}language>{_LANGUAGE_TAG})(?:--(?P<{prefix}direction>ltr|rtl))?"
-        rf"|\^\^{_iri_pattern(f'{prefix}datatype')})?"
+        rf"|\^\^{_iri_pattern(f'{prefix}datatype', iri_char)})?"
     )
 
 
@@ -98,12 +99,29 @@ XSD_LEXICAL_FORMS = {
     XSD_BOOLEAN: re.compile(r"true|false|1|0"),
 }
 """XSD 1.1's lexical forms for the datatypes OWLAPI 4's Manchester renderer writes unquoted (`browl.axioms`)."""
-_NT_SUBJECT = rf"(?P<subject>{_iri_pattern('subject_iri')}|{_blank_node_pattern('subject_label')})"
-_NT_PREDICATE = rf"(?P<predicate>{_iri_pattern('predicate_iri')})"
-_NT_OBJECT = (
-    rf"(?P<object>{_iri_pattern('object_iri')}|{_blank_node_pattern('object_label')}|{_literal_pattern('object_')})"
-)
-_NT_TRIPLE = re.compile(rf"[ \t]*{_NT_SUBJECT}[ \t]*{_NT_PREDICATE}[ \t]*{_NT_OBJECT}[ \t]*\.[ \t]*")
+
+
+def _nt_head_pattern(iri_char: str = _IRI_CHAR) -> str:
+    """Return the pattern of an N-Triples triple's start, its subject and predicate, with IRIs of `iri_char`."""
+    subject = rf"(?P<subject>{_iri_pattern('subject_iri', iri_char)}|{_blank_node_pattern('subject_label')})"
+    return rf"[ \t]*{subject}[ \t]*(?P<predicate>{_iri_pattern('predicate_iri', iri_char)})"
+
+
+def _nt_triple_pattern(iri_char: str = _IRI_CHAR) -> str:
+    """Return the pattern of an N-Triples triple, with IRIs of `iri_char`."""
+    object_ = (
+        rf"(?P<object>{_iri_pattern('object_iri', iri_char)}|{_blank_node_pattern('object_label')}"
+        rf"|{_literal_pattern('object_', iri_char)})"
+    )
+    return rf"{_nt_head_pattern(iri_char)}[ \t]*{object_}[ \t]*\.[ \t]*"
+
+
+_NT_TRIPLE = re.compile(_nt_triple_pattern())
+# N-Triples as Jena writes them, whose IRIs may hold what IRIs don't allow (`invalid_iris`).
+_NT_WRITTEN_TRIPLE = re.compile(_nt_triple_pattern(_WRITTEN_IRI_CHAR))
+_NT_WRITTEN_HEAD = re.compile(_nt_head_pattern(_WRITTEN_IRI_CHAR))
+_NT_WRITTEN_TAIL = re.compile(rf"{_iri_pattern('object_iri', _WRITTEN_IRI_CHAR)}[ \t]*\.[ \t]*\Z")
+_NT_TRIPLE_IRIS = ("subject_iri", "predicate_iri", "object_iri", "object_datatype")
 
 _ESCAPE = re.compile(r"\\(?:([tbnrf\"'\\])|u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8}))")
 _ESCAPED_CHARS = {"t": "\t", "b": "\b", "n": "\n", "r": "\r", "f": "\f", '"': '"', "'": "'", "\\": "\\"}
@@ -407,3 +425,55 @@ def ntriples_iris(ntriples: bytes) -> set[IRI]:
         if line:
             found.update(_ntriples_triple(line)[0])
     return found
+
+
+def invalid_iris(line: str) -> list[str]:
+    """Return the IRIs of an N-Triples triple, as Jena writes it, that `IRI` refuses, unescaped, in order.
+
+    Jena's N-Triples writer escapes most characters that IRIs don't allow, but writes U+0014 to U+001F as they are, so
+    the line is matched allowing those in IRIs, and then each IRI is checked. A datatype IRI is checked too.
+
+    Raises:
+        RDFSyntaxError: The line isn't a triple.
+    """
+    match = _NT_WRITTEN_TRIPLE.fullmatch(line)
+    if match is None:
+        raise RDFSyntaxError(f"not an N-Triples triple: {line[:200]!r}")
+    return _refused(match)
+
+
+def invalid_iris_at_start(start: str) -> list[str] | None:
+    """Return the IRIs of the subject and predicate at an N-Triples line's start that `IRI` refuses (`invalid_iris`).
+
+    For a line too long to hold: None if `start` doesn't hold both whole, e.g. as an IRI is longer than it.
+    """
+    match = _NT_WRITTEN_HEAD.match(start)
+    return None if match is None else _refused(match)
+
+
+def invalid_iris_at_end(end: str) -> list[str] | None:
+    """Return the IRI at an N-Triples line's end, its object or its literal's datatype, if `IRI` refuses it.
+
+    For a line too long to hold: empty if the line ends in no IRI (a blank node, or a literal without a datatype); None
+    if it does but `end` doesn't hold it whole.
+    """
+    if not end.rstrip(" \t").removesuffix(".").rstrip(" \t").endswith(">"):
+        return []
+    match = _NT_WRITTEN_TAIL.search(end)
+    return None if match is None else _refused(match)
+
+
+def _refused(match: re.Match[str]) -> list[str]:
+    """Return the IRIs of a triple's match, or part of one, that `IRI` refuses, unescaped."""
+    refused = []
+    for name, value in match.groupdict().items():
+        if name not in _NT_TRIPLE_IRIS or value is None:
+            continue
+        try:
+            unescaped = _unescape(value)
+        except RDFSyntaxError:  # an escape that stands for no character
+            refused.append(value)
+            continue
+        if not _IRI_VALUE.fullmatch(unescaped):
+            refused.append(unescaped)
+    return refused

@@ -612,8 +612,12 @@ async def test_logical_failures(
     assert names == [browl.imports.CATALOG, f"ontology{Path(fixture).suffix}"]
 
 
-async def test_reasons_over_converted(java: None, settings: Settings, data_dir: Path, tmp_path: Path) -> None:
-    """Check that an OWL Functional Syntax upload is reasoned over as the Turtle the imports stage converted it to."""
+async def test_reasons_over_converted(java: None, jena_home: Path, data_dir: Path, tmp_path: Path) -> None:
+    """Check that an OWL Functional Syntax upload is reasoned over as the Turtle the imports stage converted it to.
+
+    The imports stage checks the Turtle's IRIs with Jena's `riot`.
+    """
+    settings = make_settings(ROBOT_JAR=str(find_robot_jar()), JENA_HOME=str(jena_home))
     context = JobContext(1, settings, Reasoner.ELK, upload(data_dir, "ok.ofn"))
     await imports_stage(context)
     assert context.converted is not None
