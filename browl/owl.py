@@ -543,7 +543,7 @@ class Node(Documented, FirstErrorOnly, BaseModel):
         """The tokens, made once per node, as a page sorts axioms by their text and then renders them."""
         return tuple(_manchester_spaced(self.unspaced_manchester_tokens()))
 
-    def iri_mentions(self) -> Iterator[str]:
+    def iri_mentions(self) -> Iterator[IRI]:
         """Yield each IRI the node mentions, repeats included, in its fields' order; `iris` drops the repeats."""
         for name in type(self).model_fields:
             value = getattr(self, name)
@@ -551,7 +551,7 @@ class Node(Documented, FirstErrorOnly, BaseModel):
                 if isinstance(each, Node):
                     yield from each.iri_mentions()
 
-    def iris(self) -> tuple[str, ...]:
+    def iris(self) -> tuple[IRI, ...]:
         """Return the IRIs the node mentions, each once, in its fields' order: entities' and literals' datatypes."""
         return tuple(dict.fromkeys(self.iri_mentions()))
 
@@ -585,7 +585,7 @@ class _Named(Node):
         yield _iri_token(self.iri)
 
     @override
-    def iri_mentions(self) -> Iterator[str]:
+    def iri_mentions(self) -> Iterator[IRI]:
         yield self.iri
 
 
@@ -686,7 +686,7 @@ class Literal(Node):
         return f'"{escaped}"'
 
     @override
-    def iri_mentions(self) -> Iterator[str]:
+    def iri_mentions(self) -> Iterator[IRI]:
         yield self.datatype
 
 
@@ -1149,7 +1149,7 @@ class FacetRestriction(Node):
         yield from self.value.unspaced_manchester_tokens()
 
     @override
-    def iri_mentions(self) -> Iterator[str]:
+    def iri_mentions(self) -> Iterator[IRI]:
         if self.facet not in FACETS:
             yield self.facet
         yield from self.value.iri_mentions()

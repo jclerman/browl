@@ -625,7 +625,7 @@ async def search(
     iris = [hit.iri for hit in results.hits]
     links = await read_derived(request, lambda connection: read_entity_links(connection, iris, prefix, root), state)
 
-    def ref(iri: str) -> PropertyRef:
+    def ref(iri: IRI) -> PropertyRef:
         return PropertyRef(iri=iri, name=labels.get(iri, iri))
 
     items = [

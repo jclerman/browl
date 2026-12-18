@@ -75,7 +75,7 @@ class IndividualTypes:
         more: Whether it may have more, as the query reads one past `MAX_ANCESTORS`.
     """
 
-    iris: tuple[str, ...]
+    iris: tuple[IRI, ...]
     more: bool
 
 

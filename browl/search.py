@@ -21,6 +21,7 @@ from pydantic.dataclasses import dataclass as validated_dataclass
 from browl.derived import DerivedReader
 from browl.enums import EntityType, SearchMatchedBy
 from browl.names import LAST_CHAR, language_ranks, normalize
+from browl.rdf import IRI
 
 if TYPE_CHECKING:
     from browl.precache.core import PreCacheContext
@@ -122,10 +123,10 @@ class SearchHit:
         by: What it matched by.
     """
 
-    iri: str
+    iri: IRI
     types: tuple[EntityType, ...]
     value: str
-    property: str | None
+    property: IRI | None
     language: str | None
     exact: bool
     word_start: int
@@ -149,7 +150,7 @@ class SearchProperty:
             also reaches.
     """
 
-    iri: str
+    iri: IRI
     name: str | None
     curie: str | None
     prose: bool
@@ -176,7 +177,7 @@ class CommonValue:
     """
 
     value: str
-    property: str
+    property: IRI
     counts: tuple[tuple[EntityType, int, int], ...]
     exact: bool
 
@@ -464,7 +465,7 @@ class _Lane(NamedTuple):
     language_rank: int
     word: bool
     max_length: int
-    iri: str
+    iri: IRI
     rank: int
     entailed: bool
 
@@ -604,10 +605,12 @@ def _hit(
 ) -> SearchHit:
     """Return a match as a hit, with its types; a word row's with its whole value (`_with_value`)."""
     if isinstance(match, _IdMatch):
-        return SearchHit(match.iri, types, match.value, None, None, exact, match.word_start, match.by)
+        return SearchHit(IRI.trusted(match.iri), types, match.value, None, None, exact, match.word_start, match.by)
     if match.lane.word and len(match.value) == KEY_CHARS:
         match = _with_value(connection, match)
-    return SearchHit(match.iri, types, match.value, match.lane.iri, match.language, exact, match.word_start)
+    return SearchHit(
+        IRI.trusted(match.iri), types, match.value, match.lane.iri, match.language, exact, match.word_start
+    )
 
 
 class _Curie(NamedTuple):
@@ -859,7 +862,12 @@ class _Fixed:
             " LEFT JOIN entity AS e ON e.id = (SELECT id FROM entity WHERE entity.iri = p.iri ORDER BY type LIMIT 1)"
         )
         properties = tuple(
-            (id_, SearchProperty(iri, name, curie, bool(prose), bool(default), count, sub_values.get(id_, 0)))
+            (
+                id_,
+                SearchProperty(
+                    IRI.trusted(iri), name, curie, bool(prose), bool(default), count, sub_values.get(id_, 0)
+                ),
+            )
             for id_, iri, name, curie, prose, default, count in rows
         )
         subs: dict[int, list[int]] = {}
@@ -898,14 +906,14 @@ type _Places = dict[int, tuple[int, bool]]
 """Each property a query searches, by id, with its place in the walk: its rank, and whether it's entailed."""
 
 
-def _lanes(fixed: _Fixed, query: SearchQuery) -> tuple[list[_Lane], _Places, dict[int, str]]:
+def _lanes(fixed: _Fixed, query: SearchQuery) -> tuple[list[_Lane], _Places, dict[int, IRI]]:
     """Return the lanes the query's filters allow, in tier order, and the properties it searches, with their IRIs.
 
     Each chosen property's lanes take its place in the walk; with entailed values, so do its sub-properties' lanes,
     after its own (rule 5). A lane reached through several chosen properties takes its best place.
     """
     properties = _walk(fixed.properties, query.order)
-    ids = {found.iri: id_ for id_, found in properties}
+    ids: dict[str, int] = {found.iri: id_ for id_, found in properties}
     iris = {id_: found.iri for id_, found in properties}
     rank = {id_: n for n, (id_, _) in enumerate(properties)}
     if query.properties is None:
@@ -926,7 +934,7 @@ def _lanes(fixed: _Fixed, query: SearchQuery) -> tuple[list[_Lane], _Places, dic
 
 
 def _common(
-    fixed: _Fixed, query: SearchQuery, text: str, places: _Places, iris: dict[int, str]
+    fixed: _Fixed, query: SearchQuery, text: str, places: _Places, iris: dict[int, IRI]
 ) -> tuple[CommonValue, ...]:
     """Return the common values that match a normalized query, of the properties and types it searches.
 

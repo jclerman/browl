@@ -322,7 +322,7 @@ def _frame(
     connection: sqlite3.Connection,
     iri: str,
     axioms: list[AnyAxiom] | None,
-    mentioned: list[str],
+    mentioned: list[IRI],
     prefix: str,
     root: str,
     individual: bool,
@@ -414,9 +414,9 @@ def annotation_properties_kept(connection: sqlite3.Connection, read: ReadAnnotat
     return read._replace(pairs=[(property_, value) for property_, value in read.pairs if property_ in kept])
 
 
-def annotation_iris(annotations: Iterable[tuple[IRI, AnnotationValue]] | None) -> list[str]:
+def annotation_iris(annotations: Iterable[tuple[IRI, AnnotationValue]] | None) -> list[IRI]:
     """Return the IRIs annotations mention, their properties', IRI values' and axiom annotations', for their links."""
-    mentioned: list[str] = []
+    mentioned: list[IRI] = []
     for property_, value in annotations or ():
         mentioned.append(property_)
         if isinstance(value, IRIValue):
@@ -512,10 +512,5 @@ def read_equivalents(connection: sqlite3.Connection, iri: str) -> tuple[list[IRI
         " WHERE e.iri = ? AND e.type = ? AND o.id != e.id LIMIT ?",
         (iri, EntityType.CLASS, MAX_EQUIVALENTS + 1),
     )
-    equivalents = []
-    for (each,) in rows:
-        try:
-            equivalents.append(IRI(each))
-        except RDFSyntaxError:  # the loaders check IRIs, so it shouldn't happen; but it fails only this line
-            logger.warning("Not showing an equivalent of %s with an invalid IRI: %s", logged_iri(iri), logged_iri(each))
+    equivalents = [IRI.trusted(each) for (each,) in rows]
     return equivalents[:MAX_EQUIVALENTS], len(equivalents) > MAX_EQUIVALENTS

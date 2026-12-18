@@ -30,6 +30,7 @@ from browl.pages import (
     single_params,
     templates,
 )
+from browl.rdf import IRI
 from browl.search import (
     MAX_OFFSET,
     MAX_QUERY_CHARS,
@@ -163,7 +164,7 @@ class PropertyChoice:
         checked: Whether the query names it.
     """
 
-    iri: str
+    iri: IRI
     label: str
     values: int
     sub_values: int
@@ -375,7 +376,7 @@ def share(part: int, whole: int) -> str:
     return f"{percent}%" if percent else "<1%"
 
 
-def shown_common(common: Sequence[CommonValue], labels: Mapping[str, str]) -> list[ShownCommon]:
+def shown_common(common: Sequence[CommonValue], labels: Mapping[IRI, str]) -> list[ShownCommon]:
     """Return how the results page shows common values, each property by its label (`property_label`)."""
     return [
         ShownCommon(
@@ -387,7 +388,7 @@ def shown_common(common: Sequence[CommonValue], labels: Mapping[str, str]) -> li
     ]
 
 
-def _property_shown(hit: SearchHit, labels: Mapping[str, str]) -> str | None:
+def _property_shown(hit: SearchHit, labels: Mapping[IRI, str]) -> str | None:
     """Return what the results page's Property column shows for a hit: its property's label, or how else it matched."""
     if hit.property is None:
         return MATCHED_BY_LABELS[hit.by]

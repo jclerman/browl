@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, NonNegativeInt
 from browl.annotation_properties import BUILT_IN
 from browl.enums import EntityType
 from browl.links import LOOKUP_BATCH, EntityLink, read_entity_links
+from browl.rdf import IRI
 
 CHILD_PAGE = 500
 """The most children, or roots, read and shown at a time; "Show more" reads the next page."""
@@ -69,7 +70,7 @@ class TreeNode(BaseModel):
     descendants: int
     individual: bool = False
     undeclared: bool = False
-    undeclared_equivalents: frozenset[str] = frozenset()
+    undeclared_equivalents: frozenset[IRI] = frozenset()
     curies: dict[str, str] = {}
 
 
@@ -123,12 +124,12 @@ def node_ids(connection: sqlite3.Connection, hierarchy: EntityType, iris: Iterab
     return found
 
 
-def node_iris(connection: sqlite3.Connection, nodes: Iterable[int]) -> dict[int, str]:
+def node_iris(connection: sqlite3.Connection, nodes: Iterable[int]) -> dict[int, IRI]:
     """Return the IRI of each node's representative, by its `entity.id` (`node_ids`)."""
-    found: dict[int, str] = {}
+    found: dict[int, IRI] = {}
     for batch in batched(dict.fromkeys(nodes), LOOKUP_BATCH):
         rows = connection.execute(f"SELECT id, iri FROM entity WHERE id IN ({', '.join('?' * len(batch))})", batch)
-        found.update(rows)
+        found.update((node, IRI.trusted(iri)) for node, iri in rows)
     return found
 
 
@@ -226,7 +227,7 @@ def _nodes(
 ) -> list[TreeNode]:
     """Return the nodes for rows of (representative, IRI, children, descendants, undeclared), with groups and links."""
     groups = _group_members(connection, [row[0] for row in rows], group_names)
-    iris = [row[1] for row in rows] + [iri for members, _ in groups.values() for iri, _ in members]
+    iris = [IRI.trusted(row[1]) for row in rows] + [iri for members, _ in groups.values() for iri, _ in members]
     links = read_entity_links(connection, iris, prefix, root)
     curies = _built_in_curies(connection, iris) if hierarchy == EntityType.ANNOTATION_PROPERTY else {}
     nodes = []
@@ -265,7 +266,7 @@ def _built_in_curies(connection: sqlite3.Connection, iris: Iterable[str]) -> dic
 
 def _group_members(
     connection: sqlite3.Connection, nodes: list[int], names: int | None
-) -> dict[int, tuple[list[tuple[str, bool]], int]]:
+) -> dict[int, tuple[list[tuple[IRI, bool]], int]]:
     """Return the other members of each node's equivalence group that its label names, by name, and how many more.
 
     Args:
@@ -277,7 +278,7 @@ def _group_members(
         For each node that's a group, by representative, its first `names - 1` other members, or all, each as its IRI
         and whether it's undeclared (`entity.undeclared`), and how many others there are beyond them.
     """
-    groups: dict[int, tuple[list[tuple[str, bool]], int]] = {}
+    groups: dict[int, tuple[list[tuple[IRI, bool]], int]] = {}
     capped = "" if names is None else " WHERE number < ?"
     for batch in batched(nodes, LOOKUP_BATCH):
         rows = connection.execute(
@@ -291,7 +292,7 @@ def _group_members(
         )
         for node, iri, undeclared, size in rows:
             members, _ = groups.setdefault(node, ([], 0))
-            members.append((iri, bool(undeclared)))
+            members.append((IRI.trusted(iri), bool(undeclared)))
             groups[node] = (members, size - len(members))
     return groups
 

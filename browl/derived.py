@@ -15,12 +15,14 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import closing, contextmanager, suppress
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+from pydantic import PositiveInt
 from pydantic.dataclasses import dataclass as validated_dataclass
 
 from browl.durable import replace_durably
 from browl.enums import AxiomCountKind, EntityType, Reasoner
+from browl.rdf import IRI
 
 if TYPE_CHECKING:
     from browl.jobs import JobState
@@ -245,11 +247,11 @@ class Meta:
         version_info: Its `owl:versionInfo`; None if it has none.
     """
 
-    generation: int
+    generation: PositiveInt
     reasoner: Reasoner
     loaded_at: datetime
-    ontology_iri: str | None = None
-    version_iri: str | None = None
+    ontology_iri: IRI | None = None
+    version_iri: IRI | None = None
     title: str | None = None
     version_info: str | None = None
 
@@ -286,7 +288,7 @@ class Entity:
     """
 
     id: int
-    iri: str
+    iri: IRI
     type: EntityType
     path: str
     fragment: str | None
@@ -309,7 +311,7 @@ def entities_at(connection: sqlite3.Connection, path: str, fragment: str | None 
         " ORDER BY iri, type",
         (path, fragment),
     )
-    return [Entity(*row) for row in rows]
+    return [_entity(row) for row in rows]
 
 
 def entities_with_iri(connection: sqlite3.Connection, iri: str) -> list[Entity]:
@@ -319,7 +321,12 @@ def entities_with_iri(connection: sqlite3.Connection, iri: str) -> list[Entity]:
         " WHERE iri = ? ORDER BY type",
         (iri,),
     )
-    return [Entity(*row) for row in rows]
+    return [_entity(row) for row in rows]
+
+
+def _entity(row: tuple[Any, ...]) -> Entity:
+    """Return an `entity` row as an `Entity`, its IRI unchecked: the load-time check passed it."""
+    return Entity(row[0], IRI.trusted(row[1]), *row[2:])
 
 
 def is_hash_prefix(connection: sqlite3.Connection, path: str) -> bool:
@@ -527,7 +534,13 @@ def read_meta(connection: sqlite3.Connection) -> Meta:
     row = connection.execute(
         "SELECT generation, reasoner, loaded_at, ontology_iri, version_iri, title, version_info FROM meta"
     ).fetchone()
-    return Meta(*row)
+    generation, reasoner, loaded_at, ontology_iri, version_iri, title, version_info = row
+    return Meta(generation, reasoner, loaded_at, _trusted(ontology_iri), _trusted(version_iri), title, version_info)
+
+
+def _trusted(iri: str | None) -> IRI | None:
+    """Return an IRI read from the derived database as an `IRI`, unchecked: the load-time check passed it."""
+    return None if iri is None else IRI.trusted(iri)
 
 
 class DerivedReader:

@@ -348,7 +348,7 @@ async def read_usage_tab(
         return unshown()
     if sizes is not None:  # a group per subject, in order (`read_usage_page`)
         shown = [group.model_copy(update={"usages": size}) for group, size in zip(shown, sizes, strict=True)]
-    mentioned: list[str] = [group.subject for group in shown if group.subject is not None]
+    mentioned: list[IRI] = [group.subject for group in shown if group.subject is not None]
     mentioned += (each for group in shown for axiom in group.axioms for each in axiom.iris())
     uris = axiom_uris(axiom for group in shown for axiom in group.axioms)
     prefix: str = request.app.state.settings.reserved_prefix

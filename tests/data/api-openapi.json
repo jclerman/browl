@@ -141,6 +141,7 @@
         "properties": {
           "property": {
             "description": "The annotation property's IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Property",
             "type": "string"
           },
@@ -280,6 +281,9 @@
               "$ref": "#/components/schemas/EntityRef"
             },
             "description": "The name and page of each IRI they mention, properties included, by IRI.",
+            "propertyNames": {
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$"
+            },
             "title": "Entities",
             "type": "object"
           },
@@ -584,6 +588,7 @@
             "default": [],
             "description": "Under Equivalent To, the IRIs of the equivalent classes that no axiom states, only the class's equivalence group implies, through a chain of equivalences or a cycle of subclass axioms; else empty.",
             "items": {
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
               "type": "string"
             },
             "title": "Implied Equivalents",
@@ -1730,11 +1735,15 @@
               "$ref": "#/components/schemas/EntityRef"
             },
             "description": "The name and page of each IRI the sections' axioms, their annotations and implied equivalents mention, by IRI.",
+            "propertyNames": {
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$"
+            },
             "title": "Entities",
             "type": "object"
           },
           "iri": {
             "description": "The entity's IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
@@ -1817,6 +1826,7 @@
           },
           "iri": {
             "description": "Its IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
@@ -1893,6 +1903,7 @@
           },
           "iri": {
             "description": "The entity's IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
@@ -2394,6 +2405,7 @@
           },
           "iri": {
             "description": "Its representative's IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
@@ -2418,6 +2430,7 @@
             "default": [],
             "description": "The IRIs of the `equivalents` that are such annotation properties; a declared member doesn't make the others declared.",
             "items": {
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
               "type": "string"
             },
             "title": "Undeclared Equivalents",
@@ -2472,6 +2485,7 @@
           },
           "iri": {
             "description": "The IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
@@ -2564,6 +2578,7 @@
           },
           "iri": {
             "description": "Its IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
@@ -2889,6 +2904,7 @@
           },
           "datatype": {
             "description": "Its datatype's IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Datatype",
             "type": "string"
           },
@@ -2956,6 +2972,7 @@
         "properties": {
           "generation": {
             "description": "The load job's generation number.",
+            "exclusiveMinimum": 0.0,
             "title": "Generation",
             "type": "integer"
           },
@@ -2968,6 +2985,7 @@
           "ontology_iri": {
             "anyOf": [
               {
+                "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
                 "type": "string"
               },
               {
@@ -3008,6 +3026,7 @@
           "version_iri": {
             "anyOf": [
               {
+                "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
                 "type": "string"
               },
               {
@@ -3852,6 +3871,7 @@
           },
           "axiom_counts": {
             "additionalProperties": {
+              "minimum": 0.0,
               "type": "integer"
             },
             "description": "How many of the ontology's own axioms, without its imports, there are of each kind.",
@@ -3871,6 +3891,7 @@
           },
           "entity_counts": {
             "additionalProperties": {
+              "exclusiveMinimum": 0.0,
               "type": "integer"
             },
             "description": "How many entities have each type, the ontology's own left out; a type with none has no key.",
@@ -3901,6 +3922,7 @@
           },
           "prefix_count": {
             "description": "How many prefixes there are in all.",
+            "minimum": 0.0,
             "title": "Prefix Count",
             "type": "integer"
           },
@@ -3915,6 +3937,7 @@
           "triples": {
             "anyOf": [
               {
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -4173,6 +4196,7 @@
           },
           "iri": {
             "description": "The entity's IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
@@ -4204,6 +4228,7 @@
         "properties": {
           "iri": {
             "description": "Its IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
@@ -4419,6 +4444,7 @@
           },
           "iri": {
             "description": "Its IRI; a punned IRI is one result.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
             "title": "Iri",
             "type": "string"
           },
@@ -4955,6 +4981,9 @@
               "$ref": "#/components/schemas/EntityRef"
             },
             "description": "The name and page of each IRI the page's axioms and their annotations mention, by IRI.",
+            "propertyNames": {
+              "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$"
+            },
             "title": "Entities",
             "type": "object"
           },

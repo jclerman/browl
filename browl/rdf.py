@@ -157,8 +157,13 @@ class _CheckedStr(str):
         return super().__new__(cls, value)
 
     @classmethod
-    def _trusted(cls, value: str) -> Self:
-        """Make one without the check, from a value already known to match the pattern."""
+    def trusted(cls, value: str) -> Self:
+        """Make one without the check, from a value browl itself already checked.
+
+        browl checks IRIs once, on the way in: the parsers, and the load-time check of every loaded document. Use this
+        only for values that passed one of those: read back from browl's own databases, or matched by browl's own
+        patterns. Never use it for input from a request, a setting or a file; construct those with the check.
+        """
         return str.__new__(cls, value)
 
     @classmethod
@@ -284,7 +289,7 @@ def _iri(value: str) -> IRI:
     escape can stand for any character, so then the unescaped value is checked.
     """
     if "\\" not in value and _IRI_SCHEME.match(value):
-        return IRI._trusted(value)
+        return IRI.trusted(value)
     return IRI(_unescape(value))
 
 
@@ -302,7 +307,7 @@ def parse_tsv_term(text: str) -> Term | None:
                 return _iri(match["iri"])
         case "_":
             if match := _BLANK_NODE_TERM.fullmatch(text):
-                return BlankNode._trusted(match["label"])  # matched by BlankNode's own pattern
+                return BlankNode.trusted(match["label"])  # matched by BlankNode's own pattern
         case '"':
             if match := _LITERAL_TERM.fullmatch(text):
                 return _literal(match)

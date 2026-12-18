@@ -249,7 +249,21 @@ class EntityRef(Documented, BaseModel):
     deprecated: bool = False
 
 
-def entity_refs(iris: Iterable[str], links: Mapping[str, EntityLink]) -> dict[str, EntityRef]:
+def _keyed_by_iri(schema: dict[str, Any]) -> None:
+    """Describe a map keyed by IRI by its keys' pattern (`propertyNames`), and its values' schema for every key.
+
+    Pydantic gives a key's pattern as `patternProperties`, which leaves a key that doesn't match it unconstrained.
+    """
+    ((pattern, value),) = schema.pop("patternProperties").items()
+    schema["propertyNames"] = {"pattern": pattern}
+    schema["additionalProperties"] = value
+
+
+EntityRefs = Annotated[dict[IRI, EntityRef], Field(json_schema_extra=_keyed_by_iri)]
+"""An `entities` map: the name and page of each IRI an object mentions, by IRI."""
+
+
+def entity_refs(iris: Iterable[IRI], links: Mapping[str, EntityLink]) -> dict[IRI, EntityRef]:
     """Return an `entities` map: each IRI's name, page and deprecation, by IRI, from the links read for them."""
     found = {iri: links.get(iri) or no_link(iri) for iri in iris}
     return {
@@ -270,7 +284,7 @@ class IRIValue(Documented, BaseModel):
     model_config = ConfigDict(frozen=True)
 
     type: Literal["iri"] = "iri"
-    iri: str
+    iri: IRI
     annotations: list[owl.Annotation] = []
 
 
@@ -290,7 +304,7 @@ class LiteralValue(Documented, BaseModel):
 
     type: Literal["literal"] = "literal"
     lexical: str
-    datatype: str
+    datatype: IRI
     language: Annotated[str, StringConstraints(pattern=r"^[a-z]+(-[a-z0-9]+)*$")] | None = None
     direction: Literal["ltr", "rtl"] | None = None
     annotations: list[owl.Annotation] = []
@@ -310,7 +324,7 @@ class AnnotationGroup(Documented, BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    property: str
+    property: IRI
     values: list[AnnotationValue]
 
 
@@ -353,7 +367,7 @@ class AnnotationsPanel(Documented, BaseModel):
     groups: list[AnnotationGroup] | None
     too_many: bool = False
     annotations_left_out: LeftOut | None = None
-    entities: dict[str, EntityRef]
+    entities: EntityRefs
 
 
 def annotations_panel(panel: browl.overview.AnnotationsPanel, links: Mapping[str, EntityLink]) -> AnnotationsPanel:
@@ -362,7 +376,7 @@ def annotations_panel(panel: browl.overview.AnnotationsPanel, links: Mapping[str
         groups=annotation_groups(panel.groups),
         too_many=panel.too_many,
         annotations_left_out=left_out(panel.annotations_left_out),
-        entities=entity_refs(links, links),
+        entities=entity_refs((link.iri for link in links.values()), links),
     )
 
 
@@ -389,11 +403,11 @@ class Ontology(Documented, BaseModel):
     model_config = ConfigDict(frozen=True)
 
     meta: Annotated[browl.derived.Meta, Described(browl.derived.Meta)]
-    entity_counts: dict[EntityType, int]
-    axiom_counts: dict[AxiomCountKind, int]
+    entity_counts: dict[EntityType, PositiveInt]
+    axiom_counts: dict[AxiomCountKind, NonNegativeInt]
     prefixes: dict[str, str]
-    prefix_count: int
-    triples: int | None
+    prefix_count: NonNegativeInt
+    triples: NonNegativeInt | None
     imports: list[Annotated[ImportResult, Described(ImportResult)]] | None
     annotations: AnnotationsPanel
     downloads: list[Annotated[Download, Described(Download)]]
@@ -412,7 +426,7 @@ class LinkedEntity(Documented, BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    iri: str
+    iri: IRI
     name: str
     href: str | None
     deprecated: bool = False
@@ -465,7 +479,7 @@ class AxiomSection(Documented, BaseModel):
     entity_kind: SectionKind | None
     property: EntityLink | None = None
     axioms: list[owl.AnyAxiom]
-    implied_equivalents: list[str] = []
+    implied_equivalents: list[IRI] = []
 
 
 class EntityAxioms(Documented, BaseModel):
@@ -483,12 +497,12 @@ class EntityAxioms(Documented, BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    iri: str
+    iri: IRI
     sections: list[AxiomSection] | None
     too_many: bool = False
     more_equivalents: bool = False
     annotations_left_out: LeftOut | None = None
-    entities: dict[str, EntityRef]
+    entities: EntityRefs
 
 
 class HierarchyNode(LinkedEntity):
@@ -516,7 +530,7 @@ class HierarchyNode(LinkedEntity):
     children: int
     descendants: int
     undeclared: bool = False
-    undeclared_equivalents: list[str] = []
+    undeclared_equivalents: list[IRI] = []
 
 
 class Parents(Documented, BaseModel):
@@ -531,7 +545,7 @@ class Parents(Documented, BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    iri: str
+    iri: IRI
     hierarchy: str
     parents: list[HierarchyNode]
     more: bool = False
@@ -567,7 +581,7 @@ class UsagePage(Page[UsageGroup]):
 
     usages: NonNegativeInt
     annotations_left_out: LeftOut | None = None
-    entities: dict[str, EntityRef]
+    entities: EntityRefs
 
 
 class Individual(LinkedEntity):
@@ -611,7 +625,7 @@ class PropertyRef(Documented, BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    iri: str
+    iri: IRI
     name: str
 
 
@@ -675,11 +689,11 @@ class SearchPage(Page[SearchResult]):
     common: list[CommonMatch] = []
 
 
-def _link(iri: str, links: Mapping[str, EntityLink]) -> EntityLink:
+def _link(iri: IRI, links: Mapping[str, EntityLink]) -> EntityLink:
     return links.get(iri) or no_link(iri)
 
 
-def axiom_iris(axioms: Iterable[owl.Axiom]) -> list[str]:
+def axiom_iris(axioms: Iterable[owl.Axiom]) -> list[IRI]:
     """Return the IRIs axioms and their annotations mention, each once, in order."""
     return list(dict.fromkeys(iri for axiom in axioms for iri in axiom.iris()))
 
@@ -689,7 +703,7 @@ def _section(group: AxiomGroup, links: Mapping[str, EntityLink]) -> AxiomSection
     # may show several (`FrameLine.stated`), and an n-ary axiom is on several lines. A line with no axiom is an implied
     # equivalent.
     axioms = dict.fromkeys(axiom for line in group.lines for axiom in line.stated)
-    implied: list[str] = [
+    implied: list[IRI] = [
         operand.iri
         for line in group.lines
         if line.axiom is None
@@ -708,7 +722,7 @@ def _section(group: AxiomGroup, links: Mapping[str, EntityLink]) -> AxiomSection
 
 def axiom_sections(
     groups: Iterable[AxiomGroup], links: Mapping[str, EntityLink]
-) -> tuple[list[AxiomSection], dict[str, EntityRef]]:
+) -> tuple[list[AxiomSection], dict[IRI, EntityRef]]:
     """Return a frame's sections (`browl.frames.frame_groups`), their axioms whole, and the `entities` map for them."""
     sections = [_section(group, links) for group in groups]
     axioms = [axiom for section in sections for axiom in section.axioms]
@@ -733,7 +747,7 @@ def hierarchy_node(node: TreeNode) -> HierarchyNode:
     )
 
 
-def linked(iris: Iterable[str], links: Mapping[str, EntityLink]) -> list[EntityLink]:
+def linked(iris: Iterable[IRI], links: Mapping[str, EntityLink]) -> list[EntityLink]:
     """Return IRIs' links, an IRI without a page as text (`browl.links.no_link`)."""
     return [_link(iri, links) for iri in iris]
 
