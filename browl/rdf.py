@@ -147,6 +147,13 @@ _NT_TRIPLE = re.compile(_nt_triple_pattern())
 _NT_WRITTEN_TRIPLE = re.compile(_nt_triple_pattern(_WRITTEN_IRI_CHAR))
 _NT_WRITTEN_HEAD = re.compile(_nt_head_pattern(_WRITTEN_IRI_CHAR))
 _NT_WRITTEN_TAIL = re.compile(rf"{_iri_pattern('object_iri', _WRITTEN_IRI_CHAR)}[ \t]*\.[ \t]*\Z")
+# An IRI cut off where a long line's kept start or end stops: its start, maybe within an escape, or its end.
+_CUT_IRI_START = rf"<(?:{_WRITTEN_IRI_CHAR}++|{_UCHAR})*+(?:\\(?:u[0-9A-Fa-f]{{0,3}}|U[0-9A-Fa-f]{{0,7}})?)?+"
+_NT_WRITTEN_CUT_HEAD = re.compile(
+    rf"[ \t]*(?:{_CUT_IRI_START}|(?:{_iri_pattern('subject_iri', _WRITTEN_IRI_CHAR)}|{_blank_node_pattern('label')})"
+    rf"[ \t]*{_CUT_IRI_START})"
+)
+_NT_WRITTEN_CUT_TAIL = re.compile(rf"(?:{_WRITTEN_IRI_CHAR}++|{_UCHAR})*+>[ \t]*\.[ \t]*")
 _NT_TRIPLE_IRIS = ("subject_iri", "predicate_iri", "object_iri", "object_datatype")
 
 _ESCAPE = re.compile(r"\\(?:([tbnrf\"'\\])|u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8}))")
@@ -476,10 +483,16 @@ def invalid_iris(line: str) -> list[str]:
 def invalid_iris_at_start(start: str) -> list[str] | None:
     """Return the IRIs of the subject and predicate at an N-Triples line's start that `IRI` refuses (`invalid_iris`).
 
-    For a line too long to hold: None if `start` doesn't hold both whole, e.g. as an IRI is longer than it.
+    For a line too long to hold: None if `start` doesn't hold both whole, as an IRI is longer than it.
+
+    Raises:
+        RDFSyntaxError: `start` isn't a triple's start, nor one cut off within an IRI.
     """
-    match = _NT_WRITTEN_HEAD.match(start)
-    return None if match is None else _refused(match)
+    if match := _NT_WRITTEN_HEAD.match(start):
+        return _refused(match)
+    if _NT_WRITTEN_CUT_HEAD.fullmatch(start):
+        return None
+    raise RDFSyntaxError(f"not an N-Triples triple's start: {start[:200]!r}")
 
 
 def invalid_iris_at_end(end: str) -> list[str] | None:
@@ -487,11 +500,17 @@ def invalid_iris_at_end(end: str) -> list[str] | None:
 
     For a line too long to hold: empty if the line ends in no IRI (a blank node, or a literal without a datatype); None
     if it does but `end` doesn't hold it whole.
+
+    Raises:
+        RDFSyntaxError: `end` ends in `>`, but neither in an IRI nor in one cut off, e.g. in an RDF 1.2 triple term.
     """
     if not end.rstrip(" \t").removesuffix(".").rstrip(" \t").endswith(">"):
         return []
-    match = _NT_WRITTEN_TAIL.search(end)
-    return None if match is None else _refused(match)
+    if match := _NT_WRITTEN_TAIL.search(end):
+        return _refused(match)
+    if _NT_WRITTEN_CUT_TAIL.fullmatch(end):
+        return None
+    raise RDFSyntaxError(f"not an N-Triples triple's end: {end[-200:]!r}")
 
 
 def _refused(match: re.Match[str]) -> list[str]:

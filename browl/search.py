@@ -737,9 +737,9 @@ def _exact_ids(
     if curie is not None and curie.local:
         candidates.append((curie.namespace + curie.local, str(curie), SearchMatchedBy.CURIE))
     for iri, value, by in candidates:
-        found = connection.execute("SELECT type FROM entity WHERE iri = ?", (iri,)).fetchall()
-        if any(kind in kinds for (kind,) in found):
-            yield _IdMatch(iri, value, by)
+        found = connection.execute("SELECT type, iri FROM entity WHERE iri = ?", (iri,)).fetchall()
+        if stored := next((stored for kind, stored in found if kind in kinds), None):
+            yield _IdMatch(stored, value, by)  # the stored IRI, not the text, as it's trusted (`IRI.trusted`)
 
 
 _CURIE_STARTS = "SELECT curie, iri FROM entity WHERE type = ? AND curie >= ? AND curie < ? ORDER BY curie"

@@ -4,6 +4,7 @@ import asyncio
 import gzip
 import hashlib
 import ipaddress
+import logging
 import socket
 import subprocess
 import xml.etree.ElementTree as ET
@@ -243,6 +244,23 @@ def test_import_lines_long_iris_not_kept(monkeypatch: pytest.MonkeyPatch) -> Non
             ntriple(f"<{EX}a>", f"<{EX}{'o' * 300}>"),
             InvalidIRIs(unchecked=f"an IRI longer than 60 bytes, in a line ending '{'o' * 57}> .'"),
             id="long-object",
+        ),
+        pytest.param(
+            ntriple(f"<{EX}{'s' * 37}\\u0041{'s' * 300}>"),  # `A`, valid, so the line read whole passes
+            InvalidIRIs(unchecked=f"an IRI longer than 60 bytes, in a line starting '<{EX}{'s' * 37}\\\\u0'"),
+            id="cut-in-escape",
+        ),
+        pytest.param(
+            f"_:{'b' * 300} <{EX}p> <{EX}o> .",
+            InvalidIRIs(unchecked=f"a line that isn't an N-Triples triple browl can check, starting '_:{'b' * 58}'"),
+            id="long-blank-node",
+        ),
+        pytest.param(
+            f'<{EX}a> <{EX}p> <<( <{EX}s> <{EX}p> "{"x" * 300}" )>> .',
+            InvalidIRIs(
+                unchecked=f"a line that isn't an N-Triples triple browl can check, ending '{'x' * 53}\" )>> .'"
+            ),
+            id="triple-term",
         ),
     ],
 )
@@ -822,13 +840,19 @@ async def test_stage_parse_error(settings: Settings, data_dir: Path) -> None:
         await imports_stage(context, allow_all)
 
 
-async def test_stage_unreadable_import(site: StaticServer, settings: Settings, data_dir: Path) -> None:
-    """Check that an import that can't be parsed is dropped, not loaded."""
+async def test_stage_unreadable_import(
+    site: StaticServer, settings: Settings, data_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Check that an import that can't be parsed is dropped, not loaded, and only its reason's first line logged."""
     bad = site.page("/bad.ttl", "<a> <b> .\n")
     context = JobContext(1, settings, upload=store_upload(data_dir, turtle(f"{EX}o", bad)))
-    await imports_stage(context, allow_all)
+    with caplog.at_level(logging.WARNING, "browl.imports"):
+        await imports_stage(context, allow_all)
     [result] = context.imports
     assert result.dropped and result.reason is not None and result.reason.startswith("parse error")
+    assert "\n" in result.reason  # riot's output, which may echo the import's text
+    [logged] = [record.getMessage() for record in caplog.records if "dropped" in record.getMessage()]
+    assert logged == f"Import {bad} dropped: {result.reason.partition('\n')[0]!r}"
     assert context.import_files == {}
     assert sorted(path.name for path in (data_dir / "uploads" / "1" / "imports").iterdir()) == ["empty-0.ofn"]
 
@@ -999,18 +1023,19 @@ async def test_stage_gzipped(java: None, site: StaticServer, settings: Settings,
     assert [result.reason for result in context.imports] == [None, None]
     imports_dir = upload.parent / "imports"
     assert context.import_files == {rdf: imports_dir / "1.ttl.gz", ofn: imports_dir / "2.ttl"}
-    assert context.triple_counts == {upload: 3, imports_dir / "1.ttl.gz": 1}
+    assert context.triple_counts == {upload: 3, imports_dir / "1.ttl.gz": 1, imports_dir / "2.ttl": 2}
     assert f"<{EX}A>" in (imports_dir / "2.ttl").read_text()
 
 
 @pytest.mark.parametrize("suffix", [".ofn", ".ofn.gz"])
 async def test_ofn_upload_converted(java: None, settings: Settings, data_dir: Path, suffix: str) -> None:
-    """Check that an OFN upload, gzipped or not, is converted to Turtle."""
+    """Check that an OFN upload, gzipped or not, is converted to Turtle, whose triples are counted for the loader."""
     upload = store_upload(data_dir, f"Ontology(<{EX}o>\nDeclaration(Class(<{EX}A>))\n)\n", suffix)
     context = JobContext(1, settings, upload=upload)
     await imports_stage(context)
     assert context.converted == upload.with_name(browl.imports.CONVERTED)
     assert f"<{EX}A>" in context.converted.read_text()
+    assert context.triple_counts == {context.converted: 2}
     assert context.sha256 == {context.converted.name: hashlib.sha256(context.converted.read_bytes()).hexdigest()}
 
 

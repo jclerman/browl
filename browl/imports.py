@@ -222,12 +222,19 @@ class _ImportLines:
         """Check the IRIs at the ends of a line too long to read, which its kept start and end must hold whole."""
         start, end = self._start.decode("utf-8", "replace"), self._end.decode("utf-8", "replace")
         self._start, self._end = b"", b""
-        at_start, at_end = invalid_iris_at_start(start), invalid_iris_at_end(end)
-        if at_start is None:
-            self._not_checked(f"an IRI longer than {KEPT_LINE_BYTES:,} bytes, in a line starting {_shown(start)}")
-        if at_end is None:
-            self._not_checked(f"an IRI longer than {KEPT_LINE_BYTES:,} bytes, in a line ending {_shown(end, end=True)}")
-        self._add_invalid([*(at_start or ()), *(at_end or ())])
+        for text, check, where in (
+            (start, invalid_iris_at_start, f"starting {_shown(start)}"),
+            (end, invalid_iris_at_end, f"ending {_shown(end, end=True)}"),
+        ):
+            try:
+                found = check(text)
+            except RDFSyntaxError:
+                self._not_checked(f"a line that isn't an N-Triples triple browl can check, {where}")
+                continue
+            if found is None:
+                self._not_checked(f"an IRI longer than {KEPT_LINE_BYTES:,} bytes, in a line {where}")
+            else:
+                self._add_invalid(found)
 
     def _check(self, data: bytes) -> None:
         """Check the IRIs in whole lines, exactly in those that may hold one that Turtle doesn't allow (`_SUSPECT`)."""
@@ -679,9 +686,9 @@ async def list_imports(
 ) -> Listing:
     """Return what a document imports; an OFN document is converted to Turtle, which then stands in for it.
 
-    An RDF document's triples are counted too, and `on_count`, if given, called with the count so far. Every IRI is
-    checked by `list_rdf_imports`, in an OFN document's Turtle too, which `riot` reads only for that: the OWLAPI's
-    listing is kept.
+    The triples are counted too, an OFN document's in its Turtle, and `on_count`, if given, called with the count so
+    far. Every IRI is checked by `list_rdf_imports`, in an OFN document's Turtle too, which `riot` reads only for that
+    and the count: the OWLAPI's listing is kept.
 
     Raises:
         StageError: It couldn't be parsed.
@@ -694,7 +701,7 @@ async def list_imports(
     found = await convert_ofn(document.path, converted, settings)
     document.path, document.syntax = converted, FileSyntax.TURTLE
     checked = await list_rdf_imports(converted, FileSyntax.TURTLE, settings, on_count)
-    return replace(found, invalid_iris=checked.invalid_iris)
+    return replace(found, triples=checked.triples, invalid_iris=checked.invalid_iris)
 
 
 class _Closure:
@@ -709,7 +716,7 @@ class _Closure:
     ) -> None:
         self.directory = directory
         self.report = report or (lambda detail, fraction, iri: None)
-        self.counts: dict[Path, int] = {}  # each RDF document's triples, by its file
+        self.counts: dict[Path, int] = {}  # each document's triples, by its file (an OFN document's Turtle)
         self.read = 0  # the imports read so far
         self.settings = settings
         self.client = client
@@ -750,7 +757,8 @@ class _Closure:
             except StageError as error:
                 if document.iri is None:
                     raise
-                logger.warning("Import %s dropped: %s", document.iri, error)
+                # Only the first line, quoted: the rest may be riot's output, echoing the import's text.
+                logger.warning("Import %s dropped: %r", document.iri, str(error).partition("\n")[0])
                 self._drop(document.iri, self.results[document.iri].imported_by, str(error))
                 del self.files[document.iri]
                 for path in {source, document.path}:
