@@ -43,7 +43,7 @@ TREE_OPEN = ("LivingThing", "Animal", "Pet", "Vertebrate", "Mammal")
 """The classes open in the tree's screenshot: pet shows the class the reasoner placed under it."""
 API_ENTITY = "/_browl/api/v1/entity"
 """The operation open in the API docs' screenshot."""
-API_DOCS_VIEWPORT: ViewportSize = {"width": 1280, "height": 1000}
+API_DOCS_VIEWPORT: ViewportSize = {"width": 1280, "height": 1170}
 """Taller than `VIEWPORT`, so the API docs' screenshot shows the open operation's parameter under the docs' title."""
 TOKEN_LABELS = ("notebook", "ci")
 """The API tokens the script creates, the first shown as just created, then both listed."""
