@@ -6,11 +6,16 @@
 #   [HEAP=1g] [OPTS='-XX:...'] [ENVS='MALLOC_ARENA_MAX=2'] [MEM_LIMIT=1536m] [JETTY=1|<file>] \
 #     research/S-6/run.sh <label> <dataset> <iris>
 # Writes research/S-6/data/<label>.{yml,mem.tsv,run.jsonl,gc.log,log} and <label>.nmt-<phase>.txt.
+# Another stack than the default Compose project's (research/jena-6.4.0): S6_COMPOSE, the command that runs Compose on
+# it (default `docker compose -f docker-compose.yml`, to which the setting's override is added), S6_CONTAINER its
+# Fuseki container (browl-fuseki-1), S6_NETWORK its network (browl_default), S6_APP_IMAGE the image the load generator
+# runs in (browl-app), S6_JCMD_IMAGE the image jcmd runs from (browl-s6-jcmd; its JDK must match Fuseki's) and S6_DATA
+# where the outputs go (research/S-6/data).
 set -u
 label=$1 dataset=$2 iris=$3
 HERE=research/S-6
-DATA=$HERE/data
-C=browl-fuseki-1
+DATA=${S6_DATA:-$HERE/data}
+C=${S6_CONTAINER:-browl-fuseki-1}
 mkdir -p "$DATA"
 out=$DATA/$label
 
@@ -33,7 +38,7 @@ out=$DATA/$label
     echo "    volumes: [\"$PWD/$JETTY:/opt/fuseki/jetty.xml:ro\"]"
   fi
 } > "$out.yml"
-DC="docker compose -f docker-compose.yml -f $out.yml"
+DC="${S6_COMPOSE:-docker compose -f docker-compose.yml} -f $out.yml"
 
 healthy() {
   for _ in $(seq 120); do
@@ -61,11 +66,12 @@ sample() {
   done
 }
 nmt() {
-  docker run --rm --pid=container:$C browl-s6-jcmd jcmd 1 VM.native_memory summary > "$out.nmt-$1.txt" 2>&1
+  docker run --rm --pid=container:$C "${S6_JCMD_IMAGE:-browl-s6-jcmd}" jcmd 1 VM.native_memory summary > "$out.nmt-$1.txt" 2>&1
 }
 gen() {
-  docker run --rm --network browl_default -v "$PWD/research:/r:ro" -v "$(cd "$(dirname "$iris")" && pwd -P):/iris:ro" \
-    browl-app python "$@"
+  docker run --rm --network "${S6_NETWORK:-browl_default}" -v "$PWD/research:/r:ro" \
+    -v "$(cd "$(dirname "$iris")" && pwd -P):/iris:ro" \
+    "${S6_APP_IMAGE:-browl-app}" python "$@"
 }
 
 : > "$out.mem.tsv"
