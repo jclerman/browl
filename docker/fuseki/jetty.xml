@@ -1,18 +1,14 @@
 <?xml version="1.0"?>
 <!DOCTYPE Configure PUBLIC "-//Jetty//Configure//EN" "https://jetty.org/configure_10_0.dtd">
-<!-- Fuseki's HTTP server, as Fuseki 6.2.0 set it up without a jetty.xml, except for the output buffer. Fuseki's is 5 MB,
-     which Jetty's default buffer pool doesn't keep, so each response allocates a new 5 MB direct buffer, freed only by
-     garbage collection: hundreds of System.gc() calls a minute under load, and a container up to 3.9 GiB with a 1 GB
-     heap (S-6, DESIGN.md §2.4). Here the buffer is 2 MB, from a pool on the connector that keeps buffers that large, as
-     in Jena's fix (apache/jena GH-4084: PR #4088 pools the buffers, commit e923f0043 shrinks them to 2 MB), released in
-     6.3.0. On 6.4.0, Fuseki without this file used the same memory and served as fast (research/jena-6.4.0), so it can
-     go; it stays for now because it also sets the address and port from FUSEKI_HOST and FUSEKI_PORT (below), which
-     Fuseki's own setup takes only as command-line options.
-     With a jetty.xml, Fuseki skips its own thread pool and error handler, so both are set here as Fuseki 6.2.0 set them
-     (6.4.0's own pool starts at 4 threads rather than 2). -->
+<!-- Fuseki's HTTP server, set up as Fuseki 6.4.0 sets it up itself, but for two things: the address and port come
+     from FUSEKI_HOST and FUSEKI_PORT (below), which Fuseki's own setup takes only as command-line options; and the
+     output buffers' pool, on the connector, holds at most 64 MB. That pool is S-6's fix for Fuseki 6.2.0's unpooled 5 MB
+     buffers, which churned direct memory (apache/jena GH-4084, DESIGN.md §2.4); Jena pools them itself since 6.3.0, so
+     this file stays only for the address and port (#319).
+     With a jetty.xml, Fuseki skips its own thread pool and error handler, so both are set here as Fuseki sets them. -->
 <Configure id="Server" class="org.eclipse.jetty.server.Server">
   <Get name="ThreadPool">
-    <Set name="minThreads">2</Set>
+    <Set name="minThreads">4</Set>
     <Set name="maxThreads">20</Set>
   </Get>
   <!-- Fuseki's workaround for Jetty GH-10474: plain-text error responses. -->
@@ -45,7 +41,7 @@
             <Item>
               <New class="org.eclipse.jetty.server.HttpConnectionFactory">
                 <Arg>
-                  <!-- Fuseki's JettyLib.httpConfiguration(), with a 2 MB output buffer instead of 5 MB. -->
+                  <!-- Fuseki's JettyLib.httpConfiguration(): the header sizes and a 2 MB output buffer. -->
                   <New class="org.eclipse.jetty.server.HttpConfiguration">
                     <Set name="requestHeaderSize">524288</Set>
                     <Set name="responseHeaderSize">16384</Set>

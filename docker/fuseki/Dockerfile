@@ -4,6 +4,7 @@
 FROM debian:trixie-20261104-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS base
 
 FROM base AS downloads
+# Jena's release, as the app's (../../Dockerfile, which says where the SHA-512 comes from).
 ARG FUSEKI_VERSION=6.4.0
 ARG FUSEKI_SHA512=ffa1b2253e956f31f08af0dbd5f1f714b50dd4d1a44a2c8a15f559af74e6eefa76c2a338e95d9ca6f4e915db34838eea6ac6d586ddf5f4ee45b6eb5ade38d2ea
 RUN apt-get update \
@@ -32,11 +33,12 @@ COPY shiro.ini jetty.xml /opt/fuseki/
 ENV FUSEKI_BASE=/fuseki
 USER fuseki
 EXPOSE 3030
-# FusekiServerCmd is the only server command with the admin protocol, which comes with the UI; an empty static-content
+# FusekiServerUICmd is the server command with the admin protocol, which comes with the UI; an empty static-content
 # directory (--base) leaves the UI out. On running out of heap, Fuseki exits so the container restarts, instead of
-# carrying on unable to answer queries. jetty.xml sets the address and port, and a pooled output buffer instead of
-# Fuseki 6.2.0's, which churned direct memory (apache/jena GH-4084, fixed in 6.3.0; S-6). Fuseki 6.4.0's own setup does
-# as well (research/jena-6.4.0); jetty.xml stays until the address and port are set another way.
+# carrying on unable to answer queries. jetty.xml sets the address and port, and pools the output buffer as Jena does
+# since 6.3.0 (GH-4084, S-6); it stays only for the address and port (#319). arq:httpServiceAllowed=false turns off
+# SPARQL SERVICE, so no query can make Fuseki send requests elsewhere; browl's queries don't use it.
 CMD ["java", "-XX:+ExitOnOutOfMemoryError", "-cp", "/opt/fuseki/fuseki-server.jar", \
-     "org.apache.jena.fuseki.main.cmds.FusekiServerCmd", \
-     "--jetty=/opt/fuseki/jetty.xml", "--base=/opt/fuseki/no-ui", "--shiro=/opt/fuseki/shiro.ini"]
+     "org.apache.jena.fuseki.main.cmds.FusekiServerUICmd", \
+     "--jetty=/opt/fuseki/jetty.xml", "--base=/opt/fuseki/no-ui", "--shiro=/opt/fuseki/shiro.ini", \
+     "--set=arq:httpServiceAllowed=false"]

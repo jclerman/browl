@@ -4,7 +4,9 @@
 # both (.github/dependabot.yml); it reads only a literal FROM, so not an ARG.
 FROM python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS base
 
-# Pinned downloads, checked against checksums recorded here when the pins were chosen.
+# Pinned downloads, checked against checksums recorded here when the pins were chosen. Jena's SHA-512 is the one Apache
+# publishes beside the release (archive.apache.org/dist/jena/binaries), checked then against the tarball and its
+# signature (Jena's KEYS); Maven Central serves the same bytes but no SHA-512. Fuseki's image pins the same release.
 FROM base AS downloads
 ARG ROBOT_VERSION=v1.9.11
 ARG ROBOT_SHA256=53cd275c8e4c0dad1fc2c1c34174876795cd7d6b6926e1444adcbb0cb3c7ab26
