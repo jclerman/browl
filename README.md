@@ -46,7 +46,7 @@
 | browl/owlapi.py                 |       55 |        0 |    100.00% |           |
 | browl/page\_cache.py            |       57 |        0 |    100.00% |           |
 | browl/pager.py                  |       51 |        0 |    100.00% |           |
-| browl/pages.py                  |      284 |        0 |    100.00% |           |
+| browl/pages.py                  |      301 |        2 |     99.34% |   258-259 |
 | browl/prctl.py                  |       21 |        0 |    100.00% |           |
 | browl/precache/\_\_init\_\_.py  |        0 |        0 |    100.00% |           |
 | browl/precache/axiom\_counts.py |      104 |        2 |     98.08% |     78-79 |
@@ -87,7 +87,7 @@
 | browl/usage\_tab.py             |      340 |        0 |    100.00% |           |
 | browl/usage\_tables.py          |      234 |        0 |    100.00% |           |
 | browl/usages.py                 |      244 |        2 |     99.18% |  290, 366 |
-| **TOTAL**                       | **12881** |   **78** | **99.39%** |           |
+| **TOTAL**                       | **12898** |   **80** | **99.38%** |           |
 
 
 ## Setup coverage badge
