@@ -94,6 +94,16 @@ if curl -fsS --max-time 5 'http://localhost:3030/$/ping'; then
     exit 1
 fi
 
+# Fuseki is only on an internal network, so a SPARQL `SERVICE` request gets nowhere even if allowed. Each check passes
+# only on the error it expects: no name resolves outside the Compose network, and no address is routed.
+check "Check that Fuseki reaches nothing outside the Compose network"
+status=0
+docker compose exec -T fuseki curl -sS --max-time 5 -o /dev/null https://example.org || status=$?
+test "$status" -eq 6
+status=0
+docker compose exec -T fuseki curl -sS --max-time 5 -o /dev/null http://1.1.1.1 || status=$?
+test "$status" -eq 7
+
 # O-9: Fuseki records registered datasets in its volume, so they survive a restart. Registered from the app's
 # container, as the app will register its stores (DESIGN.md §2.4).
 check "Check that a registered dataset survives a Fuseki restart"

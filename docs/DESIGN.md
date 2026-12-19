@@ -765,6 +765,8 @@ The app and Fuseki are separate containers, so this avoids the app restarting Fu
   another container), so Fuseki's port is not published outside the Compose network.
 - Fuseki runs with SPARQL `SERVICE` turned off (`--set=arq:httpServiceAllowed=false`, Jena 6.3.0 and later), so no
   query can make it send requests to other hosts; browl's queries don't use `SERVICE`.
+- Fuseki needs no outbound network either, so in the Compose deployment it is only on an internal network it shares
+  with the app: nothing it sends can leave that network (checked by the stack checks in CI).
 
 Fuseki didn't leak across 60 switches of a small store, each followed by queries: its container's memory levelled off
 at 220–236 MiB after the first 10, with 55 open files and 38 threads at the end. Had it leaked, the fallback was a fixed

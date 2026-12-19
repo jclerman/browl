@@ -34,7 +34,9 @@ against your cluster. Any platform must provide what Compose does:
    once deployed.
 4. **Fuseki reachable from the app only.** In one pod, the app reaches it at `http://localhost:3030`. Set
    `FUSEKI_HOST=127.0.0.1` on Fuseki's container, so it listens only inside the pod, whatever the network plugin; the
-   pod's NetworkPolicy, which admits ingress only to port 8000, is a second line of defense.
+   pod's NetworkPolicy, which admits ingress only to port 8000, is a second line of defense. In the pod, Fuseki
+   shares the app's egress, which Compose denies it; here only its image's setting, which turns SPARQL `SERVICE` off,
+   keeps a query from making outbound requests.
 5. **uid 10001 throughout.** The app writes stores that Fuseki opens and deletes, and the sandbox's socket admits only
    its own user. Set `runAsUser`, `runAsGroup` and `fsGroup` to 10001, so new volumes are writable.
 6. **The jobs volume read-only in the sandbox,** but for its `outbox/` directory, a read-write `subPath` mount, where
