@@ -37,18 +37,23 @@ def parts(label: str) -> tuple[str, str, str]:
     return onto, version, run
 
 
+def text(path: Path) -> str:
+    """A data file's text, from `path` or its gzipped copy `<path>.gz` (the bulky raw files are committed gzipped);
+    empty if neither exists."""
+    if path.exists():
+        return path.read_text()
+    gz = path.with_name(path.name + ".gz")
+    return gzip.decompress(gz.read_bytes()).decode() if gz.exists() else ""
+
+
 def jsonl(name: str) -> list[dict]:
-    path = DATA / name
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
+    return [json.loads(line) for line in text(DATA / name).splitlines() if line.strip()]
 
 
 def mem_samples(name: str) -> list[tuple[float, str, str, float, int]]:
     """time, phase, container, CPU %, anon bytes."""
     out = []
-    path = DATA / name
-    if not path.exists():
-        return out
-    for line in path.read_text().splitlines():
+    for line in text(DATA / name).splitlines():
         f = line.split("\t")
         if len(f) >= 7 and f[4]:
             out.append((float(f[0]), f[1], f[2].removesuffix("-1"), float(f[3]), int(f[4])))
@@ -164,8 +169,7 @@ def pages() -> None:
                 )
         print()
     host = defaultdict(dict)
-    path = DATA / "pages.host.tsv"
-    for line in path.read_text().splitlines() if path.exists() else []:
+    for line in text(DATA / "pages.host.tsv").splitlines():
         _t, label, when, loadavg, gcs = line.split("\t")
         host[label][when] = (loadavg.strip("{} ").split()[0], int(gcs or 0))
     print("### Page runs: host load average and Fuseki's System.gc() calls\n")
@@ -177,15 +181,6 @@ def pages() -> None:
         if "before" in h and "after" in h:
             print(f"| {label} | {h['before'][0]} / {h['after'][0]} | {h['after'][1] - h['before'][1]} |")
     print()
-
-
-def gc_log(root: Path, label: str) -> str:
-    """The run's GC log: S-6's run.sh writes `<label>.gc.log`; the committed copy is gzipped."""
-    if (root / f"{label}.gc.log").exists():
-        return (root / f"{label}.gc.log").read_text()
-    if (root / f"{label}.gc.log.gz").exists():
-        return gzip.decompress((root / f"{label}.gc.log.gz").read_bytes()).decode()
-    return ""
 
 
 def s6() -> None:
@@ -201,7 +196,7 @@ def s6() -> None:
     print("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for label in labels:
         phases: dict[str, list[float]] = defaultdict(list)
-        for line in (root / f"{label}.mem.tsv").read_text().splitlines():
+        for line in text(root / f"{label}.mem.tsv").splitlines():
             f = line.split("\t")
             if len(f) >= 7 and f[3]:
                 phases[f[0]].append(int(f[3]) / MIB)
@@ -210,7 +205,7 @@ def s6() -> None:
             for p in ("idle", "load-1", "load-16", "bulk")
         ]
         run: dict = {}
-        for line in (root / f"{label}.run.jsonl").read_text().splitlines():
+        for line in text(root / f"{label}.run.jsonl").splitlines():
             if line.startswith("{"):
                 d = json.loads(line)
                 if "concurrency" in d:
@@ -220,12 +215,12 @@ def s6() -> None:
         pps = " / ".join(f"{run[c]['pages_per_s']:.0f}" if run.get(c) else "—" for c in ("c1", "c16"))
         bulk = run.get("bulk") or []
         b = ", ".join(f"{x['s']:.0f}" for x in bulk) if run.get("bulk_rc") == 0 and len(bulk) == 2 else "**fail**"
-        gc = gc_log(root, label)
+        gc = text(root / f"{label}.gc.log")
         young = len(re.findall(r"Pause Young \((?:Normal|Concurrent Start|Prepare Mixed)\)", gc))
         mixed = gc.count("Pause Young (Mixed)")
         full = gc.count("Pause Full")
         after = [int(m) for m in re.findall(r"Pause (?:Young|Full) .*?->(\d+)M\(", gc)]
-        nmt = (root / f"{label}.nmt-bulk.txt").read_text() if (root / f"{label}.nmt-bulk.txt").exists() else ""
+        nmt = text(root / f"{label}.nmt-bulk.txt")
         heap = re.search(r"Java Heap \(reserved=\d+KB, committed=(\d+)KB", nmt)
         committed = f"{int(heap[1]) / 1024:,.0f}" if heap else "—"
         print(
