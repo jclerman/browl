@@ -5332,6 +5332,27 @@ def test_column_rows_stick_below_wrapped_heading(page: Page, trees: LiveServer) 
     assert abs(box(column.locator(".tree-row", has=tree_item(page, "Top")))["y"] - top) < 2
 
 
+@pytest.mark.parametrize("size", [WIDE, NARROW], ids=["beside", "above"])
+def test_column_heading_spans_sides(page: Page, trees: LiveServer, size: ViewportSize) -> None:
+    """Check that the column's heading covers its sides, so a long name scrolling under it doesn't show beside it.
+
+    Its surface spans the column's padding box, also as the column scrolls sideways.
+    """
+    page.set_viewport_size(size)
+    page.goto(f"{trees.url}/Big")
+    column = hierarchy_column(page)
+    tree_item(page, "Big").locator("bdi").first.evaluate("(each) => { each.textContent = 'a long name '.repeat(20); }")
+    assert column.evaluate("(each) => each.scrollWidth > each.clientWidth")
+    for scrolled in ("0", "each.scrollWidth"):
+        column.evaluate(f"(each) => {{ each.scrollLeft = {scrolled}; }}")
+        sides = column.evaluate("""(each) => {
+            const inner = each.querySelector("h2").getBoundingClientRect();
+            const left = each.getBoundingClientRect().left + each.clientLeft;
+            return [inner.left - left, left + each.clientWidth - inner.right];
+        }""")
+        assert all(abs(side) < 1 for side in sides), sides
+
+
 def test_hash_entity_column_rows_stick(page: Page, live_server: Callable[[FastAPI], LiveServer]) -> None:
     """Check that the hierarchy column of a page the hash-IRI script moves in has its rows stick below its heading."""
     server = live_server(make_app())
