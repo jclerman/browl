@@ -590,10 +590,14 @@ def test_long_literal_cut() -> None:
     assert rendered(literal(lexical)) == f'<bdi class="value">{lexical[: MAX_LITERAL_CHARS - 1]}…</bdi>'
 
 
-def test_bidi_controls_encoded() -> None:
-    """Check that an IRI's bidirectional-text controls are shown encoded, as a value and as a property's name."""
-    iri = "https://evil.example/\u202emoc.elgoog"
-    shown = "https://evil.example/%E2%80%AEmoc.elgoog"
+@pytest.mark.parametrize("invisible", ["\u202e", "\u200b", "\u00ad", "\ufeff"])
+def test_invisible_encoded(invisible: str) -> None:
+    """Check that an IRI's characters that render as nothing are shown encoded, as a value and as a property's name.
+
+    A bidirectional-text control, a zero-width space, a soft hyphen and a byte-order mark; the `href` is unchanged.
+    """
+    iri = f"https://evil.example/{invisible}moc.elgoog"
+    shown = f"https://evil.example/{urllib.parse.quote(invisible)}moc.elgoog"
     assert rendered(IRIValue(iri=IRI(iri))) == (
         f'<a href="{iri}" rel="nofollow noreferrer"><code dir="ltr">{shown}</code></a>'
     )

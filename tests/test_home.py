@@ -410,6 +410,12 @@ def test_prefixes(annotations: list[str], app: FastAPI, monkeypatch: pytest.Monk
         assert '<dd><code dir="ltr">&lt;x&gt;</code></dd>' in panel
 
 
+def test_namespace_invisible_encoded(annotations: list[str], app: FastAPI) -> None:
+    """Check that a namespace's characters that render as nothing are shown encoded (DESIGN.md §2.9)."""
+    text = page(app, _with_rows(ontology_stage(), "prefix", {"ex": "http://a\u200b.example/"}))
+    assert '<dd><code dir="ltr">http://a%E2%80%8B.example/</code></dd>' in text
+
+
 def test_long_prefix(annotations: list[str], app: FastAPI) -> None:
     """Check that a long prefix name and namespace are cut, as an ontology file's own can be any length."""
     name, namespace = "p" * 300, f"http://example.org/{'n' * 300}/"

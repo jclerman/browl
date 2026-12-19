@@ -1629,8 +1629,8 @@ Header, above the tabs (U-5):
 - The second line, starting where the name starts: the CURIE, if there is one, muted and monospace, then "▸ IRI", a
   `<details>` element, closed at first, whose box shows the full IRI. The CURIE is shown, as it says at once where the
   entity is defined; the full IRI, inline, was too noisy, and it's also in the address bar. The IRI is text, not a
-  link: on a browl site it often resolves to the page it's on. Both are shown with their bidirectional-text controls
-  encoded ([2.9](#29-page-layout)). _(P-14c)_
+  link: on a browl site it often resolves to the page it's on. Both are shown with their characters that render as
+  nothing encoded ([2.9](#29-page-layout)). _(P-14c)_
 - A button beside the CURIE copies it, and one in the IRI's box copies the IRI, as they are (`static/entity-page.js`).
   For a moment a button then says "Copied", or "Couldn't copy" if the browser refuses, in its tooltip and name, and
   the header's status region (`role="status"`) says it to screen readers. The buttons need the script, so the markup
@@ -2942,9 +2942,14 @@ JSON, scripts or unquoted attributes.
   links to themselves; others are shown as text.
 - Labels can be huge, so rendered names are capped in length, with the rest elided.
 - Labels can hold bidirectional-text overrides, so each name is isolated (`<bdi>`, or `dir="auto"`) from the text
-  around it. An IRI shown as text has its bidirectional-text controls percent-encoded (`browl.pages.bidi_encoded`),
-  as `<code dir="ltr">` doesn't isolate it from its own: `https://evil.example/` then U+202E and `moc.elgoog` would
-  read like another host. _(P-16a)_
+  around it. An IRI shown as text has its characters that render as nothing percent-encoded
+  (`browl.pages.visible_iri`), so a link's text can't read as one host while it leads to another. These are Unicode's
+  default-ignorable code points, by the `regex` package's `\p{Default_Ignorable_Code_Point}` rather than a
+  hand-kept list, which would go stale with new Unicode versions. They include zero-width characters, with which
+  `http://a` then U+200B and `.example/` would read as `http://a.example/`, and the soft hyphen. They also include the
+  bidirectional-text controls, which `<code dir="ltr">` doesn't isolate an IRI from: `https://evil.example/` then
+  U+202E and `moc.elgoog` would read like another host. Visible non-ASCII letters are shown as they are, look-alikes
+  included. _(P-16a, P-66)_
 - A page reads the links of the entities it mentions in one query (`browl.links.read_entity_links`), and templates
   render each with one macro (`entity_link` in `templates/links.html`), so every mention looks and behaves the same
   (U-4, U-6). An entity whose URL other IRIs share links to its fallback URL, not to the disambiguation page; an IRI

@@ -92,7 +92,7 @@
         {% for hit in hits %}
         <tr>
           <td><a class="hit" href="{{ hit.link.href }}">{{ hit_text(hit) }}</a></td>
-          <td>{% if hit.id_text is not none %}<code class="hit-id" dir="ltr">{{ hit.id_text | bidi_encoded }}</code>{% endif %}</td>
+          <td>{% if hit.id_text is not none %}<code class="hit-id" dir="ltr">{{ hit.id_text | visible_iri }}</code>{% endif %}</td>
           <td class="hit-property"><bdi>{{ hit.property or "" }}</bdi></td>
           <td class="hit-types">{{ hit.types }}</td>
         </tr>

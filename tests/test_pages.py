@@ -4,6 +4,7 @@ import asyncio
 import re
 import sqlite3
 import threading
+import urllib.parse
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,6 +30,7 @@ from browl.pages import (
     link_root,
     loading_context,
     templates,
+    visible_iri,
 )
 from browl.precache.usage_table import Progress
 from browl.static import IMMUTABLE
@@ -749,3 +751,25 @@ def test_restart_after_interrupted_job(data_dir: Path) -> None:
 def test_fold_hides_more_than_two(fold: Fold) -> None:
     """Check that a fold never hides just one or two items (U-58): it folds only past `most`, after `shown`."""
     assert fold.most - fold.shown >= 2
+
+
+@pytest.mark.parametrize("invisible", ["\u200b", "\u00ad", "\u200c", "\u200d", "\u2060", "\u2064", "\ufeff"])
+def test_visible_iri_invisible(invisible: str) -> None:
+    """Check that `visible_iri` encodes characters that render as nothing (DESIGN.md §2.9)."""
+    assert visible_iri(f"http://a{invisible}.example/") == f"http://a{urllib.parse.quote(invisible)}.example/"
+
+
+@pytest.mark.parametrize(
+    "control", [chr(c) for c in [0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A)]]
+)
+def test_visible_iri_bidi_controls(control: str) -> None:
+    """Check that `visible_iri` still encodes every bidirectional-text control its hand-written class did."""
+    assert visible_iri(f"http://example.org/{control}x") == f"http://example.org/{urllib.parse.quote(control)}x"
+
+
+@pytest.mark.parametrize(
+    "iri", ["http://example.org/café", "http://例え.jp/", "http://example.org/مرحبا", "http://\u0430pple.com/"]
+)
+def test_visible_iri_visible_unchanged(iri: str) -> None:
+    """Check that `visible_iri` leaves visible non-ASCII characters, look-alikes included, as they are."""
+    assert visible_iri(iri) == iri

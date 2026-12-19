@@ -18,6 +18,7 @@ from time import monotonic
 from typing import Any, NamedTuple
 
 import jinja2
+import regex
 from fastapi import APIRouter, HTTPException, status
 from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
@@ -149,8 +150,9 @@ POSITIVE_INTEGER = re.compile(r"[1-9][0-9]{0,8}")
 """A positive integer without a sign or leading zeros, as a paged URL's `offset=` or `page=` gives it, so each page has
 one URL."""
 
-_BIDI_CONTROLS = re.compile("[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
-"""The bidirectional-text controls `bidi_encoded` encodes."""
+_INVISIBLE = regex.compile(r"\p{Default_Ignorable_Code_Point}")
+"""The characters that render as nothing, which `visible_iri` encodes: Unicode's default-ignorable code points, the
+bidirectional-text controls among them."""
 
 
 @dataclass(frozen=True)
@@ -218,18 +220,21 @@ def is_linkable_web_iri(iri: str) -> bool:
     return is_web_iri(iri) and len(iri) <= MAX_IRI_CHARS
 
 
-def bidi_encoded(iri: str) -> str:
-    """Return an IRI with its bidirectional-text controls percent-encoded, so it's shown in the order it's read.
+def visible_iri(iri: str) -> str:
+    """Return an IRI with its characters that render as nothing percent-encoded, so it's shown as it is, in order.
 
-    `<code dir="ltr">` isolates an IRI from the text around it, but not from its own controls, with which
-    `https://evil.example/\u202emoc.elgoog` would read like another host (DESIGN.md §2.9). A browser encodes them in
-    an `href` too.
+    Characters such as U+200B (zero-width space) would hide in it: `http://a\u200b.example/` would read as
+    `http://a.example/` (DESIGN.md §2.9). So would bidirectional-text controls, which `<code dir="ltr">` doesn't isolate
+    an IRI from, as it does from the text around it: with them, `https://evil.example/\u202emoc.elgoog` would read like
+    another host. A browser encodes bidirectional-text controls in an `href` too.
 
     Examples:
-        >>> bidi_encoded("https://evil.example/\u202emoc.elgoog")
+        >>> visible_iri("https://evil.example/\u202emoc.elgoog")
         'https://evil.example/%E2%80%AEmoc.elgoog'
+        >>> visible_iri("http://a\u200b.example/")
+        'http://a%E2%80%8B.example/'
     """
-    return _BIDI_CONTROLS.sub(lambda match: urllib.parse.quote(match.group()), iri)
+    return _INVISIBLE.sub(lambda match: urllib.parse.quote(match.group()), iri)
 
 
 def isolate(text: str) -> str:
@@ -388,7 +393,7 @@ templates = Jinja2Templates(
 )
 templates.env.filters["isolate"] = isolate
 templates.env.filters["cut_text"] = cut_text
-templates.env.filters["bidi_encoded"] = bidi_encoded
+templates.env.filters["visible_iri"] = visible_iri
 templates.env.tests["linkable_web_iri"] = is_linkable_web_iri
 templates.env.globals.update(
     static_url=static_url,
