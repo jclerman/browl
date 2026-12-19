@@ -1241,8 +1241,7 @@ code {
 
 /* A heading too long for the column, such as a punned IRI's "Local hierarchy: Named individual", puts its "Full tree"
    link on a line of its own, so the link always shows; `static/tree.js` then sticks its tree's rows below it.
-   Its surface spans the column's sides, as a long name scrolling under it would show in them, and reaches a little
-   above it, over a device pixel's row a fractional offset (on a phone, say) can leave between it and the clip. */
+   Its surface spans the column's sides (`--card-side`), so a long name scrolling under it can't show beside it. */
 .hierarchy-column h2 {
   position: sticky;
   top: 0;
@@ -1258,7 +1257,6 @@ code {
   font-size: var(--text-base);
   line-height: 1.75rem;
   background: var(--layer);
-  box-shadow: 0 -2px var(--layer);
 }
 
 .hierarchy-full {
