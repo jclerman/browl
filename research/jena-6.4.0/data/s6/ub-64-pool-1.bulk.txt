@@ -1,2 +1,0 @@
-{"query": "dictionary", "s": 0.7, "mb": 12}
-{"query": "edges", "s": 0.3, "mb": 3}

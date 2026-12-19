@@ -37,7 +37,7 @@ in `Dockerfile` (`JENA_VERSION`, the app image's Jena tools: the TDB2 loader) an
     0.5 GiB" budget has less slack than on 6.2.0.
 - **jetty.xml can be dropped on 6.4.0.** Without it (Fuseki's own `--port` setup), with or without browl's 128 MB
   direct-memory cap, Fuseki's memory under 16-client load is the same as with it (351–373 MiB on NCBITaxon, 366–430 MiB
-  on Uberon), it makes no `System.gc()` calls, its direct buffers hold 16 MiB, and it serves pages and bulk queries as
+  on Uberon), it makes no `System.gc()` calls, its direct buffers hold 14–18 MiB, and it serves pages and bulk queries as
   fast. Jena's fix for GH-4084 (6.3.0) does what the jetty.xml did; the 2.6 GiB of churned direct buffers S-6 measured
   on 6.2.0 without it is gone. Keeping `-XX:MaxDirectMemorySize=128m` costs nothing and still bounds direct memory.
 - **Java 25 for Fuseki is a candidate for later, not part of this change**: on 6.4.0 it serves Fuseki's pages and bulk
@@ -129,8 +129,8 @@ in `Dockerfile` (`JENA_VERSION`, the app image's Jena tools: the TDB2 loader) an
 
 ## Results
 
-`summary.py` prints these tables from `data/`, all but the promotion table, which comes from the JFR recordings and
-detailed GC logs (not committed). Memory is MiB; "anon" is the cgroup's anonymous memory, not
+`summary.py` prints these tables from the committed `data/`, all but the promotion table, which comes from the JFR
+recordings and detailed GC logs (not committed). Memory is MiB; "anon" is the cgroup's anonymous memory, not
 `docker stats`, which counts the store's mapped pages (S-6).
 
 ### Loads
@@ -284,7 +284,7 @@ Fuseki (Compose project `browl`) instead. Neither run is reported, and run 1's f
 reruns into fresh files.
 
 - **Idle and under page load the versions are the same**: on NCBITaxon 171–188 MiB idle and 346–386 MiB at 16 clients
-  in every setting and both versions, with direct buffers ("Other" in NMT) at 14–16 MiB. Direct page throughput
+  in every setting and both versions, with direct buffers ("Other" in NMT) at 14–20 MiB. Direct page throughput
   overlaps (6.2.0: 477–534 / 781–847 pages/s at 1 / 16 clients; 6.4.0: 464–495 / 788–800).
 - **Bulk queries**: 6.4.0's peak anon is 1,229–1,308 MiB against 6.2.0's 962–978, and its committed heap after them
   964–1,024 MiB against 653–690; the queries take 38–39 s and 19–20 s against 42–44 s and 18–20 s.
@@ -429,12 +429,15 @@ FUSEKI_IMAGE=browl-jena64j25-fuseki S6_JCMD_IMAGE=browl-s6-jcmd25 $J/s6.sh 64:nc
   64:nc:poolcoh:nc-64j25-poolcoh-1 64:nc:pool:nc-64j25-pool-2 64:nc:poolcoh:nc-64j25-poolcoh-2
 FUSEKI_IMAGE=browl-jena64j25-fuseki $J/page-runs.sh 64:ub:ub-64j25-r1
 
-python3 $J/summary.py
+python3 $J/summary.py --extract   # raw files → data/derived/
+python3 $J/summary.py             # the tables
 ```
 
-`data/` holds the loads (`loads.jsonl`, `load.steps.jsonl`, `load.mem.tsv`), the page runs (`pages.jsonl`,
-`pages.mem.tsv`, `pages.host.tsv`, `warmup.jsonl`), S-6's outputs for each run (`s6/`: memory samples, results, NMT
-summaries, GC log, and the histograms' top 50 classes) and the bulk runs (`bulk/runs.jsonl`, one line per run with every
-figure in its table; each run's query times, memory samples and GC log stay local). The bulky raw files (memory samples,
-NMT summaries, GC logs and `load.steps.jsonl`) are committed gzipped; `summary.py` reads either form. NCBITaxon's entity
-list, Fuseki's request logs, the full histograms and the JFR recordings aren't committed.
+`data/` holds what's committed: the runs' results (loads: `loads.jsonl`; page runs: `pages.jsonl`, `pages.host.tsv`,
+`warmup.jsonl`; S-6: `s6/<label>.run.jsonl`; bulk runs: `bulk/runs.jsonl`), the figures `summary.py --extract` takes
+from the raw files (`derived/`: each load's peak memory per container, each load step's time, each page point's CPU and
+Fuseki's peak memory, and each S-6 run's memory per phase, GC pauses by kind and NMT's committed heap and direct
+buffers), and the class histograms' top 50 classes and heap summaries (`s6/*-hist.*`). The raw files themselves (memory
+samples every 2–3 s, the load jobs' progress records, GC logs, NMT summaries), each run's query output, Fuseki's request
+logs, the full histograms, NCBITaxon's entity list and the JFR recordings aren't committed (`data/.gitignore`); they
+were kept locally.

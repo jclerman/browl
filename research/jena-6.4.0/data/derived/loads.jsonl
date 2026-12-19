@@ -1,0 +1,12 @@
+{"label": "ub-62-1", "peak_anon_bytes": {"app": 1472819200, "sandbox": 49422336, "fuseki": 578654208}}
+{"label": "ub-64-1", "peak_anon_bytes": {"app": 1891401728, "sandbox": 51449856, "fuseki": 553689088}}
+{"label": "ub-62-2", "peak_anon_bytes": {"app": 1328803840, "sandbox": 49418240, "fuseki": 560025600}}
+{"label": "ub-64-2", "peak_anon_bytes": {"app": 1215242240, "sandbox": 51437568, "fuseki": 692682752}}
+{"label": "nc-62-1", "peak_anon_bytes": {"app": 2810736640, "sandbox": 51208192, "fuseki": 1286684672}}
+{"label": "nc-64-1", "peak_anon_bytes": {"app": 2794536960, "sandbox": 51200000, "fuseki": 1316130816}}
+{"label": "nc-62-2", "peak_anon_bytes": {"app": 2816270336, "sandbox": 51392512, "fuseki": 1327616000}}
+{"label": "nc-64-2", "peak_anon_bytes": {"app": 2873536512, "sandbox": 51216384, "fuseki": 1293139968}}
+{"label": "ub-62-3", "peak_anon_bytes": {"fuseki": 602910720, "app": 1263812608, "sandbox": 51462144}}
+{"label": "ub-64-3", "peak_anon_bytes": {"fuseki": 630935552, "app": 1812475904, "sandbox": 49414144}}
+{"label": "ub-62-4", "peak_anon_bytes": {"fuseki": 726011904, "app": 1305939968, "sandbox": 51228672}}
+{"label": "ub-64-4", "peak_anon_bytes": {"fuseki": 657035264, "app": 1327960064, "sandbox": 51200000}}

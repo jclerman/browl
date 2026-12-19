@@ -1,0 +1,156 @@
+{"label": "ub-64-2", "step": "uploading", "s": 0.7599999904632568}
+{"label": "ub-64-2", "step": "imports", "s": 1.25}
+{"label": "ub-64-2", "step": "imports: Parsing the uploaded file", "s": 0.7599999904632568}
+{"label": "ub-64-2", "step": "loading", "s": 1.25}
+{"label": "ub-64-2", "step": "loading: Adding triples", "s": 2.0199999809265137}
+{"label": "ub-64-2", "step": "loading: Writing the primary index", "s": 2.009999990463257}
+{"label": "ub-64-2", "step": "loading: Counting the new store's triples", "s": 0.75}
+{"label": "ub-64-2", "step": "pre-caching", "s": 1.260000228881836}
+{"label": "ub-64-2", "step": "pre-caching: names", "s": 2.009999990463257}
+{"label": "ub-64-2", "step": "pre-caching: annotation_values", "s": 2.0199999809265137}
+{"label": "ub-64-2", "step": "pre-caching: search", "s": 2.009999990463257}
+{"label": "ub-64-2", "step": "pre-caching: hierarchies", "s": 2.009999990463257}
+{"label": "ub-64-2", "step": "pre-caching: owner_map", "s": 10.059999942779541}
+{"label": "ub-64-2", "step": "pre-caching: axiom_counts", "s": 0.5099999904632568}
+{"label": "ub-64-2", "step": "usage table (background, after ready)", "s": 8.319999933242798}
+{"label": "nc-62-1", "step": "uploading", "s": 11.859999895095825}
+{"label": "nc-62-1", "step": "imports", "s": 0.25}
+{"label": "nc-62-1", "step": "imports: Parsing the uploaded file", "s": 25.920000076293945}
+{"label": "nc-62-1", "step": "loading", "s": 2.009999990463257}
+{"label": "nc-62-1", "step": "loading: Adding triples", "s": 2.2699999809265137}
+{"label": "nc-62-1", "step": "loading: Added N of N triples (N%)", "s": 49.72000002861023}
+{"label": "nc-62-1", "step": "loading: Writing the primary index", "s": 2.009999990463257}
+{"label": "nc-62-1", "step": "loading: Indexed N of N triples (N%)", "s": 28.009999990463257}
+{"label": "nc-62-1", "step": "loading: Counting the new store's triples", "s": 4.549999952316284}
+{"label": "nc-62-1", "step": "loading: Opening the new store in Fuseki", "s": 2.0300002098083496}
+{"label": "nc-62-1", "step": "loading: Counting the triples Fuseki serves", "s": 2.009999990463257}
+{"label": "nc-62-1", "step": "pre-caching: Reading the ontology's header", "s": 2.009999990463257}
+{"label": "nc-62-1", "step": "pre-caching: entities", "s": 30.109999895095825}
+{"label": "nc-62-1", "step": "pre-caching: names", "s": 68.26999998092651}
+{"label": "nc-62-1", "step": "pre-caching: members", "s": 2.009999990463257}
+{"label": "nc-62-1", "step": "pre-caching: annotation_values", "s": 146.3199999332428}
+{"label": "nc-62-1", "step": "pre-caching: search", "s": 104.1800000667572}
+{"label": "nc-62-1", "step": "pre-caching: hierarchies", "s": 51.97000002861023}
+{"label": "nc-62-1", "step": "pre-caching: owner_map", "s": 53.38000011444092}
+{"label": "nc-62-1", "step": "pre-caching: axiom_counts", "s": 16.109999895095825}
+{"label": "nc-62-1", "step": "pre-caching: Finishing the database", "s": 0.5099999904632568}
+{"label": "nc-62-1", "step": "usage table (background, after ready)", "s": 293.44000005722046}
+{"label": "nc-64-1", "step": "uploading", "s": 12.619999885559082}
+{"label": "nc-64-1", "step": "imports", "s": 1.5099999904632568}
+{"label": "nc-64-1", "step": "imports: Parsing the uploaded file", "s": 28.210000038146973}
+{"label": "nc-64-1", "step": "loading", "s": 1.7599999904632568}
+{"label": "nc-64-1", "step": "loading: Adding triples", "s": 2.009999990463257}
+{"label": "nc-64-1", "step": "loading: Added N of N triples (N%)", "s": 55.49000000953674}
+{"label": "nc-64-1", "step": "loading: Writing the primary index", "s": 2.009999990463257}
+{"label": "nc-64-1", "step": "loading: Indexed N of N triples (N%)", "s": 23.950000047683716}
+{"label": "nc-64-1", "step": "loading: Counting the new store's triples", "s": 4.7799999713897705}
+{"label": "nc-64-1", "step": "loading: Opening the new store in Fuseki", "s": 2.0199999809265137}
+{"label": "nc-64-1", "step": "loading: Counting the triples Fuseki serves", "s": 2.009999990463257}
+{"label": "nc-64-1", "step": "pre-caching: Reading the ontology's header", "s": 2.009999990463257}
+{"label": "nc-64-1", "step": "pre-caching: entities", "s": 32.24000000953674}
+{"label": "nc-64-1", "step": "pre-caching: names", "s": 64.27999997138977}
+{"label": "nc-64-1", "step": "pre-caching: members", "s": 1.7800002098083496}
+{"label": "nc-64-1", "step": "pre-caching: annotation_values", "s": 158.5699999332428}
+{"label": "nc-64-1", "step": "pre-caching: search", "s": 113.8899998664856}
+{"label": "nc-64-1", "step": "pre-caching: hierarchies", "s": 52.290000200271606}
+{"label": "nc-64-1", "step": "pre-caching: owner_map", "s": 48.669999837875366}
+{"label": "nc-64-1", "step": "pre-caching: axiom_counts", "s": 11.920000076293945}
+{"label": "nc-64-1", "step": "pre-caching: Finishing the database", "s": 1.0}
+{"label": "nc-64-1", "step": "usage table (background, after ready)", "s": 280.37999987602234}
+{"label": "nc-62-2", "step": "uploading", "s": 12.639999866485596}
+{"label": "nc-62-2", "step": "imports", "s": 1.5099999904632568}
+{"label": "nc-62-2", "step": "imports: Parsing the uploaded file", "s": 27.490000009536743}
+{"label": "nc-62-2", "step": "loading", "s": 1.2599999904632568}
+{"label": "nc-62-2", "step": "loading: Adding triples", "s": 1.7599999904632568}
+{"label": "nc-62-2", "step": "loading: Added N of N triples (N%)", "s": 56.0699999332428}
+{"label": "nc-62-2", "step": "loading: Writing the primary index", "s": 2.0}
+{"label": "nc-62-2", "step": "loading: Indexed N of N triples (N%)", "s": 23.930000066757202}
+{"label": "nc-62-2", "step": "loading: Counting the new store's triples", "s": 3.5299999713897705}
+{"label": "nc-62-2", "step": "loading: Opening the new store in Fuseki", "s": 2.009999990463257}
+{"label": "nc-62-2", "step": "loading: Counting the triples Fuseki serves", "s": 2.0199999809265137}
+{"label": "nc-62-2", "step": "pre-caching: Reading the ontology's header", "s": 2.0200002193450928}
+{"label": "nc-62-2", "step": "pre-caching: entities", "s": 30.199999809265137}
+{"label": "nc-62-2", "step": "pre-caching: names", "s": 74.34000015258789}
+{"label": "nc-62-2", "step": "pre-caching: annotation_values", "s": 154.5199999809265}
+{"label": "nc-62-2", "step": "pre-caching: search", "s": 114.1399998664856}
+{"label": "nc-62-2", "step": "pre-caching: hierarchies", "s": 53.99000000953674}
+{"label": "nc-62-2", "step": "pre-caching: owner_map", "s": 48.62000012397766}
+{"label": "nc-62-2", "step": "pre-caching: axiom_counts", "s": 15.950000047683716}
+{"label": "nc-62-2", "step": "pre-caching: Finishing the database", "s": 0.5}
+{"label": "nc-62-2", "step": "usage table (background, after ready)", "s": 303.5499999523163}
+{"label": "nc-64-2", "step": "uploading", "s": 13.370000123977661}
+{"label": "nc-64-2", "step": "imports", "s": 0.75}
+{"label": "nc-64-2", "step": "imports: Parsing the uploaded file", "s": 27.65999984741211}
+{"label": "nc-64-2", "step": "loading", "s": 0.75}
+{"label": "nc-64-2", "step": "loading: Adding triples", "s": 2.009999990463257}
+{"label": "nc-64-2", "step": "loading: Added N of N triples (N%)", "s": 52.62000012397766}
+{"label": "nc-64-2", "step": "loading: Writing the primary index", "s": 2.009999990463257}
+{"label": "nc-64-2", "step": "loading: Indexed N of N triples (N%)", "s": 25.84999990463257}
+{"label": "nc-64-2", "step": "loading: Counting the new store's triples", "s": 3.7699999809265137}
+{"label": "nc-64-2", "step": "loading: Opening the new store in Fuseki", "s": 2.0199999809265137}
+{"label": "nc-64-2", "step": "loading: Counting the triples Fuseki serves", "s": 2.009999990463257}
+{"label": "nc-64-2", "step": "pre-caching: Reading the ontology's header", "s": 2.0199999809265137}
+{"label": "nc-64-2", "step": "pre-caching: entities", "s": 32.22000002861023}
+{"label": "nc-64-2", "step": "pre-caching: names", "s": 62.1800000667572}
+{"label": "nc-64-2", "step": "pre-caching: annotation_values", "s": 146.32999992370605}
+{"label": "nc-64-2", "step": "pre-caching: search", "s": 108.10000014305115}
+{"label": "nc-64-2", "step": "pre-caching: hierarchies", "s": 46.299999952316284}
+{"label": "nc-64-2", "step": "pre-caching: owner_map", "s": 50.769999980926514}
+{"label": "nc-64-2", "step": "pre-caching: axiom_counts", "s": 13.97000002861023}
+{"label": "nc-64-2", "step": "pre-caching: Finishing the database", "s": 1.5099999904632568}
+{"label": "nc-64-2", "step": "usage table (background, after ready)", "s": 286.87999987602234}
+{"label": "ub-62-3", "step": "uploading", "s": 0.5}
+{"label": "ub-62-3", "step": "imports", "s": 1.5099999904632568}
+{"label": "ub-62-3", "step": "imports: Parsing the uploaded file", "s": 0.5}
+{"label": "ub-62-3", "step": "loading", "s": 1.5099999904632568}
+{"label": "ub-62-3", "step": "loading: Added N of N triples (N%)", "s": 2.009999990463257}
+{"label": "ub-62-3", "step": "loading: Writing the primary index", "s": 2.009999990463257}
+{"label": "ub-62-3", "step": "loading: Opening the new store in Fuseki", "s": 0.5}
+{"label": "ub-62-3", "step": "pre-caching", "s": 1.510000228881836}
+{"label": "ub-62-3", "step": "pre-caching: annotation_values", "s": 4.039999961853027}
+{"label": "ub-62-3", "step": "pre-caching: search", "s": 4.039999961853027}
+{"label": "ub-62-3", "step": "pre-caching: owner_map", "s": 10.069999933242798}
+{"label": "ub-62-3", "step": "pre-caching: axiom_counts", "s": 1.2699999809265137}
+{"label": "ub-62-3", "step": "usage table (background, after ready)", "s": 7.809999942779541}
+{"label": "ub-64-3", "step": "uploading", "s": 0.7599999904632568}
+{"label": "ub-64-3", "step": "imports", "s": 1.25}
+{"label": "ub-64-3", "step": "imports: Parsing the uploaded file", "s": 0.5}
+{"label": "ub-64-3", "step": "loading", "s": 1.5099999904632568}
+{"label": "ub-64-3", "step": "loading: Adding triples", "s": 2.0199999809265137}
+{"label": "ub-64-3", "step": "loading: Writing the primary index", "s": 2.0199999809265137}
+{"label": "ub-64-3", "step": "loading: Indexed N of N triples (N%)", "s": 1.760000228881836}
+{"label": "ub-64-3", "step": "pre-caching", "s": 0.25}
+{"label": "ub-64-3", "step": "pre-caching: entities", "s": 2.009999990463257}
+{"label": "ub-64-3", "step": "pre-caching: annotation_values", "s": 2.0199999809265137}
+{"label": "ub-64-3", "step": "pre-caching: search", "s": 4.019999980926514}
+{"label": "ub-64-3", "step": "pre-caching: owner_map", "s": 12.089999914169312}
+{"label": "ub-64-3", "step": "pre-caching: axiom_counts", "s": 0.75}
+{"label": "ub-64-3", "step": "usage table (background, after ready)", "s": 7.819999933242798}
+{"label": "ub-62-4", "step": "uploading", "s": 0.5}
+{"label": "ub-62-4", "step": "imports", "s": 1.5099999904632568}
+{"label": "ub-62-4", "step": "imports: Parsing the uploaded file", "s": 0.5}
+{"label": "ub-62-4", "step": "loading", "s": 1.5099999904632568}
+{"label": "ub-62-4", "step": "loading: Adding triples", "s": 2.009999990463257}
+{"label": "ub-62-4", "step": "loading: Writing the primary index", "s": 2.0199999809265137}
+{"label": "ub-62-4", "step": "loading: Counting the new store's triples", "s": 0.7599999904632568}
+{"label": "ub-62-4", "step": "pre-caching", "s": 1.2599999904632568}
+{"label": "ub-62-4", "step": "pre-caching: names", "s": 2.0199999809265137}
+{"label": "ub-62-4", "step": "pre-caching: annotation_values", "s": 2.0199999809265137}
+{"label": "ub-62-4", "step": "pre-caching: search", "s": 2.0299999713897705}
+{"label": "ub-62-4", "step": "pre-caching: hierarchies", "s": 2.009999990463257}
+{"label": "ub-62-4", "step": "pre-caching: owner_map", "s": 10.09000015258789}
+{"label": "ub-62-4", "step": "pre-caching: axiom_counts", "s": 0.25}
+{"label": "ub-62-4", "step": "usage table (background, after ready)", "s": 9.639999866485596}
+{"label": "ub-64-4", "step": "uploading", "s": 0.7599999904632568}
+{"label": "ub-64-4", "step": "imports", "s": 1.25}
+{"label": "ub-64-4", "step": "imports: Parsing the uploaded file", "s": 0.5099999904632568}
+{"label": "ub-64-4", "step": "loading", "s": 1.5}
+{"label": "ub-64-4", "step": "loading: Writing the primary index", "s": 2.0199999809265137}
+{"label": "ub-64-4", "step": "loading: Finished index SPO", "s": 2.0199999809265137}
+{"label": "ub-64-4", "step": "loading: Counting the triples Fuseki serves", "s": 0.25}
+{"label": "ub-64-4", "step": "pre-caching", "s": 1.7599999904632568}
+{"label": "ub-64-4", "step": "pre-caching: annotation_values", "s": 4.049999952316284}
+{"label": "ub-64-4", "step": "pre-caching: search", "s": 4.0299999713897705}
+{"label": "ub-64-4", "step": "pre-caching: owner_map", "s": 10.080000162124634}
+{"label": "ub-64-4", "step": "pre-caching: axiom_counts", "s": 0.75}
+{"label": "ub-64-4", "step": "usage table (background, after ready)", "s": 8.299999952316284}
