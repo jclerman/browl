@@ -137,10 +137,12 @@
     }
     const iri = new URL(toggle.getAttribute("hx-get"), location.href).searchParams.get("node");
     const url = new URL(toggle.href);
-    const name = toggle.hasAttribute("data-default-open") ? "closed" : "open";
-    const params = [...url.searchParams].filter(([each, value]) => each !== name || value !== iri);
-    if (open === (name === "closed")) {
-      params.splice(params.findLastIndex(([each]) => each === name) + 1, 0, [name, iri]);
+    const byDefault = toggle.hasAttribute("data-default-open");
+    const name = byDefault ? "closed" : "open";
+    const named = byDefault ? open : !open; // whether the link, which toggles the node, names it
+    const params = [...url.searchParams].filter(([param, value]) => param !== name || value !== iri);
+    if (named) {
+      params.splice(params.findLastIndex(([param]) => param === name) + 1, 0, [name, iri]);
     }
     url.search = new URLSearchParams(params).toString();
     toggle.setAttribute("href", url.pathname + url.search + url.hash);

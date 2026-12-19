@@ -4719,6 +4719,21 @@ def test_sole_root_toggle_link_follows_state(page: Page, trees: LiveServer) -> N
     assert query_of(toggle.get_attribute("href") or "") == {"closed": [f"{EX}/p"]}
 
 
+def test_sole_root_opened_from_closed(page: Page, trees: LiveServer) -> None:
+    """Check that the lone root, closed by the URL and opened by fetching its children, gets its `closed=` link."""
+    page.goto(f"{trees.url}{PROPERTY_TREE}?{urllib.parse.urlencode([('closed', f'{EX}/p')])}")
+    root, toggle = tree_item(page, f"{EX}/p"), tree_toggle(page, f"{EX}/p")
+    expect(root).to_have_attribute("aria-expanded", "false")
+    assert query_of(toggle.get_attribute("href") or "") == {}
+    with page.expect_response(re.compile(r"/_browl/tree/object-properties\?node=")):
+        toggle.click()
+    expect(tree_item(page, f"{EX}/q")).to_be_visible()
+    assert query_of(toggle.get_attribute("href") or "") == {"closed": [f"{EX}/p"]}
+    toggle.click()
+    expect(root).to_have_attribute("aria-expanded", "false")
+    assert query_of(toggle.get_attribute("href") or "") == {}
+
+
 @NO_JS
 def test_sole_root_without_javascript(page: Page, trees: LiveServer) -> None:
     """Check that, without JavaScript, the lone root's toggle closes it by `closed=`, and opens it at the plain URL."""
@@ -7333,6 +7348,14 @@ def open_tree(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: p
     page.goto(f"{server.url}/_browl/tree/classes?{TOP_AND_BIG}")
     expect(tree_item(page, kid(0))).to_be_visible()
     expect(page.locator(".tree-row [role=treeitem] s")).to_have_count(2)
+
+
+@scans("tree, lone root")
+def open_lone_root_tree(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the object properties' tree page, whose only root is open by default (P-68)."""
+    server = serve_trees(serve)
+    page.goto(f"{server.url}{PROPERTY_TREE}")
+    expect(tree_item(page, f"{EX}/q")).to_be_visible()
 
 
 @scans("hash IRI")

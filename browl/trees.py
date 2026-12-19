@@ -49,7 +49,10 @@ OPEN_PARAM = "open"
 
 CLOSED_PARAM = "closed"
 """The query parameter, repeated, that names each node open by default that a tree page shows closed, by IRI: a
-hierarchy's root, if it has only one (`default_open`). It wins over `open=`, and names no other node."""
+hierarchy's root, if it has only one (`open_by_default`). It wins over `open=`, and names no other node."""
+
+MAX_CLOSED = 10
+"""The most `closed=` IRIs a page takes from its URL, as at most one node is open by default; the rest are ignored."""
 
 NODE_PARAM = "node"
 """The query parameter that asks for a node's children alone, as an htmx fragment, by its IRI."""
@@ -132,7 +135,7 @@ class ShownNode:
         drawn: For a reference in the hierarchy column to a node drawn elsewhere in it, where: "above" or "below";
             else None.
         refers_to_current: Whether it's such a reference to the node of the page's entity.
-        default_open: Whether it's open by default (`default_open`), so its link to close it names it in `closed=`.
+        default_open: Whether it's open by default (`open_by_default`), so its link to close it names it in `closed=`.
     """
 
     node: TreeNode
@@ -209,7 +212,7 @@ class _Query:
 
     Attributes:
         open: The open nodes' IRIs, in order, each once, at most `MAX_OPEN`.
-        closed: The IRIs of the nodes open by default that are shown closed, each once, at most `MAX_OPEN`.
+        closed: The IRIs of the nodes open by default that are shown closed, each once, at most `MAX_CLOSED`.
         children_of: The IRI of the node whose children are shown from `offset`; None for the roots.
         offset: How many of its children, or of the roots, come before those shown.
         node: The IRI of the node whose children alone are asked for, as a fragment; None for the page, or the roots.
@@ -254,7 +257,7 @@ def _read_query(request: Request) -> _Query | None:
     ):
         return None
     opened = list(dict.fromkeys(request.query_params.getlist(OPEN_PARAM)))[:MAX_OPEN]
-    closed = list(dict.fromkeys(request.query_params.getlist(CLOSED_PARAM)))[:MAX_OPEN]
+    closed = list(dict.fromkeys(request.query_params.getlist(CLOSED_PARAM)))[:MAX_CLOSED]
     return _Query(opened, closed, children_of, number, node, at, siblings_of, before)
 
 
@@ -282,7 +285,7 @@ class _Builder:
         current: In the hierarchy column, the node of the page's entity, shown open and marked.
         column_above: In the hierarchy column, the IRIs of the nodes above `window`, from a root down along first
             parents, which its links without JS to pages of children open; read when first needed if None.
-        default_open: The nodes open by default (`default_open`), by id and IRI, which links name only in
+        defaults: The nodes open by default (`open_by_default`), by id and IRI, which links name only in
             `closed=`, while closed.
     """
 
@@ -300,7 +303,7 @@ class _Builder:
     column: bool = False
     current: int | None = None
     column_above: list[str] | None = None
-    default_open: dict[int, str] = field(default_factory=dict)
+    defaults: dict[int, str] = field(default_factory=dict)
     _open_at: dict[int, list[str]] = field(default_factory=dict)  # each node shown open: its element ids
     _closing: dict[int, list[str]] = field(default_factory=dict)  # each node shown open: the links' IRIs once closed
     _pages: dict[tuple[int | None, int], ChildPage] = field(default_factory=dict)
@@ -388,7 +391,7 @@ class _Builder:
             else:  # it, or the page, has no room: only it and the nodes above it open, so it fits
                 toggle = self._toggle_link([*path, node.link.iri], item.id)
             load = fragment_link(self.request, self.page_path, node, item.id, path)
-            default = node.id in self.default_open
+            default = node.id in self.defaults
             nodes.append(ShownNode(node, item.id, toggle, load, children, default_open=default))
         page = shown.page
         if self.column:
@@ -461,8 +464,8 @@ class _Builder:
 
     def _page_link(self, opened: list[str], anchor: str | None, children_of: str | None, offset: int) -> str:
         """Return a link to the tree page with these nodes open, and the rest closed (`page_link`)."""
-        defaults = self.default_open.values()
-        return page_link(self.request, self.page_path, opened, anchor, children_of, offset, default_open=defaults)
+        defaults = self.defaults.values()
+        return page_link(self.request, self.page_path, opened, anchor, children_of, offset, default_iris=defaults)
 
 
 def page_link(
@@ -473,7 +476,7 @@ def page_link(
     children_of: str | None,
     offset: int,
     *,
-    default_open: Collection[str] = (),
+    default_iris: Collection[str] = (),
 ) -> str:
     """Return a link to the tree page with these nodes open, at an element, showing a page of a node's children.
 
@@ -484,11 +487,11 @@ def page_link(
         anchor: The element id to scroll to; None for the top.
         children_of: The IRI of the node whose children it shows from `offset`; None for the roots.
         offset: How many of its children, or of the roots, come before those shown.
-        default_open: The IRIs of the nodes open by default (`default_open`): left out of `open=`, and named in
+        default_iris: The IRIs of the nodes open by default (`open_by_default`): left out of `open=`, and named in
             `closed=` if `opened` leaves them out.
     """
-    params = [(OPEN_PARAM, iri) for iri in opened if iri not in default_open]
-    params += [(CLOSED_PARAM, iri) for iri in default_open if iri not in opened]
+    params = [(OPEN_PARAM, iri) for iri in opened if iri not in default_iris]
+    params += [(CLOSED_PARAM, iri) for iri in default_iris if iri not in opened]
     if offset and children_of is not None:
         params.append((CHILDREN_OF_PARAM, children_of))
     if offset:
@@ -530,8 +533,8 @@ def fragment_link(
     return href(request, with_query(page_path, params))
 
 
-def default_open(connection: sqlite3.Connection, hierarchy: EntityType) -> dict[int, str]:
-    """Return the nodes a tree page shows open unless `closed=` names them, by id and IRI: its root, if it has one only.
+def open_by_default(connection: sqlite3.Connection, hierarchy: EntityType) -> dict[int, str]:
+    """Return the nodes a tree page shows open unless `closed=` names them, by id and IRI: its root, if it has only one.
 
     A lone root's children are what a reader wants to see first, e.g. RadLex's.
     """
@@ -664,7 +667,7 @@ async def tree_page(request: Request, slug: str) -> Response:
                 known.setdefault(ids[iri], iri)
         chars = _link_chars([*known.values(), *([] if query.node is None else [query.node])])
         column = query.at is not None and is_column_id(query.at)
-        defaults = {} if column else default_open(connection, hierarchy)  # the column opens its own
+        defaults = {} if column else open_by_default(connection, hierarchy)  # the column opens its own
         closed = {ids[iri] for iri in query.closed if ids.get(iri) in defaults}
         opens = (set(known) | set(defaults)) - closed | ({current} if current is not None else set())
         builder = _Builder(
@@ -678,7 +681,7 @@ async def tree_page(request: Request, slug: str) -> Response:
             chars,
             column=column,
             current=current,
-            default_open=defaults,
+            defaults=defaults,
         )
         parent = None if window is None else read_node(connection, hierarchy, window, prefix, link_root(request.scope))
         if query.offset or query.before:  # checked before any page is read

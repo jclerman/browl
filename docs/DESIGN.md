@@ -2708,8 +2708,9 @@ too (P-38), and the JSON API's (P-33).
   paging links are `rel="nofollow"`, and a tree page with a query is marked `noindex`.
 - **A lone root opens by default** (P-68): a hierarchy with only one root, such as RadLex's classes, shows it open,
   with its children, even at the plain URL, so a bookmark or a link shows them too. As the plain URL is taken, the
-  root's link to close it names it in `closed=`; links leave it out of `open=`, and drop `closed=` once it's open.
-  `closed=` wins over `open=`, and is ignored for any other node. The hierarchy column has no such default.
+  root's link to close it names it in `closed=`; the tree page's links leave it out of `open=`, and drop `closed=`
+  once it's open. `closed=` wins over `open=`, and is ignored for any other node; a URL's first 10 count
+  (`MAX_CLOSED`). The hierarchy column has no such default.
 - **Limits**, so one request stays cheap: a URL's first 100 open nodes (`MAX_OPEN`); about 5,000 nodes shown
   (`MAX_SHOWN`), as a node under several open parents opens under each; links naming open nodes in about 2 M
   characters in all (`MAX_LINK_CHARS`), as each toggle names them all; and reads sorting about 100,000 children in

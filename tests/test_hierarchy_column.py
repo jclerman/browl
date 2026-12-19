@@ -267,6 +267,17 @@ def test_property(client: TestClient) -> None:
     assert Tree(found.trees[0]).items[0].id == "ho-0"
 
 
+def test_lone_root_no_default(client: TestClient) -> None:
+    """Check that the column, and its fragments, don't treat a hierarchy's lone root as open by default (P-68)."""
+    found = column(client, "/q")
+    root = Tree(found.trees[0]).items[0]
+    fragment = client.get(root.load or "")
+    assert fragment.status_code == 200
+    for text in (found.html, fragment.text):
+        assert "data-default-open" not in text
+        assert "closed=" not in text
+
+
 def test_punned(app: FastAPI) -> None:
     """Check that a punned IRI gets a tree for each hierarchy it's in, in the navigation bar's order, each named."""
     entities = [(ex(name), EntityType.CLASS) for name in ("Top", "pun")]
