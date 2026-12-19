@@ -102,8 +102,9 @@ authlib = "^1.9.10"
 itsdangerous = "^2.2.0"
 joserfc = "^1.8.0"
 docstring-parser = "^0.18.0"
+idna = "^3.22"
 click = "^8.5.1"
-regex = "^2026.12.10"
+regex = "^2026.12.19"
 
 [tool.poetry.group.dev.dependencies]
 mypy = "^2.4.1"

@@ -286,6 +286,20 @@ def test_special_path_shared(special_client: TestClient, path: str) -> None:
         assert f'href="{html.escape(iri_link(iri))}"' in response.text
 
 
+def test_choose_invisible_encoded(app: FastAPI) -> None:
+    """Check that the page choosing between IRIs that share a URL shows their invisible characters encoded (§2.9).
+
+    It's where they're told apart. Their names, here their IRIs, as they have no labels, aren't encoded.
+    """
+    iris = [f"{iri}\u200b" for iri in SHARED_PATH_IRIS]
+    with TestClient(app) as client:
+        run(client, app, [(iri, EntityType.CLASS) for iri in iris])
+        text = client.get("/other.org/s%7Ct%E2%80%8B").text
+    assert "<h1>Choose an entity</h1>" in text
+    for iri in SHARED_PATH_IRIS:
+        assert f"{CODE}{iri}%E2%80%8B</code>" in text
+
+
 def test_special_path_not_escaped_twice(special_client: TestClient) -> None:
     """Check that a request's existing `%7C` isn't escaped again, so `%257C` isn't the URL of an IRI with `|` (#229)."""
     assert special_client.get("/other.org/s%257Ct").status_code == 404
@@ -798,17 +812,19 @@ def test_entity_header(app: FastAPI) -> None:
     assert "CURIE" not in details  # shown on the line itself
 
 
-def test_entity_header_bidi_encoded(app: FastAPI) -> None:
-    """Check that the header shows a CURIE's and an IRI's bidi controls encoded, but copies them as they are.
+@pytest.mark.parametrize("invisible", ["\u202e", "\u200b", "\u00ad", "\ufeff"])
+def test_entity_header_invisible_encoded(app: FastAPI, invisible: str) -> None:
+    """Check that the header shows a CURIE's and an IRI's invisible characters encoded, but copies them as they are.
 
     See DESIGN.md §2.9; review S2.
     """
-    iri, curie = "http://other.org/y\u202e", "oth:y\u202e"
+    encoded = urllib.parse.quote(invisible)
+    iri, curie = f"http://other.org/y{invisible}", f"oth:y{invisible}"
     with TestClient(app) as client:
         run(client, app, [(iri, EntityType.CLASS)], names={iri: ("Why", curie)})
-        text = client.get("/other.org/y%E2%80%AE").text
-    assert '<code class="entity-id" dir="ltr" title="oth:y%E2%80%AE">oth:y%E2%80%AE</code>' in text
-    assert f"<dd>{CODE}http://other.org/y%E2%80%AE</code> " in text
+        text = client.get(f"/other.org/y{encoded}").text
+    assert f'<code class="entity-id" dir="ltr" title="oth:y{encoded}">oth:y{encoded}</code>' in text
+    assert f"<dd>{CODE}http://other.org/y{encoded}</code> " in text
     assert f'data-copy="{curie}"' in text
     assert f'data-copy="{iri}"' in text
 

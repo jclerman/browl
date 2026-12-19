@@ -753,23 +753,58 @@ def test_fold_hides_more_than_two(fold: Fold) -> None:
     assert fold.most - fold.shown >= 2
 
 
-@pytest.mark.parametrize("invisible", ["\u200b", "\u00ad", "\u200c", "\u200d", "\u2060", "\u2064", "\ufeff"])
-def test_visible_iri_invisible(invisible: str) -> None:
-    """Check that `visible_iri` encodes characters that render as nothing (DESIGN.md §2.9)."""
-    assert visible_iri(f"http://a{invisible}.example/") == f"http://a{urllib.parse.quote(invisible)}.example/"
+BIDI_CONTROLS = [chr(c) for c in [0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A)]]
+"""Every bidirectional-text control (DESIGN.md §2.9)."""
+
+INVISIBLE = [
+    *["\u200b", "\u00ad", "\u200c", "\u200d", "\u2060", "\u2064", "\ufeff", "\u180e", "\U000e0041", "\ufe0f"],
+    *["\u0000", "\u0085", "\u2028", "\u2029", "\u0600", "\u00a0", "\u2003", "\u3000", " ", "\ue000", "\U0010ffff"],
+    "\ud800",
+]
+"""Default-ignorables (a tag character and a variation selector among them), controls, format characters, separators,
+private-use, unassigned and surrogate code points."""
+
+
+@pytest.mark.parametrize("invisible", BIDI_CONTROLS + INVISIBLE)
+def test_visible_iri_encodes(invisible: str) -> None:
+    """Check that `visible_iri` encodes invisible characters, every bidirectional-text control included (§2.9)."""
+    encoded = urllib.parse.quote(invisible, errors="surrogatepass")
+    assert visible_iri(f"http://a{invisible}.example/") == f"http://a{encoded}.example/"
 
 
 @pytest.mark.parametrize(
-    "control", [chr(c) for c in [0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A)]]
-)
-def test_visible_iri_bidi_controls(control: str) -> None:
-    """Check that `visible_iri` still encodes every bidirectional-text control its hand-written class did."""
-    assert visible_iri(f"http://example.org/{control}x") == f"http://example.org/{urllib.parse.quote(control)}x"
-
-
-@pytest.mark.parametrize(
-    "iri", ["http://example.org/café", "http://例え.jp/", "http://example.org/مرحبا", "http://\u0430pple.com/"]
+    "iri",
+    [
+        "http://example.org/café",
+        "http://例え.jp/",
+        "http://example.org/مرحبا",
+        "http://\u0430pple.com/",
+        "http://fa.example/\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",  # ZWNJ between joining letters
+        "http://fa.example/\u0645\u06cc\u064b\u200c\u062e",  # and across a transparent mark
+        "http://in.example/\u0915\u094d\u200d\u0937",  # ZWJ after a virama
+        "http://in.example/\u0915\u094d\u200c\u0937",  # ZWNJ after a virama
+    ],
 )
 def test_visible_iri_visible_unchanged(iri: str) -> None:
-    """Check that `visible_iri` leaves visible non-ASCII characters, look-alikes included, as they are."""
+    """Check that `visible_iri` leaves visible non-ASCII characters as they are, look-alikes included.
+
+    So are joiners where IDNA2008 allows them.
+    """
     assert visible_iri(iri) == iri
+
+
+@pytest.mark.parametrize(
+    "iri",
+    [
+        "http://a\u200cb.example/",  # ZWNJ between Latin letters
+        "http://a\u200db.example/",  # ZWJ not after a virama
+        "\u200c\u0645",  # nothing before it
+        "\u0645\u200c",  # nothing after it
+        "\u0627\u200c\u0645",  # Alef doesn't join to the letter after it
+        f"\u0645{'\u064b' * 40}\u200c\u062e",  # its letters further than `_JOINER_CONTEXT`
+    ],
+)
+def test_visible_iri_joiner_out_of_context(iri: str) -> None:
+    """Check that `visible_iri` encodes a joiner IDNA2008 doesn't allow where it is."""
+    assert "\u200c" not in visible_iri(iri) and "\u200d" not in visible_iri(iri)
+    assert "%E2%80%8C" in visible_iri(iri) or "%E2%80%8D" in visible_iri(iri)

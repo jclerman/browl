@@ -15,7 +15,7 @@
 <dl class="frame">
   {% for prefix, namespace in prefixes %}
   <dt><code dir="ltr">{{ prefix | cut_text(MAX_IRI_CHARS) }}:</code></dt>
-  <dd><code dir="ltr">{{ namespace | visible_iri | cut_text(MAX_IRI_CHARS) }}</code></dd>
+  <dd><code dir="ltr">{{ namespace | cut_text(MAX_IRI_CHARS) | visible_iri }}</code></dd>
   {% endfor %}
 </dl>
 {%- endmacro %}

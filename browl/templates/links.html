@@ -19,12 +19,12 @@
 {%- endmacro %}
 
 {# An IRI a page mentions, from `links` (IRI → `browl.links.EntityLink`), by the name `browl.overview.shown_name`
-   gives it: a link to its page if it has one; else text, its characters that render as nothing encoded,
-   cut short if long. #}
+   gives it: a link to its page if it has one; else text, cut short if long, with invisible characters
+   encoded (`visible_iri`). #}
 {% macro named_iri(iri, links, text=none) -%}
 {%- set link = links.get(iri) -%}
 {%- if link is not none and link.href is not none %}{{ entity_link(link) }}
-{%- else %}<code dir="ltr">{{ shown_name(iri, links, text) | visible_iri | cut_text(MAX_IRI_CHARS) }}</code>{% endif -%}
+{%- else %}<code dir="ltr">{{ shown_name(iri, links, text) | cut_text(MAX_IRI_CHARS) | visible_iri }}</code>{% endif -%}
 {%- endmacro %}
 
 {# The name `named_iri` shows for an IRI, as text alone, not a link: for text screen readers read but the page doesn't
@@ -32,15 +32,15 @@
 {% macro named_text(iri, links, text=none) -%}
 {%- set link = links.get(iri) -%}
 {%- if link is not none and link.href is not none %}{{ link_name(link) }}
-{%- else %}<bdi dir="ltr">{{ shown_name(iri, links, text) | visible_iri | cut_text(MAX_IRI_CHARS) }}</bdi>{% endif -%}
+{%- else %}<bdi dir="ltr">{{ shown_name(iri, links, text) | cut_text(MAX_IRI_CHARS) | visible_iri }}</bdi>{% endif -%}
 {%- endmacro %}
 
 {# An IRI with no page here: an `http` or `https` one as a link to itself (DESIGN.md §2.9), without a referrer, unless
    it's too long to show whole, as a cut one could hide where it goes; any other as text, cut short if long. Either
-   way its characters that render as nothing are encoded. #}
+   way invisible characters are encoded (`visible_iri`). #}
 {% macro web_iri(iri) -%}
 {%- if iri is linkable_web_iri %}<a href="{{ iri }}" rel="nofollow noreferrer"><code dir="ltr">{{ iri | visible_iri }}</code></a>
-{%- else %}<code dir="ltr">{{ iri | visible_iri | cut_text(MAX_IRI_CHARS) }}</code>{% endif -%}
+{%- else %}<code dir="ltr">{{ iri | cut_text(MAX_IRI_CHARS) | visible_iri }}</code>{% endif -%}
 {%- endmacro %}
 
 {# The mark of an undeclared annotation property (U-55): by its type in its page's header, and by its name in a tree.

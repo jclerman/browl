@@ -17,6 +17,7 @@ from pathlib import Path
 from time import monotonic
 from typing import Any, NamedTuple
 
+import idna.core
 import jinja2
 import regex
 from fastapi import APIRouter, HTTPException, status
@@ -150,9 +151,15 @@ POSITIVE_INTEGER = re.compile(r"[1-9][0-9]{0,8}")
 """A positive integer without a sign or leading zeros, as a paged URL's `offset=` or `page=` gives it, so each page has
 one URL."""
 
-_INVISIBLE = regex.compile(r"\p{Default_Ignorable_Code_Point}")
-"""The characters that render as nothing, which `visible_iri` encodes: Unicode's default-ignorable code points, the
-bidirectional-text controls among them."""
+_INVISIBLE = regex.compile(r"[\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}\p{Z}\p{Co}\p{Cn}\p{Cs}]")
+"""The characters `visible_iri` encodes, joiners in context aside."""
+
+_JOINERS = "\u200c\u200d"
+"""Zero-width non-joiner and joiner, shown as they are where IDNA2008 allows them (`visible_iri`)."""
+
+_JOINER_CONTEXT = 32
+"""How many characters either side of a joiner IDNA2008's rule is checked over; a joiner further from its letters is
+encoded."""
 
 
 @dataclass(frozen=True)
@@ -221,20 +228,36 @@ def is_linkable_web_iri(iri: str) -> bool:
 
 
 def visible_iri(iri: str) -> str:
-    """Return an IRI with its characters that render as nothing percent-encoded, so it's shown as it is, in order.
+    """Return an IRI, or a CURIE, with its invisible characters percent-encoded, so it reads as what it is.
 
-    Characters such as U+200B (zero-width space) would hide in it: `http://a\u200b.example/` would read as
-    `http://a.example/` (DESIGN.md §2.9). So would bidirectional-text controls, which `<code dir="ltr">` doesn't isolate
-    an IRI from, as it does from the text around it: with them, `https://evil.example/\u202emoc.elgoog` would read like
-    another host. A browser encodes bidirectional-text controls in an `href` too.
+    These are Unicode's default-ignorable code points, which render as nothing, and controls, format characters,
+    separators, private-use, unassigned and surrogate code points (DESIGN.md §2.9). Zero-width joiners and non-joiners
+    are left as they are where IDNA2008's CONTEXTJ rule (RFC 5892) allows them, as in Indic and Persian words. A
+    browser encodes bidirectional-text controls in an `href` too.
 
     Examples:
         >>> visible_iri("https://evil.example/\u202emoc.elgoog")
         'https://evil.example/%E2%80%AEmoc.elgoog'
         >>> visible_iri("http://a\u200b.example/")
         'http://a%E2%80%8B.example/'
+        >>> visible_iri("http://fa.example/\u0645\u06cc\u200c\u062e") == "http://fa.example/\u0645\u06cc\u200c\u062e"
+        True
     """
-    return _INVISIBLE.sub(lambda match: urllib.parse.quote(match.group()), iri)
+    return _INVISIBLE.sub(_shown, iri)
+
+
+def _shown(match: regex.Match[str]) -> str:
+    """Return an invisible character as `visible_iri` shows it: encoded, unless it's a joiner IDNA2008 allows."""
+    char, pos = match.group(), match.start()
+    if char in _JOINERS:
+        start = max(0, pos - _JOINER_CONTEXT)
+        context = match.string[start : pos + _JOINER_CONTEXT + 1]
+        try:
+            if idna.core.valid_contextj(context, pos - start):
+                return char
+        except ValueError:  # a neighbor unassigned in idna's Unicode version: encode
+            pass
+    return urllib.parse.quote(char, errors="surrogatepass")
 
 
 def isolate(text: str) -> str:
