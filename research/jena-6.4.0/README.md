@@ -98,7 +98,10 @@ in `Dockerfile` (`JENA_VERSION`, the app image's Jena tools: the TDB2 loader) an
   instead of `--jetty`, with browl's 128 MB direct-memory cap) and `default` (Fuseki's own setup and no cap, S-6's
   `default` arm). Two runs per setting on NCBITaxon, interleaved (6.2 pool, 6.4 pool, 6.4 nojetty, 6.4 default, then
   6.2 pool, 6.4 pool, 6.4 nojetty), one on Uberon (two of `default`, below). Emptying the page cache affects the
-  whole VM, so the developer's idle stack also lost its cached pages.
+  whole VM, so the developer's idle stack also lost its cached pages. One run, `ub-64-default-1`, was dropped: it
+  measured the developer's own Fuseki, not a test stack, and recreated that container with its setting (below, after
+  the Fuseki-alone table). `run.sh` now refuses to run unless `S6_COMPOSE` names a Compose project other than
+  `browl`, and `s6.sh` checks its project too.
 - **Heap pressure and what the heap holds**: the `pool` setting with a 768 MiB heap on NCBITaxon, one run per version
   (`pool768` in `s6.sh`); and, in a separate run per version, a class histogram of Fuseki's live objects 20 s into the
   dictionary query ([`hist.sh`](hist.sh); `jcmd GC.class_histogram` forces a full GC first). GC pauses are counted by

@@ -6,16 +6,27 @@
 #   [HEAP=1g] [OPTS='-XX:...'] [ENVS='MALLOC_ARENA_MAX=2'] [MEM_LIMIT=1536m] [JETTY=1|<file>] \
 #     research/S-6/run.sh <label> <dataset> <iris>
 # Writes research/S-6/data/<label>.{yml,mem.tsv,run.jsonl,gc.log,log} and <label>.nmt-<phase>.txt.
-# Another stack than the default Compose project's (research/jena-6.4.0): S6_COMPOSE, the command that runs Compose on
-# it (default `docker compose -f docker-compose.yml`, to which the setting's override is added), S6_CONTAINER its
-# Fuseki container (browl-fuseki-1), S6_NETWORK its network (browl_default), S6_APP_IMAGE the image the load generator
-# runs in (browl-app), S6_JCMD_IMAGE the image jcmd runs from (browl-s6-jcmd; its JDK must match Fuseki's) and S6_DATA
-# where the outputs go (research/S-6/data).
+# It recreates Fuseki, so it runs only on a measurement stack, never the developer's own (Compose project `browl`):
+# S6_COMPOSE is required, the command that runs Compose on that stack (e.g. `docker compose -p browl-s6 -f
+# docker-compose.yml`, or research/jena-6.4.0/stack.sh's), to which the setting's override is added; the project it
+# names must not be `browl`. S6_CONTAINER (its Fuseki container, default <project>-fuseki-1) and S6_NETWORK
+# (<project>_default) must belong to it. S6_APP_IMAGE is the image the load generator runs in (browl-app),
+# S6_JCMD_IMAGE the image jcmd runs from (browl-s6-jcmd; its JDK must match Fuseki's) and S6_DATA where the outputs go
+# (research/S-6/data).
 set -u
 label=$1 dataset=$2 iris=$3
 HERE=research/S-6
 DATA=${S6_DATA:-$HERE/data}
-C=${S6_CONTAINER:-browl-fuseki-1}
+[ -n "${S6_COMPOSE:-}" ] || { echo "run.sh: set S6_COMPOSE to a measurement stack's Compose command" >&2; exit 2; }
+project=$($S6_COMPOSE config --format json 2>/dev/null | python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])') \
+  || project=""
+case $project in
+  "" | browl) echo "run.sh: refusing to run on Compose project '$project'; use a measurement stack" >&2; exit 2 ;;
+esac
+C=${S6_CONTAINER:-$project-fuseki-1}
+NETWORK=${S6_NETWORK:-${project}_default}
+case $C in "$project"-*) ;; *) echo "run.sh: $C isn't in project $project" >&2; exit 2 ;; esac
+[ "$NETWORK" = "${project}_default" ] || { echo "run.sh: $NETWORK isn't project $project's network" >&2; exit 2; }
 mkdir -p "$DATA"
 out=$DATA/$label
 
@@ -38,7 +49,7 @@ out=$DATA/$label
     echo "    volumes: [\"$PWD/$JETTY:/opt/fuseki/jetty.xml:ro\"]"
   fi
 } > "$out.yml"
-DC="${S6_COMPOSE:-docker compose -f docker-compose.yml} -f $out.yml"
+DC="$S6_COMPOSE -f $out.yml"
 
 healthy() {
   for _ in $(seq 120); do
@@ -69,7 +80,7 @@ nmt() {
   docker run --rm --pid=container:$C "${S6_JCMD_IMAGE:-browl-s6-jcmd}" jcmd 1 VM.native_memory summary > "$out.nmt-$1.txt" 2>&1
 }
 gen() {
-  docker run --rm --network "${S6_NETWORK:-browl_default}" -v "$PWD/research:/r:ro" \
+  docker run --rm --network "$NETWORK" -v "$PWD/research:/r:ro" \
     -v "$(cd "$(dirname "$iris")" && pwd -P):/iris:ro" \
     "${S6_APP_IMAGE:-browl-app}" python "$@"
 }

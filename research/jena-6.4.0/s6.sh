@@ -18,6 +18,8 @@ for run in "$@"; do
     [ "$s" = "$v:$onto" ] || "$HERE/stack.sh" "${s%:*}" "${s#*:}" stop >/dev/null 2>&1
   done
   project=browl-j$v-$onto
+  # S-6's run.sh recreates Fuseki: never the developer's own stack (project browl).
+  case $project in browl-j6[24]-ub | browl-j6[24]-nc) ;; *) echo "s6.sh: bad project $project" >&2; exit 2 ;; esac
   "$HERE/stack.sh" "$v" "$onto" stop app >/dev/null 2>&1
   "$HERE/stack.sh" "$v" "$onto" up -d --wait --no-deps fuseki >/dev/null 2>&1
   dataset=$(docker exec "$project-fuseki-1" ls /fuseki/databases | sort -t- -k2 -n | tail -1)
