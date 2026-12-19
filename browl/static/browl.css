@@ -1625,8 +1625,8 @@ a.pager-arrow:focus-visible,
   padding: 0 var(--sp-4) var(--sp-3);
 }
 
-/* Narrower sides than the other cards': the column is narrow, and the hits' table pads its own cells. What sticks in
-   them takes `--card-side` to span them. */
+/* Narrower sides than the other cards': the column is narrow, and the hits' table pads its own cells. `--card-side`
+   names the sides, for what sticks in them to span. */
 .hierarchy-column,
 .results-body {
   --card-side: var(--sp-3);

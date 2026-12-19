@@ -5334,23 +5334,35 @@ def test_column_rows_stick_below_wrapped_heading(page: Page, trees: LiveServer) 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["beside", "above"])
 def test_column_heading_spans_sides(page: Page, trees: LiveServer, size: ViewportSize) -> None:
-    """Check that the column's heading covers its sides, so a long name scrolling under it doesn't show beside it.
+    """Check that each of the column's headings spans its padding box, stuck and scrolled sideways, wrapped or not.
 
-    Its surface spans the column's padding box, also as the column scrolls sideways.
+    So a long name scrolling under one doesn't show beside it. A punned IRI's second heading and tree are copies.
     """
     page.set_viewport_size(size)
     page.goto(f"{trees.url}/Big")
     column = hierarchy_column(page)
     tree_item(page, "Big").locator("bdi").first.evaluate("(each) => { each.textContent = 'a long name '.repeat(20); }")
-    assert column.evaluate("(each) => each.scrollWidth > each.clientWidth")
-    for scrolled in ("0", "each.scrollWidth"):
-        column.evaluate(f"(each) => {{ each.scrollLeft = {scrolled}; }}")
-        sides = column.evaluate("""(each) => {
-            const inner = each.querySelector("h2").getBoundingClientRect();
-            const left = each.getBoundingClientRect().left + each.clientLeft;
-            return [inner.left - left, left + each.clientWidth - inner.right];
-        }""")
-        assert all(abs(side) < 1 for side in sides), sides
+    heading = column.get_by_role("heading").first
+    heading.locator("span").evaluate("(each) => { each.textContent = 'Local hierarchy: Named individual '.repeat(3); }")
+    column.evaluate(
+        "(each) => each.append(each.querySelector('h2').cloneNode(true), each.querySelector('.tree').cloneNode(true))"
+    )
+    assert box(heading)["height"] > 40  # wrapped: the link on a line of its own
+    assert column.evaluate("(each) => each.scrollWidth > each.clientWidth && each.scrollHeight > 2 * each.clientHeight")
+    for down in (0, 0.5, 1):
+        for across in (0, 1):
+            column.evaluate(
+                "(each, [down, across]) => each.scrollTo(across * each.scrollWidth, down * each.scrollHeight)",
+                [down, across],
+            )
+            sides = column.evaluate("""(each) => {
+                const left = each.getBoundingClientRect().left + each.clientLeft, right = left + each.clientWidth;
+                return [...each.querySelectorAll("h2")].map((heading) => {
+                    const edges = heading.getBoundingClientRect();
+                    return [edges.left - left, right - edges.right];
+                });
+            }""")
+            assert all(abs(side) < 1 for pair in sides for side in pair), (down, across, sides)
 
 
 def test_hash_entity_column_rows_stick(page: Page, live_server: Callable[[FastAPI], LiveServer]) -> None:

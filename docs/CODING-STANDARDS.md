@@ -26,8 +26,8 @@ instructions specific to coding agents. Requirements and architecture are in [`D
     says why they, and two regex scans of RDF text, stay.
 - **True by construction.** In new code, make an invariant hold by the code's structure rather than by care: values
   that must agree come from one source (a constant, a CSS custom property, a shared template), so they can't drift.
-  Where existing code would need an invasive refactor for that, a test that guarantees the invariant will do, as #328's
-  tests of what sticky elements cover do.
+  Where existing code would need an invasive refactor for that, a test that guarantees the invariant is an acceptable
+  fallback.
 - **Module constants** go together at the top of the module, after the imports and the logger: public ones first,
   then private ones, each with a docstring or a short comment. Bring an existing module into line when you next change
   its constants.
