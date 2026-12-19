@@ -1037,6 +1037,20 @@ def test_named_hit(hits: list[SearchHit], named: int | None) -> None:
     assert named_hit(hits) == named
 
 
+@pytest.mark.parametrize("invisible", ["\u202e", "\u200b"])
+def test_hit_id_invisible_encoded(app: FastAPI, invisible: str) -> None:
+    """Check that a hit's IRI, shown as its id, has its invisible characters encoded (DESIGN.md §2.9)."""
+    iri = ex(f"zwsp{invisible}thing")
+    stage = derived_stage(
+        [(iri, EntityType.CLASS)],
+        names={iri: ("zwsp thing", None)},
+        annotation_values=[(iri, LABEL, "zwsp thing", "en")],
+    )
+    with loaded(app, stage) as client:
+        hits = results(client, [("q", "zwsp")]).hits
+    assert [hit.id for hit in hits] == [ex(f"zwsp{urllib.parse.quote(invisible)}thing")]
+
+
 def test_deprecated_struck_through(app: FastAPI) -> None:
     """Check that a deprecated entity's name is struck through in the results and suggestions, with a text equivalent.
 

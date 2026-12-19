@@ -300,7 +300,8 @@ Tooling and code conventions are in [`CODING-STANDARDS.md`](CODING-STANDARDS.md)
     handle or global state, so it runs in a worker, as `entity_axioms` and `usage_axioms` do; give its request and
     reply models to `browl.render_worker`.
   - Keep work that grows with ontology content in those functions, not in templates or route code, and keep it
-    linear-time. Templates only render the models' tokens, and no regex runs over ontology text (2.8).
+    linear-time. Templates only render the models' tokens, and no regex parses ontology text (2.8): one only finds
+    characters to encode (`visible_iri`, 2.9).
   - Reach Java only in a worker, through a `browl.render.Renderer`.
 - **Owlready2 is not used.** _(Q6)_
 
@@ -1629,8 +1630,8 @@ Header, above the tabs (U-5):
 - The second line, starting where the name starts: the CURIE, if there is one, muted and monospace, then "▸ IRI", a
   `<details>` element, closed at first, whose box shows the full IRI. The CURIE is shown, as it says at once where the
   entity is defined; the full IRI, inline, was too noisy, and it's also in the address bar. The IRI is text, not a
-  link: on a browl site it often resolves to the page it's on. Both are shown with their bidirectional-text controls
-  encoded ([2.9](#29-page-layout)). _(P-14c)_
+  link: on a browl site it often resolves to the page it's on. Both are shown with invisible characters encoded
+  ([2.9](#29-page-layout)). _(P-14c)_
 - A button beside the CURIE copies it, and one in the IRI's box copies the IRI, as they are (`static/entity-page.js`).
   For a moment a button then says "Copied", or "Couldn't copy" if the browser refuses, in its tooltip and name, and
   the header's status region (`role="status"`) says it to screen readers. The buttons need the script, so the markup
@@ -2241,7 +2242,7 @@ blank node, punctuation, other text (a cardinality, a facet such as `>=`), or an
    (<p> some <B>)`, `not (<A>)`), and a data range in a complement unless it's a datatype; an axiom's operands never
    do, so `<A> or <B> SubClassOf <C>` reads as the axiom keywords binding loosest.
 2. The template (`templates/axioms.html`) renders the same tokens as HTML, so spacing and parentheses are decided in
-   one place, and links, literals and keywords come from the tree: no regex runs over ontology text. An IRI token
+   one place, and links, literals and keywords come from the tree: no regex parses ontology text. An IRI token
    with a page becomes its link (`entity_link`, 2.9), labeled with its display name
    ([2.7](#27-display-names)); any other is text, in `<code dir="ltr">`: one in a standard vocabulary (`xsd:`,
    `rdf:`, `rdfs:`, `owl:`), such as a built-in datatype, by its prefixed name (`xsd:integer`), the rest in full. A
@@ -2942,9 +2943,28 @@ JSON, scripts or unquoted attributes.
   links to themselves; others are shown as text.
 - Labels can be huge, so rendered names are capped in length, with the rest elided.
 - Labels can hold bidirectional-text overrides, so each name is isolated (`<bdi>`, or `dir="auto"`) from the text
-  around it. An IRI shown as text has its bidirectional-text controls percent-encoded (`browl.pages.bidi_encoded`),
-  as `<code dir="ltr">` doesn't isolate it from its own: `https://evil.example/` then U+202E and `moc.elgoog` would
-  read like another host. _(P-16a)_
+  around it. _(P-16a)_
+- An IRI shown as text, or a CURIE or namespace, has its invisible characters percent-encoded
+  (`browl.pages.visible_iri`), so a link's text can't read as one host while it leads to another. _(P-16a, P-66)_
+  - **Which:** Unicode's default-ignorable code points, which render as nothing, and controls, format characters,
+    separators (spaces included), private-use, unassigned and surrogate code points: Unicode properties and general
+    categories in the `regex` package, not a hand-kept list, which would go stale with new Unicode versions. They
+    include zero-width characters, with which `http://a` then U+200B and `.example/` would read as
+    `http://a.example/`; line separators and runs of wide spaces, which could push part of an IRI out of view; and
+    bidirectional-text controls, which `<code dir="ltr">` doesn't isolate an IRI from: `https://evil.example/` then
+    U+202E and `moc.elgoog` would read like another host.
+  - **Joiners:** a zero-width non-joiner or joiner (U+200C, U+200D) is shown as it is where IDNA2008's CONTEXTJ rule
+    (RFC 5892, the `idna` package) allows it, as browsers do in host names: after a virama, as in Indic conjuncts, or
+    a non-joiner between joining letters, as in Persian. Elsewhere, such as between Latin letters, it's encoded.
+  - **Trade-off:** other default-ignorables some scripts use, such as variation selectors (emoji, CJK variants) and
+    Mongolian free variation selectors, are encoded: no standard says when they're legitimate, and they're rare in
+    IRIs. Only the shown text changes; the `href` and copy buttons keep the IRI as it is.
+  - **Order:** an IRI is cut to `MAX_IRI_CHARS` before it's encoded, so the limit counts its own characters and no
+    escape is split. A link is shown whole, so its text can be several times longer than the limit.
+  - **Not covered:** visible look-alikes (a Cyrillic "а" in `аpple.com`) are shown as they are. So are names, even one
+    that falls back to a CURIE or IRI ([2.7](#27-display-names)): a name links to browl's own page, is isolated, and
+    a label could say anything anyway. An IRI holding the text `%E2%80%8B` reads the same as one holding U+200B; as
+    `href`s they lead to the same place.
 - A page reads the links of the entities it mentions in one query (`browl.links.read_entity_links`), and templates
   render each with one macro (`entity_link` in `templates/links.html`), so every mention looks and behaves the same
   (U-4, U-6). An entity whose URL other IRIs share links to its fallback URL, not to the disambiguation page; an IRI

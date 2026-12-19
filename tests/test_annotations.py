@@ -590,15 +590,29 @@ def test_long_literal_cut() -> None:
     assert rendered(literal(lexical)) == f'<bdi class="value">{lexical[: MAX_LITERAL_CHARS - 1]}…</bdi>'
 
 
-def test_bidi_controls_encoded() -> None:
-    """Check that an IRI's bidirectional-text controls are shown encoded, as a value and as a property's name."""
-    iri = "https://evil.example/\u202emoc.elgoog"
-    shown = "https://evil.example/%E2%80%AEmoc.elgoog"
-    assert rendered(IRIValue(iri=IRI(iri))) == (
-        f'<a href="{iri}" rel="nofollow noreferrer"><code dir="ltr">{shown}</code></a>'
-    )
+@pytest.mark.parametrize("invisible", ["\u202e", "\u200b", "\u00ad", "\ufeff"])
+def test_invisible_encoded(invisible: str) -> None:
+    """Check that an IRI's invisible characters are shown encoded, wherever an annotation shows it as text.
+
+    As a value, linked or not, as an `xsd:anyURI` literal, and as a property's name; the `href` is unchanged. A
+    bidirectional-text control, a zero-width space, a soft hyphen and a byte-order mark.
+    """
+    encoded = urllib.parse.quote(invisible)
+    iri, shown = f"https://evil.example/{invisible}moc.elgoog", f"https://evil.example/{encoded}moc.elgoog"
+    link = f'<a href="{iri}" rel="nofollow noreferrer"><code dir="ltr">{shown}</code></a>'
+    assert rendered(IRIValue(iri=IRI(iri))) == link
+    assert rendered(uri(iri)) == link
+    assert rendered(IRIValue(iri=IRI(f"urn:a{invisible}b"))) == f'<code dir="ltr">urn:a{encoded}b</code>'
     template = templates.env.from_string('{% from "links.html" import named_iri %}{{ named_iri(iri, {}) }}')
     assert template.render(iri=iri) == f'<code dir="ltr">{shown}</code>'
+
+
+def test_invisible_encoded_after_cut() -> None:
+    """Check that an IRI is cut before it's encoded: one at `MAX_IRI_CHARS` isn't cut, no escape is split (§2.9)."""
+    at_limit = "urn:" + "a" * (MAX_IRI_CHARS - 5) + "\u200b"
+    assert rendered(IRIValue(iri=IRI(at_limit))) == f'<code dir="ltr">{at_limit[:-1]}%E2%80%8B</code>'
+    longer = "urn:" + "a" * (MAX_IRI_CHARS - 6) + "\u200b" + "b" * 10
+    assert rendered(IRIValue(iri=IRI(longer))) == f'<code dir="ltr">{longer[: MAX_IRI_CHARS - 2]}%E2%80%8B…</code>'
 
 
 def group_html(values: Iterable[AnnotationValue]) -> str:

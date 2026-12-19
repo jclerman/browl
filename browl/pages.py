@@ -17,7 +17,9 @@ from pathlib import Path
 from time import monotonic
 from typing import Any, NamedTuple
 
+import idna.core
 import jinja2
+import regex
 from fastapi import APIRouter, HTTPException, status
 from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
@@ -149,8 +151,15 @@ POSITIVE_INTEGER = re.compile(r"[1-9][0-9]{0,8}")
 """A positive integer without a sign or leading zeros, as a paged URL's `offset=` or `page=` gives it, so each page has
 one URL."""
 
-_BIDI_CONTROLS = re.compile("[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
-"""The bidirectional-text controls `bidi_encoded` encodes."""
+_INVISIBLE = regex.compile(r"[\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}\p{Z}\p{Co}\p{Cn}\p{Cs}]")
+"""The characters `visible_iri` encodes, joiners in context aside."""
+
+_JOINERS = "\u200c\u200d"
+"""Zero-width non-joiner and joiner, shown as they are where IDNA2008 allows them (`visible_iri`)."""
+
+_JOINER_CONTEXT = 32
+"""How many characters either side of a joiner IDNA2008's rule is checked over; a joiner further from its letters is
+encoded."""
 
 
 @dataclass(frozen=True)
@@ -218,18 +227,37 @@ def is_linkable_web_iri(iri: str) -> bool:
     return is_web_iri(iri) and len(iri) <= MAX_IRI_CHARS
 
 
-def bidi_encoded(iri: str) -> str:
-    """Return an IRI with its bidirectional-text controls percent-encoded, so it's shown in the order it's read.
+def visible_iri(iri: str) -> str:
+    """Return an IRI, or a CURIE, with its invisible characters percent-encoded, so it reads as what it is.
 
-    `<code dir="ltr">` isolates an IRI from the text around it, but not from its own controls, with which
-    `https://evil.example/\u202emoc.elgoog` would read like another host (DESIGN.md §2.9). A browser encodes them in
-    an `href` too.
+    These are Unicode's default-ignorable code points, which render as nothing, and controls, format characters,
+    separators, private-use, unassigned and surrogate code points (DESIGN.md §2.9). Zero-width joiners and non-joiners
+    are left as they are where IDNA2008's CONTEXTJ rule (RFC 5892) allows them, as in Indic and Persian words. A
+    browser encodes bidirectional-text controls in an `href` too.
 
     Examples:
-        >>> bidi_encoded("https://evil.example/\u202emoc.elgoog")
+        >>> visible_iri("https://evil.example/\u202emoc.elgoog")
         'https://evil.example/%E2%80%AEmoc.elgoog'
+        >>> visible_iri("http://a\u200b.example/")
+        'http://a%E2%80%8B.example/'
+        >>> visible_iri("http://fa.example/\u0645\u06cc\u200c\u062e") == "http://fa.example/\u0645\u06cc\u200c\u062e"
+        True
     """
-    return _BIDI_CONTROLS.sub(lambda match: urllib.parse.quote(match.group()), iri)
+    return _INVISIBLE.sub(_shown, iri)
+
+
+def _shown(match: regex.Match[str]) -> str:
+    """Return an invisible character as `visible_iri` shows it: encoded, unless it's a joiner IDNA2008 allows."""
+    char, pos = match.group(), match.start()
+    if char in _JOINERS:
+        start = max(0, pos - _JOINER_CONTEXT)
+        context = match.string[start : pos + _JOINER_CONTEXT + 1]
+        try:
+            if idna.core.valid_contextj(context, pos - start):
+                return char
+        except ValueError:  # a neighbor unassigned in idna's Unicode version: encode
+            pass
+    return urllib.parse.quote(char, errors="surrogatepass")
 
 
 def isolate(text: str) -> str:
@@ -388,7 +416,7 @@ templates = Jinja2Templates(
 )
 templates.env.filters["isolate"] = isolate
 templates.env.filters["cut_text"] = cut_text
-templates.env.filters["bidi_encoded"] = bidi_encoded
+templates.env.filters["visible_iri"] = visible_iri
 templates.env.tests["linkable_web_iri"] = is_linkable_web_iri
 templates.env.globals.update(
     static_url=static_url,

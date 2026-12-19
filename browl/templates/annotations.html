@@ -3,8 +3,8 @@
 {# An annotation's value (`browl.annotations.IRIValue` or `LiteralValue`), from `links`. One shown as an IRI
    (`browl.overview.shown_iri`: an IRI value, or an `xsd:anyURI` literal that would be a link, P-58) is a link to its
    page if it has one; else an `http` or `https` one is a link to itself (DESIGN.md §2.9), without a referrer, unless
-   it's too long to show whole, as a cut one could hide where it goes; any other is text, its bidirectional-text
-   controls encoded. The IRI `mark`, the page's entity, is highlighted if it's an IRI value: a literal isn't a
+   it's too long to show whole, as a cut one could hide where it goes; any other is text, with invisible characters
+   encoded (`visible_iri`). The IRI `mark`, the page's entity, is highlighted if it's an IRI value: a literal isn't a
    reference to it. Any other literal is isolated from the text around it, in its language and base direction, cut
    short if long, with its language tag small and muted. #}
 {% macro annotation_value(value, links, mark=none) -%}

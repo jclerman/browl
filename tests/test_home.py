@@ -5,6 +5,7 @@ import dataclasses
 import logging
 import re
 import sqlite3
+import urllib.parse
 from collections.abc import Callable, Iterator, Mapping
 from typing import TypedDict, Unpack
 
@@ -408,6 +409,13 @@ def test_prefixes(annotations: list[str], app: FastAPI, monkeypatch: pytest.Monk
         assert '<p class="note">And 3 more.</p>' in panel
     else:
         assert '<dd><code dir="ltr">&lt;x&gt;</code></dd>' in panel
+
+
+@pytest.mark.parametrize("invisible", ["\u202e", "\u200b", "\u00ad", "\ufeff"])
+def test_namespace_invisible_encoded(annotations: list[str], app: FastAPI, invisible: str) -> None:
+    """Check that a namespace's invisible characters are shown encoded (DESIGN.md §2.9)."""
+    text = page(app, _with_rows(ontology_stage(), "prefix", {"ex": f"http://a{invisible}.example/"}))
+    assert f'<dd><code dir="ltr">http://a{urllib.parse.quote(invisible)}.example/</code></dd>' in text
 
 
 def test_long_prefix(annotations: list[str], app: FastAPI) -> None:

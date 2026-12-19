@@ -124,6 +124,12 @@ def test_named_text_deprecated() -> None:
     assert text == '<s><bdi>A</bdi></s><span class="visually-hidden"> (deprecated)</span>'
 
 
+def test_named_text_invisible_encoded() -> None:
+    """Check that the text screen readers read for an IRI with no page shows its invisible characters encoded."""
+    macro = templates.env.from_string('{% from "links.html" import named_text %}{{ named_text(iri, {}) }}')
+    assert macro.render(iri="http://a\u200b.example/") == '<bdi dir="ltr">http://a%E2%80%8B.example/</bdi>'
+
+
 def test_read_entity_links_deprecated(connection: sqlite3.Connection) -> None:
     """Check that a deprecated IRI's link says so, for each of its types, as deprecation is per IRI; others' don't."""
     mark_deprecated(["http://example.org/a", "http://nowhere.org/e"], connection)
