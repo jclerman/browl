@@ -11,7 +11,7 @@ in `Dockerfile` (`JENA_VERSION`, the app image's Jena tools: the TDB2 loader) an
 
 - **No change in what browl does with Fuseki.** Loads, page throughput and latency, and Fuseki's memory at idle and
   under page load are the same on 6.2.0 and 6.4.0 within the run-to-run spread, on Uberon and NCBITaxon, with no
-  errors, no OOM and no `System.gc()` calls.
+  errors and no OOM, and no `System.gc()` calls under page load (each load had 0 or 1, on both versions).
   - Loads: NCBITaxon, upload to ready 606–629 s (6.2.0) against 597–623 s (6.4.0), and every step within about 10%:
     the TDB2 loader (`tdb2.tdbloader`, from the app image's Jena) 92–93 s against 91–94 s, registering the store about
     2 s, and each pre-caching hook's bulk queries. Uberon, 29–33 s against 29–31 s. The stores are the same size.
@@ -51,7 +51,8 @@ in `Dockerfile` (`JENA_VERSION`, the app image's Jena tools: the TDB2 loader) an
 - Measured 2026-12-18, 12:55–17:12 Pacific. The host was busy throughout: its load average (`sysctl vm.loadavg`,
   recorded before and after each run) was 3.7–16.8, mostly 6–12, from backups (Arq), Spotlight and media analysis, the
   IDE and browsers. The developer's own browl stack (Compose project `browl`) ran alongside, idle (under 1% CPU in
-  `docker stats`), and was left untouched.
+  `docker stats`). One S-6 run recreated and measured its Fuseki by mistake (below, after the Fuseki-alone table);
+  that run is dropped, and the container was restored afterwards.
 - Images: built from clean exports of each commit (`git archive`), as P-21 did, so the checkout's edits couldn't leak
   in: `browl-jena62-*` (version 0.2.1.post21.dev0+ge1471b5) and `browl-jena64-*` (0.2.1.post22.dev0+gc7de7b6). Their
   Jena was checked: Fuseki reports 6.2.0 and 6.4.0, and the app images' `/opt/jena/lib` holds `jena-tdb2-6.2.0.jar` and
@@ -89,9 +90,10 @@ in `Dockerfile` (`JENA_VERSION`, the app image's Jena tools: the TDB2 loader) an
   built at load (pre-caching), so they reach Fuseki only through the load's bulk queries; an individual's tree
   queries its types. So P-21's two page kinds cover what browl asks of Fuseki per request, and the loads cover the bulk
   queries.
-- **Fuseki's memory** ([`s6.sh`](s6.sh)): S-6's `run.sh`, run on these stacks (its new `S6_*` variables; its defaults
-  are unchanged) with the app stopped: the VM's page cache emptied, Fuseki recreated with the setting, then idle,
-  P-3's four queries per page from 1 and 16 clients (60 s each), and S-4's two bulk queries (the name dictionary and
+- **Fuseki's memory** ([`s6.sh`](s6.sh)): S-6's `run.sh`, run on these stacks through its new `S6_*` variables
+  (which it now requires; see below) with the app stopped: the VM's page cache emptied, Fuseki recreated with the
+  setting, then idle, P-3's four queries per page from 1 and 16 clients (60 s each), and S-4's two bulk queries (the
+  name dictionary and
   all named subclass edges), with cgroup memory sampled every second or so, NMT summaries (idle, 45 s into the 16-client
   load, after the bulk queries) and the GC log's `System.gc()` count. Settings: `pool` (browl's: jetty.xml,
   `-XX:MaxDirectMemorySize=128m`) on both versions; on 6.4.0 only, `nojetty` (Fuseki's own server setup, `--port`
@@ -348,7 +350,11 @@ outside the repo):
   live data (about 290 MB) fits in 384 MiB on both; the floor wasn't sought below that.
 - **Caffeine**: with 3.2.4, 6.4.0's bulk peak (835–842 MiB) and largest heap after a pause (384–406 MiB) are 6.2.0's
   (852–898, 382–394), against 1,202–1,231 and 699–706 MiB with its own 3.3.1; the query times and GC counts are the
-  same. Which change in Caffeine 3.3 does this wasn't traced; the allocation sites above point at its write path.
+  same. Which change in Caffeine 3.3 does this wasn't traced; the allocation sites above point at its write path. A
+  likely candidate, untested here, is 3.3.0's new adaptive climber, which sizes the cache's admission window
+  ([ben-manes/caffeine#1995](https://github.com/ben-manes/caffeine/issues/1995)): a window that keeps new entries
+  longer would let more of them survive a young collection before eviction, during a scan-like query that touches
+  each node about once.
 
 ## Reproducing
 
