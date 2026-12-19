@@ -1,10 +1,15 @@
-# Not committed: the NCBITaxon entity list (177 MB, from P-21's entities.py), the logs from S-6's run.sh and bulk.sh
-# (Fuseki's request log is up to 80 MB a run; the GC logs are committed gzipped, <label>.gc.log.gz), and the full
-# class histograms (their top 50 classes are in <label>.histo-top50.txt); and the generated Compose overrides (each
-# run's settings are in its results: <label>.run.jsonl's first line, bulk/runs.jsonl).
+# Not committed: each bulk run's own files (data/bulk/runs.jsonl holds their figures); the NCBITaxon entity list (177
+# MB, from P-21's entities.py), the logs from S-6's run.sh and bulk.sh (Fuseki's request log is up to 80 MB a run; the
+# GC logs are committed gzipped, <label>.gc.log.gz), and the full class histograms (their top 50 classes are in
+# <label>.histo-top50.txt); and the generated Compose overrides (each run's settings are in its results:
+# <label>.run.jsonl's first line, bulk/runs.jsonl).
 ncbitaxon-entities.tsv
 s6/*.log
 s6/*.histo.txt
 bulk/*.log
 s6/*.yml
 bulk/*.yml
+bulk/*.bulk.txt
+bulk/*.anon.txt
+bulk/*.gc.log
+bulk/*.gc.log.gz

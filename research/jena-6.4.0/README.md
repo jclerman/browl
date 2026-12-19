@@ -433,8 +433,8 @@ python3 $J/summary.py
 ```
 
 `data/` holds the loads (`loads.jsonl`, `load.steps.jsonl`, `load.mem.tsv`), the page runs (`pages.jsonl`,
-`pages.mem.tsv`, `pages.host.tsv`, `warmup.jsonl`), S-6's outputs for each run (`s6/`: memory
-samples, results, NMT summaries, GC log, and the histograms' top 50 classes) and the bulk runs (`bulk/`). The bulky
-raw files (memory samples, NMT summaries, GC logs and `load.steps.jsonl`) are committed gzipped; `summary.py` reads
-either form. NCBITaxon's entity list, Fuseki's request logs, the full histograms and the JFR recordings aren't
-committed.
+`pages.mem.tsv`, `pages.host.tsv`, `warmup.jsonl`), S-6's outputs for each run (`s6/`: memory samples, results, NMT
+summaries, GC log, and the histograms' top 50 classes) and the bulk runs (`bulk/runs.jsonl`, one line per run with every
+figure in its table; each run's query times, memory samples and GC log stay local). The bulky raw files (memory samples,
+NMT summaries, GC logs and `load.steps.jsonl`) are committed gzipped; `summary.py` reads either form. NCBITaxon's entity
+list, Fuseki's request logs, the full histograms and the JFR recordings aren't committed.

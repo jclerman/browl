@@ -3,10 +3,9 @@
 # the heap floor, GC detail and JFR (README). Empties the VM's page cache and recreates Fuseki with browl's setting
 # (jetty.xml, -XX:MaxDirectMemorySize=128m) plus HEAP (default 1g), OPTS and, with JFR=1, a flight recording (profile
 # settings) that is copied out when Fuseki stops, to $JFR_DIR (default the scratchpad's; not committed). Writes
-# data/bulk/<label>.{yml,bulk.txt,gc.log,anon.txt} and appends a JSON line to data/bulk/runs.jsonl: the results, whether both
-# queries completed, OOM kills and restarts, the GC log's pauses by kind and largest heap after a pause, and the
-# peak cgroup anon memory. A detailed GC log that OPTS writes to
-# /tmp/gcd.log is copied to $JFR_DIR too.
+# data/bulk/<label>.{yml,bulk.txt,gc.log,anon.txt} (not committed) and appends a JSON line to data/bulk/runs.jsonl: the
+# results, whether both queries completed, OOM kills and restarts, the GC log's pauses by kind and largest heap after a
+# pause, and the peak cgroup anon memory. A detailed GC log that OPTS writes to /tmp/gcd.log is copied to $JFR_DIR too.
 # FUSEKI_IMAGE as stack.sh takes it. Usage (from the repo's root): research/jena-6.4.0/bulk.sh <62|64> <ub|nc> <label>
 set -euo pipefail
 v=$1 onto=$2 label=$3
