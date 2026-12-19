@@ -1,0 +1,5 @@
+{"label": "nc-64-default-1", "dataset": "gen-2", "heap": "1g", "opts": "", "envs": "", "mem_limit": ""}
+{"target": "browl", "name": "gen-2", "concurrency": 1, "pages": 27080, "errors": 0, "pages_per_s": 451.3, "page_ms_p50": 1.8, "page_ms_p95": 3.8, "page_ms_max": 229.8, "call_ms_p50": {"describe": 0.4, "children": 0.4, "ref-count": 0.4, "refs": 0.4}}
+{"target": "browl", "name": "gen-2", "concurrency": 16, "pages": 45414, "errors": 0, "pages_per_s": 756.9, "page_ms_p50": 19.4, "page_ms_p95": 28.5, "page_ms_max": 301.3, "call_ms_p50": {"describe": 4.8, "children": 4.8, "ref-count": 4.8, "refs": 4.8}}
+{"bulk_rc": 0, "bulk": [{"query": "dictionary", "s": 40.8, "mb": 451}, {"query": "edges", "s": 19.6, "mb": 305}]}
+{"oom_killed": false, "restarts": 0, "running": true}

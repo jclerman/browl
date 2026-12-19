@@ -221,11 +221,16 @@ From the repo root, with browl's images built from this branch (`docker compose 
 (`research/P-3/data/iris.txt`, `research/S-5/data/iris-uberon.txt`; see their READMEs). Stop the app
 (`docker compose stop app`); nothing else should run in the Docker VM.
 
+`run.sh` recreates Fuseki, so since research/jena-6.4.0 it refuses to run on the developer's own stack (Compose project
+`browl`): set `S6_COMPOSE` to the Compose command of a separate measurement project holding those stores, e.g.
+`S6_COMPOSE='docker compose -p browl-s6 -f docker-compose.yml'` for the commands below and for `matrix.sh`; its
+container and network then default to that project's.
+
 ```sh
 docker build -f research/S-6/Dockerfile.jcmd -t browl-s6-jcmd research/S-6
 research/S-6/matrix.sh                       # every setting above, about 4.5 min each; or a pattern, e.g. '^nc-mdm'
 python3 research/S-6/summary.py nc-default nc-rec nc-pool ub-default ub-pool     # Markdown tables
-docker compose up -d --force-recreate fuseki # back to the defaults
+$S6_COMPOSE up -d --force-recreate fuseki   # back to the defaults
 ```
 
 Outputs go to `research/S-6/data/`, which isn't committed: for each setting, its Compose override (`.yml`), memory

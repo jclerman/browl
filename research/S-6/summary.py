@@ -4,16 +4,17 @@ Container memory is docker stats' figure (the cgroup's memory less inactive file
 and during page load from 1 and 16 clients, and the max over the whole run (bulk queries included). anon and file are
 the cgroup's, each at its own maximum over the run.
 
-Usage (from the repo root): python3 research/S-6/summary.py <label>...
+Usage (from the repo root): [S6_DATA=<run.sh's outputs>] python3 research/S-6/summary.py <label>...
 """
 
 import json
+import os
 import re
 import statistics
 import sys
 from pathlib import Path
 
-DATA = Path("research/S-6/data")
+DATA = Path(os.environ.get("S6_DATA", "research/S-6/data"))
 NMT = ["Java Heap", "Class", "Thread", "Code", "GC", "Other", "Symbol", "Native Memory Tracking", "Metaspace"]
 
 

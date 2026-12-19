@@ -35,6 +35,10 @@ services:
       SANDBOX_SOCKET: *sandbox-socket
     ports:
       - "${BROWL_PORT:-8000}:8000"
+    # The default network, for its port and to fetch imports; `fuseki`, to reach Fuseki.
+    networks:
+      - default
+      - fuseki
     volumes:
       - data:/data
       # Each job's files, on a volume of their own, which the sandbox shares (DATA_DIR/uploads). One mount of the whole
@@ -56,7 +60,11 @@ services:
 
   fuseki:
     image: ghcr.io/jclerman/browl-fuseki:${BROWL_IMAGE_TAG:-0.0.0}
-    # No published ports: the admin protocol is open to anything that reaches Fuseki (docker/fuseki/shiro.ini).
+    # No published ports: the admin protocol is open to anything that reaches Fuseki (docker/fuseki/shiro.ini). Only on
+    # the internal `fuseki` network, so it reaches nothing but the app: no SPARQL `SERVICE` request gets out (DESIGN.md
+    # §2.4).
+    networks:
+      - fuseki
     environment:
       # The heap: 1g holds NCBITaxon's bulk queries with about 2x headroom; raise it for larger ontologies or large
       # imports. Direct (I/O) buffers are capped above what docker/fuseki/jetty.xml's buffer pool can hold (64 MB) and
@@ -127,6 +135,11 @@ services:
              *sandbox-socket]
       <<: *healthcheck-timing
     restart: unless-stopped
+
+networks:
+  # The app and Fuseki only, with no route out.
+  fuseki:
+    internal: true
 
 volumes:
   # DATA_DIR: the derived database, job state.

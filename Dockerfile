@@ -4,12 +4,14 @@
 # both (.github/dependabot.yml); it reads only a literal FROM, so not an ARG.
 FROM python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS base
 
-# Pinned downloads, checked against checksums recorded here when the pins were chosen.
+# Pinned downloads, checked against checksums recorded here when the pins were chosen. Jena's SHA-512 is the one Apache
+# publishes beside the release (archive.apache.org/dist/jena/binaries), checked then against the tarball and its
+# signature (Jena's KEYS); Maven Central serves the same bytes but no SHA-512. Fuseki's image pins the same release.
 FROM base AS downloads
 ARG ROBOT_VERSION=v1.9.11
 ARG ROBOT_SHA256=53cd275c8e4c0dad1fc2c1c34174876795cd7d6b6926e1444adcbb0cb3c7ab26
-ARG JENA_VERSION=6.2.0
-ARG JENA_SHA512=2b467d2ff940c207aea935e012ecbb0f0ab3e6bf59b3fc4b3fbc6cf9cea11f1428e97882ec078a5ffc57e114e0f5c88ea98c4575e687cc1dd232f99324b7b2a2
+ARG JENA_VERSION=6.4.0
+ARG JENA_SHA512=3b4a22a755b19dea841ee2b7ab59c62d32bd9a458a2fedbda29911b11cb64ed8c4752627448da738497ad902c0068fb81097bb6cbb8ce7a4509dedc02bfefa90
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*

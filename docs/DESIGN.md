@@ -459,7 +459,7 @@ and streams the file within the uploading stage; the remaining stages then run i
 
 The database is the job state's source of truth, so nothing here ties browl to one worker (P-5):
 
-- **Reading:** the site gate and the status route read the state at most once a second per worker (a read costs about
+- **Reading:** the site gate and the status route read the state at most once per second per worker (a read costs about
   0.1 ms in the thread pool, on every request otherwise); a worker's own changes show in its responses at once.
 - **Claiming:** a job starts by taking an exclusive `flock` on `DATA_DIR/job.lock`, without waiting, then recording the
   next generation in one SQLite transaction. The worker running the job holds the lock until the job's end is stored,
@@ -763,6 +763,10 @@ The app and Fuseki are separate containers, so this avoids the app restarting Fu
 - Fuseki records registered datasets in its base directory, on the same volume, so the current one survives restarts.
 - The admin endpoints are open to any client that reaches Fuseki (its default allows only localhost, and the app is
   another container), so Fuseki's port is not published outside the Compose network.
+- Fuseki runs with SPARQL `SERVICE` turned off (`--set=arq:httpServiceAllowed=false`, Jena 6.3.0 and later), so no
+  query can make it send requests to other hosts; browl's queries don't use `SERVICE`.
+- Fuseki needs no outbound network either, so in the Compose deployment it is only on an internal network it shares
+  with the app: nothing it sends can leave that network (checked by the stack checks in CI).
 
 Fuseki didn't leak across 60 switches of a small store, each followed by queries: its container's memory levelled off
 at 220–236 MiB after the first 10, with 55 open files and 38 threads at the end. Had it leaked, the fallback was a fixed
@@ -816,9 +820,9 @@ without a reasoner, as revised in P-8's review (the OWLAPI lists OFN imports; RO
 5. When the ontology has imports, queries that should see them name a dataset that merges every graph
    (`browl.fuseki.UNION_GRAPHS`): the default graphs `urn:x-arq:DefaultGraph` and `urn:x-arq:UnionGraph`, sent as the
    SPARQL Protocol's `default-graph-uri` parameters rather than `FROM` clauses, so the query's text isn't edited (#265).
-   The merge is a set, so a triple that the ontology and an import both state counts once. Without imports, queries
-   name no default graph, so they see the store's own. Fuseki 6.2.0 gives the same results either way, on TDB2 and in
-   memory, for SELECT, CONSTRUCT, DESCRIBE and a bulk query's wrapper (2.14); `tests/test_loading.py` and
+   The merge is a set, so a triple that the ontology and an import both state counts once. Without imports, queries name
+   no default graph, so they see the store's own. Fuseki 6.2.0 and 6.4.0 give the same results either way, on TDB2 and
+   in memory, for SELECT, CONSTRUCT, DESCRIBE and a bulk query's wrapper (2.14); `tests/test_loading.py` and
    `tests/test_precache.py` check it against a real Fuseki.
 
 The job state keeps every import, whether it was loaded (with its triple count) or dropped (with why), and who imports
@@ -916,7 +920,7 @@ container, Fuseki with a 2 GB heap): TDB2 indexes named graphs separately, so a 
 size and load time (5.2 GB and 358 s, against 2.4 GB and 165 s in the default graph); page queries ran at the same speed
 on both. Keeping only the imports in named graphs means an ontology without imports pays nothing. Adding Uberon as an
 import (11 s; the store grew to 3.2 GB), the merge cost about 1 ms per page at one client (median 4.0 against
-2.8 ms) and nothing measurable at 16 (682 against 641 pages a second). An explicit `{ … } UNION { GRAPH ?g { … } }`
+2.8 ms) and nothing measurable at 16 (682 against 641 pages per second). An explicit `{ … } UNION { GRAPH ?g { … } }`
 was no faster, and returns a triple once per graph that states it. Fuseki's alternative, `tdb2:unionDefaultGraph`,
 would put every triple in a named graph and hide the default graph.
 
@@ -928,46 +932,61 @@ for good, as it would fail again on every retry. A render's input is at most `RE
 CONSTRUCTs that fetch it; other CONSTRUCTs are capped at 64 MiB (`CONSTRUCT_MAX_BYTES`), and any result's line at 16 Mi
 characters.
 
-Fuseki's heap defaults to 1 GB (`FUSEKI_HEAP` in `.env`, read by the compose file). Measured in P-3 on NCBITaxon,
-with the bulk pre-caching queries ([2.5](#25-derived-data-pre-caching)) and then page queries from 1 and 16 clients:
-the heap held 430–490 MiB after garbage collection at its peak, during the bulk name-dictionary query, so 1 GB leaves
-about 2× headroom. 512 MB was too tight (constant collection; median page time at 16 clients rose from about 22 to
-92 ms), and at 256 MB the dictionary query ran out of memory. Page throughput didn't differ measurably between 1, 2 and
-4 GB; runs varied more with how much of the store the OS had cached. TDB2's store is memory-mapped, so memory not given
-to the heap caches the store. Raise the heap for ontologies larger than NCBITaxon or with large imports, whose bulk
-queries go through the imports' merge (not measured). On `OutOfMemoryError` Fuseki exits and Compose restarts it; without
-that, it hung after one and answered nothing.
+Fuseki's heap defaults to 1 GB (`FUSEKI_HEAP` in `.env`, read by the compose file). Measured in P-3 on NCBITaxon, with
+the bulk pre-caching queries ([2.5](#25-derived-data-pre-caching)) and then page queries from 1 and 16 clients: the heap
+held 430–490 MiB after garbage collection at its peak, during the bulk name-dictionary query, so 1 GB leaves about 2×
+headroom. 512 MB was too tight (constant collection; median page time at 16 clients rose from about 22 to 92 ms), and at
+256 MB the dictionary query ran out of memory. Page throughput didn't differ measurably between 1, 2 and 4 GB; runs
+varied more with how much of the store the OS had cached. TDB2's store is memory-mapped, so memory not given to the heap
+caches the store. Raise the heap for ontologies larger than NCBITaxon or with large imports, whose bulk queries go
+through the imports' merge (not measured). On `OutOfMemoryError` Fuseki exits and Compose restarts it; without that, it
+hung after one and answered nothing. Remeasured for the move to Jena 6.4.0
+([findings](../research/jena-6.4.0/README.md)): with no page load, the dictionary query holds about 290 MB of live
+objects (after a full collection) on 6.2.0 and 6.4.0 alike, and both bulk queries complete at the same speed with a heap
+as small as 384 MB. P-3's 430–490 MiB is the heap after ordinary collections, which still holds garbage, and the 512 MB
+it found too tight slowed its page queries, not the bulk queries.
 
 **Fuseki's container memory** is the heap plus about 0.5 GiB: plan 1.5 GiB for it at the default heap
-([S-6 findings](../research/S-6/README.md)). Fuseki 6.2.0 sets Jetty's HTTP output buffer to 5 MB, which Jetty's
-buffer pool doesn't keep, so every response allocated a new 5 MB direct buffer that only garbage collection freed
-(Jena's [GH-4084](https://github.com/apache/jena/issues/4084), fixed after 6.2.0). Under page load the JDK called
-`System.gc()` about once per 1 GB of buffers, glibc kept much of the freed memory, and the container grew to 2.6 GiB
-of anonymous memory (3.9 GiB in `docker stats`, with the store's cached pages). Capping the direct buffers alone cost
-up to three quarters of the page throughput. So the Fuseki image starts it with a `jetty.xml` (`docker/fuseki/jetty.xml`)
-that does what Jena's fix does: a 2 MB output buffer, from a buffer pool on the connector that keeps buffers that large
-(at most 64 MB of them). Otherwise it sets up the server as Fuseki does (port, header sizes, thread pool of 2–20, error
-handler). Jetty's default 32 KB buffer, unpooled, measured about the same, but a larger buffer keeps a real error status
-for more of the responses that fail partway ([2.14](#214-risks)). Direct buffers are capped at 128 MB
-(`-XX:MaxDirectMemorySize=128m`), above the pool's 64 MB plus 20 requests' buffers in use; NMT measured 14–21 MiB.
-Should the cap be reached, the request fails with `OutOfMemoryError: Cannot reserve … direct buffer memory`, which
-`-XX:+ExitOnOutOfMemoryError` doesn't catch (Java code throws it, not the JVM), so Fuseki keeps running: S-6 saw this
-with a 64 MB cap and Fuseki's own buffers. On NCBITaxon,
-Fuseki's anonymous memory then stays under 450 MiB under 16-client load and peaks at about 1 GiB during the bulk
-queries (the heap at 650–790 MiB committed, plus about 140 MiB of JVM overhead and pooled buffers). Pages are faster
-than with Fuseki's own setup: 528 and 769 a second at 1 and 16 clients, against 302 and 573. Drop the `jetty.xml` once
-browl moves to a Jena release with the fix, and remeasure.
+([S-6 findings](../research/S-6/README.md)). Fuseki 6.2.0 set Jetty's HTTP output buffer to 5 MB, which Jetty's buffer
+pool doesn't keep, so every response allocated a new 5 MB direct buffer that only garbage collection freed (Jena's
+[GH-4084](https://github.com/apache/jena/issues/4084), fixed in 6.3.0). Under page load the JDK called `System.gc()`
+about once per 1 GB of buffers, glibc kept much of the freed memory, and the container grew to 2.6 GiB of anonymous
+memory (3.9 GiB in `docker stats`, with the store's cached pages). Capping the direct buffers alone cost up to three
+quarters of the page throughput. So the Fuseki image starts it with a `jetty.xml` (`docker/fuseki/jetty.xml`) that does
+what Jena's fix does: a 2 MB output buffer, from a buffer pool on the connector that keeps buffers that large (at most
+64 MB of them). Otherwise it sets up the server as Fuseki does (header sizes, error handler, and a thread pool of 4–20,
+which was 2–20 before 6.4.0), and takes the address and port from `FUSEKI_HOST` and `FUSEKI_PORT`. Jetty's default 32 KB
+buffer, unpooled, measured about the same, but a larger buffer keeps a real error status for more of the responses that
+fail partway ([2.14](#214-risks)). Direct buffers are capped at 128 MB (`-XX:MaxDirectMemorySize=128m`), above the
+pool's 64 MB plus 20 requests' buffers in use; NMT measured 14–21 MiB. Should the cap be reached, the request fails with
+`OutOfMemoryError: Cannot reserve … direct buffer memory`, which `-XX:+ExitOnOutOfMemoryError` doesn't catch (Java code
+throws it, not the JVM), so Fuseki keeps running: S-6 saw this with a 64 MB cap and Fuseki's own buffers. On NCBITaxon,
+Fuseki's anonymous memory then stays under 450 MiB under 16-client load and peaks at about 1 GiB during the bulk queries
+(the heap at 650–790 MiB committed, plus about 140 MiB of JVM overhead and pooled buffers). Pages are faster than with
+Fuseki's own setup: 528 and 769 per second at 1 and 16 clients, against 302 and 573. S-6 measured all of this on Fuseki
+6.2.0.
+
+browl runs Jena and Fuseki 6.4.0 ([findings](../research/jena-6.4.0/README.md)), which loads and serves pages as fast as
+6.2.0, with the same memory idle and under page load. Its own server setup pools 2 MB output buffers too, though without
+the `jetty.xml`'s 64 MB cap on the pool, and measured the same memory and speed without the file (direct buffers 14–18
+MiB); the `jetty.xml` stays only because it also sets Fuseki's address and port from the environment (`FUSEKI_HOST`,
+`FUSEKI_PORT`), until those are set another way (#319). One thing changed: during NCBITaxon's bulk queries Fuseki's
+anonymous memory peaks at 1.2–1.3 GiB rather than about 1 GiB, as the heap fills its 1 GB. That's garbage, not live
+data: Caffeine 3.3.1, which Jena 6.4.0 bundles in place of 3.2.4, lets more of TDB2's node-cache entries reach the old
+generation before they're evicted (6.4.0 with Caffeine 3.2.4 swapped in measured as 6.2.0). The heap needed is the same,
+and the peak stays within the 1.5 GiB planned.
 
 `docker stats` counts the store's pages the kernel has cached for Fuseki, which it gives back when anything else needs
 the memory. Without a limit that cache fills spare memory (about 1.6 GiB in `docker stats` under 16-client load on
 NCBITaxon), so judge Fuseki's needs by the cgroup's anonymous memory, not by `docker stats`. A memory limit doesn't
-lower what Fuseki needs; it contains a runaway Fuseki (a heap set too large, a leak), which is then killed and
-restarted instead of squeezing the app or the host. So the limit is optional: `FUSEKI_MEM_LIMIT` in `.env`, read by
-the compose file, with none by default, since a fixed one wouldn't follow `FUSEKI_HEAP`. Set it to the heap plus
-0.5 GiB, and raise it with the heap. At 1.5 GiB, and even at 1 GiB, nothing was killed under 16-client load and the
-bulk queries; the kernel evicted the store's cached pages instead, and the bulk queries slowed from 40 s to 45–50 s.
-Below 1,792 MiB the JVM picks SerialGC instead of G1, which made no difference here. A 768 MB heap passed the bulk
-queries but saved nothing.
+lower what Fuseki needs; it contains a runaway Fuseki (a heap set too large, a leak), which is then killed and restarted
+instead of squeezing the app or the host. So the limit is optional: `FUSEKI_MEM_LIMIT` in `.env`, read by the compose
+file, with none by default, since a fixed one wouldn't follow `FUSEKI_HEAP`. Set it to the heap plus 0.5 GiB, and raise
+it with the heap. On Fuseki 6.2.0, at 1.5 GiB, and even at 1 GiB, nothing was killed under 16-client load and the bulk
+queries; the kernel evicted the store's cached pages instead, and the bulk queries slowed from 40 s to 45–50 s. On 6.4.0
+the bulk queries alone take Fuseki's anonymous memory, which the kernel can't evict, to 1.2–1.3 GiB at the default heap,
+so don't set the limit below the heap plus 0.5 GiB. Below 1,792 MiB the JVM picks SerialGC instead of G1, which made no
+difference here. A 768 MB heap passed the bulk queries but saved nothing.
 
 ### 2.5 Derived data (pre-caching)
 
@@ -3394,9 +3413,9 @@ Settled in P-33:
 
 | Risk | Mitigation |
 | --- | --- |
-| Fuseki needs too much memory while serving the largest ontologies | Measured by P-3 and S-6: NCBITaxon needs about 500 MiB of heap; the default is 1 GB, and the container needs the heap plus about 0.5 GiB once Fuseki's output buffers are pooled through a `jetty.xml` (2.4). |
-| A Fuseki response that fails partway returns a truncated result with HTTP 200 | Seen in P-3 and S-6: once Fuseki has sent the status, it appends the error as plain text and ends the response normally. It sends it as soon as a SPARQL JSON or TSV result is cut short (the writer flushes what it has), and once any other response outgrows the 2 MB output buffer (2.4). So browl treats any status other than 2xx as a failed query, and never discards the HTTP client's error for a body that ends early (Fuseki exiting or restarting mid-response drops the connection before the last chunk). It parses every Fuseki response strictly, as SPARQL TSV results or N-Triples (`browl.rdf`; why its own parsers: 2.2), and parses each TSV cell as an RDF term, so the appended error text can't pass as a one-column row. N-Triples results may hold only triples, since Jena writes no comments or blank lines and the appended text can start with `#`, which N-Triples reads as a comment (P-4); a parse error is a failed query, never a short result. Every bulk query (P-9) goes through `FusekiClient.bulk_select`, which also catches a result that breaks off cleanly at a row boundary, or an error with no text appended: it runs the query as `{ { query } } UNION { BIND(true AS ?browl_end) }`, and fails a result whose last row isn't that end marker, or that binds `browl_end` on any other row; bulk queries mustn't use the variable. ARQ evaluates a `UNION`'s branches in order, streaming the first's rows before the second's, so the marker comes last: on Fuseki 6.2.0, in memory and on TDB2, after a result of over 20,000 rows, and after ordered, distinct and grouped ones. It costs nothing, unlike a second query that counts the rows, which would double each bulk query's time. The loading stage already checks that Fuseki serves as many triples as the store holds (P-8). |
-| Fuseki pauses for full garbage collections under page load | Resolved by S-6: the `System.gc()` calls P-3 saw came from Fuseki 6.2.0 allocating an unpooled 5 MB direct output buffer per response (Jena GH-4084). Fuseki's `jetty.xml` pools a 2 MB buffer instead, which removed them; pages went from 302 to 528 a second at 1 client, and from 573 to 769 at 16 (2.4). |
+| Fuseki needs too much memory while serving the largest ontologies | Measured by P-3 and S-6: NCBITaxon needs about 500 MiB of heap; the default is 1 GB, and the container needs the heap plus about 0.5 GiB once Fuseki's output buffers are pooled through a `jetty.xml`. On Jena 6.4.0 the bulk queries peak about 0.3 GiB higher, all garbage (Caffeine 3.3.1), still within the heap plus 0.5 GiB (2.4). |
+| A Fuseki response that fails partway returns a truncated result with HTTP 200 | Seen in P-3 and S-6: once Fuseki has sent the status, it appends the error as plain text and ends the response normally. It sends it as soon as a SPARQL JSON or TSV result is cut short (the writer flushes what it has), and once any other response outgrows the 2 MB output buffer (2.4). So browl treats any status other than 2xx as a failed query, and never discards the HTTP client's error for a body that ends early (Fuseki exiting or restarting mid-response drops the connection before the last chunk). It parses every Fuseki response strictly, as SPARQL TSV results or N-Triples (`browl.rdf`; why its own parsers: 2.2), and parses each TSV cell as an RDF term, so the appended error text can't pass as a one-column row. N-Triples results may hold only triples, since Jena writes no comments or blank lines and the appended text can start with `#`, which N-Triples reads as a comment (P-4); a parse error is a failed query, never a short result. Every bulk query (P-9) goes through `FusekiClient.bulk_select`, which also catches a result that breaks off cleanly at a row boundary, or an error with no text appended: it runs the query as `{ { query } } UNION { BIND(true AS ?browl_end) }`, and fails a result whose last row isn't that end marker, or that binds `browl_end` on any other row; bulk queries mustn't use the variable. ARQ evaluates a `UNION`'s branches in order, streaming the first's rows before the second's, so the marker comes last: on Fuseki 6.2.0, in memory and on TDB2, after a result of over 20,000 rows, and after ordered, distinct and grouped ones; on 6.4.0 the tests check the same in memory (`test_stage_on_real_fuseki`), and on TDB2 for the pre-caching hooks' stores. It costs nothing, unlike a second query that counts the rows, which would double each bulk query's time. The loading stage already checks that Fuseki serves as many triples as the store holds (P-8). |
+| Fuseki pauses for full garbage collections under page load | Resolved by S-6: the `System.gc()` calls P-3 saw came from Fuseki 6.2.0 allocating an unpooled 5 MB direct output buffer per response (Jena GH-4084). Fuseki's `jetty.xml` pools a 2 MB buffer instead, which removed them; pages went from 302 to 528 per second at 1 client, and from 573 to 769 at 16 (2.4). Jena fixed it in 6.3.0; on 6.4.0 Fuseki measured the same without the `jetty.xml` (2.4). |
 | JPype quirks: thread safety of concurrent OWLAPI calls; Python–Java call overhead | Resolved by S-1: concurrent calls were safe but gave no extra throughput, so OWLAPI calls run on one thread (2.1). Call overhead is small ([S-1 findings](../research/S-1/README.md)). P-4 found three more, each handled: the JVM must start on the main thread, its signal handlers bypassed Uvicorn's graceful shutdown (`-Xrs`), and the OWLAPI fetched a fragment's `owl:imports` from their IRIs, web or `file:`, so the bridge refuses every document load but the fragment's own (2.1). |
 | An upload's `owl:imports` make ROBOT read local files (`file:`) or send requests from the app container (`http:`), and its errors can quote what it read | Found in P-7's review; narrowed by P-8: browl lists every import, fetches only `http` and `https` from public addresses, and gives ROBOT a catalog covering every import (2.4). Tested with a `file:` import and one at a local address. P-8's review showed that a crafted file can get an import past the listing; P-30 runs ROBOT and the OFN lister in a sandbox with no network and nothing secret, so such an import fails the job (2.4, [load flow](LOAD-FLOW.md)), checked in CI. P-22 protects the upload. |
 | Code run by a tool in the sandbox (through a JVM or OWLAPI flaw) acts as the runner's user | Accepted residual risk of P-30, beyond its threat (an import browl didn't list): the tools run as the runner's uid, so such code could replace the socket, kill the runner, or leave its process group, and forge later runs' output and status. It still has no network and none of the app's settings or volumes but the jobs volume, which it mounts read-only but for `outbox/` (P-64): it can't create, replace or symlink anything the app wrote, and the app moves each output out of `outbox/` with `rename()` and checks it, where only the app writes, before anything reads it (2.4, "The sandbox"). Still open, as the tools keep the app's uid: an output's content and size stay the sandbox's after the check, as code that keeps it open can change it, or grow it without limit while the loader reads it (but not what it is: a moved file stays a regular file in the job's directory, so it can't make the app read a file of its own); one link holds only at the check, as it can link the open file into `outbox/` again (`linkat` from `/proc/self/fd`), which the loader's own check then refuses (modes it sets to stop `outbox/`'s clearing aren't a risk: the app, owning the files, restores them). Predating P-64: it can fill the disk between jobs, which exhausts the `data` and `fuseki` volumes too where they share its file system, and millions of files in `outbox/` slow each upload's start, which clears it. Running the tools under a second uid would close the first two. |

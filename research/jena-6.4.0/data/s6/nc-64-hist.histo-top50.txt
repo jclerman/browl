@@ -1,0 +1,53 @@
+1:
+ num     #instances         #bytes  class name (module)
+-------------------------------------------------------
+   1:       1152788       66547456  [B (java.base@21.0.13.1)
+   2:       1232546       39441472  java.util.concurrent.ConcurrentHashMap$Node (java.base@21.0.13.1)
+   3:       1210001       38720032  com.github.benmanes.caffeine.cache.PSMS
+   4:       1100498       35215936  org.apache.jena.tdb2.store.NodeId
+   5:       1150881       27621144  java.lang.String (java.base@21.0.13.1)
+   6:        569829       27351792  org.apache.jena.graph.impl.LiteralLabel
+   7:           260       10730800  [Ljava.util.concurrent.ConcurrentHashMap$Node; (java.base@21.0.13.1)
+   8:           124       10641568  [J (java.base@21.0.13.1)
+   9:        569829        9117264  org.apache.jena.graph.Node_Literal
+  10:        532255        8516080  org.apache.jena.graph.Node_URI
+  11:          9620        1157104  java.lang.Class (java.base@21.0.13.1)
+  12:          1045         840208  [C (java.base@21.0.13.1)
+  13:          8721         661632  [Ljava.lang.Object; (java.base@21.0.13.1)
+  14:          3908         632112  [I (java.base@21.0.13.1)
+  15:         17522         560704  java.util.HashMap$Node (java.base@21.0.13.1)
+  16:          6073         413368  [Ljdk.internal.vm.FillerElement; (java.base@21.0.13.1)
+  17:          8497         271904  java.util.concurrent.atomic.LongAdder (java.base@21.0.13.1)
+  18:         10001         240024  org.apache.jena.sparql.expr.nodevalue.NodeValueString
+  19:          1436         217736  [Ljava.util.HashMap$Node; (java.base@21.0.13.1)
+  20:          2384         209792  java.lang.reflect.Method (java.base@21.0.13.1)
+  21:         11811         188976  java.lang.Object (java.base@21.0.13.1)
+  22:          3102         148896  java.lang.invoke.MemberName (java.base@21.0.13.1)
+  23:          2139          85560  java.lang.invoke.MethodType (java.base@21.0.13.1)
+  24:          2102          84080  sun.util.locale.LocaleObjectCache$CacheEntry (java.base@21.0.13.1)
+  25:          3053          82224  [Ljava.lang.Class; (java.base@21.0.13.1)
+  26:          1890          75600  java.lang.ref.SoftReference (java.base@21.0.13.1)
+  27:          2139          68448  jdk.internal.util.WeakReferenceKey (java.base@21.0.13.1)
+  28:          1056          59136  org.eclipse.jetty.io.ArrayByteBufferPool$RetainedBucket
+  29:          1470          58800  java.util.LinkedHashMap$Entry (java.base@21.0.13.1)
+  30:          1308          56832  [Ljava.lang.String; (java.base@21.0.13.1)
+  31:          1136          54528  java.util.HashMap (java.base@21.0.13.1)
+  32:          2207          52968  java.lang.invoke.ResolvedMethodName (java.base@21.0.13.1)
+  33:          1647          52704  java.lang.invoke.LambdaForm$Name (java.base@21.0.13.1)
+  34:          1057          50736  org.eclipse.jetty.util.ConcurrentPool
+  35:           687          43968  java.util.LinkedHashMap (java.base@21.0.13.1)
+  36:           484          43616  [Lorg.apache.jena.graph.Triple;
+  37:           546          41496  [Ljava.lang.ref.SoftReference; (java.base@21.0.13.1)
+  38:          1023          40920  java.lang.invoke.DirectMethodHandle (java.base@21.0.13.1)
+  39:          1249          39968  java.util.concurrent.locks.ReentrantLock$NonfairSync (java.base@21.0.13.1)
+  40:          1069          34208  java.util.Locale (java.base@21.0.13.1)
+  41:          1069          34208  sun.util.locale.BaseLocale (java.base@21.0.13.1)
+  42:          1050          33600  sun.util.locale.BaseLocale$Key (java.base@21.0.13.1)
+  43:          1253          30072  java.util.concurrent.CopyOnWriteArrayList (java.base@21.0.13.1)
+  44:          1238          29712  java.util.ArrayList (java.base@21.0.13.1)
+  45:           448          28672  java.lang.Class$ReflectionData (java.base@21.0.13.1)
+  46:           670          26800  java.lang.invoke.BoundMethodHandle$Species_LL (java.base@21.0.13.1)
+  47:           544          26112  java.lang.invoke.DirectMethodHandle$Constructor (java.base@21.0.13.1)
+  48:           648          25920  java.lang.invoke.BoundMethodHandle$Species_L (java.base@21.0.13.1)
+  49:           394          25216  java.nio.DirectByteBuffer (java.base@21.0.13.1)
+  50:           418          24968  [Ljava.lang.reflect.Method; (java.base@21.0.13.1)

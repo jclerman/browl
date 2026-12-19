@@ -311,3 +311,16 @@ def test_sandbox_writes_only_to_the_outbox(compose: None, tmp_path: Path) -> Non
     }
     for service in (sandbox, jobs_init):
         assert {key: service.get(key) for key in confinement} == confinement
+
+
+def test_fuseki_is_only_on_an_internal_network(compose: None, tmp_path: Path) -> None:
+    """Fuseki shares only an internal network, with the app, so it reaches nothing outside (DESIGN.md §2.4).
+
+    The app is on the default network too, for its port and imports. CI's Compose job checks the running stack.
+    """
+    resolved = config(tmp_path, PACKAGED)
+    services = resolved["services"]
+    assert services["fuseki"]["networks"].keys() == {"fuseki"}
+    assert services["app"]["networks"].keys() == {"default", "fuseki"}
+    assert resolved["networks"]["fuseki"]["internal"] is True
+    assert not resolved["networks"]["default"].get("internal")

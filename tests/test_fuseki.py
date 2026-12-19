@@ -1,4 +1,4 @@
-"""Tests for the Fuseki client, against a stubbed endpoint."""
+"""Tests for the Fuseki client, against a stubbed endpoint, and a real Fuseki for results it cuts off."""
 
 import asyncio
 import urllib.parse
@@ -21,6 +21,7 @@ from browl.fuseki import (
     SparqlTimeoutError,
 )
 from browl.rdf import IRI, RDF_LANG_STRING, XSD, Literal
+from tests.helpers import fuseki_dataset
 
 pytestmark = pytest.mark.anyio
 
@@ -440,3 +441,27 @@ async def test_bulk_select_refuses_end_variable() -> None:
     with pytest.raises(ValueError, match=END_VARIABLE):
         async with answer("").bulk_select("ds", f"SELECT ?{END_VARIABLE} {{}}"):
             pass
+
+
+ENDLESS = "SELECT ?a ?b ?c WHERE { ?a ?p ?x . ?b ?q ?y . ?c ?r ?z }"
+"""A SELECT whose result streams at once and doesn't end in any test's time: a billion rows over `ENDLESS_TRIPLES`."""
+
+ENDLESS_TRIPLES = "".join(f"<http://example.org/s{i}> {P} <http://example.org/o{i}> .\n" for i in range(1000))
+
+
+@pytest.mark.parametrize("method", ["select_stream", "bulk_select"])
+async def test_truncated_on_real_fuseki(fuseki_url: str, method: str) -> None:
+    """Check that a result a real Fuseki cuts off after HTTP 200, when the query times out, fails after its first rows.
+
+    Fuseki's `timeout` parameter (seconds) cancels the query mid-result; Fuseki has sent 200 and rows by then, so it
+    appends its error text and ends the response normally (DESIGN.md §2.14). A failure before any rows, as an error
+    status, wouldn't show that, so the test checks rows came first.
+    """
+    with fuseki_dataset(fuseki_url, {None: ENDLESS_TRIPLES.encode()}) as dataset:
+        async with httpx2.AsyncClient(base_url=fuseki_url, params={"timeout": "1"}) as http:
+            rows = 0
+            with pytest.raises(SparqlError, match="malformed SELECT result") as raised:
+                async with getattr(FusekiClient(http), method)(dataset, ENDLESS) as stream:
+                    async for _ in stream:
+                        rows += 1
+    assert rows > 0, raised.value

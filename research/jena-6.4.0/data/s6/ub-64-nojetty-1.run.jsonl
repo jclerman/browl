@@ -1,0 +1,5 @@
+{"label": "ub-64-nojetty-1", "dataset": "gen-3", "heap": "1g", "opts": "-XX:MaxDirectMemorySize=128m", "envs": "", "mem_limit": ""}
+{"target": "browl", "name": "gen-3", "concurrency": 1, "pages": 30364, "errors": 0, "pages_per_s": 506.1, "page_ms_p50": 1.7, "page_ms_p95": 3.1, "page_ms_max": 231.6, "call_ms_p50": {"describe": 0.5, "children": 0.4, "ref-count": 0.4, "refs": 0.4}}
+{"target": "browl", "name": "gen-3", "concurrency": 16, "pages": 49879, "errors": 0, "pages_per_s": 831.3, "page_ms_p50": 18.4, "page_ms_p95": 22.7, "page_ms_max": 230.5, "call_ms_p50": {"describe": 4.6, "children": 4.6, "ref-count": 4.6, "refs": 4.6}}
+{"bulk_rc": 0, "bulk": [{"query": "dictionary", "s": 0.6, "mb": 12}, {"query": "edges", "s": 0.3, "mb": 3}]}
+{"oom_killed": false, "restarts": 0, "running": true}

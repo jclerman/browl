@@ -1,0 +1,24 @@
+# Committed: the runs' results (loads.jsonl, pages.jsonl, pages.host.tsv, warmup.jsonl, s6/<label>.run.jsonl,
+# bulk/runs.jsonl), what summary.py extracts from the raw files below (derived/), and the class histograms' top 50
+# classes and heap summaries (s6/*-hist.histo-top50.txt, s6/*-hist.heap.txt).
+#
+# Not committed, kept locally: the raw files summary.py --extract reads (memory samples, load-step records, GC logs,
+# NMT summaries, plain or gzipped), each run's query output (repeated in its results), Fuseki's request logs (up to
+# 80 MB a run), the full class histograms, the generated Compose overrides (each run's settings are in its results),
+# and the NCBITaxon entity list (177 MB, from P-21's entities.py).
+ncbitaxon-entities.tsv
+load.mem.tsv*
+pages.mem.tsv*
+load.steps.jsonl*
+s6/*.log
+s6/*.log.gz
+s6/*.mem.tsv*
+s6/*.nmt-*.txt*
+s6/*.bulk.txt
+s6/*.histo.txt
+s6/*.yml
+bulk/*.log
+bulk/*.log.gz
+bulk/*.yml
+bulk/*.bulk.txt
+bulk/*.anon.txt
