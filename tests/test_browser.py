@@ -4701,6 +4701,37 @@ def test_tree_toggle_link_follows_state(page: Page, trees: LiveServer) -> None:
     assert query_of(tree_toggle(page, "Big").get_attribute("href") or "") == {"open": [f"{EX}/Top", f"{EX}/Big"]}
 
 
+PROPERTY_TREE = "/_browl/tree/object-properties"
+"""The tree of object properties `p` > `q`, whose only root, `p`, is open by default (P-68)."""
+
+
+def test_sole_root_toggle_link_follows_state(page: Page, trees: LiveServer) -> None:
+    """Check that the lone root's toggle link names it in `closed=` while it's open, and not once closed in place."""
+    page.goto(f"{trees.url}{PROPERTY_TREE}")
+    root, toggle = tree_item(page, f"{EX}/p"), tree_toggle(page, f"{EX}/p")
+    expect(tree_item(page, f"{EX}/q")).to_be_visible()
+    assert query_of(toggle.get_attribute("href") or "") == {"closed": [f"{EX}/p"]}
+    toggle.click()
+    expect(root).to_have_attribute("aria-expanded", "false")
+    assert query_of(toggle.get_attribute("href") or "") == {}
+    toggle.click()
+    expect(root).to_have_attribute("aria-expanded", "true")
+    assert query_of(toggle.get_attribute("href") or "") == {"closed": [f"{EX}/p"]}
+
+
+@NO_JS
+def test_sole_root_without_javascript(page: Page, trees: LiveServer) -> None:
+    """Check that, without JavaScript, the lone root's toggle closes it by `closed=`, and opens it at the plain URL."""
+    page.goto(f"{trees.url}{PROPERTY_TREE}")
+    expect(tree_item(page, f"{EX}/q")).to_be_visible()
+    tree_toggle(page, f"{EX}/p").click()
+    expect(tree_item(page, f"{EX}/q")).to_be_hidden()
+    assert query_of(page.url) == {"closed": [f"{EX}/p"]}
+    tree_toggle(page, f"{EX}/p").click()
+    expect(tree_item(page, f"{EX}/q")).to_be_visible()
+    assert query_of(page.url) == {}
+
+
 def test_tree_modifier_click_left_to_browser(page: Page, trees: LiveServer) -> None:
     """Check that a toggle clicked with a modifier key opens its page in a new browser tab, and leaves this one."""
     page.goto(f"{trees.url}/_browl/tree/classes")

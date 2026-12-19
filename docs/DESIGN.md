@@ -2706,6 +2706,10 @@ too (P-38), and the JSON API's (P-33).
   closing a node drops those shown open only inside it. A node opens wherever it appears, under each parent. The
   link ends in the node's element id, so the page scrolls back to it. As the combinations are endless, toggles and
   paging links are `rel="nofollow"`, and a tree page with a query is marked `noindex`.
+- **A lone root opens by default** (P-68): a hierarchy with only one root, such as RadLex's classes, shows it open,
+  with its children, even at the plain URL, so a bookmark or a link shows them too. As the plain URL is taken, the
+  root's link to close it names it in `closed=`; links leave it out of `open=`, and drop `closed=` once it's open.
+  `closed=` wins over `open=`, and is ignored for any other node. The hierarchy column has no such default.
 - **Limits**, so one request stays cheap: a URL's first 100 open nodes (`MAX_OPEN`); about 5,000 nodes shown
   (`MAX_SHOWN`), as a node under several open parents opens under each; links naming open nodes in about 2 M
   characters in all (`MAX_LINK_CHARS`), as each toggle names them all; and reads sorting about 100,000 children in
@@ -3234,7 +3238,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | Path | Purpose |
 | --- | --- |
 | `search` | The full results page, `q=`, `type=` and `property=` (repeated), `values=direct`, `page=`; with `suggest=1` (no `page=`), the autocomplete's fragment; both `noindex`. See [2.9](#29-page-layout), Search (P-20) |
-| `tree/{hierarchy}` | Tree page, `hierarchy` one of `classes`, `object-properties`, `data-properties` and `annotation-properties` (the navigation bar links them). `open=` (repeated), `children-of=`, `offset=`; a fragment: `node=`, `at=` (marked `noindex`), also for the hierarchy column, whose `at=` gets its links, `siblings-of=` its entity's siblings, and `before=` the page before a page of them. See [2.9](#29-page-layout), Tree pages (P-18) and Hierarchy column (P-38) |
+| `tree/{hierarchy}` | Tree page, `hierarchy` one of `classes`, `object-properties`, `data-properties` and `annotation-properties` (the navigation bar links them). `open=` and `closed=` (repeated), `children-of=`, `offset=`; a fragment: `node=`, `at=` (marked `noindex`), also for the hierarchy column, whose `at=` gets its links, `siblings-of=` its entity's siblings, and `before=` the page before a page of them. See [2.9](#29-page-layout), Tree pages (P-18) and Hierarchy column (P-38) |
 | `individuals` | _(P-48)_ The list of named individuals (U-18), `page=` and `panel=1` as on the Usage tab; "None." if the ontology has none, as a tree page has. See [2.9](#29-page-layout), Navigation bar |
 | `iri?iri=…` | Fallback entity URLs (Q1b) |
 | `hash?path=…&fragment=…` | The page for a hash URL's path and fragment, for the hash-IRI script ([2.3](#23-iri--url-mapping), Lookup); marked `noindex`, as its pages are at their hash URLs |
