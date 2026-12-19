@@ -43,7 +43,8 @@
 {# A node, or in the hierarchy column, a reference to one drawn elsewhere in it, which links to its page; marked if it's
    to the page's entity, whose own node is marked as the page's. A node's line is a row, which sticks to the top,
    stacked by its depth, while its children scroll past (`browl.css`). An individual's type is open above it even if it
-   has no subclasses (`browl.hierarchy_column`). #}
+   has no subclasses (`browl.hierarchy_column`). A node open by default has its toggle marked
+   (`browl.trees.CLOSED_PARAM`). #}
 {% macro tree_node(shown) -%}
 {%- set node = shown.node -%}
 {%- set is_open = shown.children is not none -%}
@@ -56,7 +57,7 @@
 <li role="none"><span class="tree-row" data-depth="{{ shown.id.count('-') - 1 }}">
   {%- if shown.toggle is not none -%}
   <a class="tree-toggle" href="{{ shown.toggle }}" rel="nofollow" hx-get="{{ shown.load }}" hx-target="next ul" hx-swap="innerHTML"
-     hx-sync="this:drop">{{ chevron() }}<span class="visually-hidden">
+     hx-sync="this:drop"{% if shown.default_open %} data-default-open{% endif %}>{{ chevron() }}<span class="visually-hidden">
      {{- toggle_verb(is_open) }} {{ node_name(node, node.link) }}</span></a>
   {%- else %}<span class="tree-leaf"></span>{% endif -%}
   <a role="treeitem" id="{{ shown.id }}" href="{{ node.link.href }}"

@@ -129,16 +129,20 @@
 
   // A toggle's link (for a modifier-click, or a failed fetch) follows its node's state: once open, it leaves the
   // node's IRI out of `open=`, and once closed, adds it back after the others. The hierarchy column's links are to
-  // the nodes' pages, whatever their state.
+  // the nodes' pages, whatever their state. A node open by default (`data-default-open`) is named in `closed=`
+  // instead: added once it's open, and left out once closed.
   function relink(toggle, open) {
     if (toggle.closest(".hierarchy-column")) {
       return;
     }
     const iri = new URL(toggle.getAttribute("hx-get"), location.href).searchParams.get("node");
     const url = new URL(toggle.href);
-    const params = [...url.searchParams].filter(([name, value]) => name !== "open" || value !== iri);
-    if (!open) {
-      params.splice(params.findLastIndex(([name]) => name === "open") + 1, 0, ["open", iri]);
+    const byDefault = toggle.hasAttribute("data-default-open");
+    const name = byDefault ? "closed" : "open";
+    const named = byDefault ? open : !open; // whether the link, which toggles the node, names it
+    const params = [...url.searchParams].filter(([param, value]) => param !== name || value !== iri);
+    if (named) {
+      params.splice(params.findLastIndex(([param]) => param === name) + 1, 0, [name, iri]);
     }
     url.search = new URLSearchParams(params).toString();
     toggle.setAttribute("href", url.pathname + url.search + url.hash);

@@ -183,6 +183,12 @@ def count_roots(connection: sqlite3.Connection, hierarchy: EntityType) -> int:
     return count
 
 
+def sole_root(connection: sqlite3.Connection, hierarchy: EntityType) -> int | None:
+    """Return a hierarchy's root, by its representative's `entity.id`, if it has only one; else None."""
+    rows = connection.execute("SELECT node FROM root WHERE hierarchy = ? LIMIT 2", (hierarchy,)).fetchall()
+    return rows[0][0] if len(rows) == 1 else None
+
+
 def read_children(
     connection: sqlite3.Connection,
     hierarchy: EntityType,

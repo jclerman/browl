@@ -453,6 +453,124 @@ def test_data_property_tree(app: FastAPI) -> None:
         assert head.headers["content-type"].startswith("text/html")
 
 
+DATA_TREE = "/_browl/tree/data-properties"
+
+
+@pytest.fixture
+def chain(app: FastAPI) -> Iterator[TestClient]:
+    """Yield a test client for the app with data properties `d` > `e` > `f` > `g`: one root, three levels below it."""
+    entities = [(ex(name), EntityType.DATA_PROPERTY) for name in ("d", "e", "f", "g")]
+    edges = [(ex(child), SUB_PROPERTY, ex(parent)) for child, parent in (("e", "d"), ("f", "e"), ("g", "f"))]
+    with loaded(app, derived_stage(entities, edges=edges)) as test_client:
+        yield test_client
+
+
+def test_sole_root_open(chain: TestClient) -> None:
+    """Check that a hierarchy's only root is shown open by default, and its toggle closes it by `closed=` (P-68)."""
+    response = fetch(chain, [], DATA_TREE)
+    assert "X-Robots-Tag" not in response.headers
+    found = Tree(response.text)
+    assert found.shown() == [(0, ex("d")), (1, ex("e"))]
+    root, child = found.items[:2]
+    assert root.expanded == "true"
+    assert query(root.toggle or "") == [("closed", ex("d"))]
+    assert query(child.toggle or "") == [("open", ex("e"))]  # the root open by default, so not named
+
+
+def test_sole_root_links_leave_it_out(chain: TestClient) -> None:
+    """Check that links from a page with nodes open under the lone root don't name it in `open=`."""
+    found = tree(chain, [("open", ex("e"))], DATA_TREE)
+    assert found.shown() == [(0, ex("d")), (1, ex("e")), (2, ex("f"))]
+    assert query(found.item(ex("e")).toggle or "") == []  # back to the plain URL
+    assert query(found.item(ex("d")).toggle or "") == [("closed", ex("d"))]  # e is shown open only inside it
+    assert tree(chain, [("open", ex("d")), ("open", ex("e"))], DATA_TREE).shown() == found.shown()
+
+
+@pytest.mark.parametrize("params", [[("closed", ex("d"))], [("open", ex("d")), ("closed", ex("d"))]])
+def test_sole_root_closed(chain: TestClient, params: list[tuple[str, str]]) -> None:
+    """Check that `closed=` shows the lone root closed, even if `open=` names it too, and its toggle opens it."""
+    found = tree(chain, params, DATA_TREE)
+    assert found.shown() == [(0, ex("d"))]
+    root = found.items[0]
+    assert root.expanded == "false"
+    assert query(root.toggle or "") == []
+    assert query(root.load or "") == [("node", ex("d")), ("at", "t-0")]
+    assert fetch(chain, params, DATA_TREE).headers["X-Robots-Tag"] == "noindex"
+
+
+def test_sole_root_fragments_leave_it_out(chain: TestClient) -> None:
+    """Check that the fragments under the lone root, as htmx fetches them, don't name it in their links either."""
+    closed_root = tree(chain, [("closed", ex("d"))], DATA_TREE).items[0]
+    response = fetch(chain, query(closed_root.load or ""), DATA_TREE)
+    assert "data-default-open" not in response.text
+    child = Tree(response.text).items[0]
+    assert query(child.toggle or "") == [("open", ex("e"))]
+    response = fetch(chain, query(child.load or ""), DATA_TREE)  # names the root in `open=`, as the nodes above
+    grandchild = Tree(response.text).items[0]
+    assert query(grandchild.toggle or "") == [("open", ex("e")), ("open", ex("f"))]
+
+
+@pytest.mark.parametrize("closed", [ex("e"), ex("Nope")])
+def test_closed_other_node_ignored(chain: TestClient, closed: str) -> None:
+    """Check that `closed=` naming a node that isn't open by default, or no node, is ignored."""
+    found = tree(chain, [("open", ex("e")), ("closed", closed)], DATA_TREE)
+    assert found.shown() == [(0, ex("d")), (1, ex("e")), (2, ex("f"))]
+
+
+WIDE = CHILD_PAGE + 5
+"""How many children `wide`'s root has: a page and a bit."""
+
+
+@pytest.fixture
+def wide(app: FastAPI) -> Iterator[TestClient]:
+    """Yield a test client for the app with one root class, `Root` ≡ `Root2`, with `WIDE` children."""
+    entities = [(ex(name), EntityType.CLASS) for name in ("Root", "Root2")]
+    entities += [(ex(f"kid{n}"), EntityType.CLASS) for n in range(WIDE)]
+    edges = [(ex("Root2"), EQUIVALENT, ex("Root"))]
+    edges += [(ex(f"kid{n}"), SUB_CLASS, ex("Root")) for n in range(WIDE)]
+    names: dict[str, tuple[str | None, str | None]] = {ex(f"kid{n}"): (kid(n), None) for n in range(WIDE)}
+    names |= {ex("Root"): ("Root", None), ex("Root2"): ("Root2", None)}
+    with loaded(app, derived_stage(entities, names=names, edges=edges)) as test_client:
+        yield test_client
+
+
+def test_sole_root_paged(wide: TestClient) -> None:
+    """Check that the links to the lone root's pages of children don't name it, and show it open."""
+    found = tree(wide)
+    assert found.shown()[:2] == [(0, "Root ≡ Root2"), (1, kid(0))]
+    more = found.items[-1]
+    assert (more.id, query(more.href)) == (None, [("children-of", ex("Root")), ("offset", str(CHILD_PAGE))])
+    later = tree(wide, query(more.href))
+    assert later.shown()[:3] == [
+        (0, "Root ≡ Root2"),
+        (1, f"Show the first {CHILD_PAGE:,} (1–{CHILD_PAGE:,})"),
+        (1, kid(CHILD_PAGE)),
+    ]
+    assert query(later.items[1].href) == []  # the first page is the plain URL's
+    assert query(later.item("Root ≡ Root2").toggle or "") == [
+        ("closed", ex("Root")),
+        ("children-of", ex("Root")),
+        ("offset", str(CHILD_PAGE)),
+    ]
+
+
+def test_sole_root_closed_by_other_member(wide: TestClient) -> None:
+    """Check that `closed=` naming a member of the lone root's group other than its representative closes it.
+
+    A window on its children is then ignored, as it's not shown open.
+    """
+    params = [("closed", ex("Root2")), ("children-of", ex("Root")), ("offset", str(CHILD_PAGE))]
+    found = tree(wide, params)
+    assert found.shown() == [(0, "Root ≡ Root2")]
+    assert query(found.items[0].toggle or "") == [("children-of", ex("Root")), ("offset", str(CHILD_PAGE))]
+    assert query(tree(wide).items[0].toggle or "") == [("closed", ex("Root"))]  # named by its representative
+
+
+def test_several_roots_closed(client: TestClient) -> None:
+    """Check that `closed=` doesn't apply to a hierarchy with several roots, whose roots are closed by default."""
+    assert tree(client, [*opened("Top"), ("closed", ex("Top"))]).shown()[:3] == [(0, "Free"), (0, "Top"), (1, "Big")]
+
+
 def test_undeclared_marked(app: FastAPI) -> None:
     """Check that an undeclared annotation property's tree row is marked so (U-55), and a declared one's isn't."""
     entities = [(ex(name), EntityType.ANNOTATION_PROPERTY) for name in ("declared", "loose")]
