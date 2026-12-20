@@ -2221,15 +2221,24 @@ a.pager-arrow:focus-visible,
   --tree-tick-end: calc(var(--tree-indent) - 0.3rem);
 }
 
+/* The items' lines and the open rows' (below). They take no clicks, so a tick doesn't widen its toggle. */
 .tree [role="group"] > li::before,
-.tree [role="group"] > li:not(:last-child)::after {
+.tree [role="group"] > li:not(:last-child)::after,
+.tree li:has(> [role="group"]:not([hidden])) > .tree-row::after,
+.tree [role="group"] > li:has(> [role="group"]:not([hidden])) > .tree-row::before,
+.tree [role="group"] > li:has(> [role="group"]:not([hidden])) > .tree-row > .tree-toggle::before {
   position: absolute;
-  left: calc(-1 * var(--tree-reach));
   z-index: -1;
   box-sizing: border-box;
   border: 0 solid var(--tree-line-color);
-  border-left-width: var(--tree-line-width);
   content: "";
+  pointer-events: none;
+}
+
+.tree [role="group"] > li::before,
+.tree [role="group"] > li:not(:last-child)::after {
+  left: calc(-1 * var(--tree-reach));
+  border-left-width: var(--tree-line-width);
 }
 
 /* From the gap above it down to its tick, and the tick */
@@ -2332,9 +2341,9 @@ a.pager-arrow:focus-visible,
   --tree-stick: var(--site-bar-height, 3.25rem);
 }
 
-/* Its surface reaches left to its parent's line, as padding its content isn't moved by, and covers the lines its item
-   draws beside it, which scroll on when it sticks (#331). It draws its own over its surface instead, below, so they
-   stick with it. Nothing else scrolls under that strip: the lines further left are its ancestors', and its
+/* Its surface reaches left to its parent's line, as padding its content isn't moved by, covering the lines its item
+   draws beside it, which scroll on when it sticks, so it draws its own over it instead (below), which stick with it
+   (#331). Nothing else scrolls under that strip: the lines further left are its ancestors', and its
    descendants' are further right. */
 .tree li:has(> [role="group"]:not([hidden])) > .tree-row {
   position: sticky;
@@ -2348,16 +2357,6 @@ a.pager-arrow:focus-visible,
   line-height: var(--tree-row);
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-
-.tree li:has(> [role="group"]:not([hidden])) > .tree-row::after,
-.tree [role="group"] > li:has(> [role="group"]:not([hidden])) > .tree-row::before,
-.tree [role="group"] > li:has(> [role="group"]:not([hidden])) > .tree-row > .tree-toggle::before {
-  position: absolute;
-  z-index: -1;
-  box-sizing: border-box;
-  border: 0 solid var(--tree-line-color);
-  content: "";
 }
 
 /* Its children's line starts just under its chevron, so it stays when the row sticks. An open chevron's tip is 4.6
