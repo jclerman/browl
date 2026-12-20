@@ -2690,7 +2690,10 @@ STUCK_ROW = ".tree li:has(> [role='group']:not([hidden])) > .tree-row"
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_sticky_on_card_surface(page: Page, trees: LiveServer, scheme: ColorScheme) -> None:
-    """Check that what sticks within a card has its surface, so what scrolls under it isn't seen through it."""
+    """Check that what sticks within a card has its surface, so what scrolls under it isn't seen through it.
+
+    So does the hierarchy column's headings' foot, which covers its trees' boxes' top edge (#330).
+    """
     page.emulate_media(color_scheme=scheme)
     page.set_viewport_size(WIDE)
     page.goto(f"{trees.url}/Bottom")
@@ -2700,6 +2703,12 @@ def test_sticky_on_card_surface(page: Page, trees: LiveServer, scheme: ColorSche
     for each in stuck.all():
         assert each.evaluate("(each) => getComputedStyle(each).position") == "sticky"
         assert each.evaluate("(each) => getComputedStyle(each).backgroundColor") == surface
+    column = hierarchy_column(page)
+    assert column.evaluate("(each) => getComputedStyle(each).backgroundColor") == surface
+    cover = (
+        """(each) => [getComputedStyle(each, "::after").content, getComputedStyle(each, "::after").backgroundColor]"""
+    )
+    assert column.locator("h2").evaluate(cover) == ['""', surface]
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
@@ -5320,52 +5329,42 @@ def test_column_rows_stick(page: Page, trees: LiveServer) -> None:
     assert abs(rows[1]["y"] - (rows[0]["y"] + rows[0]["height"])) < 2
 
 
-def test_column_rows_stick_below_wrapped_heading(page: Page, trees: LiveServer) -> None:
-    """Check that a heading too long for the column shows its link on a line of its own, with the rows stuck below."""
-    page.set_viewport_size(WIDE)
-    page.goto(f"{trees.url}/Big")
-    column = hierarchy_column(page)
-    heading, label = column.get_by_role("heading"), column.get_by_role("heading").locator("span")
-    label.evaluate("(each) => { each.textContent = 'Local hierarchy: Named individual'; }")  # a punned IRI's
-    link = heading.get_by_role("link", name="Full tree")
-    expect(link).to_be_in_viewport()
-    assert box(link)["y"] >= box(label)["y"] + box(label)["height"]
-    assert box(link)["x"] + box(link)["width"] <= box(column)["x"] + box(column)["width"]
-    column_scroller(page).evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
-    top = box(column_scroller(page))["y"]  # its box's top, below the heading
-    assert abs(box(column.locator(".tree-row", has=tree_item(page, "Top")))["y"] - top) < 2
-
-
 HEADING_PLACE = """(column) => [...column.querySelectorAll("h2")].map((heading) => {
     const scrolls = (each) => ["auto", "scroll"].includes(getComputedStyle(each).overflowY);
-    const inScroller = [];
-    for (let each = heading.parentElement; each !== column; each = each.parentElement) {
-        inScroller.push(scrolls(each));
-    }
-    const scroller = heading.nextElementSibling.firstElementChild; // in the box after it
+    const section = heading.parentElement;
+    const box = heading.nextElementSibling;
+    const scroller = box.firstElementChild;
+    const cover = parseFloat(getComputedStyle(heading).paddingBottom); // its foot, over the box's top edge
     return {
-        sticks: getComputedStyle(heading).position === "sticky",
-        inScroller: inScroller.some(Boolean),
+        outside: section.parentElement === column && !scrolls(section),
         scroller: scroller.matches(".hierarchy-scroller") && scrolls(scroller) && !!scroller.querySelector(".tree"),
+        atFoot: Math.abs(heading.getBoundingClientRect().bottom - cover - box.getBoundingClientRect().top) < 0.5,
         columnScrolls: column.scrollHeight > column.clientHeight + 1,
     };
 })"""
-"""Return, for each of a hierarchy column's headings: whether it sticks, whether a scroll container between it and the
-column holds it, whether the box after it scrolls its tree, and whether the column itself overflows."""
+"""Return, for each of a hierarchy column's headings: whether it's outside any scroll container within the column,
+whether the box after it holds a scroller with its tree, whether that box starts at the heading's foot (under its
+cover, the heading's bottom padding), and whether the column itself overflows."""
+
+PLACED = {"outside": True, "scroller": True, "atFoot": True, "columnScrolls": False}
+"""`HEADING_PLACE`'s result for a heading in a column that doesn't scroll."""
 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["beside", "above"])
 def test_column_heading_outside_scroller(page: Page, deep: LiveServer, size: ViewportSize) -> None:
     """Check that each of the column's headings is outside the box that scrolls its tree, so nothing scrolls under it.
 
-    The column itself doesn't scroll, even with a tree taller than it, and the heading doesn't stick.
+    The column itself doesn't scroll, even with a tree taller than it. The box reaches the card's sides, so the tree
+    scrolls sideways to them.
     """
     page.set_viewport_size(size)
     page.goto(f"{deep.url}/e")
     column = hierarchy_column(page)
     assert column_scroller(page).evaluate("(each) => each.scrollHeight > each.clientHeight")
-    places = column.evaluate(HEADING_PLACE)
-    assert places == [{"sticks": False, "inScroller": False, "scroller": True, "columnScrolls": False}]
+    assert column.evaluate(HEADING_PLACE) == [PLACED]
+    sides, scroller = box(column), box(column_scroller(page))
+    assert abs(scroller["x"] - sides["x"]) < 1
+    assert abs(scroller["x"] + scroller["width"] - (sides["x"] + sides["width"])) < 1
 
 
 EDGE_OFFSETS = 20
@@ -5518,10 +5517,7 @@ def test_column_punned_sections(page: Page, punned: LiveServer, size: ViewportSi
     page.goto(f"{punned.url}/pun")
     column = hierarchy_column(page)
     expect(column.get_by_role("heading")).to_have_count(2)
-    unsqueezed = "(each) => each.map((heading) => heading.offsetHeight >= heading.scrollHeight)"
-    assert column.get_by_role("heading").evaluate_all(unsqueezed) == [True, True]  # a wrapped one too
-    place = {"sticks": False, "inScroller": False, "scroller": True, "columnScrolls": False}
-    assert column.evaluate(HEADING_PLACE) == [place, place]
+    assert column.evaluate(HEADING_PLACE) == [PLACED, PLACED]
     first, second = column.evaluate(BOX_SIZES)
     assert second["top"] >= first["top"] + first["height"]  # stacked
     assert first["overflows"] and second["overflows"]
@@ -5537,7 +5533,6 @@ def test_column_punned_sections(page: Page, punned: LiveServer, size: ViewportSi
     assert not folded["overflows"]
     assert abs(folded["height"] - folded["needs"]) < 1 and folded["height"] < folded["minimum"] / 2
     assert grown["height"] > second["height"] + 40
-    assert column.evaluate(HEADING_PLACE) == [place, place]
     if size == WIDE:  # now both fit, and the last takes the room left
         assert not grown["overflows"]
         assert column.evaluate(LAST_BOX_GAP) < 1
@@ -5547,7 +5542,8 @@ def test_column_punned_sections(page: Page, punned: LiveServer, size: ViewportSi
 def test_column_punned_shows_entity(page: Page, punned: LiveServer, size: ViewportSize) -> None:
     """Check that a punned IRI's trees, each squeezed to its box's least height, show the entity below its stuck rows.
 
-    The boxes' minimums don't fit the column, which scrolls instead.
+    The boxes' minimums don't fit the column, which scrolls instead, its headings with their boxes: they're still
+    outside the trees' scrollers, each box at its heading's foot, so nothing passes under them.
     """
     page.set_viewport_size(size)
     page.goto(f"{punned.url}/pun")
@@ -5555,7 +5551,34 @@ def test_column_punned_shows_entity(page: Page, punned: LiveServer, size: Viewpo
     column = hierarchy_column(page)
     for each in column.evaluate(BOX_SIZES):
         assert each["overflows"] and abs(each["height"] - each["minimum"]) < 1
-    assert all(each["columnScrolls"] for each in column.evaluate(HEADING_PLACE))
+    scrolled = {**PLACED, "columnScrolls": True}
+    assert column.evaluate(HEADING_PLACE) == [scrolled, scrolled]
+    column.evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
+    assert column.evaluate("(each) => each.scrollTop") > 0
+    assert column.evaluate(HEADING_PLACE) == [scrolled, scrolled]
+
+
+def test_column_heading_wraps(page: Page, punned: LiveServer) -> None:
+    """Check that a heading too long for the column shows its link on a line of its own, above its tree's box.
+
+    In a narrow window, `punned`'s boxes are squeezed to their least heights; the heading keeps its room.
+    """
+    page.set_viewport_size(NARROW)
+    page.goto(f"{punned.url}/pun")
+    column = hierarchy_column(page)
+    heading = column.get_by_role("heading").last
+    label, link = heading.locator("span"), heading.get_by_role("link", name="Full tree")
+    label.evaluate("(each) => { each.textContent = 'Local hierarchy: Object properties, at length'; }")
+    link.scroll_into_view_if_needed()  # the column scrolls
+    shown_label, shown_link, sides = box(label), box(link), box(column)
+    assert shown_link["y"] >= shown_label["y"] + shown_label["height"]  # on a line of its own
+    assert shown_link["x"] + shown_link["width"] <= sides["x"] + sides["width"]
+    tree_box = box(column.locator(".hierarchy-box").last)
+    assert shown_link["y"] + shown_link["height"] <= tree_box["y"] + 1  # not under its tree's box
+    assert covered_by(link) == []
+    assert column.evaluate(HEADING_PLACE)[-1]["atFoot"]
+    last = column.evaluate(BOX_SIZES)[-1]
+    assert last["overflows"] and abs(last["height"] - last["minimum"]) < 1
 
 
 def test_column_leaf_below_stuck_rows(page: Page, live_server: Callable[[FastAPI], LiveServer]) -> None:
