@@ -46,7 +46,7 @@ from browl.auth import SESSION_COOKIE
 from browl.derived import Meta
 from browl.enums import EntityKind, EntityType, JobStage, Reasoner
 from browl.hierarchy import CHILD_PAGE
-from browl.hierarchy_column import MAX_COLUMN_DEPTH, IndividualTypes
+from browl.hierarchy_column import MAX_COLUMN_DEPTH, SELF_TYPED, IndividualTypes
 from browl.home import Home
 from browl.jobs import JobContext, JobState, StageFunction
 from browl.jobtypes import ImportResult, StageError
@@ -5459,27 +5459,54 @@ def test_column_edge_covered(page: Page, deep: LiveServer, size: ViewportSize, r
     assert not leaked
 
 
-@pytest.fixture
-def punned(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
+def serve_punned(live_server: Callable[[FastAPI], LiveServer], *, thrice: bool = False) -> LiveServer:
     """Return a live server where `pun` is a class and an object property, each tree too tall for a narrow column.
 
     As a class it's under `c0` to `c3` with 30 subclasses, `k00` to `k29`; as a property, under `p0` to `p3` with 12
-    subproperties, `q00` to `q11`: so its class tree is about twice its property tree's height.
+    subproperties, `q00` to `q11`: so its class tree is about twice its property tree's height. With `thrice`, it's a
+    data property too, under `d0` to `d3` with 6 subproperties, `s0` to `s5`, and a named individual, typed (by the
+    caller) as itself alone, so its class's tree has a note (`SELF_TYPED`).
     """
-    classes, properties = ([f"{first}{n}" for n in range(4)] for first in "cp")
-    kids, subproperties = [f"k{n:02}" for n in range(30)], [f"q{n:02}" for n in range(12)]
-    pairs = [*itertools.pairwise([*classes, "pun"]), *(("pun", each) for each in kids)]
-    property_pairs = [*itertools.pairwise([*properties, "pun"]), *(("pun", each) for each in subproperties)]
-    entities = [(f"{EX}/{name}", EntityType.CLASS) for name in [*classes, "pun", *kids]]
-    entities += [(f"{EX}/{name}", EntityType.OBJECT_PROPERTY) for name in [*properties, "pun", *subproperties]]
-    edges = [(f"{EX}/{child}", SUB_CLASS, f"{EX}/{parent}") for parent, child in pairs]
-    edges += [(f"{EX}/{child}", SUB_PROPERTY, f"{EX}/{parent}") for parent, child in property_pairs]
+    chains = {EntityType.CLASS: "c", EntityType.OBJECT_PROPERTY: "p"}
+    kids = {
+        EntityType.CLASS: [f"k{n:02}" for n in range(30)],
+        EntityType.OBJECT_PROPERTY: [f"q{n:02}" for n in range(12)],
+    }
+    if thrice:
+        chains[EntityType.DATA_PROPERTY] = "d"
+        kids[EntityType.DATA_PROPERTY] = [f"s{n}" for n in range(6)]
+    entities, edges = [], []
+    for kind, first in chains.items():
+        chain = [f"{first}{n}" for n in range(4)]
+        pairs = [*itertools.pairwise([*chain, "pun"]), *(("pun", each) for each in kids[kind])]
+        entities += [(f"{EX}/{name}", kind) for name in [*chain, "pun", *kids[kind]]]
+        relation = SUB_CLASS if kind == EntityType.CLASS else SUB_PROPERTY
+        edges += [(f"{EX}/{child}", relation, f"{EX}/{parent}") for parent, child in pairs]
+    if thrice:
+        entities.append((f"{EX}/pun", EntityType.NAMED_INDIVIDUAL))
     labels: dict[str, tuple[str | None, str | None]] = {iri: (iri.rpartition("/")[2], None) for iri, _ in entities}
     server = live_server(make_app())
     server.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, names=labels, edges=edges))
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
     return server
+
+
+@pytest.fixture
+def punned(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
+    """Return `serve_punned`'s live server, `pun` a class and an object property."""
+    return serve_punned(live_server)
+
+
+@pytest.fixture
+def punned_thrice(live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> LiveServer:
+    """Return `serve_punned`'s live server with three trees for `pun`, its class's with a note (`SELF_TYPED`)."""
+
+    async def fetch_types(*args: object) -> IndividualTypes:
+        return IndividualTypes((IRI(f"{EX}/pun"),), more=False)
+
+    monkeypatch.setattr(browl.lookup, "fetch_types", fetch_types)
+    return serve_punned(live_server, thrice=True)
 
 
 TALL_NARROW: ViewportSize = {"width": 375, "height": 1100}
@@ -5489,17 +5516,15 @@ with room to spare."""
 BOX_SIZES = """(column) => [...column.querySelectorAll(".hierarchy-box")].map((box) => {
     const scroller = box.querySelector(".hierarchy-scroller");
     const edges = box.getBoundingClientRect();
-    const kept = box.style.flex;
+    const overflows = scroller.scrollHeight > scroller.clientHeight;
+    const scrolled = scroller.scrollTop;
     box.style.flex = "none"; // so it's as tall as its CSS says: its least height, but for a shorter tree
     const minimum = box.getBoundingClientRect().height;
-    box.style.flex = kept;
-    return {
-        top: edges.top,
-        height: edges.height,
-        minimum,
-        needs: scroller.scrollHeight,
-        overflows: scroller.scrollHeight > scroller.clientHeight,
-    };
+    box.style.height = "0"; // so its tree overflows, and its scroller's scrollHeight is the tree's, margins too
+    const needs = scroller.scrollHeight;
+    box.style.flex = box.style.height = "";
+    scroller.scrollTop = scrolled;
+    return {top: edges.top, height: edges.height, minimum, needs, overflows};
 })"""
 """Return each of a hierarchy column's trees' boxes' top and height, its least height unless its tree is shorter
 (`browl.css`), the height its whole tree needs, and whether its tree overflows it."""
@@ -5606,6 +5631,96 @@ def test_column_leaf_below_stuck_rows(page: Page, live_server: Callable[[FastAPI
     [only] = column.evaluate(BOX_SIZES)
     assert only["overflows"] and abs(only["height"] - only["minimum"]) < 1
     expect_current_in_view(page)
+
+
+def test_column_tab_order(page: Page, punned: LiveServer) -> None:
+    """Check that Tab goes from each tree's heading's link to its entity, then to the next heading's link.
+
+    The trees overflow their boxes, which Firefox would make Tab stops of their own, between the link and the tree.
+    """
+    page.set_viewport_size(WIDE)
+    page.goto(f"{punned.url}/pun")
+    column = hierarchy_column(page)
+    assert all(each["overflows"] for each in column.evaluate(BOX_SIZES))
+    links, current = column.get_by_role("link", name="Full tree"), column.locator('[aria-current="page"]')
+    links.first.focus()
+    for each in (current.first, links.last, current.last):
+        page.keyboard.press(tab_key(page))
+        expect(each).to_be_focused()
+
+
+TALL_WIDE: ViewportSize = {"width": 1280, "height": 1200}
+"""A wide window whose column, beside the tabs, holds `punned_thrice`'s trees' boxes each above its least height."""
+
+COLUMN_PARTS = """(column) => [...column.querySelectorAll(".hierarchy-section > *")].map((part) => {
+    const edges = part.getBoundingClientRect();
+    return {part: part.localName === "h2" ? "heading" : part.className, top: edges.top, bottom: edges.bottom};
+})"""
+"""Return a hierarchy column's sections' parts, in order, each with its top and foot: headings, trees' boxes and
+notes."""
+
+
+def expect_parts_stacked(column: Locator) -> None:
+    """Check that a hierarchy column's sections' parts don't overlap, each below the one before.
+
+    A heading's foot, its cover, overlaps its box's top edge by its bottom padding.
+    """
+    parts = column.evaluate(COLUMN_PARTS)
+    cover = float(column.locator("h2").first.evaluate("(each) => getComputedStyle(each).paddingBottom")[:-2])
+    for above, below in itertools.pairwise(parts):
+        overlap = cover if above["part"] == "heading" else 0
+        assert below["top"] >= above["bottom"] - overlap - 0.5, (above, below)
+
+
+def test_column_note_below_box(page: Page, punned_thrice: LiveServer) -> None:
+    """Check that a tree's note is below its box, shown though the tree overflows the box, not scrolled with it."""
+    page.set_viewport_size(WIDE)
+    page.goto(f"{punned_thrice.url}/pun")
+    column = hierarchy_column(page)
+    note = column.locator(".note")
+    expect(note).to_have_text(SELF_TYPED)
+    first = column.evaluate(BOX_SIZES)[0]
+    assert first["overflows"]
+    assert box(note)["y"] >= first["top"] + first["height"]
+    expect(note).to_be_in_viewport()
+    assert covered_by(note) == []
+
+
+def test_column_three_sections(page: Page, punned_thrice: LiveServer) -> None:
+    """Check three trees' boxes: too tall together, they shrink in proportion, and the last alone takes room left.
+
+    Once the first two trees fit, folded, the middle one's box is just as tall as its tree.
+    """
+    page.set_viewport_size(TALL_WIDE)
+    page.goto(f"{punned_thrice.url}/pun")
+    column = hierarchy_column(page)
+    expect(column.get_by_role("heading")).to_have_count(3)
+    assert column.evaluate(HEADING_PLACE) == [PLACED] * 3
+    expect_parts_stacked(column)
+    sizes = column.evaluate(BOX_SIZES)
+    assert all(each["overflows"] and each["height"] > each["minimum"] + 5 for each in sizes)
+    shares = [each["height"] / each["needs"] for each in sizes]
+    assert max(shares) - min(shares) < 0.01
+    for root, below in (("c0", "c1"), ("p0", "p1")):
+        tree_toggle(page, root).click()
+        expect(tree_item(page, below)).to_be_hidden()
+    first, middle, last = column.evaluate(BOX_SIZES)
+    assert not first["overflows"] and not middle["overflows"]
+    assert abs(middle["height"] - middle["needs"]) < 1
+    assert last["height"] > last["needs"] + 40  # room to spare, which it takes
+    assert column.evaluate(LAST_BOX_GAP) < 1
+
+
+def test_column_printed_whole(page: Page, punned_thrice: LiveServer) -> None:
+    """Check that printed, each of the column's trees is drawn whole, its box as tall as it, none over another."""
+    page.set_viewport_size(WIDE)
+    page.goto(f"{punned_thrice.url}/pun")
+    page.emulate_media(media="print")
+    column = hierarchy_column(page)
+    expect(column).to_be_visible()
+    for each in column.evaluate(BOX_SIZES):
+        assert not each["overflows"] and each["height"] >= each["needs"] - 0.5
+    expect_parts_stacked(column)
 
 
 LAST_BOX_GAP = """(column) => {
