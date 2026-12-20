@@ -2606,18 +2606,29 @@ CSS nesting gets the one-page view, without the toggle. _(P-16d)_
   - **Layout:** on medium and wide windows, on the left, beside the tabs and the panel. The one-page view puts it above
     the tabs, at most `40vh` high on screen, so the page's content stays near. The column itself doesn't scroll: each
     tree has a section of its own, its heading, then a box that scrolls the tree, then its note, if any; so nothing
-    scrolls under a heading (#330), and the tree's open rows stick at the box's top. The heading's foot overlaps the
-    box's top by `--hairline`, the root's blank margin, with a strip of the card's surface: where that edge falls within
-    a device pixel, the browser blends the row it's in, and text scrolled under the top stuck row would otherwise show
-    as a thin line there. A punned IRI's sections are stacked, in every layout, each as tall as its tree needs; when
-    together they need more than the column has, they shrink in proportion to their heights, but not below a heading and
-    four rows, or the section's own height if that's less, so folding one tree's root gives its room to the others. When
-    they need less, the last section takes the room left, so its box reaches the column's foot, with its sideways
-    scrollbar there, as a lone tree's does. This is CSS alone (`flex-basis: content` and a flex item's automatic
-    minimum); the sections can't be resized or collapsed. Its lines don't wrap and indent `0.75rem` a level, as even its
-    15 levels (Depth, below) would leave a narrow column little room; a tree's box scrolls sideways instead. Each tree
-    opens scrolled, within its box, to show the entity (`static/tree.js`), and so does a column unfolded: down, and
-    sideways only as far as the entity's name needs, so the levels above keep as much of theirs as they can.
+    scrolls under a heading (#330), and the tree's open rows stick at the box's top. A punned IRI's sections are
+    stacked, in every layout. Each box is as tall as its tree needs; when together they need more than the column has,
+    the boxes shrink in proportion to their heights, the headings and notes keeping theirs, but not below a least
+    height: the rows that stick above the entity, one a level up to eight, its own and one more, for a sideways
+    scrollbar; the server gives each box its entity's depth. So a squeezed tree still shows the entity. A tree shorter
+    than that isn't padded, so folding one tree's root gives its room to the others. When they need less, the last box
+    takes the room left, so it reaches the column's foot, with its sideways scrollbar there, as a lone tree's does.
+    Where even the least heights don't fit, as with several trees in a short window, the column scrolls rather than cut
+    them, the headings scrolling with their trees, so still nothing passes under them. Given the depth, this is CSS
+    alone (a flex item's automatic minimum); the sections can't be resized or collapsed. Its lines don't wrap and indent
+    `0.75rem` a level, as even its 15 levels (Depth, below) would leave a narrow column little room; a tree's box
+    scrolls sideways instead. Each tree opens scrolled, within its box, to show the entity (`static/tree.js`), and so
+    does a column unfolded: down, a third of the way, or just below the rows stuck above it if that's lower, and
+    sideways only as far as the entity's name needs, so the levels above keep as much of theirs as they can. An item
+    moved to by the keys stays below its stuck rows too.
+  - **Edge cover:** a heading's foot covers its tree's box's top edge with a strip of the card's surface, reaching as
+    far either side of the edge as the root's blank top margin. Where the edge falls within a device pixel, at a
+    fractional device pixel ratio (a Pixel 7's is 2.625), the browser blends the row of device pixels it's in, text
+    scrolled under the top stuck row too, which would otherwise show as a thin line above that row. The heading isn't in
+    the box, so isn't clipped at its edge, and covers the whole blended row; a strip a pixel below the edge alone wasn't
+    always enough, at 1.75 device pixels to one. It reaches below the heading without moving anything, and what it hides
+    is blank: the root's margin at rest, and scrolled, the top stuck row's surface or a row leaving view. The strip
+    stops short of the card's ring, and is a solid color, not a gradient, so forced colors keep it.
   - **Folding:** a control on the column's far left, a strip with "«", folds it; folded, the strip reads "» Hierarchy"
     down the page's left edge. In the one-page view it's a line above the column, "▾ Hierarchy". It's a checkbox in
     its label, so it works without JS, through `:has`, and `static/entity-page.js` remembers it in `localStorage`

@@ -92,6 +92,7 @@ class ColumnTree:
         href: The link to its tree page, after the heading.
         id: The prefix of the tree's element ids; its heading's id is `{id}-h`.
         roots: The tree's roots, as shown.
+        depth: The level the entity's node is drawn at, from 0 at the roots, which sizes the tree's box (`browl.css`).
         note: Under an individual's tree, `NO_NAMED_TYPE`, or `MORE_TYPES` if some of its types are left out; under
             a class's tree, `SELF_TYPED` if the IRI is also an individual of that class alone; else None.
     """
@@ -101,6 +102,7 @@ class ColumnTree:
     href: str
     id: str
     roots: ShownList
+    depth: int
     note: str | None = None
 
 
@@ -172,10 +174,23 @@ def read_column(
             tree_href(request, tree),
             id_prefix,
             roots,
+            _current_depth(roots),
             note,
         )
         for tree, roots, id_prefix, label, note in found
     ]
+
+
+def _current_depth(roots: ShownList) -> int:
+    """Return the level a column's tree draws the page's entity's node at, from 0 at the roots."""
+    lists = [roots]
+    while lists:
+        for each in lists.pop().nodes:
+            if isinstance(each, ShownNode) and each.current:
+                return each.depth
+            if each.children is not None:
+                lists.append(each.children)
+    raise ValueError("the column's tree has no node of the page's entity")
 
 
 def siblings_link(

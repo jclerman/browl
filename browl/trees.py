@@ -121,6 +121,11 @@ router = APIRouter()
 """The tree routes, under the reserved prefix."""
 
 
+def _depth(element_id: str) -> int:
+    """Return the level of a node drawn with an element id, from 0 at the roots: its id's indices from the roots."""
+    return element_id.count("-") - 1
+
+
 @dataclass(frozen=True)
 class ShownNode:
     """A node as a tree shows it.
@@ -147,6 +152,11 @@ class ShownNode:
     drawn: str | None = None
     refers_to_current: bool = False
     default_open: bool = False
+
+    @property
+    def depth(self) -> int:
+        """Its level as drawn, from 0 at the roots, which its element id gives."""
+        return _depth(self.id)
 
 
 @dataclass(frozen=True)
@@ -189,6 +199,11 @@ class Elided:
     levels: int
     href: str
     children: ShownList
+
+    @property
+    def depth(self) -> int:
+        """Its level as drawn, from 0 at the roots, which its element id gives."""
+        return _depth(self.id)
 
 
 @dataclass(frozen=True)

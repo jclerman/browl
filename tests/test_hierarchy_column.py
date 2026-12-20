@@ -88,7 +88,7 @@ class Column(html.parser.HTMLParser):
         self.headings: list[tuple[str, str]] = []
         match = re.search(r'<nav class="hierarchy-column".*?</nav>', page, re.DOTALL)
         self.html = match.group(0) if match else ""
-        self.trees = re.findall(r'<ul class="tree" role="tree".*?\n      </ul>', self.html, re.DOTALL)
+        self.trees = re.findall(r'<ul class="tree" role="tree".*?\n        </ul>', self.html, re.DOTALL)
         self._heading: list[str] | None = None
         self._href: str | None = None
         self.feed(self.html)

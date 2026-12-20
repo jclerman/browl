@@ -85,7 +85,8 @@
   const startItem = (tree) => tree.querySelector(`${ITEM}[aria-current="page"]`) ?? firstItem(tree);
 
   // Each of the hierarchy column's trees scrolls within its own box, not the page, to show the page's entity: a third
-  // of the way down, and its toggle at the left, if it's out of view.
+  // of the way down, or below the rows stuck above it (its scroll margin) if lower, and its toggle at the left, if
+  // it's out of view.
   function showCurrent() {
     for (const scroller of document.querySelectorAll(".hierarchy-scroller")) {
       const current = scroller.querySelector(`${ITEM}[aria-current="page"]`);
@@ -95,7 +96,8 @@
       const shown = scroller.getBoundingClientRect();
       const at = current.parentElement.getBoundingClientRect(); // its line, from its toggle
       if (at.bottom > shown.top + scroller.clientHeight) {
-        scroller.scrollTop += at.top - shown.top - scroller.clientHeight / 3;
+        const below = Math.max(scroller.clientHeight / 3, parseFloat(getComputedStyle(current).scrollMarginTop));
+        scroller.scrollTop += at.top - shown.top - below;
       }
       // Sideways, only as far as its name needs, so the levels above keep as much of theirs as they can.
       const name = current.getBoundingClientRect();

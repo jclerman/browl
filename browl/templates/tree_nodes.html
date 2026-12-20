@@ -49,12 +49,12 @@
 {%- set node = shown.node -%}
 {%- set is_open = shown.children is not none -%}
 {%- if shown.drawn is not none -%}
-<li role="none" class="tree-reference"><span class="tree-row"><span class="tree-leaf"></span>
+<li role="none" class="tree-reference"><span class="tree-row" data-depth="{{ shown.depth }}"><span class="tree-leaf"></span>
   {#- #}<a role="treeitem" id="{{ shown.id }}" href="{{ node.link.href }}"
      {%- if shown.refers_to_current %} class="tree-current-reference"{% endif %}>{{ node_label(node) }}
   <small>(also {{ shown.drawn }})</small></a></span></li>
 {%- else -%}
-<li role="none"><span class="tree-row" data-depth="{{ shown.id.count('-') - 1 }}">
+<li role="none"><span class="tree-row" data-depth="{{ shown.depth }}">
   {%- if shown.toggle is not none -%}
   <a class="tree-toggle" href="{{ shown.toggle }}" rel="nofollow" hx-get="{{ shown.load }}" hx-target="next ul" hx-swap="innerHTML"
      hx-sync="this:drop"{% if shown.default_open %} data-default-open{% endif %}>{{ chevron() }}<span class="visually-hidden">
@@ -81,7 +81,7 @@
 {# In the hierarchy column, the row that stands for the levels it leaves out, a level itself, open, whose group holds
    the nodes below them. It links to the tree page, as does its toggle without JS. #}
 {% macro elided_row(shown) -%}
-<li role="none" class="tree-elided"><span class="tree-row" data-depth="{{ shown.id.count('-') - 1 }}">
+<li role="none" class="tree-elided"><span class="tree-row" data-depth="{{ shown.depth }}">
   {#- #}<a class="tree-toggle" href="{{ shown.href }}" rel="nofollow" hx-get="{{ shown.href }}" hx-target="next ul"
      hx-swap="innerHTML" hx-sync="this:drop">{{ chevron() }}<span class="visually-hidden">
      {{- toggle_verb(true) }} the hidden levels</span></a>

@@ -5342,7 +5342,7 @@ HEADING_PLACE = """(column) => [...column.querySelectorAll("h2")].map((heading) 
     for (let each = heading.parentElement; each !== column; each = each.parentElement) {
         inScroller.push(scrolls(each));
     }
-    const scroller = heading.nextElementSibling;
+    const scroller = heading.nextElementSibling.firstElementChild; // in the box after it
     return {
         sticks: getComputedStyle(heading).position === "sticky",
         inScroller: inScroller.some(Boolean),
@@ -5476,31 +5476,36 @@ def punned(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     return server
 
 
-SECTION_MINIMUM = 28 + 4 * 1.6 * 13
-"""A column section's least height, in px, unless its content is shorter: its heading and four rows (`browl.css`)."""
+TALL_NARROW: ViewportSize = {"width": 375, "height": 1100}
+"""A narrow window whose column, a part of its height (`40vh`), fits `punned`'s trees' boxes at their least heights,
+with room to spare."""
 
-SECTION_SIZES = """(column) => [...column.querySelectorAll(".hierarchy-section")].map((section) => {
-    const scroller = section.querySelector(".hierarchy-scroller");
-    const heading = section.querySelector("h2"); // overlapping the box by its negative margin
-    const edges = section.getBoundingClientRect();
+BOX_SIZES = """(column) => [...column.querySelectorAll(".hierarchy-box")].map((box) => {
+    const scroller = box.querySelector(".hierarchy-scroller");
+    const edges = box.getBoundingClientRect();
+    const kept = box.style.flex;
+    box.style.flex = "none"; // so it's as tall as its CSS says: its least height, but for a shorter tree
+    const minimum = box.getBoundingClientRect().height;
+    box.style.flex = kept;
     return {
         top: edges.top,
         height: edges.height,
-        needs: heading.offsetHeight + parseFloat(getComputedStyle(heading).marginBottom) + scroller.scrollHeight,
+        minimum,
+        needs: scroller.scrollHeight,
         overflows: scroller.scrollHeight > scroller.clientHeight,
     };
 })"""
-"""Return each of a hierarchy column's sections' top and height, the height its heading and whole tree need, and
-whether its tree overflows its box."""
+"""Return each of a hierarchy column's trees' boxes' top and height, its least height unless its tree is shorter
+(`browl.css`), the height its whole tree needs, and whether its tree overflows it."""
 
 
-@pytest.mark.parametrize("size", [WIDE, NARROW], ids=["beside", "above"])
+@pytest.mark.parametrize("size", [WIDE, TALL_NARROW], ids=["beside", "above"])
 def test_column_punned_sections(page: Page, punned: LiveServer, size: ViewportSize) -> None:
     """Check a punned IRI's trees: a section each, stacked, each heading outside its tree's box, sized automatically.
 
-    Too tall together for the column, they shrink in proportion to their heights, but not below a heading and a few
-    rows. With the first's root folded, its section is just as tall as it needs, not padded to that minimum, and the
-    other takes the room it frees.
+    Too tall together for the column, the boxes shrink in proportion to their heights, but not below the rows stuck
+    above the entity and a few more. With the first's root folded, its box is just as tall as its tree, not padded to
+    that minimum, and the other takes the room it frees.
     """
     page.set_viewport_size(size)
     page.goto(f"{punned.url}/pun")
@@ -5510,25 +5515,67 @@ def test_column_punned_sections(page: Page, punned: LiveServer, size: ViewportSi
     assert column.get_by_role("heading").evaluate_all(unsqueezed) == [True, True]  # a wrapped one too
     place = {"sticks": False, "inScroller": False, "scroller": True, "columnScrolls": False}
     assert column.evaluate(HEADING_PLACE) == [place, place]
-    first, second = column.evaluate(SECTION_SIZES)
+    first, second = column.evaluate(BOX_SIZES)
     assert second["top"] >= first["top"] + first["height"]  # stacked
     assert first["overflows"] and second["overflows"]
     assert first["needs"] > 1.5 * second["needs"]
     if size == WIDE:  # in proportion
         assert abs(first["height"] / first["needs"] - second["height"] / second["needs"]) < 0.01
     else:  # the shorter at its minimum, the taller with the rest
-        assert abs(second["height"] - SECTION_MINIMUM) < 1
+        assert abs(second["height"] - second["minimum"]) < 1
         assert first["height"] > second["height"]
     tree_toggle(page, "c0").click()
     expect(tree_item(page, "c1")).to_be_hidden()
-    folded, grown = column.evaluate(SECTION_SIZES)
+    folded, grown = column.evaluate(BOX_SIZES)
     assert not folded["overflows"]
-    assert abs(folded["height"] - folded["needs"]) < 1 and folded["height"] < SECTION_MINIMUM / 2
+    assert abs(folded["height"] - folded["needs"]) < 1 and folded["height"] < folded["minimum"] / 2
     assert grown["height"] > second["height"] + 40
     assert column.evaluate(HEADING_PLACE) == [place, place]
     if size == WIDE:  # now both fit, and the last takes the room left
         assert not grown["overflows"]
         assert column.evaluate(LAST_BOX_GAP) < 1
+
+
+@pytest.mark.parametrize("size", [NARROW, {"width": 1280, "height": 560}], ids=["narrow", "short"])
+def test_column_punned_shows_entity(page: Page, punned: LiveServer, size: ViewportSize) -> None:
+    """Check that a punned IRI's trees, each squeezed to its box's least height, show the entity below its stuck rows.
+
+    The boxes' minimums don't fit the column, which scrolls instead.
+    """
+    page.set_viewport_size(size)
+    page.goto(f"{punned.url}/pun")
+    expect_current_in_view(page)
+    column = hierarchy_column(page)
+    for each in column.evaluate(BOX_SIZES):
+        assert each["overflows"] and abs(each["height"] - each["minimum"]) < 1
+    assert all(each["columnScrolls"] for each in column.evaluate(HEADING_PLACE))
+
+
+def test_column_leaf_below_stuck_rows(page: Page, live_server: Callable[[FastAPI], LiveServer]) -> None:
+    """Check that a tree scrolled to show the page's entity, a leaf, puts it below the rows stuck above it.
+
+    `x` is drawn under `as`, five levels down, between two longer branches of its ancestors, each with a reference to
+    it. In a short window, its box is just its least height, eight rows: so the entity must be just below its
+    ancestors' rows, not a third of the way down, where they'd cover it, nor as far as the rows stuck above the deepest
+    items.
+    """
+    chains = {"zr": [f"r{n}" for n in range(10)], "as": [f"s{n}" for n in range(4)], "zt": [f"t{n}" for n in range(10)]}
+    pairs = [pair for parent, chain in chains.items() for pair in itertools.pairwise([*chain, parent, "x"])]
+    names = {each for pair in pairs for each in pair}
+    entities = [(f"{EX}/{name}", EntityType.CLASS) for name in sorted(names)]
+    edges = [(f"{EX}/{child}", SUB_CLASS, f"{EX}/{parent}") for parent, child in pairs]
+    labels: dict[str, tuple[str | None, str | None]] = {iri: (iri.rpartition("/")[2], None) for iri, _ in entities}
+    server = live_server(make_app())
+    server.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, names=labels, edges=edges))
+    server.call(server.app.state.jobs.start())
+    server.call(server.app.state.jobs.wait())
+    page.set_viewport_size(SHORT)
+    page.goto(f"{server.url}/x")
+    column = hierarchy_column(page)
+    expect(column.locator('[aria-current="page"]')).to_have_attribute("id", "hc-1-0-0-0-0-0")
+    [only] = column.evaluate(BOX_SIZES)
+    assert only["overflows"] and abs(only["height"] - only["minimum"]) < 1
+    expect_current_in_view(page)
 
 
 LAST_BOX_GAP = """(column) => {
@@ -5635,14 +5682,24 @@ def deep(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     return server
 
 
+CURRENT_SHOWN = """(column) => [...column.querySelectorAll(".hierarchy-scroller")].map((scroller) => {
+    scroller.scrollIntoView({block: "nearest"}); // where the column scrolls
+    const item = scroller.querySelector('[aria-current="page"]');
+    const edges = item.getBoundingClientRect();
+    const hit = (y) => item.contains(document.elementFromPoint(edges.left + 1, y));
+    const shown = hit(edges.top + 1) && hit(edges.bottom - 1);
+    return {shown, height: edges.height};
+})"""
+"""Return, for each of a hierarchy column's trees, whether the page's entity's item shows, its left end's top and
+foot not under anything nor out of its box, and its height."""
+
+
 def expect_current_in_view(page: Page) -> None:
-    """Check that the column has scrolled within itself to show the page's entity, on one line."""
-    scroller = column_scroller(page)
-    page_until(page, lambda: scroller.evaluate("(each) => each.scrollTop") > 0, "the column to scroll")
-    shown, item = box(scroller), box(scroller.locator('[aria-current="page"]'))
-    assert item["height"] < 30  # on one line
-    assert shown["y"] <= item["y"] and item["y"] + item["height"] <= shown["y"] + shown["height"]
-    assert shown["x"] <= item["x"] < shown["x"] + shown["width"]
+    """Check that each of the column's trees has scrolled within its box to show the page's entity, on one line."""
+    column = hierarchy_column(page)
+    shown = "the column's trees to show the entity"
+    page_until(page, lambda: all(each["shown"] for each in column.evaluate(CURRENT_SHOWN)), shown)
+    assert all(each["height"] < 30 for each in column.evaluate(CURRENT_SHOWN))  # on one line
 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["framed", "one-page"])
