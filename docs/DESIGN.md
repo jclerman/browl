@@ -2606,16 +2606,18 @@ CSS nesting gets the one-page view, without the toggle. _(P-16d)_
   - **Layout:** on medium and wide windows, on the left, beside the tabs and the panel. The one-page view puts it above
     the tabs, at most `40vh` high on screen, so the page's content stays near. The column itself doesn't scroll: each
     tree has a section of its own, its heading, then a box that scrolls the tree, then its note, if any; so nothing
-    scrolls under a heading (#330), and the tree's open rows stick at the box's top. A punned IRI's sections are
-    stacked, in every layout, each as tall as its tree needs; when together they need more than the column has, they
-    shrink in proportion to their heights, but not below a heading and four rows, or the section's own height if that's
-    less, so folding one tree's root gives its room to the others. When they need less, the last section takes the room
-    left, so its box reaches the column's foot, with its sideways scrollbar there, as a lone tree's does. This is CSS
-    alone (`flex-basis: content` and a flex item's automatic minimum); the sections can't be resized or collapsed. Its
-    lines don't wrap and indent `0.75rem` a level, as even its 15 levels (Depth, below) would leave a narrow column
-    little room; a tree's box scrolls sideways instead. Each tree opens scrolled, within its box, to show the entity
-    (`static/tree.js`), and so does a column unfolded: down, and sideways only as far as the entity's name needs, so the
-    levels above keep as much of theirs as they can.
+    scrolls under a heading (#330), and the tree's open rows stick at the box's top. The heading's foot overlaps the
+    box's top by `--hairline`, the root's blank margin, with a strip of the card's surface: where that edge falls within
+    a device pixel, the browser blends the row it's in, and text scrolled under the top stuck row would otherwise show
+    as a thin line there. A punned IRI's sections are stacked, in every layout, each as tall as its tree needs; when
+    together they need more than the column has, they shrink in proportion to their heights, but not below a heading and
+    four rows, or the section's own height if that's less, so folding one tree's root gives its room to the others. When
+    they need less, the last section takes the room left, so its box reaches the column's foot, with its sideways
+    scrollbar there, as a lone tree's does. This is CSS alone (`flex-basis: content` and a flex item's automatic
+    minimum); the sections can't be resized or collapsed. Its lines don't wrap and indent `0.75rem` a level, as even its
+    15 levels (Depth, below) would leave a narrow column little room; a tree's box scrolls sideways instead. Each tree
+    opens scrolled, within its box, to show the entity (`static/tree.js`), and so does a column unfolded: down, and
+    sideways only as far as the entity's name needs, so the levels above keep as much of theirs as they can.
   - **Folding:** a control on the column's far left, a strip with "«", folds it; folded, the strip reads "» Hierarchy"
     down the page's left edge. In the one-page view it's a line above the column, "▾ Hierarchy". It's a checkbox in
     its label, so it works without JS, through `:has`, and `static/entity-page.js` remembers it in `localStorage`

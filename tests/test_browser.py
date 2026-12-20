@@ -5,12 +5,14 @@ against the app on a live server (`live_server`).
 """
 
 import asyncio
+import base64
 import contextlib
 import dataclasses
 import gzip
 import hashlib
 import itertools
 import json
+import math
 import re
 import sqlite3
 import threading
@@ -5311,9 +5313,8 @@ def test_column_rows_stick(page: Page, trees: LiveServer) -> None:
     page.goto(f"{trees.url}/Big")
     column = hierarchy_column(page)
     column_scroller(page).evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
-    heading = box(column.get_by_role("heading"))
     rows = [box(column.locator(".tree-row", has=tree_item(page, name))) for name in ("Top", "Big")]
-    top = heading["y"] + heading["height"]
+    top = box(column_scroller(page))["y"]  # its box's top
     assert abs(rows[0]["y"] - top) < 2
     assert abs(rows[1]["y"] - (rows[0]["y"] + rows[0]["height"])) < 2
 
@@ -5330,7 +5331,7 @@ def test_column_rows_stick_below_wrapped_heading(page: Page, trees: LiveServer) 
     assert box(link)["y"] >= box(label)["y"] + box(label)["height"]
     assert box(link)["x"] + box(link)["width"] <= box(column)["x"] + box(column)["width"]
     column_scroller(page).evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
-    top = box(heading)["y"] + box(heading)["height"]
+    top = box(column_scroller(page))["y"]  # its box's top, below the heading
     assert abs(box(column.locator(".tree-row", has=tree_item(page, "Top")))["y"] - top) < 2
 
 
@@ -5342,13 +5343,13 @@ HEADING_PLACE = """(column) => [...column.querySelectorAll("h2")].map((heading) 
     }
     const scroller = heading.nextElementSibling;
     return {
-        position: getComputedStyle(heading).position,
+        sticks: getComputedStyle(heading).position === "sticky",
         inScroller: inScroller.some(Boolean),
         scroller: scroller.matches(".hierarchy-scroller") && scrolls(scroller) && !!scroller.querySelector(".tree"),
         columnScrolls: column.scrollHeight > column.clientHeight + 1,
     };
 })"""
-"""Return, for each of a hierarchy column's headings: its position, whether a scroll container between it and the
+"""Return, for each of a hierarchy column's headings: whether it sticks, whether a scroll container between it and the
 column holds it, whether the box after it scrolls its tree, and whether the column itself overflows."""
 
 
@@ -5363,7 +5364,77 @@ def test_column_heading_outside_scroller(page: Page, deep: LiveServer, size: Vie
     column = hierarchy_column(page)
     assert column_scroller(page).evaluate("(each) => each.scrollHeight > each.clientHeight")
     places = column.evaluate(HEADING_PLACE)
-    assert places == [{"position": "static", "inScroller": False, "scroller": True, "columnScrolls": False}]
+    assert places == [{"sticks": False, "inScroller": False, "scroller": True, "columnScrolls": False}]
+
+
+EDGE_OFFSETS = 40
+"""How many sub-pixel offsets `test_column_edge_covered` tries, the column moved down by each fortieth of a pixel."""
+
+EDGE_PLACE = """([offset, steps]) => {
+    const column = document.getElementById("hierarchy-column");
+    column.dataset.margin ??= getComputedStyle(column).marginTop;
+    column.style.marginTop = `calc(${column.dataset.margin} + ${offset / steps}px)`;
+    const scroller = column.querySelector(".hierarchy-scroller");
+    scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight - 200 + offset * 0.37;
+    const heading = column.querySelector("h2").getBoundingClientRect();
+    const edges = scroller.getBoundingClientRect();
+    return {top: heading.top, edge: edges.top, left: edges.left, right: edges.right};
+}"""
+"""Move the column down by a fraction of a pixel and scroll its tree near its foot, a fraction more each time; return
+its heading's top, its tree's box's top, and the box's sides."""
+
+EDGE_MARKED = """
+.hierarchy-scroller .tree-row, .hierarchy-scroller .tree-row * { color: red !important; }
+.hierarchy-scroller li:has(> [role=group]:not([hidden])) > .tree-row,
+.hierarchy-scroller li:has(> [role=group]:not([hidden])) > .tree-row * { color: black !important; }
+"""
+"""Rows that scroll red, and open ones, which stick, black: so any red seen above a stuck row has leaked."""
+
+RED_PIXELS = """async ([url, left, top, right, bottom]) => {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0);
+    const data = context.getImageData(left, top, right - left, bottom - top).data;
+    let found = 0;
+    for (let i = 0; i < data.length; i += 4) {
+        found += data[i] > 150 && data[i] - data[i + 1] > 60 && data[i] - data[i + 2] > 60;
+    }
+    return found;
+}"""
+"""Count a PNG's red pixels in a rectangle, in device pixels."""
+
+
+@pytest.mark.parametrize("size", [WIDE, NARROW], ids=["beside", "above"])
+@pytest.mark.parametrize(
+    "ratio",
+    [pytest.param(each, marks=pytest.mark.browser_context_args(device_scale_factor=each)) for each in (1.75, 2.625)],
+)
+def test_column_edge_covered(page: Page, deep: LiveServer, size: ViewportSize, ratio: float) -> None:
+    """Check that nothing scrolled under a stuck row shows above it, where its tree's box meets the heading (#330).
+
+    At a fractional device pixel ratio (2.625 is a Pixel 7's), the box's top edge can fall within a device pixel,
+    whose row the browser blends, text scrolled under the top stuck row too; the heading's foot covers it. The column
+    is moved by fractions of a pixel, to put the edge at each place within one. The screenshot is the whole page, cut
+    here: Playwright's WebKit scales a clipped one.
+    """
+    page.set_viewport_size(size)
+    page.goto(f"{deep.url}/d{DEEP - 1}")
+    page.add_style_tag(content=EDGE_MARKED)
+    viewer = page.context.new_page()
+    leaked = []
+    for offset in range(EDGE_OFFSETS):
+        place = page.evaluate(EDGE_PLACE, [offset, EDGE_OFFSETS])
+        url = "data:image/png;base64," + base64.b64encode(page.screenshot()).decode()
+        top, bottom = math.floor((place["top"] - 3) * ratio), math.ceil((place["edge"] + 4) * ratio)
+        sides = [round(place["left"] * ratio), round(place["right"] * ratio)]
+        if viewer.evaluate(RED_PIXELS, [url, sides[0], top, sides[1], bottom]):
+            leaked.append(offset)
+    assert not leaked
 
 
 @pytest.fixture
@@ -5394,11 +5465,12 @@ SECTION_MINIMUM = 28 + 4 * 1.6 * 13
 
 SECTION_SIZES = """(column) => [...column.querySelectorAll(".hierarchy-section")].map((section) => {
     const scroller = section.querySelector(".hierarchy-scroller");
+    const heading = section.querySelector("h2"); // overlapping the box by its negative margin
     const edges = section.getBoundingClientRect();
     return {
         top: edges.top,
         height: edges.height,
-        needs: section.querySelector("h2").offsetHeight + scroller.scrollHeight,
+        needs: heading.offsetHeight + parseFloat(getComputedStyle(heading).marginBottom) + scroller.scrollHeight,
         overflows: scroller.scrollHeight > scroller.clientHeight,
     };
 })"""
@@ -5420,7 +5492,7 @@ def test_column_punned_sections(page: Page, punned: LiveServer, size: ViewportSi
     expect(column.get_by_role("heading")).to_have_count(2)
     unsqueezed = "(each) => each.map((heading) => heading.offsetHeight >= heading.scrollHeight)"
     assert column.get_by_role("heading").evaluate_all(unsqueezed) == [True, True]  # a wrapped one too
-    place = {"position": "static", "inScroller": False, "scroller": True, "columnScrolls": False}
+    place = {"sticks": False, "inScroller": False, "scroller": True, "columnScrolls": False}
     assert column.evaluate(HEADING_PLACE) == [place, place]
     first, second = column.evaluate(SECTION_SIZES)
     assert second["top"] >= first["top"] + first["height"]  # stacked
@@ -5674,11 +5746,10 @@ def test_column_elided_rows_stick(page: Page, deep: LiveServer) -> None:
     page.goto(f"{deep.url}/d{DEEP - 1}")
     column = hierarchy_column(page)
     column_scroller(page).evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
-    heading = box(column.get_by_role("heading"))
     names = [f"d{n:02}" for n in range(DEEP)]
     above = [*names[:3], ELIDED, *names[-(MAX_COLUMN_DEPTH - 4) :]]  # each row's level, down to the entity's
     rows = [box(column.locator(".tree-row", has=tree_item(page, name)).last) for name in above]
-    top = heading["y"] + heading["height"]
+    top = box(column_scroller(page))["y"]  # its box's top
     height = rows[0]["height"]
     for slot, row in enumerate(rows[:8]):
         assert abs(row["y"] - (top + slot * height)) < 2

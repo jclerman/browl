@@ -1300,6 +1300,33 @@ code {
   line-height: 1.75rem;
 }
 
+/* The heading covers the top of its tree's box. Where that edge falls within a device pixel, the browser blends the
+   row it falls in, the text of a row scrolled under the top stuck one too, which left a thin line of it showing. The
+   heading isn't in the box, so isn't clipped at that edge: a strip of the card's surface along its foot, `--edge-cover`
+   either side of the edge, covers the whole row (a pixel below the edge wasn't always enough, at 1.75 device pixels to
+   one). The heading reaches below with padding, and gives it back with its margin, so nothing moves; what it hides is
+   blank: a root's margin (`--hairline`) at rest, and scrolled, the top stuck row's surface or a row leaving view. The
+   strip stops short of the card's ring, and is a color, not a gradient, so forced colors keep it. */
+.hierarchy-section > h2 {
+  --edge-cover: var(--hairline);
+
+  position: relative;
+  z-index: 1;
+  margin-bottom: calc(-1 * var(--edge-cover));
+  padding-bottom: var(--edge-cover);
+}
+
+.hierarchy-section > h2::after {
+  position: absolute;
+  right: 1px;
+  bottom: 0;
+  left: 1px;
+  z-index: -1;
+  height: calc(2 * var(--edge-cover));
+  background: var(--layer);
+  content: "";
+}
+
 .hierarchy-full {
   font-size: var(--text-xs);
   font-weight: normal;
