@@ -5371,19 +5371,27 @@ def test_column_heading_outside_scroller(page: Page, deep: LiveServer, size: Vie
 EDGE_OFFSETS = 20
 """How many sub-pixel offsets `test_column_edge_covered` tries, the column moved down by each twentieth of a pixel."""
 
-EDGE_PLACE = """([offset, steps]) => {
+EDGE_SCROLL_ABOVE_FOOT = 200
+"""How far above its foot `test_column_edge_covered` scrolls the tree, in px: among the deepest node's children, so
+the rows stuck above them stay in place as it scrolls a little more each time."""
+
+EDGE_SCROLL_RUN = 14.8
+"""How much further, in px, `test_column_edge_covered` scrolls the tree over its offsets: less than a row, and not a
+whole number, so each step scrolls it by a fraction of a pixel too."""
+
+EDGE_PLACE = """([offset, steps, aboveFoot, run]) => {
     const fraction = offset / steps;
     const column = document.getElementById("hierarchy-column");
     column.dataset.margin ??= getComputedStyle(column).marginTop;
     column.style.marginTop = `calc(${column.dataset.margin} + ${fraction}px)`;
     const scroller = column.querySelector(".hierarchy-scroller");
-    scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight - 200 + fraction * 14.8;
+    scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight - aboveFoot + fraction * run;
     const heading = column.querySelector("h2").getBoundingClientRect();
     const edges = scroller.getBoundingClientRect();
     return {top: heading.top, edge: edges.top, left: edges.left, right: edges.right};
 }"""
-"""Move the column down by a fraction of a pixel and scroll its tree near its foot, a fraction more each time; return
-its heading's top, its tree's box's top, and the box's sides."""
+"""Move the column down by a fraction of a pixel and scroll its tree near its foot, a fraction more each time
+(`EDGE_SCROLL_ABOVE_FOOT`, `EDGE_SCROLL_RUN`); return its heading's top, its tree's box's top, and the box's sides."""
 
 EDGE_MARKED = """
 .hierarchy-scroller .tree-row, .hierarchy-scroller .tree-row * { color: red !important; }
@@ -5392,10 +5400,9 @@ EDGE_MARKED = """
 """
 """Rows that scroll red, and open ones, which stick, black: so any red seen above a stuck row has leaked."""
 
-RED_PIXELS = """async ([url, left, top, right, bottom]) => {
-    const image = new Image();
-    image.src = url;
-    await image.decode();
+RED_PIXELS = """async ([png, left, top, right, bottom]) => {
+    const bytes = Uint8Array.from(atob(png), (each) => each.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], {type: "image/png"})); // no URL, which the CSP would block
     const canvas = document.createElement("canvas");
     canvas.width = image.width;
     canvas.height = image.height;
@@ -5408,7 +5415,8 @@ RED_PIXELS = """async ([url, left, top, right, bottom]) => {
     }
     return [image.width, image.height, found];
 }"""
-"""Return a PNG's width and height, and how many of its pixels in a rectangle, in device pixels, are red."""
+"""Return a PNG's width and height, given in base64, and how many of its pixels in a rectangle, in device pixels, are
+red."""
 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["beside", "above"])
@@ -5421,32 +5429,31 @@ def test_column_edge_covered(page: Page, deep: LiveServer, size: ViewportSize, r
 
     At a fractional device pixel ratio (2.625 is a Pixel 7's), the box's top edge can fall within a device pixel,
     whose row the browser blends, text scrolled under the top stuck row too; the heading's foot covers it. The column
-    is moved by fractions of a pixel, to put the edge at each place within one. Each screenshot is clipped to the rows
-    counted, its sides on a grid of CSS pixels that each span whole device pixels (`grid`), and checked to be unscaled:
-    where a clip's side falls within a device pixel, Playwright's WebKit scales the screenshot. Clipped, it's a small
-    PNG rather than the whole page's. The rows counted end a pixel below the edge, past the blended row: the top stuck
-    row's text starts about 3 pixels below it, and Chromium on Linux fringes that text with red (subpixel
-    antialiasing).
+    is moved by fractions of a pixel, to put the edge at each place within one, and each screenshot of the edge is
+    checked for red, the color the rows that scroll are given.
     """
     grid = Fraction(ratio).denominator  # 8 CSS pixels are 21 device pixels at 2.625
     page.set_viewport_size(size)
     page.goto(f"{deep.url}/d{DEEP - 1}")
     page.add_style_tag(content=EDGE_MARKED)
-    viewer = page.context.new_page()
     leaked = []
     for offset in range(EDGE_OFFSETS):
-        place = page.evaluate(EDGE_PLACE, [offset, EDGE_OFFSETS])
+        place = page.evaluate(EDGE_PLACE, [offset, EDGE_OFFSETS, EDGE_SCROLL_ABOVE_FOOT, EDGE_SCROLL_RUN])
+        # Clipped to the rows counted, a small PNG rather than the page's, its sides on the grid of CSS pixels that
+        # span whole device pixels: where a side falls within one, Playwright's WebKit scales the screenshot.
         x, y = (math.floor(each / grid) * grid for each in (place["left"], place["top"] - 3))
         right, bottom = (math.ceil(each / grid) * grid for each in (place["right"], place["edge"] + 1))
         clip: FloatRect = {"x": x, "y": y, "width": right - x, "height": bottom - y}
-        url = "data:image/png;base64," + base64.b64encode(page.screenshot(clip=clip)).decode()
+        png = base64.b64encode(page.screenshot(clip=clip)).decode()
+        # The rows counted end a pixel below the edge, past the blended row: the top stuck row's text starts about 3
+        # pixels below it, and Chromium on Linux fringes that text with red (subpixel antialiasing).
         band = [
             round(place["left"] * ratio) - x * ratio,
             math.floor((place["top"] - 3) * ratio) - y * ratio,
             round(place["right"] * ratio) - x * ratio,
             math.ceil((place["edge"] + 1) * ratio) - y * ratio,
         ]
-        width, height, red = viewer.evaluate(RED_PIXELS, [url, *band])
+        width, height, red = page.evaluate(RED_PIXELS, [png, *band])
         assert [width, height] == [clip["width"] * ratio, clip["height"] * ratio]  # not scaled
         if red:
             leaked.append(offset)
