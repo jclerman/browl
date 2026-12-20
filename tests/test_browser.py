@@ -5649,8 +5649,8 @@ def test_column_tab_order(page: Page, punned: LiveServer) -> None:
         expect(each).to_be_focused()
 
 
-TALL_WIDE: ViewportSize = {"width": 1280, "height": 1200}
-"""A wide window whose column, beside the tabs, holds `punned_thrice`'s trees' boxes each above its least height."""
+ROOMY_WIDE: ViewportSize = {"width": 1280, "height": 3000}
+"""A wide window whose column, beside the tabs, holds `punned_thrice`'s trees whole, their boxes not shrunk."""
 
 COLUMN_PARTS = """(column) => [...column.querySelectorAll(".hierarchy-section > *")].map((part) => {
     const edges = part.getBoundingClientRect();
@@ -5691,10 +5691,19 @@ def test_column_three_sections(page: Page, punned_thrice: LiveServer) -> None:
 
     Once the first two trees fit, folded, the middle one's box is just as tall as its tree.
     """
-    page.set_viewport_size(TALL_WIDE)
+    page.set_viewport_size(ROOMY_WIDE)
     page.goto(f"{punned_thrice.url}/pun")
     column = hierarchy_column(page)
     expect(column.get_by_role("heading")).to_have_count(3)
+    # Shorten the window so the boxes must shrink, each to `share` of its tree, halfway between the share that brings
+    # one to its least height and the whole tree. From the sizes measured, not a fixed height: the headings' and
+    # trees' heights depend on the fonts, and so differ between systems (Linux's are taller than macOS's).
+    sizes = column.evaluate(BOX_SIZES)
+    assert not any(each["overflows"] for each in sizes)
+    assert column.evaluate(LAST_BOX_GAP) < 1  # so the boxes take all the room the window gives them
+    share = (1 + max(each["minimum"] / each["needs"] for each in sizes)) / 2
+    shorter = sum(each["height"] for each in sizes) - share * sum(each["needs"] for each in sizes)
+    page.set_viewport_size({"width": ROOMY_WIDE["width"], "height": round(ROOMY_WIDE["height"] - shorter)})
     assert column.evaluate(HEADING_PLACE) == [PLACED] * 3
     expect_parts_stacked(column)
     sizes = column.evaluate(BOX_SIZES)
