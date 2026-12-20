@@ -1229,12 +1229,18 @@ code {
 /* Each section takes the height its tree needs (`flex-basis: content`, not `height`). If they need more than the
    column has, they shrink in proportion to their heights, down to a flex item's automatic minimum, the smaller of its
    content's height and its `height`: the heading and a few rows. So a tree shorter than that, such as one with its
-   root folded, isn't padded, and gives the others its room. */
+   root folded, isn't padded, and gives the others its room. If they need less, the last takes the room left, so its
+   tree's box reaches the column's foot, with its sideways scrollbar there, as a lone tree's is; only room no tree
+   needs is given. */
 .hierarchy-section {
   display: flex;
   flex: 0 1 content;
   flex-direction: column;
   height: calc(1.75rem + 4 * 1.6em);
+}
+
+.hierarchy-section:last-child {
+  flex-grow: 1;
 }
 
 .hierarchy-section + .hierarchy-section {
@@ -1248,7 +1254,7 @@ code {
 }
 
 .hierarchy-scroller {
-  flex-shrink: 1;
+  flex: 1 1 auto; /* grows with a section given room, so the note stays at the section's foot */
   min-height: 0;
   overflow-x: auto;
 }

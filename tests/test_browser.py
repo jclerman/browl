@@ -5438,6 +5438,33 @@ def test_column_punned_sections(page: Page, punned: LiveServer, size: ViewportSi
     assert abs(folded["height"] - folded["needs"]) < 1 and folded["height"] < SECTION_MINIMUM / 2
     assert grown["height"] > second["height"] + 40
     assert column.evaluate(HEADING_PLACE) == [place, place]
+    if size == WIDE:  # now both fit, and the last takes the room left
+        assert not grown["overflows"]
+        assert column.evaluate(LAST_BOX_GAP) < 1
+
+
+LAST_BOX_GAP = """(column) => {
+    const box = column.querySelector(".hierarchy-section:last-child .hierarchy-scroller").getBoundingClientRect();
+    const foot = column.getBoundingClientRect().bottom - parseFloat(getComputedStyle(column).paddingBottom);
+    return foot - box.bottom;
+}"""
+"""Return the gap, in px, between a hierarchy column's last tree's box and the column's foot."""
+
+
+def test_column_lone_tree_fills(page: Page, trees: LiveServer) -> None:
+    """Check that beside the tabs, a lone tree shorter than the column has its box reach the column's foot.
+
+    So its sideways scrollbar is at the card's foot, not under the tree's last row. Its root is folded, to leave room.
+    """
+    page.set_viewport_size(WIDE)
+    page.goto(f"{trees.url}/Left")
+    column = hierarchy_column(page)
+    tree_toggle(page, "Top").click()
+    expect(tree_item(page, "Left")).to_be_hidden()
+    tree = box(column.locator(".tree"))
+    scroller = box(column_scroller(page))
+    assert scroller["height"] > tree["height"] + 40  # room to spare, so the test means something
+    assert column.evaluate(LAST_BOX_GAP) < 1
 
 
 def test_column_row_leaves_under_parents(page: Page, trees: LiveServer) -> None:
