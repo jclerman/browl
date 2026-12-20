@@ -42,19 +42,19 @@
 
 {# A node, or in the hierarchy column, a reference to one drawn elsewhere in it, which links to its page; marked if it's
    to the page's entity, whose own node is marked as the page's. A node's line is a row, which sticks to the top,
-   stacked by its depth, while its children scroll past (`browl.css`). An individual's type is open above it even if it
+   stacked by its depth (`--tree-depth`), while its children scroll past (`browl.css`). An individual's type is open above it even if it
    has no subclasses (`browl.hierarchy_column`). A node open by default has its toggle marked
    (`browl.trees.CLOSED_PARAM`). #}
 {% macro tree_node(shown) -%}
 {%- set node = shown.node -%}
 {%- set is_open = shown.children is not none -%}
 {%- if shown.drawn is not none -%}
-<li role="none" class="tree-reference"><span class="tree-row" data-depth="{{ shown.depth }}"><span class="tree-leaf"></span>
+<li role="none" class="tree-reference"><span class="tree-row" style="--tree-depth: {{ shown.depth }}"><span class="tree-leaf"></span>
   {#- #}<a role="treeitem" id="{{ shown.id }}" href="{{ node.link.href }}"
      {%- if shown.refers_to_current %} class="tree-current-reference"{% endif %}>{{ node_label(node) }}
   <small>(also {{ shown.drawn }})</small></a></span></li>
 {%- else -%}
-<li role="none"><span class="tree-row" data-depth="{{ shown.depth }}">
+<li role="none"><span class="tree-row" style="--tree-depth: {{ shown.depth }}">
   {%- if shown.toggle is not none -%}
   <a class="tree-toggle" href="{{ shown.toggle }}" rel="nofollow" hx-get="{{ shown.load }}" hx-target="next ul" hx-swap="innerHTML"
      hx-sync="this:drop"{% if shown.default_open %} data-default-open{% endif %}>{{ chevron() }}<span class="visually-hidden">
@@ -79,9 +79,10 @@
 {%- endmacro %}
 
 {# In the hierarchy column, the row that stands for the levels it leaves out, a level itself, open, whose group holds
-   the nodes below them. It links to the tree page, as does its toggle without JS. #}
+   the nodes below them. It links to the tree page, as does its toggle without JS. Squashed among stuck rows, it counts
+   as its levels (`static/tree.js`). #}
 {% macro elided_row(shown) -%}
-<li role="none" class="tree-elided"><span class="tree-row" data-depth="{{ shown.depth }}">
+<li role="none" class="tree-elided" data-levels="{{ shown.levels }}"><span class="tree-row" style="--tree-depth: {{ shown.depth }}">
   {#- #}<a class="tree-toggle" href="{{ shown.href }}" rel="nofollow" hx-get="{{ shown.href }}" hx-target="next ul"
      hx-swap="innerHTML" hx-sync="this:drop">{{ chevron() }}<span class="visually-hidden">
      {{- toggle_verb(true) }} the hidden levels</span></a>

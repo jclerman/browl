@@ -106,6 +106,7 @@
         scroller.scrollLeft += Math.min(over, at.left - shown.left);
       }
     }
+    squashAll();
   }
 
   function rove(item) {
@@ -127,6 +128,7 @@
     const toggle = toggleOf(item);
     toggle.querySelector(".tree-toggle-verb").textContent = open ? "Close" : "Open";
     relink(toggle, open);
+    squashAll();
   }
 
   // A toggle's link (for a modifier-click, or a failed fetch) follows its node's state: once open, it leaves the
@@ -173,6 +175,116 @@
     }
   }
 
+  // When more open rows would stick than the tree has places (`--tree-last-slot`, the last), the levels below the
+  // root's are squashed into one line, a marker over the first hidden's row, so the six closest keep their own places
+  // (`browl.css`). The rows stuck are the open nodes around a fixed line, the last place's top, found from their
+  // items' boxes, which sticking doesn't move, so squashing doesn't change what it's worked out from.
+  const OPEN = ':scope > [role="group"]:not([hidden])';
+
+  // The li in a list across a line, if any, by its children's boxes, which are in order down.
+  function liAt(list, y) {
+    const lis = list.children;
+    let low = 0;
+    let high = lis.length - 1;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (lis[middle].getBoundingClientRect().top <= y) {
+        low = middle;
+      } else {
+        high = middle - 1;
+      }
+    }
+    const li = lis[low];
+    const at = li?.getBoundingClientRect();
+    return at && at.top <= y && y < at.bottom ? li : null;
+  }
+
+  // The open nodes' lis across a line, from the root's down.
+  function openAt(tree, y) {
+    const lis = [];
+    for (let li = liAt(tree, y); li?.querySelector(OPEN); li = liAt(li.querySelector(OPEN), y)) {
+      lis.push(li);
+    }
+    return lis;
+  }
+
+  // A tree's squashing: how many levels past one (`--tree-squash`), the lis of those hidden, and where a place's top
+  // is, from its open nodes across the last place's top.
+  function squashed(tree) {
+    const root = tree.querySelector(':scope > li:has(> [role="group"]:not([hidden])) > .tree-row'); // it sticks
+    if (!root || !tree.offsetParent) {
+      return { squash: 0, hidden: [] };
+    }
+    const scroller = tree.closest(".hierarchy-scroller");
+    const top = scroller ? scroller.getBoundingClientRect().top + scroller.clientTop : 0;
+    const stick = parseFloat(getComputedStyle(root).top); // the first place's
+    const height = root.getBoundingClientRect().height;
+    const placeTop = (place) => top + stick + place * height;
+    const last = parseInt(getComputedStyle(tree).getPropertyValue("--tree-last-slot"), 10);
+    const lis = openAt(tree, placeTop(last));
+    const squash = Math.max(0, lis.length - 1 - last);
+    return { squash, hidden: squash ? lis.slice(1, squash + 2) : [], placeTop };
+  }
+
+  function squash(tree) {
+    const { squash, hidden } = squashed(tree);
+    tree.style.setProperty("--tree-squash", String(squash));
+    let marker = tree.querySelector(".tree-squash");
+    if (!squash) {
+      marker?.remove();
+      return;
+    }
+    if (!marker) {
+      marker = document.createElement("span");
+      marker.className = "tree-squash";
+      marker.setAttribute("aria-hidden", "true");
+    }
+    // The column's "… N levels hidden" row stands for its levels.
+    const levels = hidden.reduce((sum, li) => sum + Number(li.dataset.levels ?? 1), 0);
+    marker.textContent = `… ${levels.toLocaleString("en")} levels`;
+    const row = hidden[0].querySelector(":scope > .tree-row");
+    if (marker.parentElement !== row) {
+      row.append(marker);
+    }
+  }
+
+  // Once a frame at most, on scrolling (the page's, or a column's tree's box's), resizing, or a node opened or closed.
+  let squashing = false;
+  function squashAll() {
+    if (squashing) {
+      return;
+    }
+    squashing = true;
+    requestAnimationFrame(() => {
+      squashing = false;
+      for (const tree of document.querySelectorAll(TREE)) {
+        squash(tree);
+      }
+    });
+  }
+
+  document.addEventListener("scroll", squashAll, { capture: true, passive: true });
+  window.addEventListener("resize", squashAll);
+
+  // An item moved to, hidden under the marker, is scrolled to the place below it, so that fewer levels are squashed
+  // and it's shown.
+  function reveal(item) {
+    const tree = item.closest(TREE);
+    const li = liOf(item);
+    const { hidden, placeTop } = squashed(tree);
+    if (!hidden.includes(li)) {
+      return;
+    }
+    const by = li.getBoundingClientRect().top - placeTop(2);
+    const scroller = tree.closest(".hierarchy-scroller");
+    if (scroller) {
+      scroller.scrollTop += by;
+    } else {
+      window.scrollBy(0, by);
+    }
+    squash(tree);
+  }
+
   for (const tree of document.querySelectorAll(TREE)) {
     setUp(tree);
   }
@@ -217,6 +329,7 @@
       }
     } else if (item === target) {
       rove(item);
+      reveal(item);
     } else if (item) {
       focusItem(item);
     }
@@ -316,6 +429,7 @@
   });
 
   document.addEventListener("htmx:afterSwap", (event) => {
+    squashAll();
     if (siblingsOfRequest(event)) {
       shownSiblings(event.detail.target);
       return;

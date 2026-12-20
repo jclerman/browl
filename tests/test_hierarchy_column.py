@@ -571,7 +571,9 @@ def test_deep_chain_elided(app: FastAPI) -> None:
     assert query(row.href) == opened(*names[:-1])
     assert row.toggle == row.href
     assert found.items[4].id == "hc-0-0-0-0-0"
-    assert re.search(r'data-depth="14">.*?id="hc(?:-0){15}" href="/c039" class="tree-current"', page, re.DOTALL)
+    assert re.search(
+        r'style="--tree-depth: 14">.*?id="hc(?:-0){15}" href="/c039" class="tree-current"', page, re.DOTALL
+    )
     assert page.count('aria-current="page"') == 1
 
 
