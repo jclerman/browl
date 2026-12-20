@@ -4404,8 +4404,8 @@ def system_color(page: Page, name: str) -> str:
 def test_tree_lines_in_forced_colors(page: Page, trees: LiveServer) -> None:
     """Check that in forced-colors mode the tree lines are whole, in `GrayText`, and stuck rows still cover (#290).
 
-    Forced colors drop gradients and give backgrounds the system's colors, so the lines and the stuck rows' clear strips
-    are drawn without them. The page's entity, and references to it, are marked in the system's colors.
+    Forced colors drop gradients and give backgrounds the system's colors, so the lines and the stuck rows' surfaces are
+    drawn without them. The page's entity, and references to it, are marked in the system's colors.
     """
     page.emulate_media(forced_colors="active", reduced_motion="reduce")
     page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
@@ -4424,7 +4424,7 @@ def test_tree_lines_in_forced_colors(page: Page, trees: LiveServer) -> None:
     check_stuck_rows(page, ["Top", "Big"])
     for name in ("Top", "Big"):
         row = page.locator(".tree-row", has=tree_item(page, name)).evaluate(STUCK_ROW_SURFACE)
-        assert (row["color"], row["clip"]) == (canvas, "content-box")
+        assert (row["color"], row["clip"]) == (canvas, "border-box")
     page.goto(f"{trees.url}/Bottom")
     mark = system_color(page, "Mark")
     for selector in (".tree-current bdi", ".tree-current-reference bdi"):
@@ -4435,20 +4435,19 @@ STUCK_ROW_SURFACE = """(row) => {
     const style = getComputedStyle(row);
     const li = row.parentElement;
     const before = getComputedStyle(li, "::before");
-    const at = row.getBoundingClientRect();
-    const tickEnd = before.content === "none" ? at.left : li.getBoundingClientRect().left + parseFloat(before.left)
-        + parseFloat(before.width);
+    const item = li.getBoundingClientRect();
+    const line = before.content === "none" ? item.left : item.left + parseFloat(before.left);
     return {
         position: style.position,
         color: style.backgroundColor,
         clip: style.backgroundClip,
-        strip: at.left + parseFloat(style.paddingLeft) - tickEnd,
+        reach: row.getBoundingClientRect().left - line,
         width: parseFloat(style.paddingLeft),
-        content: row.firstElementChild.getBoundingClientRect().left - at.left,
+        content: row.firstElementChild.getBoundingClientRect().left - item.left,
     };
 }"""
 """Return a stuck tree row's surface: its position, background color and clip, how far its surface's left is from
-where its own tick ends, the clear strip's width, and how far right of its left its content starts."""
+where its parent's line starts, its left padding's width, and how far right of its item's left its content starts."""
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
@@ -4458,10 +4457,9 @@ where its own tick ends, the clear strip's width, and how far right of its left 
     ids=["column", "tree-page"],
 )
 def test_stuck_tree_row_surface(page: Page, trees: LiveServer, scheme: ColorScheme, path: str, scope: str) -> None:
-    """Check that a stuck tree row has a card's surface, but clear where its own tick runs in (#290).
+    """Check that a stuck tree row has a card's surface, reaching left to its parent's line (#290, #331).
 
-    Nothing scrolling under it reaches that strip, as deeper lines are further right; its content still starts at its
-    left.
+    It covers the lines its item draws beside it, and draws its own; its content still starts at its item's left.
     """
     page.emulate_media(color_scheme=scheme)
     page.set_viewport_size(WIDE)
@@ -4471,10 +4469,61 @@ def test_stuck_tree_row_surface(page: Page, trees: LiveServer, scheme: ColorSche
     surface = token_color(page, "surface")
     rows = [each.evaluate(STUCK_ROW_SURFACE) for each in stuck.all()]
     for row in rows:
-        assert (row["position"], row["color"], row["clip"]) == ("sticky", surface, "content-box")
-        assert abs(row["strip"]) < 0.5
+        assert (row["position"], row["color"], row["clip"]) == ("sticky", surface, "border-box")
+        assert abs(row["reach"]) < 0.5
         assert abs(row["content"]) < 0.5
     assert any(row["width"] > 0 for row in rows)  # a row that isn't a root's
+
+
+LINES_MARKED = ".tree { --tree-line-color: red !important; }"
+"""The tree lines in red, so a screenshot shows where they're drawn."""
+
+
+def check_stuck_ticks(page: Page, rows: Sequence[Locator]) -> None:
+    """Check that these stuck rows, each its predecessor's child, each have their tick and their parent's line (#331).
+
+    In a screenshot, with the lines in red: each tick is at its row's middle, from just right of its parent's line to
+    short of its chevron, and the line runs down from the row's top to the tick.
+    """
+    page.add_style_tag(content=LINES_MARKED)
+    png = base64.b64encode(page.screenshot()).decode()
+    rem = page.evaluate("parseFloat(getComputedStyle(document.documentElement).fontSize)")
+    for parent, row in itertools.pairwise(rows):
+        above, at = box(parent.locator(".tree-toggle")), box(row)
+        line = above["x"] + above["width"] / 2
+        middle = at["y"] + at["height"] / 2
+        tick_end = box(row.locator(".tree-toggle path"))["x"] - 0.1 * rem
+        tick = [math.ceil(line + 2), math.floor(middle - 1), math.floor(tick_end - 1), math.ceil(middle + 1)]
+        down = [math.floor(line - 1), math.ceil(at["y"] + 1), math.ceil(line + 1), math.floor(middle - 2)]
+        for left, top, right, bottom in (tick, down):
+            assert right > left
+            assert bottom > top
+            _, _, red = page.evaluate(RED_PIXELS, [png, left, top, right, bottom])
+            assert red >= max(right - left, bottom - top), row.text_content()  # one each column or row it spans
+
+
+def test_stuck_rows_keep_ticks(page: Page, trees: LiveServer) -> None:
+    """Check that, on a tree page, a stuck row keeps its tick, and its parent's line down to it, as its item scrolls on.
+
+    (#331)
+    """
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
+    page.mouse.wheel(0, 400)
+    page.wait_for_function("() => window.scrollY >= 400")
+    check_stuck_rows(page, ["Top", "Big"])
+    check_stuck_ticks(page, [page.locator(".tree-row", has=tree_item(page, name)) for name in ("Top", "Big")])
+
+
+def test_column_stuck_rows_keep_ticks(page: Page, deep: LiveServer) -> None:
+    """Check that, in the hierarchy column, stuck rows keep their ticks, its "…" row among them (#331)."""
+    page.set_viewport_size(WIDE)
+    page.goto(f"{deep.url}/d{DEEP - 1}")
+    column = hierarchy_column(page)
+    column_scroller(page).evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
+    names = [f"d{n:02}" for n in range(DEEP)]
+    above = [*names[:3], ELIDED, *names[-(MAX_COLUMN_DEPTH - 4) :]][:8]  # each row's level, as far as they stack
+    check_stuck_rows(page, above)
+    check_stuck_ticks(page, [column.locator(".tree-row", has=tree_item(page, name)).last for name in above])
 
 
 def test_tree_keyboard(page: Page, trees: LiveServer) -> None:
