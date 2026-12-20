@@ -1257,6 +1257,7 @@ code {
 
   width: max-content; /* so the rows' backgrounds span the widest */
   min-width: 100%;
+  padding-top: var(--sp-1); /* so a focused first root's ring clears the heading's foot */
 }
 
 .hierarchy-column .tree li {

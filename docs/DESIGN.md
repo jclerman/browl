@@ -2627,8 +2627,9 @@ CSS nesting gets the one-page view, without the toggle. _(P-16d)_
     scrolled under the top stuck row too, which would otherwise show as a thin line above that row. The heading isn't in
     the box, so isn't clipped at its edge, and covers the whole blended row; a strip a pixel below the edge alone wasn't
     always enough, at 1.75 device pixels to one. It reaches below the heading without moving anything, and what it hides
-    is blank: the root's margin at rest, and scrolled, the top stuck row's surface or a row leaving view. The strip
-    stops short of the card's ring, and is a solid color, not a gradient, so forced colors keep it.
+    is blank: the root's margin at rest, and scrolled, the top stuck row's surface or a row leaving view. The tree
+    starts a little below that margin, so a focused root's ring clears the strip. The strip stops short of the card's
+    ring, and is a solid color, not a gradient, so forced colors keep it.
   - **Folding:** a control on the column's far left, a strip with "«", folds it; folded, the strip reads "» Hierarchy"
     down the page's left edge. In the one-page view it's a line above the column, "▾ Hierarchy". It's a checkbox in
     its label, so it works without JS, through `:has`, and `static/entity-page.js` remembers it in `localStorage`

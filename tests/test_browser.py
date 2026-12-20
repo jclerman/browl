@@ -5602,6 +5602,29 @@ def test_column_lone_tree_fills(page: Page, trees: LiveServer) -> None:
     assert column.evaluate(LAST_BOX_GAP) < 1
 
 
+RING_TOP = """(item) => {
+    const style = getComputedStyle(item);
+    const ring = style.outlineStyle === "none" ? 0 : parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
+    return item.getBoundingClientRect().top - ring;
+}"""
+"""Return the top of an item's focus ring, or of the item if it has none."""
+
+
+def test_column_root_ring_clears_heading(page: Page, trees: LiveServer) -> None:
+    """Check that a folded root's focus ring shows whole, below the heading's foot, which covers the box's top."""
+    page.set_viewport_size(WIDE)
+    page.goto(f"{trees.url}/Left")
+    tree_item(page, "Left").focus()
+    for _ in range(3):  # fold it, go up to the root, by the keys, so it has its ring, and fold that
+        page.keyboard.press("ArrowLeft")
+    expect(tree_item(page, "Left")).to_be_hidden()
+    root = tree_item(page, "Top")
+    expect(root).to_be_focused()
+    expect(root).not_to_have_css("outline-style", "none")
+    heading = hierarchy_column(page).get_by_role("heading")
+    assert root.evaluate(RING_TOP) >= box(heading)["y"] + box(heading)["height"]
+
+
 def test_column_row_leaves_under_parents(page: Page, trees: LiveServer) -> None:
     """Check that an opened sibling's stuck row, pushed out as its children end, slides under its parent's row."""
     page.set_viewport_size(WIDE)
