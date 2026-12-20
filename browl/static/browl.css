@@ -2343,8 +2343,8 @@ a.pager-arrow:focus-visible,
 
 /* Its surface reaches left to its parent's line, as padding its content isn't moved by, covering the lines its item
    draws beside it, which scroll on when it sticks, so it draws its own over it instead (below), which stick with it
-   (#331). Nothing else scrolls under that strip: the lines further left are its ancestors', and its
-   descendants' are further right. */
+   (#331). Nothing else scrolls under that strip, as the lines further left are its ancestors' and its descendants'
+   are further right; but for rows sharing the last place, whose strip covers half its parent's toggle (#294). */
 .tree li:has(> [role="group"]:not([hidden])) > .tree-row {
   position: sticky;
   top: calc(var(--tree-stick) + var(--tree-slot, var(--tree-last-slot)) * var(--tree-row));
