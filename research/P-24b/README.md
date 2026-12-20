@@ -35,8 +35,8 @@ how many queries Fuseki has in flight, and what a request to Fuseki costs apart 
   packaged file may configure it (`tests/test_compose.py`). The render workers (`RENDER_WORKERS=3`, each a JVM) are the
   app's child processes, so they share its core. **The page cache is off** (`PAGE_CACHE_SIZE=0`), so every page is
   rendered. One uvicorn worker, as the image runs it, access log on.
-- **The ontology:** RadLex (48,031 entities), from the developer stack's volumes (`clone-volumes.sh`), so the store and
-  derived database are the ones that stack loaded.
+- **The ontology:** RadLex 4.5-dev (48,031 entities; RSNA/RadLex's `RadLex.owl` at `6fcfc32`), from the developer
+  stack's volumes (`clone-volumes.sh`), so the store and derived database are the ones that stack loaded.
 - **The pages:** S-5b's `browl-page` (`pageload.py`, copied from the `s-5b-ols4-comparison` branch's
   `research/S-5/`): a page is its Overview HTML, its Usage tab's count, then its Usage panel, one after another, so
   three requests. Each client picks entities at random from `data/iris.txt`: the 5 classes with the most usages and
@@ -90,10 +90,13 @@ cgroups, holds.
 
 1. **Free the host:** stop any other browl stack, such as a demo (`docker compose -p <project> stop`), so nothing else
    competes for the CPUs. Its volumes are kept.
-2. **Start P-24b's stack and load RadLex**, as these results did: the RadLex repository's `RadLex.owl` at commit
-   `6fcfc32` (the file [`BENCHMARKS.md`](../../docs/BENCHMARKS.md) uses), reasoner None.
+2. **Start P-24b's stack and load RadLex**, as these results did: [RSNA/RadLex](https://github.com/RSNA/RadLex)'s
+   `RadLex.owl` at commit `6fcfc32` (the file [`BENCHMARKS.md`](../../docs/BENCHMARKS.md) uses, byte for byte the one
+   loaded here), reasoner None.
 
    ```sh
+   curl -fLO https://raw.githubusercontent.com/RSNA/RadLex/6fcfc320f247aa40ff963fb50f4fbd277a4d61a7/RadLex.owl
+   echo "12b591501bd686a65880460e9f8a88dfd76f6f4e607f7e70c7ebe89d1620b7c8  RadLex.owl" | sha256sum -c -
    research/P-24b/p24b.sh up -d --build      # builds the images for the host's architecture
    curl -H 'Accept: application/json' -F reasoner=none -F ontology=@RadLex.owl \
      http://127.0.0.1:8001/_browl/admin/upload
