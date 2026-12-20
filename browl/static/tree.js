@@ -175,62 +175,78 @@
     }
   }
 
-  // When more open rows would stick than the tree has places (`--tree-last-slot`, the last), the levels below the
-  // root's are squashed into one line, a marker over the first hidden's row, so the six closest keep their own places
-  // (`browl.css`). The rows stuck are the open nodes around a fixed line, the last place's top, found from their
-  // items' boxes, which sticking doesn't move, so squashing doesn't change what it's worked out from.
+  // When more open rows would stick than the tree has places (`--tree-last-slot`, the last), the rows from the third
+  // place down roll up with the scroll as a deeper one comes into the last place, the topmost under the second place's
+  // row, which becomes a marker for the levels gone under it (`browl.css`). How far they roll is worked out from the
+  // boxes of the open nodes' items across the last place, which sticking doesn't move, so rolling doesn't change it.
   const OPEN = ':scope > [role="group"]:not([hidden])';
 
-  // The li in a list across a line, if any, by its children's boxes, which are in order down.
-  function liAt(list, y) {
+  // The open nodes' lis across a band, with their depths, by their boxes, which are in order down a list.
+  function openIn(list, from, to, depth, found) {
     const lis = list.children;
     let low = 0;
-    let high = lis.length - 1;
+    let high = lis.length;
     while (low < high) {
-      const middle = Math.ceil((low + high) / 2);
-      if (lis[middle].getBoundingClientRect().top <= y) {
-        low = middle;
+      const middle = (low + high) >> 1;
+      if (lis[middle].getBoundingClientRect().bottom > from) {
+        high = middle;
       } else {
-        high = middle - 1;
+        low = middle + 1;
       }
     }
-    const li = lis[low];
-    const at = li?.getBoundingClientRect();
-    return at && at.top <= y && y < at.bottom ? li : null;
-  }
-
-  // The open nodes' lis across a line, from the root's down.
-  function openAt(tree, y) {
-    const lis = [];
-    for (let li = liAt(tree, y); li?.querySelector(OPEN); li = liAt(li.querySelector(OPEN), y)) {
-      lis.push(li);
+    for (let index = low; index < lis.length; index++) {
+      const top = lis[index].getBoundingClientRect().top;
+      if (top >= to) {
+        break;
+      }
+      const group = lis[index].querySelector(OPEN);
+      if (group) {
+        found.push({ li: lis[index], depth, top });
+        openIn(group, from, to, depth + 1, found);
+      }
     }
-    return lis;
+    return found;
   }
 
-  // A tree's squashing: how many levels past one (`--tree-squash`), the lis of those hidden, and where a place's top
-  // is, from its open nodes across the last place's top.
+  // A tree's rolling: how far, in whole pixels (`--tree-squash`), the lis of the levels gone under the second place,
+  // its own included, and where a place's top is. A row coming into the last place takes it at once, from below, and
+  // the others make room above it.
   function squashed(tree) {
+    const none = { squash: 0, hidden: [] };
     const root = tree.querySelector(':scope > li:has(> [role="group"]:not([hidden])) > .tree-row'); // it sticks
     if (!root || !tree.offsetParent) {
-      return { squash: 0, hidden: [] };
+      return none;
     }
-    const scroller = tree.closest(".hierarchy-scroller");
-    const top = scroller ? scroller.getBoundingClientRect().top + scroller.clientTop : 0;
-    const stick = parseFloat(getComputedStyle(root).top); // the first place's
-    const height = root.getBoundingClientRect().height;
-    const placeTop = (place) => top + stick + place * height;
+    // Where the root's row is drawn, the first place, as it's stuck when any rows roll; below it if not, as the others
+    // are then too.
+    const { top, height } = root.getBoundingClientRect();
+    const placeTop = (place) => top + place * height;
     const last = parseInt(getComputedStyle(tree).getPropertyValue("--tree-last-slot"), 10);
-    const lis = openAt(tree, placeTop(last));
-    const squash = Math.max(0, lis.length - 1 - last);
-    return { squash, hidden: squash ? lis.slice(1, squash + 2) : [], placeTop };
+    let squash = 0;
+    let deepest = null;
+    for (const open of openIn(tree, placeTop(last), placeTop(last + 1), 0, [])) {
+      const by = Math.round(open.depth * height - Math.max(open.top - placeTop(0), last * height));
+      if (by > squash) {
+        squash = by;
+        deepest = open.li;
+      }
+    }
+    if (!deepest) {
+      return { ...none, placeTop };
+    }
+    const lis = [];
+    for (let li = deepest; li; li = parentLi(li)) {
+      lis.unshift(li);
+    }
+    const gone = Math.floor(squash / height); // the levels wholly under the second place's row
+    return { squash, hidden: gone ? lis.slice(1, gone + 2) : [], placeTop };
   }
 
   function squash(tree) {
     const { squash, hidden } = squashed(tree);
-    tree.style.setProperty("--tree-squash", String(squash));
+    tree.style.setProperty("--tree-squash", `${squash}px`);
     let marker = tree.querySelector(".tree-squash");
-    if (!squash) {
+    if (!hidden.length) {
       marker?.remove();
       return;
     }
@@ -266,8 +282,8 @@
   document.addEventListener("scroll", squashAll, { capture: true, passive: true });
   window.addEventListener("resize", squashAll);
 
-  // An item moved to, hidden under the marker, is scrolled to the place below it, so that fewer levels are squashed
-  // and it's shown.
+  // An item moved to, hidden under the marker, is scrolled to the place below it, so that the rows roll back and it's
+  // shown.
   function reveal(item) {
     const tree = item.closest(TREE);
     const li = liOf(item);

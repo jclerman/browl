@@ -2327,26 +2327,24 @@ a.pager-arrow:focus-visible,
 }
 
 /* An open node's row sticks to the top while its children scroll past, below its parent's, so the path to what's in
-   view stays in view (§2.9). Rows stack by depth (`--tree-depth`), in eight places. When more would stick,
-   `static/tree.js` squashes the levels between the root's and the six closest into one line: the root's row keeps the
-   first place, a marker standing for those levels takes the second (below), and the six closest the rest. Each row
-   keeps its indent, so only the stack moves: the rows below the marker move up `--tree-squash` places, and those
-   hidden share its place, under it. Without JS, deeper rows share the last place, each covering its parent's. A
-   shallower row is drawn over a deeper one, so a row pushed out as its children end, an opened sibling's, slides
-   under its parents' rather than over them, and the first hidden, whose row holds the marker, is drawn over the
-   others hidden; a row reaching the last place covers the one there, until the stack moves up. The tree keeps these
-   layers to itself. A stuck row is one line, cut short. On a tree page they stick below the navigation bar, whose
-   height `static/tree.js` measures. */
+   view stays in view (§2.9). Rows stack by depth (`--tree-depth`), in eight places. When more would stick, the rows
+   from the third place down roll up with the scroll, by `--tree-squash` (`static/tree.js`), so a deeper row comes
+   into the last place as the others make room, and the topmost rolls under the second place's row. That row, below
+   the root's, becomes a marker for the levels gone under it, "… 4 levels" (below), once the first has gone. Each row
+   keeps its indent, so only the stack moves. Without JS, deeper rows share the last place, each covering its
+   parent's. A shallower row is drawn over a deeper one, so a row pushed out as its children end, an opened
+   sibling's, slides under its parents' rather than over them, as one rolled up does. The tree keeps these layers to
+   itself. A stuck row is one line, cut short. On a tree page they stick below the navigation bar, whose height
+   `static/tree.js` measures. */
 
 .tree {
   --tree-stick: 0px;
-  --tree-squash: 0;
+  --tree-squash: 0px;
   isolation: isolate;
 }
 
 .tree-row {
   --tree-slot: min(var(--tree-depth), var(--tree-last-slot)); /* its place, unsquashed */
-  --tree-place: min(var(--tree-last-slot), max(min(var(--tree-depth), 1), var(--tree-depth) - var(--tree-squash)));
 }
 
 .tree-page .tree {
@@ -2360,8 +2358,13 @@ a.pager-arrow:focus-visible,
    (#294). */
 .tree li:has(> [role="group"]:not([hidden])) > .tree-row {
   position: sticky;
-  top: calc(var(--tree-stick) + var(--tree-place) * var(--tree-row));
-  z-index: calc(var(--tree-last-slot) + 1 - max(var(--tree-place), min(var(--tree-depth), 2)));
+  top: calc(
+    var(--tree-stick) + max(
+      min(var(--tree-depth), 1) * var(--tree-row),
+      min(var(--tree-slot) * var(--tree-row), var(--tree-depth) * var(--tree-row) - var(--tree-squash))
+    )
+  );
+  z-index: calc(var(--tree-last-slot) + 1 - var(--tree-slot));
   height: var(--tree-row);
   overflow: hidden;
   margin-left: calc(-1 * var(--tree-reach));
@@ -2399,7 +2402,7 @@ a.pager-arrow:focus-visible,
   border-left-width: var(--tree-line-width);
 }
 
-/* The line standing for the levels squashed (above), "… 4 levels", over the first hidden's row, and so at its indent,
+/* The line standing for the levels rolled up (above), "… 4 levels", over the second place's row, and so at its indent,
    from its tick on; it isn't in the accessibility tree, where the hidden rows stay. */
 .tree-squash {
   position: absolute;
@@ -2416,7 +2419,7 @@ a.pager-arrow:focus-visible,
 }
 
 /* Moved to by the keys, or shown as the page's entity (`static/tree.js`), an item stays below the rows stuck above it,
-   its ancestors': a row past its own place, as many as stick when squashed too. */
+   its ancestors': a row past its own place, as many as stick when rolled up too. */
 .tree [role="treeitem"] {
   scroll-margin-top: calc(var(--tree-stick) + (var(--tree-slot, var(--tree-last-slot)) + 1) * var(--tree-row));
 }

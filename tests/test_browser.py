@@ -6103,9 +6103,9 @@ def open_row(page: Page, scope: str, name: str) -> Locator:
 
 
 def scroll_row_to(page: Page, scroller: Locator, row: Locator, y: float) -> None:
-    """Scroll so that this open row, where it would be if it didn't stick, is at a height in the window."""
+    """Scroll so that this open row, where it would be if it didn't stick, is at a height in the window, to a pixel."""
     by = row.evaluate("(row) => row.parentElement.getBoundingClientRect().top") - y
-    scroller.evaluate("(each, by) => { each.scrollTop += by; }", by)
+    scroller.evaluate("(each, by) => { each.scrollTop += Math.round(by); }", by)  # as WebKit would truncate it
 
 
 HIT = """(item, y) => {
@@ -6113,6 +6113,10 @@ HIT = """(item, y) => {
     return item.contains(document.elementFromPoint(at.left + 2, y ?? at.top + at.height / 2));
 }"""
 """Return whether a tree item is drawn at its left end, at a height in the window, by default its middle's."""
+
+
+ROW_HIT = "(row, [x, y]) => row.contains(document.elementFromPoint(x, y))"
+"""Return whether a tree row is drawn at a point in the window."""
 
 
 def expect_marker(page: Page, levels: int | None) -> None:
@@ -6129,9 +6133,10 @@ def expect_marker(page: Page, levels: int | None) -> None:
 def test_squashed_rows(page: Page, deep: LiveServer, scope: str, scheme: ColorScheme) -> None:
     """Check that more open rows than fit the stuck places squash the levels below the root into one line (#294).
 
-    On a tree page and in the column, scrolled to each depth: while the rows fit, each level has its own place. Past
-    that, the root's row, a marker "… N levels" for the levels squashed, its count changing as the tree scrolls, then
-    the six closest, each drawn at its place, at its own indent, and not under another row. The marker is at the first
+    On a tree page and in the column, scrolled so that a row has just come into the last place, at each depth: while
+    the rows fit, each level has its own place. Past that, the root's row, a marker "… N levels" for the levels
+    squashed, its count changing as the tree scrolls, then the six closest, each drawn at its place, at its own indent,
+    and not under another row. The marker is at the first
     hidden level's indent, from its tick, in the muted color on a stuck row's surface, and visual only: the hidden rows
     stay in the accessibility tree. In the column, the "…" row's levels count among those squashed.
     """
@@ -6143,7 +6148,7 @@ def test_squashed_rows(page: Page, deep: LiveServer, scope: str, scheme: ColorSc
     top, height = box(rows[0])["y"], box(rows[0])["height"]
     last = top + (SQUASH_PLACES - 1) * height  # the last place's top
     for deepest in [len(names) - 1, 12, SQUASH_PLACES, SQUASH_PLACES - 1, SQUASH_PLACES]:  # out, then back in
-        scroll_row_to(page, scroller(), rows[deepest], last - 1)
+        scroll_row_to(page, scroller(), rows[deepest], last)
         stuck = deepest + 1
         squashed = stuck - (SQUASH_PLACES - 1) if stuck > SQUASH_PLACES else 0  # hidden under the marker
         expect_marker(page, sum(levels[1 : squashed + 1]) if squashed else None)
@@ -6180,6 +6185,58 @@ def test_squashed_rows(page: Page, deep: LiveServer, scope: str, scheme: ColorSc
         for index in range(1, squashed + 1):
             expect(tree_item(page, names[index])).to_be_visible()
             assert f'treeitem "{names[index]}"' in snapshot
+
+
+@pytest.mark.parametrize("scope", ["tree-page", "column"])
+def test_squashed_rows_roll(page: Page, deep: LiveServer, scope: str) -> None:
+    """Check that squashed levels roll away with the scroll, and the marker's count grows once one has gone (#294).
+
+    On a tree page and in the column, as a row comes into the last place, a pixel at a time, the rows from the third
+    place down move up with it, so it never covers the row in the last place; the topmost slides under the second
+    place's row, which shows its own name until the level below it has wholly gone, and then reads "… 2 levels"; the
+    next level rolls under the marker, which reads "… 3 levels" once it's gone. Scrolling back rolls them out again.
+    """
+    page.emulate_media(reduced_motion="reduce")
+    names, levels, scroller = squash_page(page, deep, scope)
+    rows = [open_row(page, scope, name) for name in names]
+    scroller().evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
+    top, height = box(rows[0])["y"], box(rows[0])["height"]
+    last = SQUASH_PLACES - 1
+    entering = SQUASH_PLACES  # the first row past the last place, in `names`
+    steps = [
+        (entering, height - 1),
+        (entering, height // 2),
+        (entering, 2),
+        (entering, 0),
+        (entering + 1, height // 2),
+        (entering + 1, 0),
+        (entering + 1, height // 2),  # back
+        (entering, height // 2),
+        (entering - 1, 0),
+    ]
+    for deepest, below in steps:
+        scroll_row_to(page, scroller(), rows[deepest], top + last * height + below)
+        natural = rows[deepest].evaluate("(row) => row.parentElement.getBoundingClientRect().top") - top
+        rolled = max(0, math.floor(deepest * height - max(natural, last * height) + 0.5))  # rounded half up
+        assert abs(rolled - max(0, (deepest - last) * height - below)) <= 1  # as far as it's scrolled, to a pixel
+        gone = rolled // height  # levels wholly under the second place's row
+        expect_marker(page, sum(levels[1 : gone + 2]) if gone else None)
+        ys = [0.0, height, *(max(height, min(min(k, last) * height, k * height - rolled)) for k in range(2, deepest))]
+        ys.append(max(natural, ys[-1] + height))  # it comes in from below, meeting the row above, to a pixel
+        for index, y in enumerate(ys):
+            at = box(rows[index])
+            assert abs(at["y"] - (top + y)) < 0.5, (deepest, below, names[index])
+            item = tree_item(page, names[index])
+            if y >= 2 * height or (index == 1 and not gone) or index == 0:
+                assert item.evaluate(HIT, at["y"] + height / 2), (deepest, below, names[index])
+            elif y > height:  # rolling under the second place's row
+                x = box(item)["x"] + 2
+                covered = top + 2 * height - at["y"]  # its top, under the second place's row
+                for y_in, shown in [(at["y"] + height - 1, True), (at["y"] + covered / 2, False)]:
+                    hit = rows[index].evaluate(ROW_HIT, [x, y_in])
+                    assert hit == shown, (deepest, below, names[index])
+        if gone:
+            assert not tree_item(page, names[1]).evaluate(HIT, top + 1.5 * height)
 
 
 @pytest.mark.parametrize("scope", ["tree-page", "column"])

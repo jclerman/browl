@@ -2764,18 +2764,22 @@ too (P-38), and the JSON API's (P-33).
   row's `--tree-depth`, which the server sets), so it works without JS, under a bar of about one line.
 - **Squashed levels** (#294): when more rows would stick than there are places, the levels between the root's row and
   the six closest are squashed into one line, "… 4 levels", in the muted color: the root's row keeps the first place,
-  the marker takes the second, and the six closest the rest. Every row keeps its indent, and the marker is at the
-  first hidden level's, with its tick from the root's line, so only the stack moves, never sideways. Scrolling deeper
-  moves the closest up a place, one at a time, and the count grows; scrolling back, it shrinks, until every level has
-  its place again. In the hierarchy column, the "… N levels hidden" row counts as its levels. `static/tree.js` works
-  out which rows stick from the open nodes across the last place's top, whose boxes sticking doesn't move, so it can't
-  feed back, and sets how far the rows below the marker move up (`--tree-squash`), once a frame at most as the tree
-  scrolls; the CSS places each row from its depth and that. The marker is drawn over the first hidden row, which is
-  drawn over the others hidden, and is visual only (`aria-hidden`): the hidden rows stay in the accessibility tree
-  and focusable, and one focused, by the keys or as the roving item, scrolls the tree to just below the marker, so
-  it's shown. Without JS, deeper rows share the last place, each covering its parent's, as before; printed, trees are
-  drawn whole, with no marker. Keeping the root's row was chosen over the first two, which would leave five closest
-  in eight places, or need a ninth.
+  the marker takes the second, and the six closest the rest. They roll away with the scroll rather than jump: as a
+  deeper row comes into the last place, the rows from the third place down move up with it, pixel for pixel, so it
+  never covers the row there, and the topmost slides under the second place's row. That row shows its own name until
+  the level below it has wholly gone under it, and then becomes the marker, "… 2 levels"; each later level rolls
+  under the marker, whose count grows once it has gone. Scrolling back rolls them out the same way, until every level
+  has its place again. Every row keeps its indent, and the marker is at the first hidden level's, with its tick from
+  the root's line, so nothing moves sideways. In the hierarchy column, the "… N levels hidden" row counts as its
+  levels. `static/tree.js` works out how far the rows roll, in whole pixels (`--tree-squash`), from the boxes of the
+  open nodes' items across the last place, which sticking doesn't move, so it can't feed back, once a frame at most
+  as the tree scrolls; the CSS places each row from its depth and that, and draws a shallower row over a deeper one.
+  The marker is visual only (`aria-hidden`): the hidden rows stay in the accessibility tree and focusable, and one
+  focused, by the keys or as the roving item, scrolls the tree so it's just below the marker, and shown. Without JS,
+  deeper rows share the last place, each covering its parent's, as before; printed, trees are drawn whole, with no
+  marker. Keeping the root's row was chosen over the first two, which would leave five closest in eight places, or
+  need a ninth. Where an open subtree several levels deep ends, the stack still moves down at once, by the levels
+  that end there.
 - **Keyboard** (U-17): the WAI-ARIA tree pattern, with roving `tabindex`; a node's link is the `treeitem`, its
   children's list its `group` (by `aria-owns`), and its counts its description. Departures from it: the toggles are
   the mouse's alone (`tabindex="-1"`, `aria-hidden`; a click on one leaves the focus on its item), though its hidden
