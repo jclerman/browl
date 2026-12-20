@@ -145,18 +145,24 @@ def read_column(
         A tree for each hierarchy the IRI is in, in the navigation bar's order, then its individual's tree: a punned
         IRI may have several. An individual whose only named type is the IRI itself, as a class in the class
         hierarchy, has no tree of its own, which would repeat the class's; the class's tree has `SELF_TYPED` instead.
+
+    Raises:
+        KeyError: If it's given types but isn't an individual.
     """
     by_type = {each.type: each for each in entities}
-    individual = by_type.get(EntityType.NAMED_INDIVIDUAL)
+    individual = None if types is None else by_type[EntityType.NAMED_INDIVIDUAL]  # types without one: a caller's bug
     self_typed = types is not None and individual is not None and not types.more and types.iris == (individual.iri,)
+    in_class_tree = False  # whether the class's tree has `SELF_TYPED`, standing for the individual's
     found: list[tuple[TreePage, ShownList, str, str, str | None]] = []
     for tree in TREES:
         entity = by_type.get(tree.hierarchy)
         roots = None if entity is None else _merged_tree(request, connection, tree, entity.iri)
         if roots is not None:
-            note = SELF_TYPED if self_typed and tree.hierarchy == EntityType.CLASS else None
+            note = None
+            if self_typed and tree.hierarchy == EntityType.CLASS:
+                note, in_class_tree = SELF_TYPED, True
             found.append((tree, roots, COLUMN_IDS[tree.hierarchy], tree.label, note))
-    if types is not None and individual is not None and SELF_TYPED not in (each[4] for each in found):
+    if types is not None and individual is not None and not in_class_tree:
         roots, note = _individual_tree(request, connection, individual, types)
         found.append((_CLASSES, roots, INDIVIDUAL_COLUMN_ID, TYPE_LABELS[EntityType.NAMED_INDIVIDUAL], note))
     return [

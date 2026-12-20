@@ -5,14 +5,15 @@ import html.parser
 import itertools
 import logging
 import re
+import sqlite3
 import urllib.parse
 from collections.abc import Iterator
 from contextlib import closing
-from typing import Any
+from typing import Any, cast
 
 import httpx2
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 
 import browl.hierarchy
 import browl.hierarchy_column
@@ -27,6 +28,7 @@ from browl.hierarchy_column import (
     SELF_TYPED,
     IndividualTypes,
     fetch_types,
+    read_column,
 )
 from browl.rdf import OWL, RDF, Literal
 from tests.helpers import (
@@ -774,6 +776,29 @@ def test_individual_self_typed_other_hierarchy(app: FastAPI, monkeypatch: pytest
     assert found.html.index(SELF_TYPED) < found.html.index("Local hierarchy: Object properties")
 
 
+@pytest.mark.parametrize(
+    ("punned", "headings"),
+    [
+        ((), ["Local hierarchy"]),
+        ((EntityType.OBJECT_PROPERTY,), ["Local hierarchy: Object properties", "Local hierarchy: Named individual"]),
+    ],
+    ids=["alone", "property"],
+)
+def test_individual_self_typed_no_class(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch, punned: tuple[EntityType, ...], headings: list[str]
+) -> None:
+    """Check that an individual typed as itself alone, whose IRI isn't a class, keeps its own tree.
+
+    No class's tree stands for it, with `SELF_TYPED`; its type isn't in the class hierarchy.
+    """
+    with_types(monkeypatch, "ind")
+    with loaded(app, individual_stage(*punned)) as client:
+        found = column(client, "/ind")
+    assert [heading for heading, _ in found.headings] == headings
+    assert shown(found, len(headings) - 1) == [(0, IND)]
+    assert re.findall(r'<p class="note">([^<]*)</p>', found.html) == [NO_NAMED_TYPE]
+
+
 @pytest.mark.parametrize(("names", "more"), [(("Left", "ind"), False), (("ind",), True)], ids=["other", "more"])
 def test_individual_self_typed_and_more(
     app: FastAPI, monkeypatch: pytest.MonkeyPatch, names: tuple[str, ...], more: bool
@@ -787,6 +812,17 @@ def test_individual_self_typed_and_more(
         "Local hierarchy: Named individual",
     ]
     assert SELF_TYPED not in found.html
+
+
+def test_types_without_individual() -> None:
+    """Check that the column given an individual's types, for an IRI that isn't one, fails loudly: a caller's bug."""
+    with pytest.raises(KeyError):
+        read_column(
+            cast(Request, None),  # unused: it fails first
+            cast(sqlite3.Connection, None),  # unused too
+            [],
+            IndividualTypes((), more=False),
+        )
 
 
 def test_individual_punned_no_named_type(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
