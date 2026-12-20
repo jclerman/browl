@@ -4332,9 +4332,11 @@ def test_tree_lines(page: Page, trees: LiveServer) -> None:
     page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
     for name in ("Top", "Big"):
         check_lines(tree_toggle(page, name))
+    check_row_lines(page, ["Top", "Big"])
     page.mouse.wheel(0, 400)
     page.wait_for_function("() => window.scrollY >= 400")
     check_stuck_rows(page, ["Top", "Big"])
+    check_row_lines(page, ["Top", "Big"])
     page.get_by_role("treeitem", name=re.compile(r"^Show the next 500")).click()
     expect(tree_item(page, kid(CHILD_PAGE))).to_be_focused()
     page.evaluate("window.scrollTo(0, 0)")  # so Big's row is above its first child, not stuck
@@ -4404,8 +4406,8 @@ def system_color(page: Page, name: str) -> str:
 def test_tree_lines_in_forced_colors(page: Page, trees: LiveServer) -> None:
     """Check that in forced-colors mode the tree lines are whole, in `GrayText`, and stuck rows still cover (#290).
 
-    Forced colors drop gradients and give backgrounds the system's colors, so the lines and the stuck rows' clear strips
-    are drawn without them. The page's entity, and references to it, are marked in the system's colors.
+    Forced colors give backgrounds the system's colors, so the stuck rows' surfaces are `Canvas`, and the lines they
+    draw `GrayText`. The page's entity, and references to it, are marked in the system's colors.
     """
     page.emulate_media(forced_colors="active", reduced_motion="reduce")
     page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
@@ -4424,7 +4426,11 @@ def test_tree_lines_in_forced_colors(page: Page, trees: LiveServer) -> None:
     check_stuck_rows(page, ["Top", "Big"])
     for name in ("Top", "Big"):
         row = page.locator(".tree-row", has=tree_item(page, name)).evaluate(STUCK_ROW_SURFACE)
-        assert (row["color"], row["clip"]) == (canvas, "content-box")
+        assert row["color"] == canvas
+    lines = page.locator(".tree-row", has=tree_item(page, "Big")).evaluate("""(row) => [
+        getComputedStyle(row, "::before").borderLeftColor,
+        getComputedStyle(row.querySelector(".tree-toggle"), "::before").borderLeftColor]""")
+    assert lines == [gray, gray]
     page.goto(f"{trees.url}/Bottom")
     mark = system_color(page, "Mark")
     for selector in (".tree-current bdi", ".tree-current-reference bdi"):
@@ -4435,20 +4441,22 @@ STUCK_ROW_SURFACE = """(row) => {
     const style = getComputedStyle(row);
     const li = row.parentElement;
     const before = getComputedStyle(li, "::before");
-    const at = row.getBoundingClientRect();
-    const tickEnd = before.content === "none" ? at.left : li.getBoundingClientRect().left + parseFloat(before.left)
-        + parseFloat(before.width);
+    const item = li.getBoundingClientRect();
+    const line = before.content === "none" ? item.left : item.left + parseFloat(before.left);
     return {
         position: style.position,
         color: style.backgroundColor,
-        clip: style.backgroundClip,
-        strip: at.left + parseFloat(style.paddingLeft) - tickEnd,
-        width: parseFloat(style.paddingLeft),
-        content: row.firstElementChild.getBoundingClientRect().left - at.left,
+        reach: row.getBoundingClientRect().left - line,
+        padding: parseFloat(style.paddingLeft),
+        content: row.firstElementChild.getBoundingClientRect().left - item.left,
+        root: row.dataset.depth === "0",
+        lines: [getComputedStyle(row, "::before").content,
+            getComputedStyle(row.querySelector(".tree-toggle"), "::before").content],
     };
 }"""
-"""Return a stuck tree row's surface: its position, background color and clip, how far its surface's left is from
-where its own tick ends, the clear strip's width, and how far right of its left its content starts."""
+"""Return a stuck tree row's surface: its position and background color, how far its surface's left is from where its
+parent's line starts, its left padding, how far right of its item's left its content starts, whether it's a root's,
+and what its own `::before` and its toggle's, which draw its parent's line beside it, compute as content."""
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
@@ -4458,10 +4466,9 @@ where its own tick ends, the clear strip's width, and how far right of its left 
     ids=["column", "tree-page"],
 )
 def test_stuck_tree_row_surface(page: Page, trees: LiveServer, scheme: ColorScheme, path: str, scope: str) -> None:
-    """Check that a stuck tree row has a card's surface, but clear where its own tick runs in (#290).
+    """Check that a stuck tree row has a card's surface, reaching left to its parent's line (#290, #331).
 
-    Nothing scrolling under it reaches that strip, as deeper lines are further right; its content still starts at its
-    left.
+    It covers the lines its item draws beside it, and draws its own; its content still starts at its item's left.
     """
     page.emulate_media(color_scheme=scheme)
     page.set_viewport_size(WIDE)
@@ -4471,10 +4478,104 @@ def test_stuck_tree_row_surface(page: Page, trees: LiveServer, scheme: ColorSche
     surface = token_color(page, "surface")
     rows = [each.evaluate(STUCK_ROW_SURFACE) for each in stuck.all()]
     for row in rows:
-        assert (row["position"], row["color"], row["clip"]) == ("sticky", surface, "content-box")
-        assert abs(row["strip"]) < 0.5
+        assert (row["position"], row["color"]) == ("sticky", surface)
+        assert abs(row["reach"]) < 0.5
         assert abs(row["content"]) < 0.5
-    assert any(row["width"] > 0 for row in rows)  # a row that isn't a root's
+        assert (row["padding"] == 0) == row["root"]
+    roots = [row["lines"] for row in rows if row["root"]]
+    assert roots
+    assert all(lines == ["none", "none"] for lines in roots)  # a root has no tick
+    assert len(roots) < len(rows)  # a row that isn't a root's
+
+
+LINES_MARKED = ".tree { --tree-line-color: red !important; }"
+"""The tree lines in red, so a screenshot shows where they're drawn."""
+
+PNG_PIXELS = """async ([png, left, top, right, bottom]) => {
+    const bytes = Uint8Array.from(atob(png), (each) => each.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], {type: "image/png"})); // no URL, which the CSP would block
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0);
+    const data = context.getImageData(left, top, right - left, bottom - top).data;
+    const pixels = [];
+    for (let i = 0; i < data.length; i += 4) {
+        pixels.push([data[i], data[i + 1], data[i + 2]]);
+    }
+    return [image.width, image.height, pixels];
+}"""
+"""Return a PNG's width and height, given in base64, and the colors of its pixels in a rectangle, in device pixels, each
+as `[r, g, b]`."""
+
+
+def is_red(pixel: Sequence[int]) -> bool:
+    """Return whether a pixel, as `[r, g, b]`, is red."""
+    r, g, b = pixel
+    return r > 150 and r - g > 60 and r - b > 60
+
+
+def check_row_lines(page: Page, names: Sequence[str]) -> None:
+    """Check that the rows of these open nodes, each its predecessor's child, draw their tick and their parent's line.
+
+    Stuck or not, so they stick with the row (#331). In a screenshot, with the lines in red: each tick is at its row's
+    middle, from just right of its parent's line to short of its chevron, and not into it; the line runs from the row's
+    top to the tick, and on to its foot unless the node is its parent's last child. In the lines' own color, each pixel
+    of them is drawn once: none is darker than a line's, as where two overlap.
+    """
+    rows = [page.locator(".tree-row", has=tree_item(page, name)).last for name in names]
+    rem = page.evaluate("parseFloat(getComputedStyle(document.documentElement).fontSize)")
+    places = []
+    for name, (parent, row) in zip(names[1:], itertools.pairwise(rows), strict=True):
+        above, at = box(parent.locator(".tree-toggle")), box(row)
+        line = above["x"] + above["width"] / 2
+        middle = at["y"] + at["height"] / 2
+        bottom = at["y"] + at["height"]
+        chevron = box(row.locator(".tree-toggle path"))["x"]
+        tick_end = chevron - 0.1 * rem
+        # Each a pixel or two in from where a line ends and from either side of it, past its antialiased edges
+        places.append(
+            {
+                "name": name,
+                "last": row.evaluate("(row) => row.parentElement.matches(':last-child')"),
+                "tick": [math.ceil(line + 2), math.floor(middle - 1), math.floor(tick_end - 1), math.ceil(middle + 1)],
+                "down": [math.floor(line - 1), math.ceil(at["y"] + 1), math.ceil(line + 1), math.floor(middle - 2)],
+                "on": [math.floor(line - 1), math.ceil(middle + 2), math.ceil(line + 1), math.floor(bottom - 1)],
+                "into": [
+                    math.ceil(tick_end + 1),
+                    math.floor(middle - 1),
+                    math.ceil(chevron + 2),
+                    math.ceil(middle + 1),
+                ],
+                "all": [math.floor(line - 1), math.ceil(at["y"] + 1), math.floor(tick_end - 1), math.floor(bottom - 1)],
+            }
+        )
+    surface, color = rows[-1].evaluate(
+        """(row) => [getComputedStyle(row).backgroundColor, getComputedStyle(row, "::before").borderLeftColor]"""
+    )
+    drawn = painted(page, surface, color)
+    line_pixel = [int(drawn[i : i + 2], 16) for i in (1, 3, 5)]
+    png = base64.b64encode(page.screenshot()).decode()
+    for place in places:
+        _, _, pixels = page.evaluate(PNG_PIXELS, [png, *place["all"]])
+        darkest = min(pixels, key=sum)
+        assert all(abs(a - b) <= 2 for a, b in zip(darkest, line_pixel, strict=True)), place["name"]
+    style = page.add_style_tag(content=LINES_MARKED)
+    png = base64.b64encode(page.screenshot()).decode()
+    style.evaluate("(tag) => tag.remove()")
+    for place in places:
+        red = {}
+        for key in ("tick", "down", "on", "into"):
+            left, top, right, bottom = place[key]
+            assert right > left
+            assert bottom > top
+            red[key] = sum(map(is_red, page.evaluate(PNG_PIXELS, [png, left, top, right, bottom])[2]))
+        tick, down, on = place["tick"], place["down"], place["on"]
+        assert red["tick"] >= tick[2] - tick[0], place["name"]  # one each column it spans
+        assert red["down"] >= down[3] - down[1], place["name"]  # one each row
+        assert red["on"] == 0 if place["last"] else red["on"] >= on[3] - on[1], place["name"]
+        assert red["into"] == 0, place["name"]
 
 
 def test_tree_keyboard(page: Page, trees: LiveServer) -> None:
@@ -5399,24 +5500,6 @@ EDGE_MARKED = """
 """
 """Rows that scroll red, and open ones, which stick, black: so any red seen above a stuck row has leaked."""
 
-RED_PIXELS = """async ([png, left, top, right, bottom]) => {
-    const bytes = Uint8Array.from(atob(png), (each) => each.charCodeAt(0));
-    const image = await createImageBitmap(new Blob([bytes], {type: "image/png"})); // no URL, which the CSP would block
-    const canvas = document.createElement("canvas");
-    canvas.width = image.width;
-    canvas.height = image.height;
-    const context = canvas.getContext("2d");
-    context.drawImage(image, 0, 0);
-    const data = context.getImageData(left, top, right - left, bottom - top).data;
-    let found = 0;
-    for (let i = 0; i < data.length; i += 4) {
-        found += data[i] > 150 && data[i] - data[i + 1] > 60 && data[i] - data[i + 2] > 60;
-    }
-    return [image.width, image.height, found];
-}"""
-"""Return a PNG's width and height, given in base64, and how many of its pixels in a rectangle, in device pixels, are
-red."""
-
 
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["beside", "above"])
 @pytest.mark.parametrize(
@@ -5452,9 +5535,9 @@ def test_column_edge_covered(page: Page, deep: LiveServer, size: ViewportSize, r
             round(place["right"] * ratio) - x * ratio,
             math.ceil((place["edge"] + 1) * ratio) - y * ratio,
         ]
-        width, height, red = page.evaluate(RED_PIXELS, [png, *band])
+        width, height, pixels = page.evaluate(PNG_PIXELS, [png, *band])
         assert [width, height] == [clip["width"] * ratio, clip["height"] * ratio]  # not scaled
-        if red:
+        if any(map(is_red, pixels)):
             leaked.append(offset)
     assert not leaked
 
@@ -6008,6 +6091,7 @@ def test_column_elided_rows_stick(page: Page, deep: LiveServer) -> None:
     assert covering is not None
     assert ELIDED in covering
     check_stuck_rows(page, above[:8])
+    check_row_lines(page, above[:8])
     line = box(tree_toggle(page, names[-1]))  # the entity's children's, which scroll under the rows above
     for name, row in zip(above[:7], rows, strict=False):
         covering = row_covering(page, line["x"] + line["width"] / 2, row["y"] + row["height"] / 2)
