@@ -5,12 +5,14 @@ against the app on a live server (`live_server`).
 """
 
 import asyncio
+import base64
 import contextlib
 import dataclasses
 import gzip
 import hashlib
 import itertools
 import json
+import math
 import re
 import sqlite3
 import threading
@@ -18,6 +20,7 @@ import time
 import urllib.parse
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Literal
 
@@ -43,7 +46,7 @@ from browl.auth import SESSION_COOKIE
 from browl.derived import Meta
 from browl.enums import EntityKind, EntityType, JobStage, Reasoner
 from browl.hierarchy import CHILD_PAGE
-from browl.hierarchy_column import MAX_COLUMN_DEPTH, IndividualTypes
+from browl.hierarchy_column import MAX_COLUMN_DEPTH, SELF_TYPED, IndividualTypes
 from browl.home import Home
 from browl.jobs import JobContext, JobState, StageFunction
 from browl.jobtypes import ImportResult, StageError
@@ -75,7 +78,7 @@ from tests.test_frame import contrast
 from tests.test_pages import FakeTables
 from tests.test_search_page import LABEL, SYNONYM, search_stage
 from tests.test_search_page import MANY as MANY_ITEMS
-from tests.test_trees import EQUIVALENT, KIDS, SUB_CLASS, kid, tree_stage
+from tests.test_trees import EQUIVALENT, KIDS, SUB_CLASS, SUB_PROPERTY, kid, tree_stage
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -2686,18 +2689,26 @@ STUCK_ROW = ".tree li:has(> [role='group']:not([hidden])) > .tree-row"
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-@pytest.mark.parametrize("selector", [".panel h2", ".hierarchy-column h2"], ids=["panel-heading", "column-heading"])
-def test_sticky_on_card_surface(page: Page, trees: LiveServer, scheme: ColorScheme, selector: str) -> None:
-    """Check that what sticks within a card has its surface, so what scrolls under it isn't seen through it."""
+def test_sticky_on_card_surface(page: Page, trees: LiveServer, scheme: ColorScheme) -> None:
+    """Check that what sticks within a card has its surface, so what scrolls under it isn't seen through it.
+
+    So does the hierarchy column's headings' foot, which covers its trees' boxes' top edge (#330).
+    """
     page.emulate_media(color_scheme=scheme)
     page.set_viewport_size(WIDE)
     page.goto(f"{trees.url}/Bottom")
-    stuck = page.locator(selector)
+    stuck = page.locator(".panel h2")
     expect(stuck.first).to_be_visible()
     surface = token_color(page, "surface")
     for each in stuck.all():
         assert each.evaluate("(each) => getComputedStyle(each).position") == "sticky"
         assert each.evaluate("(each) => getComputedStyle(each).backgroundColor") == surface
+    column = hierarchy_column(page)
+    assert column.evaluate("(each) => getComputedStyle(each).backgroundColor") == surface
+    cover = (
+        """(each) => [getComputedStyle(each, "::after").content, getComputedStyle(each, "::after").backgroundColor]"""
+    )
+    assert column.locator("h2").evaluate(cover) == ['""', surface]
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
@@ -4790,6 +4801,11 @@ def hierarchy_column(page: Page) -> Locator:
     return page.get_by_role("navigation", name="Hierarchy")
 
 
+def column_scroller(page: Page) -> Locator:
+    """Return the box that scrolls the hierarchy column's first tree."""
+    return hierarchy_column(page).locator(".hierarchy-scroller").first
+
+
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_deprecated_reference_marked(
     page: Page, live_server: Callable[[FastAPI], LiveServer], scheme: ColorScheme
@@ -5306,79 +5322,461 @@ def test_column_rows_stick(page: Page, trees: LiveServer) -> None:
     page.set_viewport_size(WIDE)
     page.goto(f"{trees.url}/Big")
     column = hierarchy_column(page)
-    column.evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
-    heading = box(column.get_by_role("heading"))
+    column_scroller(page).evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
     rows = [box(column.locator(".tree-row", has=tree_item(page, name))) for name in ("Top", "Big")]
-    top = heading["y"] + heading["height"]
+    top = box(column_scroller(page))["y"]  # its box's top
     assert abs(rows[0]["y"] - top) < 2
     assert abs(rows[1]["y"] - (rows[0]["y"] + rows[0]["height"])) < 2
 
 
-def test_column_rows_stick_below_wrapped_heading(page: Page, trees: LiveServer) -> None:
-    """Check that a heading too long for the column shows its link on a line of its own, with the rows stuck below."""
-    page.set_viewport_size(WIDE)
-    page.goto(f"{trees.url}/Big")
-    column = hierarchy_column(page)
-    heading, label = column.get_by_role("heading"), column.get_by_role("heading").locator("span")
-    label.evaluate("(each) => { each.textContent = 'Local hierarchy: Named individual'; }")  # a punned IRI's
-    link = heading.get_by_role("link", name="Full tree")
-    expect(link).to_be_in_viewport()
-    assert box(link)["y"] >= box(label)["y"] + box(label)["height"]
-    assert box(link)["x"] + box(link)["width"] <= box(column)["x"] + box(column)["width"]
-    height = round(box(heading)["height"])
-    expect(column.locator(".tree")).to_have_css("--tree-stick", f"{height}px")
-    column.evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
-    top = box(heading)["y"] + box(heading)["height"]
-    assert abs(box(column.locator(".tree-row", has=tree_item(page, "Top")))["y"] - top) < 2
+HEADING_PLACE = """(column) => [...column.querySelectorAll("h2")].map((heading) => {
+    const scrolls = (each) => ["auto", "scroll"].includes(getComputedStyle(each).overflowY);
+    const section = heading.parentElement;
+    const box = heading.nextElementSibling;
+    const scroller = box.firstElementChild;
+    const cover = parseFloat(getComputedStyle(heading).paddingBottom); // its foot, over the box's top edge
+    return {
+        outside: section.parentElement === column && !scrolls(section),
+        scroller: scroller.matches(".hierarchy-scroller") && scrolls(scroller) && !!scroller.querySelector(".tree"),
+        atFoot: Math.abs(heading.getBoundingClientRect().bottom - cover - box.getBoundingClientRect().top) < 0.5,
+        columnScrolls: column.scrollHeight > column.clientHeight + 1,
+    };
+})"""
+"""Return, for each of a hierarchy column's headings: whether it's outside any scroll container within the column,
+whether the box after it holds a scroller with its tree, whether that box starts at the heading's foot (under its
+cover, the heading's bottom padding), and whether the column itself overflows."""
+
+PLACED = {"outside": True, "scroller": True, "atFoot": True, "columnScrolls": False}
+"""`HEADING_PLACE`'s result for a heading in a column that doesn't scroll."""
 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["beside", "above"])
-def test_column_heading_spans_sides(page: Page, trees: LiveServer, size: ViewportSize) -> None:
-    """Check that each of the column's headings spans its padding box, stuck and scrolled sideways, wrapped or not.
+def test_column_heading_outside_scroller(page: Page, deep: LiveServer, size: ViewportSize) -> None:
+    """Check that each of the column's headings is outside the box that scrolls its tree, so nothing scrolls under it.
 
-    So a long name scrolling under one doesn't show beside it. A punned IRI's second heading and tree are copies.
+    The column itself doesn't scroll, even with a tree taller than it. The box reaches the card's sides, so the tree
+    scrolls sideways to them.
     """
     page.set_viewport_size(size)
-    page.goto(f"{trees.url}/Big")
+    page.goto(f"{deep.url}/e")
     column = hierarchy_column(page)
-    tree_item(page, "Big").locator("bdi").first.evaluate("(each) => { each.textContent = 'a long name '.repeat(20); }")
-    heading = column.get_by_role("heading").first
-    heading.locator("span").evaluate("(each) => { each.textContent = 'Local hierarchy: Named individual '.repeat(3); }")
-    column.evaluate(
-        "(each) => each.append(each.querySelector('h2').cloneNode(true), each.querySelector('.tree').cloneNode(true))"
-    )
-    assert box(heading)["height"] > 40  # wrapped: the link on a line of its own
-    assert column.evaluate("(each) => each.scrollWidth > each.clientWidth && each.scrollHeight > 2 * each.clientHeight")
-    for down in (0, 0.5, 1):
-        for across in (0, 1):
-            column.evaluate(
-                "(each, [down, across]) => each.scrollTo(across * each.scrollWidth, down * each.scrollHeight)",
-                [down, across],
-            )
-            sides = column.evaluate("""(each) => {
-                const left = each.getBoundingClientRect().left + each.clientLeft, right = left + each.clientWidth;
-                return [...each.querySelectorAll("h2")].map((heading) => {
-                    const edges = heading.getBoundingClientRect();
-                    return [edges.left - left, right - edges.right];
-                });
-            }""")
-            assert all(abs(side) < 1 for pair in sides for side in pair), (down, across, sides)
+    assert column_scroller(page).evaluate("(each) => each.scrollHeight > each.clientHeight")
+    assert column.evaluate(HEADING_PLACE) == [PLACED]
+    sides, scroller = box(column), box(column_scroller(page))
+    assert abs(scroller["x"] - sides["x"]) < 1
+    assert abs(scroller["x"] + scroller["width"] - (sides["x"] + sides["width"])) < 1
 
 
-def test_hash_entity_column_rows_stick(page: Page, live_server: Callable[[FastAPI], LiveServer]) -> None:
-    """Check that the hierarchy column of a page the hash-IRI script moves in has its rows stick below its heading."""
+EDGE_OFFSETS = 20
+"""How many sub-pixel offsets `test_column_edge_covered` tries, the column moved down by each twentieth of a pixel."""
+
+EDGE_SCROLL_ABOVE_FOOT = 200
+"""How far above its foot `test_column_edge_covered` scrolls the tree, in px: among the deepest node's children, so
+the rows stuck above them stay in place as it scrolls a little more each time."""
+
+EDGE_SCROLL_RUN = 14.8
+"""How much further, in px, `test_column_edge_covered` scrolls the tree over its offsets: less than a row, and not a
+whole number, so each step scrolls it by a fraction of a pixel too."""
+
+EDGE_PLACE = """([offset, steps, aboveFoot, run]) => {
+    const fraction = offset / steps;
+    const column = document.getElementById("hierarchy-column");
+    column.dataset.margin ??= getComputedStyle(column).marginTop;
+    column.style.marginTop = `calc(${column.dataset.margin} + ${fraction}px)`;
+    const scroller = column.querySelector(".hierarchy-scroller");
+    scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight - aboveFoot + fraction * run;
+    const heading = column.querySelector("h2").getBoundingClientRect();
+    const edges = scroller.getBoundingClientRect();
+    return {top: heading.top, edge: edges.top, left: edges.left, right: edges.right};
+}"""
+"""Move the column down by a fraction of a pixel and scroll its tree near its foot, a fraction more each time
+(`EDGE_SCROLL_ABOVE_FOOT`, `EDGE_SCROLL_RUN`); return its heading's top, its tree's box's top, and the box's sides."""
+
+EDGE_MARKED = """
+.hierarchy-scroller .tree-row, .hierarchy-scroller .tree-row * { color: red !important; }
+.hierarchy-scroller li:has(> [role=group]:not([hidden])) > .tree-row,
+.hierarchy-scroller li:has(> [role=group]:not([hidden])) > .tree-row * { color: black !important; }
+"""
+"""Rows that scroll red, and open ones, which stick, black: so any red seen above a stuck row has leaked."""
+
+RED_PIXELS = """async ([png, left, top, right, bottom]) => {
+    const bytes = Uint8Array.from(atob(png), (each) => each.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], {type: "image/png"})); // no URL, which the CSP would block
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0);
+    const data = context.getImageData(left, top, right - left, bottom - top).data;
+    let found = 0;
+    for (let i = 0; i < data.length; i += 4) {
+        found += data[i] > 150 && data[i] - data[i + 1] > 60 && data[i] - data[i + 2] > 60;
+    }
+    return [image.width, image.height, found];
+}"""
+"""Return a PNG's width and height, given in base64, and how many of its pixels in a rectangle, in device pixels, are
+red."""
+
+
+@pytest.mark.parametrize("size", [WIDE, NARROW], ids=["beside", "above"])
+@pytest.mark.parametrize(
+    "ratio",
+    [pytest.param(each, marks=pytest.mark.browser_context_args(device_scale_factor=each)) for each in (1.75, 2.625)],
+)
+def test_column_edge_covered(page: Page, deep: LiveServer, size: ViewportSize, ratio: float) -> None:
+    """Check that nothing scrolled under a stuck row shows above it, where its tree's box meets the heading (#330).
+
+    At a fractional device pixel ratio (2.625 is a Pixel 7's), the box's top edge can fall within a device pixel,
+    whose row the browser blends, text scrolled under the top stuck row too; the heading's foot covers it. The column
+    is moved by fractions of a pixel, to put the edge at each place within one, and each screenshot of the edge is
+    checked for red, the color the rows that scroll are given.
+    """
+    grid = Fraction(ratio).denominator  # 8 CSS pixels are 21 device pixels at 2.625
+    page.set_viewport_size(size)
+    page.goto(f"{deep.url}/d{DEEP - 1}")
+    page.add_style_tag(content=EDGE_MARKED)
+    leaked = []
+    for offset in range(EDGE_OFFSETS):
+        place = page.evaluate(EDGE_PLACE, [offset, EDGE_OFFSETS, EDGE_SCROLL_ABOVE_FOOT, EDGE_SCROLL_RUN])
+        # Clipped to the rows counted, a small PNG rather than the page's, its sides on the grid of CSS pixels that
+        # span whole device pixels: where a side falls within one, Playwright's WebKit scales the screenshot.
+        x, y = (math.floor(each / grid) * grid for each in (place["left"], place["top"] - 3))
+        right, bottom = (math.ceil(each / grid) * grid for each in (place["right"], place["edge"] + 1))
+        clip: FloatRect = {"x": x, "y": y, "width": right - x, "height": bottom - y}
+        png = base64.b64encode(page.screenshot(clip=clip)).decode()
+        # The rows counted end a pixel below the edge, past the blended row: the top stuck row's text starts about 3
+        # pixels below it, and Chromium on Linux fringes that text with red (subpixel antialiasing).
+        band = [
+            round(place["left"] * ratio) - x * ratio,
+            math.floor((place["top"] - 3) * ratio) - y * ratio,
+            round(place["right"] * ratio) - x * ratio,
+            math.ceil((place["edge"] + 1) * ratio) - y * ratio,
+        ]
+        width, height, red = page.evaluate(RED_PIXELS, [png, *band])
+        assert [width, height] == [clip["width"] * ratio, clip["height"] * ratio]  # not scaled
+        if red:
+            leaked.append(offset)
+    assert not leaked
+
+
+def serve_punned(live_server: Callable[[FastAPI], LiveServer], *, thrice: bool = False) -> LiveServer:
+    """Return a live server where `pun` is a class and an object property, each tree too tall for a narrow column.
+
+    As a class it's under `c0` to `c3` with 30 subclasses, `k00` to `k29`; as a property, under `p0` to `p3` with 12
+    subproperties, `q00` to `q11`: so its class tree is about twice its property tree's height. With `thrice`, it's a
+    data property too, under `d0` to `d3` with 6 subproperties, `s0` to `s5`, and a named individual, typed (by the
+    caller) as itself alone, so its class's tree has a note (`SELF_TYPED`).
+    """
+    chains = {EntityType.CLASS: "c", EntityType.OBJECT_PROPERTY: "p"}
+    kids = {
+        EntityType.CLASS: [f"k{n:02}" for n in range(30)],
+        EntityType.OBJECT_PROPERTY: [f"q{n:02}" for n in range(12)],
+    }
+    if thrice:
+        chains[EntityType.DATA_PROPERTY] = "d"
+        kids[EntityType.DATA_PROPERTY] = [f"s{n}" for n in range(6)]
+    entities, edges = [], []
+    for kind, first in chains.items():
+        chain = [f"{first}{n}" for n in range(4)]
+        pairs = [*itertools.pairwise([*chain, "pun"]), *(("pun", each) for each in kids[kind])]
+        entities += [(f"{EX}/{name}", kind) for name in [*chain, "pun", *kids[kind]]]
+        relation = SUB_CLASS if kind == EntityType.CLASS else SUB_PROPERTY
+        edges += [(f"{EX}/{child}", relation, f"{EX}/{parent}") for parent, child in pairs]
+    if thrice:
+        entities.append((f"{EX}/pun", EntityType.NAMED_INDIVIDUAL))
+    labels: dict[str, tuple[str | None, str | None]] = {iri: (iri.rpartition("/")[2], None) for iri, _ in entities}
     server = live_server(make_app())
-    top, leaf = f"{EX}/Top", f"{EX}/vocab#Leaf"
-    entities = [(top, EntityType.CLASS), (leaf, EntityType.CLASS)]
-    server.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, edges=[(leaf, SUB_CLASS, top)]))
+    server.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, names=labels, edges=edges))
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
-    page.set_viewport_size(WIDE)
-    page.goto(f"{server.url}/vocab#Leaf")
+    return server
+
+
+@pytest.fixture
+def punned(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
+    """Return `serve_punned`'s live server, `pun` a class and an object property."""
+    return serve_punned(live_server)
+
+
+@pytest.fixture
+def punned_thrice(live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> LiveServer:
+    """Return `serve_punned`'s live server with three trees for `pun`, its class's with a note (`SELF_TYPED`)."""
+
+    async def fetch_types(*args: object) -> IndividualTypes:
+        return IndividualTypes((IRI(f"{EX}/pun"),), more=False)
+
+    monkeypatch.setattr(browl.lookup, "fetch_types", fetch_types)
+    return serve_punned(live_server, thrice=True)
+
+
+TALL_NARROW: ViewportSize = {"width": 375, "height": 1100}
+"""A narrow window whose column, a part of its height (`40vh`), fits `punned`'s trees' boxes at their least heights,
+with room to spare."""
+
+BOX_SIZES = """(column) => [...column.querySelectorAll(".hierarchy-box")].map((box) => {
+    const scroller = box.querySelector(".hierarchy-scroller");
+    const edges = box.getBoundingClientRect();
+    const overflows = scroller.scrollHeight > scroller.clientHeight;
+    const scrolled = scroller.scrollTop;
+    box.style.flex = "none"; // so it's as tall as its CSS says: its least height, but for a shorter tree
+    const minimum = box.getBoundingClientRect().height;
+    box.style.height = "0"; // so its tree overflows, and its scroller's scrollHeight is the tree's, margins too
+    const needs = scroller.scrollHeight;
+    box.style.flex = box.style.height = "";
+    scroller.scrollTop = scrolled;
+    return {top: edges.top, height: edges.height, minimum, needs, overflows};
+})"""
+"""Return each of a hierarchy column's trees' boxes' top and height, its least height unless its tree is shorter
+(`browl.css`), the height its whole tree needs, and whether its tree overflows it."""
+
+
+@pytest.mark.parametrize("size", [WIDE, TALL_NARROW], ids=["beside", "above"])
+def test_column_punned_sections(page: Page, punned: LiveServer, size: ViewportSize) -> None:
+    """Check a punned IRI's trees: a section each, stacked, each heading outside its tree's box, sized automatically.
+
+    Too tall together for the column, the boxes shrink in proportion to their heights, but not below the rows stuck
+    above the entity and a few more. With the first's root folded, its box is just as tall as its tree, not padded to
+    that minimum, and the other takes the room it frees.
+    """
+    page.set_viewport_size(size)
+    page.goto(f"{punned.url}/pun")
     column = hierarchy_column(page)
-    expect(tree_item(page, leaf)).to_be_visible()
-    height = round(box(column.get_by_role("heading"))["height"])
-    expect(column.locator(".tree")).to_have_css("--tree-stick", f"{height}px")
+    expect(column.get_by_role("heading")).to_have_count(2)
+    assert column.evaluate(HEADING_PLACE) == [PLACED, PLACED]
+    first, second = column.evaluate(BOX_SIZES)
+    assert second["top"] >= first["top"] + first["height"]  # stacked
+    assert first["overflows"] and second["overflows"]
+    assert first["needs"] > 1.5 * second["needs"]
+    if size == WIDE:  # in proportion
+        assert abs(first["height"] / first["needs"] - second["height"] / second["needs"]) < 0.01
+    else:  # the shorter at its minimum, the taller with the rest
+        assert abs(second["height"] - second["minimum"]) < 1
+        assert first["height"] > second["height"]
+    tree_toggle(page, "c0").click()
+    expect(tree_item(page, "c1")).to_be_hidden()
+    folded, grown = column.evaluate(BOX_SIZES)
+    assert not folded["overflows"]
+    assert abs(folded["height"] - folded["needs"]) < 1 and folded["height"] < folded["minimum"] / 2
+    assert grown["height"] > second["height"] + 40
+    if size == WIDE:  # now both fit, and the last takes the room left
+        assert not grown["overflows"]
+        assert column.evaluate(LAST_BOX_GAP) < 1
+
+
+@pytest.mark.parametrize("size", [NARROW, {"width": 1280, "height": 560}], ids=["narrow", "short"])
+def test_column_punned_shows_entity(page: Page, punned: LiveServer, size: ViewportSize) -> None:
+    """Check that a punned IRI's trees, each squeezed to its box's least height, show the entity below its stuck rows.
+
+    The boxes' minimums don't fit the column, which scrolls instead, its headings with their boxes: they're still
+    outside the trees' scrollers, each box at its heading's foot, so nothing passes under them.
+    """
+    page.set_viewport_size(size)
+    page.goto(f"{punned.url}/pun")
+    expect_current_in_view(page)
+    column = hierarchy_column(page)
+    for each in column.evaluate(BOX_SIZES):
+        assert each["overflows"] and abs(each["height"] - each["minimum"]) < 1
+    scrolled = {**PLACED, "columnScrolls": True}
+    assert column.evaluate(HEADING_PLACE) == [scrolled, scrolled]
+    column.evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
+    assert column.evaluate("(each) => each.scrollTop") > 0
+    assert column.evaluate(HEADING_PLACE) == [scrolled, scrolled]
+
+
+def test_column_heading_wraps(page: Page, punned: LiveServer) -> None:
+    """Check that a heading too long for the column shows its link on a line of its own, above its tree's box.
+
+    In a narrow window, `punned`'s boxes are squeezed to their least heights; the heading keeps its room.
+    """
+    page.set_viewport_size(NARROW)
+    page.goto(f"{punned.url}/pun")
+    column = hierarchy_column(page)
+    heading = column.get_by_role("heading").last
+    label, link = heading.locator("span"), heading.get_by_role("link", name="Full tree")
+    label.evaluate("(each) => { each.textContent = 'Local hierarchy: Object properties, at length'; }")
+    link.scroll_into_view_if_needed()  # the column scrolls
+    shown_label, shown_link, sides = box(label), box(link), box(column)
+    assert shown_link["y"] >= shown_label["y"] + shown_label["height"]  # on a line of its own
+    assert shown_link["x"] + shown_link["width"] <= sides["x"] + sides["width"]
+    tree_box = box(column.locator(".hierarchy-box").last)
+    assert shown_link["y"] + shown_link["height"] <= tree_box["y"] + 1  # not under its tree's box
+    assert covered_by(link) == []
+    assert column.evaluate(HEADING_PLACE)[-1]["atFoot"]
+    last = column.evaluate(BOX_SIZES)[-1]
+    assert last["overflows"] and abs(last["height"] - last["minimum"]) < 1
+
+
+def test_column_leaf_below_stuck_rows(page: Page, live_server: Callable[[FastAPI], LiveServer]) -> None:
+    """Check that a tree scrolled to show the page's entity, a leaf, puts it below the rows stuck above it.
+
+    `x` is drawn under `as`, five levels down, between two longer branches of its ancestors, each with a reference to
+    it. In a short window, its box is just its least height, eight rows: so the entity must be just below its
+    ancestors' rows, not a third of the way down, where they'd cover it, nor as far as the rows stuck above the deepest
+    items.
+    """
+    chains = {"zr": [f"r{n}" for n in range(10)], "as": [f"s{n}" for n in range(4)], "zt": [f"t{n}" for n in range(10)]}
+    pairs = [pair for parent, chain in chains.items() for pair in itertools.pairwise([*chain, parent, "x"])]
+    names = {each for pair in pairs for each in pair}
+    entities = [(f"{EX}/{name}", EntityType.CLASS) for name in sorted(names)]
+    edges = [(f"{EX}/{child}", SUB_CLASS, f"{EX}/{parent}") for parent, child in pairs]
+    labels: dict[str, tuple[str | None, str | None]] = {iri: (iri.rpartition("/")[2], None) for iri, _ in entities}
+    server = live_server(make_app())
+    server.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, names=labels, edges=edges))
+    server.call(server.app.state.jobs.start())
+    server.call(server.app.state.jobs.wait())
+    page.set_viewport_size(SHORT)
+    page.goto(f"{server.url}/x")
+    column = hierarchy_column(page)
+    expect(column.locator('[aria-current="page"]')).to_have_attribute("id", "hc-1-0-0-0-0-0")
+    [only] = column.evaluate(BOX_SIZES)
+    assert only["overflows"] and abs(only["height"] - only["minimum"]) < 1
+    expect_current_in_view(page)
+
+
+def test_column_tab_order(page: Page, punned: LiveServer) -> None:
+    """Check that Tab goes from each tree's heading's link to its entity, then to the next heading's link.
+
+    The trees overflow their boxes, which Firefox would make Tab stops of their own, between the link and the tree.
+    """
+    page.set_viewport_size(WIDE)
+    page.goto(f"{punned.url}/pun")
+    column = hierarchy_column(page)
+    assert all(each["overflows"] for each in column.evaluate(BOX_SIZES))
+    links, current = column.get_by_role("link", name="Full tree"), column.locator('[aria-current="page"]')
+    links.first.focus()
+    for each in (current.first, links.last, current.last):
+        page.keyboard.press(tab_key(page))
+        expect(each).to_be_focused()
+
+
+ROOMY_WIDE: ViewportSize = {"width": 1280, "height": 3000}
+"""A wide window whose column, beside the tabs, holds `punned_thrice`'s trees whole, their boxes not shrunk."""
+
+COLUMN_PARTS = """(column) => [...column.querySelectorAll(".hierarchy-section > *")].map((part) => {
+    const edges = part.getBoundingClientRect();
+    return {part: part.localName === "h2" ? "heading" : part.className, top: edges.top, bottom: edges.bottom};
+})"""
+"""Return a hierarchy column's sections' parts, in order, each with its top and foot: headings, trees' boxes and
+notes."""
+
+
+def expect_parts_stacked(column: Locator) -> None:
+    """Check that a hierarchy column's sections' parts don't overlap, each below the one before.
+
+    A heading's foot, its cover, overlaps its box's top edge by its bottom padding.
+    """
+    parts = column.evaluate(COLUMN_PARTS)
+    cover = float(column.locator("h2").first.evaluate("(each) => getComputedStyle(each).paddingBottom")[:-2])
+    for above, below in itertools.pairwise(parts):
+        overlap = cover if above["part"] == "heading" else 0
+        assert below["top"] >= above["bottom"] - overlap - 0.5, (above, below)
+
+
+def test_column_note_below_box(page: Page, punned_thrice: LiveServer) -> None:
+    """Check that a tree's note is below its box, shown though the tree overflows the box, not scrolled with it."""
+    page.set_viewport_size(WIDE)
+    page.goto(f"{punned_thrice.url}/pun")
+    column = hierarchy_column(page)
+    note = column.locator(".note")
+    expect(note).to_have_text(SELF_TYPED)
+    first = column.evaluate(BOX_SIZES)[0]
+    assert first["overflows"]
+    assert box(note)["y"] >= first["top"] + first["height"]
+    expect(note).to_be_in_viewport()
+    assert covered_by(note) == []
+
+
+def test_column_three_sections(page: Page, punned_thrice: LiveServer) -> None:
+    """Check three trees' boxes: too tall together, they shrink in proportion, and the last alone takes room left.
+
+    Once the first two trees fit, folded, the middle one's box is just as tall as its tree.
+    """
+    page.set_viewport_size(ROOMY_WIDE)
+    page.goto(f"{punned_thrice.url}/pun")
+    column = hierarchy_column(page)
+    expect(column.get_by_role("heading")).to_have_count(3)
+    # Shorten the window so the boxes must shrink, each to `share` of its tree, halfway between the share that brings
+    # one to its least height and the whole tree. From the sizes measured, not a fixed height: the headings' and
+    # trees' heights depend on the fonts, and so differ between systems (Linux's are taller than macOS's).
+    sizes = column.evaluate(BOX_SIZES)
+    assert not any(each["overflows"] for each in sizes)
+    assert column.evaluate(LAST_BOX_GAP) < 1  # so the boxes take all the room the window gives them
+    share = (1 + max(each["minimum"] / each["needs"] for each in sizes)) / 2
+    shorter = sum(each["height"] for each in sizes) - share * sum(each["needs"] for each in sizes)
+    page.set_viewport_size({"width": ROOMY_WIDE["width"], "height": round(ROOMY_WIDE["height"] - shorter)})
+    assert column.evaluate(HEADING_PLACE) == [PLACED] * 3
+    expect_parts_stacked(column)
+    sizes = column.evaluate(BOX_SIZES)
+    assert all(each["overflows"] and each["height"] > each["minimum"] + 5 for each in sizes)
+    shares = [each["height"] / each["needs"] for each in sizes]
+    assert max(shares) - min(shares) < 0.01
+    for root, below in (("c0", "c1"), ("p0", "p1")):
+        tree_toggle(page, root).click()
+        expect(tree_item(page, below)).to_be_hidden()
+    first, middle, last = column.evaluate(BOX_SIZES)
+    assert not first["overflows"] and not middle["overflows"]
+    assert abs(middle["height"] - middle["needs"]) < 1
+    assert last["height"] > last["needs"] + 40  # room to spare, which it takes
+    assert column.evaluate(LAST_BOX_GAP) < 1
+
+
+def test_column_printed_whole(page: Page, punned_thrice: LiveServer) -> None:
+    """Check that printed, each of the column's trees is drawn whole, its box as tall as it, none over another."""
+    page.set_viewport_size(WIDE)
+    page.goto(f"{punned_thrice.url}/pun")
+    page.emulate_media(media="print")
+    column = hierarchy_column(page)
+    expect(column).to_be_visible()
+    for each in column.evaluate(BOX_SIZES):
+        assert not each["overflows"] and each["height"] >= each["needs"] - 0.5
+    expect_parts_stacked(column)
+
+
+LAST_BOX_GAP = """(column) => {
+    const box = column.querySelector(".hierarchy-section:last-child .hierarchy-scroller").getBoundingClientRect();
+    const foot = column.getBoundingClientRect().bottom - parseFloat(getComputedStyle(column).paddingBottom);
+    return foot - box.bottom;
+}"""
+"""Return the gap, in px, between a hierarchy column's last tree's box and the column's foot."""
+
+
+def test_column_lone_tree_fills(page: Page, trees: LiveServer) -> None:
+    """Check that beside the tabs, a lone tree shorter than the column has its box reach the column's foot.
+
+    So its sideways scrollbar is at the card's foot, not under the tree's last row. Its root is folded, to leave room.
+    """
+    page.set_viewport_size(WIDE)
+    page.goto(f"{trees.url}/Left")
+    column = hierarchy_column(page)
+    tree_toggle(page, "Top").click()
+    expect(tree_item(page, "Left")).to_be_hidden()
+    tree = box(column.locator(".tree"))
+    scroller = box(column_scroller(page))
+    assert scroller["height"] > tree["height"] + 40  # room to spare, so the test means something
+    assert column.evaluate(LAST_BOX_GAP) < 1
+
+
+RING_TOP = """(item) => {
+    const style = getComputedStyle(item);
+    const ring = style.outlineStyle === "none" ? 0 : parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
+    return item.getBoundingClientRect().top - ring;
+}"""
+"""Return the top of an item's focus ring, or of the item if it has none."""
+
+
+def test_column_root_ring_clears_heading(page: Page, trees: LiveServer) -> None:
+    """Check that a folded root's focus ring shows whole, below the heading's foot, which covers the box's top."""
+    page.set_viewport_size(WIDE)
+    page.goto(f"{trees.url}/Left")
+    tree_item(page, "Left").focus()
+    for _ in range(3):  # fold it, go up to the root, by the keys, so it has its ring, and fold that
+        page.keyboard.press("ArrowLeft")
+    expect(tree_item(page, "Left")).to_be_hidden()
+    root = tree_item(page, "Top")
+    expect(root).to_be_focused()
+    expect(root).not_to_have_css("outline-style", "none")
+    heading = hierarchy_column(page).get_by_role("heading")
+    assert root.evaluate(RING_TOP) >= box(heading)["y"] + box(heading)["height"]
 
 
 def test_column_row_leaves_under_parents(page: Page, trees: LiveServer) -> None:
@@ -5391,12 +5789,12 @@ def test_column_row_leaves_under_parents(page: Page, trees: LiveServer) -> None:
     expect(tree_item(page, kid(0))).to_be_visible()
     top = column.locator(".tree-row", has=tree_item(page, "Top"))
     big = column.locator(".tree-row", has=tree_item(page, "Big"))
-    # Scroll until Big's row, pushed up by Left's, overlaps Top's; the column is short, so it scrolls that far.
-    column.evaluate(
+    # Scroll until Big's row, pushed up by Left's, overlaps Top's; the tree's box is short, so it scrolls that far.
+    column_scroller(page).evaluate(
         """(each) => {
             each.style.maxHeight = "8rem";
             const top = each.querySelector("[role=treeitem][aria-current]").closest("li").getBoundingClientRect().y;
-            each.scrollTop += top - each.getBoundingClientRect().y - 50;
+            each.scrollTop += top - each.getBoundingClientRect().y - 22;
         }"""
     )
     at = box(top)
@@ -5461,14 +5859,24 @@ def deep(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     return server
 
 
+CURRENT_SHOWN = """(column) => [...column.querySelectorAll(".hierarchy-scroller")].map((scroller) => {
+    scroller.scrollIntoView({block: "nearest"}); // where the column scrolls
+    const item = scroller.querySelector('[aria-current="page"]');
+    const edges = item.getBoundingClientRect();
+    const hit = (y) => item.contains(document.elementFromPoint(edges.left + 1, y));
+    const shown = hit(edges.top + 1) && hit(edges.bottom - 1);
+    return {shown, height: edges.height};
+})"""
+"""Return, for each of a hierarchy column's trees, whether the page's entity's item shows, its left end's top and
+foot not under anything nor out of its box, and its height."""
+
+
 def expect_current_in_view(page: Page) -> None:
-    """Check that the column has scrolled within itself to show the page's entity, on one line."""
+    """Check that each of the column's trees has scrolled within its box to show the page's entity, on one line."""
     column = hierarchy_column(page)
-    page_until(page, lambda: column.evaluate("(each) => each.scrollTop") > 0, "the column to scroll")
-    shown, item = box(column), box(column.locator('[aria-current="page"]'))
-    assert item["height"] < 30  # on one line
-    assert shown["y"] <= item["y"] and item["y"] + item["height"] <= shown["y"] + shown["height"]
-    assert shown["x"] <= item["x"] < shown["x"] + shown["width"]
+    shown = "the column's trees to show the entity"
+    page_until(page, lambda: all(each["shown"] for each in column.evaluate(CURRENT_SHOWN)), shown)
+    assert all(each["height"] < 30 for each in column.evaluate(CURRENT_SHOWN))  # on one line
 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["framed", "one-page"])
@@ -5476,8 +5884,7 @@ def test_column_shows_entity(page: Page, deep: LiveServer, size: ViewportSize) -
     """Check that a long column scrolls within itself to show the page's entity, and that the page doesn't scroll."""
     page.set_viewport_size(size)
     page.goto(f"{deep.url}/e")
-    column = hierarchy_column(page)
-    assert column.evaluate("(each) => each.scrollHeight") > size["height"]
+    assert column_scroller(page).evaluate("(each) => each.scrollHeight") > size["height"]
     expect_current_in_view(page)
     assert page.evaluate("window.scrollY") == 0
 
@@ -5545,10 +5952,11 @@ def test_column_elided(page: Page, deep: LiveServer) -> None:
     expect(row).to_have_attribute("aria-expanded", "true")
     current = column.get_by_role("treeitem", name=names[-1], exact=True)
     expect(current).to_have_attribute("aria-current", "page")
-    at, shown_column = box(current), box(column)
+    scroller = column_scroller(page)
+    at, shown_column = box(current), box(scroller)
     assert shown_column["y"] <= at["y"] and at["y"] + at["height"] <= shown_column["y"] + shown_column["height"]
     assert at["x"] + at["width"] <= shown_column["x"] + shown_column["width"]
-    assert column.evaluate("(each) => each.scrollLeft") == 0  # its name fits, so the levels above aren't cut
+    assert scroller.evaluate("(each) => each.scrollLeft") == 0  # its name fits, so the levels above aren't cut
     tree_item(page, bottom[0]).focus()
     for key, name in [("ArrowUp", ELIDED), ("ArrowUp", names[2]), ("ArrowDown", ELIDED), ("ArrowDown", bottom[0])]:
         page.keyboard.press(key)
@@ -5587,12 +5995,11 @@ def test_column_elided_rows_stick(page: Page, deep: LiveServer) -> None:
     page.set_viewport_size(WIDE)
     page.goto(f"{deep.url}/d{DEEP - 1}")
     column = hierarchy_column(page)
-    column.evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
-    heading = box(column.get_by_role("heading"))
+    column_scroller(page).evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
     names = [f"d{n:02}" for n in range(DEEP)]
     above = [*names[:3], ELIDED, *names[-(MAX_COLUMN_DEPTH - 4) :]]  # each row's level, down to the entity's
     rows = [box(column.locator(".tree-row", has=tree_item(page, name)).last) for name in above]
-    top = heading["y"] + heading["height"]
+    top = box(column_scroller(page))["y"]  # its box's top
     height = rows[0]["height"]
     for slot, row in enumerate(rows[:8]):
         assert abs(row["y"] - (top + slot * height)) < 2

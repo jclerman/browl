@@ -2603,12 +2603,33 @@ CSS nesting gets the one-page view, without the toggle. _(P-16d)_
   every tab. The frame's grid has named areas (`header`, `fold`, `tree`, `resize`, `tabs`, `panel`), so the column
   takes the `tree` area without changing the panels' layout. A tab's panel served alone has no column, as the page
   keeps its own.
-  - **Layout:** on medium and wide windows, on the left, beside the tabs and the panel, scrolling within itself, its
-    heading staying in view. The one-page view puts it above the tabs, at most `40vh` high on screen, scrolling within
-    itself, so the page's content stays near. Its lines don't wrap and indent `0.75rem` a level, as even its 15 levels
-    (Depth, below) would leave a narrow column little room; it scrolls sideways instead. It opens scrolled, within
-    itself, to show the entity (`static/tree.js`), and so does a column unfolded: down, and sideways only as far as the
-    entity's name needs, so the levels above keep as much of theirs as they can.
+  - **Layout:** on medium and wide windows, on the left, beside the tabs and the panel. The one-page view puts it above
+    the tabs, at most `40vh` high on screen, so the page's content stays near. The column itself doesn't scroll: each
+    tree has a section of its own, its heading, then a box that scrolls the tree, then its note, if any; so nothing
+    scrolls under a heading (#330), and the tree's open rows stick at the box's top. A punned IRI's sections are
+    stacked, in every layout. Each box is as tall as its tree needs; when together they need more than the column has,
+    the boxes shrink in proportion to their heights, the headings and notes keeping theirs, but not below a least
+    height: the rows that stick above the entity, one a level up to eight, its own and one more, for a sideways
+    scrollbar; the server gives each box its entity's depth. So a squeezed tree still shows the entity. A tree shorter
+    than that isn't padded, so folding one tree's root gives its room to the others. When they need less, the last box
+    takes the room left, so it reaches the column's foot, with its sideways scrollbar there, as a lone tree's does.
+    Where even the least heights don't fit, as with several trees in a short window, the column scrolls rather than cut
+    them, the headings scrolling with their trees, so still nothing passes under them. Given the depth, this is CSS
+    alone (a flex item's automatic minimum); the sections can't be resized or collapsed. Its lines don't wrap and indent
+    `0.75rem` a level, as even its 15 levels (Depth, below) would leave a narrow column little room; a tree's box
+    scrolls sideways instead. Each tree opens scrolled, within its box, to show the entity (`static/tree.js`), and so
+    does a column unfolded: down, a third of the way, or just below the rows stuck above it if that's lower, and
+    sideways only as far as the entity's name needs, so the levels above keep as much of theirs as they can. An item
+    moved to by the keys stays below its stuck rows too.
+  - **Edge cover:** a heading's foot covers its tree's box's top edge with a strip of the card's surface, reaching as
+    far either side of the edge as the root's blank top margin. Where the edge falls within a device pixel, at a
+    fractional device pixel ratio (a Pixel 7's is 2.625), the browser blends the row of device pixels it's in, text
+    scrolled under the top stuck row too, which would otherwise show as a thin line above that row. The heading isn't in
+    the box, so isn't clipped at its edge, and covers the whole blended row; a strip a pixel below the edge alone wasn't
+    always enough, at 1.75 device pixels to one. It reaches below the heading without moving anything, and what it hides
+    is blank: the root's margin at rest, and scrolled, the top stuck row's surface or a row leaving view. The tree
+    starts a little below that margin, so a focused root's ring clears the strip. The strip stops short of the card's
+    ring, and is a solid color, not a gradient, so forced colors keep it.
   - **Folding:** a control on the column's far left, a strip with "«", folds it; folded, the strip reads "» Hierarchy"
     down the page's left edge. In the one-page view it's a line above the column, "▾ Hierarchy". It's a checkbox in
     its label, so it works without JS, through `:has`, and `static/entity-page.js` remembers it in `localStorage`
@@ -2658,8 +2679,12 @@ CSS nesting gets the one-page view, without the toggle. _(P-16d)_
     An individual with no named type in the hierarchy (none, or only class expressions) has a column with the individual
     alone, noted "No named type" unless types are left out. A punned IRI gets this tree after its other hierarchies'
     trees, as U-45 gives each hierarchy its own, headed "Local hierarchy: Named individual"; its element ids start `hi`
-    (`trees.INDIVIDUAL_COLUMN_ID`). If the types can't be read, that's logged (a timeout without a traceback) and the
-    column has no tree for them.
+    (`trees.INDIVIDUAL_COLUMN_ID`). The most common punning (e.g. RadLex up to 4.3) declares a class as an individual
+    whose only type is that class itself; its tree would repeat the class's, so when the IRI is a class in the class
+    hierarchy and its individual's only named type is the IRI, with none left out, the column leaves the individual's
+    tree out and notes under the class's "Also a punned individual of this class." With any other type, both trees are
+    shown; the IRI's other hierarchies' trees are unaffected. If the types can't be read, that's logged (a timeout
+    without a traceback) and the column has no tree for them.
   - **Only the column merges:** the tree pages (P-18) show a node under each of its parents.
   - **Nodes** are the tree pages': counts, expansion through `?node=`, keyboard use, rows that stick while their
     children scroll past, and deprecated entities struck through (U-46, P-39). The entity's node is marked as in its
@@ -2735,9 +2760,9 @@ too (P-38), and the JSON API's (P-33).
   eight; deeper ones share the last place, each covering its parent's. A shallower row is drawn over a deeper one, so
   an open node's row, pushed out as its children end (say an opened sibling's, above the page's entity), slides under
   its parents' rows. A stuck row is one line, cut short. On a tree page they stick below the navigation bar, whose
-  height `static/tree.js` measures; in the hierarchy column, below its heading, which it measures too, as the
-  heading may wrap. Plain CSS (`position: sticky` and `z-index`, by a row's `data-depth`), so it works without JS,
-  under a bar or heading of about one line.
+  height `static/tree.js` measures; in the hierarchy column, at the top of the box that scrolls the tree, below its
+  heading. Plain CSS (`position: sticky` and `z-index`, by a row's `data-depth`), so it works without JS, under a
+  bar of about one line.
 - **Keyboard** (U-17): the WAI-ARIA tree pattern, with roving `tabindex`; a node's link is the `treeitem`, its
   children's list its `group` (by `aria-owns`), and its counts its description. Departures from it: the toggles are
   the mouse's alone (`tabindex="-1"`, `aria-hidden`; a click on one leaves the focus on its item), though its hidden
@@ -2924,7 +2949,7 @@ too (P-38), and the JSON API's (P-33).
   `--surface`; `--muted` and `--accent` stay AA on both, in both themes (the palette's comments give the ratios). A
   darker page, #f1f0eb, cut the hierarchy's contrast too much. The IRI box and the search box have the card's surface;
   the search suggestions keep the page's. A card sets `--layer` to its surface, and what sticks within it (panel
-  headings, the hierarchy column's heading and stuck tree rows, the results' table head) takes it, so nothing scrolls
+  headings, stuck tree rows, the results' table head) takes it, so nothing scrolls
   through in the page's color. The hierarchy column's drag handle keeps its 1px line beside the card, marking the one
   border that can be dragged, unlike the gap between the Overview's two cards. Chosen over borderless panels (a heading
   over a hairline), compared side by side in #175's prototype.

@@ -1210,53 +1210,106 @@ code {
 
 /* The hierarchy column (U-45): its trees' nodes are the tree pages', the entity's marked as in its axioms. Its lines
    don't wrap, and indent less, as a deep hierarchy (NCBITaxon's are about 40 levels) would leave a narrow column no
-   room; it scrolls sideways instead. Above the tabs, it scrolls within itself past a part of the window, so the
-   page's content stays near. Its heading stays in view, and its open nodes' rows stick below it. */
+   room; it scrolls sideways instead. Above the tabs, it's at most a part of the window high, so the page's content
+   stays near. Each tree's section, its heading, the box that scrolls its tree, and its note, is laid out in the column
+   itself, which doesn't scroll; the boxes are sized as DESIGN.md §2.9 says. */
 
 .hierarchy-column {
+  display: flex;
+  flex-direction: column;
   grid-area: tree;
+  padding-bottom: var(--sp-2);
   font-size: var(--text-sm);
+}
+
+.hierarchy-section {
+  display: contents;
+}
+
+/* At least the rows stuck above the entity, as its scroll margin has them, its own and one more, for a sideways
+   scrollbar; less only if its tree is. */
+.hierarchy-box {
+  display: flex;
+  flex: 0 1 content;
+  flex-direction: column;
+  height: calc((min(var(--entity-depth), var(--tree-last-slot)) + 3) * var(--tree-row));
+}
+
+.hierarchy-section:last-child > .hierarchy-box {
+  flex-grow: 1;
+}
+
+.hierarchy-scroller {
+  flex: 1 1 auto; /* the box's height */
+  min-height: 0;
   overflow-x: auto;
-  isolation: isolate; /* its sticky heading's layer, tied with the opened IRI's but later, stays under it */
+  padding-inline: var(--sp-3); /* so a tree scrolls sideways to the card's edges */
+}
+
+.hierarchy-section > .note {
+  flex-shrink: 0;
+  margin: var(--sp-1) 0 0;
+  padding-inline: var(--sp-3);
 }
 
 .hierarchy-column .tree {
-  --tree-stick: 1.75rem; /* below the heading */
   --tree-step: var(--sp-3);
 
   width: max-content; /* so the rows' backgrounds span the widest */
   min-width: 100%;
+  padding-top: var(--sp-1); /* so a focused first root's ring clears the heading's foot */
 }
 
 .hierarchy-column .tree li {
   white-space: nowrap;
 }
 
+/* Printed, the trees are drawn whole. A column whose boxes' minimums don't fit, as in a short window with several
+   trees, scrolls rather than cut them; its headings scroll with their trees, so still nothing passes under them. */
 @media screen {
   .hierarchy-column {
     max-height: 40vh;
     overflow: auto;
   }
+
+  .hierarchy-scroller {
+    overflow: auto;
+  }
 }
 
 /* A heading too long for the column, such as a punned IRI's "Local hierarchy: Named individual", puts its "Full tree"
-   link on a line of its own, so the link always shows; `static/tree.js` then sticks its tree's rows below it.
-   Its surface spans the column's sides (`--card-side`), so a long name scrolling under it can't show beside it. */
-.hierarchy-column h2 {
-  position: sticky;
-  top: 0;
-  left: calc(-1 * var(--card-side)); /* also as the column scrolls sideways */
-  z-index: 2;
+   link on a line of its own, so the link always shows. Its foot, with the card's surface, covers its tree's box's top
+   edge (DESIGN.md §2.9): it reaches below by padding, which its margin gives back. */
+.hierarchy-section > h2 {
+  --edge-cover: var(--hairline);
+
   display: flex;
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
   flex-wrap: wrap;
   align-items: baseline;
   column-gap: 0.5em;
   min-height: 1.75rem;
-  margin: 0 calc(-1 * var(--card-side));
-  padding: 0 var(--card-side);
+  margin: 0 0 calc(-1 * var(--edge-cover));
+  padding: 0 var(--sp-3) var(--edge-cover);
   font-size: var(--text-base);
   line-height: 1.75rem;
-  background: var(--layer);
+}
+
+.hierarchy-section + .hierarchy-section > h2 {
+  margin-top: var(--sp-4);
+}
+
+.hierarchy-section > h2::after {
+  position: absolute;
+  right: 1px; /* inside the card's ring */
+  bottom: 0;
+  left: 1px;
+  z-index: -1;
+  height: calc(2 * var(--edge-cover));
+  background: var(--layer); /* a color, which forced colors keep */
+  content: "";
 }
 
 .hierarchy-full {
@@ -1264,10 +1317,6 @@ code {
   font-weight: normal;
   line-height: 1.25rem; /* within the heading's line, on its baseline, rather than taller */
   white-space: nowrap;
-}
-
-.hierarchy-column .tree + h2 {
-  margin-top: var(--sp-4);
 }
 
 /* The entity's own place, where its children are, is bold; a reference to it elsewhere in the column has its name
@@ -1625,13 +1674,9 @@ a.pager-arrow:focus-visible,
   padding: 0 var(--sp-4) var(--sp-3);
 }
 
-/* Narrower sides than the other cards': the column is narrow, and the hits' table pads its own cells. `--card-side`
-   names the sides, for what sticks in them to span. */
-.hierarchy-column,
+/* Narrower sides than the other cards': the hits' table pads its own cells. */
 .results-body {
-  --card-side: var(--sp-3);
-
-  padding: 0 var(--card-side) var(--sp-2);
+  padding: 0 var(--sp-3) var(--sp-2);
 }
 
 .tree-page .tree,
@@ -2114,20 +2159,28 @@ a.pager-arrow:focus-visible,
    the last's. Each item draws its part, a level's indent left of it, beneath the rows, so a toggle's tint and a stuck
    row cover it. They're borders, which forced colors keep and print draws. Their ends stop a gap short of the chevron
    they meet, at offsets from the chevron's size and its path in the 16-unit viewBox (`templates/tree_nodes.html`). */
+/* An open row's height, and the last of the places rows stick at (below); a hierarchy column's tree's box is sized by
+   them too. */
+.tree,
+.hierarchy-box {
+  --tree-row: 1.6em;
+  --tree-last-slot: 7;
+}
+
+/* Whole pixels, so stuck rows meet with no gap for a line to show through */
+@supports (width: round(1em, 1px)) {
+  .tree,
+  .hierarchy-box {
+    --tree-row: round(1.6em, 1px);
+  }
+}
+
 .tree {
-  --tree-row: 1.6em; /* an open row's height */
   --tree-chevron: 0.625rem; /* in rem, as the offsets from it are */
   --tree-line-width: 1px;
   --tree-line-color: color-mix(in srgb, var(--muted) 35%, transparent); /* 1.6 / 1.9:1 on a card */
   --tree-line-gap: 0.1rem; /* between a line's end and a chevron */
   --tree-step: var(--tree-indent); /* a level's indent */
-}
-
-/* Whole pixels, so stuck rows meet with no gap for a line to show through */
-@supports (width: round(1em, 1px)) {
-  .tree {
-    --tree-row: round(1.6em, 1px);
-  }
 }
 
 @media (forced-colors: active) {
@@ -2281,8 +2334,8 @@ a.pager-arrow:focus-visible,
    content back to the left. */
 .tree li:has(> [role="group"]:not([hidden])) > .tree-row {
   position: sticky;
-  top: calc(var(--tree-stick) + var(--tree-slot, 7) * var(--tree-row));
-  z-index: calc(8 - var(--tree-slot, 7));
+  top: calc(var(--tree-stick) + var(--tree-slot, var(--tree-last-slot)) * var(--tree-row));
+  z-index: calc(var(--tree-last-slot) + 1 - var(--tree-slot, var(--tree-last-slot)));
   height: var(--tree-row);
   overflow: hidden;
   padding-left: var(--tree-tick-end);
@@ -2317,9 +2370,10 @@ a.pager-arrow:focus-visible,
 .tree-row[data-depth="5"] { --tree-slot: 5; }
 .tree-row[data-depth="6"] { --tree-slot: 6; }
 
-/* Moved to by the keys, an item isn't left under the rows stuck above it. */
+/* Moved to by the keys, or shown as the page's entity (`static/tree.js`), an item stays below the rows stuck above it,
+   its ancestors': a row past its own place. */
 .tree [role="treeitem"] {
-  scroll-margin-top: calc(var(--tree-stick) + 8 * var(--tree-row));
+  scroll-margin-top: calc(var(--tree-stick) + (var(--tree-slot, var(--tree-last-slot)) + 1) * var(--tree-row));
 }
 
 .tree-siblings {

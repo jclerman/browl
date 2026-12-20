@@ -5,14 +5,16 @@ import html.parser
 import itertools
 import logging
 import re
+import sqlite3
 import urllib.parse
 from collections.abc import Iterator
 from contextlib import closing
-from typing import Any
+from dataclasses import dataclass, field
+from typing import Any, cast
 
 import httpx2
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 
 import browl.hierarchy
 import browl.hierarchy_column
@@ -20,9 +22,18 @@ import browl.lookup
 from browl.enums import EntityType
 from browl.fuseki import UNION_GRAPHS, FusekiClient, SparqlError, SparqlTimeoutError
 from browl.hierarchy import CHILD_PAGE
-from browl.hierarchy_column import MAX_COLUMN_DEPTH, MORE_TYPES, NO_NAMED_TYPE, IndividualTypes, fetch_types
+from browl.hierarchy_column import (
+    MAX_COLUMN_DEPTH,
+    MORE_TYPES,
+    NO_NAMED_TYPE,
+    SELF_TYPED,
+    IndividualTypes,
+    fetch_types,
+    read_column,
+)
 from browl.rdf import OWL, RDF, Literal
 from tests.helpers import (
+    Elements,
     TestClient,
     connect,
     derived_stage,
@@ -65,49 +76,115 @@ def client(app: FastAPI) -> Iterator[TestClient]:
         yield test_client
 
 
-class Column(html.parser.HTMLParser):
-    """An entity page's hierarchy column: its headings, and the HTML of its trees, for `Tree`.
+@dataclass
+class Section:
+    """A hierarchy column's section, for one of its trees.
 
     Attributes:
-        headings: Each tree's heading's text, and the link after it.
-        trees: Each tree's HTML.
+        heading: Its heading's text, without the link after it.
+        href: The link's target.
+        tree: Its tree's HTML, for `Tree`.
+        note: Its note's text, if it has one.
+        parts: Its children, in order: each a tag, or its class if it has one.
+    """
+
+    heading: str = ""
+    href: str = ""
+    tree: str = ""
+    note: str | None = None
+    parts: list[str] = field(default_factory=list)
+
+
+class Column(html.parser.HTMLParser):
+    """An entity page's hierarchy column: its sections (`Section`), and its HTML.
+
+    Attributes:
+        html: The column's HTML, or "" if the page has none.
+        sections: Its sections.
     """
 
     def __init__(self, page: str) -> None:
         """Parse a page."""
         super().__init__()
-        self.headings: list[tuple[str, str]] = []
-        match = re.search(r'<nav class="hierarchy-column".*?</nav>', page, re.DOTALL)
-        self.html = match.group(0) if match else ""
-        self.trees = re.findall(r'<ul class="tree" role="tree".*?\n  </ul>', self.html, re.DOTALL)
-        self._heading: list[str] | None = None
-        self._href: str | None = None
-        self.feed(self.html)
+        self.html = ""
+        self.sections: list[Section] = []
+        self._page = page
+        self._lines = list(itertools.accumulate((len(line) for line in page.splitlines(keepends=True)), initial=0))
+        self._open: list[tuple[str, dict[str, str | None], int]] = []  # each open element's tag, attributes and start
+        self._text: list[str] | None = None  # the heading's or the note's, while it's read
+        self.feed(page)
+        self.close()
+
+    @property
+    def headings(self) -> list[tuple[str, str]]:
+        """Return each tree's heading's text, and the link after it."""
+        return [(each.heading, each.href) for each in self.sections]
+
+    @property
+    def trees(self) -> list[str]:
+        """Return each tree's HTML."""
+        return [each.tree for each in self.sections]
+
+    @property
+    def notes(self) -> list[str]:
+        """Return the notes' texts, in order."""
+        return [each.note for each in self.sections if each.note is not None]
+
+    def _offset(self) -> int:
+        """Return where the tag being read starts in the page."""
+        line, column = self.getpos()
+        return self._lines[line - 1] + column
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        """Start a heading's text."""
-        if tag == "h2":
-            self._heading, self._href = [], None
-        elif tag == "a" and self._heading is not None:
-            self._href = dict(attrs).get("href") or ""
+        """Start a section, its heading or note, or note a link's target."""
+        at = dict(attrs)
+        parent = self._open[-1][1].get("class") if self._open else None
+        if parent == "hierarchy-section":
+            self.sections[-1].parts.append(at.get("class") or tag)
+            if tag in ("h2", "p"):
+                self._text = []
+        elif tag == "a" and self._open and self._open[-1][0] == "h2":
+            self.sections[-1].href = at.get("href") or ""
+            self.sections[-1].heading = "".join(self._text or [])
+            self._text = None
+        if at.get("class") == "hierarchy-section":
+            self.sections.append(Section())
+        if tag not in Elements.VOID:
+            self._open.append((tag, at, self._offset()))
 
     def handle_endtag(self, tag: str) -> None:
-        """End a heading."""
-        if tag == "h2" and self._heading is not None:
-            self.headings.append(("".join(self._heading), self._href or ""))
-            self._heading = None
+        """End an element: the column, a tree, a note."""
+        index = next((index for index in reversed(range(len(self._open))) if self._open[index][0] == tag), None)
+        if index is None:
+            return
+        _, at, start = self._open[index]
+        del self._open[index:]  # and any open inside it
+        end = self._page.index(">", self._offset()) + 1
+        if at.get("class") == "hierarchy-column":
+            self.html = self._page[start:end]
+        elif at.get("role") == "tree":
+            self.sections[-1].tree = self._page[start:end]
+        elif at.get("class") == "note" and self._text is not None:
+            self.sections[-1].note = "".join(self._text)
+            self._text = None
 
     def handle_data(self, data: str) -> None:
-        """Collect a heading's text."""
-        if self._heading is not None and self._href is None:
-            self._heading.append(data)
+        """Collect a heading's text or a note's."""
+        if self._text is not None:
+            self._text.append(data)
+
+
+SECTION_PARTS = (["h2", "hierarchy-box"], ["h2", "hierarchy-box", "note"])
+"""A column's section's children: its heading, its tree's box, and its note, if it has one, below the box."""
 
 
 def column(client: TestClient, path: str) -> Column:
-    """Return an entity page's column, checking that the page is served."""
+    """Return an entity page's column, checking that the page is served, and each section's parts (`SECTION_PARTS`)."""
     response = client.get(path)
     assert response.status_code == 200, response.text
-    return Column(response.text)
+    found = Column(response.text)
+    assert all(each.parts in SECTION_PARTS for each in found.sections)
+    return found
 
 
 def shown(found: Column, index: int = 0) -> list[tuple[int, str]]:
@@ -640,7 +717,7 @@ def test_individual(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     ind = items[4]
     assert (ind.href, ind.toggle, ind.expanded) == ("/ind", None, None)  # no children
     assert "Show its sibling" not in found.html  # nor siblings
-    assert '<p class="note">' not in found.html
+    assert found.notes == []
 
 
 def test_individual_open_leaf_type(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -676,7 +753,7 @@ def test_individual_no_named_type(app: FastAPI, monkeypatch: pytest.MonkeyPatch,
     with loaded(app, individual_stage()) as client:
         found = column(client, "/ind")
     assert shown(found) == [(0, IND)]
-    assert f'<p class="note">{NO_NAMED_TYPE}</p>' in found.html
+    assert found.notes == [NO_NAMED_TYPE]
     assert "Show its sibling" not in found.html
 
 
@@ -685,7 +762,7 @@ def test_individual_types_left_out(app: FastAPI, monkeypatch: pytest.MonkeyPatch
     with_types(monkeypatch, "Left", "Right", more=True)
     with loaded(app, individual_stage()) as client:
         found = column(client, "/ind")
-    assert re.findall(r'<p class="note">([^<]*)</p>', found.html) == [MORE_TYPES.replace("'", "&#39;")]
+    assert found.notes == [MORE_TYPES]
 
 
 def test_individual_types_left_out_none_shown(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -697,7 +774,7 @@ def test_individual_types_left_out_none_shown(app: FastAPI, monkeypatch: pytest.
     with loaded(app, individual_stage()) as client:
         found = column(client, "/ind")
     assert shown(found) == [(0, IND)]
-    assert re.findall(r'<p class="note">([^<]*)</p>', found.html) == [MORE_TYPES.replace("'", "&#39;")]
+    assert found.notes == [MORE_TYPES]
 
 
 def test_individual_ancestors_capped(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -741,6 +818,81 @@ def test_individual_punned(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> Non
     assert [Tree(tree).items[0].id for tree in found.trees] == ["hc-0", "hi-0"]
 
 
+def test_individual_self_typed(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a class punned as an individual whose only type is itself has the class's tree alone, with a note.
+
+    The individual's tree would repeat the class's; with no other tree left, the heading is plain.
+    """
+    with_types(monkeypatch, "ind")
+    with loaded(app, individual_stage(EntityType.CLASS)) as client:
+        found = column(client, "/ind")
+    assert found.headings == [("Local hierarchy", "/_browl/tree/classes")]
+    assert shown(found) == [(0, "Top"), (1, "Right"), (2, "ind"), (2, "Show its sibling (1)")]
+    assert found.notes == [SELF_TYPED]
+    assert found.sections[0].parts == ["h2", "hierarchy-box", "note"]  # below the tree's box, not in it
+
+
+def test_individual_self_typed_other_hierarchy(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a self-typed individual's IRI keeps its other hierarchies' trees, the note under the class's."""
+    with_types(monkeypatch, "ind")
+    with loaded(app, individual_stage(EntityType.CLASS, EntityType.OBJECT_PROPERTY)) as client:
+        found = column(client, "/ind")
+    assert [heading for heading, _ in found.headings] == [
+        "Local hierarchy: Classes",
+        "Local hierarchy: Object properties",
+    ]
+    assert found.sections[0].note == SELF_TYPED and found.notes == [SELF_TYPED]
+
+
+@pytest.mark.parametrize(
+    ("punned", "headings"),
+    [
+        ((), ["Local hierarchy"]),
+        ((EntityType.OBJECT_PROPERTY,), ["Local hierarchy: Object properties", "Local hierarchy: Named individual"]),
+    ],
+    ids=["alone", "property"],
+)
+def test_individual_self_typed_no_class(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch, punned: tuple[EntityType, ...], headings: list[str]
+) -> None:
+    """Check that an individual typed as itself alone, whose IRI isn't a class, keeps its own tree.
+
+    No class's tree stands for it, with `SELF_TYPED`; its type isn't in the class hierarchy.
+    """
+    with_types(monkeypatch, "ind")
+    with loaded(app, individual_stage(*punned)) as client:
+        found = column(client, "/ind")
+    assert [heading for heading, _ in found.headings] == headings
+    assert shown(found, len(headings) - 1) == [(0, IND)]
+    assert found.notes == [NO_NAMED_TYPE]
+
+
+@pytest.mark.parametrize(("names", "more"), [(("Left", "ind"), False), (("ind",), True)], ids=["other", "more"])
+def test_individual_self_typed_and_more(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch, names: tuple[str, ...], more: bool
+) -> None:
+    """Check that an individual typed as its own class and another, or maybe more, keeps its own tree."""
+    with_types(monkeypatch, *names, more=more)
+    with loaded(app, individual_stage(EntityType.CLASS)) as client:
+        found = column(client, "/ind")
+    assert [heading for heading, _ in found.headings] == [
+        "Local hierarchy: Classes",
+        "Local hierarchy: Named individual",
+    ]
+    assert SELF_TYPED not in found.html
+
+
+def test_types_without_individual() -> None:
+    """Check that the column given an individual's types, for an IRI that isn't one, fails loudly: a caller's bug."""
+    with pytest.raises(KeyError):
+        read_column(
+            cast(Request, None),  # unused: it fails first
+            cast(sqlite3.Connection, None),  # unused too
+            [],
+            IndividualTypes((), more=False),
+        )
+
+
 def test_individual_punned_no_named_type(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a punned IRI's individual with no types has its own tree, alone, with the note, after the class's."""
     with_types(monkeypatch)
@@ -751,7 +903,7 @@ def test_individual_punned_no_named_type(app: FastAPI, monkeypatch: pytest.Monke
         "Local hierarchy: Named individual",
     ]
     assert shown(found, 1) == [(0, IND)]
-    assert found.html.count(f'<p class="note">{NO_NAMED_TYPE}</p>') == 1
+    assert found.sections[1].note == NO_NAMED_TYPE and found.notes == [NO_NAMED_TYPE]
 
 
 def test_individual_types_fail(app: FastAPI, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:

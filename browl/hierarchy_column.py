@@ -60,6 +60,9 @@ NO_NAMED_TYPE = "No named type"
 """The note under an individual's tree when none of its types is a named class in the class hierarchy."""
 MORE_TYPES = "More types aren't shown."
 """The note under an individual's tree when it has more types than `MAX_ANCESTORS`, which aren't counted."""
+SELF_TYPED = "Also a punned individual of this class."
+"""The note under a class's tree when the IRI is also an individual whose only named type is the class itself, as
+common punning makes it (`read_column`); its own tree would repeat the class's, so it's left out."""
 
 _TYPES = PREFIXES + sparql_file("individual-types.rq")
 _ENTITY = "$entity"
@@ -89,8 +92,9 @@ class ColumnTree:
         href: The link to its tree page, after the heading.
         id: The prefix of the tree's element ids; its heading's id is `{id}-h`.
         roots: The tree's roots, as shown.
-        note: Under an individual's tree, `NO_NAMED_TYPE`, or `MORE_TYPES` if some of its types are left out;
-            else None.
+        depth: The level the entity's node is drawn at, from 0 at the roots, which sizes the tree's box (`browl.css`).
+        note: Under an individual's tree, `NO_NAMED_TYPE`, or `MORE_TYPES` if some of its types are left out; under
+            a class's tree, `SELF_TYPED` if the IRI is also an individual of that class alone; else None.
     """
 
     tree: TreePage
@@ -98,6 +102,7 @@ class ColumnTree:
     href: str
     id: str
     roots: ShownList
+    depth: int
     note: str | None = None
 
 
@@ -140,17 +145,27 @@ def read_column(
 
     Returns:
         A tree for each hierarchy the IRI is in, in the navigation bar's order, then its individual's tree: a punned
-        IRI may have several.
+        IRI may have several. An individual whose only named type is the IRI itself, as a class in the class
+        hierarchy, has no tree of its own, which would repeat the class's; the class's tree has `SELF_TYPED` instead.
+
+    Raises:
+        KeyError: If it's given types but isn't an individual.
     """
     by_type = {each.type: each for each in entities}
+    individual = None if types is None else by_type[EntityType.NAMED_INDIVIDUAL]  # types without one: a caller's bug
+    self_typed = types is not None and individual is not None and not types.more and types.iris == (individual.iri,)
+    in_class_tree = False  # whether the class's tree has `SELF_TYPED`, standing for the individual's
     found: list[tuple[TreePage, ShownList, str, str, str | None]] = []
     for tree in TREES:
         entity = by_type.get(tree.hierarchy)
         roots = None if entity is None else _merged_tree(request, connection, tree, entity.iri)
         if roots is not None:
-            found.append((tree, roots, COLUMN_IDS[tree.hierarchy], tree.label, None))
-    if types is not None:
-        roots, note = _individual_tree(request, connection, by_type[EntityType.NAMED_INDIVIDUAL], types)
+            note = None
+            if self_typed and tree.hierarchy == EntityType.CLASS:
+                note, in_class_tree = SELF_TYPED, True
+            found.append((tree, roots, COLUMN_IDS[tree.hierarchy], tree.label, note))
+    if types is not None and individual is not None and not in_class_tree:
+        roots, note = _individual_tree(request, connection, individual, types)
         found.append((_CLASSES, roots, INDIVIDUAL_COLUMN_ID, TYPE_LABELS[EntityType.NAMED_INDIVIDUAL], note))
     return [
         ColumnTree(
@@ -159,10 +174,23 @@ def read_column(
             tree_href(request, tree),
             id_prefix,
             roots,
+            _current_depth(roots),
             note,
         )
         for tree, roots, id_prefix, label, note in found
     ]
+
+
+def _current_depth(roots: ShownList) -> int:
+    """Return the level a column's tree draws the page's entity's node at, from 0 at the roots."""
+    lists = [roots]
+    while lists:
+        for each in lists.pop().nodes:
+            if isinstance(each, ShownNode) and each.current:
+                return each.depth
+            if each.children is not None:
+                lists.append(each.children)
+    raise ValueError("the column's tree has no node of the page's entity")
 
 
 def siblings_link(
