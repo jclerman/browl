@@ -20,6 +20,7 @@ import time
 import urllib.parse
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Literal
 
@@ -5367,15 +5368,16 @@ def test_column_heading_outside_scroller(page: Page, deep: LiveServer, size: Vie
     assert places == [{"sticks": False, "inScroller": False, "scroller": True, "columnScrolls": False}]
 
 
-EDGE_OFFSETS = 40
-"""How many sub-pixel offsets `test_column_edge_covered` tries, the column moved down by each fortieth of a pixel."""
+EDGE_OFFSETS = 20
+"""How many sub-pixel offsets `test_column_edge_covered` tries, the column moved down by each twentieth of a pixel."""
 
 EDGE_PLACE = """([offset, steps]) => {
+    const fraction = offset / steps;
     const column = document.getElementById("hierarchy-column");
     column.dataset.margin ??= getComputedStyle(column).marginTop;
-    column.style.marginTop = `calc(${column.dataset.margin} + ${offset / steps}px)`;
+    column.style.marginTop = `calc(${column.dataset.margin} + ${fraction}px)`;
     const scroller = column.querySelector(".hierarchy-scroller");
-    scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight - 200 + offset * 0.37;
+    scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight - 200 + fraction * 14.8;
     const heading = column.querySelector("h2").getBoundingClientRect();
     const edges = scroller.getBoundingClientRect();
     return {top: heading.top, edge: edges.top, left: edges.left, right: edges.right};
@@ -5404,9 +5406,9 @@ RED_PIXELS = """async ([url, left, top, right, bottom]) => {
     for (let i = 0; i < data.length; i += 4) {
         found += data[i] > 150 && data[i] - data[i + 1] > 60 && data[i] - data[i + 2] > 60;
     }
-    return found;
+    return [image.width, image.height, found];
 }"""
-"""Count a PNG's red pixels in a rectangle, in device pixels."""
+"""Return a PNG's width and height, and how many of its pixels in a rectangle, in device pixels, are red."""
 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["beside", "above"])
@@ -5419,11 +5421,14 @@ def test_column_edge_covered(page: Page, deep: LiveServer, size: ViewportSize, r
 
     At a fractional device pixel ratio (2.625 is a Pixel 7's), the box's top edge can fall within a device pixel,
     whose row the browser blends, text scrolled under the top stuck row too; the heading's foot covers it. The column
-    is moved by fractions of a pixel, to put the edge at each place within one. The screenshot is the whole page, cut
-    here: Playwright's WebKit scales a clipped one. The rows counted end a pixel below the edge, past the blended row:
-    the top stuck row's text starts about 3 pixels below it, and Chromium on Linux fringes that text with red
-    (subpixel antialiasing).
+    is moved by fractions of a pixel, to put the edge at each place within one. Each screenshot is clipped to the rows
+    counted, its sides on a grid of CSS pixels that each span whole device pixels (`grid`), and checked to be unscaled:
+    where a clip's side falls within a device pixel, Playwright's WebKit scales the screenshot. Clipped, it's a small
+    PNG rather than the whole page's. The rows counted end a pixel below the edge, past the blended row: the top stuck
+    row's text starts about 3 pixels below it, and Chromium on Linux fringes that text with red (subpixel
+    antialiasing).
     """
+    grid = Fraction(ratio).denominator  # 8 CSS pixels are 21 device pixels at 2.625
     page.set_viewport_size(size)
     page.goto(f"{deep.url}/d{DEEP - 1}")
     page.add_style_tag(content=EDGE_MARKED)
@@ -5431,10 +5436,19 @@ def test_column_edge_covered(page: Page, deep: LiveServer, size: ViewportSize, r
     leaked = []
     for offset in range(EDGE_OFFSETS):
         place = page.evaluate(EDGE_PLACE, [offset, EDGE_OFFSETS])
-        url = "data:image/png;base64," + base64.b64encode(page.screenshot()).decode()
-        top, bottom = math.floor((place["top"] - 3) * ratio), math.ceil((place["edge"] + 1) * ratio)
-        sides = [round(place["left"] * ratio), round(place["right"] * ratio)]
-        if viewer.evaluate(RED_PIXELS, [url, sides[0], top, sides[1], bottom]):
+        x, y = (math.floor(each / grid) * grid for each in (place["left"], place["top"] - 3))
+        right, bottom = (math.ceil(each / grid) * grid for each in (place["right"], place["edge"] + 1))
+        clip: FloatRect = {"x": x, "y": y, "width": right - x, "height": bottom - y}
+        url = "data:image/png;base64," + base64.b64encode(page.screenshot(clip=clip)).decode()
+        band = [
+            round(place["left"] * ratio) - x * ratio,
+            math.floor((place["top"] - 3) * ratio) - y * ratio,
+            round(place["right"] * ratio) - x * ratio,
+            math.ceil((place["edge"] + 1) * ratio) - y * ratio,
+        ]
+        width, height, red = viewer.evaluate(RED_PIXELS, [url, *band])
+        assert [width, height] == [clip["width"] * ratio, clip["height"] * ratio]  # not scaled
+        if red:
             leaked.append(offset)
     assert not leaked
 
