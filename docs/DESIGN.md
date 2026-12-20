@@ -2603,12 +2603,18 @@ CSS nesting gets the one-page view, without the toggle. _(P-16d)_
   every tab. The frame's grid has named areas (`header`, `fold`, `tree`, `resize`, `tabs`, `panel`), so the column
   takes the `tree` area without changing the panels' layout. A tab's panel served alone has no column, as the page
   keeps its own.
-  - **Layout:** on medium and wide windows, on the left, beside the tabs and the panel, scrolling within itself, its
-    heading staying in view. The one-page view puts it above the tabs, at most `40vh` high on screen, scrolling within
-    itself, so the page's content stays near. Its lines don't wrap and indent `0.75rem` a level, as even its 15 levels
-    (Depth, below) would leave a narrow column little room; it scrolls sideways instead. It opens scrolled, within
-    itself, to show the entity (`static/tree.js`), and so does a column unfolded: down, and sideways only as far as the
-    entity's name needs, so the levels above keep as much of theirs as they can.
+  - **Layout:** on medium and wide windows, on the left, beside the tabs and the panel. The one-page view puts it above
+    the tabs, at most `40vh` high on screen, so the page's content stays near. The column itself doesn't scroll: each
+    tree has a section of its own, its heading, then a box that scrolls the tree, then its note, if any; so nothing
+    scrolls under a heading (#330), and the tree's open rows stick at the box's top. A punned IRI's sections are
+    stacked, in every layout, each as tall as its tree needs; when together they need more than the column has, they
+    shrink in proportion to their heights, but not below a heading and four rows, or the section's own height if that's
+    less, so folding one tree's root gives its room to the others. This is CSS alone (`flex-basis: content` and a flex
+    item's automatic minimum); the sections can't be resized or collapsed. Its lines don't wrap and indent `0.75rem` a
+    level, as even its 15 levels (Depth, below) would leave a narrow column little room; a tree's box scrolls sideways
+    instead. Each tree opens scrolled, within its box, to show the entity (`static/tree.js`), and so does a column
+    unfolded: down, and sideways only as far as the entity's name needs, so the levels above keep as much of theirs as
+    they can.
   - **Folding:** a control on the column's far left, a strip with "«", folds it; folded, the strip reads "» Hierarchy"
     down the page's left edge. In the one-page view it's a line above the column, "▾ Hierarchy". It's a checkbox in
     its label, so it works without JS, through `:has`, and `static/entity-page.js` remembers it in `localStorage`
@@ -2739,9 +2745,9 @@ too (P-38), and the JSON API's (P-33).
   eight; deeper ones share the last place, each covering its parent's. A shallower row is drawn over a deeper one, so
   an open node's row, pushed out as its children end (say an opened sibling's, above the page's entity), slides under
   its parents' rows. A stuck row is one line, cut short. On a tree page they stick below the navigation bar, whose
-  height `static/tree.js` measures; in the hierarchy column, below its heading, which it measures too, as the
-  heading may wrap. Plain CSS (`position: sticky` and `z-index`, by a row's `data-depth`), so it works without JS,
-  under a bar or heading of about one line.
+  height `static/tree.js` measures; in the hierarchy column, at the top of the box that scrolls the tree, below its
+  heading. Plain CSS (`position: sticky` and `z-index`, by a row's `data-depth`), so it works without JS, under a
+  bar of about one line.
 - **Keyboard** (U-17): the WAI-ARIA tree pattern, with roving `tabindex`; a node's link is the `treeitem`, its
   children's list its `group` (by `aria-owns`), and its counts its description. Departures from it: the toggles are
   the mouse's alone (`tabindex="-1"`, `aria-hidden`; a click on one leaves the focus on its item), though its hidden
@@ -2928,7 +2934,7 @@ too (P-38), and the JSON API's (P-33).
   `--surface`; `--muted` and `--accent` stay AA on both, in both themes (the palette's comments give the ratios). A
   darker page, #f1f0eb, cut the hierarchy's contrast too much. The IRI box and the search box have the card's surface;
   the search suggestions keep the page's. A card sets `--layer` to its surface, and what sticks within it (panel
-  headings, the hierarchy column's heading and stuck tree rows, the results' table head) takes it, so nothing scrolls
+  headings, stuck tree rows, the results' table head) takes it, so nothing scrolls
   through in the page's color. The hierarchy column's drag handle keeps its 1px line beside the card, marking the one
   border that can be dragged, unlike the gap between the Overview's two cards. Chosen over borderless panels (a heading
   over a hairline), compared side by side in #175's prototype.

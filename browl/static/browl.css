@@ -1210,18 +1210,54 @@ code {
 
 /* The hierarchy column (U-45): its trees' nodes are the tree pages', the entity's marked as in its axioms. Its lines
    don't wrap, and indent less, as a deep hierarchy (NCBITaxon's are about 40 levels) would leave a narrow column no
-   room; it scrolls sideways instead. Above the tabs, it scrolls within itself past a part of the window, so the
-   page's content stays near. Its heading stays in view, and its open nodes' rows stick below it. */
+   room; it scrolls sideways instead. Above the tabs, it's at most a part of the window high, so the page's content
+   stays near.
+   The column itself doesn't scroll: each tree's section holds its heading, then a box that scrolls the tree, so
+   nothing scrolls under the heading, and the tree's open nodes' rows stick at the box's top. The sides are the
+   section's parts' own (`--card-side`), so a tree scrolls sideways to the card's edges. */
 
 .hierarchy-column {
+  --card-side: var(--sp-3);
+
+  display: flex;
+  flex-direction: column;
   grid-area: tree;
+  padding-bottom: var(--sp-2);
   font-size: var(--text-sm);
+}
+
+/* Each section takes the height its tree needs (`flex-basis: content`, not `height`). If they need more than the
+   column has, they shrink in proportion to their heights, down to a flex item's automatic minimum, the smaller of its
+   content's height and its `height`: the heading and a few rows. So a tree shorter than that, such as one with its
+   root folded, isn't padded, and gives the others its room. */
+.hierarchy-section {
+  display: flex;
+  flex: 0 1 content;
+  flex-direction: column;
+  height: calc(1.75rem + 4 * 1.6em);
+}
+
+.hierarchy-section + .hierarchy-section {
+  margin-top: var(--sp-4);
+}
+
+/* Only the tree's box gives up height: the heading, which may wrap, and the note keep theirs. */
+.hierarchy-section > * {
+  flex-shrink: 0;
+  padding-inline: var(--card-side);
+}
+
+.hierarchy-scroller {
+  flex-shrink: 1;
+  min-height: 0;
   overflow-x: auto;
-  isolation: isolate; /* its sticky heading's layer, tied with the opened IRI's but later, stays under it */
+}
+
+.hierarchy-section > .note {
+  margin: var(--sp-1) 0 0;
 }
 
 .hierarchy-column .tree {
-  --tree-stick: 1.75rem; /* below the heading */
   --tree-step: var(--sp-3);
 
   width: max-content; /* so the rows' backgrounds span the widest */
@@ -1232,31 +1268,30 @@ code {
   white-space: nowrap;
 }
 
+/* Printed, the trees are drawn whole. A column whose sections' minimums don't fit, as in a short window with several
+   trees, scrolls rather than cut them; its headings scroll with their trees, so still nothing passes under them. */
 @media screen {
   .hierarchy-column {
     max-height: 40vh;
     overflow: auto;
   }
+
+  .hierarchy-scroller {
+    overflow: auto;
+  }
 }
 
 /* A heading too long for the column, such as a punned IRI's "Local hierarchy: Named individual", puts its "Full tree"
-   link on a line of its own, so the link always shows; `static/tree.js` then sticks its tree's rows below it.
-   Its surface spans the column's sides (`--card-side`), so a long name scrolling under it can't show beside it. */
+   link on a line of its own, so the link always shows. */
 .hierarchy-column h2 {
-  position: sticky;
-  top: 0;
-  left: calc(-1 * var(--card-side)); /* also as the column scrolls sideways */
-  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   column-gap: 0.5em;
   min-height: 1.75rem;
-  margin: 0 calc(-1 * var(--card-side));
-  padding: 0 var(--card-side);
+  margin: 0;
   font-size: var(--text-base);
   line-height: 1.75rem;
-  background: var(--layer);
 }
 
 .hierarchy-full {
@@ -1264,10 +1299,6 @@ code {
   font-weight: normal;
   line-height: 1.25rem; /* within the heading's line, on its baseline, rather than taller */
   white-space: nowrap;
-}
-
-.hierarchy-column .tree + h2 {
-  margin-top: var(--sp-4);
 }
 
 /* The entity's own place, where its children are, is bold; a reference to it elsewhere in the column has its name
@@ -1625,13 +1656,9 @@ a.pager-arrow:focus-visible,
   padding: 0 var(--sp-4) var(--sp-3);
 }
 
-/* Narrower sides than the other cards': the column is narrow, and the hits' table pads its own cells. `--card-side`
-   names the sides, for what sticks in them to span. */
-.hierarchy-column,
+/* Narrower sides than the other cards': the hits' table pads its own cells. */
 .results-body {
-  --card-side: var(--sp-3);
-
-  padding: 0 var(--card-side) var(--sp-2);
+  padding: 0 var(--sp-3) var(--sp-2);
 }
 
 .tree-page .tree,

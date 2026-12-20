@@ -84,24 +84,24 @@
   // Where the keys start: in the hierarchy column, at the page's own entity.
   const startItem = (tree) => tree.querySelector(`${ITEM}[aria-current="page"]`) ?? firstItem(tree);
 
-  // The hierarchy column scrolls within itself, not the page, to show the page's entity: a third of the way down, and
-  // its toggle at the left, if it's out of view.
+  // Each of the hierarchy column's trees scrolls within its own box, not the page, to show the page's entity: a third
+  // of the way down, and its toggle at the left, if it's out of view.
   function showCurrent() {
-    for (const column of document.querySelectorAll(".hierarchy-column")) {
-      const current = column.querySelector(`${ITEM}[aria-current="page"]`);
+    for (const scroller of document.querySelectorAll(".hierarchy-scroller")) {
+      const current = scroller.querySelector(`${ITEM}[aria-current="page"]`);
       if (!current) {
         continue;
       }
-      const shown = column.getBoundingClientRect();
+      const shown = scroller.getBoundingClientRect();
       const at = current.parentElement.getBoundingClientRect(); // its line, from its toggle
-      if (at.bottom > shown.top + column.clientHeight) {
-        column.scrollTop += at.top - shown.top - column.clientHeight / 3;
+      if (at.bottom > shown.top + scroller.clientHeight) {
+        scroller.scrollTop += at.top - shown.top - scroller.clientHeight / 3;
       }
       // Sideways, only as far as its name needs, so the levels above keep as much of theirs as they can.
       const name = current.getBoundingClientRect();
-      const over = name.right - (shown.left + column.clientWidth);
+      const over = name.right - (shown.left + scroller.clientWidth);
       if (over > 0) {
-        column.scrollLeft += Math.min(over, at.left - shown.left);
+        scroller.scrollLeft += Math.min(over, at.left - shown.left);
       }
     }
   }
@@ -185,26 +185,10 @@
     }).observe(bar);
   }
 
-  // The hierarchy column's open rows stick below their tree's heading, which may wrap to a second line.
-  const headings = new ResizeObserver((entries) => {
-    for (const { target } of entries) {
-      target.nextElementSibling?.style.setProperty("--tree-stick", `${target.offsetHeight}px`);
-    }
-  });
-  const observeHeadings = () => {
-    for (const heading of document.querySelectorAll(".hierarchy-column > h2")) {
-      headings.observe(heading);
-    }
-  };
-  observeHeadings();
-
   const main = document.querySelector("main");
   if (main) {
     // A page the hash-IRI script moves in.
-    new MutationObserver(() => {
-      showCurrent();
-      observeHeadings();
-    }).observe(main, { childList: true });
+    new MutationObserver(showCurrent).observe(main, { childList: true });
   }
   // A column that was folded had nothing to show.
   document.addEventListener("change", (event) => {
