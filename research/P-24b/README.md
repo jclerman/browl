@@ -29,10 +29,12 @@ how many queries Fuseki has in flight, and what a request to Fuseki costs apart 
 
 - Apple M4 Max (10 performance and 4 efficiency cores, 36 GiB), Docker Desktop 29.10.2's VM (14 CPUs, 15.6 GiB); the
   stack ran alone. The load generator ran on the Mac, unlimited.
-- **The stack:** project `browl-p24b` on port 8001 (`p24b.sh`): the repo's compose file with `one-core.yml`, which
-  sets `cpus: 1` on the app and the sandbox, and `FUSEKI_CPUS` (1 or 4) on Fuseki. The render workers
-  (`RENDER_WORKERS=3`, each a JVM) are the app's child processes, so they share its core. **The page cache is off**
-  (`PAGE_CACHE_SIZE=0`), so every page is rendered. One uvicorn worker, as the image runs it, access log on.
+- **The stack:** project `browl-p24b` on port 8001 (`p24b.sh`, `P24B_PORT`): the repo's compose file with
+  `one-core.yml`, which sets `cpus: 1` on the app and `FUSEKI_CPUS` (1 or 4) on Fuseki. The sandbox, idle while pages
+  are served (0.1% of a core), was held to one core in these runs too; the override no longer touches it, as only the
+  packaged file may configure it (`tests/test_compose.py`). The render workers (`RENDER_WORKERS=3`, each a JVM) are the
+  app's child processes, so they share its core. **The page cache is off** (`PAGE_CACHE_SIZE=0`), so every page is
+  rendered. One uvicorn worker, as the image runs it, access log on.
 - **The ontology:** RadLex (48,031 entities), from the developer stack's volumes (`clone-volumes.sh`), so the store and
   derived database are the ones that stack loaded.
 - **The pages:** S-5b's `browl-page` (`pageload.py`, copied from the `s-5b-ols4-comparison` branch's
@@ -59,8 +61,8 @@ how many queries Fuseki has in flight, and what a request to Fuseki costs apart 
 
 ```sh
 docker build -t browl-p24b-pyspy research/P-24b/pyspy
-research/P-24b/clone-volumes.sh                 # the developer stack (project browl) loaded; pauses it briefly
-research/P-24b/p24b.sh up -d --build            # PAGE_CACHE_SIZE=0 and FUSEKI_CPUS=1 unless set
+research/P-24b/clone-volumes.sh [project]       # a stack with the ontology loaded (default browl); pauses it briefly
+research/P-24b/p24b.sh up -d --build            # PAGE_CACHE_SIZE=0, FUSEKI_CPUS=1 and P24B_PORT=8001 unless set
 docker exec -i browl-p24b-app-1 python - < research/P-24b/sample_iris.py > research/P-24b/data/iris.txt
 research/P-24b/run-all.sh                       # Fuseki on 1 core: base-r1..3, prof, idle; about 20 min
 research/P-24b/inline-ab.sh                     # inline-r1..2, then base-r4; about 15 min
@@ -68,13 +70,59 @@ research/P-24b/fuseki4.sh                       # inflight (fuseki1), Fuseki to 
 FUSEKI_CPUS=4 PREFIX=fuseki4- research/P-24b/inline-ab.sh
 poetry run python research/P-24b/overhead.py --label fuseki4
 poetry run python research/P-24b/flame.py data/prof-c1.txt data/prof-c2.txt data/prof-c4.txt ...
-research/P-24b/p24b.sh down -v                  # and its volumes but the cloned three, which Compose didn't create:
-docker volume rm browl-p24b_data browl-p24b_jobs browl-p24b_fuseki
+research/P-24b/p24b.sh down -v                  # and its volumes, the cloned ones included
 ```
 
 The sweeps append to `data/sweep.jsonl`, `inflight.py` to `data/inflight.jsonl` and `overhead.py` to
 `data/overhead.jsonl`; `data/` isn't committed. The flame graphs open in a browser (hover for counts, click to zoom).
 The folded stacks, `data/*.folded`, also open in [speedscope](https://www.speedscope.app/).
+
+The port is published on 127.0.0.1 only, as sign-in is off; from another machine, reach it through an SSH tunnel
+(`ssh -L 8001:127.0.0.1:8001 <host>`).
+
+## Running elsewhere
+
+To compare another machine, such as a cloud host, with these results. The harness needs Docker Engine with Compose v2
+and buildx, a checkout of this branch, and Python 3.12 with Poetry (`poetry install`), for the load generator, which
+runs on the host. On a host with 2 CPUs, keep Fuseki on one core (the default): the app and Fuseki then take both,
+and the load generator shares them, so throughput at 2 and 4 clients is a rough guide only. CPU per page, from the
+cgroups, holds.
+
+1. **Free the host:** stop any other browl stack, such as a demo (`docker compose -p <project> stop`), so nothing else
+   competes for the CPUs. Its volumes are kept.
+2. **Start P-24b's stack and load RadLex**, as these results did: the RadLex repository's `RadLex.owl` at commit
+   `6fcfc32` (the file [`BENCHMARKS.md`](../../docs/BENCHMARKS.md) uses), reasoner None.
+
+   ```sh
+   research/P-24b/p24b.sh up -d --build      # builds the images for the host's architecture
+   curl -H 'Accept: application/json' -F reasoner=none -F ontology=@RadLex.owl \
+     http://127.0.0.1:8001/_browl/admin/upload
+   until curl -sf -o /dev/null http://127.0.0.1:8001/www.radlex.org/RID/RID13183; do sleep 5; done
+   docker exec -i browl-p24b-app-1 python - < research/P-24b/sample_iris.py > research/P-24b/data/iris.txt
+   ```
+
+   The load's progress is on the Upload page, `/_browl/admin/upload`. The sample should be the one used here: 5,005
+   IRIs, the first `http://www.radlex.org/RID/RID13183`, SHA-256 starting `d541362e6b133100`.
+3. **Measure:** the request costs first, as they run with nothing else on the host, then a warm-up and two sweeps,
+   and, optionally, a profile at 1 client.
+
+   ```sh
+   poetry run python research/P-24b/overhead.py --label <host>
+   poetry run python research/P-24b/sweep.py warmup --levels 4 --seconds 30 > /dev/null
+   poetry run python research/P-24b/sweep.py <host>-r1
+   poetry run python research/P-24b/sweep.py <host>-r2
+   docker build -t browl-p24b-pyspy research/P-24b/pyspy   # optional: the profile
+   poetry run python research/P-24b/sweep.py <host>-prof --levels 1 --profile
+   poetry run python research/P-24b/flame.py data/<host>-prof-c1.txt
+   ```
+
+   About 15 minutes. Each sweep's line has, besides the throughput and each part's CPU: the host's CPUs, their busy,
+   I/O-wait and steal time in cores (`host_steal_*`: what a shared host's hypervisor gave other tenants), the host's
+   lowest MemAvailable, and the load generator's own CPU (`loadgen_cpu_pct`).
+4. **Record** the host's CPU model (`lscpu`), plan, memory and disk, with `data/sweep.jsonl`, `data/overhead.jsonl`
+   and the flame graph. To compare, here: a trivial request's turnaround 0.32 ms, with 0.29 ms of the app's CPU and
+   0.18 ms of Fuseki's; at 1 client, 57.4 pages/s, with 11.7 ms of the app's CPU and 14.2 ms of Fuseki's a page.
+5. **Clean up:** `research/P-24b/p24b.sh down -v`, `docker rmi browl-p24b-pyspy`, then start the stack stopped in 1.
 
 ## Fuseki on one core
 

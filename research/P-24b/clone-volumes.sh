@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
-# Copy the developer's stack's loaded ontology (Compose project browl's volumes data, jobs and fuseki) into P-24b's
-# (browl-p24b_*), so both serve the same store and derived database. The source stack is paused during the copy, so no
-# write lands mid-copy, and unpaused after. P-24b's stack must be stopped.
-# Usage (from the repo root): research/P-24b/clone-volumes.sh
+# Copy a running stack's loaded ontology (its volumes data, jobs and fuseki: the store, derived database and job state)
+# into P-24b's (browl-p24b_*), so both serve the same ontology. The source's app and Fuseki are paused during the copy,
+# so no write lands mid-copy, and unpaused after. P-24b's stack must be stopped. The volumes get Compose's labels, so
+# `p24b.sh down -v` removes them.
+# Usage (from the repo root): research/P-24b/clone-volumes.sh [project]   # the source's Compose project; default browl
 set -euo pipefail
-src=(browl-app-1 browl-fuseki-1)
-docker pause "${src[@]}" >/dev/null
-trap 'docker unpause "${src[@]}" >/dev/null' EXIT
+src=${1:-browl}
+dst=browl-p24b
+containers=("$src-app-1" "$src-fuseki-1")
+docker pause "${containers[@]}" >/dev/null
+trap 'docker unpause "${containers[@]}" >/dev/null' EXIT
 for v in data jobs fuseki; do
-  docker volume create "browl-p24b_$v" >/dev/null
-  docker run --rm -v "browl_$v:/from:ro" -v "browl-p24b_$v:/to" busybox sh -c 'rm -rf /to/* && cp -a /from/. /to/'
-  echo "copied browl_$v"
+  docker volume rm "${dst}_$v" >/dev/null 2>&1 || true
+  docker volume create --label "com.docker.compose.project=$dst" --label "com.docker.compose.volume=$v" \
+    "${dst}_$v" >/dev/null
+  docker run --rm -v "${src}_$v:/from:ro" -v "${dst}_$v:/to" busybox cp -a /from/. /to/
+  echo "copied ${src}_$v"
 done

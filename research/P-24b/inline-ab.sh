@@ -10,7 +10,7 @@ pre=${PREFIX:-}
 sweep() { poetry run python "$HERE/sweep.py" "$@"; }
 restart() {  # restart the app, with or without INLINE, and wait until it serves
   INLINE=$1 "$HERE/p24b.sh" up -d app >/dev/null 2>&1
-  until curl -sf -o /dev/null http://localhost:8001/www.radlex.org/RID/RID13183; do sleep 2; done
+  until curl -sf -o /dev/null http://localhost:${P24B_PORT:-8001}/www.radlex.org/RID/RID13183; do sleep 2; done
 }
 restart 1
 sweep "${pre}warmup-inline" --levels 4 --seconds 30 >/dev/null

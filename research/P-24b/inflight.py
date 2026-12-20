@@ -45,7 +45,7 @@ def main() -> None:
     parser.add_argument("--seconds", type=int, default=20)
     parser.add_argument("--label", default="")
     args = parser.parse_args()
-    env = os.environ | {"BROWL_URL": "http://localhost:8001"}
+    env = os.environ | {"BROWL_URL": f"http://localhost:{os.environ.get('P24B_PORT', '8001')}"}
     for clients in args.levels:
         since = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
         cmd = [sys.executable, str(HERE / "pageload.py"), "browl-page", "radlex", str(clients), str(args.seconds)]

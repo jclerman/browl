@@ -1,12 +1,12 @@
-# P-24b's one-core stack: an override of the repo's docker-compose.yml, with each long-running container held to one
-# core, Fuseki to FUSEKI_CPUS (default 1). The render workers are the app's child processes, so they share its core.
-# PAGE_CACHE_SIZE and FUSEKI_CPUS come from p24b.sh.
+# P-24b's one-core stack: an override of the repo's docker-compose.yml, with the app held to one core and Fuseki to
+# FUSEKI_CPUS (default 1). The sandbox, idle while pages are served, is left as the packaged file defines it, the only
+# file that may (tests/test_compose.py). The render workers are the app's child processes, so they share its core.
+# PAGE_CACHE_SIZE, FUSEKI_CPUS and P24B_PORT come from p24b.sh.
 services:
   app:
     cpus: 1
     environment:
       PAGE_CACHE_SIZE: ${PAGE_CACHE_SIZE:?}
+      BASE_URL: http://localhost:${P24B_PORT:?}/
   fuseki:
     cpus: ${FUSEKI_CPUS:?}
-  sandbox:
-    cpus: 1

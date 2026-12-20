@@ -9,7 +9,7 @@ HERE=$(cd "$(dirname "$0")" && pwd -P)
 py() { poetry run python "$HERE/$1" "${@:2}"; }
 py inflight.py --label fuseki1
 FUSEKI_CPUS=4 "$HERE/p24b.sh" up -d >/dev/null 2>&1
-until curl -sf -o /dev/null http://localhost:8001/www.radlex.org/RID/RID13183; do sleep 2; done
+until curl -sf -o /dev/null http://localhost:${P24B_PORT:-8001}/www.radlex.org/RID/RID13183; do sleep 2; done
 py sweep.py warmup-fuseki4 --levels 4 --seconds 30 >/dev/null
 for r in 1 2; do
   py sweep.py "fuseki4-r$r"

@@ -4,7 +4,10 @@ optionally a py-spy profile of the app over the same window.
 Each level runs pageload.py's `browl-page` target (a page's Overview HTML, its Usage tab's count, then its Usage panel,
 one after another) from N clients for the given seconds. Around it, the script reads each container's cgroup
 `cpu.stat` (CPU used, and how often the one-core limit held it back) and, in the app container, each process's and each
-uvicorn thread's CPU ticks from /proc, and reports their use as a share of one core.
+uvicorn thread's CPU ticks from /proc, and reports their use as a share of one core. It also reads the host's
+/proc/stat (from the app container, so the kernel the containers run on: Docker Desktop's VM on a Mac, the machine
+itself on Linux) for its CPUs' busy, I/O-wait and steal time, steal being what a shared cloud host's hypervisor gave
+other tenants; the host's MemAvailable before and after; and the load generator's own CPU (its process's rusage).
 
 With --profile, py-spy samples the app container's processes (uvicorn and the render workers, `--subprocesses`) at
 --rate Hz from a sidecar in its PID namespace (pyspy/Dockerfile), from 2 s after the load starts to 2 s before it ends,
@@ -18,6 +21,7 @@ Appends one JSON line per level to research/P-24b/data/sweep.jsonl.
 import argparse
 import json
 import os
+import resource
 import subprocess
 import sys
 import time
@@ -37,6 +41,9 @@ for p in /proc/[0-9]*; do
 done
 for t in /proc/1/task/*; do s=$(cat $t/stat) && echo "T $(basename $t) - ${s##*) }"; done
 """
+# The host's CPU time (the first line of /proc/stat: user nice system idle iowait irq softirq steal, in ticks), its CPU
+# count, and its MemAvailable (kB).
+HOST = "head -1 /proc/stat; grep -c '^cpu[0-9]' /proc/stat; grep MemAvailable /proc/meminfo"
 
 
 def sh(container: str, script: str) -> str:
@@ -47,6 +54,8 @@ def sh(container: str, script: str) -> str:
 
 def snapshot() -> dict:
     snap: dict = {"t": time.monotonic(), "cgroup": {}, "procs": {}, "threads": {}}
+    cpu_line, cpus, mem = sh(CONTAINERS["app"], HOST).splitlines()
+    snap["host"] = {"ticks": [int(x) for x in cpu_line.split()[1:9]], "cpus": int(cpus), "mem_kb": int(mem.split()[1])}
     for name, container in CONTAINERS.items():
         stat = dict(line.split() for line in sh(container, "cat /sys/fs/cgroup/cpu.stat").splitlines())
         snap["cgroup"][name] = {k: int(v) for k, v in stat.items()}
@@ -83,13 +92,23 @@ def cpu_use(before: dict, after: dict) -> dict:
     out["event_loop_thread_cpu_pct"] = pct((after["threads"]["1"] - before["threads"]["1"]) / TICK)
     others = sum(after["threads"][t] - before["threads"].get(t, 0) for t in after["threads"] if t != "1")
     out["other_threads_cpu_pct"] = pct(others / TICK)
+    # The host's CPUs, in cores used over the window: busy (all but idle and I/O wait), I/O wait, and steal.
+    d = [a - b for a, b in zip(after["host"]["ticks"], before["host"]["ticks"], strict=True)]
+    user, nice, system, _idle, iowait, irq, softirq, steal = d
+    out["host_cpus"] = after["host"]["cpus"]
+    out["host_busy_cores"] = round((user + nice + system + irq + softirq) / TICK / secs, 2)
+    out["host_iowait_cores"] = round(iowait / TICK / secs, 2)
+    out["host_steal_cores"] = round(steal / TICK / secs, 2)
+    out["host_steal_pct"] = round(100 * steal / max(sum(d), 1), 1)  # of all the host's CPU time
+    out["host_mem_available_mib"] = round(min(before["host"]["mem_kb"], after["host"]["mem_kb"]) / 1024)
     return out
 
 
 def level(label: str, clients: int, seconds: int, iris: Path, profile: bool, idle: bool, rate: int) -> dict:
-    env = os.environ | {"BROWL_URL": "http://localhost:8001"}
+    env = os.environ | {"BROWL_URL": f"http://localhost:{os.environ.get('P24B_PORT', '8001')}"}
     cmd = [sys.executable, str(HERE / "pageload.py"), "browl-page", "radlex", str(clients), str(seconds), str(iris)]
     before = snapshot()
+    children = resource.getrusage(resource.RUSAGE_CHILDREN)
     load = subprocess.Popen([*cmd, f"{label}-c{clients}"], env=env, stdout=subprocess.PIPE, text=True)
     spy = None
     if profile:
@@ -105,8 +124,12 @@ def level(label: str, clients: int, seconds: int, iris: Path, profile: bool, idl
             text=True,
         )
     result = json.loads(load.communicate()[0])
+    # The load generator's CPU: reaped children's rusage, now that it has ended (before the py-spy sidecar's client).
+    used = resource.getrusage(resource.RUSAGE_CHILDREN)
+    loadgen_s = used.ru_utime + used.ru_stime - children.ru_utime - children.ru_stime
     after = snapshot()
     record = result | {"run": label, "profiled": profile, "idle": idle} | cpu_use(before, after)
+    record["loadgen_cpu_pct"] = round(100 * loadgen_s / record["window_s"], 1)
     if spy:
         spy_out = spy.communicate()[0]
         record["pyspy"] = next((ln for ln in spy_out.splitlines() if "Samples:" in ln), spy_out[-200:]).strip()
