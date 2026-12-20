@@ -2226,7 +2226,7 @@ a.pager-arrow:focus-visible,
 .tree [role="group"] > li:not(:last-child)::after,
 .tree li:has(> [role="group"]:not([hidden])) > .tree-row::after,
 .tree [role="group"] > li:has(> [role="group"]:not([hidden])) > .tree-row::before,
-.tree [role="group"] > li:has(> [role="group"]:not([hidden])) > .tree-row > .tree-toggle::before {
+.tree [role="group"] > li:not(:last-child):has(> [role="group"]:not([hidden])) > .tree-row > .tree-toggle::before {
   position: absolute;
   z-index: -1;
   box-sizing: border-box;
@@ -2368,25 +2368,22 @@ a.pager-arrow:focus-visible,
   border-left-width: var(--tree-line-width);
 }
 
-/* Its parent's line, as its item draws it beside it: on past it to the next, or down to its tick if it's the last */
+/* Its parent's line, as its item draws it beside it: from its top down to its tick, and the tick */
 .tree [role="group"] > li:has(> [role="group"]:not([hidden])) > .tree-row::before {
   top: 0;
+  left: 0;
+  width: calc(var(--tree-reach) + var(--tree-tick-end));
+  height: calc(var(--tree-mid) + var(--tree-line-width) / 2);
+  border-left-width: var(--tree-line-width);
+  border-bottom-width: var(--tree-line-width);
+}
+
+/* On down past it, to the next, drawn by its toggle, which an open row always has */
+.tree [role="group"] > li:not(:last-child):has(> [role="group"]:not([hidden])) > .tree-row > .tree-toggle::before {
+  top: calc(var(--tree-mid) + var(--tree-line-width) / 2);
   bottom: 0;
   left: 0;
   border-left-width: var(--tree-line-width);
-}
-
-.tree [role="group"] > li:last-child:has(> [role="group"]:not([hidden])) > .tree-row::before {
-  bottom: auto;
-  height: calc(var(--tree-mid) + var(--tree-line-width) / 2);
-}
-
-/* Its tick, from that line, drawn by its toggle, which an open row always has */
-.tree [role="group"] > li:has(> [role="group"]:not([hidden])) > .tree-row > .tree-toggle::before {
-  top: calc(var(--tree-mid) - var(--tree-line-width) / 2);
-  left: var(--tree-line-width);
-  width: calc(var(--tree-reach) + var(--tree-tick-end) - var(--tree-line-width));
-  border-top-width: var(--tree-line-width);
 }
 
 .tree-row[data-depth="0"] { --tree-slot: 0; }

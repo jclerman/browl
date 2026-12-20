@@ -4456,7 +4456,7 @@ STUCK_ROW_SURFACE = """(row) => {
 }"""
 """Return a stuck tree row's surface: its position and background color, how far its surface's left is from where its
 parent's line starts, its left padding, how far right of its item's left its content starts, whether it's a root's,
-and what its own `::before` and its toggle's, which draw its parent's line and its tick, compute as content."""
+and what its own `::before` and its toggle's, which draw its parent's line beside it, compute as content."""
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
