@@ -20,7 +20,14 @@ import browl.lookup
 from browl.enums import EntityType
 from browl.fuseki import UNION_GRAPHS, FusekiClient, SparqlError, SparqlTimeoutError
 from browl.hierarchy import CHILD_PAGE
-from browl.hierarchy_column import MAX_COLUMN_DEPTH, MORE_TYPES, NO_NAMED_TYPE, IndividualTypes, fetch_types
+from browl.hierarchy_column import (
+    MAX_COLUMN_DEPTH,
+    MORE_TYPES,
+    NO_NAMED_TYPE,
+    SELF_TYPED,
+    IndividualTypes,
+    fetch_types,
+)
 from browl.rdf import OWL, RDF, Literal
 from tests.helpers import (
     TestClient,
@@ -739,6 +746,47 @@ def test_individual_punned(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> Non
         [(0, "Top"), (1, "Left"), (2, IND)],  # no siblings; the class tree's ind is unmarked
     ]
     assert [Tree(tree).items[0].id for tree in found.trees] == ["hc-0", "hi-0"]
+
+
+def test_individual_self_typed(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a class punned as an individual whose only type is itself has the class's tree alone, with a note.
+
+    The individual's tree would repeat the class's; with no other tree left, the heading is plain.
+    """
+    with_types(monkeypatch, "ind")
+    with loaded(app, individual_stage(EntityType.CLASS)) as client:
+        found = column(client, "/ind")
+    assert found.headings == [("Local hierarchy", "/_browl/tree/classes")]
+    assert shown(found) == [(0, "Top"), (1, "Right"), (2, "ind"), (2, "Show its sibling (1)")]
+    assert re.findall(r'<p class="note">([^<]*)</p>', found.html) == [SELF_TYPED]
+
+
+def test_individual_self_typed_other_hierarchy(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a self-typed individual's IRI keeps its other hierarchies' trees, the note under the class's."""
+    with_types(monkeypatch, "ind")
+    with loaded(app, individual_stage(EntityType.CLASS, EntityType.OBJECT_PROPERTY)) as client:
+        found = column(client, "/ind")
+    assert [heading for heading, _ in found.headings] == [
+        "Local hierarchy: Classes",
+        "Local hierarchy: Object properties",
+    ]
+    assert re.findall(r'<p class="note">([^<]*)</p>', found.html) == [SELF_TYPED]
+    assert found.html.index(SELF_TYPED) < found.html.index("Local hierarchy: Object properties")
+
+
+@pytest.mark.parametrize(("names", "more"), [(("Left", "ind"), False), (("ind",), True)], ids=["other", "more"])
+def test_individual_self_typed_and_more(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch, names: tuple[str, ...], more: bool
+) -> None:
+    """Check that an individual typed as its own class and another, or maybe more, keeps its own tree."""
+    with_types(monkeypatch, *names, more=more)
+    with loaded(app, individual_stage(EntityType.CLASS)) as client:
+        found = column(client, "/ind")
+    assert [heading for heading, _ in found.headings] == [
+        "Local hierarchy: Classes",
+        "Local hierarchy: Named individual",
+    ]
+    assert SELF_TYPED not in found.html
 
 
 def test_individual_punned_no_named_type(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:

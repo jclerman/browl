@@ -2658,8 +2658,12 @@ CSS nesting gets the one-page view, without the toggle. _(P-16d)_
     An individual with no named type in the hierarchy (none, or only class expressions) has a column with the individual
     alone, noted "No named type" unless types are left out. A punned IRI gets this tree after its other hierarchies'
     trees, as U-45 gives each hierarchy its own, headed "Local hierarchy: Named individual"; its element ids start `hi`
-    (`trees.INDIVIDUAL_COLUMN_ID`). If the types can't be read, that's logged (a timeout without a traceback) and the
-    column has no tree for them.
+    (`trees.INDIVIDUAL_COLUMN_ID`). The most common punning (e.g. RadLex up to 4.3) declares a class as an individual
+    whose only type is that class itself; its tree would repeat the class's, so when the IRI is a class in the class
+    hierarchy and its individual's only named type is the IRI, with none left out, the column leaves the individual's
+    tree out and notes under the class's "Also a punned individual of this class." With any other type, both trees are
+    shown; the IRI's other hierarchies' trees are unaffected. If the types can't be read, that's logged (a timeout
+    without a traceback) and the column has no tree for them.
   - **Only the column merges:** the tree pages (P-18) show a node under each of its parents.
   - **Nodes** are the tree pages': counts, expansion through `?node=`, keyboard use, rows that stick while their
     children scroll past, and deprecated entities struck through (U-46, P-39). The entity's node is marked as in its
