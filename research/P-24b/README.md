@@ -27,8 +27,8 @@ how many queries Fuseki has in flight, and what a request to Fuseki costs apart 
 
 ## Setup
 
-- Apple M3 Pro, Docker Desktop's VM (14 CPUs, 15.6 GiB); the stack ran alone. The load generator ran on the Mac,
-  unlimited.
+- Apple M4 Max (10 performance and 4 efficiency cores, 36 GiB), Docker Desktop 29.10.2's VM (14 CPUs, 15.6 GiB); the
+  stack ran alone. The load generator ran on the Mac, unlimited.
 - **The stack:** project `browl-p24b` on port 8001 (`p24b.sh`): the repo's compose file with `one-core.yml`, which
   sets `cpus: 1` on the app and the sandbox, and `FUSEKI_CPUS` (1 or 4) on Fuseki. The render workers
   (`RENDER_WORKERS=3`, each a JVM) are the app's child processes, so they share its core. **The page cache is off**
@@ -68,7 +68,8 @@ research/P-24b/fuseki4.sh                       # inflight (fuseki1), Fuseki to 
 FUSEKI_CPUS=4 PREFIX=fuseki4- research/P-24b/inline-ab.sh
 poetry run python research/P-24b/overhead.py --label fuseki4
 poetry run python research/P-24b/flame.py data/prof-c1.txt data/prof-c2.txt data/prof-c4.txt ...
-research/P-24b/p24b.sh down                     # add -v to remove its volumes
+research/P-24b/p24b.sh down -v                  # and its volumes but the cloned three, which Compose didn't create:
+docker volume rm browl-p24b_data browl-p24b_jobs browl-p24b_fuseki
 ```
 
 The sweeps append to `data/sweep.jsonl`, `inflight.py` to `data/inflight.jsonl` and `overhead.py` to
