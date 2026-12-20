@@ -5420,7 +5420,9 @@ def test_column_edge_covered(page: Page, deep: LiveServer, size: ViewportSize, r
     At a fractional device pixel ratio (2.625 is a Pixel 7's), the box's top edge can fall within a device pixel,
     whose row the browser blends, text scrolled under the top stuck row too; the heading's foot covers it. The column
     is moved by fractions of a pixel, to put the edge at each place within one. The screenshot is the whole page, cut
-    here: Playwright's WebKit scales a clipped one.
+    here: Playwright's WebKit scales a clipped one. The rows counted end a pixel below the edge, past the blended row:
+    the top stuck row's text starts about 3 pixels below it, and Chromium on Linux fringes that text with red
+    (subpixel antialiasing).
     """
     page.set_viewport_size(size)
     page.goto(f"{deep.url}/d{DEEP - 1}")
@@ -5430,7 +5432,7 @@ def test_column_edge_covered(page: Page, deep: LiveServer, size: ViewportSize, r
     for offset in range(EDGE_OFFSETS):
         place = page.evaluate(EDGE_PLACE, [offset, EDGE_OFFSETS])
         url = "data:image/png;base64," + base64.b64encode(page.screenshot()).decode()
-        top, bottom = math.floor((place["top"] - 3) * ratio), math.ceil((place["edge"] + 4) * ratio)
+        top, bottom = math.floor((place["top"] - 3) * ratio), math.ceil((place["edge"] + 1) * ratio)
         sides = [round(place["left"] * ratio), round(place["right"] * ratio)]
         if viewer.evaluate(RED_PIXELS, [url, sides[0], top, sides[1], bottom]):
             leaked.append(offset)
