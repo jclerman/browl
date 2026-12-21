@@ -14,7 +14,7 @@ import tempfile
 import threading
 import tracemalloc
 import zlib
-from collections.abc import Iterator, MutableMapping
+from collections.abc import Callable, Iterator, MutableMapping
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +29,8 @@ import browl.download
 from browl.compressed import GZIP_WBITS, Gunzip, plain_path
 from browl.download import (
     CACHE_DIR,
+    CONVERSION_RETRY_AFTER_S,
+    SANDBOXED,
     Download,
     DownloadVersion,
     _Compressor,
@@ -254,7 +256,7 @@ def test_upload_served(caplog: pytest.LogCaptureFixture) -> None:
             assert response.headers["accept-ranges"] == "bytes"
             assert "Accept-Encoding" in response.headers["vary"]
             assert "content-encoding" not in response.headers
-            assert "content-security-policy" not in response.headers  # not a page
+            assert response.headers["content-security-policy"] == SANDBOXED  # not the pages' policy
             check_validators(response, tag(RDF_XML))
         assert downloads(client) == [
             {
@@ -1487,22 +1489,22 @@ def converting(jena_home: Path) -> FastAPI:
 def same_graph(data: bytes, format_: RdfFormat) -> bool:
     """Return whether RDF in a format is the same graph as `ONTOLOGY_TURTLE`, blank nodes aside."""
     expected = Graph().parse(data=ONTOLOGY_TURTLE, format="turtle")
-    return isomorphic(parsed_rdf(data, FORMAT_SPECS[format_].media_type), expected)
+    return isomorphic(parsed_rdf(data, format_), expected)
 
 
 @pytest.mark.parametrize("format_", [RdfFormat.N_TRIPLES, RdfFormat.JSON_LD, RdfFormat.RDF_XML])
 def test_converted(converting: FastAPI, monkeypatch: pytest.MonkeyPatch, format_: RdfFormat) -> None:
-    """Check that a version in another format is converted by its first GET, kept gzipped, and served from there.
+    """Check that a version in another format is converted by its first request, kept gzipped, and served from there.
 
-    `HEAD` converts nothing; later requests, plain, gzipped or of the `.gz` form, are served from the copy kept.
+    `HEAD` converts too, so it has the length; later requests, plain, gzipped or of the `.gz` form, are served from the
+    copy kept.
     """
     media_type, suffix = FORMAT_SPECS[format_].media_type, FORMAT_SPECS[format_].suffix
     with serving({"ontology.ttl": ONTOLOGY_TURTLE}, app=converting) as client:
         cache = uploads(client) / CACHE_DIR / f"ontology.ttl{suffix}.gz"
-        head = client.head(f"{DOWNLOAD}/served", params={"format": format_}, headers=IDENTITY)
+        head = client.head(f"{DOWNLOAD}/served", params={"format": format_}, headers=GZIP)
         assert (head.status_code, head.content) == (200, b"")
-        assert "content-length" not in head.headers
-        assert not cache.parent.exists()
+        assert head.headers["content-length"] == str(cache.stat().st_size)
 
         response = client.get(f"{DOWNLOAD}/served", params={"format": format_}, headers=IDENTITY)
         assert response.status_code == 200
@@ -1512,6 +1514,7 @@ def test_converted(converting: FastAPI, monkeypatch: pytest.MonkeyPatch, format_
         assert "content-encoding" not in response.headers
         check_validators(response, f'W/"{sha(ONTOLOGY_TURTLE)}+{format_}"')
         assert "repr-digest" not in response.headers
+        assert response.headers["content-security-policy"] == SANDBOXED
         assert same_graph(response.content, format_)
         assert same_graph(gzip.decompress(cache.read_bytes()), format_)
         assert [path.name for path in cache.parent.iterdir()] == [cache.name]  # no temporary file left
@@ -1529,6 +1532,7 @@ def test_converted(converting: FastAPI, monkeypatch: pytest.MonkeyPatch, format_
         assert gzipped.headers["content-type"] == "application/gzip"
         assert gzipped.headers["content-disposition"] == f'attachment; filename="uberon{suffix}.gz"'
         assert gzipped.headers["etag"] == sent.headers["etag"]
+        assert gzipped.headers["content-security-policy"] == SANDBOXED
         assert "Accept-Encoding" not in gzipped.headers.get("vary", "")
         unchanged = client.get(
             f"{DOWNLOAD}/served",
@@ -1536,6 +1540,16 @@ def test_converted(converting: FastAPI, monkeypatch: pytest.MonkeyPatch, format_
             headers={**IDENTITY, "If-None-Match": response.headers["etag"]},
         )
         assert unchanged.status_code == 304
+
+
+def test_head_converts_gzipped(converting: FastAPI) -> None:
+    """Check that `HEAD` of a conversion's `.gz` form, not yet written, converts it, so it has the length."""
+    with serving({"ontology.ttl": ONTOLOGY_TURTLE}, app=converting) as client:
+        head = client.head(f"{DOWNLOAD}/uploaded.gz", params={"format": "nt"})
+        cache = uploads(client) / CACHE_DIR / "ontology.ttl.nt.gz"
+        assert (head.status_code, head.content, head.headers["content-type"]) == (200, b"", "application/gzip")
+        assert head.headers["content-length"] == str(cache.stat().st_size)
+        assert head.headers["content-security-policy"] == SANDBOXED
 
 
 def test_format_already(converting: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1594,10 +1608,10 @@ def test_conversion_after_new_load(converting: FastAPI) -> None:
     ("completed", "reason"),
     [
         (Completed(1, tail=("parse error",)), "Jena's riot failed"),
-        (Completed(None, timed_out=True), "time limit: converting took longer than REASONER_TIMEOUT_S"),
+        (Completed(None, timed_out=True), "time limit: converting took longer than CONVERSION_TIMEOUT_S"),
         (
             Completed(3, tail=("Terminating due to java.lang.OutOfMemoryError",)),
-            "memory limit: converting needed more than REASONER_MAX_HEAP",
+            "memory limit: converting needed more than CONVERSION_MAX_HEAP",
         ),
         (Completed(-9), "killed: converting most likely ran out of memory: the app container's or the host's"),
     ],
@@ -1607,7 +1621,8 @@ def test_conversion_fails(
 ) -> None:
     """Check that a failed conversion gets 500, saying why but not the limits' values, which are logged.
 
-    It leaves nothing, and a later request tries again.
+    It leaves nothing, and is remembered: later requests, `HEAD` too, get it without converting again, and the
+    conversion's other forms (`.gz`) too; a new load tries again.
     """
     commands = []
 
@@ -1617,55 +1632,155 @@ def test_conversion_fails(
         return completed
 
     monkeypatch.setattr(browl.download, "run_process", failing)
+    detail = {"detail": f"The ontology couldn't be converted to JSON-LD: {reason}."}
     with serving({"ontology.ttl": ONTOLOGY_TURTLE}) as client:
-        directory = uploads(client) / CACHE_DIR
+        directory, source = uploads(client) / CACHE_DIR, uploads(client) / "ontology.ttl"
         with caplog.at_level(logging.ERROR, logger="browl.download"):
             response = client.get(f"{DOWNLOAD}/served", params={"format": "jsonld"})
-        assert response.status_code == 500
-        assert response.json() == {"detail": f"The ontology couldn't be converted to JSON-LD: {reason}."}
+        assert (response.status_code, response.json()) == (500, detail)
         assert list(directory.iterdir()) == []
-        client.get(f"{DOWNLOAD}/served", params={"format": "jsonld"})
-        [(command, env, timeout_s), _] = commands
-    assert command[1:] == ["--syntax=Turtle", "--output=jsonld", "--compress", str(uploads(client) / "ontology.ttl")]
-    assert env == {"JVM_ARGS": "-Xmx8g -XX:+ExitOnOutOfMemoryError"}
-    assert timeout_s == 3600
-    logged = f"Couldn't convert {uploads(client) / 'ontology.ttl'} to JSON-LD: {reason}"
-    assert f"{logged} (REASONER_TIMEOUT_S=3600, REASONER_MAX_HEAP=8g)" in caplog.messages
+        for again in (
+            client.get(f"{DOWNLOAD}/served", params={"format": "jsonld"}),
+            client.get(f"{DOWNLOAD}/uploaded.gz", params={"format": "jsonld"}),
+        ):
+            assert (again.status_code, again.json()) == (500, detail)
+        assert client.head(f"{DOWNLOAD}/served", params={"format": "jsonld"}).status_code == 500
+        [(command, env, timeout_s)] = commands
+        client.call(client.app.state.jobs.start, Reasoner.NONE)
+        client.call(client.app.state.jobs.wait)
+        assert client.get(f"{DOWNLOAD}/served", params={"format": "jsonld"}).status_code == 500
+        assert len(commands) == 2
+        assert list(client.app.state.conversions.failed) == [uploads(client) / CACHE_DIR / "ontology.ttl.jsonld.gz"]
+    assert command[1:] == ["--syntax=Turtle", "--output=jsonld", "--compress", str(source)]
+    assert env == {"JVM_ARGS": "-Xmx4g -XX:+ExitOnOutOfMemoryError"}
+    assert timeout_s == 600
+    logged = f"Couldn't convert {source} to JSON-LD: {reason}"
+    assert f"{logged} (CONVERSION_TIMEOUT_S=600, CONVERSION_MAX_HEAP=4g)" in caplog.messages
 
 
 def test_conversion_no_room(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that without room for a conversion, it isn't started, and the client gets 503."""
+    """Check that without room for a conversion, it isn't started, and the client gets 503, not remembered."""
     monkeypatch.setattr(browl.download, "free_bytes", lambda path: 0)
     with serving({"ontology.ttl": ONTOLOGY_TURTLE}) as client:
         response = client.get(f"{DOWNLOAD}/served", params={"format": "nt"})
+        assert response.status_code == 503
+        assert response.json() == {"detail": "The server hasn't room to convert the ontology just now."}
+        assert client.app.state.conversions.failed == {}
+
+
+def test_conversion_directory_symlink(tmp_path: Path) -> None:
+    """Check that a conversion isn't written through a `downloads/` that's a symlink: 503, and nothing written there."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    with serving({"ontology.ttl": ONTOLOGY_TURTLE}) as client:
+        (uploads(client) / CACHE_DIR).symlink_to(elsewhere)
+        response = client.get(f"{DOWNLOAD}/served", params={"format": "nt"})
     assert response.status_code == 503
-    assert response.json() == {"detail": "The server hasn't room to convert the ontology just now."}
+    assert list(elsewhere.iterdir()) == []
 
 
-def test_concurrent_conversion(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that a request that waits for another's conversion of the same file gets it, without converting again."""
+@pytest.mark.parametrize(
+    ("error", "status_code"),
+    [(FileNotFoundError(errno.ENOENT, "gone"), 404), (OSError(errno.ENOSPC, "full"), 500)],
+    ids=["gone", "full"],
+)
+def test_conversion_write_fails(monkeypatch: pytest.MonkeyPatch, error: OSError, status_code: int) -> None:
+    """Check that a conversion that can't be written is 404 if its generation's files are gone, else 500.
+
+    Neither is remembered, and the temporary file is removed.
+    """
+
+    async def converted(command: list[str], **kwargs: Any) -> Completed:
+        kwargs["on_stdout"](gzip.compress(ONTOLOGY_TURTLE))
+        return Completed(0)
+
+    def failing(part: Any, cache: Path) -> os.stat_result:
+        raise error
+
+    monkeypatch.setattr(browl.download, "run_process", converted)
+    monkeypatch.setattr(browl.download, "_place", failing)
+    with serving({"ontology.ttl": ONTOLOGY_TURTLE}) as client:
+        response = client.get(f"{DOWNLOAD}/served", params={"format": "nt"})
+        assert response.status_code == status_code
+        assert list((uploads(client) / CACHE_DIR).iterdir()) == []
+        assert client.app.state.conversions.failed == {}
+    expected = "The uploaded version of this load is no longer on the server."
+    assert response.json()["detail"] == (
+        expected if status_code == 404 else "The server couldn't convert the ontology."
+    )
+
+
+def _held_conversion(
+    monkeypatch: pytest.MonkeyPatch, outcome: Callable[[], Completed] | None = None
+) -> tuple[threading.Event, threading.Event, list[list[str]]]:
+    """Make conversions wait for a release; return events for its start and release, and the commands run.
+
+    The first conversion's `outcome` is called once released, if given; others, and it otherwise, succeed.
+    """
     started, release = threading.Event(), threading.Event()
-    calls = []
+    calls: list[list[str]] = []
 
     async def held(command: list[str], **kwargs: Any) -> Completed:
         calls.append(command)
         started.set()
         await anyio.to_thread.run_sync(release.wait, WAIT_S)
+        if outcome is not None and len(calls) == 1:
+            return outcome()
         kwargs["on_stdout"](gzip.compress(ONTOLOGY_TURTLE))
         return Completed(0)
 
     monkeypatch.setattr(browl.download, "run_process", held)
+    return started, release, calls
+
+
+def _waiting(client: TestClient, waiting: int) -> bool:
+    """Return whether `waiting` requests wait for the conversion running."""
+    running = client.app.state.conversions.running
+    return running is not None and running[1].statistics().tasks_waiting == waiting
+
+
+def test_concurrent_conversion(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a request that waits for another's conversion of the same file gets it, without converting again.
+
+    A request for another conversion meanwhile gets 503 to retry, `HEAD` too.
+    """
+    started, release, calls = _held_conversion(monkeypatch)
     with serving({"ontology.ttl": ONTOLOGY_TURTLE}) as client:
         path = f"{DOWNLOAD}/served?format=nt"
         first = client.start_task_soon(_send_get, client.app, path, {})
         until_sync(started.is_set, "the first request to convert")
         second = client.start_task_soon(_send_get, client.app, path, {})
-        conversions = client.app.state.conversions
-        until_sync(lambda: conversions.statistics().tasks_waiting == 1, "the second request to wait")
+        until_sync(lambda: _waiting(client, 1), "the second request to wait")
+        for busy in (
+            client.get(f"{DOWNLOAD}/served", params={"format": "jsonld"}),
+            client.head(f"{DOWNLOAD}/served", params={"format": "jsonld"}),
+        ):
+            assert busy.status_code == 503
+            assert busy.headers["retry-after"] == str(CONVERSION_RETRY_AFTER_S)
+        assert busy.request.method == "HEAD"
         release.set()
         results = [first.result()[0], second.result()[0]]
     assert results == [200, 200]
     assert len(calls) == 1
+
+
+def test_waiter_converts_after_unremembered_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a request that waited for a conversion that failed without a reason to remember converts it itself."""
+
+    def broken() -> Completed:
+        raise OSError(errno.EIO, "broken pipe")
+
+    started, release, calls = _held_conversion(monkeypatch, broken)
+    with serving({"ontology.ttl": ONTOLOGY_TURTLE}) as client:
+        path = f"{DOWNLOAD}/served?format=nt"
+        first = client.start_task_soon(_send_get, client.app, path, {})
+        until_sync(started.is_set, "the first request to convert")
+        second = client.start_task_soon(_send_get, client.app, path, {})
+        until_sync(lambda: _waiting(client, 1), "the second request to wait")
+        release.set()
+        results = [first.result()[0], second.result()[0]]
+    assert results == [500, 200]
+    assert len(calls) == 2
 
 
 def test_unknown_format() -> None:

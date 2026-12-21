@@ -52,6 +52,9 @@ OUT_OF_MEMORY = "Terminating due to java.lang.OutOfMemoryError"
 OUT_OF_MEMORY_STATUS = 3  # the JVM's exit status with -XX:+ExitOnOutOfMemoryError; ROBOT itself exits 1 on any error
 KILLED_STATUS = -signal.SIGKILL
 """How a tool that the container's memory limit stopped ends: the kernel kills it without a word."""
+SANDBOX_MEMORY = "the sandbox's (SANDBOX_MEM_LIMIT)"
+"""Whose memory a tool killed with SIGKILL, which it wasn't sent at a limit, most likely ran out of, besides the host's
+(`jvm_limit_reason`)."""
 STACK_OVERFLOW = "StackOverflowError"
 INCONSISTENT = "The ontology is inconsistent"
 UNSATISFIABLE = re.compile(r"There are (\d+) unsatisfiable classes")
@@ -165,13 +168,16 @@ def failure_reason(completed: Completed, output: RobotOutput, settings: Settings
         output: What was seen in its output.
         settings: The settings, for the limits.
     """
-    if reason := completed.limit_reason("reasoning", f"REASONER_TIMEOUT_S ({settings.reasoner_timeout_s} s)"):
-        return reason
+    limit = jvm_limit_reason(
+        completed,
+        "reasoning",
+        timeout=f"REASONER_TIMEOUT_S ({settings.reasoner_timeout_s} s)",
+        heap=f"REASONER_MAX_HEAP ({settings.reasoner_max_heap})",
+        out_of_memory=OUT_OF_MEMORY in output.signals,
+    )
+    if limit is not None:
+        return limit
     status = completed.status
-    if status == OUT_OF_MEMORY_STATUS and OUT_OF_MEMORY in output.signals:
-        return f"memory limit: reasoning needed more than REASONER_MAX_HEAP ({settings.reasoner_max_heap})"
-    if status == KILLED_STATUS:
-        return killed_reason("reasoning")
     if STACK_OVERFLOW in output.signals:
         return "stack overflow: the reasoner recursed too deeply"
     if INCONSISTENT in output.signals:
@@ -185,13 +191,34 @@ def failure_reason(completed: Completed, output: RobotOutput, settings: Settings
     return f"reasoner failed (ROBOT exit status {status}):\n{completed.output}"
 
 
-def killed_reason(activity: str) -> str:
-    """Return why a tool was killed with SIGKILL, which it wasn't sent at a limit: most likely, out of memory.
+def jvm_limit_reason(
+    completed: Completed,
+    activity: str,
+    *,
+    timeout: str,
+    heap: str,
+    out_of_memory: bool | None = None,
+    container: str = SANDBOX_MEMORY,
+) -> str | None:
+    """Return why a JVM tool run with `-XX:+ExitOnOutOfMemoryError` stopped at a limit (A-6); None if it didn't.
 
     Args:
+        completed: How it ended.
         activity: What it did, as a noun, e.g. "reasoning".
+        timeout: Its time limit, as the reason names it, e.g. "REASONER_TIMEOUT_S (3600 s)".
+        heap: Its heap limit, likewise.
+        out_of_memory: Whether its output said it ran out of heap; by default, whether its last lines do.
+        container: Whose memory it ran in, besides the host's, if it was killed.
     """
-    return f"killed: {activity} most likely ran out of memory: the sandbox's (SANDBOX_MEM_LIMIT) or the host's"
+    if reason := completed.limit_reason(activity, timeout):
+        return reason
+    if out_of_memory is None:
+        out_of_memory = any(OUT_OF_MEMORY in line for line in completed.tail)
+    if completed.status == OUT_OF_MEMORY_STATUS and out_of_memory:
+        return f"memory limit: {activity} needed more than {heap}"
+    if completed.status == KILLED_STATUS:
+        return f"killed: {activity} most likely ran out of memory: {container} or the host's"
+    return None
 
 
 def reason_args(reasoner: Reasoner, source: Path, output: Path, settings: Settings, catalog: Path) -> list[str]:
