@@ -566,7 +566,7 @@ the files are the ones the load kept.
   format, which no load pays up front), with Jena's `riot --compress`, already in the app's image, not ROBOT: ROBOT
   1.9.11 writes neither JSON-LD nor N-Triples, and its OWLAPI round trip changes triples, where `riot` writes the same
   graph in each format. It runs in the app's container, like the imports' `riot` scan, with limits of its own,
-  `CONVERSION_TIMEOUT_S` (600 s) and `CONVERSION_MAX_HEAP` (4g), and stops if the jobs volume runs short. One runs at a
+  `CONVERSION_TIMEOUT_S` (600 s) and `CONVERSION_MAX_HEAP` (6g), and stops if the jobs volume runs short. One runs at a
   time in a process (`browl.download.Conversions`): a request for the one running waits for it; one for another gets
   503 with `Retry-After`, rather than queuing. A failure is logged with the limits' values, and remembered for the
   generation (keyed by the conversion's path, which is in its directory), so later requests get the client's 500 at
@@ -579,10 +579,11 @@ the files are the ones the load kept.
   Measured with `riot` 6.4 on an M3 Mac (12 cores), at `-Xmx4g` (wall time, peak RSS): Uberon (71 MB of Turtle)
   takes 3–4 s to N-Triples, Turtle and RDF/XML (1.2 GB), 8 s to JSON-LD (2.7 GB); NCBITaxon (1.6 GB of Turtle) 38 s to
   N-Triples and 44 s to Turtle (500 MB: they stream), but 828 s to RDF/XML (4.1 GB, near the heap), and JSON-LD runs out
-  of heap after 35 s; at `-Xmx8g`, RDF/XML takes 72 s (6.1 GB), and JSON-LD still runs out of heap. So the defaults
-  serve ontologies of Uberon's size with room to spare; NCBITaxon's size needs a larger `CONVERSION_MAX_HEAP` for
-  RDF/XML and JSON-LD (and room in the app's container for it), as it needs a larger `REASONER_MAX_HEAP`. The
-  reasoner's limits (3600 s, 8g) were too loose for a request anyone can make.
+  of heap after 35 s. At `-Xmx6g`, NCBITaxon takes 36 s to N-Triples, 45 s to Turtle and 77 s to RDF/XML (5.6 GB); at
+  `-Xmx8g`, 72 s to RDF/XML (6.1 GB). So the defaults (600 s, 6g) serve NCBITaxon's size with room to spare, but for
+  JSON-LD: `riot` couldn't write NCBITaxon's even at `-Xmx16g`, exiting out of memory after 318 s at about 9.8 GB, so
+  JSON-LD of ontologies that size may be unavailable (a remembered 500). The reasoner's limits (3600 s, 8g) were too
+  loose for a request anyone can make.
 - **Names:** `Content-Disposition` names the file from the last path segment of the ontology's IRI
   (`browl.download.download_name`), so Uberon's upload is `uberon.owl` and pizza's reasoned ontology
   `pizza-reasoned.ttl`; marking the reasoned one keeps it from being saved over the upload. The upload keeps the
@@ -3325,7 +3326,7 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `PAGE_CACHE_SIZE` | `2000` | `0` turns the cache off; about 50 KiB of memory a page; O-10 |
 | `PAGE_CACHE_MAX_MB` | `64` | The pages' bytes, bodies and headers, in MiB; about 100 MiB of memory; `0` for no byte limit; O-10 |
 | `REASONER_TIMEOUT_S`, `REASONER_MAX_HEAP` | `3600`, `8g` (S-2) | O-8; ELK needs 1 GB for Uberon and 16 GB for NCBITaxon, so set `16g` for ontologies of that size |
-| `CONVERSION_TIMEOUT_S`, `CONVERSION_MAX_HEAP` | `600`, `4g` (P-65) | `riot`'s limits when it converts a download to another RDF format, in the app's container (2.4, Downloads, Formats); raise the heap for ontologies of NCBITaxon's size |
+| `CONVERSION_TIMEOUT_S`, `CONVERSION_MAX_HEAP` | `600`, `6g` (P-65) | `riot`'s limits when it converts a download to another RDF format, in the app's container (2.4, Downloads, Formats); enough for NCBITaxon but for JSON-LD |
 | `MATERIALIZE_PROPERTIES` | `[]` | object property IRIs, or CURIEs with ROBOT's default prefixes (e.g. `obo:BFO_0000050`), for which reasoning materializes `SubClassOf(C, P some D)` (2.4) |
 | `RENDER_WORKERS` | `3` (P-35) | how many render workers (2.1, Isolating page work) |
 | `RENDER_WAIT_S`, `RENDER_DEADLINE_S` | `1`, `3` (P-35) | the longest a panel waits for a free render worker, and then for its render |

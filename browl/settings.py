@@ -132,7 +132,7 @@ class Settings(BaseSettings):
     reasoner_timeout_s: int = Field(default=3600, gt=0)
     reasoner_max_heap: str = "8g"
     conversion_timeout_s: int = Field(default=600, gt=0)
-    conversion_max_heap: str = "4g"
+    conversion_max_heap: str = "6g"
     materialize_properties: list[CurieOrIRI] = []
     render_workers: int = Field(default=3, gt=0)
     render_wait_s: float = Field(default=1.0, gt=0, allow_inf_nan=False)

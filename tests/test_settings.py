@@ -31,7 +31,7 @@ DEFAULTS = [
     ("reasoner_timeout_s", 3600),
     ("reasoner_max_heap", "8g"),
     ("conversion_timeout_s", 600),
-    ("conversion_max_heap", "4g"),
+    ("conversion_max_heap", "6g"),
     ("materialize_properties", []),
     ("render_workers", 3),
     ("render_wait_s", 1.0),

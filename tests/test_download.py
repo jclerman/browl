@@ -1652,10 +1652,10 @@ def test_conversion_fails(
         assert len(commands) == 2
         assert list(client.app.state.conversions.failed) == [uploads(client) / CACHE_DIR / "ontology.ttl.jsonld.gz"]
     assert command[1:] == ["--syntax=Turtle", "--output=jsonld", "--compress", str(source)]
-    assert env == {"JVM_ARGS": "-Xmx4g -XX:+ExitOnOutOfMemoryError"}
+    assert env == {"JVM_ARGS": "-Xmx6g -XX:+ExitOnOutOfMemoryError"}
     assert timeout_s == 600
     logged = f"Couldn't convert {source} to JSON-LD: {reason}"
-    assert f"{logged} (CONVERSION_TIMEOUT_S=600, CONVERSION_MAX_HEAP=4g)" in caplog.messages
+    assert f"{logged} (CONVERSION_TIMEOUT_S=600, CONVERSION_MAX_HEAP=6g)" in caplog.messages
 
 
 def test_conversion_no_room(monkeypatch: pytest.MonkeyPatch) -> None:
