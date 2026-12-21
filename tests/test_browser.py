@@ -4536,7 +4536,14 @@ The pixels are looked at in the page: returning them all takes far longer than t
 
 
 class PngColors(TypedDict):
-    """The colors of a rectangle in a screenshot (`PNG_COLORS`)."""
+    """What `PNG_COLORS` finds in one rectangle of a screenshot.
+
+    Attributes:
+        red: How many of the rectangle's pixels are red: their red over 150, and over 60 more than their green and
+            their blue, each from 0 to 255. 0 if none is.
+        darkest: The color of its darkest pixel, the one whose red, green and blue add up to least, as `[r, g, b]`,
+            each from 0 to 255.
+    """
 
     red: int
     darkest: list[int]
