@@ -5551,6 +5551,9 @@ def test_column_edge_covered(page: Page, deep: LiveServer, size: ViewportSize, r
     whose row the browser blends, text scrolled under the top stuck row too; the heading's foot covers it. The column
     is moved by fractions of a pixel, to put the edge at each place within one, and each screenshot of the edge is
     checked for red, the color the rows that scroll are given.
+
+    Without the heading's cover, this test fails only in Chromium. Firefox shows no text above the row even then, and
+    neither has WebKit since the stuck rows' surface was changed to fill the whole row (#331).
     """
     grid = Fraction(ratio).denominator  # 8 CSS pixels are 21 device pixels at 2.625
     page.set_viewport_size(size)
