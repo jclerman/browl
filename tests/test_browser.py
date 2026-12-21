@@ -8401,6 +8401,37 @@ def test_rdf_menu(page: Page, live_server: Callable[[FastAPI], LiveServer], monk
     assert box(menu)["y"] >= box(page.locator(".entity-rdf summary"))["y"]
 
 
+@pytest.mark.parametrize(
+    ("panel", "content", "inside"), [("iri", "dl", "dd code"), ("rdf", ".entity-rdf-panel", "span")]
+)
+def test_header_panel_dismiss(
+    page: Page,
+    live_server: Callable[[FastAPI], LiveServer],
+    monkeypatch: pytest.MonkeyPatch,
+    panel: str,
+    content: str,
+    inside: str,
+) -> None:
+    """Check that a header panel closes on a press outside it, not inside, and on Escape, which focuses its summary."""
+    monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
+    page.set_viewport_size(WIDE)
+    page.goto(f"{serve_routing(live_server).url}{THING}")
+    details = page.locator(f".entity-{panel}")
+    summary, shown = details.locator("summary"), details.locator(content)
+    summary.click()
+    expect(shown).to_be_visible()
+    shown.locator(inside).first.click()  # its text
+    shown.click(position={"x": 2, "y": 2})  # its padding
+    expect(shown).to_be_visible()
+    page.locator("main h1").click()
+    expect(shown).to_be_hidden()
+    summary.click()
+    shown.locator("a, button").first.focus()
+    page.keyboard.press("Escape")
+    expect(shown).to_be_hidden()
+    expect(summary).to_be_focused()
+
+
 @scans("RDF menu open")
 def open_rdf_menu(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open an entity page's RDF menu, its download links over the panels (U-23)."""

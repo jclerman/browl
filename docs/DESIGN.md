@@ -1681,6 +1681,10 @@ Header, above the tabs (U-5):
   (`role="group"`), so other groups can join it. One control, not four links, and no JavaScript: each format is a real
   link, to copy, bookmark, fetch with `curl` or crawl. (Rejected: a split button, which still needs the menu and makes
   one format the default; a format `<select>` with a submit button, which gives no link.) Printed, it's left out.
+- The two boxes share a `name`, so opening one closes the other. With the script (`static/entity-page.js`), they close
+  as menus do, too: on a press outside the open one (a press, so selecting its text by dragging out of it keeps it),
+  or on Escape, which focuses its summary. Without it, their summaries close them. (Not the Popover API: placing the
+  box by its summary needs CSS anchor positioning, which Firefox lacks.)
 - Viewing an entity's RDF in the browser (not yet filed) is undecided among three designs. (a) A "View" group in the
   RDF menu, leading to an HTML page of the RDF in the same tab: highlighted, its IRIs linked to their browl pages, with
   a format switch. (b) An "RDF" page tab beside the entity's others; the menu could then be "RDF Download". (c) A "View"
