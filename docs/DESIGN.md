@@ -2774,7 +2774,8 @@ too (P-38), and the JSON API's (P-33).
   levels hidden" row counts as its levels.
   - The marker is visual only (`aria-hidden`): the hidden rows stay in the accessibility tree and focusable. One moved
     to, by the keys or as the roving item, scrolls the tree so it's just below the marker, and shown; a click on the
-    marker does that for the first hidden level. The strip of that level's toggle left of the marker takes no clicks.
+    marker does that for the first hidden level, which shows them all, as the tree scrolls back to where that level's
+    subtree starts. The strip of that level's toggle left of the marker takes no clicks.
   - `static/tree.js` works out how far the rows roll, in whole pixels (`--tree-rolled`), from the boxes of the open
     nodes' items across the last place, which sticking doesn't move, so it can't feed back. It measures a tree when
     its scroller scrolls, once a frame at most, and when it resizes, as a node opens or closes, reading every tree
