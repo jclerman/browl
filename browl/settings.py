@@ -94,9 +94,8 @@ class Settings(BaseSettings):
             axioms" note.
         rdf_max_bytes: The most bytes of N-Triples an entity's RDF (U-23) may come to; a larger one gets an error that
             says so (`browl.entity_rdf`). Fuseki writes JSON-LD and RDF/XML in its heap, one entity at a time: at
-            8 MB, JSON-LD takes up to about 250 MB of the default 1 GB `FUSEKI_HEAP`. Raise the heap with it; past
-            about 8 MB, Fuseki's 25 MiB limit on a query's form-encoded size can refuse an entity whose text is mostly
-            non-ASCII (DESIGN.md §2.8, An entity's RDF).
+            8 MB, JSON-LD takes up to about 250 MB of the default 1 GB `FUSEKI_HEAP`. Raise the heap with it
+            (DESIGN.md §2.8, An entity's RDF).
         render_worker_heap: Each render worker's JVM heap.
         render_worker_max_rss: A render worker whose resident memory is past this, in `-Xmx` syntax, is replaced after
             its render.

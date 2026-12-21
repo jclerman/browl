@@ -61,7 +61,7 @@ from browl.annotations import AnnotationValue, LiteralValue
 from browl.app import create_app
 from browl.derived import DerivedReader
 from browl.enums import EntityType, Reasoner
-from browl.fuseki import END_VARIABLE, NTRIPLES, TSV, UNION_GRAPHS, FusekiClient, SelectResult
+from browl.fuseki import END_VARIABLE, NTRIPLES, SPARQL_QUERY, TSV, UNION_GRAPHS, FusekiClient, SelectResult
 from browl.imports import OWL_IMPORTS
 from browl.jobs import JobContext, StageFunction
 from browl.jobtypes import ImportResult
@@ -787,7 +787,10 @@ def empty_fuseki(request: httpx2.Request) -> httpx2.Response:
     """
     path = request.url.path
     if request.method == "POST" and path.endswith("/sparql"):
-        query = urllib.parse.parse_qs(request.content.decode())["query"][0]
+        if request.headers.get("Content-Type") == SPARQL_QUERY:
+            query = request.content.decode()
+        else:
+            query = urllib.parse.parse_qs(request.content.decode())["query"][0]
         content_type, body = empty_answer(query, request.headers.get("Accept", NTRIPLES))
         return httpx2.Response(200, headers={"Content-Type": content_type}, text=body)
     if path == "/$/ping":

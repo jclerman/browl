@@ -59,6 +59,7 @@ END_VARIABLE = "browl_end"
 
 TSV = "text/tab-separated-values"
 NTRIPLES = "application/n-triples"
+SPARQL_QUERY = "application/sparql-query"
 _ERROR_TEXT_LIMIT = 1000  # characters of an error response kept in the exception
 _HTTP_TIMEOUT = httpx2.Timeout(QUERY_TIMEOUT_S, read=STREAM_READ_TIMEOUT_S)
 # Fuseki's datasets have plain names; anything else could reach other endpoints, such as the unauthenticated admin
@@ -431,12 +432,14 @@ class FusekiClient:
 
         Fuseki writes Turtle, RDF/XML and JSON-LD with the dataset's prefixes. The result isn't checked or capped: the
         query's size bounds it, as for the template of checked N-Triples an entity's RDF sends (`browl.entity_rdf`).
+        The query goes as the request's raw body, not a form, so Fuseki's limit on a form's size (25 MiB) doesn't apply,
+        and its bytes are the query's, not percent-encoded (DESIGN.md §2.8, An entity's RDF).
 
         Raises:
             SparqlError: The query failed, or the result broke off.
             SparqlTimeoutError: The query took longer than `timeout_s`.
         """
-        async with _time_limit(timeout_s), self._response(dataset, query, media_type, ()) as response:
+        async with _time_limit(timeout_s), self._response(dataset, query, media_type, (), raw=True) as response:
             try:
                 return await response.aread()
             except httpx2.TimeoutException as error:
@@ -454,11 +457,13 @@ class FusekiClient:
 
     @asynccontextmanager
     async def _response(
-        self, dataset: str, query: str, accept: str, default_graphs: tuple[IRI, ...]
+        self, dataset: str, query: str, accept: str, default_graphs: tuple[IRI, ...], *, raw: bool = False
     ) -> AsyncIterator[httpx2.Response]:
         """Send a query and yield the streamed response, once its status and content type are checked.
 
-        The default graphs go as SPARQL Protocol parameters, not `FROM` clauses, so the query's text isn't edited.
+        The query is POSTed as a form, or if `raw`, as the body itself (`application/sparql-query`; SPARQL 1.1
+        Protocol §2.1.2, §2.1.3). The default graphs go as the protocol's `default-graph-uri` parameters, in the form or
+        else the URL, not `FROM` clauses, so the query's text isn't edited.
 
         Raises:
             ValueError: The dataset's name isn't letters, digits, '_' and '-'.
@@ -469,13 +474,24 @@ class FusekiClient:
         # A string would be sent a character at a time, or not at all if empty, so a wrong argument fails here.
         if not isinstance(default_graphs, tuple) or not all(isinstance(graph, IRI) for graph in default_graphs):
             raise TypeError(f"default graphs must be a tuple of IRIs, not {default_graphs!r}")
-        request = self._http.build_request(
-            "POST",
-            f"/{dataset}/sparql",
-            data={"query": query, "default-graph-uri": list(default_graphs)},
-            headers={"Accept": accept},
-            timeout=_HTTP_TIMEOUT,
-        )
+        graphs = list(default_graphs)
+        if raw:
+            request = self._http.build_request(
+                "POST",
+                f"/{dataset}/sparql",
+                params={"default-graph-uri": graphs} if graphs else None,  # no bare "?" if none
+                content=query.encode(),
+                headers={"Accept": accept, "Content-Type": SPARQL_QUERY},
+                timeout=_HTTP_TIMEOUT,
+            )
+        else:
+            request = self._http.build_request(
+                "POST",
+                f"/{dataset}/sparql",
+                data={"query": query, "default-graph-uri": graphs},
+                headers={"Accept": accept},
+                timeout=_HTTP_TIMEOUT,
+            )
         try:
             response = await self._http.send(request, stream=True)
         except httpx2.TimeoutException as error:

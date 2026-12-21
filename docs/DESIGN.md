@@ -2413,7 +2413,8 @@ instead.
 - **Written by Fuseki:** `browl.rdf_formats.FORMAT_SPECS` is the one table of each format's media type (`text/turtle`,
   `application/rdf+xml`, `application/n-triples`, `application/ld+json`), suffix and `riot` name, which negotiation, the
   links and the downloads share. Fuseki writes the format, with the dataset's prefixes (the upload's), from
-  `CONSTRUCT { <the fragment's N-Triples> } WHERE {}` on the generation's dataset (`FusekiClient.construct_as`): checked
+  `CONSTRUCT { <the fragment's N-Triples> } WHERE {}` on the generation's dataset (`FusekiClient.construct_as`), sent
+  as the request's raw body (`application/sparql-query`, SPARQL 1.1 Protocol §2.1.3), not a form: checked
   N-Triples are valid template syntax, blank nodes included, so nothing is parsed or edited, and RDF 1.2 literals such
   as `"…"@ar--rtl` come through, which rdflib 7.6 can't read. The fragment comes from several queries, so it can't be
   one CONSTRUCT of the data; the empty `WHERE` needs no default graphs. A few milliseconds for a typical entity.
@@ -2426,12 +2427,14 @@ instead.
   With the default 1 GB `FUSEKI_HEAP`, four concurrent 8 MB JSON-LD requests reached 900 MB, and eight killed Fuseki
   (`ExitOnOutOfMemoryError`). So serializations run one at a time in a process (`app.state.rdf_serializations`), each
   read whole before it's sent, so a slow client doesn't hold the limit or Fuseki's memory: at most about 250 MB of the
-  1 GB heap, beside the bulk queries' peak of 430–490 MiB (2.4). Fuseki refuses a query form over 25 MiB
-  (`jettyMaxFormContentSize`); form encoding at most triples a fragment's bytes, so 8 MB is under it even for text
-  that's all non-ASCII. Past the cap, 500 with `{"detail": …}` saying the entity's RDF is larger than the server serves
-  for one entity, naming `RDF_MAX_BYTES` but not its value, and a `Link` header (`rel="alternate"`) to the whole
-  ontology's download in the format, which holds the entity's triples; not 413, which is about the request, nor 206,
-  which needs a range asked for. A query that fails is 500 too.
+  1 GB heap, beside the bulk queries' peak of 430–490 MiB (2.4). So the cap is for the heap: raising it needs a larger
+  `FUSEKI_HEAP`, about 32 times the cap for JSON-LD. The query is the N-Triples and a few bytes, sent raw: as a form,
+  Fuseki refuses one over 25 MiB (`jettyMaxFormContentSize`), and percent-encoding makes ASCII N-Triples about 1.33
+  times as large and non-ASCII text up to 3 times; a 38 MB raw query was accepted. Past the cap, 500 with
+  `{"detail": …}` saying the entity's RDF is larger than the server serves for one entity, naming `RDF_MAX_BYTES` but
+  not its value, and a `Link` header (`rel="alternate"`) to the whole ontology's download in the format, which holds
+  the entity's triples; not 413, which is about the request, nor 206, which needs a range asked for. A query that fails
+  is 500 too.
 - **States:** "loading" (503) during a load, as pages; a 404, with `{"detail": …}` at `rdf?iri=…`, for an IRI that's
   no entity's; the ontology's IRI redirects there to the whole ontology too. A weak `ETag`, `W/"<generation>-<format>"`,
   lets a client revalidate (304 before anything is fetched), with `Cache-Control: no-cache`.
@@ -3314,7 +3317,7 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `RENDER_WORKERS` | `3` (P-35) | how many render workers (2.1, Isolating page work) |
 | `RENDER_WAIT_S`, `RENDER_DEADLINE_S` | `1`, `3` (P-35) | the longest a panel waits for a free render worker, and then for its render |
 | `RENDER_MAX_BYTES` | `4000000` (P-35) | the largest render input; a larger one gets the "too many axioms" note |
-| `RDF_MAX_BYTES` | `8000000` (P-65) | the most N-Triples an entity's RDF may come to; a larger one gets 500, naming the whole ontology's download. Bounds what Fuseki's heap holds to write it, one entity at a time (2.8, An entity's RDF) |
+| `RDF_MAX_BYTES` | `8000000` (P-65) | the most N-Triples an entity's RDF may come to; a larger one gets 500, naming the whole ontology's download. Bounds what Fuseki's heap holds to write it, one entity at a time (JSON-LD about 32 times as much), so raise `FUSEKI_HEAP` with it (2.8, An entity's RDF) |
 | `RENDER_WORKER_HEAP` | `64m` (P-35) | each render worker's JVM heap |
 | `RENDER_WORKER_MAX_RSS` | `300m` (P-35) | a render worker whose RSS passes it is replaced after its render; workers settle at about 210–230 MB |
 | `FUSEKI_URL` | `http://fuseki:3030` | Fuseki's address on the Compose network |

@@ -12,6 +12,7 @@ from browl import fuseki
 from browl.fuseki import (
     END_VARIABLE,
     NTRIPLES,
+    SPARQL_QUERY,
     TSV,
     UNION_GRAPHS,
     FusekiClient,
@@ -265,6 +266,24 @@ async def test_body_ends_early(method: str, content_type: str, body: str) -> Non
     with pytest.raises(SparqlError, match="the result broke off") as raised:
         await getattr(client, method)("ds", "QUERY")
     assert raised.value.__cause__ is error
+
+
+async def test_construct_as_request() -> None:
+    """Check that `construct_as` POSTs its query as the raw body, unencoded, asking for the media type."""
+    requests: list[httpx2.Request] = []
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(200, headers={"Content-Type": "text/turtle"}, content=b"")
+
+    query = 'CONSTRUCT {\n<http://example.org/é> <http://example.org/p> "a b&c=d" .\n}\nWHERE {}\n'
+    await stub(handler).construct_as("gen-3", query, "text/turtle")
+    [request] = requests
+    assert request.method == "POST"
+    assert str(request.url) == "http://fuseki:3030/gen-3/sparql"
+    assert request.headers["Accept"] == "text/turtle"
+    assert request.headers["Content-Type"] == SPARQL_QUERY
+    assert request.content == query.encode()
 
 
 async def test_construct_as() -> None:
