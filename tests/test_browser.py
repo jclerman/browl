@@ -4129,18 +4129,72 @@ def trees(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     return serve_trees(live_server)
 
 
-def tree_item(page: Page, name: str) -> Locator:
-    """Return the tree item with this name."""
-    return page.get_by_role("treeitem", name=name, exact=True)
+def tree_item(within: Page | Locator, name: str) -> Locator:
+    """Return the tree item with this name, in a page or a part of one."""
+    return within.get_by_role("treeitem", name=name, exact=True)
 
 
 def tree_row(item: Locator) -> Locator:
-    """Return a tree item's row, its parent.
+    """Return the row that contains a tree item: its parent element.
 
-    Found from the item, as looking for the row or `li` that has it searches each of the nested nodes' subtrees: over
-    ten times slower in a deep tree.
+    Prefer this to `locator(".tree-row", has=item)`, which is about ten times slower in a deep tree: it searches inside
+    every row or `li`, including all their nested nodes.
     """
     return item.locator("xpath=..")
+
+
+def tree_item_ids(within: Page | Locator, names: Sequence[str]) -> list[str]:
+    """Return the element id of the tree item with each of these names, the last if several have it."""
+    ids = [tree_item(within, name).last.get_attribute("id") for name in names]
+    assert all(ids), names
+    return [each for each in ids if each]
+
+
+class TreeRow(TypedDict):
+    """Where an open node's row and its parts are drawn (`TREE_ROWS`), in CSS pixels in the window.
+
+    Attributes:
+        top: The row's top.
+        height: The row's height.
+        item: The left of its tree item, the link with its name.
+        toggle: The middle of its toggle, from left to right.
+        chevron: The left of its toggle's chevron.
+        last: Whether the node is its parent's last child.
+    """
+
+    top: float
+    height: float
+    item: float
+    toggle: float
+    chevron: float
+    last: bool
+
+
+TREE_ROWS = """(ids) => ids.map((id) => {
+    const item = document.getElementById(id);
+    const row = item.parentElement;
+    const {top, height} = row.getBoundingClientRect();
+    const toggle = row.querySelector(".tree-toggle");
+    const at = toggle.getBoundingClientRect();
+    return {
+        top,
+        height,
+        item: item.getBoundingClientRect().left,
+        toggle: at.left + at.width / 2,
+        chevron: toggle.querySelector("path").getBoundingClientRect().left,
+        last: row.parentElement.matches(":last-child"),
+    };
+})"""
+"""Return a `TreeRow` for each of some open nodes, given their tree items' ids."""
+
+
+def tree_rows(page: Page, ids: Sequence[str]) -> list[TreeRow]:
+    """Return where the rows of these open nodes are drawn, given their tree items' ids.
+
+    All are read in one call, as finding each row by its item's role is slow in a deep tree.
+    """
+    rows: list[TreeRow] = page.evaluate(TREE_ROWS, ids)
+    return rows
 
 
 def tree_toggle(page: Page, name: str) -> Locator:
@@ -4322,13 +4376,12 @@ def check_stuck_rows(page: Page, names: Sequence[str]) -> None:
 
     And that each covers the line of the last's children, which scrolls under it.
     """
-    rows = [box(tree_row(tree_item(page, name).last)) for name in names]
-    deepest = box(tree_toggle(page, names[-1]))
+    rows = tree_rows(page, tree_item_ids(page, names))
     assert all(row["height"] == round(row["height"]) for row in rows)
     for row, below in itertools.pairwise(rows):
-        assert abs(below["y"] - (row["y"] + row["height"])) < 0.01
+        assert abs(below["top"] - (row["top"] + row["height"])) < 0.01
     for name, row in zip(names[:-1], rows, strict=False):
-        covering = row_covering(page, deepest["x"] + deepest["width"] / 2, row["y"] + row["height"] / 2)
+        covering = row_covering(page, rows[-1]["toggle"], row["top"] + row["height"] / 2)
         assert covering is not None
         assert name in covering
 
@@ -4436,9 +4489,9 @@ def test_tree_lines_in_forced_colors(page: Page, trees: LiveServer) -> None:
     page.wait_for_function("() => window.scrollY >= 400")
     check_stuck_rows(page, ["Top", "Big"])
     for name in ("Top", "Big"):
-        row = page.locator(".tree-row", has=tree_item(page, name)).evaluate(STUCK_ROW_SURFACE)
+        row = tree_row(tree_item(page, name)).evaluate(STUCK_ROW_SURFACE)
         assert row["color"] == canvas
-    lines = page.locator(".tree-row", has=tree_item(page, "Big")).evaluate("""(row) => [
+    lines = tree_row(tree_item(page, "Big")).evaluate("""(row) => [
         getComputedStyle(row, "::before").borderLeftColor,
         getComputedStyle(row.querySelector(".tree-toggle"), "::before").borderLeftColor]""")
     assert lines == [gray, gray]
@@ -4512,45 +4565,51 @@ PNG_COLORS = """async ([png, places]) => {
     context.drawImage(image, 0, 0);
     const colors = places.map(([left, top, right, bottom]) => {
         const data = context.getImageData(left, top, right - left, bottom - top).data;
-        let red = 0;
+        let red_pixels = 0;
         let darkest = null;
         let least = Infinity;
         for (let i = 0; i < data.length; i += 4) {
             const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
             if (r > 150 && r - g > 60 && r - b > 60) {
-                red++;
+                red_pixels++;
             }
             if (r + g + b < least) {
                 least = r + g + b;
                 darkest = [r, g, b];
             }
         }
-        return {red, darkest};
+        return {red_pixels, darkest};
     });
     return {width: image.width, height: image.height, colors};
 }"""
-"""Return a PNG's width and height, given in base64, and for each of some rectangles in it, in device pixels, how many
-of its pixels are red, and its darkest pixel's color, as `[r, g, b]`.
+"""JavaScript for `png_colors`: decode a PNG, given in base64, and find the colors in each rectangle (`PngColors`).
 
-The pixels are looked at in the page: returning them all takes far longer than the screenshot."""
+It counts the pixels in the page because sending them all to Python takes far longer than the screenshot."""
 
 
 class PngColors(TypedDict):
     """What `PNG_COLORS` finds in one rectangle of a screenshot.
 
     Attributes:
-        red: The number of pixels in the rectangle that are red, defined as having a red channel value that is over
-            150, and more than 60 above both the green and blue channel values. Channel values range from 0 to 255.
+        red_pixels: The number of pixels in the rectangle that are red, defined as having a red channel value that is
+            over 150, and more than 60 above both the green and blue channel values. Channel values range from 0 to
+            255.
         darkest: The color of the darkest pixel in the rectangle, as its `[red, green, blue]` channel values. The
             darkest pixel is the one whose three channel values have the lowest sum.
     """
 
-    red: int
+    red_pixels: int
     darkest: list[int]
 
 
 def png_colors(page: Page, png: bytes, places: Sequence[Sequence[float]]) -> tuple[list[int], list[PngColors]]:
-    """Return a PNG's width and height, and the colors in each of some rectangles in it (`PNG_COLORS`)."""
+    """Return a PNG's `[width, height]`, and what colors are in each of the given rectangles.
+
+    Args:
+        page: Any open page; the PNG is decoded in it.
+        png: The PNG, such as a screenshot.
+        places: The rectangles, each `[left, top, right, bottom]` in the PNG's own pixels.
+    """
     found = page.evaluate(PNG_COLORS, [base64.b64encode(png).decode(), places])
     return [found["width"], found["height"]], found["colors"]
 
@@ -4563,23 +4622,23 @@ def check_row_lines(page: Page, names: Sequence[str]) -> None:
     top to the tick, and on to its foot unless the node is its parent's last child. In the lines' own color, each pixel
     of them is drawn once: none is darker than a line's, as where two overlap.
     """
-    rows = [tree_row(tree_item(page, name).last) for name in names]
+    ids = tree_item_ids(page, names)
     rem = page.evaluate("parseFloat(getComputedStyle(document.documentElement).fontSize)")
-    places = []
-    for name, (parent, row) in zip(names[1:], itertools.pairwise(rows), strict=True):
-        above, at = box(parent.locator(".tree-toggle")), box(row)
-        line = above["x"] + above["width"] / 2
-        middle = at["y"] + at["height"] / 2
-        bottom = at["y"] + at["height"]
-        chevron = box(row.locator(".tree-toggle path"))["x"]
+    places: list[dict[str, Any]] = []
+    for name, (parent, row) in zip(names[1:], itertools.pairwise(tree_rows(page, ids)), strict=True):
+        line = parent["toggle"]
+        top = math.ceil(row["top"] + 1)
+        middle = row["top"] + row["height"] / 2
+        bottom = row["top"] + row["height"]
+        chevron = row["chevron"]
         tick_end = chevron - 0.1 * rem
         # Each a pixel or two in from where a line ends and from either side of it, past its antialiased edges
         places.append(
             {
                 "name": name,
-                "last": row.evaluate("(row) => row.parentElement.matches(':last-child')"),
+                "last": row["last"],
                 "tick": [math.ceil(line + 2), math.floor(middle - 1), math.floor(tick_end - 1), math.ceil(middle + 1)],
-                "down": [math.floor(line - 1), math.ceil(at["y"] + 1), math.ceil(line + 1), math.floor(middle - 2)],
+                "down": [math.floor(line - 1), top, math.ceil(line + 1), math.floor(middle - 2)],
                 "on": [math.floor(line - 1), math.ceil(middle + 2), math.ceil(line + 1), math.floor(bottom - 1)],
                 "into": [
                     math.ceil(tick_end + 1),
@@ -4587,10 +4646,10 @@ def check_row_lines(page: Page, names: Sequence[str]) -> None:
                     math.ceil(chevron + 2),
                     math.ceil(middle + 1),
                 ],
-                "all": [math.floor(line - 1), math.ceil(at["y"] + 1), math.floor(tick_end - 1), math.floor(bottom - 1)],
+                "all": [math.floor(line - 1), top, math.floor(tick_end - 1), math.floor(bottom - 1)],
             }
         )
-    surface, color = rows[-1].evaluate(
+    surface, color = tree_row(page.locator(f"[id='{ids[-1]}']")).evaluate(
         """(row) => [getComputedStyle(row).backgroundColor, getComputedStyle(row, "::before").borderLeftColor]"""
     )
     drawn = painted(page, surface, color)
@@ -4608,7 +4667,7 @@ def check_row_lines(page: Page, names: Sequence[str]) -> None:
             assert bottom > top
     _, colors = png_colors(page, png, [place[part] for place in places for part in parts])
     for place, found_parts in zip(places, itertools.batched(colors, len(parts)), strict=True):
-        red = {part: found["red"] for part, found in zip(parts, found_parts, strict=True)}
+        red = {part: found["red_pixels"] for part, found in zip(parts, found_parts, strict=True)}
         tick, down, on = place["tick"], place["down"], place["on"]
         assert red["tick"] >= tick[2] - tick[0], place["name"]  # one each column it spans
         assert red["down"] >= down[3] - down[1], place["name"]  # one each row
@@ -5462,7 +5521,7 @@ def test_column_rows_stick(page: Page, trees: LiveServer) -> None:
     page.goto(f"{trees.url}/Big")
     column = hierarchy_column(page)
     column_scroller(page).evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
-    rows = [box(column.locator(".tree-row", has=tree_item(page, name))) for name in ("Top", "Big")]
+    rows = [box(tree_row(tree_item(column, name))) for name in ("Top", "Big")]
     top = box(column_scroller(page))["y"]  # its box's top
     assert abs(rows[0]["y"] - top) < 2
     assert abs(rows[1]["y"] - (rows[0]["y"] + rows[0]["height"])) < 2
@@ -5578,7 +5637,7 @@ def test_column_edge_covered(page: Page, deep: LiveServer, size: ViewportSize, r
         ]
         size_drawn, [found] = png_colors(page, png, [band])
         assert size_drawn == [clip["width"] * ratio, clip["height"] * ratio]  # not scaled
-        if found["red"]:
+        if found["red_pixels"]:
             leaked.append(offset)
     assert not leaked
 
@@ -5912,8 +5971,8 @@ def test_column_row_leaves_under_parents(page: Page, trees: LiveServer) -> None:
     column.get_by_role("treeitem", name="Show its siblings (2)").click()
     tree_toggle(page, "Big").click()
     expect(tree_item(page, kid(0))).to_be_visible()
-    top = column.locator(".tree-row", has=tree_item(page, "Top"))
-    big = column.locator(".tree-row", has=tree_item(page, "Big"))
+    top = tree_row(tree_item(column, "Top"))
+    big = tree_row(tree_item(column, "Big"))
     # Scroll until Big's row, pushed up by Left's, overlaps Top's; the tree's box is short, so it scrolls that far.
     column_scroller(page).evaluate(
         """(each) => {
@@ -5949,7 +6008,7 @@ def test_tree_page_rows_stick(page: Page, trees: LiveServer, size: ViewportSize)
     wrapped = any(each["y"] >= parts[0]["y"] + parts[0]["height"] for each in parts)  # a part below the first
     assert wrapped == (size == WRAPPED_BAR), "the bar should wrap at WRAPPED_BAR alone; a font change may need it moved"
     assert (bar["height"] > 60) == wrapped
-    top, big = (box(page.locator(".tree-row", has=tree_item(page, name))) for name in ("Top", "Big"))
+    top, big = (box(tree_row(tree_item(page, name))) for name in ("Top", "Big"))
     assert abs(top["y"] - (bar["y"] + bar["height"])) < 2
     assert abs(big["y"] - (top["y"] + top["height"])) < 2
 
@@ -6135,8 +6194,28 @@ HIT = """(item, y) => {
 }"""
 """Return whether a tree item is drawn at its left end, at a height in the window, by default its middle's."""
 
-ROW_HIT = "(row, [x, y]) => row.contains(document.elementFromPoint(x, y))"
-"""Return whether a tree row is drawn at a point in the window."""
+DRAWN_AT = """(points) => points.map(({id, part, x, y}) => {
+    const item = document.getElementById(id);
+    return (part === "row" ? item.parentElement : item).contains(document.elementFromPoint(x, y));
+})"""
+"""Return, for each `StackPoint`, whether its tree item, or that item's row, is drawn there."""
+
+
+class StackPoint(TypedDict):
+    """A point where `check_stack` checks what is drawn.
+
+    Attributes:
+        id: The tree item's element id.
+        part: What to look for at the point: the item itself, or anything in its row.
+        x: The point's distance from the window's left, in CSS pixels.
+        y: The point's distance from the window's top, in CSS pixels.
+    """
+
+    id: str
+    part: Literal["item", "row"]
+    x: float
+    y: float
+
 
 OFF_INDENT = """(row) => {
     return row.firstElementChild.getBoundingClientRect().left - row.parentElement.getBoundingClientRect().left;
@@ -6150,7 +6229,7 @@ class Squash(NamedTuple):
     Attributes:
         names: The open rows' names, from the stuck root's down, one a level.
         levels: The levels each stands for: the column's "…" row's, those it leaves out.
-        rows: Their rows.
+        ids: Their tree items' element ids, which find them much faster than their names do.
         scroller: What scrolls the tree: the page's root element, or the column's tree's box.
         top: The first place's top, in the window.
         height: A row's height.
@@ -6159,11 +6238,16 @@ class Squash(NamedTuple):
 
     names: list[str]
     levels: list[int]
-    rows: list[Locator]
+    ids: list[str]
     scroller: Locator
     top: float
     height: float
     last: int
+
+    @property
+    def rows(self) -> list[Locator]:
+        """Return the open rows, in the order of `names`."""
+        return [tree_row(self.scroller.page.locator(f"[id='{each}']")) for each in self.ids]
 
 
 def squash_page(
@@ -6189,12 +6273,13 @@ def squash_page(
         names = names or COLUMN_ROWS
         page.goto(f"{server.url}/{names[-1]}")
         scroller, within = column_scroller(page), hierarchy_column(page)
-    rows = [tree_row(within.get_by_role("treeitem", name=name, exact=True).last) for name in names]
+    ids = tree_item_ids(within, names)
     scroller.evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
     levels = [DEEP - MAX_COLUMN_DEPTH + 1 if name == ELIDED else 1 for name in names]
-    last = int(rows[0].evaluate("(row) => getComputedStyle(row).getPropertyValue('--tree-last-slot')"))
-    root = box(rows[0])
-    return Squash(list(names), levels, rows, scroller, root["y"], root["height"], last)
+    root = tree_row(page.locator(f"[id='{ids[0]}']"))
+    last = int(root.evaluate("(row) => getComputedStyle(row).getPropertyValue('--tree-last-slot')"))
+    at = box(root)
+    return Squash(list(names), levels, ids, scroller, at["y"], at["height"], last)
 
 
 def scroll_row_to(squash: Squash, row: Locator, y: float) -> None:
@@ -6242,22 +6327,24 @@ def check_stack(page: Page, squash: Squash, deepest: int) -> list[int]:
     ys = [0.0, height, *(max(height, min(min(k, last) * height, k * height - rolled)) for k in range(2, deepest))]
     ys.append(max(natural, ys[-1] + height))  # it comes in from below, meeting the row above, to a pixel
     shown = []
-    for index, y in enumerate(ys):
-        at = box(squash.rows[index])
-        name = squash.names[index]
-        assert abs(at["y"] - (squash.top + y)) < 0.5, (deepest, name)
-        item = tree_item(page, name)
+    expected: list[tuple[StackPoint, bool]] = []
+    ids = squash.ids[: len(ys)]
+    for index, (y, id_, at) in enumerate(zip(ys, ids, tree_rows(page, ids), strict=True)):
+        assert abs(at["top"] - (squash.top + y)) < 0.5, (deepest, squash.names[index])
+        x = at["item"] + 2
         if y >= 2 * height or index == 0 or (index == 1 and not gone):
-            assert item.evaluate(HIT, at["y"] + height / 2), (deepest, name)
+            expected.append(({"id": id_, "part": "item", "x": x, "y": at["top"] + height / 2}, True))
             shown.append(index)
         elif y > height:  # rolling under the second place's row
-            x = box(item)["x"] + 2
-            covered = squash.top + 2 * height - at["y"]  # its top, under the second place's row
-            for y_in, drawn in [(at["y"] + (covered + height) / 2, True), (at["y"] + covered / 2, False)]:
+            covered = squash.top + 2 * height - at["top"]  # its top, under the second place's row
+            for y_in, drawn in [(at["top"] + (covered + height) / 2, True), (at["top"] + covered / 2, False)]:
                 if min(covered, height - covered) >= 2:  # clear of the edge, which hit testing may put a pixel off
-                    assert squash.rows[index].evaluate(ROW_HIT, [x, y_in]) == drawn, (deepest, name)
-    if gone:
-        assert not tree_item(page, squash.names[1]).evaluate(HIT, squash.top + 1.5 * height)
+                    expected.append(({"id": id_, "part": "row", "x": x, "y": y_in}, drawn))
+        if gone and index == 1:  # its name, under the marker
+            expected.append(({"id": id_, "part": "item", "x": x, "y": squash.top + 1.5 * height}, False))
+    found = page.evaluate(DRAWN_AT, [point for point, _ in expected])
+    for (point, drawn), drawn_there in zip(expected, found, strict=True):
+        assert drawn_there == drawn, (deepest, squash.names[ids.index(point["id"])], point)
     return shown
 
 
@@ -6496,7 +6583,9 @@ def test_squashed_rows_follow_tree(page: Page, deep: LiveServer) -> None:
     item.evaluate("(item) => item.focus({preventScroll: true})")  # not below the rows stuck above it, its scroll margin
     page.keyboard.press("ArrowRight")
     expect(item).to_have_attribute("aria-expanded", "true")
-    opened = squash._replace(names=DEEP_NAMES, levels=[1] * DEEP, rows=[*squash.rows, tree_row(item)])
+    opened = squash._replace(
+        names=DEEP_NAMES, levels=[1] * DEEP, ids=[*squash.ids, *tree_item_ids(page, DEEP_NAMES[-1:])]
+    )
     check_stack(page, opened, DEEP - 1)
     expect_marker(page, squashed + 1)
     page.keyboard.press("ArrowLeft")
@@ -6516,12 +6605,12 @@ def test_squashed_rows_subtree_end(page: Page, forked: LiveServer) -> None:
     squash = squash_page(page, forked, "tree-page", names=[*chain, "s10"])
     last, height = squash.top + squash.last * squash.height, squash.height
     scroll_row_to(squash, squash.rows[14], last)
-    check_stack(page, squash._replace(names=chain, levels=[1] * 15, rows=squash.rows[:15]), 14)
+    check_stack(page, squash._replace(names=chain, levels=[1] * 15, ids=squash.ids[:15]), 14)
     scroll_row_to(squash, squash.rows[15], last + height / 2)
     expect_marker(page, 14 - squash.last + 1)
     assert tree_item(page, "s10").evaluate(HIT)
     scroll_row_to(squash, squash.rows[15], last - 5 * height)
-    sibling = squash._replace(names=[*chain[:10], "s10"], levels=[1] * 11, rows=[*squash.rows[:10], squash.rows[15]])
+    sibling = squash._replace(names=[*chain[:10], "s10"], levels=[1] * 11, ids=[*squash.ids[:10], squash.ids[15]])
     check_stack(page, sibling, 10)
 
 
