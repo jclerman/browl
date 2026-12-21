@@ -4539,10 +4539,10 @@ class PngColors(TypedDict):
     """What `PNG_COLORS` finds in one rectangle of a screenshot.
 
     Attributes:
-        red: How many of the rectangle's pixels are red: their red over 150, and over 60 more than their green and
-            their blue, each from 0 to 255.
-        darkest: The color of its darkest pixel, the one whose red, green and blue add up to least, as `[r, g, b]`,
-            each from 0 to 255.
+        red: The number of pixels in the rectangle that are red, defined as having a red channel value that is over
+            150, and more than 60 above both the green and blue channel values. Channel values range from 0 to 255.
+        darkest: The color of the darkest pixel in the rectangle, as its `[red, green, blue]` channel values. The
+            darkest pixel is the one whose three channel values have the lowest sum.
     """
 
     red: int
