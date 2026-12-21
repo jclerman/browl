@@ -267,6 +267,17 @@ async def test_body_ends_early(method: str, content_type: str, body: str) -> Non
     assert raised.value.__cause__ is error
 
 
+async def test_construct_as() -> None:
+    """Check that a CONSTRUCT's result in a media type is returned as Fuseki sends it, and one in another type fails."""
+    turtle = f"PREFIX ex: <http://example.org/>\n{TRIPLE}\n"
+    assert await answer(turtle, "text/turtle").construct_as("ds", "QUERY", "text/turtle") == turtle.encode()
+    with pytest.raises(SparqlError, match="not text/turtle"):
+        await answer(turtle, NTRIPLES).construct_as("ds", "QUERY", "text/turtle")
+    error = httpx2.RemoteProtocolError("peer closed connection without sending complete message body")
+    with pytest.raises(SparqlError, match="the result broke off"):
+        await answer(turtle, "text/turtle", error=error).construct_as("ds", "QUERY", "text/turtle")
+
+
 @pytest.mark.parametrize("dataset", ["../$/compact/ds#", "$/datasets", "ds/sparql?x=", "", "ds\n"])
 async def test_dataset_name_checked(dataset: str) -> None:
     """Check that a dataset name other than letters, digits, '_' and '-' is refused before anything is sent."""

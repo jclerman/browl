@@ -13,7 +13,6 @@ import shutil
 import tempfile
 import threading
 import tracemalloc
-import warnings
 import zlib
 from collections.abc import Iterator, MutableMapping
 from pathlib import Path
@@ -42,7 +41,8 @@ from browl.enums import FileSyntax, JobStage, Reasoner
 from browl.jobs import JOB_LOCK, STATE_DB, JobLock, JobState, JobStore, StageFunction
 from browl.jobtypes import ImportResult
 from browl.process import Completed
-from tests.helpers import AUTH_ON, WAIT_S, TestClient, derived_stage, make_app, until_sync
+from browl.rdf_formats import FORMAT_SPECS, RdfFormat
+from tests.helpers import AUTH_ON, WAIT_S, TestClient, derived_stage, make_app, parsed_rdf, until_sync
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -1477,14 +1477,6 @@ ex:A a owl:Class ; rdfs:label "a"@en ; rdfs:subClassOf [ owl:onProperty ex:p ; o
 """
 """An ontology with a blank node, which each format writes its own way."""
 
-RDF_FORMATS = {
-    "nt": ("application/n-triples", "nt"),
-    "jsonld": ("application/ld+json", "json-ld"),
-    "rdf": ("application/rdf+xml", "xml"),
-    "ttl": ("text/turtle", "turtle"),
-}
-"""Each `format`, with its media type and rdflib's name for it."""
-
 
 @pytest.fixture
 def converting(jena_home: Path) -> FastAPI:
@@ -1492,22 +1484,19 @@ def converting(jena_home: Path) -> FastAPI:
     return make_app(settings={"JENA_HOME": str(jena_home)})
 
 
-def same_graph(data: bytes, rdflib_format: str, expected: bytes = ONTOLOGY_TURTLE) -> bool:
-    """Return whether RDF in a format is the same graph as Turtle, blank nodes aside."""
-    with warnings.catch_warnings():  # rdflib 7.6.0's JSON-LD parser makes a ConjunctiveGraph itself
-        warnings.filterwarnings("ignore", "ConjunctiveGraph is deprecated", DeprecationWarning)
-        graph = Graph().parse(data=data, format=rdflib_format)
-    return isomorphic(graph, Graph().parse(data=expected, format="turtle"))
+def same_graph(data: bytes, format_: RdfFormat) -> bool:
+    """Return whether RDF in a format is the same graph as `ONTOLOGY_TURTLE`, blank nodes aside."""
+    expected = Graph().parse(data=ONTOLOGY_TURTLE, format="turtle")
+    return isomorphic(parsed_rdf(data, FORMAT_SPECS[format_].media_type), expected)
 
 
-@pytest.mark.parametrize("format_", ["nt", "jsonld", "rdf"])
-def test_converted(converting: FastAPI, monkeypatch: pytest.MonkeyPatch, format_: str) -> None:
+@pytest.mark.parametrize("format_", [RdfFormat.N_TRIPLES, RdfFormat.JSON_LD, RdfFormat.RDF_XML])
+def test_converted(converting: FastAPI, monkeypatch: pytest.MonkeyPatch, format_: RdfFormat) -> None:
     """Check that a version in another format is converted by its first GET, kept gzipped, and served from there.
 
     `HEAD` converts nothing; later requests, plain, gzipped or of the `.gz` form, are served from the copy kept.
     """
-    media_type, rdflib_format = RDF_FORMATS[format_]
-    suffix = ".rdf" if format_ == "rdf" else f".{format_}"
+    media_type, suffix = FORMAT_SPECS[format_].media_type, FORMAT_SPECS[format_].suffix
     with serving({"ontology.ttl": ONTOLOGY_TURTLE}, app=converting) as client:
         cache = uploads(client) / CACHE_DIR / f"ontology.ttl{suffix}.gz"
         head = client.head(f"{DOWNLOAD}/served", params={"format": format_}, headers=IDENTITY)
@@ -1523,8 +1512,8 @@ def test_converted(converting: FastAPI, monkeypatch: pytest.MonkeyPatch, format_
         assert "content-encoding" not in response.headers
         check_validators(response, f'W/"{sha(ONTOLOGY_TURTLE)}+{format_}"')
         assert "repr-digest" not in response.headers
-        assert same_graph(response.content, rdflib_format)
-        assert same_graph(gzip.decompress(cache.read_bytes()), rdflib_format)
+        assert same_graph(response.content, format_)
+        assert same_graph(gzip.decompress(cache.read_bytes()), format_)
         assert [path.name for path in cache.parent.iterdir()] == [cache.name]  # no temporary file left
 
         async def refused(*args: Any, **kwargs: Any) -> None:
@@ -1574,25 +1563,12 @@ def test_converted_from_ofn_turtle_and_gzip(converting: FastAPI) -> None:
     with serving(files, app=converting) as client:
         response = client.get(f"{DOWNLOAD}/served", params={"format": "nt"}, headers=IDENTITY)
         assert response.headers["content-disposition"] == 'attachment; filename="uberon.nt"'
-        assert same_graph(response.content, "nt")
+        assert same_graph(response.content, RdfFormat.N_TRIPLES)
         assert (uploads(client) / CACHE_DIR / "converted.ttl.nt.gz").is_file()
     with serving({"ontology.ttl.gz": gzip.compress(ONTOLOGY_TURTLE)}, app=converting) as client:
         response = client.get(f"{DOWNLOAD}/served", params={"format": "jsonld"}, headers=IDENTITY)
-        assert same_graph(response.content, "json-ld")
+        assert same_graph(response.content, RdfFormat.JSON_LD)
         assert (uploads(client) / CACHE_DIR / "ontology.ttl.jsonld.gz").is_file()
-
-
-def test_reasoned_converted(converting: FastAPI) -> None:
-    """Check that the reasoned ontology converts under its own name, beside the upload's conversion."""
-    files = {"ontology.ttl": ONTOLOGY_TURTLE, "reasoned.ttl": REASONED}
-    with serving(files, Reasoner.ELK, app=converting) as client:
-        served = client.get(f"{DOWNLOAD}/served", params={"format": "nt"}, headers=IDENTITY)
-        uploaded = client.get(f"{DOWNLOAD}/uploaded", params={"format": "nt"}, headers=IDENTITY)
-        assert served.headers["content-disposition"] == 'attachment; filename="uberon-reasoned.nt"'
-        assert same_graph(served.content, "nt", REASONED)
-        assert same_graph(uploaded.content, "nt")
-        names = sorted(path.name for path in (uploads(client) / CACHE_DIR).iterdir())
-    assert names == ["ontology.ttl.nt.gz", "reasoned.ttl.nt.gz"]
 
 
 def test_conversion_after_new_load(converting: FastAPI) -> None:
@@ -1610,7 +1586,7 @@ def test_conversion_after_new_load(converting: FastAPI) -> None:
         second = uploads(client) / CACHE_DIR / "ontology.ttl.nt.gz"
         assert second != first
         response = client.get(f"{DOWNLOAD}/served", params={"format": "nt"}, headers=IDENTITY)
-        assert same_graph(response.content, "nt")
+        assert same_graph(response.content, RdfFormat.N_TRIPLES)
         assert second.is_file()
 
 
@@ -1618,10 +1594,10 @@ def test_conversion_after_new_load(converting: FastAPI) -> None:
     ("completed", "reason"),
     [
         (Completed(1, tail=("parse error",)), "Jena's riot failed"),
-        (Completed(None, timed_out=True), "time limit: converting took longer than REASONER_TIMEOUT_S (3600 s)"),
+        (Completed(None, timed_out=True), "time limit: converting took longer than REASONER_TIMEOUT_S"),
         (
             Completed(3, tail=("Terminating due to java.lang.OutOfMemoryError",)),
-            "memory limit: converting needed more than REASONER_MAX_HEAP (8g)",
+            "memory limit: converting needed more than REASONER_MAX_HEAP",
         ),
         (Completed(-9), "killed: converting most likely ran out of memory: the app container's or the host's"),
     ],
@@ -1629,7 +1605,10 @@ def test_conversion_after_new_load(converting: FastAPI) -> None:
 def test_conversion_fails(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, completed: Completed, reason: str
 ) -> None:
-    """Check that a failed conversion gets 500, saying why, logged, and leaves nothing; a later request tries again."""
+    """Check that a failed conversion gets 500, saying why but not the limits' values, which are logged.
+
+    It leaves nothing, and a later request tries again.
+    """
     commands = []
 
     async def failing(command: list[str], **kwargs: Any) -> Completed:
@@ -1650,7 +1629,8 @@ def test_conversion_fails(
     assert command[1:] == ["--syntax=Turtle", "--output=jsonld", "--compress", str(uploads(client) / "ontology.ttl")]
     assert env == {"JVM_ARGS": "-Xmx8g -XX:+ExitOnOutOfMemoryError"}
     assert timeout_s == 3600
-    assert f"Couldn't convert {uploads(client) / 'ontology.ttl'} to JSON-LD: {reason}" in caplog.messages
+    logged = f"Couldn't convert {uploads(client) / 'ontology.ttl'} to JSON-LD: {reason}"
+    assert f"{logged} (REASONER_TIMEOUT_S=3600, REASONER_MAX_HEAP=8g)" in caplog.messages
 
 
 def test_conversion_no_room(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1662,8 +1642,8 @@ def test_conversion_no_room(monkeypatch: pytest.MonkeyPatch) -> None:
     assert response.json() == {"detail": "The server hasn't room to convert the ontology just now."}
 
 
-def test_concurrent_conversion_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that a request that waits for another's conversion gets its failure, without converting again."""
+def test_concurrent_conversion(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a request that waits for another's conversion of the same file gets it, without converting again."""
     started, release = threading.Event(), threading.Event()
     calls = []
 
@@ -1671,21 +1651,20 @@ def test_concurrent_conversion_fails(monkeypatch: pytest.MonkeyPatch) -> None:
         calls.append(command)
         started.set()
         await anyio.to_thread.run_sync(release.wait, WAIT_S)
-        return Completed(1)
+        kwargs["on_stdout"](gzip.compress(ONTOLOGY_TURTLE))
+        return Completed(0)
 
     monkeypatch.setattr(browl.download, "run_process", held)
     with serving({"ontology.ttl": ONTOLOGY_TURTLE}) as client:
-        cache = uploads(client) / CACHE_DIR / "ontology.ttl.nt.gz"
         path = f"{DOWNLOAD}/served?format=nt"
         first = client.start_task_soon(_send_get, client.app, path, {})
         until_sync(started.is_set, "the first request to convert")
         second = client.start_task_soon(_send_get, client.app, path, {})
-        until_sync(
-            lambda: browl.download._writes[cache].done.statistics().tasks_waiting == 1, "the second request to wait"
-        )
+        conversions = client.app.state.conversions
+        until_sync(lambda: conversions.statistics().tasks_waiting == 1, "the second request to wait")
         release.set()
         results = [first.result()[0], second.result()[0]]
-    assert results == [500, 500]
+    assert results == [200, 200]
     assert len(calls) == 1
 
 

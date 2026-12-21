@@ -105,8 +105,6 @@ docstring-parser = "^0.18.0"
 idna = "^3.22"
 click = "^8.5.1"
 regex = "^2026.12.19"
-# Serializes an entity's RDF (U-23, browl.entity_rdf).
-rdflib = "^7.6.0"
 
 [tool.poetry.group.dev.dependencies]
 mypy = "^2.4.1"
@@ -117,6 +115,7 @@ pytest-playwright = "^0.10.0"
 pytest-repeat = "^0.9.4"
 pytest-sugar = "^1.1.1"
 pytest-xdist = "^3.8.0"
+rdflib = "^7.6.0"
 scipy = "^1.18.1"
 scipy-stubs = "^1.18.1.1"
 tinycss2 = "^1.5.1"

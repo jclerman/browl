@@ -70,12 +70,10 @@ their addresses, formats and sizes. For example:
 curl -OJ https://your.site/_browl/download/served.gz
 ```
 
-Add `?format=` to any of them for the version in another RDF format: `ttl` (Turtle), `rdf` (RDF/XML), `nt`
-(N-Triples) or `jsonld` (JSON-LD), as in `/_browl/download/served?format=jsonld` or `/_browl/download/served.gz?format=nt`.
-The site converts the version the first time it's asked for in a format, which can take a while for a large ontology,
-and keeps the result until the next load. A version already in that format is sent as it is; an `.ofn` upload is
-converted from its Turtle. The ontology's own address answers the same way to programs that ask for RDF
-([Getting RDF](#getting-rdf)).
+Add `?format=` to any of them for another RDF format: `ttl` (Turtle), `rdf` (RDF/XML), `nt` (N-Triples) or `jsonld`
+(JSON-LD), as in `/_browl/download/served?format=jsonld`. The first request for a format converts the version, which
+can take a while for a large ontology; the result is kept until the next load. The ontology's own address answers the
+same way to programs that ask for RDF ([Getting RDF](#getting-rdf)).
 
 The addresses answer `HEAD`, and range requests, so an interrupted download can resume (`curl -C -`). The first
 request for a file's gzipped form may take a few seconds to start, as the server compresses it first. While a new
@@ -277,11 +275,10 @@ curl -H 'Accept: text/turtle' https://your.site/purl.obolibrary.org/obo/UBERON_0
 ```
 
 An entity's RDF is the triples its page shows: its own, with the blank nodes in its class expressions, the axioms that
-mention it, such as `DisjointClasses`, the annotations on these axioms, and the types of the entities they name. Turtle,
-RDF/XML and JSON-LD use the site's prefixes. The same triples download from the page's **RDF** links, at
-`/_browl/rdf?iri=…&format=…` (`ttl`, `rdf`, `nt` or `jsonld`), which name any IRI, a hash IRI too. An entity whose RDF
-is very large (over 8 MB of N-Triples, unless the site sets another limit) gets an error that says so instead; download
-the whole ontology then.
+mention it, the annotations on these axioms, and the types of the entities they name, with the ontology's prefixes. The
+same triples download from the page's **RDF** links, at `/_browl/rdf?iri=…&format=…` (`ttl`, `rdf`, `nt` or `jsonld`),
+which work for hash IRIs too. A very large entity's RDF (over 8 MB of N-Triples, by default) gets an error that points
+to the whole ontology's download instead.
 
 The ontology's own address answers with the whole ontology, as served, by redirecting to its download in the format
 asked for ([Downloading the ontology](#downloading-the-ontology)). So does a hash IRI's under it: a program asking for

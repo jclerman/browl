@@ -424,11 +424,39 @@ class FusekiClient:
         async with self._query(dataset, query, NTRIPLES, default_graphs) as batches:
             yield checked(batches)
 
+    async def construct_as(
+        self, dataset: str, query: str, media_type: str, timeout_s: float = QUERY_TIMEOUT_S
+    ) -> bytes:
+        """Run a CONSTRUCT query on a dataset, returning its result as Fuseki writes it in an RDF media type.
+
+        Fuseki writes Turtle, RDF/XML and JSON-LD with the dataset's prefixes. The result isn't checked or capped: the
+        query's size bounds it, as for the template of checked N-Triples an entity's RDF sends (`browl.entity_rdf`).
+
+        Raises:
+            SparqlError: The query failed, or the result broke off.
+            SparqlTimeoutError: The query took longer than `timeout_s`.
+        """
+        async with _time_limit(timeout_s), self._response(dataset, query, media_type, ()) as response:
+            try:
+                return await response.aread()
+            except httpx2.TimeoutException as error:
+                raise SparqlTimeoutError(f"Fuseki stopped sending the result: {error!r}") from error
+            except httpx2.HTTPError as error:
+                raise SparqlError(f"the result broke off: {error!r}") from error
+
     @asynccontextmanager
     async def _query(
         self, dataset: str, query: str, accept: str, default_graphs: tuple[IRI, ...]
     ) -> AsyncIterator[AsyncIterator[list[str]]]:
-        """Send a query and yield the response's lines in batches, once its status and content type are checked.
+        """Send a query and yield the response's lines in batches (`_response`)."""
+        async with self._response(dataset, query, accept, default_graphs) as response:
+            yield _batches(response)
+
+    @asynccontextmanager
+    async def _response(
+        self, dataset: str, query: str, accept: str, default_graphs: tuple[IRI, ...]
+    ) -> AsyncIterator[httpx2.Response]:
+        """Send a query and yield the streamed response, once its status and content type are checked.
 
         The default graphs go as SPARQL Protocol parameters, not `FROM` clauses, so the query's text isn't edited.
 
@@ -460,7 +488,7 @@ class FusekiClient:
             content_type = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
             if content_type != accept:
                 raise SparqlError(f"Fuseki sent {content_type or 'no content type'}, not {accept}")
-            yield _batches(response)
+            yield response
         finally:
             await response.aclose()
 

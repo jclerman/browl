@@ -8,7 +8,7 @@
   {% block head %}{% endblock %}
   {# The page's subject's RDF, in each format (U-23): `browl.lookup._alternates`, also sent as `Link` headers. #}
   {% for link in alternates | default([]) %}
-  <link rel="alternate" type="{{ link.media_type }}" href="{{ link.href }}">
+  <link rel="alternate" type="{{ link.spec.media_type }}" href="{{ link.href }}">
   {% endfor %}
   {% if noindex is defined and noindex %}<meta name="robots" content="noindex">{% endif %}
   <title>{% block title %}{% endblock %}{% block title_suffix %} · {{ frame.title_end }}{% endblock %}</title>

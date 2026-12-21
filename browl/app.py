@@ -165,8 +165,10 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         forbid_inspection()  # before any worker starts, so none can read this process's secrets (DESIGN.md §2.1)
         app.state.download_streams = anyio.CapacityLimiter(download.STREAM_THREADS)
-        app.state.conversions = anyio.CapacityLimiter(1)  # one at a time (`browl.download._convert`)
-        app.state.rdf_threads = anyio.CapacityLimiter(entity_rdf.RDF_THREADS)
+        # One at a time each: the ontology's conversions (`browl.download._convert`), and Fuseki's serializations of
+        # entities' RDF, which it builds in its heap (`browl.entity_rdf.entity_rdf`).
+        app.state.conversions = anyio.CapacityLimiter(1)
+        app.state.rdf_serializations = anyio.CapacityLimiter(1)
         app.state.open_streams = anyio.CapacityLimiter(settings.max_download_streams)
         app.state.renderer = renderer or RenderPool.from_settings(settings)
         await app.state.renderer.start()

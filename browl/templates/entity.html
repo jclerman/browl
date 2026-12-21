@@ -45,7 +45,7 @@
         <summary>RDF</summary>
         <ul>
           {% for link in alternates %}
-          <li><a href="{{ link.href }}" type="{{ link.media_type }}">{{ link.label }}</a></li>
+          <li><a href="{{ link.href }}" type="{{ link.spec.media_type }}">{{ link.spec.label }}</a></li>
           {% endfor %}
         </ul>
       </details>

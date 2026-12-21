@@ -347,7 +347,7 @@ and without `SANDBOX_SOCKET`, ROBOT and the OFN lister run beside it, unsandboxe
 | Configuration | pydantic-settings | Defaults in code; environment variables override. _(Q13)_ |
 | Ontology store | Apache Jena Fuseki with TDB2, in its own container | Queried with SPARQL over HTTP. Jena 6 needs Java 21. _(S-4)_ |
 | SPARQL client | HTTPX2 (async) | Pydantic's maintained continuation of HTTPX, which Starlette's test client also prefers. Plain SPARQL protocol; results read as TSV, fragments as N-Triples. |
-| Parsing results and RDF text | browl's own strict parsers (`browl.rdf`); rdflib in tests, and to write an entity's RDF (P-65) | SPARQL TSV results and N-Triples are parsed as they stream, every cell and line checked, so error text Fuseki appends can't pass (2.14); fragments are pruned with the same N-Triples parser (2.8). rdflib's TSV parser doesn't stream and is slow, and its N-Triples parser accepts comments. pyoxigraph was tried for TSV and not adopted (#265; below the table). Two regex scans stay: `browl.imports`'s `_NT_IMPORT` matches only the lines a byte search finds in ROBOT's multi-GB output, cheaper than any full parse; `browl.prefixes`'s `_TURTLE_DIRECTIVE` reads directives from a file's truncated head, which a full parser rejects. The load-time IRI check (2.4, "IRIs") parses only the lines a byte search flags, with `browl.rdf`'s N-Triples patterns. Queries are filled from `.rq` templates (`browl.fuseki.filled_query`), their dataset sent as protocol parameters (2.4), so browl never edits query text otherwise; rdflib can't reliably turn algebra back into query text, and checks the templates in tests. |
+| Parsing results and RDF text | browl's own strict parsers (`browl.rdf`); rdflib in tests only | SPARQL TSV results and N-Triples are parsed as they stream, every cell and line checked, so error text Fuseki appends can't pass (2.14); fragments are pruned with the same N-Triples parser (2.8). rdflib's TSV parser doesn't stream and is slow, and its N-Triples parser accepts comments. pyoxigraph was tried for TSV and not adopted (#265; below the table). Two regex scans stay: `browl.imports`'s `_NT_IMPORT` matches only the lines a byte search finds in ROBOT's multi-GB output, cheaper than any full parse; `browl.prefixes`'s `_TURTLE_DIRECTIVE` reads directives from a file's truncated head, which a full parser rejects. The load-time IRI check (2.4, "IRIs") parses only the lines a byte search flags, with `browl.rdf`'s N-Triples patterns. Queries are filled from `.rq` templates (`browl.fuseki.filled_query`), their dataset sent as protocol parameters (2.4), so browl never edits query text otherwise; rdflib can't reliably turn algebra back into query text, and checks the templates in tests. |
 | Manchester rendering | browl's own, in Python, from a typed tree of the axioms the OWLAPI parses (`browl.owl`) | The OWLAPI, from the classes bundled in `robot.jar`, parses per-page fragments; see [2.8](#28-entity-pages). _(post-log; P-15b)_ |
 | Python ↔ Java bridge | JPype | One JVM per process, started at app startup. _(post-log)_ |
 | Derived store and search (v1) | SQLite (Python standard library), queried in a thread pool | FTS5 later for any-word search. _(Q8, Q11)_ |
@@ -554,24 +554,22 @@ the files are the ones the load kept.
   serves "loading" (U-16).
 - **Formats** _(P-65, U-23)_: `?format=` (`ttl`, `rdf`, `nt` or `jsonld`; `browl.rdf_formats`) asks for a version in
   Turtle, RDF/XML, N-Triples or JSON-LD, on either route, plain or `.gz`; the ontology's IRI redirects there by content
-  negotiation ([2.3](#23-iri--url-mapping)). A version in that syntax already is sent as without it; an OFN upload is
-  its Turtle (`converted.ttl`), converted if need be. Any other is converted on request by Jena's `riot`, already in the
-  app's image, not ROBOT: ROBOT 1.9.11 writes neither JSON-LD nor N-Triples, and its OWLAPI round trip changes
-  triples, where `riot` writes the same graph in each format. Like a gzipped copy, a conversion is written once per
-  generation, by the first `GET` for it, which waits for it (seconds to minutes, once per load and format, which no
-  load pays up front), and kept gzipped (`riot --compress`) in `downloads/`, named for its source and format
-  (`downloads/reasoned.ttl.nt.gz`), by the same machinery: one writer per file in a process, the others waiting (a
-  failure reaches them too), a locked temporary file renamed into place, synced, stale ones removed, the free-space
-  check, and a `downloads/` that's a symlink refused. It's served as gzipped forms are: as kept to a client that
-  accepts gzip and from `.gz`, else decompressed as it's sent. Conversions run one at a time in a process
-  (`app.state.conversions`), in the app's container like the imports' `riot` scan, which reads the same files, with the
-  reasoner's limits (`REASONER_TIMEOUT_S`, `REASONER_MAX_HEAP`, as `riot` holds the graph for RDF/XML and JSON-LD), and
-  stop if the jobs volume runs short. `riot`'s compressed output is written as it comes, on the event loop: small
-  writes to the page cache. A failure is logged, and the client gets 500 with `{"detail": …}` saying why (a limit, or
-  `riot` failing), or 503 without room; a later request tries again. `HEAD` converts nothing. Its `ETag` is weak,
-  `W/"<sha256>+<format>"` (and `+gzip`), from the source's SHA-256: a new conversion of the same file writes the same
-  triples, but not the same bytes (`riot`'s blank-node labels). As conversions live in the generation's directory, a
-  new load can't serve an earlier one's, and the next upload deletes them.
+  negotiation ([2.3](#23-iri--url-mapping)). A version in that syntax already is sent as it is; an OFN upload is its
+  Turtle (`converted.ttl`), converted if need be. Any other is a conversion, one more kind of file in `downloads/`,
+  named for its source and format (`downloads/reasoned.ttl.nt.gz`) and served as a gzipped upload is: as kept to a
+  client that accepts gzip and from `.gz`, else decompressed as it's sent. The first `GET` for it writes it, and waits
+  (seconds to minutes, once per load and format, which no load pays up front), with Jena's `riot --compress`, already in
+  the app's image, not ROBOT: ROBOT 1.9.11 writes neither JSON-LD nor N-Triples, and its OWLAPI round trip changes
+  triples, where `riot` writes the same graph in each format. It's kept as a gzipped copy is: a locked temporary file
+  renamed into place, synced, stale ones removed, the free-space check, and a `downloads/` that's a symlink refused.
+  Conversions run one at a time in a process (`app.state.conversions`), so a request that waited for another's finds it
+  written (after a failure, it tries again), in the app's container like the imports' `riot` scan, with the reasoner's
+  limits (`REASONER_TIMEOUT_S`, `REASONER_MAX_HEAP`, as `riot` holds the graph for RDF/XML and JSON-LD), and stop if the
+  jobs volume runs short. A failure is logged with the limits' values; the client gets 500 with `{"detail": …}` saying
+  why, naming a limit's setting but not its value, or 503 without room. `HEAD` converts nothing. The `ETag` is weak,
+  `W/"<sha256>+<format>"` (and `+gzip`), from the source's SHA-256: a new conversion writes the same triples, but not
+  the same bytes (`riot`'s blank-node labels). Conversions live in the generation's directory, so a new load can't serve
+  an earlier one's, and the next upload deletes them.
 - **Names:** `Content-Disposition` names the file from the last path segment of the ontology's IRI
   (`browl.download.download_name`), so Uberon's upload is `uberon.owl` and pizza's reasoned ontology
   `pizza-reasoned.ttl`; marking the reasoned one keeps it from being saved over the upload. The upload keeps the
@@ -2412,18 +2410,28 @@ its last path segment (letters, digits, `.`, `_` and `-`, else `entity`), and th
 them in `<link rel="alternate">` elements and `Link` headers; the home page names the whole ontology's downloads
 instead.
 
-- **Formats:** `browl.rdf_formats.FORMAT_SPECS` is the one table of each format's media type (`text/turtle`,
-  `application/rdf+xml`, `application/n-triples`, `application/ld+json`), suffix, and names in rdflib and `riot`, which
-  negotiation, the links and the downloads share. rdflib writes them from the fragment's N-Triples, in a thread
-  (`RDF_THREADS`, 2, at once), with the site's prefixes (the `prefix` table) that its IRIs use: each IRI takes its
-  longest namespace, as a CURIE does; JSON-LD's context leaves out the default prefix, which it can't name. Not Fuseki's
-  own writers, which give no control over prefixes and JSON-LD's context; the fragment is small, so speed isn't
-  needed.
-- **A cap of its own:** the render worker's caps (`RENDER_MAX_BYTES`, `MAX_FRAGMENT_IRIS`, `MAX_FRAGMENT_ANNOTATIONS`)
-  bound the OWLAPI's work, so they don't apply; the fragment is fetched whole, annotations included, or not at all, up
-  to `RDF_MAX_BYTES` (8 MB) of N-Triples: about 70,000 triples, which rdflib holds in about 250 MB and writes in about
-  2 s. Past it, 413 with `{"detail": …}` saying so and linking the whole ontology's download; a query that fails is
-  500. RDF 1.2 base directions (`"…"@ar--rtl`), which rdflib 7.6 can't read, get a 500 too.
+- **Written by Fuseki:** `browl.rdf_formats.FORMAT_SPECS` is the one table of each format's media type (`text/turtle`,
+  `application/rdf+xml`, `application/n-triples`, `application/ld+json`), suffix and `riot` name, which negotiation, the
+  links and the downloads share. Fuseki writes the format, with the dataset's prefixes (the upload's), from
+  `CONSTRUCT { <the fragment's N-Triples> } WHERE {}` on the generation's dataset (`FusekiClient.construct_as`): checked
+  N-Triples are valid template syntax, blank nodes included, so nothing is parsed or edited, and RDF 1.2 literals such
+  as `"…"@ar--rtl` come through, which rdflib 7.6 can't read. The fragment comes from several queries, so it can't be
+  one CONSTRUCT of the data; the empty `WHERE` needs no default graphs. A few milliseconds for a typical entity.
+- **A cap of its own,** for Fuseki's heap: the render worker's caps (`RENDER_MAX_BYTES`, `MAX_FRAGMENT_IRIS`,
+  `MAX_FRAGMENT_ANNOTATIONS`) bound the OWLAPI's work, so they don't apply; the fragment is fetched whole, annotations
+  included, or not at all, up to `RDF_MAX_BYTES` (8 MB) of N-Triples. Fuseki parses the query and builds JSON-LD and
+  RDF/XML in its heap. Measured on Fuseki 6.4 with a synthetic 8 MB fragment (about 79,000 triples: restrictions,
+  annotated axioms, labels): JSON-LD (the most) needs a heap of about 192 MB to succeed (128 MB fails), takes about 3 s,
+  and leaves up to 250 MB in use; RDF/XML needs 128 MB, Turtle 96 MB; at 4 MB, JSON-LD needs 128 MB, at 16 MB, 384 MB.
+  With the default 1 GB `FUSEKI_HEAP`, four concurrent 8 MB JSON-LD requests reached 900 MB, and eight killed Fuseki
+  (`ExitOnOutOfMemoryError`). So serializations run one at a time in a process (`app.state.rdf_serializations`), each
+  read whole before it's sent, so a slow client doesn't hold the limit or Fuseki's memory: at most about 250 MB of the
+  1 GB heap, beside the bulk queries' peak of 430–490 MiB (2.4). Fuseki refuses a query form over 25 MiB
+  (`jettyMaxFormContentSize`); form encoding at most triples a fragment's bytes, so 8 MB is under it even for text
+  that's all non-ASCII. Past the cap, 500 with `{"detail": …}` saying the entity's RDF is larger than the server serves
+  for one entity, naming `RDF_MAX_BYTES` but not its value, and a `Link` header (`rel="alternate"`) to the whole
+  ontology's download in the format, which holds the entity's triples; not 413, which is about the request, nor 206,
+  which needs a range asked for. A query that fails is 500 too.
 - **States:** "loading" (503) during a load, as pages; a 404, with `{"detail": …}` at `rdf?iri=…`, for an IRI that's
   no entity's; the ontology's IRI redirects there to the whole ontology too. A weak `ETag`, `W/"<generation>-<format>"`,
   lets a client revalidate (304 before anything is fetched), with `Cache-Control: no-cache`.
@@ -3306,7 +3314,7 @@ validated at startup (`browl/settings.py`). Lists and mappings are given as JSON
 | `RENDER_WORKERS` | `3` (P-35) | how many render workers (2.1, Isolating page work) |
 | `RENDER_WAIT_S`, `RENDER_DEADLINE_S` | `1`, `3` (P-35) | the longest a panel waits for a free render worker, and then for its render |
 | `RENDER_MAX_BYTES` | `4000000` (P-35) | the largest render input; a larger one gets the "too many axioms" note |
-| `RDF_MAX_BYTES` | `8000000` (P-65) | the most N-Triples an entity's RDF may come to; a larger one gets 413 (2.8, An entity's RDF) |
+| `RDF_MAX_BYTES` | `8000000` (P-65) | the most N-Triples an entity's RDF may come to; a larger one gets 500, naming the whole ontology's download. Bounds what Fuseki's heap holds to write it, one entity at a time (2.8, An entity's RDF) |
 | `RENDER_WORKER_HEAP` | `64m` (P-35) | each render worker's JVM heap |
 | `RENDER_WORKER_MAX_RSS` | `300m` (P-35) | a render worker whose RSS passes it is replaced after its render; workers settle at about 210–230 MB |
 | `FUSEKI_URL` | `http://fuseki:3030` | Fuseki's address on the Compose network |
@@ -3685,7 +3693,7 @@ go into this document.
 | P-57 | Fold long lists: an annotation property's many values, on the home page and entity pages, and the home page's prefixes and imports, the dropped imports never; native `<details>`, the rest in the page; home panels in two columns, the annotations alone on the right, the well-known ones first, each panel as tall as its content (2.8) | U-1, U-58 | P-16, P-17 | Done | [#283](https://github.com/jclerman/browl/issues/283) |
 | P-58 | Link `xsd:anyURI` annotation values, whitespace trimmed, as IRI values are: to an entity's page, or an `http` or `https` URL to itself; other values, and strings that only look like URLs, stay text (2.8) | U-1 | P-16, P-17 | Done | [#285](https://github.com/jclerman/browl/issues/285) |
 | P-61 | Download the served ontology from the home page, and each version its load kept (upload, an OFN upload's Turtle, the reasoned ontology), from stable URLs under the reserved prefix: streamed from disk, each also gzipped on request, a plain file's gzipped form written once per generation by its first download; listed by the API's `ontology` route (2.4, 2.8, 2.13) | U-37 | P-17, P-33 | Done | [#288](https://github.com/jclerman/browl/issues/288) |
-| P-65 | An entity's RDF by content negotiation at its URL (Turtle, RDF/XML, N-Triples, JSON-LD; HTML the default), and from an "RDF" menu of download links on its page, with `<link rel="alternate">` and `Link` headers; the page's fragment, under a cap of its own, written by rdflib; the ontology's IRI redirects to the whole ontology, converted on request by `riot` and kept gzipped per generation (2.3, 2.4, 2.8, 2.13) | U-23 | P-61, P-15 | In progress | [#301](https://github.com/jclerman/browl/issues/301) |
+| P-65 | An entity's RDF by content negotiation at its URL (Turtle, RDF/XML, N-Triples, JSON-LD; HTML the default), and from an "RDF" menu of download links on its page, with `<link rel="alternate">` and `Link` headers; the page's fragment, under a cap of its own, written by Fuseki; the ontology's IRI redirects to the whole ontology, converted on request by `riot` and kept gzipped per generation (2.3, 2.4, 2.8, 2.13) | U-23 | P-61, P-15 | In progress | [#301](https://github.com/jclerman/browl/issues/301) |
 
 ### Phase 5: Search, caching, auth
 

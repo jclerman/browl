@@ -4284,7 +4284,7 @@
         "type": "object"
       },
       "RdfFormat": {
-        "description": "An RDF format an entity's or the ontology's RDF can be had in, as its URLs' `format` parameter names it.",
+        "description": "An RDF format, as URLs' `format` parameter names it.",
         "enum": [
           "ttl",
           "rdf",
@@ -6383,7 +6383,7 @@
     },
     "/_browl/rdf": {
       "get": {
-        "description": "Return an entity's RDF, the triples its page's axioms and annotations come from, as a file to download.\n\nThey're its own triples, with the blank nodes they lead to; the axioms that list or mention it, such as\n`DisjointClasses`; symmetric axioms other entities state about it; the annotations of all these axioms; and the\ntypes of the IRIs they mention. Turtle, RDF/XML and JSON-LD use the site's prefixes. The response's\n`Content-Disposition` names the file from the IRI's fragment or last path segment. For the ontology's own IRI, the\nresponse redirects to the whole ontology's download in the format.\n\nThe `ETag` is weak, and changes with each load. A request whose `If-None-Match` matches gets 304 Not Modified.",
+        "description": "Return an entity's RDF, the triples its page's axioms and annotations come from, as a file to download.\n\nThey're its own triples, with the blank nodes they lead to; the axioms that list or mention it, such as\n`DisjointClasses`; symmetric axioms other entities state about it; the annotations of all these axioms; and the\ntypes of the IRIs they mention. Turtle, RDF/XML and JSON-LD use the ontology's prefixes. The response's\n`Content-Disposition` names the file from the IRI's fragment or last path segment. For the ontology's own IRI, the\nresponse redirects to the whole ontology's download in the format.\n\nThe `ETag` is weak, and changes with each load. A request whose `If-None-Match` matches gets 304 Not Modified.",
         "operationId": "rdf__browl_rdf_get",
         "parameters": [
           {
@@ -6428,9 +6428,6 @@
           "404": {
             "description": "No entity has the IRI; `{\"detail\": \u2026}` says so."
           },
-          "413": {
-            "description": "The entity's RDF is larger than the server serves for one entity (`RDF_MAX_BYTES`); `{\"detail\": \u2026}` says so."
-          },
           "422": {
             "content": {
               "application/json": {
@@ -6442,7 +6439,7 @@
             "description": "Validation Error"
           },
           "500": {
-            "description": "The entity's RDF couldn't be read or written; `{\"detail\": \u2026}` says so."
+            "description": "The entity's RDF couldn't be read, or is larger than the server serves for one entity (`RDF_MAX_BYTES`); `{\"detail\": \u2026}` says which. If it's too large, a `Link` header (`rel=\"alternate\"`) names the whole ontology's download, which holds it."
           },
           "503": {
             "description": "No ontology is loaded, or one is loading: the site's \"loading\" or \"not available\" page."

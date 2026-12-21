@@ -1,7 +1,6 @@
-"""The RDF formats an entity's or the ontology's RDF is served in (U-23), and the choice among them by `Accept`.
+"""The RDF formats entities' and the ontology's RDF are served in (U-23), and the choice among them by `Accept`.
 
-One table, `FORMAT_SPECS`, gives each format's media type, file suffix and its names in rdflib and Jena's `riot`, so
-content negotiation, the pages' links and the downloads agree (DESIGN.md §2.8, RDF).
+One table, `FORMAT_SPECS`, so content negotiation, the pages' links and the downloads agree (DESIGN.md §2.8, RDF).
 """
 
 from dataclasses import dataclass
@@ -11,14 +10,15 @@ from python_multipart.multipart import parse_options_header
 
 from browl.documented import Documented
 from browl.enums import FileSyntax
+from browl.tabs import with_query
 from browl.upload import STORED_SUFFIXES
 
 HTML_MEDIA_TYPE = "text/html"
-"""The media type of the pages, which content negotiation prefers when `Accept` ranks it as high as any RDF format."""
+"""The pages' media type, which content negotiation chooses unless `Accept` ranks an RDF format higher."""
 
 
 class RdfFormat(Documented, StrEnum):
-    """An RDF format an entity's or the ontology's RDF can be had in, as its URLs' `format` parameter names it.
+    """An RDF format, as URLs' `format` parameter names it.
 
     Attributes:
         TURTLE: Turtle, `text/turtle`.
@@ -35,65 +35,48 @@ class RdfFormat(Documented, StrEnum):
 
 @dataclass(frozen=True)
 class FormatSpec:
-    """What an RDF format is called, and how it's served and written.
-
-    Attributes:
-        label: Its name, as the pages show it.
-        media_type: Its media type, as registered.
-        suffix: The suffix of a file in it: a stored file's, for the syntaxes an upload can be in.
-        rdflib_name: rdflib's name for it, to serialize an entity's triples.
-        riot_name: Jena `riot`'s name for it, to convert the ontology.
-        syntax: The upload syntax it is, if it's one.
-    """
+    """An RDF format's name on the pages, media type, file suffix, name in Jena's `riot`, and upload syntax if any."""
 
     label: str
     media_type: str
     suffix: str
-    rdflib_name: str
     riot_name: str
     syntax: FileSyntax | None = None
 
 
 FORMAT_SPECS = {
     RdfFormat.TURTLE: FormatSpec(
-        "Turtle", "text/turtle", STORED_SUFFIXES[FileSyntax.TURTLE], "turtle", "turtle", FileSyntax.TURTLE
+        "Turtle", "text/turtle", STORED_SUFFIXES[FileSyntax.TURTLE], "turtle", FileSyntax.TURTLE
     ),
     RdfFormat.RDF_XML: FormatSpec(
-        "RDF/XML", "application/rdf+xml", STORED_SUFFIXES[FileSyntax.RDF_XML], "xml", "rdfxml", FileSyntax.RDF_XML
+        "RDF/XML", "application/rdf+xml", STORED_SUFFIXES[FileSyntax.RDF_XML], "rdfxml", FileSyntax.RDF_XML
     ),
-    RdfFormat.N_TRIPLES: FormatSpec("N-Triples", "application/n-triples", ".nt", "nt", "nt"),
-    RdfFormat.JSON_LD: FormatSpec("JSON-LD", "application/ld+json", ".jsonld", "json-ld", "jsonld"),
+    RdfFormat.N_TRIPLES: FormatSpec("N-Triples", "application/n-triples", ".nt", "nt"),
+    RdfFormat.JSON_LD: FormatSpec("JSON-LD", "application/ld+json", ".jsonld", "jsonld"),
 }
-"""Each RDF format's spec, in the order the pages list them: Turtle first, and first among equals in negotiation."""
+"""Each format's spec, in the order the pages list them: Turtle first, and first among equals in negotiation."""
 
 
 @dataclass(frozen=True)
 class Alternate:
-    """A link to an RDF form of a page's subject, for its RDF menu, `<link rel="alternate">` and `Link` header.
-
-    Attributes:
-        format: The format.
-        label: The format's name (`FormatSpec.label`).
-        media_type: The format's media type.
-        href: The root-relative link.
-    """
+    """A link to a page's subject's RDF in a format: in its RDF menu, `<link rel="alternate">` and `Link` header."""
 
     format: RdfFormat
-    label: str
-    media_type: str
     href: str
 
+    @property
+    def spec(self) -> FormatSpec:
+        """The format's spec."""
+        return FORMAT_SPECS[self.format]
 
-def alternates(href: str, separator: str = "?") -> list[Alternate]:
-    """Return a link to each format: `href` with its `format` parameter, joined with `separator` (`?` or `&`).
 
-    >>> [each.href for each in alternates("/x", "?")][:2]
-    ['/x?format=ttl', '/x?format=rdf']
+def alternates(url: str) -> list[Alternate]:
+    """Return a link to each format: the URL with its `format` parameter.
+
+    >>> [each.href for each in alternates("/x?iri=a")][:2]
+    ['/x?iri=a&format=ttl', '/x?iri=a&format=rdf']
     """
-    return [
-        Alternate(format_, spec.label, spec.media_type, f"{href}{separator}format={format_}")
-        for format_, spec in FORMAT_SPECS.items()
-    ]
+    return [Alternate(format_, with_query(url, [("format", format_)])) for format_ in FORMAT_SPECS]
 
 
 def link_header(links: list[Alternate]) -> str:
@@ -102,7 +85,7 @@ def link_header(links: list[Alternate]) -> str:
     >>> link_header(alternates("/x")[:1])
     '</x?format=ttl>; rel="alternate"; type="text/turtle"'
     """
-    return ", ".join(f'<{link.href}>; rel="alternate"; type="{link.media_type}"' for link in links)
+    return ", ".join(f'<{link.href}>; rel="alternate"; type="{link.spec.media_type}"' for link in links)
 
 
 def negotiate(accept: str | None) -> RdfFormat | None:
@@ -128,21 +111,10 @@ def negotiate(accept: str | None) -> RdfFormat | None:
             continue
         if media_range.count("/") == 1 and 0 <= quality <= 1:
             ranges.setdefault(media_range, quality)  # the first of repeated ranges
-    if not ranges:
-        return None
 
     def quality_of(media_type: str) -> float:
         kind = media_type.partition("/")[0]
-        for media_range in (media_type, f"{kind}/*", "*/*"):
-            if media_range in ranges:
-                return ranges[media_range]
-        return 0.0
+        return next((ranges[each] for each in (media_type, f"{kind}/*", "*/*") if each in ranges), 0.0)
 
-    html = quality_of(HTML_MEDIA_TYPE)
     best = max(FORMAT_SPECS, key=lambda format_: quality_of(FORMAT_SPECS[format_].media_type))  # the first of equals
-    return best if quality_of(FORMAT_SPECS[best].media_type) > html else None
-
-
-def format_of(syntax: FileSyntax) -> RdfFormat | None:
-    """Return the RDF format a stored file's syntax is; None for OWL Functional Syntax, which isn't RDF."""
-    return next((format_ for format_, spec in FORMAT_SPECS.items() if spec.syntax is syntax), None)
+    return best if quality_of(FORMAT_SPECS[best].media_type) > quality_of(HTML_MEDIA_TYPE) else None

@@ -12,7 +12,7 @@ import string
 import sys
 import tempfile
 import zlib
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from email.utils import formatdate
 from enum import StrEnum
@@ -81,7 +81,8 @@ GZIP_MEDIA_TYPE = "application/gzip"
 """The media type of a version's gzipped form (`.gz`)."""
 
 CACHE_DIR = "downloads"
-"""The directory, in a generation's uploads directory, that holds its plain files' gzipped forms, once written."""
+"""The directory, in a generation's uploads directory, that holds its plain files' gzipped forms and its conversions
+(`_convert`), once written."""
 
 COMPRESS_LEVEL = 6
 """gzip's level for a plain file's gzipped form: gzip's default. Fixed, so a file always compresses to the bytes its
@@ -108,7 +109,7 @@ STREAM_RETRY_AFTER_S = 30
 """The `Retry-After` of a download refused because `MAX_DOWNLOAD_STREAMS` are streamed already, in seconds."""
 
 PART_SUFFIX = ".part"
-"""The suffix of a gzipped copy's temporary file, while it's written (`_write_copy`)."""
+"""The suffix of a gzipped copy's or a conversion's temporary file, while it's written (`_open_part`)."""
 
 DEFAULT_STEM = "ontology"
 """A download's name without its suffixes when the ontology's IRI doesn't give one (`download_name`)."""
@@ -128,8 +129,7 @@ _CONDITIONS = StaticFiles(check_dir=False)
 (`StaticFiles.is_not_modified`)."""
 
 _writes: dict[Path, "_Write"] = {}
-"""The gzipped copies and conversions a request in this process is writing, by path (`_single_writer`): one writer
-per file."""
+"""The gzipped copies a request in this process is writing, by path (`_copy`): one writer per copy."""
 
 
 class DownloadVersion(Documented, StrEnum):
@@ -156,25 +156,36 @@ class OntologyFile:
         version: Which version it is; never `DownloadVersion.SERVED`, which names one of the others.
         path: Where it is, on the jobs volume.
         syntax: Its syntax.
-        gzipped: Whether it's stored gzipped, as only an upload can be.
-        stat: Its `os.stat` result, so a response's length is the size the home page showed.
+        gzipped: Whether it's stored gzipped, as only an upload or a conversion can be.
+        stat: Its `os.stat` result, so a response's length is the size the home page showed; None for a conversion
+            not yet written, which only `HEAD` gets (`_written`).
         name: The name its plain form is downloaded as (`download_name`); its gzipped form's adds `.gz`.
         sha256: The SHA-256 of its plain form, in hex: of the file, or of a gzipped one's decompressed content; None if
             the job state given isn't its load's (`_recorded`), or has no hash for it (`browl.jobs._recover`).
         gzip_sha256: A gzipped file's SHA-256, of the file as stored; None for a plain file, or as for `sha256`.
         single_gzip_member: Whether its load recorded it as gzipped in one member (`JobContext.single_gzip_member`),
             so it may be sent as stored with `Content-Encoding: gzip`.
+        format: The RDF format of a conversion (`_convert`): the version in a format its file isn't in, kept gzipped,
+            in one member, in `downloads/`. Its `syntax` and `sha256` are its source's.
+        source: A conversion's source: the version's file, or an OWL Functional Syntax upload's Turtle.
     """
 
     version: DownloadVersion
     path: Path
     syntax: FileSyntax
     gzipped: bool
-    stat: os.stat_result
+    stat: os.stat_result | None
     name: str
     sha256: str | None = None
     gzip_sha256: str | None = None
     single_gzip_member: bool = False
+    format: RdfFormat | None = None
+    source: "OntologyFile | None" = None
+
+    @property
+    def media_type(self) -> str:
+        """Its plain form's media type."""
+        return MEDIA_TYPES[self.syntax] if self.format is None else FORMAT_SPECS[self.format].media_type
 
 
 Sha256Hex = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
@@ -216,40 +227,8 @@ class Download:
     gzip_sha256: Sha256Hex | None
 
 
-@dataclass(frozen=True)
-class Conversion:
-    """A version of the ontology in an RDF format other than its file's, which `riot` converts it to (`_convert`).
-
-    Attributes:
-        source: The file converted: the version's, or an OWL Functional Syntax upload's Turtle.
-        format: The format.
-        cache: Where its conversion is kept, gzipped, once written: in the generation's `downloads/` directory.
-        name: The name it's downloaded as; gzipped, it adds `.gz`.
-    """
-
-    source: OntologyFile
-    format: RdfFormat
-    cache: Path
-    name: str
-
-
 class DownloadNotFoundError(Exception):
     """A version doesn't exist for the ready generation, or its file is gone; the message says which."""
-
-
-class ConversionError(Exception):
-    """A version couldn't be converted to an RDF format (`_convert`).
-
-    Args:
-        detail: Why, for the client.
-        status_code: The response's status.
-    """
-
-    def __init__(self, detail: str, status_code: int = status.HTTP_500_INTERNAL_SERVER_ERROR) -> None:
-        """Say why, and with which status."""
-        super().__init__(detail)
-        self.detail = detail
-        self.status_code = status_code
 
 
 router = APIRouter(prefix=f"/{DOWNLOAD_PATH}", tags=["Download"])
@@ -502,14 +481,20 @@ async def read_downloads(request: Request, meta: Meta, state: JobState) -> tuple
                 gzip_href=link + GZIP_SUFFIX,
                 name=file.name,
                 syntax=str(file.syntax),
-                media_type=MEDIA_TYPES[file.syntax],
+                media_type=file.media_type,
                 gzipped=file.gzipped,
-                size=file.stat.st_size,
+                size=_size(file),
                 sha256=file.sha256,
                 gzip_sha256=file.gzip_sha256,
             )
         )
     return tuple(downloads)
+
+
+def _size(file: OntologyFile) -> int:
+    """Return a file's size, if it isn't a conversion, whose `stat` may be None."""
+    assert file.stat is not None
+    return file.stat.st_size
 
 
 def download_path(prefix: str, version: DownloadVersion, gzipped: bool = False) -> str:
@@ -601,13 +586,11 @@ async def download_gzipped(request: Request, version: VersionParameter, format_:
 
     With `format`, the version is converted to that RDF format, unless it's in it already, as for the plain route.
     """
-    found, meta = await _find(request, version, format_)
-    if isinstance(found, Conversion):
-        return await _converted(request, meta, found, gzip_route=True)
-    file = found
-    headers = _gzip_headers(meta, file, as_stored=file.gzipped)
+    file, meta = await _find(request, version, format_)
+    headers = _validators(meta, file, gzipped=True, as_stored=file.gzipped)
     if (unchanged := not_modified(request, headers)) is not None:
         return unchanged
+    file = await _written(request, file)
     headers["Content-Disposition"] = _disposition(file.name + GZIP_SUFFIX)
     return await _gzipped(request, file, file.gzipped, headers, GZIP_MEDIA_TYPE)
 
@@ -639,19 +622,17 @@ async def download(request: Request, version: VersionParameter, format_: FormatP
     format, and `+gzip` sent gzipped, as it names the same triples, not the same bytes, from load to load. A version
     already in the format is sent as without it.
     """
-    found, meta = await _find(request, version, format_)
-    if isinstance(found, Conversion):
-        return await _converted(request, meta, found, gzip_route=False)
-    file = found
+    file, meta = await _find(request, version, format_)
     gzipped = accepts_gzip(request.headers.get("Accept-Encoding"))
     # Only a single member: many HTTP clients decode only the first, without an error.
     as_stored = file.single_gzip_member
-    headers = _gzip_headers(meta, file, as_stored) if gzipped else _headers(meta, file.sha256)
+    headers = _validators(meta, file, gzipped=gzipped, as_stored=as_stored)
     headers["Vary"] = "Accept-Encoding"
     if (unchanged := not_modified(request, headers)) is not None:
         return unchanged
+    file = await _written(request, file)
     headers["Content-Disposition"] = _disposition(file.name)
-    media_type = MEDIA_TYPES[file.syntax]
+    media_type = file.media_type
     if gzipped:
         headers["Content-Encoding"] = "gzip"
         return await _gzipped(request, file, as_stored, headers, media_type)
@@ -660,13 +641,11 @@ async def download(request: Request, version: VersionParameter, format_: FormatP
     return FileResponse(file.path, headers=headers, media_type=media_type, stat_result=file.stat)
 
 
-async def _find(
-    request: Request, name: str, format_: RdfFormat | None = None
-) -> tuple[OntologyFile | Conversion, Meta]:
+async def _find(request: Request, name: str, format_: RdfFormat | None = None) -> tuple[OntologyFile, Meta]:
     """Return a version's file of the ready generation's load, or its conversion to `format_`, and the `meta` row.
 
     A version in `format_` already is its file; an OWL Functional Syntax upload is its Turtle (`uploaded-turtle`),
-    converted if it's another format.
+    converted if it's another format. A conversion is found whether or not it's written yet (`_written`).
 
     Raises:
         HTTPException: 404, the name isn't a version, or the version doesn't exist for the load, or its file is gone.
@@ -685,24 +664,24 @@ async def _find(
     settings: Settings = request.app.state.settings
     try:
         file = await anyio.to_thread.run_sync(find_file, settings.data_dir, meta, version, state)
-        if format_ is None or FORMAT_SPECS[format_].syntax is file.syntax:
-            return file, meta
-        if file.syntax is FileSyntax.OFN:
+        if format_ is not None and file.syntax is FileSyntax.OFN:
             turtle = DownloadVersion.UPLOADED_TURTLE
             file = await anyio.to_thread.run_sync(find_file, settings.data_dir, meta, turtle, state)
-            if FORMAT_SPECS[format_].syntax is file.syntax:
-                return file, meta
     except DownloadNotFoundError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from None
+    if format_ is None or FORMAT_SPECS[format_].syntax is file.syntax:
+        return file, meta
     cache = file.path.parent / CACHE_DIR / f"{plain_path(file.path).name}{FORMAT_SPECS[format_].suffix}{GZIP_SUFFIX}"
+    stat = await anyio.to_thread.run_sync(_cached, settings.data_dir, cache)
     name = download_name(meta.ontology_iri, file.syntax, file.version, format_)
-    return Conversion(file, format_, cache, name), meta
+    conversion = replace(
+        file, path=cache, gzipped=True, stat=stat, name=name, gzip_sha256=None, single_gzip_member=True
+    )
+    return replace(conversion, format=format_, source=file), meta
 
 
 def _headers(meta: Meta, sha256: str | None, suffix: str = "", *, weak: bool = False) -> dict[str, str]:
     """Return a response's validators and caching, given the hash its bytes are, or are made from, with a `suffix`.
-
-    A `weak` `ETag` names what the bytes say, not the bytes: a conversion's, whose output differs from run to run.
 
     Raises:
         NotCurrentError: There's no hash (`OntologyFile.sha256`): for a moment when another job has started since the
@@ -722,9 +701,17 @@ def _headers(meta: Meta, sha256: str | None, suffix: str = "", *, weak: bool = F
     return headers
 
 
-def _gzip_headers(meta: Meta, file: OntologyFile, as_stored: bool) -> dict[str, str]:
-    """Return the validators of a version sent gzipped: of a gzipped upload `as_stored`, else of browl's compression."""
-    return _headers(meta, file.gzip_sha256) if as_stored else _headers(meta, file.sha256, GZIP_ETAG_SUFFIX)
+def _validators(meta: Meta, file: OntologyFile, *, gzipped: bool, as_stored: bool) -> dict[str, str]:
+    """Return the validators of a version, sent `gzipped` or not, and if gzipped, as stored or as browl compresses it.
+
+    A conversion's are weak, from its source's SHA-256 and its format, as it names the same triples, not the same
+    bytes, from load to load.
+    """
+    if file.format is not None:
+        return _headers(meta, file.sha256, f"+{file.format}{GZIP_ETAG_SUFFIX if gzipped else ''}", weak=True)
+    if gzipped:
+        return _headers(meta, file.gzip_sha256) if as_stored else _headers(meta, file.sha256, GZIP_ETAG_SUFFIX)
+    return _headers(meta, file.sha256)
 
 
 def not_modified(request: Request, headers: dict[str, str]) -> Response | None:
@@ -752,6 +739,8 @@ async def _gzipped(
     If the copy isn't kept, as without room for it, the version is compressed as it's sent, as it is for `HEAD`, which
     writes nothing.
     """
+    if as_stored and file.stat is None:  # a conversion not yet written, for `HEAD` (`_written`)
+        return _StreamedResponse(functools.partial(open_file, file.path), _gone(file.version), headers, media_type)
     if as_stored:
         return FileResponse(file.path, headers=headers, media_type=media_type, stat_result=file.stat)
     cache = file.path.parent / CACHE_DIR / f"{plain_path(file.path).name}{GZIP_SUFFIX}"
@@ -766,53 +755,32 @@ async def _gzipped(
     return _StreamedResponse(functools.partial(_Compressor, file.path), _gone(file.version), headers, media_type)
 
 
-async def _converted(request: Request, meta: Meta, conversion: Conversion, *, gzip_route: bool) -> Response:
-    """Return a version converted to an RDF format: its conversion, written first if it isn't yet (`_convert`).
-
-    It's sent as kept, gzipped, from the `.gz` route, or with `Content-Encoding: gzip` to a client that accepts gzip;
-    else decompressed as it's sent. `HEAD` converts nothing: until the conversion is written, it gets the headers
-    without a `Content-Length`.
-    """
-    spec = FORMAT_SPECS[conversion.format]
-    gzipped = gzip_route or accepts_gzip(request.headers.get("Accept-Encoding"))
-    suffix = f"+{conversion.format}{GZIP_ETAG_SUFFIX if gzipped else ''}"
-    headers = _headers(meta, conversion.source.sha256, suffix, weak=True)
-    if not gzip_route:
-        headers["Vary"] = "Accept-Encoding"
-    if (unchanged := not_modified(request, headers)) is not None:
-        return unchanged
-    headers["Content-Disposition"] = _disposition(conversion.name + (GZIP_SUFFIX if gzip_route else ""))
-    media_type = GZIP_MEDIA_TYPE if gzip_route else spec.media_type
-    if gzipped and not gzip_route:
-        headers["Content-Encoding"] = "gzip"
-    gone = _gone(conversion.source.version)
-    settings: Settings = request.app.state.settings
-    stat = await anyio.to_thread.run_sync(_cached, settings.data_dir, conversion.cache)
-    if stat is None:
-        if request.method == "HEAD":
-            return _StreamedResponse(functools.partial(open_file, conversion.cache), gone, headers, media_type)
-        try:
-            stat = await _single_writer(conversion.cache, functools.partial(_convert, request, conversion))
-        except ConversionError as error:
-            return JSONResponse({"detail": error.detail}, error.status_code)
-    if gzipped:
-        return FileResponse(conversion.cache, headers=headers, media_type=media_type, stat_result=stat)
-    return _StreamedResponse(functools.partial(open_file, conversion.cache), gone, headers, media_type)
-
-
-async def _convert(request: Request, conversion: Conversion) -> os.stat_result:
-    """Convert a version to an RDF format with Jena's `riot`, gzipped, to a temporary file renamed into place.
-
-    Conversions run one at a time in a process (`app.state.conversions`), with the reasoner's time and heap limits
-    (`REASONER_TIMEOUT_S`, `REASONER_MAX_HEAP`), and stop if the jobs volume runs short of space. Each temporary file
-    another writer left as it was killed is removed first (`_remove_stale`). A failure is logged.
+async def _written(request: Request, file: OntologyFile) -> OntologyFile:
+    """Return a version's file, converted first if it's a conversion not yet written (`_convert`), unless for `HEAD`.
 
     Raises:
-        ConversionError: It isn't kept: its directory is a symlink, the jobs volume hasn't room for it, or `riot`
-            failed or hit a limit.
+        HTTPException: The conversion failed.
     """
+    if file.source is None or file.stat is not None or request.method == "HEAD":
+        return file
+    return replace(file, stat=await _convert(request, file))
+
+
+async def _convert(request: Request, file: OntologyFile) -> os.stat_result:
+    """Write a conversion (`OntologyFile.format`) with Jena's `riot`, gzipped, as a gzipped copy is (`_write_copy`).
+
+    Conversions run one at a time in a process (`app.state.conversions`), so a request that waited for another's of
+    the same file finds it written, or tries again if it failed. They have the reasoner's limits
+    (`REASONER_TIMEOUT_S`, `REASONER_MAX_HEAP`), and stop if the jobs volume runs short of space. A failure is logged,
+    with the limits' values; the client's detail names the settings, not their values.
+
+    Raises:
+        HTTPException: It isn't kept: 503 if the jobs volume hasn't room for it, or its directory is a symlink; else
+            500, as `riot` failed or hit a limit, or the file couldn't be written.
+    """
+    assert file.source is not None and file.format is not None  # a conversion
     settings: Settings = request.app.state.settings
-    source, spec = conversion.source, FORMAT_SPECS[conversion.format]
+    source, spec = file.source, FORMAT_SPECS[file.format]
     command = [
         str(settings.jena_home / "bin" / "riot"),
         f"--syntax={SYNTAX_NAMES[source.syntax]}",
@@ -821,87 +789,58 @@ async def _convert(request: Request, conversion: Conversion) -> os.stat_result:
         str(source.path),
     ]
     async with request.app.state.conversions:
-        part = await anyio.to_thread.run_sync(_open_part, conversion.cache, source.stat.st_size)
-
-        def write(chunk: bytes) -> None:
-            part.write(chunk)
-
+        # Written meanwhile by the request this one waited for, if that one succeeded.
+        if (stat := await anyio.to_thread.run_sync(_cached, settings.data_dir, file.path)) is not None:
+            return stat
         try:
-            # Written as it comes, on the event loop: `riot` compresses it, and the page cache takes it at once.
-            completed = await run_process(
-                command,
-                timeout_s=settings.reasoner_timeout_s,
-                watch=[conversion.cache.parent],
-                on_stdout=write,
-                env={"JVM_ARGS": f"-Xmx{settings.reasoner_max_heap} -XX:+ExitOnOutOfMemoryError"},
-                name="riot",
-            )
-            if (reason := _conversion_failure(completed, settings)) is not None:
-                logger.error("Couldn't convert %s to %s: %s", source.path, spec.label, reason)
-                raise ConversionError(f"The ontology couldn't be converted to {spec.label}: {reason}.")
-            return await anyio.to_thread.run_sync(_place, part, conversion.cache)
-        finally:
-            await anyio.to_thread.run_sync(_discard, part)
+            part = await anyio.to_thread.run_sync(_open_part, file.path, _size(source))
+            if part is None:
+                raise HTTPException(
+                    status.HTTP_503_SERVICE_UNAVAILABLE, "The server hasn't room to convert the ontology just now."
+                )
+
+            def write(chunk: bytes) -> None:
+                part.write(chunk)
+
+            try:
+                # Written as it comes, on the event loop: `riot` compresses it, and the page cache takes it at once.
+                completed = await run_process(
+                    command,
+                    timeout_s=settings.reasoner_timeout_s,
+                    watch=[file.path.parent],
+                    on_stdout=write,
+                    env={"JVM_ARGS": f"-Xmx{settings.reasoner_max_heap} -XX:+ExitOnOutOfMemoryError"},
+                    name="riot",
+                )
+                if (reason := _conversion_failure(completed)) is not None:
+                    logger.error(
+                        "Couldn't convert %s to %s: %s (REASONER_TIMEOUT_S=%s, REASONER_MAX_HEAP=%s)",
+                        source.path,
+                        spec.label,
+                        reason,
+                        settings.reasoner_timeout_s,
+                        settings.reasoner_max_heap,
+                    )
+                    raise HTTPException(
+                        status.HTTP_500_INTERNAL_SERVER_ERROR,
+                        f"The ontology couldn't be converted to {spec.label}: {reason}.",
+                    )
+                return await anyio.to_thread.run_sync(_place, part, file.path)
+            finally:
+                await anyio.to_thread.run_sync(_discard, part)
+        except OSError as error:
+            logger.exception("Couldn't write %s", file.path)
+            raise HTTPException(
+                status.HTTP_500_INTERNAL_SERVER_ERROR, "The server couldn't convert the ontology."
+            ) from error
 
 
-def _open_part(cache: Path, size: int) -> IO[bytes]:
-    """Open a conversion's temporary file, locked, beside where it's kept, once there's room for `size` bytes.
-
-    Raises:
-        ConversionError: Its directory is a symlink, or the jobs volume hasn't room besides the upload's margin, or the
-            file couldn't be made.
-    """
-    try:
-        cache.parent.mkdir(exist_ok=True)
-        if not _is_directory(cache.parent):
-            logger.warning("Not converting to %s: %s isn't a directory", cache, cache.parent)
-            raise ConversionError("The server can't keep a conversion of the ontology.")
-        _remove_stale(cache.parent)
-        if free_bytes(cache.parent) - FREE_SPACE_MARGIN_BYTES < size:
-            logger.warning("Not converting to %s: the jobs volume is short of space", cache)
-            raise ConversionError(
-                "The server hasn't room to convert the ontology just now.", status.HTTP_503_SERVICE_UNAVAILABLE
-            )
-        part = tempfile.NamedTemporaryFile(  # noqa: SIM115 -- closed by `_discard`
-            dir=cache.parent, prefix=f".{cache.name}.", suffix=PART_SUFFIX, delete=False
-        )
-    except OSError as error:
-        logger.exception("Couldn't start writing %s", cache)
-        raise ConversionError("The server couldn't convert the ontology.") from error
-    fcntl.flock(part, fcntl.LOCK_EX)  # held until it's closed (`_remove_stale`)
-    return part
-
-
-def _place(part: IO[bytes], cache: Path) -> os.stat_result:
-    """Put a conversion's temporary file in place, synced, and return its `stat` result.
-
-    Raises:
-        ConversionError: It couldn't be written, as on a full disk.
-    """
-    try:
-        part.flush()
-        stat = os.fstat(part.fileno())
-        replace_durably(Path(part.name), cache)
-    except OSError as error:
-        logger.exception("Couldn't write %s", cache)
-        raise ConversionError("The server couldn't keep the ontology's conversion.") from error
-    logger.info("Wrote %s", cache)
-    return stat
-
-
-def _discard(part: IO[bytes]) -> None:
-    """Close a conversion's temporary file, and remove it unless it was put in place."""
-    part.close()
-    with contextlib.suppress(FileNotFoundError):
-        os.unlink(part.name)
-
-
-def _conversion_failure(completed: Completed, settings: Settings) -> str | None:
-    """Return why `riot` failed to convert a version, for the client and the log; None if it didn't."""
-    if reason := completed.limit_reason("converting", f"REASONER_TIMEOUT_S ({settings.reasoner_timeout_s} s)"):
+def _conversion_failure(completed: Completed) -> str | None:
+    """Return why `riot` failed to convert a version, naming any limit's setting; None if it didn't."""
+    if reason := completed.limit_reason("converting", "REASONER_TIMEOUT_S"):
         return reason
     if completed.status == OUT_OF_MEMORY_STATUS and any(OUT_OF_MEMORY in line for line in completed.tail):
-        return f"memory limit: converting needed more than REASONER_MAX_HEAP ({settings.reasoner_max_heap})"
+        return "memory limit: converting needed more than REASONER_MAX_HEAP"
     if completed.status == KILLED_STATUS:
         return "killed: converting most likely ran out of memory: the app container's or the host's"
     if not completed.ok:
@@ -911,7 +850,7 @@ def _conversion_failure(completed: Completed, settings: Settings) -> str | None:
 
 
 def _cached(data_dir: Path, cache: Path) -> os.stat_result | None:
-    """Return a gzipped copy's `lstat` result if it's written, in a `downloads/` directory that isn't a symlink."""
+    """Return a kept file's `lstat` result if it's written, in a `downloads/` directory that isn't a symlink."""
     try:
         return check_job_file(data_dir, cache) if _is_directory(cache.parent) else None
     except StageError:
@@ -920,58 +859,35 @@ def _cached(data_dir: Path, cache: Path) -> os.stat_result | None:
 
 @dataclass
 class _Write:
-    """A gzipped copy or a conversion being written by a request (`_single_writer`).
+    """A gzipped copy being written by a request (`_copy`).
 
     Attributes:
         done: Set once it's in place, or given up.
         stat: Its `stat` result once it's in place; None until then, or if it's given up.
-        failure: Why a conversion failed, if it did, for the requests that waited for it.
     """
 
     done: anyio.Event = field(default_factory=anyio.Event)
     stat: os.stat_result | None = None
-    failure: ConversionError | None = None
-
-
-async def _single_writer(cache: Path, write: Callable[[], Awaitable[os.stat_result | None]]) -> os.stat_result | None:
-    """Write a file to keep (`write`), or wait for the request writing it; return its `stat` result.
-
-    One request in a process writes a file; others that come meanwhile wait for it. Each gets None if it isn't kept.
-
-    Raises:
-        ConversionError: A conversion failed; requests that waited get the error too.
-        OSError: As `write` raises it; requests that waited get None.
-    """
-    if (pending := _writes.get(cache)) is not None:
-        await pending.done.wait()
-        if pending.failure is not None:
-            raise ConversionError(pending.failure.detail, pending.failure.status_code)
-        return pending.stat
-    pending = _writes[cache] = _Write()
-    try:
-        pending.stat = await write()
-    except ConversionError as error:
-        pending.failure = error
-        raise
-    finally:
-        del _writes[cache]
-        pending.done.set()
-    return pending.stat
 
 
 async def _copy(limiter: anyio.CapacityLimiter, file: OntologyFile, cache: Path) -> os.stat_result | None:
     """Write a file's gzipped copy (`_write_copy`), or wait for the request writing it; return its `stat` result.
 
-    Each request gets None if it isn't kept.
+    One request in a process writes a copy; others that come meanwhile wait for it. Each gets None if it isn't kept.
 
     Raises:
         OSError: The file couldn't be opened, as for `_write_copy`; requests that waited get None.
     """
-
-    async def write() -> os.stat_result | None:
-        return await anyio.to_thread.run_sync(_write_copy, file.path, file.stat.st_size, cache, limiter=limiter)
-
-    return await _single_writer(cache, write)
+    if (write := _writes.get(cache)) is not None:
+        await write.done.wait()
+        return write.stat
+    write = _writes[cache] = _Write()
+    try:
+        write.stat = await anyio.to_thread.run_sync(_write_copy, file.path, _size(file), cache, limiter=limiter)
+    finally:
+        del _writes[cache]
+        write.done.set()
+    return write.stat
 
 
 def _write_copy(source: Path, size: int, cache: Path) -> os.stat_result | None:
@@ -986,32 +902,67 @@ def _write_copy(source: Path, size: int, cache: Path) -> os.stat_result | None:
     """
     with contextlib.closing(_Compressor(source)) as stream:
         try:
-            cache.parent.mkdir(exist_ok=True)
-            if not _is_directory(cache.parent):
-                logger.warning("Not keeping %s: %s isn't a directory", cache, cache.parent)
+            part = _open_part(cache, size)
+            if part is None:
                 return None
-            _remove_stale(cache.parent)
-            if free_bytes(cache.parent) - FREE_SPACE_MARGIN_BYTES < size:
-                logger.warning("Not keeping %s: the jobs volume is short of space", cache)
-                return None
-            with tempfile.NamedTemporaryFile(
-                dir=cache.parent, prefix=f".{cache.name}.", suffix=PART_SUFFIX, delete_on_close=False
-            ) as temp:
-                fcntl.flock(temp, fcntl.LOCK_EX)  # held until it's closed, renamed (`_remove_stale`)
+            try:
                 while chunk := stream.read(CHUNK_BYTES):
-                    temp.write(chunk)
-                temp.flush()
-                stat = os.fstat(temp.fileno())
-                replace_durably(Path(temp.name), cache)
+                    part.write(chunk)
+                return _place(part, cache)
+            finally:
+                _discard(part)
         except OSError:
             logger.exception("Couldn't write %s", cache)
             return None
+
+
+def _open_part(cache: Path, size: int) -> IO[bytes] | None:
+    """Open the temporary file of a file to keep in `downloads/`, locked, beside where it's kept (`_place`).
+
+    Return None if it isn't kept, which is logged: its directory is a symlink, or the jobs volume hasn't room for
+    `size` bytes besides the upload's margin. Each temporary file another writer left as it was killed is removed first
+    (`_remove_stale`).
+
+    Raises:
+        OSError: The file couldn't be made.
+    """
+    cache.parent.mkdir(exist_ok=True)
+    if not _is_directory(cache.parent):
+        logger.warning("Not keeping %s: %s isn't a directory", cache, cache.parent)
+        return None
+    _remove_stale(cache.parent)
+    if free_bytes(cache.parent) - FREE_SPACE_MARGIN_BYTES < size:
+        logger.warning("Not keeping %s: the jobs volume is short of space", cache)
+        return None
+    part = tempfile.NamedTemporaryFile(  # noqa: SIM115 -- closed by `_discard`
+        dir=cache.parent, prefix=f".{cache.name}.", suffix=PART_SUFFIX, delete=False
+    )
+    fcntl.flock(part, fcntl.LOCK_EX)  # held until it's closed (`_remove_stale`)
+    return part
+
+
+def _place(part: IO[bytes], cache: Path) -> os.stat_result:
+    """Put a temporary file (`_open_part`) in place, synced, and return its `stat` result.
+
+    Raises:
+        OSError: It couldn't be written, as on a full disk.
+    """
+    part.flush()
+    stat = os.fstat(part.fileno())
+    replace_durably(Path(part.name), cache)
     logger.info("Wrote %s", cache)
     return stat
 
 
+def _discard(part: IO[bytes]) -> None:
+    """Close a temporary file (`_open_part`), and remove it unless it was put in place."""
+    part.close()
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(part.name)
+
+
 def _remove_stale(directory: Path) -> None:
-    """Remove each temporary file of a gzipped copy that no writer holds locked: one a writer left as it was killed."""
+    """Remove each temporary file (`_open_part`) that no writer holds locked: one a writer left as it was killed."""
     for path in directory.glob(f".*{PART_SUFFIX}"):
         try:
             with open(os.open(path, OPEN_FLAGS), "rb") as file:
