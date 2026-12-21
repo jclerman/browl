@@ -4540,7 +4540,7 @@ class PngColors(TypedDict):
 
     Attributes:
         red: How many of the rectangle's pixels are red: their red over 150, and over 60 more than their green and
-            their blue, each from 0 to 255. 0 if none is.
+            their blue, each from 0 to 255.
         darkest: The color of its darkest pixel, the one whose red, green and blue add up to least, as `[r, g, b]`,
             each from 0 to 255.
     """
