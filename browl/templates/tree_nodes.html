@@ -42,8 +42,8 @@
 
 {# A node, or in the hierarchy column, a reference to one drawn elsewhere in it, which links to its page; marked if it's
    to the page's entity, whose own node is marked as the page's. A node's line is a row, which sticks to the top,
-   stacked by its depth (`--tree-depth`), while its children scroll past (`browl.css`). An individual's type is open above it even if it
-   has no subclasses (`browl.hierarchy_column`). A node open by default has its toggle marked
+   stacked by its depth (`--tree-depth`), while its children scroll past (`browl.css`). An individual's type is open
+   above it even if it has no subclasses (`browl.hierarchy_column`). A node open by default has its toggle marked
    (`browl.trees.CLOSED_PARAM`). #}
 {% macro tree_node(shown) -%}
 {%- set node = shown.node -%}

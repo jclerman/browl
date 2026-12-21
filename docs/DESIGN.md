@@ -2524,10 +2524,11 @@ Every page has the same frame (U-27, U-28, U-29):
 itself, and no framing. The hash-IRI script moves a fetched page's `<main>` into the live page, where inline event
 handlers would run, so the policy backs up autoescaping there; the script also moves only `text/html` responses.
 Inline styles are allowed because htmx adds a `<style>` element; a broken axiom's lines rely on it too, for their
-`--depth` (Axiom layout), as do the pager's page box, for its `--digits` (Pager), and an annotations panel's property
-name, for the `--rows` it spans when it wraps (`.frame dt` in `browl.css`), so tightening `style-src` would need another
-way to set them. Swagger UI (`admin/docs`), which has an inline script, is exempt; every response, it
-included, gets `X-Frame-Options: DENY` and `X-Content-Type-Options: nosniff`.
+`--depth` (Axiom layout), as do the pager's page box, for its `--digits` (Pager), an annotations panel's property
+name, for the `--rows` it spans when it wraps (`.frame dt` in `browl.css`), a tree's rows, for the `--tree-depth` they
+stick by (Sticky rows), and the hierarchy column's sections, for the `--entity-depth` their boxes are sized by, so
+tightening `style-src` would need another way to set them. Swagger UI (`admin/docs`), which has an inline script, is
+exempt; every response, it included, gets `X-Frame-Options: DENY` and `X-Content-Type-Options: nosniff`.
 
 **Static files** (#192): pages link each static file by a URL versioned by its content,
 `static/browl.css?v=<version>`, through one template helper (`browl.static.static_url`); the version is the start of
@@ -2765,21 +2766,27 @@ too (P-38), and the JSON API's (P-33).
 - **Squashed levels** (#294): when more rows would stick than there are places, the levels between the root's row and
   the six closest are squashed into one line, "… 4 levels", in the muted color: the root's row keeps the first place,
   the marker takes the second, and the six closest the rest. They roll away with the scroll rather than jump: as a
-  deeper row comes into the last place, the rows from the third place down move up with it, pixel for pixel, so it
-  never covers the row there, and the topmost slides under the second place's row. That row shows its own name until
-  the level below it has wholly gone under it, and then becomes the marker, "… 2 levels"; each later level rolls
-  under the marker, whose count grows once it has gone. Scrolling back rolls them out the same way, until every level
-  has its place again. Every row keeps its indent, and the marker is at the first hidden level's, with its tick from
-  the root's line, so nothing moves sideways. In the hierarchy column, the "… N levels hidden" row counts as its
-  levels. `static/tree.js` works out how far the rows roll, in whole pixels (`--tree-squash`), from the boxes of the
-  open nodes' items across the last place, which sticking doesn't move, so it can't feed back, once a frame at most
-  as the tree scrolls; the CSS places each row from its depth and that, and draws a shallower row over a deeper one.
-  The marker is visual only (`aria-hidden`): the hidden rows stay in the accessibility tree and focusable, and one
-  focused, by the keys or as the roving item, scrolls the tree so it's just below the marker, and shown. Without JS,
-  deeper rows share the last place, each covering its parent's, as before; printed, trees are drawn whole, with no
-  marker. Keeping the root's row was chosen over the first two, which would leave five closest in eight places, or
-  need a ninth. Where an open subtree several levels deep ends, the stack still moves down at once, by the levels
-  that end there.
+  deeper row comes into the last place, the rows from the third place down move up with it, so it never covers the
+  row there, and the topmost slides under the second place's row. That row shows its own name until the level below
+  it has wholly gone under it, and then becomes the marker, "… 2 levels", whose count grows as each later level goes
+  under it. Scrolling back rolls them out the same way. Every row keeps its indent, and the marker is at the first
+  hidden level's, with its tick from the root's line, so nothing moves sideways. In the hierarchy column, the "… N
+  levels hidden" row counts as its levels.
+  - The marker is visual only (`aria-hidden`): the hidden rows stay in the accessibility tree and focusable. One moved
+    to, by the keys or as the roving item, scrolls the tree so it's just below the marker, and shown; a click on the
+    marker does that for the first hidden level. The strip of that level's toggle left of the marker takes no clicks.
+  - `static/tree.js` works out how far the rows roll, in whole pixels (`--tree-rolled`), from the boxes of the open
+    nodes' items across the last place, which sticking doesn't move, so it can't feed back. It measures a tree when
+    its scroller scrolls, once a frame at most, and when it resizes, as a node opens or closes, reading every tree
+    before writing to any, and sets the offset only on the rows that may stick, so the others aren't restyled. The
+    CSS places each row from its depth and that; the marker's place, `--tree-marker-slot`, is read by both.
+  - Without JS, deeper rows share the last place, each covering its parent's, as before; printed, trees are drawn
+    whole, with no marker.
+  - Keeping the root's row was chosen over the first two, which would leave five closest in eight places, or need a
+    ninth.
+  - Where an open subtree several levels deep ends, the stack moves down at once, by the levels that end there; as
+    its rows are pushed out, they pass over the rows left that are seven or more levels deep, which share their
+    layer.
 - **Keyboard** (U-17): the WAI-ARIA tree pattern, with roving `tabindex`; a node's link is the `treeitem`, its
   children's list its `group` (by `aria-owns`), and its counts its description. Departures from it: the toggles are
   the mouse's alone (`tabindex="-1"`, `aria-hidden`; a click on one leaves the focus on its item), though its hidden

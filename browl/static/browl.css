@@ -2327,24 +2327,22 @@ a.pager-arrow:focus-visible,
 }
 
 /* An open node's row sticks to the top while its children scroll past, below its parent's, so the path to what's in
-   view stays in view (§2.9). Rows stack by depth (`--tree-depth`), in eight places. When more would stick, the rows
-   from the third place down roll up with the scroll, by `--tree-squash` (`static/tree.js`), so a deeper row comes
-   into the last place as the others make room, and the topmost rolls under the second place's row. That row, below
-   the root's, becomes a marker for the levels gone under it, "… 4 levels" (below), once the first has gone. Each row
-   keeps its indent, so only the stack moves. Without JS, deeper rows share the last place, each covering its
-   parent's. A shallower row is drawn over a deeper one, so a row pushed out as its children end, an opened
-   sibling's, slides under its parents' rather than over them, as one rolled up does. The tree keeps these layers to
-   itself. A stuck row is one line, cut short. On a tree page they stick below the navigation bar, whose height
-   `static/tree.js` measures. */
+   view stays in view (§2.9). Rows stack by depth (`--tree-depth`), up to the last place. A shallower row is drawn over
+   a deeper one, so a row pushed out as its children end, an opened sibling's, slides under its parents' rather than
+   over them; the tree keeps these layers to itself. A stuck row is one line, cut short. On a tree page they stick
+   below the navigation bar, whose height `static/tree.js` measures. When more would stick, the deeper rows roll up
+   under the marker's place by `--tree-rolled`, which `static/tree.js` sets (DESIGN.md §2.9 "Squashed levels");
+   without JS, they share the last place, each covering its parent's. */
 
 .tree {
   --tree-stick: 0px;
-  --tree-squash: 0px;
+  --tree-rolled: 0px;
+  --tree-marker-slot: 1; /* the place of the marker for the levels rolled up, read by `static/tree.js` too */
   isolation: isolate;
 }
 
 .tree-row {
-  --tree-slot: min(var(--tree-depth), var(--tree-last-slot)); /* its place, unsquashed */
+  --tree-slot: min(var(--tree-depth), var(--tree-last-slot)); /* its place, unrolled */
 }
 
 .tree-page .tree {
@@ -2358,10 +2356,13 @@ a.pager-arrow:focus-visible,
    (#294). */
 .tree li:has(> [role="group"]:not([hidden])) > .tree-row {
   position: sticky;
+  /* Its place, or rolled up from there, but no higher than the marker's place: the root's row and the marker's keep
+     theirs, and the others roll under the marker's. */
   top: calc(
-    var(--tree-stick) + max(
-      min(var(--tree-depth), 1) * var(--tree-row),
-      min(var(--tree-slot) * var(--tree-row), var(--tree-depth) * var(--tree-row) - var(--tree-squash))
+    var(--tree-stick) + clamp(
+      min(var(--tree-depth), var(--tree-marker-slot)) * var(--tree-row),
+      var(--tree-depth) * var(--tree-row) - var(--tree-rolled),
+      var(--tree-slot) * var(--tree-row)
     )
   );
   z-index: calc(var(--tree-last-slot) + 1 - var(--tree-slot));
@@ -2402,14 +2403,20 @@ a.pager-arrow:focus-visible,
   border-left-width: var(--tree-line-width);
 }
 
-/* The line standing for the levels rolled up (above), "… 4 levels", over the second place's row, and so at its indent,
-   from its tick on; it isn't in the accessibility tree, where the hidden rows stay. */
+/* The marker for the levels rolled up, "… 4 levels", over the marker's place's row, from its tick on, so at its
+   indent. It's visual only, as the hidden rows stay in the accessibility tree, and a click on it shows the first of
+   them (`static/tree.js`). The strip of that row's toggle it leaves takes no clicks, which would reach a hidden node. */
 .tree-squash {
   position: absolute;
   inset: 0 0 0 calc(var(--tree-reach) + var(--tree-tick-end));
   padding-left: calc(var(--tree-indent) - var(--tree-tick-end));
   background: var(--layer);
   color: var(--muted);
+  cursor: pointer;
+}
+
+.tree-row:has(> .tree-squash) > .tree-toggle {
+  pointer-events: none;
 }
 
 @media print {

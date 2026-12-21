@@ -106,7 +106,6 @@
         scroller.scrollLeft += Math.min(over, at.left - shown.left);
       }
     }
-    squashAll();
   }
 
   function rove(item) {
@@ -128,7 +127,6 @@
     const toggle = toggleOf(item);
     toggle.querySelector(".tree-toggle-verb").textContent = open ? "Close" : "Open";
     relink(toggle, open);
-    squashAll();
   }
 
   // A toggle's link (for a modifier-click, or a failed fetch) follows its node's state: once open, it leaves the
@@ -175,13 +173,18 @@
     }
   }
 
-  // When more open rows would stick than the tree has places (`--tree-last-slot`, the last), the rows from the third
-  // place down roll up with the scroll as a deeper one comes into the last place, the topmost under the second place's
-  // row, which becomes a marker for the levels gone under it (`browl.css`). How far they roll is worked out from the
-  // boxes of the open nodes' items across the last place, which sticking doesn't move, so rolling doesn't change it.
-  const OPEN = ':scope > [role="group"]:not([hidden])';
+  // Squashed levels (DESIGN.md §2.9 "Squashed levels"): how far the stuck rows roll up (`--tree-rolled`, which
+  // `browl.css` places them by), and the marker for the levels gone under the marker's place. Worked out from the open
+  // nodes' lis' boxes, which sticking doesn't move, so rolling can't feed back.
+  const OPEN_GROUP = '[role="group"]:not([hidden])';
+  const OPEN = `:scope > ${OPEN_GROUP}`;
+  const MARKER = "tree-squash"; // its class
+  const ROW = ":scope > .tree-row";
+  const scrollerOf = (tree) => tree.closest(".hierarchy-scroller"); // else the page scrolls it
+  const slot = (style, name) => parseInt(style.getPropertyValue(name), 10);
 
-  // The open nodes' lis across a band, with their depths, by their boxes, which are in order down a list.
+  // The open nodes' lis across a band, with their depths and boxes, found by their boxes, which are in order down a
+  // list.
   function openIn(list, from, to, depth, found) {
     const lis = list.children;
     let low = 0;
@@ -195,130 +198,195 @@
       }
     }
     for (let index = low; index < lis.length; index++) {
-      const top = lis[index].getBoundingClientRect().top;
-      if (top >= to) {
+      const box = lis[index].getBoundingClientRect();
+      if (box.top >= to) {
         break;
       }
       const group = lis[index].querySelector(OPEN);
       if (group) {
-        found.push({ li: lis[index], depth, top });
+        found.push({ li: lis[index], depth, box });
         openIn(group, from, to, depth + 1, found);
       }
     }
     return found;
   }
 
-  // A tree's rolling: how far, in whole pixels (`--tree-squash`), the lis of the levels gone under the second place,
-  // its own included, and where a place's top is. A row coming into the last place takes it at once, from below, and
-  // the others make room above it.
-  function squashed(tree) {
-    const none = { squash: 0, hidden: [] };
-    const root = tree.querySelector(':scope > li:has(> [role="group"]:not([hidden])) > .tree-row'); // it sticks
-    if (!root || !tree.offsetParent) {
-      return none;
+  // A tree's rolling, read from its layout: how far its stuck rows roll, in whole pixels; the open nodes' lis across
+  // the places, whose rows may stick; the lis hidden under the marker, the marker's own first; the marker's place; and
+  // where a place's top is. A row coming into the last place takes it at once, from below, and the others make room.
+  function measure(tree) {
+    const measured = { rolled: 0, stuck: [], hidden: [], marked: 0, placeTop: null };
+    const anyRoot = tree.querySelector(`:scope > li:has(> ${OPEN_GROUP}) > .tree-row`);
+    if (!anyRoot || !tree.offsetParent) {
+      return measured;
     }
-    // Where the root's row is drawn, the first place, as it's stuck when any rows roll; below it if not, as the others
-    // are then too.
-    const { top, height } = root.getBoundingClientRect();
-    const placeTop = (place) => top + place * height;
-    const last = parseInt(getComputedStyle(tree).getPropertyValue("--tree-last-slot"), 10);
-    let squash = 0;
+    // The first place is where a root's row sticks, whichever root is stuck: the scroller's top, past its `top`.
+    const scroller = scrollerOf(tree);
+    const edge = scroller ? scroller.getBoundingClientRect().top + scroller.clientTop : 0;
+    const stick = edge + parseFloat(getComputedStyle(anyRoot).top);
+    const height = anyRoot.getBoundingClientRect().height;
+    const placeTop = (place) => stick + place * height;
+    const style = getComputedStyle(tree);
+    const marked = slot(style, "--tree-marker-slot");
+    const last = slot(style, "--tree-last-slot");
+    const stuck = openIn(tree, placeTop(0), placeTop(last + 1), 0, []);
     let deepest = null;
-    for (const open of openIn(tree, placeTop(last), placeTop(last + 1), 0, [])) {
-      const by = Math.round(open.depth * height - Math.max(open.top - placeTop(0), last * height));
-      if (by > squash) {
-        squash = by;
-        deepest = open.li;
+    for (const { li, depth, box } of stuck) {
+      if (box.bottom <= placeTop(last)) {
+        continue; // it ends above the last place
+      }
+      const by = Math.round(depth * height - Math.max(box.top - placeTop(0), last * height));
+      if (by > measured.rolled) {
+        measured.rolled = by;
+        deepest = li;
       }
     }
-    if (!deepest) {
-      return { ...none, placeTop };
+    const gone = Math.floor(measured.rolled / height); // the levels wholly under the marker's place's row
+    if (gone) {
+      const path = [];
+      for (let li = deepest; li; li = parentLi(li)) {
+        path.unshift(li);
+      }
+      measured.hidden = path.slice(marked, marked + gone + 1);
     }
-    const lis = [];
-    for (let li = deepest; li; li = parentLi(li)) {
-      lis.unshift(li);
-    }
-    const gone = Math.floor(squash / height); // the levels wholly under the second place's row
-    return { squash, hidden: gone ? lis.slice(1, gone + 2) : [], placeTop };
+    return { ...measured, stuck: stuck.map(({ li }) => li), marked, placeTop };
   }
 
-  function squash(tree) {
-    const { squash, hidden } = squashed(tree);
-    tree.style.setProperty("--tree-squash", `${squash}px`);
-    let marker = tree.querySelector(".tree-squash");
+  // The rows `--tree-rolled` is set on, by tree: only those that may stick, so the others aren't restyled as it
+  // changes.
+  const rolledRows = new WeakMap();
+
+  function apply(tree, { rolled, stuck, hidden }) {
+    const rows = new Set(stuck.map((li) => li.querySelector(ROW)));
+    for (const row of rolledRows.get(tree) ?? []) {
+      if (!rows.has(row)) {
+        row.style.removeProperty("--tree-rolled");
+      }
+    }
+    rolledRows.set(tree, rows);
+    const value = `${rolled}px`;
+    for (const row of rows) {
+      if (row.style.getPropertyValue("--tree-rolled") !== value) {
+        row.style.setProperty("--tree-rolled", value);
+      }
+    }
+    let marker = tree.querySelector(`.${MARKER}`);
     if (!hidden.length) {
       marker?.remove();
       return;
     }
     if (!marker) {
       marker = document.createElement("span");
-      marker.className = "tree-squash";
+      marker.className = MARKER;
       marker.setAttribute("aria-hidden", "true");
     }
     // The column's "… N levels hidden" row stands for its levels.
     const levels = hidden.reduce((sum, li) => sum + Number(li.dataset.levels ?? 1), 0);
-    marker.textContent = `… ${levels.toLocaleString("en")} levels`;
-    const row = hidden[0].querySelector(":scope > .tree-row");
+    const text = `… ${levels.toLocaleString("en")} levels`;
+    if (marker.textContent !== text) {
+      marker.textContent = text;
+    }
+    const row = hidden[0].querySelector(ROW);
     if (marker.parentElement !== row) {
       row.append(marker);
     }
   }
 
-  // Once a frame at most, on scrolling (the page's, or a column's tree's box's), resizing, or a node opened or closed.
-  let squashing = false;
-  function squashAll() {
-    if (squashing) {
-      return;
+  // Every tree's layout read before any is written to, so it's laid out once.
+  function squash(trees) {
+    const measured = [...trees].map((tree) => [tree, measure(tree)]);
+    for (const [tree, each] of measured) {
+      apply(tree, each);
     }
-    squashing = true;
-    requestAnimationFrame(() => {
-      squashing = false;
-      for (const tree of document.querySelectorAll(TREE)) {
-        squash(tree);
-      }
-    });
   }
 
-  document.addEventListener("scroll", squashAll, { capture: true, passive: true });
-  window.addEventListener("resize", squashAll);
+  // Once a frame at most, for the trees a scroll moved within their scrollers: the page's, or a column's tree's box's.
+  const pending = new Set();
+  function schedule(trees) {
+    const idle = !pending.size;
+    for (const tree of trees) {
+      pending.add(tree);
+    }
+    if (idle && pending.size) {
+      requestAnimationFrame(() => {
+        const trees = [...pending];
+        pending.clear();
+        squash(trees);
+      });
+    }
+  }
+
+  document.addEventListener(
+    "scroll",
+    (event) => {
+      const scroller = event.target instanceof Element ? event.target : null;
+      const trees = (scroller ?? document).querySelectorAll(TREE);
+      schedule([...trees].filter((tree) => scrollerOf(tree) === scroller));
+    },
+    { capture: true, passive: true },
+  );
+  // A tree's height changes as a node opens or closes, more nodes are shown, or it's shown, folded no more; measured
+  // before it's drawn.
+  const resized = new ResizeObserver((entries) => squash(entries.map((entry) => entry.target)));
+
+  // A click on the marker moves to the first level it hides, which is then shown, even if it had the focus.
+  document.addEventListener("click", (event) => {
+    const marker = event.target.closest?.(`.${MARKER}`);
+    if (marker) {
+      const item = itemOf(marker.closest("li"));
+      focusItem(item);
+      reveal(item);
+    }
+  });
 
   // An item moved to, hidden under the marker, is scrolled to the place below it, so that the rows roll back and it's
-  // shown.
+  // shown; the scroll re-squashes the tree before it's drawn.
   function reveal(item) {
     const tree = item.closest(TREE);
     const li = liOf(item);
-    const { hidden, placeTop } = squashed(tree);
+    const { hidden, marked, placeTop } = measure(tree);
     if (!hidden.includes(li)) {
       return;
     }
-    const by = li.getBoundingClientRect().top - placeTop(2);
-    const scroller = tree.closest(".hierarchy-scroller");
+    const by = li.getBoundingClientRect().top - placeTop(marked + 1);
+    const scroller = scrollerOf(tree);
     if (scroller) {
       scroller.scrollTop += by;
     } else {
       window.scrollBy(0, by);
     }
-    squash(tree);
+  }
+
+  // Trees, as loaded, or as the hash-IRI script moves a page in.
+  function watch() {
+    for (const tree of document.querySelectorAll(TREE)) {
+      resized.observe(tree);
+    }
   }
 
   for (const tree of document.querySelectorAll(TREE)) {
     setUp(tree);
   }
+  watch();
   showCurrent();
 
   // A tree page's open rows, and the individuals list's heading row in a short window, stick below the navigation
-  // bar, whose height varies as it wraps.
+  // bar, whose height varies as it wraps; so the rows squash afresh.
   const bar = document.querySelector(".site-bar");
   if (bar && document.querySelector(".tree-page, .individuals-page")) {
     new ResizeObserver(() => {
       document.documentElement.style.setProperty("--site-bar-height", `${bar.offsetHeight}px`);
+      squash(document.querySelectorAll(TREE));
     }).observe(bar);
   }
 
   const main = document.querySelector("main");
   if (main) {
     // A page the hash-IRI script moves in.
-    new MutationObserver(showCurrent).observe(main, { childList: true });
+    new MutationObserver(() => {
+      watch();
+      showCurrent();
+    }).observe(main, { childList: true });
   }
   // A column that was folded had nothing to show.
   document.addEventListener("change", (event) => {
@@ -445,7 +513,6 @@
   });
 
   document.addEventListener("htmx:afterSwap", (event) => {
-    squashAll();
     if (siblingsOfRequest(event)) {
       shownSiblings(event.detail.target);
       return;

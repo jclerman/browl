@@ -22,7 +22,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 import httpx2
 import pytest
@@ -5542,13 +5542,14 @@ def test_column_edge_covered(page: Page, deep: LiveServer, size: ViewportSize, r
     assert not leaked
 
 
-def serve_punned(live_server: Callable[[FastAPI], LiveServer], *, thrice: bool = False) -> LiveServer:
+def serve_punned(live_server: Callable[[FastAPI], LiveServer], *, thrice: bool = False, depth: int = 4) -> LiveServer:
     """Return a live server where `pun` is a class and an object property, each tree too tall for a narrow column.
 
     As a class it's under `c0` to `c3` with 30 subclasses, `k00` to `k29`; as a property, under `p0` to `p3` with 12
     subproperties, `q00` to `q11`: so its class tree is about twice its property tree's height. With `thrice`, it's a
     data property too, under `d0` to `d3` with 6 subproperties, `s0` to `s5`, and a named individual, typed (by the
-    caller) as itself alone, so its class's tree has a note (`SELF_TYPED`).
+    caller) as itself alone, so its class's tree has a note (`SELF_TYPED`). With a `depth` other than 4, each chain
+    above it is that long (`c0` to `c11` for 12).
     """
     chains = {EntityType.CLASS: "c", EntityType.OBJECT_PROPERTY: "p"}
     kids = {
@@ -5560,7 +5561,7 @@ def serve_punned(live_server: Callable[[FastAPI], LiveServer], *, thrice: bool =
         kids[EntityType.DATA_PROPERTY] = [f"s{n}" for n in range(6)]
     entities, edges = [], []
     for kind, first in chains.items():
-        chain = [f"{first}{n}" for n in range(4)]
+        chain = [f"{first}{n}" for n in range(depth)]
         pairs = [*itertools.pairwise([*chain, "pun"]), *(("pun", each) for each in kids[kind])]
         entities += [(f"{EX}/{name}", kind) for name in [*chain, "pun", *kids[kind]]]
         relation = SUB_CLASS if kind == EntityType.CLASS else SUB_PROPERTY
@@ -5912,8 +5913,7 @@ def test_tree_page_rows_stick(page: Page, trees: LiveServer, size: ViewportSize)
     assert abs(big["y"] - (top["y"] + top["height"])) < 2
 
 
-@pytest.fixture
-def deep(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
+def serve_deep(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     """Return a live server with a tall hierarchy column, and one that leaves levels out, each class named by its IRI.
 
     `e` is under `z` → `a1` … `a8`, `a8` its first parent by name, and under the roots `b00` to `b29` (`TALL_ROOTS`),
@@ -5940,6 +5940,12 @@ def deep(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
     return server
+
+
+@pytest.fixture
+def deep(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
+    """Return `serve_deep`'s live server."""
+    return serve_deep(live_server)
 
 
 CURRENT_SHOWN = """(column) => [...column.querySelectorAll(".hierarchy-scroller")].map((scroller) => {
@@ -6076,37 +6082,11 @@ DEEP_NAMES = [f"d{n:02}" for n in range(DEEP)]
 COLUMN_ROWS = [*DEEP_NAMES[:3], ELIDED, *DEEP_NAMES[-(MAX_COLUMN_DEPTH - 4) :]]
 """The open rows of `d29`'s column, one a level, down to the entity's."""
 
-SQUASH_PLACES = 8
-"""The places stuck tree rows stack in (`--tree-last-slot`, the last): the root's, the marker's, and six more."""
+NATURAL_TOP = "(row) => row.parentElement.getBoundingClientRect().top"
+"""Return where an open row would be in the window if it didn't stick: its li's top."""
 
-
-def squash_page(page: Page, server: LiveServer, scope: str) -> tuple[list[str], list[int], Callable[[], Locator]]:
-    """Load `deep`'s chain open, on its tree page or in `d29`'s column, and return its open rows' names and more.
-
-    And the levels each stands for, and a function that returns what scrolls the tree (the page's root element on the
-    tree page).
-    """
-    page.set_viewport_size(WIDE)
-    if scope == "tree-page":
-        query = urllib.parse.urlencode([("open", f"{EX}/{name}") for name in DEEP_NAMES])
-        page.goto(f"{server.url}/_browl/tree/classes?{query}")
-        return DEEP_NAMES, [1] * DEEP, lambda: page.locator("html")
-    page.goto(f"{server.url}/{DEEP_NAMES[-1]}")
-    levels = [DEEP - MAX_COLUMN_DEPTH + 1 if name == ELIDED else 1 for name in COLUMN_ROWS]
-    return COLUMN_ROWS, levels, lambda: column_scroller(page)
-
-
-def open_row(page: Page, scope: str, name: str) -> Locator:
-    """Return the row of the open node, or the "…" row, with this name, on the tree page or in the column."""
-    root = page.locator(".tree-page" if scope == "tree-page" else ".hierarchy-column")
-    return root.locator("li", has=tree_item(page, name)).last.locator(":scope > .tree-row")
-
-
-def scroll_row_to(page: Page, scroller: Locator, row: Locator, y: float) -> None:
-    """Scroll so that this open row, where it would be if it didn't stick, is at a height in the window, to a pixel."""
-    by = row.evaluate("(row) => row.parentElement.getBoundingClientRect().top") - y
-    scroller.evaluate("(each, by) => { each.scrollTop += Math.round(by); }", by)  # as WebKit would truncate it
-
+ROLLED = "(row) => getComputedStyle(row).getPropertyValue('--tree-rolled').trim()"
+"""Return how far a stuck row is rolled up (`--tree-rolled`)."""
 
 HIT = """(item, y) => {
     const at = item.getBoundingClientRect();
@@ -6114,9 +6094,84 @@ HIT = """(item, y) => {
 }"""
 """Return whether a tree item is drawn at its left end, at a height in the window, by default its middle's."""
 
-
 ROW_HIT = "(row, [x, y]) => row.contains(document.elementFromPoint(x, y))"
 """Return whether a tree row is drawn at a point in the window."""
+
+OFF_INDENT = """(row) => {
+    return row.firstElementChild.getBoundingClientRect().left - row.parentElement.getBoundingClientRect().left;
+}"""
+"""Return how far a row's first child, its toggle, is right of its li's left, where it starts: 0 at its own indent."""
+
+
+class Squash(NamedTuple):
+    """A tree loaded by `squash_page`, its open rows squashed.
+
+    Attributes:
+        names: The open rows' names, from the stuck root's down, one a level.
+        levels: The levels each stands for: the column's "…" row's, those it leaves out.
+        rows: Their rows.
+        scroller: What scrolls the tree: the page's root element, or the column's tree's box.
+        top: The first place's top, in the window.
+        height: A row's height.
+        last: The last place (`--tree-last-slot`).
+    """
+
+    names: list[str]
+    levels: list[int]
+    rows: list[Locator]
+    scroller: Locator
+    top: float
+    height: float
+    last: int
+
+
+def squash_page(
+    page: Page,
+    server: LiveServer,
+    scope: str,
+    names: Sequence[str] = (),
+    also_open: Sequence[str] = (),
+    size: ViewportSize = WIDE,
+) -> Squash:
+    """Load a chain of open nodes on its tree page, or in its last's column, and scroll the tree to its foot.
+
+    By default, `deep`'s chain, which `d29`'s column shows with its "…" row (`COLUMN_ROWS`). On the tree page, the
+    nodes in `also_open` are open too.
+    """
+    page.set_viewport_size(size)
+    if scope == "tree-page":
+        names = names or DEEP_NAMES
+        query = urllib.parse.urlencode([("open", f"{EX}/{name}") for name in [*also_open, *names]])
+        page.goto(f"{server.url}/_browl/tree/classes?{query}")
+        scroller, within = page.locator("html"), page.locator(".tree-page")
+    else:
+        names = names or COLUMN_ROWS
+        page.goto(f"{server.url}/{names[-1]}")
+        scroller, within = column_scroller(page), hierarchy_column(page)
+    rows = [within.locator("li", has=tree_item(page, name)).last.locator(":scope > .tree-row") for name in names]
+    scroller.evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
+    levels = [DEEP - MAX_COLUMN_DEPTH + 1 if name == ELIDED else 1 for name in names]
+    last = int(rows[0].evaluate("(row) => getComputedStyle(row).getPropertyValue('--tree-last-slot')"))
+    root = box(rows[0])
+    return Squash(list(names), levels, rows, scroller, root["y"], root["height"], last)
+
+
+def scroll_row_to(squash: Squash, row: Locator, y: float) -> None:
+    """Scroll so that this open row, where it would be if it didn't stick, is at a height in the window, to a pixel."""
+    by = row.evaluate(NATURAL_TOP) - y
+    squash.scroller.evaluate("(each, by) => { each.scrollTop += Math.round(by); }", by)  # as WebKit would truncate it
+
+
+def deepest_across(squash: Squash) -> int:
+    """Return the index of the deepest open row whose node reaches across the last place."""
+    band = squash.top + squash.last * squash.height
+    for index in reversed(range(len(squash.rows))):
+        top, bottom = squash.rows[index].evaluate(
+            "(row) => { const at = row.parentElement.getBoundingClientRect(); return [at.top, at.bottom]; }"
+        )
+        if top < band + squash.height and bottom > band:
+            return index
+    raise AssertionError("no open row reaches across the last place")
 
 
 def expect_marker(page: Page, levels: int | None) -> None:
@@ -6128,60 +6183,95 @@ def expect_marker(page: Page, levels: int | None) -> None:
         expect(marker).to_have_text(f"… {levels} levels")
 
 
-@pytest.mark.parametrize("scheme", ["light", "dark"])
+def check_stack(page: Page, squash: Squash, deepest: int) -> list[int]:
+    """Check a tree's stuck rows, down to the deepest that reaches across the last place, and return those shown.
+
+    The deepest comes in where it is, from below, and the rows from the third place down roll up to make room, as far
+    as it's past the last place, the topmost under the second place's row. That row becomes a marker for the levels
+    gone under it, once one has. Each row is drawn at its place, and shown, partly while it rolls under. Waits for the
+    rows to roll first.
+    """
+    height, last = squash.height, squash.last
+    natural = squash.rows[deepest].evaluate(NATURAL_TOP) - squash.top
+    rolled = max(0, math.floor(deepest * height - max(natural, last * height) + 0.5))  # rounded half up
+    gone = int(rolled // height)  # levels wholly under the second place's row
+    expect_marker(page, sum(squash.levels[1 : gone + 2]) if gone else None)
+    rows_rolled = f"the rows to roll {rolled}px"
+    page_until(page, lambda: squash.rows[deepest].evaluate(ROLLED) == f"{rolled}px", rows_rolled)
+    ys = [0.0, height, *(max(height, min(min(k, last) * height, k * height - rolled)) for k in range(2, deepest))]
+    ys.append(max(natural, ys[-1] + height))  # it comes in from below, meeting the row above, to a pixel
+    shown = []
+    for index, y in enumerate(ys):
+        at = box(squash.rows[index])
+        name = squash.names[index]
+        assert abs(at["y"] - (squash.top + y)) < 0.5, (deepest, name)
+        item = tree_item(page, name)
+        if y >= 2 * height or index == 0 or (index == 1 and not gone):
+            assert item.evaluate(HIT, at["y"] + height / 2), (deepest, name)
+            shown.append(index)
+        elif y > height:  # rolling under the second place's row
+            x = box(item)["x"] + 2
+            covered = squash.top + 2 * height - at["y"]  # its top, under the second place's row
+            for y_in, drawn in [(at["y"] + (covered + height) / 2, True), (at["y"] + covered / 2, False)]:
+                if min(covered, height - covered) >= 2:  # clear of the edge, which hit testing may put a pixel off
+                    assert squash.rows[index].evaluate(ROW_HIT, [x, y_in]) == drawn, (deepest, name)
+    if gone:
+        assert not tree_item(page, squash.names[1]).evaluate(HIT, squash.top + 1.5 * height)
+    return shown
+
+
+@pytest.mark.parametrize(
+    "scheme",
+    [
+        "light",
+        "dark",
+        pytest.param("forced", marks=pytest.mark.not_in("webkit", reason="WebKit doesn't emulate forced colors")),
+    ],
+)
 @pytest.mark.parametrize("scope", ["tree-page", "column"])
-def test_squashed_rows(page: Page, deep: LiveServer, scope: str, scheme: ColorScheme) -> None:
+def test_squashed_rows(page: Page, deep: LiveServer, scope: str, scheme: ColorScheme | Literal["forced"]) -> None:
     """Check that more open rows than fit the stuck places squash the levels below the root into one line (#294).
 
-    On a tree page and in the column, scrolled so that a row has just come into the last place, at each depth: while
-    the rows fit, each level has its own place. Past that, the root's row, a marker "… N levels" for the levels
-    squashed, its count changing as the tree scrolls, then the six closest, each drawn at its place, at its own indent,
-    and not under another row. The marker is at the first
-    hidden level's indent, from its tick, in the muted color on a stuck row's surface, and visual only: the hidden rows
-    stay in the accessibility tree. In the column, the "…" row's levels count among those squashed.
+    On a tree page and in the column, in each theme and in forced colors, scrolled so that a row has just come into the
+    last place, at each depth: while the rows fit, each level has its own place. Past that, the root's row, a marker
+    "… N levels" for the levels squashed, its count changing as the tree scrolls, then the six closest, each drawn at
+    its place, at its own indent, and not under another row. The marker is at the first hidden level's indent, from
+    its tick, in the muted color on a stuck row's surface, and visual only: the hidden rows stay in the accessibility
+    tree. In the column, the "…" row's levels count among those squashed.
     """
-    page.emulate_media(color_scheme=scheme, reduced_motion="reduce")
-    names, levels, scroller = squash_page(page, deep, scope)
-    rows = [open_row(page, scope, name) for name in names]
-    indents = [box(row.locator(".tree-toggle"))["x"] for row in rows]
-    scroller().evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
-    top, height = box(rows[0])["y"], box(rows[0])["height"]
-    last = top + (SQUASH_PLACES - 1) * height  # the last place's top
-    for deepest in [len(names) - 1, 12, SQUASH_PLACES, SQUASH_PLACES - 1, SQUASH_PLACES]:  # out, then back in
-        scroll_row_to(page, scroller(), rows[deepest], last)
-        stuck = deepest + 1
-        squashed = stuck - (SQUASH_PLACES - 1) if stuck > SQUASH_PLACES else 0  # hidden under the marker
-        expect_marker(page, sum(levels[1 : squashed + 1]) if squashed else None)
-        shown = [0, *range(squashed + 1, stuck)] if squashed else list(range(stuck))
-        places = [0, *range(2, SQUASH_PLACES)] if squashed else shown
-        for index, place in zip(shown, places, strict=True):
-            at = box(rows[index])
-            assert abs(at["y"] - (top + place * height)) < 1, names[index]
-            assert abs(box(rows[index].locator(".tree-toggle"))["x"] - indents[index]) < 0.5, names[index]
-            assert tree_item(page, names[index]).evaluate(HIT, at["y"] + at["height"] / 2), names[index]
-        if not squashed:
+    if scheme == "forced":
+        page.emulate_media(forced_colors="active", reduced_motion="reduce")
+    else:
+        page.emulate_media(color_scheme=scheme, reduced_motion="reduce")
+    squash = squash_page(page, deep, scope)
+    names, height = squash.names, squash.height
+    for deepest in [len(names) - 1, 12, squash.last + 1, squash.last, squash.last + 1]:  # out, then back in
+        scroll_row_to(squash, squash.rows[deepest], squash.top + squash.last * height)
+        shown = check_stack(page, squash, deepest)
+        for index in shown:
+            assert abs(squash.rows[index].evaluate(OFF_INDENT)) < 0.5, names[index]
+        squashed = deepest - squash.last + 1  # levels hidden under the marker
+        if squashed < 2:
             continue
         marker = page.locator(".tree-squash")
         at = box(marker)
-        assert abs(at["y"] - (top + height)) < 1
+        assert abs(at["y"] - (squash.top + height)) < 1
         assert abs(at["height"] - height) < 1
         text = marker.evaluate(
             "(marker) => marker.getBoundingClientRect().left + parseFloat(getComputedStyle(marker).paddingLeft)"
         )
         assert abs(text - box(tree_item(page, names[1]))["x"]) < 0.5  # where the first hidden level's name starts
-        assert page.evaluate(
-            "([x, y]) => document.elementFromPoint(x, y).matches('.tree-squash')", [text + 2, at["y"] + height / 2]
-        )
+        assert on_top(page, text + 2, at["y"] + height / 2, ".tree-squash")
         expect(marker).to_have_attribute("aria-hidden", "true")
         colors = "(each) => [getComputedStyle(each).color, getComputedStyle(each).backgroundColor]"
-        muted = rows[0].locator(".tree-counts").evaluate(colors)[0]
-        assert marker.evaluate(colors) == [muted, rows[0].evaluate(colors)[1]]  # on a stuck row's surface
+        muted = squash.rows[0].locator(".tree-counts").evaluate(colors)[0]
+        assert marker.evaluate(colors) == [muted, squash.rows[0].evaluate(colors)[1]]  # on a stuck row's surface
         check_stuck_rows(page, [names[index] for index in shown[1:]])
         if scheme == "light":  # where a line is darker than what it's drawn on
             check_row_lines(page, names[:2])  # the marker's tick, from the root's line
             check_row_lines(page, [names[index] for index in shown[1:]])
         snapshot = page.get_by_role("tree").first.aria_snapshot()
-        assert f"… {sum(levels[1 : squashed + 1])} levels" not in snapshot
+        assert f"… {sum(squash.levels[1 : squashed + 1])} levels" not in snapshot
         for index in range(1, squashed + 1):
             expect(tree_item(page, names[index])).to_be_visible()
             assert f'treeitem "{names[index]}"' in snapshot
@@ -6197,12 +6287,9 @@ def test_squashed_rows_roll(page: Page, deep: LiveServer, scope: str) -> None:
     next level rolls under the marker, which reads "… 3 levels" once it's gone. Scrolling back rolls them out again.
     """
     page.emulate_media(reduced_motion="reduce")
-    names, levels, scroller = squash_page(page, deep, scope)
-    rows = [open_row(page, scope, name) for name in names]
-    scroller().evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
-    top, height = box(rows[0])["y"], box(rows[0])["height"]
-    last = SQUASH_PLACES - 1
-    entering = SQUASH_PLACES  # the first row past the last place, in `names`
+    squash = squash_page(page, deep, scope)
+    entering = squash.last + 1  # the first row past the last place
+    height = int(squash.height)
     steps = [
         (entering, height - 1),
         (entering, height // 2),
@@ -6215,59 +6302,239 @@ def test_squashed_rows_roll(page: Page, deep: LiveServer, scope: str) -> None:
         (entering - 1, 0),
     ]
     for deepest, below in steps:
-        scroll_row_to(page, scroller(), rows[deepest], top + last * height + below)
-        natural = rows[deepest].evaluate("(row) => row.parentElement.getBoundingClientRect().top") - top
-        rolled = max(0, math.floor(deepest * height - max(natural, last * height) + 0.5))  # rounded half up
-        assert abs(rolled - max(0, (deepest - last) * height - below)) <= 1  # as far as it's scrolled, to a pixel
-        gone = rolled // height  # levels wholly under the second place's row
-        expect_marker(page, sum(levels[1 : gone + 2]) if gone else None)
-        ys = [0.0, height, *(max(height, min(min(k, last) * height, k * height - rolled)) for k in range(2, deepest))]
-        ys.append(max(natural, ys[-1] + height))  # it comes in from below, meeting the row above, to a pixel
-        for index, y in enumerate(ys):
-            at = box(rows[index])
-            assert abs(at["y"] - (top + y)) < 0.5, (deepest, below, names[index])
-            item = tree_item(page, names[index])
-            if y >= 2 * height or (index == 1 and not gone) or index == 0:
-                assert item.evaluate(HIT, at["y"] + height / 2), (deepest, below, names[index])
-            elif y > height:  # rolling under the second place's row
-                x = box(item)["x"] + 2
-                covered = top + 2 * height - at["y"]  # its top, under the second place's row
-                for y_in, shown in [(at["y"] + height - 1, True), (at["y"] + covered / 2, False)]:
-                    hit = rows[index].evaluate(ROW_HIT, [x, y_in])
-                    assert hit == shown, (deepest, below, names[index])
-        if gone:
-            assert not tree_item(page, names[1]).evaluate(HIT, top + 1.5 * height)
+        y = squash.top + squash.last * height + below
+        scroll_row_to(squash, squash.rows[deepest], y)
+        assert abs(squash.rows[deepest].evaluate(NATURAL_TOP) - y) <= 1  # as far as it's scrolled, to a pixel
+        check_stack(page, squash, deepest)
+
+
+FORK_CHAIN = [f"f{n:02}" for n in range(15)]
+"""`forked`'s chain, from the root down."""
+
+
+@pytest.fixture
+def forked(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
+    """Return a live server with a chain that forks: `f00` to `f09`, then its children `f10`, on to `f14`, and `s10`.
+
+    `f14` has 10 children, `x0` to `x9`, and `s10` 40, `y00` to `y39`, so each can be scrolled to the last place.
+    `f14` is also under `z`, under the root `a`, which sorts before `f00`, so its column draws that path first.
+    """
+    pairs = [
+        *itertools.pairwise(FORK_CHAIN),
+        ("f09", "s10"),
+        *(("f14", f"x{n}") for n in range(10)),
+        *(("s10", f"y{n:02}") for n in range(40)),
+        ("a", "z"),
+        ("z", "f14"),
+    ]
+    names = list(dict.fromkeys(name for pair in pairs for name in pair))
+    entities = [(f"{EX}/{name}", EntityType.CLASS) for name in names]
+    edges = [(f"{EX}/{child}", SUB_CLASS, f"{EX}/{parent}") for parent, child in pairs]
+    labels: dict[str, tuple[str | None, str | None]] = {f"{EX}/{name}": (name, None) for name in names}
+    server = live_server(make_app())
+    server.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, names=labels, edges=edges))
+    server.call(server.app.state.jobs.start())
+    server.call(server.app.state.jobs.wait())
+    return server
+
+
+def test_squashed_rows_below_open_root(page: Page, deep: LiveServer) -> None:
+    """Check that rows squash below the root that's stuck when an earlier root, scrolled away, is open too (#294).
+
+    On a tree page with `b00` open above `deep`'s chain.
+    """
+    page.emulate_media(reduced_motion="reduce")
+    squash = squash_page(page, deep, "tree-page", also_open=["b00"])
+    scroll_row_to(squash, squash.rows[20], squash.top + squash.last * squash.height)
+    check_stack(page, squash, 20)
+    expect_marker(page, 20 - squash.last + 1)
+
+
+def test_squashed_column_below_open_root(page: Page, forked: LiveServer) -> None:
+    """Check that a column's rows squash when its entity has several parents, each drawn from an open root (#294).
+
+    `f14`'s column draws its path from `a` first, scrolled away, and then its own, which squashes.
+    """
+    page.emulate_media(reduced_motion="reduce")
+    squash = squash_page(page, forked, "column", names=FORK_CHAIN, size=NARROW)  # the box its least height
+    expect(hierarchy_column(page).get_by_role("treeitem", name="a", exact=True)).to_have_attribute(
+        "aria-expanded", "true"
+    )
+    deepest = deepest_across(squash)
+    assert deepest > squash.last  # so it squashes
+    check_stack(page, squash, deepest)
+    expect(page.locator(".tree-squash")).to_have_count(1)
 
 
 @pytest.mark.parametrize("scope", ["tree-page", "column"])
 def test_squashed_row_focused(page: Page, deep: LiveServer, scope: str) -> None:
-    """Check that an item focused while hidden under the squashed levels' marker is shown (#294).
+    """Check that an item moved to while hidden under the squashed levels' marker is shown (#294).
 
-    Up from the first of the closest rows moves to its parent, under the marker; and the first hidden level's item, as
-    the roving item is when the focus comes back to the tree. Each time the tree scrolls, fewer levels are squashed,
-    and the item is drawn, not covered, and still focused.
+    Down from the root's item to the first hidden level's; up from the first of the closest rows to its parent, under
+    the marker; the first hidden level's item focused, as the roving item is when the focus comes back to the tree;
+    and a click on the marker, which moves to the first hidden level's, though it has the focus already. Each time the
+    tree scrolls, fewer levels are squashed, and the item is drawn, not covered, and still focused.
     """
     page.emulate_media(reduced_motion="reduce")
-    names, levels, scroller = squash_page(page, deep, scope)
-    rows = [open_row(page, scope, name) for name in names]
-    scroller().evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
-    top, height = box(rows[0])["y"], box(rows[0])["height"]
-    squashed = len(names) - SQUASH_PLACES + 1
-    marker = f"… {sum(levels[1 : squashed + 1])} levels"
-    for name, key in [(names[squashed], "ArrowUp"), (names[1], None)]:
-        scroll_row_to(page, scroller(), rows[-1], top + (SQUASH_PLACES - 1) * height - 1)
-        expect_marker(page, sum(levels[1 : squashed + 1]))
+    squash = squash_page(page, deep, scope)
+    names, height = squash.names, squash.height
+    squashed = len(names) - squash.last  # hidden under the marker, with the last row a pixel short of the last place
+    marker = page.locator(".tree-squash")
+    cases = [
+        (names[1], names[0], "ArrowDown"),
+        (names[squashed], names[squashed + 1], "ArrowUp"),
+        (names[1], None, "focus"),
+        (names[1], None, "click"),
+    ]
+    for name, start, key in cases:
+        scroll_row_to(squash, squash.rows[-1], squash.top + squash.last * height - 1)
+        expect_marker(page, sum(squash.levels[1 : squashed + 1]))
         item = tree_item(page, name)
         assert not item.evaluate(HIT)
-        if key:
-            tree_item(page, names[squashed + 1]).focus()  # the first of the closest
-            page.keyboard.press(key)
-        else:
+        if key == "click":
+            marker.click()
+        elif key == "focus":
             item.focus()
+        else:
+            assert start is not None
+            tree_item(page, start).focus()
+            page.keyboard.press(key)
         expect(item).to_be_focused()
         page_until(page, lambda: item.evaluate(HIT), "the focused item to be shown")  # noqa: B023
-        expect(page.locator(".tree-squash", has_text=marker)).to_have_count(0)
+        expect(marker.filter(has_text=f"… {sum(squash.levels[1 : squashed + 1])} levels")).to_have_count(0)
         expect(item).to_be_focused()
+
+
+@pytest.mark.parametrize("scope", ["tree-page", "column"])
+def test_squashed_row_toggle_inert(page: Page, deep: LiveServer, scope: str) -> None:
+    """Check that the strip of the marker's row's toggle left of the marker takes no clicks (#294).
+
+    Its node, hidden under the marker, stays open and isn't moved to, so the tree doesn't scroll under the pointer.
+    """
+    page.emulate_media(reduced_motion="reduce")
+    squash = squash_page(page, deep, scope)
+    expect_marker(page, sum(squash.levels[1 : len(squash.names) - squash.last + 1]))
+    toggle = box(tree_toggle(page, squash.names[1]))
+    assert not on_top(page, toggle["x"] + 1, squash.top + 1.5 * squash.height, ".tree-squash")
+    page.mouse.click(toggle["x"] + 1, squash.top + 1.5 * squash.height)
+    item = tree_item(page, squash.names[1])
+    expect(item).to_have_attribute("aria-expanded", "true")
+    expect(item).not_to_be_focused()
+    expect_marker(page, sum(squash.levels[1 : len(squash.names) - squash.last + 1]))
+
+
+@NO_JS
+@pytest.mark.parametrize("scope", ["tree-page", "column"])
+def test_stuck_rows_without_javascript(page: Page, deep: LiveServer, scope: str) -> None:
+    """Check that, without JavaScript, open rows stack by depth, the deeper ones sharing the last place, unsquashed.
+
+    On a tree page and in the column, scrolled to the foot: each covers its parent's in the last place, so the deepest
+    is shown, and there's no marker (#294).
+    """
+    squash = squash_page(page, deep, scope)
+    for index, row in enumerate(squash.rows):
+        assert abs(box(row)["y"] - (squash.top + min(index, squash.last) * squash.height)) < 0.5, squash.names[index]
+    assert tree_item(page, squash.names[-1]).evaluate(HIT)
+    expect(page.locator(".tree-squash")).to_have_count(0)
+
+
+def test_squashed_rows_follow_tree(page: Page, deep: LiveServer) -> None:
+    """Check that the rows squash afresh as a node opens or closes, with no scroll (#294).
+
+    On a tree page with `d29` closed, its parent's row partly pushed out by it, the last open: opened, its children
+    fetched, it comes into the last place, and one more level squashes; closed, as before.
+    """
+    page.emulate_media(reduced_motion="reduce")
+    squash = squash_page(page, deep, "tree-page", names=DEEP_NAMES[:-1], size={"width": 1280, "height": 260})
+    y = squash.top + (squash.last - 1) * squash.height - 2  # so `d29` comes in at the last place's top or above
+    scroll_row_to(squash, squash.rows[-1], y)
+    assert abs(squash.rows[-1].evaluate(NATURAL_TOP) - y) <= 1
+    squashed = DEEP - 2 - squash.last + 1  # with `d28` across the last place
+    expect_marker(page, squashed)
+    item = tree_item(page, DEEP_NAMES[-1])
+    item.evaluate("(item) => item.focus({preventScroll: true})")  # not below the rows stuck above it, its scroll margin
+    page.keyboard.press("ArrowRight")
+    expect(item).to_have_attribute("aria-expanded", "true")
+    opened = squash._replace(
+        names=DEEP_NAMES, levels=[1] * DEEP, rows=[*squash.rows, page.locator(".tree-row", has=item)]
+    )
+    check_stack(page, opened, DEEP - 1)
+    expect_marker(page, squashed + 1)
+    page.keyboard.press("ArrowLeft")
+    expect(item).to_have_attribute("aria-expanded", "false")
+    expect_marker(page, squashed)
+
+
+def test_squashed_rows_subtree_end(page: Page, forked: LiveServer) -> None:
+    """Check the squashed rows as an open subtree several levels deep ends, and an open sibling comes in (#294).
+
+    With `f14` in the last place, the levels down to it are squashed. As its subtree ends, they stay so, its rows
+    pushed out, and the sibling `s10` isn't covered. Once it has ended, and its rows have gone, the levels down to
+    `s10`, in the last place, are squashed.
+    """
+    page.emulate_media(reduced_motion="reduce")
+    chain = FORK_CHAIN
+    squash = squash_page(page, forked, "tree-page", names=[*chain, "s10"])
+    last, height = squash.top + squash.last * squash.height, squash.height
+    scroll_row_to(squash, squash.rows[14], last)
+    check_stack(page, squash._replace(names=chain, levels=[1] * 15, rows=squash.rows[:15]), 14)
+    scroll_row_to(squash, squash.rows[15], last + height / 2)
+    expect_marker(page, 14 - squash.last + 1)
+    assert tree_item(page, "s10").evaluate(HIT)
+    scroll_row_to(squash, squash.rows[15], last - 5 * height)
+    sibling = squash._replace(names=[*chain[:10], "s10"], levels=[1] * 11, rows=[*squash.rows[:10], squash.rows[15]])
+    check_stack(page, sibling, 10)
+
+
+def test_squashed_rows_resized(page: Page, deep: LiveServer) -> None:
+    """Check that a tree page's squashed rows squash afresh when the navigation bar wraps, moving where they stick.
+
+    (#294)
+    """
+    page.emulate_media(reduced_motion="reduce")
+    squash = squash_page(page, deep, "tree-page")
+    scroll_row_to(squash, squash.rows[12], squash.top + squash.last * squash.height)
+    check_stack(page, squash, 12)
+    bar = page.locator(".site-bar")
+    unwrapped = box(bar)["height"]
+    page.set_viewport_size(WRAPPED_BAR)
+    page_until(page, lambda: box(bar)["height"] > unwrapped, "the bar to wrap")
+    moved = squash._replace(top=box(squash.rows[0])["y"])
+    assert moved.top > squash.top
+    check_stack(page, moved, deepest_across(moved))
+
+
+def test_squashed_rows_printed(page: Page, deep: LiveServer) -> None:
+    """Check that printed, where trees are drawn whole, the squashed levels' marker is hidden (#294)."""
+    squash_page(page, deep, "tree-page")
+    marker = page.locator(".tree-squash")
+    expect(marker).to_be_visible()
+    page.emulate_media(media="print")
+    expect(marker).to_be_hidden()
+
+
+@pytest.fixture
+def punned_deep(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
+    """Return `serve_punned`'s live server, `pun` 12 levels deep in each of its trees."""
+    return serve_punned(live_server, depth=12)
+
+
+def test_squashed_rows_several_trees(page: Page, punned_deep: LiveServer) -> None:
+    """Check that each of a punned IRI's trees in the column squashes on its own, with its own marker (#294).
+
+    Each scrolled to its foot has one; one scrolled back to its top rolls its levels out, and leaves the other's.
+    """
+    page.set_viewport_size(WIDE)
+    page.goto(f"{punned_deep.url}/pun")
+    scrollers = hierarchy_column(page).locator(".hierarchy-scroller")
+    expect(scrollers).to_have_count(2)
+    for scroller in scrollers.all():
+        scroller.evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
+    for scroller in scrollers.all():
+        expect(scroller.locator(".tree-squash")).to_have_text("… 6 levels")
+    scrollers.first.evaluate("(each) => { each.scrollTop = 0; }")
+    expect(scrollers.first.locator(".tree-squash")).to_have_count(0)
+    expect(scrollers.last.locator(".tree-squash")).to_have_text("… 6 levels")
 
 
 # The search box (P-20, U-10, U-17, DESIGN.md §2.9 "Search")
@@ -8051,6 +8318,14 @@ def open_lone_root_tree(page: Page, serve: Callable[[FastAPI], LiveServer], monk
     server = serve_trees(serve)
     page.goto(f"{server.url}{PROPERTY_TREE}")
     expect(tree_item(page, f"{EX}/q")).to_be_visible()
+
+
+@scans("column, levels squashed")
+def open_squashed(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open a deep entity's page, its column scrolled so its stuck rows' middle levels are squashed (#294)."""
+    page.goto(f"{serve_deep(serve).url}/{DEEP_NAMES[-1]}")
+    column_scroller(page).evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
+    expect(page.locator(".tree-squash")).to_be_visible()
 
 
 @scans("hash IRI")
