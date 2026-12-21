@@ -18,6 +18,7 @@ Versions compared:
 | | `05ef040`, `main` on 2026-12-15 (0.2.1 plus 3 commits) | P2, regraded after P-55; D9, E14 and P6, graded on 2026-12-15 |
 | | `b62f2f8`, `main` on 2026-12-16 (0.2.1 plus 8 commits) | D4 and E9, regraded on 2026-12-16 after P-61 and P-39 |
 | | `b702d22`, `main` on 2026-12-17 (0.2.1 plus 13 commits) | Every speed and resource measurement, on 2026-12-17; E3, E13, E14, H1, H4, P1, P2, P4 and P6, rechecked the same day after P-57, P-58, the tree restyle and P-21, grades unchanged |
+| | `dee3d78`, `main` on 2026-12-21 (0.3.0 plus 7 commits) | E12, regraded on 2026-12-21 after P-65; D4 and D9, rechecked the same day, grades unchanged |
 | OLS4 | `972777b`, `main` on 2026-12-14 (its `:dev` images) | Everything |
 | BioPortal | — | To come with S-5c |
 
@@ -129,7 +130,7 @@ Screenshots and the accessibility audit's results are in `research/S-5/grading/`
 | <a id="e9"></a>E9 | Deprecation[^17] | Deprecated entities are marked on their pages and in trees and search, with their replacement linked. | U-46 | ● A badge on its page, struck through in trees, search and links, replacement linked; ranked after current entities in search, not hidden | ● A banner with the replacement linked; hidden from trees and search unless chosen | |
 | <a id="e10"></a>E10 | Linked mentions in text[^18] | Entity IDs mentioned in definitions and comments link to those entities. | U-53 (Later) | ○ Text shown as is. Planned (U-53) | ● CURIEs and IRIs in text linked | |
 | <a id="e11"></a>E11 | Similar entities[^19] | A class page lists similar classes. | U-41 (Later) | ○ Not offered. Planned (U-41) | ◐ Built, from text embeddings, but needs an embedding service the S-5b stack lacks | |
-| <a id="e12"></a>E12 | RDF per entity[^20] | An entity's RDF (e.g. Turtle or RDF/XML) is available both by content negotiation at its URL and by a download link on its page; either alone is partial. | U-23 (Later), P-65 | ○ HTML only; no link. Planned (U-23, P-65) | ○ JSON only; no link | |
+| <a id="e12"></a>E12 | RDF per entity[^20] | An entity's RDF (e.g. Turtle or RDF/XML) is available both by content negotiation at its URL and by a download link on its page; either alone is partial. | U-23, P-65 | ● Turtle, RDF/XML, N-Triples or JSON-LD, by `Accept` at its URL and from its page's RDF menu; the ontology's IRI gives the whole ontology | ○ JSON only; no link | |
 | <a id="e13"></a>E13 | Ontology home page[^21] | The ontology's metadata, imports, counts, and how it was reasoned over. | U-1 | ● Metadata, annotations, imports, entity, axiom and triple counts, reasoner | ◐ Metadata, annotations and counts; no reasoning to report, and pizza's class count is wrong | |
 | <a id="e14"></a>E14 | License shown[^22] | The ontology's license (e.g. `dcterms:license`) is shown as its license on the home page, and returned by the API. | P-62, FAIR R1.1 | ◐ One annotation among the others, labeled "license" by its property; in the API by property IRI. Planned (P-62) | ◐ One annotation among the others, labeled "license" by its property; in API v2 by property IRI, not in v1 | |
 
@@ -195,10 +196,17 @@ Screenshots and the accessibility audit's results are in `research/S-5/grading/`
 
 [^19]: OLS4's Similar Classes section has an empty Embedding Model menu and stays at "Loading...": as S8.
 
-[^20]: Uberon heart, asked for with `Accept: text/turtle` and `application/rdf+xml`: browl returns its HTML page;
-    OLS4's v1 and v2 entity APIs return 406. Neither entity page has a download link: browl's templates have none, and
-    OLS4's only download links are for whole ontologies (D4) and its site-wide dumps
-    ([`Downloads.tsx`](https://github.com/EBISPOT/ols4/blob/972777b/frontend/src/pages/Downloads.tsx)).
+[^20]: Uberon heart, asked for with `Accept: text/turtle` and `application/rdf+xml`: OLS4's v1 and v2 entity APIs
+    return 406, and its only download links are for whole ontologies (D4) and its site-wide dumps
+    ([`Downloads.tsx`](https://github.com/EBISPOT/ols4/blob/972777b/frontend/src/pages/Downloads.tsx)). browl (P-65,
+    regraded on 2026-12-21 on the Uberon stack at `dee3d78`; at `4255fad` it returned the HTML page, with no link):
+    heart's URL, asked for `text/turtle`, `application/rdf+xml`, `application/n-triples` or `application/ld+json`,
+    returned that type (11–26 KB), each parsing (rdflib) to the same 173 triples, with `Vary: Accept`; with no
+    `Accept`, the page, which links the four formats in an RDF menu and in `<link rel="alternate">` elements. The
+    menu's Turtle link (`/_browl/rdf?iri=…&format=ttl`) downloaded `UBERON_0000948.ttl`, the same bytes; with
+    `Accept-Encoding: gzip`, 2,423 bytes gzipped. The ontology's IRI, asked for each format, redirected (303) to the
+    whole ontology's download in it: RDF/XML as uploaded, the others converted on the first request (4–15 s; then
+    0.06 s), the N-Triples 1,167,135 triples, the count the home page gives.
 
 [^21]: Uberon and pizza home pages. OLS4 shows the IRI, version IRI, time loaded, annotations and counts, and lists
     imports only from other ontologies it serves
@@ -294,7 +302,7 @@ Screenshots and the accessibility audit's results are in `research/S-5/grading/`
 | <a id="d1"></a>D1 | JSON API[^34] | Entities, search and metadata as JSON, matching what the pages show. | U-42 | ● Entities, usage, trees, search and metadata, from the pages' own functions | ● Entities, trees, search and metadata; the pages are built from it | |
 | <a id="d2"></a>D2 | API documentation[^35] | An interactive, machine-readable description of the API (e.g. OpenAPI). | browl | ● OpenAPI, with Swagger UI | ● OpenAPI, with Swagger UI | |
 | <a id="d3"></a>D3 | SPARQL endpoint[^36] | Read-only SPARQL over the hosted ontology. | U-36 (Later) | ○ Not yet. Planned (U-36) | ○ Not offered | |
-| <a id="d4"></a>D4 | Ontology download[^37] | The hosted ontology (after reasoning, if any) can be downloaded. | U-37 | ● The served ontology (reasoned, if a reasoner ran) and the upload, plain or gzipped, from the home page and stable URLs, with SHA-256 checksums | ◐ A link to the source file, where configured; no copy of its own | |
+| <a id="d4"></a>D4 | Ontology download[^37] | The hosted ontology (after reasoning, if any) can be downloaded. | U-37 | ● The served ontology (reasoned, if a reasoner ran) and the upload, plain or gzipped, from the home page and stable URLs, with SHA-256 checksums; in Turtle, RDF/XML, N-Triples or JSON-LD on request | ◐ A link to the source file, where configured; no copy of its own | |
 | <a id="d5"></a>D5 | Mentions in text[^38] | The API finds entity mentions in submitted text, with their positions. | U-54 (Later), OLS4 | ○ Not yet. Planned (U-54) | ● Names and synonyms found in text, with offsets | |
 | <a id="d6"></a>D6 | MCP server[^39] | A Model Context Protocol server, shipped with the tool, that gives AI agents search and entity lookup as tools. | — | ○ Not offered | ● In the backend, with 12 tools | |
 | <a id="d7"></a>D7 | List all entities[^40] | Every entity, or every entity of a type, can be listed through the API, paged to the end, without a search query. | P-60 | ◐ Named individuals only; classes and properties only by walking the trees. Planned (P-60) | ● Classes, properties, individuals or all entities, paged, filterable by any field | |
@@ -334,7 +342,9 @@ Screenshots and the accessibility audit's results are in `research/S-5/grading/`
     `/_browl/download/served` returned `uberon.ttl` (70,737,517 bytes) whose SHA-256 matched its `ETag`, and
     `served.gz` a 5,433,936-byte gzip that decompressed to the same bytes, with `ETag` `"<sha256>+gzip"`; `reasoned`
     was 404, as no reasoner ran. A reasoned load serving `reasoned.ttl` is covered by P-61's tests
-    (`test_reasoned_served`, `test_app_reasons_gzipped_upload`).
+    (`test_reasoned_served`, `test_app_reasons_gzipped_upload`). Since P-65 (rechecked at `dee3d78`), `?format=` gives
+    any version in Turtle, RDF/XML, N-Triples or JSON-LD, converted on the first request and kept (E12); the home page
+    doesn't list these yet (P-71).
 
 [^38]: Uberon: `POST api/v2/tag_text` with "The patient had an enlarged heart and a damaged pericardium
     (UBERON:0002407)." returns heart at 28–33 and pericardium at 48–59, by label
@@ -361,16 +371,17 @@ Screenshots and the accessibility audit's results are in `research/S-5/grading/`
 [^42]: Uberon. browl's `_browl/api/v1/ontology` gives the ontology's annotations as `annotations.groups`, each named by
     its property's IRI (`http://purl.org/dc/terms/license`, `…/dc/elements/1.1/title`, DOAP's, FOAF's) with typed
     values: Uberon's metadata in the vocabularies Uberon uses, in browl's own JSON, not RDF. Its home page has no
-    JSON-LD, microdata or RDFa, and its URL returns HTML whatever the `Accept` header asks for (`text/turtle`,
-    `application/ld+json`; E12). OLS4's `api/v2/ontologies/uberon` gives the same annotations as keys named by property
+    JSON-LD, microdata or RDFa; since P-65 its URL, asked for RDF (`text/turtle`, `application/ld+json`, …), returns the
+    whole ontology, its annotations among the triples (E12; rechecked at `dee3d78`). OLS4's `api/v2/ontologies/uberon` gives the same annotations as keys named by property
     IRI, beside OLS4's own plain fields (`title`, `numberOfClasses`, `preferredPrefix`, and whatever the dataload config
     holds:
     [`OntologyGraph.java`](https://github.com/EBISPOT/ols4/blob/972777b/dataload/rdf2json/src/main/java/uk/ac/ebi/rdf2json/OntologyGraph.java#L437));
     its older `api/ontologies/uberon` (v1) only plain fields (`title`, `description`, `versionIri`, …). Both return 406
     for `Accept: application/ld+json` or `text/turtle`, and neither home page has markup (P6). ◐, not ○: the metadata
     is machine-readable and keyed by standard property IRIs wherever the ontology uses them, as Uberon does (Dublin
-    Core, DOAP, FOAF). Not ●: neither gives it as RDF or maps it to a vocabulary such as DCAT, schema.org or MOD, so
-    what a client gets depends on the ontology's choices, in a format of the tool's own.
+    Core, DOAP, FOAF). Not ●: neither maps it to a vocabulary such as DCAT, schema.org or MOD, so what a client gets depends
+    on the ontology's choices: in OLS4, in a format of its own; in browl, in its own JSON or, as RDF, the whole
+    ontology's.
 
 ### Presentation and accessibility
 
@@ -510,10 +521,10 @@ regrading a row.
 | F2 · Rich metadata | The ontology's and each entity's annotations, shown in full and in standard form. | [E3](#e3), [E4](#e4), [E13](#e13), [D9](#d9) | ◐ (◐ [D9](#d9)) | ◐ (◐ [E3](#e3), [E13](#e13), [D9](#d9)) | |
 | F3 · Metadata names the identifier | Home page and API give the ontology and version IRIs. | [E13](#e13), [D1](#d1) | ● | ◐ (◐ [E13](#e13)) | |
 | F4 · Indexed in a searchable resource | Search within the site, and pages that web search engines can index. | [S1](#s1)–[S5](#s5), [P6](#p6) | ◐ (○ [P6](#p6)) | ◐ (◐ [S1](#s1), [S4](#s4); ○ [S5](#s5), [P6](#p6)) | |
-| A1 · Retrievable by identifier, over a standard protocol | IRIs resolve over HTTP, to pages, RDF, JSON or the whole file. | [E1](#e1), [E12](#e12), [D1](#d1), [D4](#d4), [O9](#o9) | ◐ (○ [E12](#e12)) | ◐ (◐ [D4](#d4); ○ [E1](#e1), [E12](#e12), [O9](#o9)) | |
+| A1 · Retrievable by identifier, over a standard protocol | IRIs resolve over HTTP, to pages, RDF, JSON or the whole file. | [E1](#e1), [E12](#e12), [D1](#d1), [D4](#d4), [O9](#o9) | ● | ◐ (◐ [D4](#d4); ○ [E1](#e1), [E12](#e12), [O9](#o9)) | |
 | A1.2 · Authentication where needed | Pages need no sign-in. browl's API needs a token, except its `info` and `ontology` routes; OLS4's needs none. | [O8](#o8), [D1](#d1) | ● | ● | |
 | A2 · Metadata outlives the data | Not graded: it's the publisher's archive, not a host of the current version. | — | — | — | — |
-| I1 · A formal, shared language | Axioms in a standard syntax; the ontology as RDF or by SPARQL. | [E5](#e5), [E12](#e12), [D3](#d3), [D4](#d4) | ◐ (○ [E12](#e12), [D3](#d3)) | ◐ (◐ [D4](#d4); ○ [E12](#e12), [D3](#d3)) | |
+| I1 · A formal, shared language | Axioms in a standard syntax; the ontology as RDF or by SPARQL. | [E5](#e5), [E12](#e12), [D3](#d3), [D4](#d4) | ◐ (○ [D3](#d3)) | ◐ (◐ [D4](#d4); ○ [E12](#e12), [D3](#d3)) | |
 | I2 · Vocabularies that are FAIR | Not graded: it's about the ontology itself. | — | — | — | — |
 | I3 · Qualified references to other (meta)data | Imports loaded and listed; entity mentions linked. | [O4](#o4), [E5](#e5), [E10](#e10) | ◐ (○ [E10](#e10)) | ● | |
 | R1 · Many accurate, relevant attributes | Every annotation and axiom annotation shown. | [E3](#e3), [E4](#e4), [E13](#e13) | ● | ◐ (◐ [E3](#e3), [E13](#e13)) | |
@@ -521,7 +532,7 @@ regrading a row.
 | R1.2 · Detailed provenance | Which version is served, how it was reasoned over, and when it was loaded. | [E13](#e13) | ● | ◐ | |
 | R1.3 · Community standards | Standard input formats, API description and metadata vocabularies. | [O3](#o3), [D2](#d2), [D9](#d9) | ◐ (◐ [D9](#d9)) | ◐ (◐ [O3](#o3), [D9](#d9)) | |
 
-Principles at each grade (A2 and I2 aren't graded): browl 5 ●, 7 ◐, 0 ○; OLS4 2 ●, 9 ◐, 1 ○.
+Principles at each grade (A2 and I2 aren't graded): browl 6 ●, 6 ◐, 0 ○; OLS4 2 ●, 9 ◐, 1 ○.
 
 ### Out of scope
 
