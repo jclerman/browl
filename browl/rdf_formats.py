@@ -28,7 +28,7 @@ class RdfFormat(Documented, StrEnum):
     """
 
     TURTLE = "ttl"
-    RDF_XML = "rdf"
+    RDF_XML = "rdfxml"
     N_TRIPLES = "nt"
     JSON_LD = "jsonld"
 
@@ -56,6 +56,9 @@ FORMAT_SPECS = {
 }
 """Each format's spec, in the order the pages list them: Turtle first, and first among equals in negotiation."""
 
+FORMATS_DOC = "; ".join(f"`{format_}`, {spec.label} (`{spec.media_type}`)" for format_, spec in FORMAT_SPECS.items())
+"""Each format's `format` value, name and media type, for the API's docs: "`ttl`, Turtle (`text/turtle`); …"."""
+
 
 @dataclass(frozen=True)
 class Alternate:
@@ -74,7 +77,7 @@ def alternate(url: str, format_: RdfFormat) -> Alternate:
     """Return the link to a format: the URL with its `format` parameter.
 
     >>> alternate("/x?iri=a", RdfFormat.RDF_XML).href
-    '/x?iri=a&format=rdf'
+    '/x?iri=a&format=rdfxml'
     """
     return Alternate(format_, with_query(url, [("format", format_)]))
 
@@ -105,7 +108,7 @@ def negotiate(accept: str) -> RdfFormat | None:
         >>> negotiate("text/turtle"), negotiate("text/html,application/xhtml+xml,*/*;q=0.8"), negotiate("*/*")
         (<RdfFormat.TURTLE: 'ttl'>, None, None)
         >>> negotiate("application/rdf+xml;q=0.9, text/turtle;q=0.5, text/html;q=0.1")
-        <RdfFormat.RDF_XML: 'rdf'>
+        <RdfFormat.RDF_XML: 'rdfxml'>
     """
     try:
         best = mimeparse.best_match(_NEGOTIATED, accept.lower())

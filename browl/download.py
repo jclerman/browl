@@ -5,6 +5,7 @@ import contextlib
 import errno
 import fcntl
 import functools
+import gzip
 import hashlib
 import logging
 import os
@@ -52,7 +53,7 @@ from browl.jobs import JobState
 from browl.jobtypes import StageError
 from browl.pages import href, read_derived
 from browl.process import free_bytes, run_process
-from browl.rdf_formats import FORMAT_SPECS, RdfFormat
+from browl.rdf_formats import FORMAT_SPECS, FORMATS_DOC, RdfFormat
 from browl.robot import REASONED, jvm_limit_reason
 from browl.settings import Settings
 from browl.tasks import to_thread_shielded
@@ -511,6 +512,16 @@ def download_path(prefix: str, version: DownloadVersion, gzipped: bool = False) 
     return f"/{prefix}/{DOWNLOAD_PATH}/{version}{GZIP_SUFFIX if gzipped else ''}"
 
 
+def gzip_bytes(data: bytes) -> bytes:
+    """Return bytes gzipped, at `COMPRESS_LEVEL`, with no time in the header, so the same bytes always give the same.
+
+    >>> import gzip
+    >>> gzip.decompress(gzip_bytes(b"x")), gzip_bytes(b"x") == gzip_bytes(b"x")
+    (b'x', True)
+    """
+    return gzip.compress(data, COMPRESS_LEVEL, mtime=0)
+
+
 def accepts_gzip(header: str | None) -> bool:
     """Return whether an `Accept-Encoding` header accepts gzip: names `gzip` or `x-gzip` with a quality above 0.
 
@@ -531,10 +542,13 @@ def accepts_gzip(header: str | None) -> bool:
     return False
 
 
-def _responses(media_types: list[str]) -> dict[int | str, dict[str, Any]]:
-    """Return a download route's responses, for the API's docs, given its file's media types."""
+def _responses(file: str) -> dict[int | str, dict[str, Any]]:
+    """Return a download route's responses, for the API's docs, given its 200's description of the file.
+
+    The 200 lists no media types: Swagger UI would offer them as a choice of `Accept`, which the routes ignore.
+    """
     return {
-        200: {"description": "The file, streamed.", "content": {media_type: {} for media_type in media_types}},
+        200: {"description": file},
         304: {"description": "Not modified: the `If-None-Match` or `If-Modified-Since` header matches; no body."},
         404: {
             "description": "No such version, or the loaded ontology doesn't have it (e.g. no reasoner ran), or its file"
@@ -568,7 +582,8 @@ FormatParameter = Annotated[
     Query(
         alias="format",
         description="An RDF format to send the version in, if not its own syntax. The server converts it on the first"
-        " request for that format, which may take a while for a large ontology, and keeps the result.",
+        " request for that format, which may take a while for a large ontology, and keeps the result. The formats:"
+        f" {FORMATS_DOC}.",
     ),
 ]
 """A download route's RDF format, if one is asked for: the version is then converted to it (`_convert`)."""
@@ -578,7 +593,7 @@ FormatParameter = Annotated[
 @router.get(
     f"/{{version}}{GZIP_SUFFIX}",
     response_class=Response,
-    responses=_responses([GZIP_MEDIA_TYPE]),
+    responses=_responses(f"The file, gzipped, as `{GZIP_MEDIA_TYPE}`, streamed."),
     summary="Download a version of the ontology, gzipped",
 )
 async def download_gzipped(request: Request, version: VersionParameter, format_: FormatParameter = None) -> Response:
@@ -607,7 +622,11 @@ async def download_gzipped(request: Request, version: VersionParameter, format_:
 @router.get(
     "/{version}",
     response_class=Response,
-    responses=_responses([*MEDIA_TYPES.values(), *(spec.media_type for spec in FORMAT_SPECS.values())]),
+    responses=_responses(
+        "The file, streamed, in its syntax's media type ("
+        + ", ".join(f"`{media_type}`" for media_type in MEDIA_TYPES.values())
+        + "), or with `format`, the format's."
+    ),
     summary="Download a version of the ontology",
 )
 async def download(request: Request, version: VersionParameter, format_: FormatParameter = None) -> Response:

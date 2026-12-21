@@ -4287,7 +4287,7 @@
         "description": "An RDF format, as URLs' `format` parameter names it.",
         "enum": [
           "ttl",
-          "rdf",
+          "rdfxml",
           "nt",
           "jsonld"
         ],
@@ -6248,7 +6248,7 @@
             }
           },
           {
-            "description": "An RDF format to send the version in, if not its own syntax. The server converts it on the first request for that format, which may take a while for a large ontology, and keeps the result.",
+            "description": "An RDF format to send the version in, if not its own syntax. The server converts it on the first request for that format, which may take a while for a large ontology, and keeps the result. The formats: `ttl`, Turtle (`text/turtle`); `rdfxml`, RDF/XML (`application/rdf+xml`); `nt`, N-Triples (`application/n-triples`); `jsonld`, JSON-LD (`application/ld+json`).",
             "in": "query",
             "name": "format",
             "required": false,
@@ -6261,21 +6261,14 @@
                   "type": "null"
                 }
               ],
-              "description": "An RDF format to send the version in, if not its own syntax. The server converts it on the first request for that format, which may take a while for a large ontology, and keeps the result.",
+              "description": "An RDF format to send the version in, if not its own syntax. The server converts it on the first request for that format, which may take a while for a large ontology, and keeps the result. The formats: `ttl`, Turtle (`text/turtle`); `rdfxml`, RDF/XML (`application/rdf+xml`); `nt`, N-Triples (`application/n-triples`); `jsonld`, JSON-LD (`application/ld+json`).",
               "title": "Format"
             }
           }
         ],
         "responses": {
           "200": {
-            "content": {
-              "application/ld+json": {},
-              "application/n-triples": {},
-              "application/rdf+xml": {},
-              "text/owl-functional": {},
-              "text/turtle": {}
-            },
-            "description": "The file, streamed."
+            "description": "The file, streamed, in its syntax's media type (`text/turtle`, `application/rdf+xml`, `text/owl-functional`), or with `format`, the format's."
           },
           "304": {
             "description": "Not modified: the `If-None-Match` or `If-Modified-Since` header matches; no body."
@@ -6329,7 +6322,7 @@
             }
           },
           {
-            "description": "An RDF format to send the version in, if not its own syntax. The server converts it on the first request for that format, which may take a while for a large ontology, and keeps the result.",
+            "description": "An RDF format to send the version in, if not its own syntax. The server converts it on the first request for that format, which may take a while for a large ontology, and keeps the result. The formats: `ttl`, Turtle (`text/turtle`); `rdfxml`, RDF/XML (`application/rdf+xml`); `nt`, N-Triples (`application/n-triples`); `jsonld`, JSON-LD (`application/ld+json`).",
             "in": "query",
             "name": "format",
             "required": false,
@@ -6342,17 +6335,14 @@
                   "type": "null"
                 }
               ],
-              "description": "An RDF format to send the version in, if not its own syntax. The server converts it on the first request for that format, which may take a while for a large ontology, and keeps the result.",
+              "description": "An RDF format to send the version in, if not its own syntax. The server converts it on the first request for that format, which may take a while for a large ontology, and keeps the result. The formats: `ttl`, Turtle (`text/turtle`); `rdfxml`, RDF/XML (`application/rdf+xml`); `nt`, N-Triples (`application/n-triples`); `jsonld`, JSON-LD (`application/ld+json`).",
               "title": "Format"
             }
           }
         ],
         "responses": {
           "200": {
-            "content": {
-              "application/gzip": {}
-            },
-            "description": "The file, streamed."
+            "description": "The file, gzipped, as `application/gzip`, streamed."
           },
           "304": {
             "description": "Not modified: the `If-None-Match` or `If-Modified-Since` header matches; no body."
@@ -6385,7 +6375,7 @@
     },
     "/_browl/rdf": {
       "get": {
-        "description": "Return an entity's RDF, the triples its page's axioms and annotations come from, as a file to download.\n\nThey're its own triples, with the blank nodes they lead to; the axioms that list or mention it, such as\n`DisjointClasses`; symmetric axioms other entities state about it; the annotations of all these axioms; and the\ntypes of the IRIs they mention. Turtle, RDF/XML and JSON-LD use the ontology's prefixes. The response's\n`Content-Disposition` names the file from the IRI's fragment or last path segment. For the ontology's own IRI, the\nresponse redirects to the whole ontology's download in the format, unless the IRI is also another entity's.\n\nThe `ETag` is weak, and changes with each load. A request whose `If-None-Match` matches gets 304 Not Modified.",
+        "description": "Return an entity's RDF, the triples its page's axioms and annotations come from, as a file to download.\n\nThey're its own triples, with the blank nodes they lead to; the axioms that list or mention it, such as\n`DisjointClasses`; symmetric axioms other entities state about it; the annotations of all these axioms; and the\ntypes of the IRIs they mention. Turtle, RDF/XML and JSON-LD use the ontology's prefixes. The response's\n`Content-Disposition` names the file from the IRI's fragment or last path segment. For the ontology's own IRI, the\nresponse redirects to the whole ontology's download in the format, unless the IRI is also another entity's.\n\n`format` alone chooses the format; `Accept` is ignored here (an entity's URL negotiates it). A client that accepts\ngzip (`Accept-Encoding`), as every browser does, gets the RDF gzipped, with `Content-Encoding: gzip`, which the\nclient undoes; `Vary: Accept-Encoding` says the response depends on that header.\n\nThe `ETag` is weak, followed by `+gzip` sent gzipped, and changes with each load. A request whose `If-None-Match`\nmatches gets 304 Not Modified.",
         "operationId": "rdf__browl_rdf_get",
         "parameters": [
           {
@@ -6400,26 +6390,20 @@
             }
           },
           {
-            "description": "The RDF format.",
+            "description": "The RDF format: `ttl`, Turtle (`text/turtle`); `rdfxml`, RDF/XML (`application/rdf+xml`); `nt`, N-Triples (`application/n-triples`); `jsonld`, JSON-LD (`application/ld+json`).",
             "in": "query",
             "name": "format",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/RdfFormat",
               "default": "ttl",
-              "description": "The RDF format."
+              "description": "The RDF format: `ttl`, Turtle (`text/turtle`); `rdfxml`, RDF/XML (`application/rdf+xml`); `nt`, N-Triples (`application/n-triples`); `jsonld`, JSON-LD (`application/ld+json`)."
             }
           }
         ],
         "responses": {
           "200": {
-            "content": {
-              "application/ld+json": {},
-              "application/n-triples": {},
-              "application/rdf+xml": {},
-              "text/turtle": {}
-            },
-            "description": "The entity's RDF."
+            "description": "The entity's RDF, in the format's media type."
           },
           "303": {
             "description": "The IRI is the ontology's: a redirect to the whole ontology's download, in the format."

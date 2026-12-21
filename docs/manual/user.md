@@ -70,7 +70,7 @@ their addresses, formats and sizes. For example:
 curl -OJ https://your.site/_browl/download/served.gz
 ```
 
-Add `?format=` to any of them for another RDF format: `ttl` (Turtle), `rdf` (RDF/XML), `nt` (N-Triples) or `jsonld`
+Add `?format=` to any of them for another RDF format: `ttl` (Turtle), `rdfxml` (RDF/XML), `nt` (N-Triples) or `jsonld`
 (JSON-LD), as in `/_browl/download/served?format=jsonld`. The first request for a format converts the version, which
 can take a while for a large ontology; the result is kept until the next load. While another format is being
 converted, the server answers 503 with `Retry-After`; try again then. The ontology's own address answers the
@@ -278,9 +278,10 @@ curl -H 'Accept: text/turtle' https://your.site/purl.obolibrary.org/obo/UBERON_0
 
 An entity's RDF is the triples its page shows: its own, with the blank nodes in its class expressions, the axioms that
 mention it, the annotations on these axioms, and the types of the entities they name, with the ontology's prefixes. The
-same triples download from the page's **RDF** links, at `/_browl/rdf?iri=…&format=…` (`ttl`, `rdf`, `nt` or `jsonld`),
-which work for hash IRIs too. A very large entity's RDF (over 8 MB of N-Triples, by default) gets an error that points
-to the whole ontology's download instead.
+same triples download from the page's **RDF** links, at `/_browl/rdf?iri=…&format=…` (`ttl`, `rdfxml`, `nt` or
+`jsonld`), which work for hash IRIs too. Either way, a program that accepts gzip gets the RDF gzipped, as the downloads
+are: `curl --compressed` decompresses it, and `-H 'Accept-Encoding: gzip'` keeps it compressed. A very large entity's
+RDF (over 8 MB of N-Triples, by default) gets an error that points to the whole ontology's download instead.
 
 The ontology's own address answers with the whole ontology, as served, by redirecting to its download in the format
 asked for ([Downloading the ontology](#downloading-the-ontology)). So does a hash IRI's under it: a program asking for

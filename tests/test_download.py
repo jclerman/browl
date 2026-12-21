@@ -1560,7 +1560,7 @@ def test_format_already(converting: FastAPI, monkeypatch: pytest.MonkeyPatch) ->
 
     monkeypatch.setattr(browl.download, "run_process", refused)
     with serving({"ontology.rdf": RDF_XML}, app=converting) as client:
-        response = client.get(f"{DOWNLOAD}/served", params={"format": "rdf"}, headers=IDENTITY)
+        response = client.get(f"{DOWNLOAD}/served", params={"format": "rdfxml"}, headers=IDENTITY)
         assert response.content == RDF_XML
         assert response.headers["content-disposition"] == 'attachment; filename="uberon.owl"'
         check_validators(response, tag(RDF_XML))

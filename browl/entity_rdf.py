@@ -14,12 +14,23 @@ from typing import Annotated
 from urllib.parse import urlsplit
 
 import anyio
+import anyio.to_thread
 from fastapi import APIRouter, Query, Request, status
 from fastapi.responses import JSONResponse, Response
 
 from browl.axioms import TooManyAxiomsError, fetch_fragment
 from browl.derived import Entity, entities_with_iri
-from browl.download import SANDBOXED, DownloadVersion, disposition, download_path, is_plain_name, not_modified
+from browl.download import (
+    GZIP_ETAG_SUFFIX,
+    SANDBOXED,
+    DownloadVersion,
+    accepts_gzip,
+    disposition,
+    download_path,
+    gzip_bytes,
+    is_plain_name,
+    not_modified,
+)
 from browl.enums import EntityType
 from browl.fuseki import SparqlError
 from browl.jobs import JobState
@@ -28,7 +39,7 @@ from browl.overview import declared
 from browl.pages import href, read_derived
 from browl.precache.core import logged_iri
 from browl.rdf import RDFSyntaxError
-from browl.rdf_formats import FORMAT_SPECS, Alternate, RdfFormat, alternate, alternates, link_header
+from browl.rdf_formats import FORMAT_SPECS, FORMATS_DOC, Alternate, RdfFormat, alternate, alternates, link_header
 from browl.settings import Settings
 from browl.tabs import with_query
 from browl.usages import ready_store
@@ -103,10 +114,12 @@ def file_name(iri: str, format_: RdfFormat) -> str:
 async def entity_rdf(request: Request, state: JobState, iri: str, format_: RdfFormat, *, download: bool) -> Response:
     """Return an entity's RDF in a format; with `Content-Disposition: attachment` if it's a `download`.
 
-    Its `ETag` is weak, from the generation and the format; 304 Not Modified for a matching `If-None-Match`, before
-    anything is fetched. `HEAD` fetches and serializes it too, for its length. One request at a time in a process
-    fetches and serializes (`app.state.rdf_serializations`), reading it whole before it's sent; another waits up to
-    `SERIALIZATION_WAIT_S`, then gets 503 (DESIGN.md §2.8, An entity's RDF).
+    Gzipped, with `Content-Encoding: gzip`, for a client that accepts gzip (`Accept-Encoding`), whatever its size, so
+    that asking for gzip always gets it; `Vary: Accept-Encoding`. Its `ETag` is weak, from the generation and the
+    format, and `+gzip` sent gzipped; 304 Not Modified for a matching `If-None-Match`, before anything is fetched.
+    `HEAD` fetches and serializes it too, for its length. One request at a time in a process fetches and serializes
+    (`app.state.rdf_serializations`), reading it whole before it's sent; another waits up to `SERIALIZATION_WAIT_S`,
+    then gets 503 (DESIGN.md §2.8, An entity's RDF).
 
     Args:
         request: The request.
@@ -116,7 +129,9 @@ async def entity_rdf(request: Request, state: JobState, iri: str, format_: RdfFo
         download: Whether it's downloaded from its link, rather than asked for at the entity's URL.
     """
     generation, graphs = ready_store(state)
-    headers = {"ETag": f'W/"{generation}-{format_}"', "Cache-Control": "no-cache"}
+    gzipped = accepts_gzip(request.headers.get("Accept-Encoding"))
+    etag = f'W/"{generation}-{format_}{GZIP_ETAG_SUFFIX if gzipped else ""}"'
+    headers = {"ETag": etag, "Cache-Control": "no-cache", "Vary": "Accept-Encoding"}
     if (unchanged := not_modified(request, headers)) is not None:
         return unchanged
     settings: Settings = request.app.state.settings
@@ -159,6 +174,9 @@ async def entity_rdf(request: Request, state: JobState, iri: str, format_: RdfFo
     headers["Content-Security-Policy"] = SANDBOXED
     if download:
         headers["Content-Disposition"] = disposition(file_name(iri, format_))
+    if gzipped:
+        headers["Content-Encoding"] = "gzip"
+        body = await anyio.to_thread.run_sync(gzip_bytes, body)  # up to tens of milliseconds, for `RDF_MAX_BYTES`
     return Response(body, media_type=spec.media_type, headers=headers)
 
 
@@ -167,7 +185,7 @@ async def entity_rdf(request: Request, state: JobState, iri: str, format_: RdfFo
     "",
     response_class=Response,
     responses={
-        200: {"description": "The entity's RDF.", "content": {spec.media_type: {} for spec in FORMAT_SPECS.values()}},
+        200: {"description": "The entity's RDF, in the format's media type."},
         303: {"description": "The IRI is the ontology's: a redirect to the whole ontology's download, in the format."},
         304: {"description": "Not modified: the `If-None-Match` header matches; no body."},
         404: {"description": 'No entity has the IRI; `{"detail": …}` says so.'},
@@ -187,7 +205,9 @@ async def entity_rdf(request: Request, state: JobState, iri: str, format_: RdfFo
 async def rdf(
     request: Request,
     iri: Annotated[str, Query(description="The entity's IRI.")],
-    format_: Annotated[RdfFormat, Query(alias="format", description="The RDF format.")] = RdfFormat.TURTLE,
+    format_: Annotated[
+        RdfFormat, Query(alias="format", description=f"The RDF format: {FORMATS_DOC}.")
+    ] = RdfFormat.TURTLE,
 ) -> Response:
     """Return an entity's RDF, the triples its page's axioms and annotations come from, as a file to download.
 
@@ -197,7 +217,12 @@ async def rdf(
     `Content-Disposition` names the file from the IRI's fragment or last path segment. For the ontology's own IRI, the
     response redirects to the whole ontology's download in the format, unless the IRI is also another entity's.
 
-    The `ETag` is weak, and changes with each load. A request whose `If-None-Match` matches gets 304 Not Modified.
+    `format` alone chooses the format; `Accept` is ignored here (an entity's URL negotiates it). A client that accepts
+    gzip (`Accept-Encoding`), as every browser does, gets the RDF gzipped, with `Content-Encoding: gzip`, which the
+    client undoes; `Vary: Accept-Encoding` says the response depends on that header.
+
+    The `ETag` is weak, followed by `+gzip` sent gzipped, and changes with each load. A request whose `If-None-Match`
+    matches gets 304 Not Modified.
     """
     state = await request.app.state.jobs.current()
     entities = await read_derived(request, lambda connection: entities_with_iri(connection, iri), state)

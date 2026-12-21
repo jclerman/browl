@@ -160,17 +160,22 @@ def test_file_name(iri: str, name: str) -> None:
 
 @pytest.mark.parametrize("format_", list(RdfFormat))
 @pytest.mark.parametrize("by_link", [False, True], ids=["url", "link"])
-def test_rdf(client: TestClient, fetched: list[str], format_: RdfFormat, by_link: bool) -> None:
+@pytest.mark.parametrize("gzipped", [False, True], ids=["plain", "gzipped"])
+def test_rdf(client: TestClient, fetched: list[str], format_: RdfFormat, by_link: bool, gzipped: bool) -> None:
     """Check an entity's RDF in each format, by its URL's `Accept` and by its download link, a hash IRI's too.
 
-    By its URL, it varies with `Accept`; by its link, it's a file to download, named for the IRI.
+    By its URL, it varies with `Accept`; by its link, it's a file to download, named for the IRI. Either way, it's
+    gzipped for a client that accepts gzip, however small, and varies with `Accept-Encoding`.
     """
     spec = FORMAT_SPECS[format_]
     path, headers = (rdf_href(HEART, format_), {}) if by_link else ("/Organ", {"Accept": spec.media_type})
+    headers["Accept-Encoding"] = "gzip" if gzipped else "identity"
     response = client.get(path, headers=headers)
     assert response.status_code == 200
     assert response.headers["content-type"].split(";")[0] == spec.media_type
-    assert response.headers["etag"] == f'W/"1-{format_}"'
+    assert response.headers.get("content-encoding") == ("gzip" if gzipped else None)  # the client decompresses it
+    assert "Accept-Encoding" in varies(response)
+    assert response.headers["etag"] == f'W/"1-{format_}{"+gzip" if gzipped else ""}"'
     assert isomorphic(parsed_rdf(response.content, format_), Graph().parse(data=TRIPLES, format="nt"))
     disposition = f'attachment; filename="Heart{spec.suffix}"' if by_link else None
     assert response.headers.get("content-disposition") == disposition
@@ -301,7 +306,7 @@ def test_too_large(client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: 
     monkeypatch.setattr(browl.entity_rdf, "fetch_fragment", too_many)
     with caplog.at_level(logging.WARNING, logger="browl.entity_rdf"):
         response = client.get(rdf_href(ORGAN, RdfFormat.RDF_XML))
-    whole = "/_browl/download/served?format=rdf"
+    whole = "/_browl/download/served?format=rdfxml"
     assert response.status_code == 500
     assert response.json() == {
         "detail": "This entity's RDF is larger than this server serves for one entity (RDF_MAX_BYTES). The whole"

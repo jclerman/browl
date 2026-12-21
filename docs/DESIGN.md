@@ -557,7 +557,7 @@ the files are the ones the load kept.
 - **Imports** aren't bundled: a version keeps its `owl:imports`, which the home page lists. Merging them in is out of
   scope; so are earlier generations' files, which each upload deletes, and downloads during a load, when the site
   serves "loading" (U-16).
-- **Formats** _(P-65, U-23)_: `?format=` (`ttl`, `rdf`, `nt` or `jsonld`; `browl.rdf_formats`) asks for a version in
+- **Formats** _(P-65, U-23)_: `?format=` (`ttl`, `rdfxml`, `nt` or `jsonld`; `browl.rdf_formats`) asks for a version in
   Turtle, RDF/XML, N-Triples or JSON-LD, on either route, plain or `.gz`; the ontology's IRI redirects there by content
   negotiation ([2.3](#23-iri--url-mapping)). A version in that syntax already is sent as it is; an OFN upload is its
   Turtle (`converted.ttl`), converted if need be. Any other is a conversion, one more kind of file in `downloads/`,
@@ -2458,8 +2458,16 @@ instead.
   is about the request, nor 206, which needs a range asked for. A query that fails is 500 too.
 - **States:** "loading" (503) during a load, as pages; a 404, with `{"detail": …}` at `rdf?iri=…`, for an IRI that's
   no entity's; for the ontology's IRI, the redirect of 2.3, unless the IRI is punned. A weak `ETag`,
-  `W/"<generation>-<format>"`, lets a client revalidate (304 before anything is fetched), with `Cache-Control:
-  no-cache`. Responses have `Content-Security-Policy: default-src 'none'; sandbox`, as downloads do (2.13).
+  `W/"<generation>-<format>"`, with `+gzip` sent gzipped, lets a client revalidate (304 before anything is fetched),
+  with `Cache-Control: no-cache`.
+- **Gzipped** for a client that accepts gzip (`Accept-Encoding`), at the entity's URL and its link, with
+  `Content-Encoding: gzip` and `Vary: Accept-Encoding`, as the downloads are: compressed in memory (`gzip_bytes`, in
+  a thread; tens of milliseconds at the cap). Whatever its size, with no threshold, so a client that asks for gzip
+  always gets it, and a file saved as `.gz` always is one.
+- **The API's docs** list no media types for the 200 of `rdf?iri=…` or the downloads, which Swagger UI would offer
+  as a choice of `Accept` that the routes ignore; each format's media type is in the `format` parameter's
+  description. A browser always asks for gzip, so a download tried from the docs is gzipped on the wire, and the
+  browser decompresses it. Responses have `Content-Security-Policy: default-src 'none'; sandbox`, as downloads do (2.13).
 
 **The home page** _(P-17, `browl.home`)_: the page at the ontology IRI's URL (U-2), without tabs. Under its title:
 
@@ -3398,7 +3406,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | `hash?path=…&fragment=…` | The page for a hash URL's path and fragment, for the hash-IRI script ([2.3](#23-iri--url-mapping), Lookup); marked `noindex`, as its pages are at their hash URLs |
 | `load-progress` | The "loading" page's progress, an HTML fragment its htmx polls (below); marked `noindex`. Public, so it shows only what the page shows; a poll that finds the site would no longer serve "loading" gets `HX-Refresh`, which reloads the page (P-55) |
 | `download/{version}`, `download/{version}.gz` | _(P-61)_ A version of the ontology to download (U-37): `served`, `uploaded`, `uploaded-turtle` (an OFN upload in Turtle) or `reasoned`; plain, or gzipped; with `format=`, in an RDF format, converted on request (P-65). Sent with `Content-Security-Policy: default-src 'none'; sandbox`, so a browser that shows one, such as RDF/XML, runs nothing in it (P-65). Public, with no token, like the home page, and in the API's docs; 404 with JSON `{"detail": …}` for a version the load doesn't have, or whose file is gone. Streamed from the jobs volume, with an `ETag` from the file's SHA-256, `Last-Modified` from the load time, 304 Not Modified for a matching `If-None-Match` or `If-Modified-Since`, `HEAD`, and ranges where the file is on disk. See [2.4](#24-load-pipeline), Downloads |
-| `rdf?iri=…&format=…` | _(P-65)_ An entity's RDF to download (U-23), `format` one of `ttl` (the default), `rdf`, `nt` and `jsonld`; public, and in the API's docs, like the downloads, with their `Content-Security-Policy`. See [2.8](#28-entity-pages), An entity's RDF |
+| `rdf?iri=…&format=…` | _(P-65)_ An entity's RDF to download (U-23), `format` one of `ttl` (the default), `rdfxml`, `nt` and `jsonld`, which alone chooses it (`Accept` is ignored); gzipped for a client that accepts gzip; public, and in the API's docs, like the downloads, with their `Content-Security-Policy`. See [2.8](#28-entity-pages), An entity's RDF |
 | `usage-count?iri=…` | An entity's Usage tab label with its count, "Usage (128)", which its page fetches once it renders ([2.8](#28-entity-pages)); marked `noindex`; a 404 for an IRI with no entity (P-27b) |
 | `static/…` | CSS, htmx, hash-IRI script, page-tabs, tree and search-box scripts; pages link them versioned by content, `?v=…`, kept for good, and revalidated without it ([2.9](#29-page-layout), Static files) |
 | `admin/…` | Upload, status, admin list, sign-in and sign-out |
