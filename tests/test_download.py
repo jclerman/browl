@@ -16,7 +16,7 @@ import tracemalloc
 import zlib
 from collections.abc import Callable, Iterator, MutableMapping
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import anyio
 import pytest
@@ -1781,6 +1781,40 @@ def test_waiter_converts_after_unremembered_failure(monkeypatch: pytest.MonkeyPa
         results = [first.result()[0], second.result()[0]]
     assert results == [500, 200]
     assert len(calls) == 2
+
+
+def test_cancelled_conversion(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a conversion cancelled mid-run, as when its client disconnects, closes and removes its temporary file.
+
+    Closing it releases its lock (`_open_part`).
+    """
+    started = threading.Event()
+    parts: list[IO[bytes]] = []
+
+    async def endless(command: list[str], **kwargs: Any) -> Completed:
+        kwargs["on_stdout"](b"partial")
+        started.set()
+        await anyio.sleep_forever()
+        raise AssertionError("not cancelled")
+
+    def opened(cache: Path, size: int) -> IO[bytes] | None:
+        part = open_part(cache, size)
+        assert part is not None
+        parts.append(part)
+        return part
+
+    open_part = browl.download._open_part
+    monkeypatch.setattr(browl.download, "run_process", endless)
+    monkeypatch.setattr(browl.download, "_open_part", opened)
+    with serving({"ontology.ttl": ONTOLOGY_TURTLE}) as client:
+        directory = uploads(client) / CACHE_DIR
+        request = client.start_task_soon(_send_get, client.app, f"{DOWNLOAD}/served?format=nt", {})
+        until_sync(started.is_set, "the conversion to start")
+        [part] = parts
+        assert list(directory.iterdir()) == [Path(part.name)]
+        request.cancel()
+        until_sync(lambda: part.closed, "the temporary file to be closed")
+        assert list(directory.iterdir()) == []
 
 
 def test_unknown_format() -> None:

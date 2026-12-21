@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import anyio
 import pytest
 from fastapi import FastAPI
 from rdflib import Graph, Literal, URIRef
@@ -398,15 +399,34 @@ def test_serialization_fails(client: TestClient, monkeypatch: pytest.MonkeyPatch
     assert (response.status_code, response.json()) == (500, {"detail": "This entity's RDF couldn't be read."})
 
 
+HELD_S = 2
+"""How long `test_busy` holds the serialization limit at most: well past the wait it sets, so a request that
+waits for the limit gets 200, not 503, rather than hanging."""
+
+
 def test_busy(client: TestClient, fetched: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that while another entity's RDF is served past the wait, a request gets 503 without fetching anything."""
     monkeypatch.setattr(browl.entity_rdf, "SERIALIZATION_WAIT_S", 0.05)
     limiter, holder = client.app.state.rdf_serializations, object()
+
+    async def answered_event() -> anyio.Event:
+        return anyio.Event()
+
+    answered = client.call(answered_event)
+
+    async def release() -> None:
+        """Release the limit once the request is answered, or after `HELD_S`, so one that waits for it ends."""
+        with anyio.move_on_after(HELD_S):
+            await answered.wait()
+        limiter.release_on_behalf_of(holder)
+
     client.call(limiter.acquire_on_behalf_of, holder)
+    released = client.start_task_soon(release)
     try:
         response = client.get("/Organ", headers={"Accept": "text/turtle"})
     finally:
-        client.call(limiter.release_on_behalf_of, holder)
+        client.call(answered.set)
+        released.result()
     assert response.status_code == 503
     assert response.headers["retry-after"] == str(browl.entity_rdf.SERIALIZATION_WAIT_S)
     assert "Accept" in varies(response)

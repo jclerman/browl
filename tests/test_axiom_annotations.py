@@ -505,13 +505,15 @@ async def test_whole_too_large(past: str) -> None:
     """Check that a `whole` fragment whose annotations take it past `max_bytes` is too large, not left without them.
 
     Past it: the annotations query's result, the annotations with the axioms, or the types of the IRIs they mention.
+    Each limit leaves room for the axioms and their types, so only the annotations are past it.
     """
     types = f"<{NS}C> <{RDF}type> <{OWL}Class> .\n"
-    sparql = fuseki_stub(own=OWN, annotations=ANNOTATION, types=types)
-    within = len(OWN) + len(ANNOTATION) + len(types)
-    limit = {"result": len(OWN), "annotations": len(OWN) + 10, "types": within - 1}[past]
+    annotations = ANNOTATION + f'_:ax <{NOTE}> "{"x" * 200}" .\n'  # longer than the axioms and their types
+    sparql = fuseki_stub(own=OWN, annotations=annotations, types=types)
+    within = len(OWN) + len(annotations) + len(types)
+    limit = {"result": len(OWN) + len(types), "annotations": len(annotations), "types": within - 1}[past]
     assert (await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=within, whole=True)).annotations_left_out is None
-    with pytest.raises(axioms.TooManyAxiomsError):
+    with pytest.raises(axioms.TooManyAxiomsError, match="with its annotations comes to more than"):
         await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=limit, whole=True)
 
 
