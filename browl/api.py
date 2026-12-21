@@ -67,6 +67,7 @@ from browl.api_models import (
 from browl.api_tokens import requester, require_admin_access, require_api_access
 from browl.derived import ALL_INDIVIDUALS, Entity, entities_with_iri, read_meta, ready_generation
 from browl.download import DOWNLOAD_PATH
+from browl.entity_rdf import RDF_PATH
 from browl.fuseki import SparqlError
 from browl.hierarchy import (
     CHILD_PAGE,
@@ -204,7 +205,7 @@ async def api_openapi(request: Request) -> JSONResponse:
     schema: dict[str, Any] | None = getattr(request.app.state, "api_openapi", None)
     if schema is None:
         reserved = request.app.state.settings.reserved_prefix
-        prefixes = [f"/{reserved}/{VERSION_PATH}", f"/{reserved}/{DOWNLOAD_PATH}"]
+        prefixes = [f"/{reserved}/{VERSION_PATH}", f"/{reserved}/{DOWNLOAD_PATH}", f"/{reserved}/{RDF_PATH}"]
         routes = [
             context
             for context in iter_route_contexts(request.app.routes)
@@ -216,8 +217,9 @@ async def api_openapi(request: Request) -> JSONResponse:
                     title=API_TITLE,
                     version=browl.__version__,
                     description="Read-only JSON of what browl's pages show, one admin route that clears caches, and the"
-                    " public downloads of the ontology's files. Routes but the public ones need an API token, which an"
-                    " admin creates on the admin pages' API tokens page, sent as `Authorization: Bearer …`.",
+                    " public downloads of the ontology's files and entities' RDF. Routes but the public ones need an"
+                    " API token, which an admin creates on the admin pages' API tokens page, sent as"
+                    " `Authorization: Bearer …`.",
                     routes=routes,
                     tags=[{"name": name} for name in TAG_ORDER],
                 )

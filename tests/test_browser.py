@@ -1754,6 +1754,8 @@ def test_tab_keyboard(page: Page, server: LiveServer) -> None:
     page.goto(f"{server.url}/example.org/plain?tab=usage")
     page.locator(".entity-iri summary").focus()
     page.keyboard.press(tab_key(page))
+    expect(page.locator(".entity-rdf summary")).to_be_focused()
+    page.keyboard.press(tab_key(page))
     expect(one_page_toggle(page)).to_be_focused()  # at the header's end, the last stop before the tabs
     page.keyboard.press(tab_key(page))
     expect(tab(page, "Usage")).to_be_focused()
@@ -8376,6 +8378,31 @@ def open_squashed(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatc
     page.goto(f"{serve_deep(serve).url}/{DEEP_NAMES[-1]}")
     column_scroller(page).evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
     expect(page.locator(".tree-squash")).to_be_visible()
+
+
+def test_rdf_menu(page: Page, live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that the RDF menu opens under its own summary, with its links, and closes the IRI's box (U-23)."""
+    monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
+    page.set_viewport_size(WIDE)
+    page.goto(f"{serve_routing(live_server).url}{THING}")
+    page.locator(".entity-iri summary").click()
+    expect(page.locator(".entity-iri dl")).to_be_visible()
+    page.locator(".entity-rdf summary").click()
+    menu = page.locator(".entity-rdf ul")
+    expect(menu).to_be_visible()
+    expect(page.locator(".entity-iri dl")).to_be_hidden()
+    expect(menu.get_by_role("link")).to_have_text(["Turtle", "RDF/XML", "N-Triples", "JSON-LD"])
+    assert box(menu)["x"] == pytest.approx(box(page.locator(".entity-rdf summary"))["x"], abs=1)
+    assert box(menu)["y"] >= box(page.locator(".entity-rdf summary"))["y"]
+
+
+@scans("RDF menu open")
+def open_rdf_menu(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open an entity page's RDF menu, its download links over the panels (U-23)."""
+    monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
+    page.goto(f"{serve_routing(serve).url}{THING}")
+    page.locator(".entity-rdf summary").click()
+    expect(page.locator(".entity-rdf ul").get_by_role("link", name="Turtle")).to_be_visible()
 
 
 @scans("hash IRI")

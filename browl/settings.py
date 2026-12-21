@@ -92,6 +92,8 @@ class Settings(BaseSettings):
             replaced.
         render_max_bytes: The largest input a render worker is given, in bytes; a larger one gets the "too many
             axioms" note.
+        rdf_max_bytes: The most bytes of N-Triples an entity's RDF (U-23) may come to; a larger one gets an error that
+            says so (`browl.entity_rdf`).
         render_worker_heap: Each render worker's JVM heap.
         render_worker_max_rss: A render worker whose resident memory is past this, in `-Xmx` syntax, is replaced after
             its render.
@@ -131,6 +133,7 @@ class Settings(BaseSettings):
     render_wait_s: float = Field(default=1.0, gt=0, allow_inf_nan=False)
     render_deadline_s: float = Field(default=3.0, gt=0, allow_inf_nan=False)
     render_max_bytes: int = Field(default=4_000_000, gt=0)
+    rdf_max_bytes: int = Field(default=8_000_000, gt=0)
     render_worker_heap: str = "64m"
     render_worker_max_rss: str = "300m"
     fuseki_url: HttpUrl = HttpUrl("http://fuseki:3030")

@@ -1514,26 +1514,26 @@ a.pager-arrow:focus-visible,
   color: var(--done-fg);
 }
 
-.entity-iri {
+/* The IRI and the RDF menu (U-23) beside it: disclosures whose boxes open over what's below. */
+.entity-iri,
+.entity-rdf {
   flex: none; /* a long CURIE is cut short instead */
 }
 
-.entity-iri summary {
+.entity-iri summary,
+.entity-rdf summary {
   width: fit-content;
   color: var(--muted);
   cursor: pointer;
 }
 
-.entity-iri dl {
+.entity-iri dl,
+.entity-rdf ul {
   position: absolute;
   inset-block-start: 100%;
   inset-inline-start: 0;
   z-index: 2;
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--sp-1) var(--sp-4);
   width: max-content;
-  max-width: min(40rem, 100%); /* within the line, from where the name starts to the header's end */
   margin: var(--sp-1) 0 0;
   padding: var(--sp-2) var(--sp-4);
   background: var(--surface);
@@ -1541,6 +1541,24 @@ a.pager-arrow:focus-visible,
   border-radius: var(--radius);
   box-shadow: 0 4px 8px rgb(0 0 0 / 15%);
   text-align: start;
+}
+
+.entity-iri dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--sp-1) var(--sp-4);
+  max-width: min(40rem, 100%); /* within the line, from where the name starts to the header's end */
+}
+
+/* The RDF menu's box opens under its own summary, not from the line's start, so it doesn't cover the IRI's. */
+.entity-rdf {
+  position: relative;
+}
+
+.entity-rdf ul {
+  display: grid;
+  gap: var(--sp-1);
+  list-style: none;
 }
 
 /* On a phone, the header's width, below it, rather than the narrower column from where the name starts. */
@@ -1566,6 +1584,10 @@ a.pager-arrow:focus-visible,
   .entity-iri dl {
     position: static; /* printed, it would cover what's below */
     box-shadow: none;
+  }
+
+  .entity-rdf {
+    display: none; /* links to files, of no use on paper */
   }
 }
 

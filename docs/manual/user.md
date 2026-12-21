@@ -70,6 +70,13 @@ their addresses, formats and sizes. For example:
 curl -OJ https://your.site/_browl/download/served.gz
 ```
 
+Add `?format=` to any of them for the version in another RDF format: `ttl` (Turtle), `rdf` (RDF/XML), `nt`
+(N-Triples) or `jsonld` (JSON-LD), as in `/_browl/download/served?format=jsonld` or `/_browl/download/served.gz?format=nt`.
+The site converts the version the first time it's asked for in a format, which can take a while for a large ontology,
+and keeps the result until the next load. A version already in that format is sent as it is; an `.ofn` upload is
+converted from its Turtle. The ontology's own address answers the same way to programs that ask for RDF
+([Getting RDF](#getting-rdf)).
+
 The addresses answer `HEAD`, and range requests, so an interrupted download can resume (`curl -C -`). The first
 request for a file's gzipped form may take a few seconds to start, as the server compresses it first. While a new
 ontology is loading, the addresses get the "loading" page instead.
@@ -135,6 +142,8 @@ top:
   through, and screen readers hear "(deprecated)" after it. In search results it comes after the entities whose
   values match the search as well as its do.
 - Its **IRI**, in a section that unfolds, and its **CURIE** (a short form such as `UBERON:0000955`) when it has one.
+- Its **RDF**, in a section beside the IRI that unfolds to a link for each format: Turtle, RDF/XML, N-Triples and
+  JSON-LD. Each link downloads the triples the page's annotations and axioms come from (see [Getting RDF](#getting-rdf)).
 
 Below, in tabs:
 
@@ -256,6 +265,30 @@ part after `#` to the server. Everything else works without JavaScript.
 
 An address that isn't an entity's shows "not found". browl's own pages (search, trees, admin) are all under
 `/_browl/`, so they never clash with an entity's address.
+
+### Getting RDF
+
+Programs can ask any entity's address for its RDF rather than its page, with the HTTP `Accept` header: `text/turtle`
+(Turtle), `application/rdf+xml` (RDF/XML), `application/n-triples` (N-Triples) or `application/ld+json` (JSON-LD), with
+quality values to rank them. A browser, or a request that ranks HTML as high, gets the page. For example:
+
+```sh
+curl -H 'Accept: text/turtle' https://your.site/purl.obolibrary.org/obo/UBERON_0000948
+```
+
+An entity's RDF is the triples its page shows: its own, with the blank nodes in its class expressions, the axioms that
+mention it, such as `DisjointClasses`, the annotations on these axioms, and the types of the entities they name. Turtle,
+RDF/XML and JSON-LD use the site's prefixes. The same triples download from the page's **RDF** links, at
+`/_browl/rdf?iri=…&format=…` (`ttl`, `rdf`, `nt` or `jsonld`), which name any IRI, a hash IRI too. An entity whose RDF
+is very large (over 8 MB of N-Triples, unless the site sets another limit) gets an error that says so instead; download
+the whole ontology then.
+
+The ontology's own address answers with the whole ontology, as served, by redirecting to its download in the format
+asked for ([Downloading the ontology](#downloading-the-ontology)). So does a hash IRI's under it: a program asking for
+`http://example.org/onto#Foo` sends only `http://example.org/onto`, and gets the whole document, which describes
+`#Foo`; for `#Foo`'s own triples, use its RDF link. Each page also names its RDF links in its `<link rel="alternate">`
+elements and in `Link` headers, so a program needn't parse it to find them. JSON is at the
+[JSON API](admin.md#the-json-api-and-its-tokens)'s own addresses, not by `Accept`.
 
 ## When the site is loading or unavailable
 

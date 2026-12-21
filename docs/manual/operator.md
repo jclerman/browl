@@ -252,12 +252,13 @@ at startup and refuses to start, naming the variable, if one is missing or inval
 | `NAME_PROPERTIES` | `["rdfs:label"]` | The annotation properties that name entities, best first, as CURIEs or IRIs, e.g. `'["rdfs:label", "skos:prefLabel"]'`. Used for display names and search |
 | `LANGUAGE_RANKING` | `["en"]` | Preferred languages for names, best first. `none` stands for values with no language tag, last unless listed |
 | `EXTRA_PREFIXES` | `{}` | CURIE prefixes to show, overriding the ontology's own and browl's built-in ones, e.g. `'{"ex": "http://example.org/"}'` |
-| `REASONER_TIMEOUT_S` | `3600` | Time limit for a reasoner run, in seconds |
-| `REASONER_MAX_HEAP` | `8g` | Heap limit for a reasoner run. Set `16g` for ontologies of NCBITaxon's size |
+| `REASONER_TIMEOUT_S` | `3600` | Time limit for a reasoner run, in seconds; also for converting a download to another RDF format |
+| `REASONER_MAX_HEAP` | `8g` | Heap limit for a reasoner run. Set `16g` for ontologies of NCBITaxon's size. Also the heap of Jena's `riot` when it converts a download to another RDF format, in the app's container, one at a time |
 | `MATERIALIZE_PROPERTIES` | `[]` | Object properties for which reasoning also adds inferred `SubClassOf(C, P some D)` axioms, as IRIs or CURIEs such as `obo:BFO_0000050` |
 | `RENDER_WORKERS` | `3` | How many render workers the app runs: processes, each with its own JVM, that render pages' axioms, one panel at a time each. An idle worker costs memory (about 220 MB), not CPU, so there can be more workers than CPUs: renders take milliseconds, and the workers are there so that one slow page doesn't hold up the rest |
 | `RENDER_WAIT_S`, `RENDER_DEADLINE_S` | `1`, `3` | The longest a panel waits for a free render worker, and then for its render, in seconds. Past either, only that panel fails, saying its axioms can't be shown; a render past its deadline has its worker replaced. On a box with under one CPU to spare, raise these rather than lowering `RENDER_WORKERS`: renders, and replacing a worker most of all, slow down far more than in proportion there, so a panel needs longer either way, and fewer workers would only make the wait for a free one longer too |
 | `RENDER_MAX_BYTES` | `4000000` | The largest input a render worker is given, in bytes. A page whose axioms are larger says they're too many to show |
+| `RDF_MAX_BYTES` | `8000000` | The most an entity's RDF may come to, in bytes of N-Triples, for its download links and content negotiation. A larger one gets an error saying so (413). Writing it holds about 30 times this in memory, for up to two entities at once |
 | `RENDER_WORKER_HEAP` | `64m` | Each render worker's JVM heap |
 | `RENDER_WORKER_MAX_RSS` | `300m` | A render worker whose memory is past this after a render is replaced. It must be at least `RENDER_WORKER_HEAP` plus `192m` |
 | `MAX_UPLOAD_BYTES` | `20000000000` | The largest upload accepted (20 GB), decompressed; a gzipped upload may be a fifth of it as sent |

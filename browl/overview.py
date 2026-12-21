@@ -30,7 +30,7 @@ from browl.annotations import (
     shown_annotations,
     value_uris,
 )
-from browl.axioms import TooManyAxiomsError, fetch_fragment, fragment_predicates, with_declarations
+from browl.axioms import Fragment, TooManyAxiomsError, fetch_fragment, fragment_predicates, with_declarations
 from browl.derived import DerivedReader
 from browl.enums import AnnotationsLeftOut, EntityType, RenderPanel
 from browl.frames import AxiomGroup, KindGroups, by_kind, frame_groups
@@ -457,11 +457,7 @@ async def _read_axioms(request: Request, generation: int, iri: str, graphs: tupl
         fragment = await fetch_fragment(
             request.app.state.sparql, dataset_name(generation), iri, graphs, max_bytes=settings.render_max_bytes
         )
-        predicates = await asyncio.to_thread(fragment_predicates, fragment.axioms, iri)
-        if predicates:
-            reader: DerivedReader = request.app.state.derived
-            logical = await reader.read(generation, lambda connection: undeclared_logical(connection, predicates))
-            fragment = with_declarations(fragment, logical)
+        fragment = await declared(request, generation, fragment, iri)
         left_out = fragment.annotations_left_out
         try:
             axioms = await renderer.entity_axioms(key, fragment.ntriples, iri)
@@ -487,6 +483,20 @@ async def _read_axioms(request: Request, generation: int, iri: str, graphs: tupl
     if left_out == AnnotationsLeftOut.FAILED:  # here, or reading the fragment (`fetch_fragment`)
         not_cached()
     return ReadAxioms(axioms, annotations_left_out=left_out)
+
+
+async def declared(request: Request, generation: int, fragment: Fragment, iri: str) -> Fragment:
+    """Return an entity's fragment with declarations of the undeclared object and data properties it uses.
+
+    The entities hook decided their kinds from the whole ontology (`browl.axioms.with_declarations`), so the OWLAPI
+    reads the fragment's assertions as it reads the ontology's.
+    """
+    predicates = await asyncio.to_thread(fragment_predicates, fragment.axioms, iri)
+    if not predicates:
+        return fragment
+    reader: DerivedReader = request.app.state.derived
+    logical = await reader.read(generation, lambda connection: undeclared_logical(connection, predicates))
+    return with_declarations(fragment, logical)
 
 
 def undeclared_logical(connection: sqlite3.Connection, predicates: Mapping[str, bool]) -> dict[str, bool]:

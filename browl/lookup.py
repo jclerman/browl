@@ -16,6 +16,7 @@ import html
 import logging
 import sqlite3
 import urllib.parse
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -27,6 +28,7 @@ from starlette.types import Scope
 
 from browl.admin import REASONER_LABELS
 from browl.derived import TYPE_LABELS, Entity, Meta, entities_at, entities_with_iri, is_hash_prefix, read_meta
+from browl.entity_rdf import entity_alternates, entity_rdf, ontology_alternates, ontology_redirect
 from browl.enums import EntityType
 from browl.fuseki import SparqlError, SparqlTimeoutError
 from browl.hierarchy_column import IndividualTypes, fetch_types, read_column
@@ -56,6 +58,7 @@ from browl.pages import (
 )
 from browl.precache.core import logged_iri
 from browl.rdf import IRI, RDFSyntaxError
+from browl.rdf_formats import Alternate, link_header, negotiate
 from browl.tabs import (
     PANEL_PARAM,
     TAB_PARAM,
@@ -173,6 +176,38 @@ def _class_of(entities: list[Entity]) -> Entity | None:
 def _tabs(members: int) -> tuple[Tab, ...]:
     """Return an entity page's tabs: with the Individuals tab, labeled with the count, if its class has members."""
     return (*ENTITY_TABS, Tab(INDIVIDUALS, individuals_label(members))) if members else ENTITY_TABS
+
+
+def _alternates(request: Request, found: _Found) -> list[Alternate] | None:
+    """Return the links to the RDF of what a URL leads to, if it's one IRI's: the whole ontology's for its own IRI."""
+    if len({entity.iri for entity in found.entities}) != 1:
+        return None
+    if found.meta is not None:  # read only for the home page (`_found`)
+        return ontology_alternates(request)
+    return entity_alternates(request, found.entities[0].iri)
+
+
+async def _negotiated(
+    request: Request, state: JobState, found: _Found, page: Callable[[], Awaitable[Response]]
+) -> Response:
+    """Return an entity URL's response: its RDF if `Accept` prefers an RDF format to HTML, else its `page` (U-23).
+
+    The ontology's IRI redirects to the whole ontology in the format (`browl.entity_rdf.ontology_redirect`). A page
+    names its RDF's links in `Link` headers, as its `<link rel="alternate">` elements do; every response has
+    `Vary: Accept`, as it depends on that header. A URL several IRIs share is always the disambiguation page.
+    """
+    links = _alternates(request, found)
+    format_ = None if links is None else negotiate(request.headers.get("Accept"))
+    if format_ is None:
+        response = await page()
+        if links is not None and response.status_code == 200:
+            response.headers["Link"] = link_header(links)
+    elif found.meta is not None:
+        response = ontology_redirect(request, format_)
+    else:
+        response = await entity_rdf(request, state, found.entities[0].iri, format_, download=False)
+    response.headers.add_vary_header("Accept")
+    return response
 
 
 def _find(connection: sqlite3.Connection, path: str, fragment: str | None) -> _Found:
@@ -342,7 +377,7 @@ async def _render_page(
     """Render the page `_page` serves, given its IRIs' names, its tabs, the one shown, and a paged tab's page asked."""
     entities, meta = found.entities, found.meta
     hash_script = None if hash_path is None else _hash_script(request, prefix, hash_path, prefix_only=False)
-    common = {"hash_script": hash_script, "noindex": noindex}
+    common = {"hash_script": hash_script, "noindex": noindex, "alternates": _alternates(request, found) or []}
     if len(names) > 1:
         deprecated = {entity.iri for entity in entities if entity.deprecated}
         choices = [
@@ -505,7 +540,8 @@ async def entity_by_iri(request: Request, iri: str = "") -> Response:
     entity = own[0]
     if entity.path == fallback_path(prefix, iri) or len(own) < len(found.entities):
         own_found = dataclasses.replace(found, entities=own)
-        return await _page(request, state, prefix, own_found, query, _TabUrls(fallback_path(prefix, iri)))
+        at = _TabUrls(fallback_path(prefix, iri))
+        return await _negotiated(request, state, own_found, lambda: _page(request, state, prefix, own_found, query, at))
     # Not a RedirectResponse, which escapes its URL: stored URLs are in URI form already. A known tab is kept.
     known = query.tab in {tab.slug for tab in _tabs(found.members)}
     params = [(TAB_PARAM, query.tab)] if known and query.tab is not None else []
@@ -563,7 +599,9 @@ async def entity_page(request: Request) -> Response:
     found = await read_derived(request, lambda connection: _find(connection, path, None), state)
     if found.entities:
         hash_path = path if found.hash_prefix else None
-        return await _page(request, state, prefix, found, query, _TabUrls(path), hash_path)
+        return await _negotiated(
+            request, state, found, lambda: _page(request, state, prefix, found, query, _TabUrls(path), hash_path)
+        )
     # `/` with no entity of its own goes to the home page (#259).
     root_target = home_href(request) if path == "/" and not query.panel else None
     if found.hash_prefix and not query.panel:

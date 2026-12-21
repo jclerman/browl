@@ -25,6 +25,7 @@ from browl import (
     auth,
     derived,
     download,
+    entity_rdf,
     imports,
     individuals,
     loading,
@@ -164,6 +165,8 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         forbid_inspection()  # before any worker starts, so none can read this process's secrets (DESIGN.md §2.1)
         app.state.download_streams = anyio.CapacityLimiter(download.STREAM_THREADS)
+        app.state.conversions = anyio.CapacityLimiter(1)  # one at a time (`browl.download._convert`)
+        app.state.rdf_threads = anyio.CapacityLimiter(entity_rdf.RDF_THREADS)
         app.state.open_streams = anyio.CapacityLimiter(settings.max_download_streams)
         app.state.renderer = renderer or RenderPool.from_settings(settings)
         await app.state.renderer.start()
@@ -257,6 +260,7 @@ def create_app(
     app.include_router(individuals.router, prefix=reserved)
     app.include_router(pages.router, prefix=reserved)
     app.include_router(download.router, prefix=reserved)
+    app.include_router(entity_rdf.router, prefix=reserved)
     app.mount(f"{reserved}/static", VersionedStaticFiles(), name="static")
     app.include_router(lookup.catch_all_router)  # last, so every other route comes first (§2.3, Lookup)
     no_pages = [f"{reserved}/health", f"{reserved}/static"]
@@ -265,7 +269,12 @@ def create_app(
     # Outside the gate, so its "loading" and "not available" pages have the frame too. The API's JSON needs no link.
     app.add_middleware(
         PageFrame,
-        passthrough=[*no_pages, f"{reserved}/{API_PATH}", f"{reserved}/{download.DOWNLOAD_PATH}"],
+        passthrough=[
+            *no_pages,
+            f"{reserved}/{API_PATH}",
+            f"{reserved}/{download.DOWNLOAD_PATH}",
+            f"{reserved}/{entity_rdf.RDF_PATH}",
+        ],
         csp_exempt=[f"{reserved}/admin/docs", f"{reserved}/{api.VERSION_PATH}/docs"],
     )
     app.add_middleware(auth.AdminMark, passthrough=no_pages)
