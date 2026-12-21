@@ -22,7 +22,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, TypedDict
 
 import httpx2
 import pytest
@@ -4134,9 +4134,18 @@ def tree_item(page: Page, name: str) -> Locator:
     return page.get_by_role("treeitem", name=name, exact=True)
 
 
+def tree_row(item: Locator) -> Locator:
+    """Return a tree item's row, its parent.
+
+    Found from the item, as looking for the row or `li` that has it searches each of the nested nodes' subtrees: over
+    ten times slower in a deep tree.
+    """
+    return item.locator("xpath=..")
+
+
 def tree_toggle(page: Page, name: str) -> Locator:
-    """Return the toggle of the tree item with this name."""
-    return page.locator("li", has=tree_item(page, name)).last.locator(":scope > .tree-row > .tree-toggle")
+    """Return the toggle of the tree item with this name, the last if several have it."""
+    return tree_row(tree_item(page, name).last).locator(":scope > .tree-toggle")
 
 
 def record_fragments(page: Page) -> list[str]:
@@ -4313,7 +4322,7 @@ def check_stuck_rows(page: Page, names: Sequence[str]) -> None:
 
     And that each covers the line of the last's children, which scrolls under it.
     """
-    rows = [box(page.locator(".tree-row", has=tree_item(page, name)).last) for name in names]
+    rows = [box(tree_row(tree_item(page, name).last)) for name in names]
     deepest = box(tree_toggle(page, names[-1]))
     assert all(row["height"] == round(row["height"]) for row in rows)
     for row, below in itertools.pairwise(rows):
@@ -4493,7 +4502,7 @@ def test_stuck_tree_row_surface(page: Page, trees: LiveServer, scheme: ColorSche
 LINES_MARKED = ".tree { --tree-line-color: red !important; }"
 """The tree lines in red, so a screenshot shows where they're drawn."""
 
-PNG_PIXELS = """async ([png, left, top, right, bottom]) => {
+PNG_COLORS = """async ([png, places]) => {
     const bytes = Uint8Array.from(atob(png), (each) => each.charCodeAt(0));
     const image = await createImageBitmap(new Blob([bytes], {type: "image/png"})); // no URL, which the CSP would block
     const canvas = document.createElement("canvas");
@@ -4501,21 +4510,42 @@ PNG_PIXELS = """async ([png, left, top, right, bottom]) => {
     canvas.height = image.height;
     const context = canvas.getContext("2d");
     context.drawImage(image, 0, 0);
-    const data = context.getImageData(left, top, right - left, bottom - top).data;
-    const pixels = [];
-    for (let i = 0; i < data.length; i += 4) {
-        pixels.push([data[i], data[i + 1], data[i + 2]]);
-    }
-    return [image.width, image.height, pixels];
+    const colors = places.map(([left, top, right, bottom]) => {
+        const data = context.getImageData(left, top, right - left, bottom - top).data;
+        let red = 0;
+        let darkest = null;
+        let least = Infinity;
+        for (let i = 0; i < data.length; i += 4) {
+            const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+            if (r > 150 && r - g > 60 && r - b > 60) {
+                red++;
+            }
+            if (r + g + b < least) {
+                least = r + g + b;
+                darkest = [r, g, b];
+            }
+        }
+        return {red, darkest};
+    });
+    return {width: image.width, height: image.height, colors};
 }"""
-"""Return a PNG's width and height, given in base64, and the colors of its pixels in a rectangle, in device pixels, each
-as `[r, g, b]`."""
+"""Return a PNG's width and height, given in base64, and for each of some rectangles in it, in device pixels, how many
+of its pixels are red, and its darkest pixel's color, as `[r, g, b]`.
+
+The pixels are looked at in the page: returning them all takes far longer than the screenshot."""
 
 
-def is_red(pixel: Sequence[int]) -> bool:
-    """Return whether a pixel, as `[r, g, b]`, is red."""
-    r, g, b = pixel
-    return r > 150 and r - g > 60 and r - b > 60
+class PngColors(TypedDict):
+    """The colors of a rectangle in a screenshot (`PNG_COLORS`)."""
+
+    red: int
+    darkest: list[int]
+
+
+def png_colors(page: Page, png: bytes, places: Sequence[Sequence[float]]) -> tuple[list[int], list[PngColors]]:
+    """Return a PNG's width and height, and the colors in each of some rectangles in it (`PNG_COLORS`)."""
+    found = page.evaluate(PNG_COLORS, [base64.b64encode(png).decode(), places])
+    return [found["width"], found["height"]], found["colors"]
 
 
 def check_row_lines(page: Page, names: Sequence[str]) -> None:
@@ -4526,7 +4556,7 @@ def check_row_lines(page: Page, names: Sequence[str]) -> None:
     top to the tick, and on to its foot unless the node is its parent's last child. In the lines' own color, each pixel
     of them is drawn once: none is darker than a line's, as where two overlap.
     """
-    rows = [page.locator(".tree-row", has=tree_item(page, name)).last for name in names]
+    rows = [tree_row(tree_item(page, name).last) for name in names]
     rem = page.evaluate("parseFloat(getComputedStyle(document.documentElement).fontSize)")
     places = []
     for name, (parent, row) in zip(names[1:], itertools.pairwise(rows), strict=True):
@@ -4558,21 +4588,20 @@ def check_row_lines(page: Page, names: Sequence[str]) -> None:
     )
     drawn = painted(page, surface, color)
     line_pixel = [int(drawn[i : i + 2], 16) for i in (1, 3, 5)]
-    png = base64.b64encode(page.screenshot()).decode()
-    for place in places:
-        _, _, pixels = page.evaluate(PNG_PIXELS, [png, *place["all"]])
-        darkest = min(pixels, key=sum)
-        assert all(abs(a - b) <= 2 for a, b in zip(darkest, line_pixel, strict=True)), place["name"]
+    _, colors = png_colors(page, page.screenshot(), [place["all"] for place in places])
+    for place, found in zip(places, colors, strict=True):
+        assert all(abs(a - b) <= 2 for a, b in zip(found["darkest"], line_pixel, strict=True)), place["name"]
     style = page.add_style_tag(content=LINES_MARKED)
-    png = base64.b64encode(page.screenshot()).decode()
+    png = page.screenshot()
     style.evaluate("(tag) => tag.remove()")
+    parts = ("tick", "down", "on", "into")
     for place in places:
-        red = {}
-        for key in ("tick", "down", "on", "into"):
-            left, top, right, bottom = place[key]
+        for left, top, right, bottom in (place[part] for part in parts):
             assert right > left
             assert bottom > top
-            red[key] = sum(map(is_red, page.evaluate(PNG_PIXELS, [png, left, top, right, bottom])[2]))
+    _, colors = png_colors(page, png, [place[part] for place in places for part in parts])
+    for place, found_parts in zip(places, itertools.batched(colors, len(parts)), strict=True):
+        red = {part: found["red"] for part, found in zip(parts, found_parts, strict=True)}
         tick, down, on = place["tick"], place["down"], place["on"]
         assert red["tick"] >= tick[2] - tick[0], place["name"]  # one each column it spans
         assert red["down"] >= down[3] - down[1], place["name"]  # one each row
@@ -5528,7 +5557,7 @@ def test_column_edge_covered(page: Page, deep: LiveServer, size: ViewportSize, r
         x, y = (math.floor(each / grid) * grid for each in (place["left"], place["top"] - 3))
         right, bottom = (math.ceil(each / grid) * grid for each in (place["right"], place["edge"] + 1))
         clip: FloatRect = {"x": x, "y": y, "width": right - x, "height": bottom - y}
-        png = base64.b64encode(page.screenshot(clip=clip)).decode()
+        png = page.screenshot(clip=clip)
         # The rows counted end a pixel below the edge, past the blended row: the top stuck row's text starts about 3
         # pixels below it, and Chromium on Linux fringes that text with red (subpixel antialiasing).
         band = [
@@ -5537,9 +5566,9 @@ def test_column_edge_covered(page: Page, deep: LiveServer, size: ViewportSize, r
             round(place["right"] * ratio) - x * ratio,
             math.ceil((place["edge"] + 1) * ratio) - y * ratio,
         ]
-        width, height, pixels = page.evaluate(PNG_PIXELS, [png, *band])
-        assert [width, height] == [clip["width"] * ratio, clip["height"] * ratio]  # not scaled
-        if any(map(is_red, pixels)):
+        size_drawn, [found] = png_colors(page, png, [band])
+        assert size_drawn == [clip["width"] * ratio, clip["height"] * ratio]  # not scaled
+        if found["red"]:
             leaked.append(offset)
     assert not leaked
 
@@ -6150,7 +6179,7 @@ def squash_page(
         names = names or COLUMN_ROWS
         page.goto(f"{server.url}/{names[-1]}")
         scroller, within = column_scroller(page), hierarchy_column(page)
-    rows = [within.locator("li", has=tree_item(page, name)).last.locator(":scope > .tree-row") for name in names]
+    rows = [tree_row(within.get_by_role("treeitem", name=name, exact=True).last) for name in names]
     scroller.evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
     levels = [DEEP - MAX_COLUMN_DEPTH + 1 if name == ELIDED else 1 for name in names]
     last = int(rows[0].evaluate("(row) => getComputedStyle(row).getPropertyValue('--tree-last-slot')"))
@@ -6457,9 +6486,7 @@ def test_squashed_rows_follow_tree(page: Page, deep: LiveServer) -> None:
     item.evaluate("(item) => item.focus({preventScroll: true})")  # not below the rows stuck above it, its scroll margin
     page.keyboard.press("ArrowRight")
     expect(item).to_have_attribute("aria-expanded", "true")
-    opened = squash._replace(
-        names=DEEP_NAMES, levels=[1] * DEEP, rows=[*squash.rows, page.locator(".tree-row", has=item)]
-    )
+    opened = squash._replace(names=DEEP_NAMES, levels=[1] * DEEP, rows=[*squash.rows, tree_row(item)])
     check_stack(page, opened, DEEP - 1)
     expect_marker(page, squashed + 1)
     page.keyboard.press("ArrowLeft")
