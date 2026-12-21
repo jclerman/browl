@@ -19,7 +19,7 @@ from browl.compressed import is_gzipped, open_file
 from browl.jobtypes import StageError
 from browl.outbox import clean_up, move_output, outbox_path
 from browl.process import NO_NETWORK_JAVA_OPTIONS, run_process
-from browl.robot import KILLED_STATUS, OUT_OF_MEMORY_STATUS, killed_reason
+from browl.robot import jvm_limit_reason
 from browl.settings import Settings
 from browl.tasks import to_thread_shielded
 
@@ -101,15 +101,15 @@ async def convert_ofn(source: Path, output: Path, settings: Settings) -> Listing
             name="OFN conversion",
             sandbox=settings.sandbox_socket,
         )
-        limit = f"REASONER_TIMEOUT_S ({settings.reasoner_timeout_s} s)"
-        if reason := completed.limit_reason("the OFN conversion", limit):
+        reason = jvm_limit_reason(
+            completed,
+            "the OFN conversion",
+            timeout=f"REASONER_TIMEOUT_S ({settings.reasoner_timeout_s} s)",
+            heap=f"REASONER_MAX_HEAP ({settings.reasoner_max_heap})",
+            out_of_memory=any(OUT_OF_MEMORY in line for line in completed.tail),
+        )
+        if reason is not None:
             raise StageError(reason)
-        if completed.status == OUT_OF_MEMORY_STATUS and any(OUT_OF_MEMORY in line for line in completed.tail):
-            raise StageError(
-                f"memory limit: the OFN conversion needed more than REASONER_MAX_HEAP ({settings.reasoner_max_heap})"
-            )
-        if completed.status == KILLED_STATUS:
-            raise StageError(killed_reason("the OFN conversion"))
         if not completed.ok:
             raise StageError(f"parse error: the OWLAPI couldn't read it as OWL Functional Syntax:\n{completed.output}")
         # Shielded: a cancel waits for the move, so the cleanup can't run before it.

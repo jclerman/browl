@@ -1754,6 +1754,8 @@ def test_tab_keyboard(page: Page, server: LiveServer) -> None:
     page.goto(f"{server.url}/example.org/plain?tab=usage")
     page.locator(".entity-iri summary").focus()
     page.keyboard.press(tab_key(page))
+    expect(page.locator(".entity-rdf summary")).to_be_focused()
+    page.keyboard.press(tab_key(page))
     expect(one_page_toggle(page)).to_be_focused()  # at the header's end, the last stop before the tabs
     page.keyboard.press(tab_key(page))
     expect(tab(page, "Usage")).to_be_focused()
@@ -8376,6 +8378,67 @@ def open_squashed(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatc
     page.goto(f"{serve_deep(serve).url}/{DEEP_NAMES[-1]}")
     column_scroller(page).evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
     expect(page.locator(".tree-squash")).to_be_visible()
+
+
+def test_rdf_menu(page: Page, live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that the RDF menu opens under its own summary, with its links, and closes the IRI's box (U-23).
+
+    The links are a group named by its "Download" heading.
+    """
+    monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
+    page.set_viewport_size(WIDE)
+    page.goto(f"{serve_routing(live_server).url}{THING}")
+    page.locator(".entity-iri summary").click()
+    expect(page.locator(".entity-iri dl")).to_be_visible()
+    page.locator(".entity-rdf summary").click()
+    menu = page.locator(".entity-rdf-panel")
+    expect(menu).to_be_visible()
+    expect(page.locator(".entity-iri dl")).to_be_hidden()
+    expect(menu.get_by_text("Download", exact=True)).to_be_visible()
+    group = menu.get_by_role("group", name="Download")
+    expect(group.get_by_role("link")).to_have_text(["Turtle", "RDF/XML", "N-Triples", "JSON-LD"])
+    assert box(menu)["x"] == pytest.approx(box(page.locator(".entity-rdf summary"))["x"], abs=1)
+    assert box(menu)["y"] >= box(page.locator(".entity-rdf summary"))["y"]
+
+
+@pytest.mark.parametrize(
+    ("panel", "content", "inside"), [("iri", "dl", "dd code"), ("rdf", ".entity-rdf-panel", "span")]
+)
+def test_header_panel_dismiss(
+    page: Page,
+    live_server: Callable[[FastAPI], LiveServer],
+    monkeypatch: pytest.MonkeyPatch,
+    panel: str,
+    content: str,
+    inside: str,
+) -> None:
+    """Check that a header panel closes on a press outside it, not inside, and on Escape, which focuses its summary."""
+    monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
+    page.set_viewport_size(WIDE)
+    page.goto(f"{serve_routing(live_server).url}{THING}")
+    details = page.locator(f".entity-{panel}")
+    summary, shown = details.locator("summary"), details.locator(content)
+    summary.click()
+    expect(shown).to_be_visible()
+    shown.locator(inside).first.click()  # its text
+    shown.click(position={"x": 2, "y": 2})  # its padding
+    expect(shown).to_be_visible()
+    page.locator("main h1").click()
+    expect(shown).to_be_hidden()
+    summary.click()
+    shown.locator("a, button").first.focus()
+    page.keyboard.press("Escape")
+    expect(shown).to_be_hidden()
+    expect(summary).to_be_focused()
+
+
+@scans("RDF menu open")
+def open_rdf_menu(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open an entity page's RDF menu, its download links over the panels (U-23)."""
+    monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
+    page.goto(f"{serve_routing(serve).url}{THING}")
+    page.locator(".entity-rdf summary").click()
+    expect(page.locator(".entity-rdf-panel").get_by_role("link", name="Turtle")).to_be_visible()
 
 
 @scans("hash IRI")

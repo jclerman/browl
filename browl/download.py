@@ -5,6 +5,7 @@ import contextlib
 import errno
 import fcntl
 import functools
+import gzip
 import hashlib
 import logging
 import os
@@ -18,12 +19,12 @@ from email.utils import formatdate
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from stat import S_ISDIR
-from typing import Annotated, Any, Protocol
+from typing import IO, Annotated, Any, Protocol
 from urllib.parse import urlsplit
 
 import anyio
 import anyio.to_thread
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi import Path as PathParameter
 from pydantic import ConfigDict, NonNegativeInt, StringConstraints
 from pydantic.dataclasses import dataclass as validated_dataclass
@@ -47,13 +48,15 @@ from browl.derived import Meta, NotCurrentError, read_meta
 from browl.documented import Documented
 from browl.durable import replace_durably
 from browl.enums import FileSyntax, Reasoner
-from browl.imports import CONVERTED
+from browl.imports import CONVERTED, SYNTAX_NAMES
 from browl.jobs import JobState
 from browl.jobtypes import StageError
 from browl.pages import href, read_derived
-from browl.process import free_bytes
-from browl.robot import REASONED
+from browl.process import free_bytes, run_process
+from browl.rdf_formats import FORMAT_SPECS, FORMATS_DOC, RdfFormat
+from browl.robot import REASONED, jvm_limit_reason
 from browl.settings import Settings
+from browl.tasks import to_thread_shielded
 from browl.upload import (
     FORMATS,
     FREE_SPACE_MARGIN_BYTES,
@@ -71,8 +74,7 @@ DOWNLOAD_PATH = "download"
 """The downloads' path under the reserved prefix; each route adds its version (`DownloadVersion`)."""
 
 MEDIA_TYPES = {
-    FileSyntax.TURTLE: "text/turtle",
-    FileSyntax.RDF_XML: "application/rdf+xml",
+    **{spec.syntax: spec.media_type for spec in FORMAT_SPECS.values() if spec.syntax is not None},
     FileSyntax.OFN: "text/owl-functional",
 }
 """The media type of a file in each syntax served, as registered (Turtle, RDF/XML) or as OWL 2 names it (OFN)."""
@@ -81,7 +83,8 @@ GZIP_MEDIA_TYPE = "application/gzip"
 """The media type of a version's gzipped form (`.gz`)."""
 
 CACHE_DIR = "downloads"
-"""The directory, in a generation's uploads directory, that holds its plain files' gzipped forms, once written."""
+"""The directory, in a generation's uploads directory, that holds its plain files' gzipped forms and its conversions
+(`_convert`), once written."""
 
 COMPRESS_LEVEL = 6
 """gzip's level for a plain file's gzipped form: gzip's default. Fixed, so a file always compresses to the bytes its
@@ -107,8 +110,15 @@ STREAM_THREADS = 4
 STREAM_RETRY_AFTER_S = 30
 """The `Retry-After` of a download refused because `MAX_DOWNLOAD_STREAMS` are streamed already, in seconds."""
 
+CONVERSION_RETRY_AFTER_S = 30
+"""The `Retry-After` of a conversion refused because another is running (`_convert`), in seconds."""
+
+SANDBOXED = "default-src 'none'; sandbox"
+"""The `Content-Security-Policy` of a file served (downloads, `browl.entity_rdf`): a browser that shows one, such as
+RDF/XML, runs nothing in it. Defense in depth, as the files are the ontology's text."""
+
 PART_SUFFIX = ".part"
-"""The suffix of a gzipped copy's temporary file, while it's written (`_write_copy`)."""
+"""The suffix of a gzipped copy's or a conversion's temporary file, while it's written (`_open_part`)."""
 
 DEFAULT_STEM = "ontology"
 """A download's name without its suffixes when the ontology's IRI doesn't give one (`download_name`)."""
@@ -155,7 +165,7 @@ class OntologyFile:
         version: Which version it is; never `DownloadVersion.SERVED`, which names one of the others.
         path: Where it is, on the jobs volume.
         syntax: Its syntax.
-        gzipped: Whether it's stored gzipped, as only an upload can be.
+        gzipped: Whether it's stored gzipped, as only an upload or a conversion can be.
         stat: Its `os.stat` result, so a response's length is the size the home page showed.
         name: The name its plain form is downloaded as (`download_name`); its gzipped form's adds `.gz`.
         sha256: The SHA-256 of its plain form, in hex: of the file, or of a gzipped one's decompressed content; None if
@@ -163,6 +173,9 @@ class OntologyFile:
         gzip_sha256: A gzipped file's SHA-256, of the file as stored; None for a plain file, or as for `sha256`.
         single_gzip_member: Whether its load recorded it as gzipped in one member (`JobContext.single_gzip_member`),
             so it may be sent as stored with `Content-Encoding: gzip`.
+        format: The RDF format of a conversion (`_convert`): the version in a format its file isn't in, kept gzipped,
+            in one member, in `downloads/`. Its `syntax` and `sha256` are its source's.
+        source: A conversion's source: the version's file, or an OWL Functional Syntax upload's Turtle.
     """
 
     version: DownloadVersion
@@ -174,6 +187,13 @@ class OntologyFile:
     sha256: str | None = None
     gzip_sha256: str | None = None
     single_gzip_member: bool = False
+    format: RdfFormat | None = None
+    source: "OntologyFile | None" = None
+
+    @property
+    def media_type(self) -> str:
+        """Its plain form's media type."""
+        return MEDIA_TYPES[self.syntax] if self.format is None else FORMAT_SPECS[self.format].media_type
 
 
 Sha256Hex = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
@@ -223,12 +243,15 @@ router = APIRouter(prefix=f"/{DOWNLOAD_PATH}", tags=["Download"])
 """The download routes, under the reserved prefix; public, and in the API's docs."""
 
 
-def download_name(ontology_iri: str | None, syntax: FileSyntax, version: DownloadVersion) -> str:
+def download_name(
+    ontology_iri: str | None, syntax: FileSyntax, version: DownloadVersion, format_: RdfFormat | None = None
+) -> str:
     """Return a version's download name, from the last path segment of the ontology's IRI, else `DEFAULT_STEM`.
 
     The upload keeps the segment's own suffix if it names the upload's syntax (`FORMATS`), as `.owl` does RDF/XML;
-    else, and for the other versions, the syntax's stored suffix (`STORED_SUFFIXES`) takes its place. A reasoned
-    file's name is marked (`REASONED_MARK`). A segment that isn't a plain file name (`_is_plain_name`) isn't used.
+    else, and for the other versions, the syntax's stored suffix (`STORED_SUFFIXES`) takes its place, or the RDF
+    format's, for a version converted to one. A reasoned file's name is marked (`REASONED_MARK`). A segment that isn't
+    a plain file name (`is_plain_name`) isn't used.
 
     Examples:
         >>> download_name("http://purl.obolibrary.org/obo/uberon.owl", FileSyntax.RDF_XML, DownloadVersion.UPLOADED)
@@ -240,21 +263,27 @@ def download_name(ontology_iri: str | None, syntax: FileSyntax, version: Downloa
         'onto.ttl'
         >>> download_name("urn:uuid:1234", FileSyntax.OFN, DownloadVersion.UPLOADED)
         'ontology.ofn'
+        >>> download_name(pizza, FileSyntax.TURTLE, DownloadVersion.REASONED, RdfFormat.JSON_LD)
+        'pizza-reasoned.jsonld'
     """
     segment = PurePosixPath(urlsplit(ontology_iri or "").path).name
-    if not _is_plain_name(segment):
+    if not is_plain_name(segment):
         segment = DEFAULT_STEM
     if is_gzipped(segment):
         segment = segment[: -len(GZIP_SUFFIX)]
     path = PurePosixPath(segment)
     named = FORMATS.get(path.suffix.lower())
     stem = path.stem if named is not None and path.stem else segment
-    own = named is syntax and version is DownloadVersion.UPLOADED
-    suffix = path.suffix if own else STORED_SUFFIXES[syntax]
+    if format_ is not None:
+        suffix = FORMAT_SPECS[format_].suffix
+    elif named is syntax and version is DownloadVersion.UPLOADED:
+        suffix = path.suffix
+    else:
+        suffix = STORED_SUFFIXES[syntax]
     return f"{stem}{REASONED_MARK if version is DownloadVersion.REASONED else ''}{suffix}"
 
 
-def _is_plain_name(name: str) -> bool:
+def is_plain_name(name: str) -> bool:
     """Return whether a name is at most `MAX_NAME_CHARS` of `_NAME_CHARS`, starting with a letter or digit."""
     return 0 < len(name) <= MAX_NAME_CHARS and set(name) <= _NAME_CHARS and name[0] not in "._-"
 
@@ -464,7 +493,7 @@ async def read_downloads(request: Request, meta: Meta, state: JobState) -> tuple
                 gzip_href=link + GZIP_SUFFIX,
                 name=file.name,
                 syntax=str(file.syntax),
-                media_type=MEDIA_TYPES[file.syntax],
+                media_type=file.media_type,
                 gzipped=file.gzipped,
                 size=file.stat.st_size,
                 sha256=file.sha256,
@@ -481,6 +510,16 @@ def download_path(prefix: str, version: DownloadVersion, gzipped: bool = False) 
     '/_browl/download/uploaded.gz'
     """
     return f"/{prefix}/{DOWNLOAD_PATH}/{version}{GZIP_SUFFIX if gzipped else ''}"
+
+
+def gzip_bytes(data: bytes) -> bytes:
+    """Return bytes gzipped, at `COMPRESS_LEVEL`, with no time in the header, so the same bytes always give the same.
+
+    >>> import gzip
+    >>> gzip.decompress(gzip_bytes(b"x")), gzip_bytes(b"x") == gzip_bytes(b"x")
+    (b'x', True)
+    """
+    return gzip.compress(data, COMPRESS_LEVEL, mtime=0)
 
 
 def accepts_gzip(header: str | None) -> bool:
@@ -503,19 +542,27 @@ def accepts_gzip(header: str | None) -> bool:
     return False
 
 
-def _responses(media_types: list[str]) -> dict[int | str, dict[str, Any]]:
-    """Return a download route's responses, for the API's docs, given its file's media types."""
+def _responses(file: str) -> dict[int | str, dict[str, Any]]:
+    """Return a download route's responses, for the API's docs, given its 200's description of the file.
+
+    The 200 lists no media types: Swagger UI would offer them as a choice of `Accept`, which the routes ignore.
+    """
     return {
-        200: {"description": "The file, streamed.", "content": {media_type: {} for media_type in media_types}},
+        200: {"description": file},
         304: {"description": "Not modified: the `If-None-Match` or `If-Modified-Since` header matches; no body."},
         404: {
             "description": "No such version, or the loaded ontology doesn't have it (e.g. no reasoner ran), or its file"
             ' is gone; `{"detail": …}` says which.'
         },
+        500: {
+            "description": "The version couldn't be converted to the format asked for, now or earlier in this load;"
+            ' `{"detail": …}` says so.'
+        },
         503: {
             "description": 'No ontology is loaded, or one is loading: the site\'s "loading" or "not available" page.'
             " Also when too many downloads are being compressed or decompressed as they're sent"
-            ' (`MAX_DOWNLOAD_STREAMS`): `{"detail": …}` then says so, and `Retry-After` says when to try again.'
+            " (`MAX_DOWNLOAD_STREAMS`), or another conversion is running, or the server has no room to convert a"
+            ' version: `{"detail": …}` then says so, and `Retry-After`, if given, says when to try again.'
         },
     }
 
@@ -530,30 +577,44 @@ VersionParameter = Annotated[
 ]
 """A download route's version: any string, so a name that isn't a version is 404, but documented as the versions."""
 
+FormatParameter = Annotated[
+    RdfFormat | None,
+    Query(
+        alias="format",
+        description="An RDF format to send the version in, if not its own syntax. The server converts it on the first"
+        " request for that format, which may take a while for a large ontology, and keeps the result. The formats:"
+        f" {FORMATS_DOC}.",
+    ),
+]
+"""A download route's RDF format, if one is asked for: the version is then converted to it (`_convert`)."""
+
 
 @router.head(f"/{{version}}{GZIP_SUFFIX}", include_in_schema=False)
 @router.get(
     f"/{{version}}{GZIP_SUFFIX}",
     response_class=Response,
-    responses=_responses([GZIP_MEDIA_TYPE]),
+    responses=_responses(f"The file, gzipped, as `{GZIP_MEDIA_TYPE}`, streamed."),
     summary="Download a version of the ontology, gzipped",
 )
-async def download_gzipped(request: Request, version: VersionParameter) -> Response:
+async def download_gzipped(request: Request, version: VersionParameter, format_: FormatParameter = None) -> Response:
     """Return a version of the served ontology gzipped, as `application/gzip`, its file name ending in `.gz`.
 
     A gzipped upload is sent as it was uploaded. Any other file is sent as a gzipped copy that the server writes on the
     first request, which may take a few seconds. Range requests are answered, unless the server has no room for the
     copy; it then compresses the file as it's sent, without a `Content-Length`. `HEAD` gets the headers alone, without
-    a `Content-Length` until the copy is written.
+    a `Content-Length` until the copy is written, but converts a version to `format`, as `GET` does.
 
     The `ETag` is a gzipped upload's SHA-256, which `Repr-Digest` also gives; for any other file, the file's SHA-256
     followed by `+gzip`. A request whose `If-None-Match` or `If-Modified-Since` matches gets 304 Not Modified.
+
+    With `format`, the version is converted to that RDF format, unless it's in it already, as for the plain route.
     """
-    file, meta = await _find(request, version)
-    headers = _gzip_headers(meta, file, as_stored=file.gzipped)
-    if (not_modified := _not_modified(request, headers)) is not None:
-        return not_modified
-    headers["Content-Disposition"] = _disposition(file.name + GZIP_SUFFIX)
+    found = await _find(request, version, format_)
+    headers = _validators(found, gzipped=True, as_stored=found.format is not None or found.file.gzipped)
+    if (unchanged := not_modified(request, headers)) is not None:
+        return unchanged
+    file = await _written(request, found)
+    headers |= {"Content-Disposition": disposition(file.name + GZIP_SUFFIX), "Content-Security-Policy": SANDBOXED}
     return await _gzipped(request, file, file.gzipped, headers, GZIP_MEDIA_TYPE)
 
 
@@ -561,33 +622,45 @@ async def download_gzipped(request: Request, version: VersionParameter) -> Respo
 @router.get(
     "/{version}",
     response_class=Response,
-    responses=_responses(list(MEDIA_TYPES.values())),
+    responses=_responses(
+        "The file, streamed, in its syntax's media type ("
+        + ", ".join(f"`{media_type}`" for media_type in MEDIA_TYPES.values())
+        + "), or with `format`, the format's."
+    ),
     summary="Download a version of the ontology",
 )
-async def download(request: Request, version: VersionParameter) -> Response:
-    """Return a version of the served ontology, in its syntax's media type.
+async def download(request: Request, version: VersionParameter, format_: FormatParameter = None) -> Response:
+    """Return a version of the served ontology, in its syntax's media type, or converted to an RDF format.
 
     The `served` version is the reasoned ontology if a reasoner ran, else the file as uploaded. A client that accepts
     gzip (`Accept-Encoding`) gets the file gzipped, as the `.gz` route sends it, with `Content-Encoding: gzip`, which
     the client undoes; `Vary: Accept-Encoding` says the response depends on that header. A client that doesn't accept
     gzip gets a gzipped upload decompressed as it's sent, without a `Content-Length` or ranges. Range requests are
-    answered otherwise. `HEAD` gets the headers alone.
+    answered otherwise. `HEAD` gets the headers alone, converting a version to `format` first, as `GET` does.
 
     The `ETag` is the file's SHA-256 (of its decompressed content, for a gzipped upload). Sent gzipped, it's the
     SHA-256 of the bytes sent: a gzipped upload's own if the upload is one gzip member, else the file's SHA-256
     followed by `+gzip`. `Repr-Digest` gives the SHA-256 too, unless it's followed by `+gzip`. A request whose
     `If-None-Match` or `If-Modified-Since` matches gets 304 Not Modified.
+
+    With `format` (Turtle, RDF/XML, N-Triples or JSON-LD), a version in another syntax is converted to it on the first
+    request, which waits for it; the server keeps the result, gzipped, until the next load, or the failure, which later
+    requests then get at once. While another version or format is converted, the request gets 503, to retry. An OWL
+    Functional Syntax upload is converted from its Turtle. Its `ETag` is weak, the SHA-256 of the file converted
+    followed by `+` and the format, and `+gzip` sent gzipped, as it names the same triples, not the same bytes, from
+    load to load. A version already in the format is sent as without it.
     """
-    file, meta = await _find(request, version)
+    found = await _find(request, version, format_)
     gzipped = accepts_gzip(request.headers.get("Accept-Encoding"))
-    # Only a single member: many HTTP clients decode only the first, without an error.
-    as_stored = file.single_gzip_member
-    headers = _gzip_headers(meta, file, as_stored) if gzipped else _headers(meta, file.sha256)
+    # Only a single member: many HTTP clients decode only the first, without an error. A conversion is one.
+    as_stored = found.format is not None or found.file.single_gzip_member
+    headers = _validators(found, gzipped=gzipped, as_stored=as_stored)
     headers["Vary"] = "Accept-Encoding"
-    if (not_modified := _not_modified(request, headers)) is not None:
-        return not_modified
-    headers["Content-Disposition"] = _disposition(file.name)
-    media_type = MEDIA_TYPES[file.syntax]
+    if (unchanged := not_modified(request, headers)) is not None:
+        return unchanged
+    file = await _written(request, found)
+    headers |= {"Content-Disposition": disposition(file.name), "Content-Security-Policy": SANDBOXED}
+    media_type = file.media_type
     if gzipped:
         headers["Content-Encoding"] = "gzip"
         return await _gzipped(request, file, as_stored, headers, media_type)
@@ -596,8 +669,26 @@ async def download(request: Request, version: VersionParameter) -> Response:
     return FileResponse(file.path, headers=headers, media_type=media_type, stat_result=file.stat)
 
 
-async def _find(request: Request, name: str) -> tuple[OntologyFile, Meta]:
-    """Return a version's file of the ready generation's load, and the generation's `meta` row.
+@dataclass(frozen=True)
+class _Found:
+    """A version's file of the ready generation's load (`_find`), and the RDF format to convert it to, if any.
+
+    Attributes:
+        file: The file: the version's, or an OWL Functional Syntax upload's Turtle if it's to be converted.
+        meta: The `meta` row.
+        format: The format to convert the file to (`_written`); None if it's sent as it is.
+    """
+
+    file: OntologyFile
+    meta: Meta
+    format: RdfFormat | None = None
+
+
+async def _find(request: Request, name: str, format_: RdfFormat | None = None) -> _Found:
+    """Return a version's file of the ready generation's load, and whether it's to be converted to `format_`.
+
+    A version in `format_` already is sent as it is; an OWL Functional Syntax upload is its Turtle (`uploaded-turtle`),
+    converted if it's another format.
 
     Raises:
         HTTPException: 404, the name isn't a version, or the version doesn't exist for the load, or its file is gone.
@@ -616,12 +707,17 @@ async def _find(request: Request, name: str) -> tuple[OntologyFile, Meta]:
     settings: Settings = request.app.state.settings
     try:
         file = await anyio.to_thread.run_sync(find_file, settings.data_dir, meta, version, state)
+        if format_ is not None and file.syntax is FileSyntax.OFN:
+            turtle = DownloadVersion.UPLOADED_TURTLE
+            file = await anyio.to_thread.run_sync(find_file, settings.data_dir, meta, turtle, state)
     except DownloadNotFoundError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from None
-    return file, meta
+    if format_ is None or FORMAT_SPECS[format_].syntax is file.syntax:
+        return _Found(file, meta)
+    return _Found(file, meta, format_)
 
 
-def _headers(meta: Meta, sha256: str | None, suffix: str = "") -> dict[str, str]:
+def _headers(meta: Meta, sha256: str | None, suffix: str = "", *, weak: bool = False) -> dict[str, str]:
     """Return a response's validators and caching, given the hash its bytes are, or are made from, with a `suffix`.
 
     Raises:
@@ -635,29 +731,40 @@ def _headers(meta: Meta, sha256: str | None, suffix: str = "") -> dict[str, str]
     headers = {
         "Last-Modified": formatdate(loaded, usegmt=True),
         "Cache-Control": "no-cache",
-        "ETag": f'"{sha256}{suffix}"',
+        "ETag": f'{"W/" if weak else ""}"{sha256}{suffix}"',
     }
     if not suffix:
         headers["Repr-Digest"] = f"sha-256=:{base64.b64encode(bytes.fromhex(sha256)).decode()}:"
     return headers
 
 
-def _gzip_headers(meta: Meta, file: OntologyFile, as_stored: bool) -> dict[str, str]:
-    """Return the validators of a version sent gzipped: of a gzipped upload `as_stored`, else of browl's compression."""
-    return _headers(meta, file.gzip_sha256) if as_stored else _headers(meta, file.sha256, GZIP_ETAG_SUFFIX)
+def _validators(found: _Found, *, gzipped: bool, as_stored: bool) -> dict[str, str]:
+    """Return the validators of a version, sent `gzipped` or not, and if gzipped, as stored or as browl compresses it.
+
+    A conversion's are weak, from its source's SHA-256 and its format, as it names the same triples, not the same
+    bytes, from load to load.
+    """
+    meta, file = found.meta, found.file
+    if found.format is not None:
+        return _headers(meta, file.sha256, f"+{found.format}{GZIP_ETAG_SUFFIX if gzipped else ''}", weak=True)
+    if gzipped:
+        return _headers(meta, file.gzip_sha256) if as_stored else _headers(meta, file.sha256, GZIP_ETAG_SUFFIX)
+    return _headers(meta, file.sha256)
 
 
-def _not_modified(request: Request, headers: dict[str, str]) -> Response | None:
+def not_modified(request: Request, headers: dict[str, str]) -> Response | None:
     """Return 304 Not Modified, with the 200's validators, caching and `Vary`, if the request's conditions match it."""
     conditions = {name: ", ".join(request.headers.getlist(name)) for name in ("If-None-Match", "If-Modified-Since")}
     present = Headers({name: value for name, value in conditions.items() if value})
-    if not _CONDITIONS.is_not_modified(Headers(headers), present):
+    # Compared weakly, as Starlette takes `W/` off the request's tags, but not off the response's.
+    validators = {**headers, "ETag": headers["ETag"].removeprefix("W/")} if "ETag" in headers else headers
+    if not _CONDITIONS.is_not_modified(Headers(validators), present):
         return None
     kept = {name: headers[name] for name in NOT_MODIFIED_HEADERS if name in headers}
     return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=kept)
 
 
-def _disposition(name: str) -> str:
+def disposition(name: str) -> str:
     """Return `Content-Disposition` for a download name, which `download_name` keeps to characters needing no escape."""
     return f'attachment; filename="{name}"'
 
@@ -668,7 +775,7 @@ async def _gzipped(
     """Return a version gzipped: the file `as_stored`; else its gzipped copy, written first if it isn't yet (`_copy`).
 
     If the copy isn't kept, as without room for it, the version is compressed as it's sent, as it is for `HEAD`, which
-    writes nothing.
+    writes no copy.
     """
     if as_stored:
         return FileResponse(file.path, headers=headers, media_type=media_type, stat_result=file.stat)
@@ -684,8 +791,159 @@ async def _gzipped(
     return _StreamedResponse(functools.partial(_Compressor, file.path), _gone(file.version), headers, media_type)
 
 
+async def _written(request: Request, found: _Found) -> OntologyFile:
+    """Return the file to send: the version's, or its conversion (`OntologyFile.format`), converted if not yet written.
+
+    A conversion is kept gzipped, in one member, in `downloads/`, named for its source and format. `HEAD` converts too,
+    so its headers are `GET`'s.
+
+    Raises:
+        HTTPException: The conversion failed, or can't run now (`_convert`).
+    """
+    if found.format is None:
+        return found.file
+    source, format_ = found.file, found.format
+    path = source.path.parent / CACHE_DIR / f"{plain_path(source.path).name}{FORMAT_SPECS[format_].suffix}{GZIP_SUFFIX}"
+    return replace(
+        source,
+        path=path,
+        gzipped=True,
+        stat=await _convert(request, source, format_, path),
+        name=download_name(found.meta.ontology_iri, source.syntax, source.version, format_),
+        gzip_sha256=None,
+        single_gzip_member=True,
+        format=format_,
+        source=source,
+    )
+
+
+@dataclass
+class Conversions:
+    """The conversions of this process (`app.state.conversions`, `_convert`): one at a time.
+
+    Attributes:
+        running: The path of the conversion running, and an event set once it's ended; None if none is.
+        failed: Each failed conversion's detail, by path, for the ready generation: the path is in its directory, and
+            an earlier generation's are dropped as a failure is added.
+    """
+
+    running: tuple[Path, anyio.Event] | None = None
+    failed: dict[Path, str] = field(default_factory=dict)
+
+    def fail(self, path: Path, detail: str) -> None:
+        """Remember a conversion's failure, forgetting any of an earlier generation's (`UPLOADS_DIR`'s directories)."""
+        generation = path.parent.parent
+        self.failed = {each: kept for each, kept in self.failed.items() if each.parent.parent == generation}
+        self.failed[path] = detail
+
+
+async def _convert(request: Request, source: OntologyFile, format_: RdfFormat, path: Path) -> os.stat_result:
+    """Return a file's conversion to a format's `stat` result, written to `path` first if it isn't yet.
+
+    It's written with Jena's `riot`, gzipped, as a gzipped copy is (`_write_copy`).
+
+    Conversions run one at a time in a process (`Conversions`): a request for the one running waits for it, and one
+    for another gets 503 to retry. They have limits of their own (`CONVERSION_TIMEOUT_S`, `CONVERSION_MAX_HEAP`), and
+    stop if the jobs volume runs short of space. A failure is logged, with the limits' values, and remembered until the
+    next load, so later requests get it at once; the client's detail names the settings, not their values.
+
+    Raises:
+        HTTPException: It isn't kept: 404 if its generation's files are gone; 503 if another conversion is running, or
+            the jobs volume hasn't room for it, or its directory is a symlink; else 500, as `riot` failed or hit a
+            limit, now or earlier in this load, or the file couldn't be written.
+    """
+    settings: Settings = request.app.state.settings
+    conversions: Conversions = request.app.state.conversions
+    while True:
+        if (detail := conversions.failed.get(path)) is not None:
+            raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail)
+        # Written already, or meanwhile by the request this one waited for, if that one succeeded.
+        if (stat := await anyio.to_thread.run_sync(_cached, settings.data_dir, path)) is not None:
+            return stat
+        if conversions.running is None:
+            break
+        running, ended = conversions.running
+        if running != path:
+            logger.warning("Refused to convert %s: %s is being converted", path, running)
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "The server is converting the ontology to another format; try again shortly.",
+                headers={"Retry-After": str(CONVERSION_RETRY_AFTER_S)},
+            )
+        await ended.wait()
+    ended = anyio.Event()
+    conversions.running = (path, ended)
+    try:
+        return await _run_riot(settings, conversions, source, format_, path)
+    finally:
+        conversions.running = None
+        ended.set()
+
+
+async def _run_riot(
+    settings: Settings, conversions: Conversions, source: OntologyFile, format_: RdfFormat, path: Path
+) -> os.stat_result:
+    """Write a file's conversion to a format with `riot` (`_convert`), remembering a failure of `riot`'s."""
+    spec = FORMAT_SPECS[format_]
+    command = [
+        str(settings.jena_home / "bin" / "riot"),
+        f"--syntax={SYNTAX_NAMES[source.syntax]}",
+        f"--output={spec.riot_name}",
+        "--compress",
+        str(source.path),
+    ]
+    try:
+        part = await anyio.to_thread.run_sync(_open_part, path, source.stat.st_size)
+        if part is None:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE, "The server hasn't room to convert the ontology just now."
+            )
+        try:
+            # Written as it comes, on the event loop: `riot` compresses it, and the page cache takes it at once.
+            completed = await run_process(
+                command,
+                timeout_s=settings.conversion_timeout_s,
+                watch=[path.parent],
+                on_stdout=part.write,
+                env={"JVM_ARGS": f"-Xmx{settings.conversion_max_heap} -XX:+ExitOnOutOfMemoryError"},
+                name="riot",
+            )
+            reason = jvm_limit_reason(
+                completed,
+                "converting",
+                timeout="CONVERSION_TIMEOUT_S",
+                heap="CONVERSION_MAX_HEAP",
+                container="the app container's",
+            )
+            if reason is None and not completed.ok:
+                logger.error("riot's output:\n%s", completed.output)
+                reason = "Jena's riot failed"
+            if reason is not None:
+                logger.error(
+                    "Couldn't convert %s to %s: %s (CONVERSION_TIMEOUT_S=%s, CONVERSION_MAX_HEAP=%s)",
+                    source.path,
+                    spec.label,
+                    reason,
+                    settings.conversion_timeout_s,
+                    settings.conversion_max_heap,
+                )
+                detail = f"The ontology couldn't be converted to {spec.label}: {reason}."
+                conversions.fail(path, detail)
+                raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail)
+            return await anyio.to_thread.run_sync(_place, part, path)
+        finally:
+            await to_thread_shielded(_discard, part)  # even if cancelled, so its descriptor and lock go
+    except OSError as error:
+        if _is_gone(error):  # as when the next load deleted the generation's files
+            raise HTTPException(status.HTTP_404_NOT_FOUND, _gone(source.version)) from None
+        logger.exception("Couldn't write %s", path)
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR, "The server couldn't convert the ontology."
+        ) from error
+
+
 def _cached(data_dir: Path, cache: Path) -> os.stat_result | None:
-    """Return a gzipped copy's `lstat` result if it's written, in a `downloads/` directory that isn't a symlink."""
+    """Return a kept file's `lstat` result if it's written, in a `downloads/` directory that isn't a symlink."""
     try:
         return check_job_file(data_dir, cache) if _is_directory(cache.parent) else None
     except StageError:
@@ -737,32 +995,67 @@ def _write_copy(source: Path, size: int, cache: Path) -> os.stat_result | None:
     """
     with contextlib.closing(_Compressor(source)) as stream:
         try:
-            cache.parent.mkdir(exist_ok=True)
-            if not _is_directory(cache.parent):
-                logger.warning("Not keeping %s: %s isn't a directory", cache, cache.parent)
+            part = _open_part(cache, size)
+            if part is None:
                 return None
-            _remove_stale(cache.parent)
-            if free_bytes(cache.parent) - FREE_SPACE_MARGIN_BYTES < size:
-                logger.warning("Not keeping %s: the jobs volume is short of space", cache)
-                return None
-            with tempfile.NamedTemporaryFile(
-                dir=cache.parent, prefix=f".{cache.name}.", suffix=PART_SUFFIX, delete_on_close=False
-            ) as temp:
-                fcntl.flock(temp, fcntl.LOCK_EX)  # held until it's closed, renamed (`_remove_stale`)
+            try:
                 while chunk := stream.read(CHUNK_BYTES):
-                    temp.write(chunk)
-                temp.flush()
-                stat = os.fstat(temp.fileno())
-                replace_durably(Path(temp.name), cache)
+                    part.write(chunk)
+                return _place(part, cache)
+            finally:
+                _discard(part)
         except OSError:
             logger.exception("Couldn't write %s", cache)
             return None
+
+
+def _open_part(cache: Path, size: int) -> IO[bytes] | None:
+    """Open the temporary file of a file to keep in `downloads/`, locked, beside where it's kept (`_place`).
+
+    Return None if it isn't kept, which is logged: its directory is a symlink, or the jobs volume hasn't room for
+    `size` bytes besides the upload's margin. Each temporary file another writer left as it was killed is removed first
+    (`_remove_stale`).
+
+    Raises:
+        OSError: The file couldn't be made.
+    """
+    cache.parent.mkdir(exist_ok=True)
+    if not _is_directory(cache.parent):
+        logger.warning("Not keeping %s: %s isn't a directory", cache, cache.parent)
+        return None
+    _remove_stale(cache.parent)
+    if free_bytes(cache.parent) - FREE_SPACE_MARGIN_BYTES < size:
+        logger.warning("Not keeping %s: the jobs volume is short of space", cache)
+        return None
+    part = tempfile.NamedTemporaryFile(  # noqa: SIM115 -- closed by `_discard`
+        dir=cache.parent, prefix=f".{cache.name}.", suffix=PART_SUFFIX, delete=False
+    )
+    fcntl.flock(part, fcntl.LOCK_EX)  # held until it's closed (`_remove_stale`)
+    return part
+
+
+def _place(part: IO[bytes], cache: Path) -> os.stat_result:
+    """Put a temporary file (`_open_part`) in place, synced, and return its `stat` result.
+
+    Raises:
+        OSError: It couldn't be written, as on a full disk.
+    """
+    part.flush()
+    stat = os.fstat(part.fileno())
+    replace_durably(Path(part.name), cache)
     logger.info("Wrote %s", cache)
     return stat
 
 
+def _discard(part: IO[bytes]) -> None:
+    """Close a temporary file (`_open_part`), and remove it unless it was put in place."""
+    part.close()
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(part.name)
+
+
 def _remove_stale(directory: Path) -> None:
-    """Remove each temporary file of a gzipped copy that no writer holds locked: one a writer left as it was killed."""
+    """Remove each temporary file (`_open_part`) that no writer holds locked: one a writer left as it was killed."""
     for path in directory.glob(f".*{PART_SUFFIX}"):
         try:
             with open(os.open(path, OPEN_FLAGS), "rb") as file:
@@ -780,13 +1073,19 @@ def _not_found(error: OSError, gone: str) -> Response:
     """Return the 404 for a file that couldn't be opened as it's gone, or was swapped for a symlink, since it was found.
 
     Raises:
-        OSError: The error, if it's another.
+        OSError: The error, if it's another (`_is_gone`).
     """
-    if error.errno == errno.ELOOP:
-        logger.warning("Not serving %s, which isn't a regular file on the jobs volume", error.filename)
-    elif not isinstance(error, FileNotFoundError):  # else deleted since, as a new upload deletes it
+    if not _is_gone(error):
         raise error
     return JSONResponse({"detail": gone}, status.HTTP_404_NOT_FOUND)
+
+
+def _is_gone(error: OSError) -> bool:
+    """Return whether a file is gone, as a new upload deletes it, or was swapped for a symlink, which is logged."""
+    if error.errno == errno.ELOOP:
+        logger.warning("Not serving %s, which isn't a regular file on the jobs volume", error.filename)
+        return True
+    return isinstance(error, FileNotFoundError)
 
 
 class _Stream(Protocol):

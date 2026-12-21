@@ -59,6 +59,7 @@ END_VARIABLE = "browl_end"
 
 TSV = "text/tab-separated-values"
 NTRIPLES = "application/n-triples"
+SPARQL_QUERY = "application/sparql-query"
 _ERROR_TEXT_LIMIT = 1000  # characters of an error response kept in the exception
 _HTTP_TIMEOUT = httpx2.Timeout(QUERY_TIMEOUT_S, read=STREAM_READ_TIMEOUT_S)
 # Fuseki's datasets have plain names; anything else could reach other endpoints, such as the unauthenticated admin
@@ -353,8 +354,10 @@ class FusekiClient:
             SparqlTimeoutError: Fuseki sent no data for `STREAM_READ_TIMEOUT_S` (also while iterating).
             ResultTooLargeError: The result is longer than `max_chars` (also while iterating).
         """
-        async with self._query(dataset, query, TSV, default_graphs) as lines:
-            batches = lines if max_chars is None else _capped(lines, max_chars)
+        async with self._response(dataset, query, TSV, default_graphs) as response:
+            batches = _batches(response)
+            if max_chars is not None:
+                batches = _capped(batches, max_chars)
             first = await anext(batches, None)
             if first is None:
                 raise SparqlError("empty SELECT result: no header line")
@@ -403,7 +406,8 @@ class FusekiClient:
     ) -> AsyncIterator[AsyncIterator[str]]:
         """Run a DESCRIBE or CONSTRUCT query on a dataset, yielding its N-Triples lines, each checked, as they arrive.
 
-        `default_graphs` are as `select`'s.
+        `default_graphs` are as `select`'s. The query is sent raw (`_response`): one with many IRIs, such as an entity's
+        RDF's types query (`browl.axioms.fetch_fragment`), may be past Fuseki's limit on a form's size.
 
         Each wait for data has a time limit (`STREAM_READ_TIMEOUT_S`), but the whole query has none.
 
@@ -421,16 +425,40 @@ class FusekiClient:
                         raise SparqlError(f"malformed N-Triples result: {error}") from error
                     yield line
 
-        async with self._query(dataset, query, NTRIPLES, default_graphs) as batches:
-            yield checked(batches)
+        async with self._response(dataset, query, NTRIPLES, default_graphs, raw=True) as response:
+            yield checked(_batches(response))
+
+    async def construct_as(
+        self, dataset: str, query: str, media_type: str, timeout_s: float = QUERY_TIMEOUT_S
+    ) -> bytes:
+        """Run a CONSTRUCT query on a dataset, returning its result as Fuseki writes it in an RDF media type.
+
+        Fuseki writes Turtle, RDF/XML and JSON-LD with the dataset's prefixes. The result isn't checked or capped: the
+        query's size bounds it, as for the template of checked N-Triples an entity's RDF sends (`browl.entity_rdf`).
+        The query is sent raw (`_response`).
+
+        Raises:
+            SparqlError: The query failed, or the result broke off.
+            SparqlTimeoutError: The query took longer than `timeout_s`.
+        """
+        async with _time_limit(timeout_s), self._response(dataset, query, media_type, raw=True) as response:
+            try:
+                return await response.aread()
+            except httpx2.TimeoutException as error:
+                raise SparqlTimeoutError(f"Fuseki stopped sending the result: {error!r}") from error
+            except httpx2.HTTPError as error:
+                raise SparqlError(f"the result broke off: {error!r}") from error
 
     @asynccontextmanager
-    async def _query(
-        self, dataset: str, query: str, accept: str, default_graphs: tuple[IRI, ...]
-    ) -> AsyncIterator[AsyncIterator[list[str]]]:
-        """Send a query and yield the response's lines in batches, once its status and content type are checked.
+    async def _response(
+        self, dataset: str, query: str, accept: str, default_graphs: tuple[IRI, ...] = (), *, raw: bool = False
+    ) -> AsyncIterator[httpx2.Response]:
+        """Send a query and yield the streamed response, once its status and content type are checked.
 
-        The default graphs go as SPARQL Protocol parameters, not `FROM` clauses, so the query's text isn't edited.
+        The query is POSTed as a form, or if `raw`, as the body itself (`application/sparql-query`; SPARQL 1.1
+        Protocol §2.1.2, §2.1.3), so Fuseki's limit on a form's size (25 MiB) doesn't apply, and its bytes aren't
+        percent-encoded. The default graphs go as the protocol's `default-graph-uri` parameters, in the form or else the
+        URL, not `FROM` clauses, so the query's text isn't edited.
 
         Raises:
             ValueError: The dataset's name isn't letters, digits, '_' and '-'.
@@ -441,11 +469,14 @@ class FusekiClient:
         # A string would be sent a character at a time, or not at all if empty, so a wrong argument fails here.
         if not isinstance(default_graphs, tuple) or not all(isinstance(graph, IRI) for graph in default_graphs):
             raise TypeError(f"default graphs must be a tuple of IRIs, not {default_graphs!r}")
+        graphs = list(default_graphs)
         request = self._http.build_request(
             "POST",
             f"/{dataset}/sparql",
-            data={"query": query, "default-graph-uri": list(default_graphs)},
-            headers={"Accept": accept},
+            params={"default-graph-uri": graphs} if raw and graphs else None,  # no bare "?" if none
+            content=query.encode() if raw else None,
+            data=None if raw else {"query": query, "default-graph-uri": graphs},
+            headers={"Accept": accept, "Content-Type": SPARQL_QUERY} if raw else {"Accept": accept},
             timeout=_HTTP_TIMEOUT,
         )
         try:
@@ -460,7 +491,7 @@ class FusekiClient:
             content_type = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
             if content_type != accept:
                 raise SparqlError(f"Fuseki sent {content_type or 'no content type'}, not {accept}")
-            yield _batches(response)
+            yield response
         finally:
             await response.aclose()
 

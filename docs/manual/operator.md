@@ -60,7 +60,7 @@ derived database. [DESIGN.md](../DESIGN.md#data-and-persistence) has the details
   | --- | --- | --- |
   | fuseki | Its heap (`FUSEKI_HEAP`) plus about 0.5 GiB. NCBITaxon (2.6 M classes) needs about 500 MiB of heap | 1.5 GiB |
   | sandbox | `REASONER_MAX_HEAP` plus about 0.5 GiB, only while a reasoner runs. ELK needs about 1 GiB for Uberon and 16 GiB for NCBITaxon | 8.5 GiB while reasoning |
-  | app | Its render workers, each about 210–230 MB (`RENDER_WORKERS` of them, each with a `RENDER_WORKER_HEAP` heap), plus the Python process, which builds the derived data after each load | About 0.75 GiB for the workers, plus the Python process: 850 MiB in all serving RadLex (48 K classes), 1.6 GiB serving NCBITaxon ([benchmarks](../BENCHMARKS.md)) |
+  | app | Its render workers, each about 210–230 MB (`RENDER_WORKERS` of them, each with a `RENDER_WORKER_HEAP` heap), plus the Python process, which builds the derived data after each load, plus up to `CONVERSION_MAX_HEAP` and about 0.5 GiB while a download is converted to another format | About 0.75 GiB for the workers, plus the Python process: 850 MiB in all serving RadLex (48 K classes), 1.6 GiB serving NCBITaxon ([benchmarks](../BENCHMARKS.md)) |
 
   Fuseki's store is memory-mapped, so spare memory makes pages faster.
 - **Disk**, roughly: on the jobs volume, the upload (up to 20 GB by default), its fetched imports, and the reasoner's
@@ -254,10 +254,13 @@ at startup and refuses to start, naming the variable, if one is missing or inval
 | `EXTRA_PREFIXES` | `{}` | CURIE prefixes to show, overriding the ontology's own and browl's built-in ones, e.g. `'{"ex": "http://example.org/"}'` |
 | `REASONER_TIMEOUT_S` | `3600` | Time limit for a reasoner run, in seconds |
 | `REASONER_MAX_HEAP` | `8g` | Heap limit for a reasoner run. Set `16g` for ontologies of NCBITaxon's size |
+| `CONVERSION_TIMEOUT_S` | `600` | Time limit, in seconds, for converting a download to another RDF format (`?format=`), with Jena's `riot` in the app's container, one at a time. Uberon takes seconds |
+| `CONVERSION_MAX_HEAP` | `6g` | Heap limit for such a conversion; the app's container needs room for it. Enough for NCBITaxon (1.6 GB of Turtle) but for JSON-LD, which `riot` couldn't write for it even at 16g |
 | `MATERIALIZE_PROPERTIES` | `[]` | Object properties for which reasoning also adds inferred `SubClassOf(C, P some D)` axioms, as IRIs or CURIEs such as `obo:BFO_0000050` |
 | `RENDER_WORKERS` | `3` | How many render workers the app runs: processes, each with its own JVM, that render pages' axioms, one panel at a time each. An idle worker costs memory (about 220 MB), not CPU, so there can be more workers than CPUs: renders take milliseconds, and the workers are there so that one slow page doesn't hold up the rest |
 | `RENDER_WAIT_S`, `RENDER_DEADLINE_S` | `1`, `3` | The longest a panel waits for a free render worker, and then for its render, in seconds. Past either, only that panel fails, saying its axioms can't be shown; a render past its deadline has its worker replaced. On a box with under one CPU to spare, raise these rather than lowering `RENDER_WORKERS`: renders, and replacing a worker most of all, slow down far more than in proportion there, so a panel needs longer either way, and fewer workers would only make the wait for a free one longer too |
 | `RENDER_MAX_BYTES` | `4000000` | The largest input a render worker is given, in bytes. A page whose axioms are larger says they're too many to show |
+| `RDF_MAX_BYTES` | `8000000` | The most an entity's RDF may come to, in bytes of N-Triples, for its download links and content negotiation; a larger one gets an error that points to the whole ontology. Fuseki writes it in its heap, one entity at a time. Raise `FUSEKI_HEAP` with it |
 | `RENDER_WORKER_HEAP` | `64m` | Each render worker's JVM heap |
 | `RENDER_WORKER_MAX_RSS` | `300m` | A render worker whose memory is past this after a render is replaced. It must be at least `RENDER_WORKER_HEAP` plus `192m` |
 | `MAX_UPLOAD_BYTES` | `20000000000` | The largest upload accepted (20 GB), decompressed; a gzipped upload may be a fifth of it as sent |
@@ -440,5 +443,6 @@ health check, which `docker compose ps` shows.
 | Fuseki restarts during a load or under load, logging `OutOfMemoryError` | Raise `FUSEKI_HEAP`, and `FUSEKI_MEM_LIMIT` with it if set |
 | A load fails at reasoning with "memory limit" | Raise `REASONER_MAX_HEAP`, and `SANDBOX_MEM_LIMIT` (or the sandbox's memory limit) with it |
 | A load fails at reasoning with "killed" | The sandbox's container limit is below `REASONER_MAX_HEAP` plus about 0.5 GiB; raise it |
+| A download in another format (`?format=`) fails with "memory limit", "time limit" or "killed" | Raise `CONVERSION_MAX_HEAP` or `CONVERSION_TIMEOUT_S`, and the app's container memory with the heap; the failure is kept until the next load, so restart the app or load again to retry |
 | A load fails with "disk space" | The jobs volume filled up: the reasoner's output can be much larger than the upload. Give it more space |
 | The site stays on "loading" after an upgrade or a settings change | The app is rebuilding its derived data; the admin status page shows its progress |

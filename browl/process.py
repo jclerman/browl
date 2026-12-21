@@ -121,7 +121,7 @@ async def run_process(
     *,
     timeout_s: float,
     watch: Sequence[Path] = (),
-    on_stdout: Callable[[bytes], None] | None = None,
+    on_stdout: Callable[[bytes], object] | None = None,
     env: Mapping[str, str] | None = None,
     name: str = "process",
     sandbox: Path | None = None,
@@ -268,7 +268,7 @@ class _Local:
         process: asyncio.subprocess.Process,
         name: str,
         on_line: Callable[[str], None],
-        on_stdout: Callable[[bytes], None] | None,
+        on_stdout: Callable[[bytes], object] | None,
     ) -> None:
         self.process, self.name, self.on_line, self.on_stdout = process, name, on_line, on_stdout
 
@@ -393,7 +393,7 @@ async def _watch_space(run: asyncio.Future[None], directories: Sequence[Path]) -
                 return False
 
 
-async def _read_chunks(stream: asyncio.StreamReader, on_chunk: Callable[[bytes], None]) -> None:
+async def _read_chunks(stream: asyncio.StreamReader, on_chunk: Callable[[bytes], object]) -> None:
     while chunk := await stream.read(READ_BYTES):
         on_chunk(chunk)
 

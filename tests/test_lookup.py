@@ -803,7 +803,7 @@ def test_entity_header(app: FastAPI) -> None:
     ) in text
     assert '<code class="entity-id" dir="ltr" title="oth:y">oth:y</code>' in text
     assert '<button type="button" class="copy-button" data-copy="oth:y" data-label="Copy the CURIE" hidden>' in text
-    start = text.index('<details class="entity-iri">')
+    start = text.index('<details class="entity-iri" name="entity-meta">')
     details = text[start : text.index("</details>", start)]
     assert f"<dd>{CODE}http://other.org/y</code> " in details
     assert (

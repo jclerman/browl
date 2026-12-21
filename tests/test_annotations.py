@@ -33,7 +33,15 @@ from browl.links import EntityLink, no_link
 from browl.owl import prefixed_name
 from browl.pages import MAX_IRI_CHARS, MAX_LANGUAGE_CHARS, MAX_LITERAL_CHARS, VALUE_FOLD, templates
 from browl.rdf import IRI, OWL, RDF, RDFS, XSD, XSD_ANY_URI
-from tests.helpers import TestClient, derived_stage, fuseki_dataset, make_app, no_axioms, no_value_annotations
+from tests.helpers import (
+    TestClient,
+    derived_stage,
+    fuseki_dataset,
+    make_app,
+    no_axioms,
+    no_value_annotations,
+    sent_query,
+)
 
 NS = "http://example.org/ann#"
 SKOS = "http://www.w3.org/2004/02/skos/core#"
@@ -297,7 +305,7 @@ def answer(body: str, queries: list[str] | None = None) -> FusekiClient:
 
     def fuseki(request: httpx2.Request) -> httpx2.Response:
         if queries is not None:
-            queries.append(urllib.parse.parse_qs(request.content.decode())["query"][0])
+            queries.append(sent_query(request)[0])
         return httpx2.Response(200, text=body, headers={"Content-Type": "text/tab-separated-values"})
 
     return FusekiClient(httpx2.AsyncClient(transport=httpx2.MockTransport(fuseki), base_url="http://fuseki"))

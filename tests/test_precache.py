@@ -8,7 +8,6 @@ import sqlite3
 import sys
 import threading
 import time
-import urllib.parse
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import closing
 from dataclasses import replace
@@ -83,6 +82,7 @@ from tests.helpers import (
     make_app,
     make_settings,
     new_dataset,
+    sent_query,
     until_sync,
     values_of,
 )
@@ -806,7 +806,7 @@ class StubFuseki:
             await asyncio.sleep(0.01)
         if self.status != 200:
             return httpx2.Response(self.status, text="boom")
-        query = urllib.parse.parse_qs(request.content.decode())["query"][0]
+        query = sent_query(request)[0]
         return httpx2.Response(200, headers={"Content-Type": TSV}, content=answer(query))
 
 

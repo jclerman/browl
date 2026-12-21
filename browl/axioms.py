@@ -88,7 +88,13 @@ class Fragment:
 
 
 async def fetch_fragment(
-    sparql: FusekiClient, dataset: str, iri: str, default_graphs: tuple[IRI, ...] = (), *, max_bytes: int
+    sparql: FusekiClient,
+    dataset: str,
+    iri: str,
+    default_graphs: tuple[IRI, ...] = (),
+    *,
+    max_bytes: int,
+    whole: bool = False,
 ) -> Fragment:
     """Return the triples from which the OWLAPI can parse an entity's axioms, with their annotations (DESIGN.md §2.8).
 
@@ -97,7 +103,8 @@ async def fetch_fragment(
     reified axioms and nested annotations that annotate them (`sparql/entity-axiom-annotations.rq`, pruned by
     `pruned_annotations`), and the types of every IRI those mention (`sparql/entity-types.rq`). If the annotations
     would take the triples past `max_bytes`, `MAX_FRAGMENT_IRIS` or `MAX_FRAGMENT_ANNOTATIONS`, or their query fails,
-    they're left out, which is logged, so the axioms can still be shown. The scans run in a thread, off the event loop.
+    they're left out, which is logged, so the axioms can still be shown; unless the fragment must be `whole`. The scans
+    run in a thread, off the event loop.
 
     Args:
         sparql: The Fuseki client.
@@ -105,14 +112,18 @@ async def fetch_fragment(
         iri: The entity's IRI.
         default_graphs: The default graphs that make the queries see the imports (`browl.fuseki.dataset_graphs`).
         max_bytes: The most bytes the triples may come to: a render worker's input limit (`RENDER_MAX_BYTES`).
+        whole: Whether the fragment must be whole, annotations too, as an entity's RDF is (`browl.entity_rdf`): only
+            `max_bytes` limits it, not `MAX_FRAGMENT_IRIS` or `MAX_FRAGMENT_ANNOTATIONS`, which bound the OWLAPI's
+            work; past it the error is raised for the annotations too, as is their query's error.
 
     Raises:
         SparqlError: A query failed.
         RDFSyntaxError: The IRI isn't valid.
-        TooManyAxiomsError: The triples, without the annotations, come to more than `max_bytes`, or mention more than
-            `MAX_FRAGMENT_IRIS` IRIs.
+        TooManyAxiomsError: The triples, without the annotations unless `whole`, come to more than `max_bytes`, or,
+            unless `whole`, mention more than `MAX_FRAGMENT_IRIS` IRIs.
     """
     entity = {_ENTITY: f"<{IRI(iri)}>"}
+    max_iris, max_annotations = (None, None) if whole else (MAX_FRAGMENT_IRIS, MAX_FRAGMENT_ANNOTATIONS)
 
     async def construct(query: str) -> bytes:
         return await sparql.construct(
@@ -129,19 +140,16 @@ async def fetch_fragment(
     triples = own.result() + symmetric.result()
     if len(triples) > max_bytes:  # each query's result is capped, but not the two together
         raise TooManyAxiomsError(f"the fragment comes to {len(triples):,} bytes, more than {max_bytes:,}")
-    mentioned = await asyncio.to_thread(fragment_iris, triples)
-    annotation_triples, left_out = b"", None
+    mentioned = await asyncio.to_thread(fragment_iris, triples, limited=not whole)
+    annotation_triples, left_out, failure = b"", None, None
     if isinstance(result := annotations.result(), ResultTooLargeError):
         left_out = AnnotationsLeftOut.TOO_MANY
     elif isinstance(result, SparqlError):
-        logger.error(
-            "Showing the axioms of %s without their annotations, which couldn't be read",
-            logged_iri(iri),
-            exc_info=result,
-        )
-        left_out = AnnotationsLeftOut.FAILED
+        left_out, failure = AnnotationsLeftOut.FAILED, result
     elif result:
-        checked = await asyncio.to_thread(_checked_annotations, result, len(triples), mentioned, max_bytes)
+        checked = await asyncio.to_thread(
+            _checked_annotations, result, len(triples), mentioned, max_bytes, max_iris, max_annotations
+        )
         if checked is None:
             left_out = AnnotationsLeftOut.TOO_MANY
         else:
@@ -157,7 +165,15 @@ async def fetch_fragment(
             raise TooManyAxiomsError(f"the fragment is too large with its IRIs' types: {error}") from error
         if len(triples) + len(annotation_triples) > max_bytes:  # the types of the annotations' IRIs took it past
             annotation_triples, left_out = b"", AnnotationsLeftOut.TOO_MANY
-    if left_out == AnnotationsLeftOut.TOO_MANY:
+    if left_out is not None and whole:
+        raise failure or TooManyAxiomsError(f"the fragment with its annotations comes to more than {max_bytes:,} bytes")
+    if failure is not None:
+        logger.error(
+            "Showing the axioms of %s without their annotations, which couldn't be read",
+            logged_iri(iri),
+            exc_info=failure,
+        )
+    elif left_out == AnnotationsLeftOut.TOO_MANY:
         logger.warning("Showing the axioms of %s without their annotations, which are too many", logged_iri(iri))
     return Fragment(triples, annotation_triples, left_out)
 
@@ -200,20 +216,20 @@ def with_declarations(fragment: Fragment, logical: Mapping[str, bool]) -> Fragme
 
 
 def _checked_annotations(
-    ntriples: bytes, size: int, mentioned: set[str], max_bytes: int
+    ntriples: bytes, size: int, mentioned: set[str], max_bytes: int, max_iris: int | None, max_annotations: int | None
 ) -> tuple[bytes, set[str]] | None:
     """Return axiom annotations' triples, pruned, and the IRIs a fragment mentions with them; None if they're too many.
 
     They're too many if they'd take a fragment of `size` bytes that mentions `mentioned` past its caps
-    (`fetch_fragment`).
+    (`fetch_fragment`); a cap of None is no cap.
     """
     if size + len(ntriples) > max_bytes:
         return None
     pruned, count = pruned_annotations(ntriples)
-    if count > MAX_FRAGMENT_ANNOTATIONS:
+    if max_annotations is not None and count > max_annotations:
         return None
     with_annotations = mentioned | ntriples_iris(pruned)
-    if len(with_annotations) > MAX_FRAGMENT_IRIS:
+    if max_iris is not None and len(with_annotations) > max_iris:
         return None
     return pruned, with_annotations
 
@@ -258,14 +274,14 @@ def pruned_annotations(ntriples: bytes) -> tuple[bytes, int]:
     return "\n".join(pruned).encode(), count
 
 
-def fragment_iris(*fragments: bytes, what: str = "the fragment") -> set[str]:
+def fragment_iris(*fragments: bytes, what: str = "the fragment", limited: bool = True) -> set[str]:
     """Return the IRIs that N-Triples fragments mention, before their types are fetched.
 
     Raises:
-        TooManyAxiomsError: They mention more than `MAX_FRAGMENT_IRIS`; `what` names them in its message.
+        TooManyAxiomsError: They mention more than `MAX_FRAGMENT_IRIS`, if `limited`; `what` names them in its message.
     """
     mentioned = set[str]().union(*map(ntriples_iris, fragments))
-    if len(mentioned) > MAX_FRAGMENT_IRIS:
+    if limited and len(mentioned) > MAX_FRAGMENT_IRIS:
         raise TooManyAxiomsError(f"{what} mentions {len(mentioned)} IRIs, more than {MAX_FRAGMENT_IRIS}")
     return mentioned
 

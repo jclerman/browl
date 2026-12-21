@@ -33,7 +33,16 @@ from browl.links import EntityLink
 from browl.nesting import annotation_sources
 from browl.pages import templates
 from browl.rdf import IRI, OWL, RDF, RDFS, XSD, BlankNode, Literal, Term
-from tests.helpers import TestClient, boxed, derived_stage, fills, fuseki_dataset, make_app, ontology_ntriples
+from tests.helpers import (
+    TestClient,
+    boxed,
+    derived_stage,
+    fills,
+    fuseki_dataset,
+    make_app,
+    ontology_ntriples,
+    sent_query,
+)
 
 NS = "http://example.org/axioms#"
 NOTE, REMARK, COMMENT = (IRI(f"{NS}{name}") for name in ("note", "remark", "comment"))
@@ -348,7 +357,7 @@ def fuseki_stub(own: Answer = "", symmetric: Answer = "", annotations: Answer = 
     }
 
     def fuseki(request: httpx2.Request) -> httpx2.Response:
-        query = httpx2.QueryParams(request.content.decode())["query"]
+        query = sent_query(request)[0]
         if query in answers:
             answer = answers[query]
         elif fills(axioms._TYPES, axioms._NO_IRIS, query):
@@ -467,6 +476,54 @@ async def test_fragment_scans_off_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     fragment = await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=CONSTRUCT_MAX_BYTES)
     assert fragment.annotations
     assert on_loop and not any(on_loop)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("past", ["iris", "annotations"])
+async def test_whole_past_render_caps(monkeypatch: pytest.MonkeyPatch, past: str) -> None:
+    """Check that a `whole` fragment, an entity's RDF's, keeps what's past `MAX_FRAGMENT_IRIS` or its annotations'.
+
+    Those caps bound the OWLAPI's work, for a page; only `max_bytes` bounds an entity's RDF.
+    """
+    if past == "iris":
+        monkeypatch.setattr(axioms, "MAX_FRAGMENT_IRIS", 1)
+        annotations = ANNOTATION
+    else:
+        annotations = many_annotations(axioms.MAX_FRAGMENT_ANNOTATIONS + 1)
+    sparql = fuseki_stub(own=OWN, annotations=annotations)
+    fragment = await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=CONSTRUCT_MAX_BYTES, whole=True)
+    assert fragment.annotations_left_out is None
+    assert f"<{NOTE}>".encode() in fragment.annotations
+    if past == "annotations":  # a page's leaves them out
+        fragment = await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=CONSTRUCT_MAX_BYTES)
+        assert fragment.annotations_left_out == AnnotationsLeftOut.TOO_MANY
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("past", ["result", "annotations", "types"])
+async def test_whole_too_large(past: str) -> None:
+    """Check that a `whole` fragment whose annotations take it past `max_bytes` is too large, not left without them.
+
+    Past it: the annotations query's result, the annotations with the axioms, or the types of the IRIs they mention.
+    Each limit leaves room for the axioms and their types, so only the annotations are past it.
+    """
+    types = f"<{NS}C> <{RDF}type> <{OWL}Class> .\n"
+    annotations = ANNOTATION + f'_:ax <{NOTE}> "{"x" * 200}" .\n'  # longer than the axioms and their types
+    sparql = fuseki_stub(own=OWN, annotations=annotations, types=types)
+    within = len(OWN) + len(annotations) + len(types)
+    limit = {"result": len(OWN) + len(types), "annotations": len(annotations), "types": within - 1}[past]
+    assert (await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=within, whole=True)).annotations_left_out is None
+    with pytest.raises(axioms.TooManyAxiomsError, match="with its annotations comes to more than"):
+        await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=limit, whole=True)
+
+
+@pytest.mark.anyio
+async def test_whole_query_fails(caplog: pytest.LogCaptureFixture) -> None:
+    """Check that a `whole` fragment's failed annotations query is raised, not logged as left out."""
+    sparql = fuseki_stub(own=OWN, annotations=httpx2.Response(500, text="Error 500"))
+    with caplog.at_level(logging.ERROR, logger="browl.axioms"), pytest.raises(axioms.SparqlError):
+        await fetch_fragment(sparql, "ds", f"{NS}A", max_bytes=CONSTRUCT_MAX_BYTES, whole=True)
+    assert "without their annotations" not in caplog.text
 
 
 @pytest.mark.anyio

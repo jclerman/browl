@@ -83,6 +83,9 @@ class Settings(BaseSettings):
         page_cache_max_mb: The most MiB the pages kept take in all, as bodies and headers; 0 for no byte limit (O-10).
         reasoner_timeout_s: Reasoner time limit in seconds, for the whole ROBOT run (O-8).
         reasoner_max_heap: Reasoner heap limit (O-8).
+        conversion_timeout_s: Time limit in seconds for Jena's `riot` to convert a download to another RDF format
+            (`browl.download._convert`).
+        conversion_max_heap: `riot`'s heap limit for such a conversion (DESIGN.md §2.4, Downloads, Formats).
         materialize_properties: Object property IRIs, or CURIEs with ROBOT's default prefixes, whose inferred
             `SubClassOf(C, P some D)` axioms reasoning adds.
         render_workers: How many render workers render pages' axioms, each a process with its own JVM (P-35,
@@ -92,6 +95,8 @@ class Settings(BaseSettings):
             replaced.
         render_max_bytes: The largest input a render worker is given, in bytes; a larger one gets the "too many
             axioms" note.
+        rdf_max_bytes: The most bytes of N-Triples an entity's RDF (U-23) may come to; a larger one gets an error that
+            says so (`browl.entity_rdf`). Raise `FUSEKI_HEAP` with it (DESIGN.md §2.8, An entity's RDF).
         render_worker_heap: Each render worker's JVM heap.
         render_worker_max_rss: A render worker whose resident memory is past this, in `-Xmx` syntax, is replaced after
             its render.
@@ -126,11 +131,14 @@ class Settings(BaseSettings):
     page_cache_max_mb: int = Field(default=64, ge=0)
     reasoner_timeout_s: int = Field(default=3600, gt=0)
     reasoner_max_heap: str = "8g"
+    conversion_timeout_s: int = Field(default=600, gt=0)
+    conversion_max_heap: str = "6g"
     materialize_properties: list[CurieOrIRI] = []
     render_workers: int = Field(default=3, gt=0)
     render_wait_s: float = Field(default=1.0, gt=0, allow_inf_nan=False)
     render_deadline_s: float = Field(default=3.0, gt=0, allow_inf_nan=False)
     render_max_bytes: int = Field(default=4_000_000, gt=0)
+    rdf_max_bytes: int = Field(default=8_000_000, gt=0)
     render_worker_heap: str = "64m"
     render_worker_max_rss: str = "300m"
     fuseki_url: HttpUrl = HttpUrl("http://fuseki:3030")
@@ -160,7 +168,7 @@ class Settings(BaseSettings):
         """Read an empty value, such as `SANDBOX_SOCKET=`, as unset, not as the current directory."""
         return None if value == "" else value
 
-    @field_validator("reasoner_max_heap", "render_worker_heap", "render_worker_max_rss")
+    @field_validator("reasoner_max_heap", "conversion_max_heap", "render_worker_heap", "render_worker_max_rss")
     @classmethod
     def check_size(cls, value: str) -> str:
         """Require a size in `-Xmx` syntax with a unit, such as 512m or 8g."""

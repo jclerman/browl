@@ -17,6 +17,7 @@ import subprocess
 import threading
 import time
 import urllib.parse
+import warnings
 from collections import Counter, defaultdict
 from collections.abc import (
     AsyncIterator,
@@ -44,7 +45,7 @@ import tinycss2.ast
 import uvicorn
 from anyio.from_thread import BlockingPortal
 from fastapi import FastAPI, testclient
-from rdflib import Dataset
+from rdflib import Dataset, Graph
 from rdflib.plugins.sparql import prepareQuery
 from rdflib.plugins.sparql.algebra import traverse
 from rdflib.plugins.sparql.parserutils import CompValue
@@ -60,7 +61,7 @@ from browl.annotations import AnnotationValue, LiteralValue
 from browl.app import create_app
 from browl.derived import DerivedReader
 from browl.enums import EntityType, Reasoner
-from browl.fuseki import END_VARIABLE, NTRIPLES, TSV, UNION_GRAPHS, FusekiClient, SelectResult
+from browl.fuseki import END_VARIABLE, NTRIPLES, SPARQL_QUERY, TSV, UNION_GRAPHS, FusekiClient, SelectResult
 from browl.imports import OWL_IMPORTS
 from browl.jobs import JobContext, StageFunction
 from browl.jobtypes import ImportResult
@@ -76,6 +77,7 @@ from browl.precache.entities import Reserved, fill_hash_prefix, fill_type_count,
 from browl.precache.keys import build_keys
 from browl.precache.stage import HOOKS, pre_cache
 from browl.rdf import IRI, RDF, RDFS, XSD_STRING, Literal
+from browl.rdf_formats import FORMAT_SPECS, RdfFormat
 from browl.render import Renderer
 from browl.sandbox import Runner
 from browl.settings import Settings
@@ -726,6 +728,17 @@ def fills(template: str, placeholder: str, query: str) -> bool:
     return query.startswith(before) and query.endswith(after)
 
 
+def sent_query(request: httpx2.Request) -> tuple[str, tuple[str, ...]]:
+    """Return the query a request to Fuseki sends, and its default graphs, from a form or a raw body (`SPARQL_QUERY`).
+
+    A raw body's default graphs are in the URL (`browl.fuseki.FusekiClient._response`).
+    """
+    if request.headers.get("Content-Type") == SPARQL_QUERY:
+        return request.content.decode(), tuple(request.url.params.get_list("default-graph-uri"))
+    form = urllib.parse.parse_qs(request.content.decode())
+    return form["query"][0], tuple(form.get("default-graph-uri", ()))
+
+
 def fuseki(
     *bodies: str, queries: list[str] | None = None, graphs: list[tuple[str, ...]] | None = None
 ) -> httpx2.AsyncClient:
@@ -738,13 +751,12 @@ def fuseki(
     answers = list(bodies)
 
     async def handler(request: httpx2.Request) -> httpx2.Response:
-        form = urllib.parse.parse_qs(request.content.decode())
-        query = form["query"][0]
+        query, sent_graphs = sent_query(request)
         _check_no_dataset(query)
         if queries is not None:
             queries.append(query)
         if graphs is not None:
-            graphs.append(tuple(form.get("default-graph-uri", ())))
+            graphs.append(sent_graphs)
         if not answers:
             body = answer(query)
         else:
@@ -752,6 +764,22 @@ def fuseki(
         return httpx2.Response(200, headers={"Content-Type": TSV}, content=body)
 
     return httpx2.AsyncClient(base_url="http://fuseki:3030", transport=httpx2.MockTransport(handler))
+
+
+RDFLIB_FORMATS = {
+    RdfFormat.TURTLE: "turtle",
+    RdfFormat.RDF_XML: "xml",
+    RdfFormat.N_TRIPLES: "nt",
+    RdfFormat.JSON_LD: "json-ld",
+}
+"""rdflib's name for each RDF format browl serves."""
+
+
+def parsed_rdf(body: bytes | str, format_: RdfFormat) -> Graph:
+    """Return RDF in a format, parsed with rdflib."""
+    with warnings.catch_warnings():  # rdflib 7.6.0's JSON-LD parser makes a ConjunctiveGraph itself
+        warnings.filterwarnings("ignore", "ConjunctiveGraph is deprecated", DeprecationWarning)
+        return Graph().parse(data=body, format=RDFLIB_FORMATS[format_])
 
 
 class StandInError(Exception):
@@ -770,7 +798,7 @@ def empty_fuseki(request: httpx2.Request) -> httpx2.Response:
     """
     path = request.url.path
     if request.method == "POST" and path.endswith("/sparql"):
-        content_type, body = empty_answer(urllib.parse.parse_qs(request.content.decode())["query"][0])
+        content_type, body = empty_answer(sent_query(request)[0], request.headers.get("Accept", NTRIPLES))
         return httpx2.Response(200, headers={"Content-Type": content_type}, text=body)
     if path == "/$/ping":
         return httpx2.Response(200)
@@ -781,11 +809,12 @@ def empty_fuseki(request: httpx2.Request) -> httpx2.Response:
     raise _stand_in_error(f"empty_fuseki has no answer to {request.method} {path}")
 
 
-def empty_answer(query: str) -> tuple[str, str]:
+def empty_answer(query: str, accept: str = NTRIPLES) -> tuple[str, str]:
     """Return a query's content type and result on a dataset with no data, as Fuseki sends them, run on rdflib.
 
-    A SELECT query's result is TSV, its terms in N-Triples form; a CONSTRUCT or DESCRIBE query's is N-Triples. The
-    default graphs sent with it don't matter, as there's no data.
+    A SELECT query's result is TSV, its terms in N-Triples form; a CONSTRUCT or DESCRIBE query's is in the RDF media
+    type `accept` names (`RDFLIB_FORMATS`), as a CONSTRUCT of an entity's RDF asks (`browl.entity_rdf`). The default
+    graphs sent with it don't matter, as there's no data.
 
     Raises:
         StandInError: rdflib can't parse or run the query, or it's of another kind. The error is also recorded, as
@@ -801,9 +830,10 @@ def empty_answer(query: str) -> tuple[str, str]:
                 lines.append("\t".join("" if term is None else term.n3() for term in row))
             return TSV, "".join(f"{line}\n" for line in lines)
         if result.type in ("CONSTRUCT", "DESCRIBE"):
-            serialized = result.serialize(format="nt")
+            format_ = next(each for each, spec in FORMAT_SPECS.items() if spec.media_type == accept)
+            serialized = result.serialize(format=RDFLIB_FORMATS[format_])
             assert serialized is not None  # without a destination, rdflib returns the bytes
-            return NTRIPLES, serialized.decode()
+            return accept, serialized.decode()
     except Exception as error:
         raise _stand_in_error(f"rdflib couldn't run a query ({error!r}): {query}") from error
     raise _stand_in_error(f"empty_answer doesn't answer {result.type} queries: {query}")

@@ -274,6 +274,7 @@ def test_openapi(client: TestClient) -> None:
         [
             "/_browl/download/{version}",
             "/_browl/download/{version}.gz",
+            "/_browl/rdf",
             *(
                 f"/_browl/api/v1/{path}"
                 for path in (

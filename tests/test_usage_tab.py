@@ -63,6 +63,7 @@ from tests.helpers import (
     make_settings,
     ontology_ntriples,
     render_macro,
+    sent_query,
 )
 from tests.test_axiom_annotations import AXIOM, CYCLE, depth, nested_chain, note
 from tests.test_usages import is_anonymous_assertion, usage_triples
@@ -756,7 +757,7 @@ def limit_store(types: str, annotations: str = "") -> UsageStore:
     """Return a store whose Fuseki answers the types query with `types`, the annotations' with `annotations`."""
 
     def fuseki(request: httpx2.Request) -> httpx2.Response:
-        query = httpx2.QueryParams(request.content.decode())["query"]
+        query, _ = sent_query(request)
         if fills(browl.usage_tab._TYPES, browl.usage_tab._NO_IRIS, query):
             text = types
         elif fills(browl.usage_tab._ANNOTATIONS, browl.usage_tab._NO_ANNOTATED, query):
