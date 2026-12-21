@@ -2785,9 +2785,10 @@ too (P-38), and the JSON API's (P-33).
     whole, with no marker.
   - Keeping the root's row was chosen over the first two, which would leave five closest in eight places, or need a
     ninth.
-  - Where an open subtree several levels deep ends, the stack moves down at once, by the levels that end there; as
-    its rows are pushed out, they pass over the rows left that are seven or more levels deep, which share their
-    layer.
+  - Where an open subtree several levels deep ends, the stack moves down at once, by the levels that end there, and
+    its rows, pushed out, pass under the rows left. With JS, each open node's item is a layer of its own (`isolation`,
+    under `data-rolling`), which its row is drawn over, so a row covers its descendants' at any depth; without it,
+    by `z-index`, the rows past the last place share its layer, so that the deepest covers the others there.
 - **Keyboard** (U-17): the WAI-ARIA tree pattern, with roving `tabindex`; a node's link is the `treeitem`, its
   children's list its `group` (by `aria-owns`), and its counts its description. Departures from it: the toggles are
   the mouse's alone (`tabindex="-1"`, `aria-hidden`; a click on one leaves the focus on its item), though its hidden

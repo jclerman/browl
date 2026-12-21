@@ -257,6 +257,9 @@
   const rolledRows = new WeakMap();
 
   function apply(tree, { rolled, stuck, hidden }) {
+    if (!tree.dataset.rolling) {
+      tree.dataset.rolling = "true"; // so `browl.css` layers its rows for rolling
+    }
     const rows = new Set(stuck.map((li) => li.querySelector(ROW)));
     for (const row of rolledRows.get(tree) ?? []) {
       if (!rows.has(row)) {

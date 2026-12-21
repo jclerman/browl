@@ -2341,6 +2341,13 @@ a.pager-arrow:focus-visible,
   isolation: isolate;
 }
 
+/* Rolling (`data-rolling`, which `static/tree.js` sets), each open node's li is a layer of its own, which its row is
+   drawn over, so it covers its descendants' rows at any depth, even those past the last place, as they're pushed out
+   or roll under it. */
+.tree[data-rolling] li:has(> [role="group"]:not([hidden])) {
+  isolation: isolate;
+}
+
 .tree-row {
   --tree-slot: min(var(--tree-depth), var(--tree-last-slot)); /* its place, unrolled */
 }

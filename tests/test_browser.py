@@ -6486,6 +6486,56 @@ def test_squashed_rows_subtree_end(page: Page, forked: LiveServer) -> None:
     check_stack(page, sibling, 10)
 
 
+UNDER_ANCESTORS = """async (x) => {
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));  // rolled, and drawn
+  const rows = [...document.querySelectorAll('.tree li:has(> [role="group"]:not([hidden])) > .tree-row')];
+  const boxes = rows.map((row) => row.getBoundingClientRect());
+  const name = (row) => row.querySelector('[role="treeitem"]').textContent.trim();
+  const wrong = [];
+  let overlaps = 0;
+  for (let y = Math.min(...boxes.map((at) => at.top)); y < Math.max(...boxes.map((at) => at.bottom)); y += 2) {
+    // The rows across the point, 1px clear of their edges, where hit testing may be a pixel off.
+    const across = rows.filter((row, index) => {
+      const at = boxes[index];
+      return at.left < x && x < at.right && at.top + 1 < y && y < at.bottom - 1;
+    });
+    const hit = document.elementFromPoint(x, y)?.closest(".tree-row");
+    for (const row of across) {
+      for (const deeper of across) {
+        if (deeper !== row && row.parentElement.contains(deeper)) {
+          overlaps++;
+          if (hit === deeper) {
+            wrong.push(`${name(deeper)} over ${name(row)} at ${y}`);
+          }
+        }
+      }
+    }
+  }
+  return [overlaps, wrong];
+}"""
+"""Return, two frames after a scroll, down the open rows at a distance across the window, how often a row overlaps one
+of its descendants', and where a descendant's is drawn over it."""
+
+
+def test_squashed_rows_pushed_out_under_ancestors(page: Page, forked: LiveServer) -> None:
+    """Check that an open subtree's rows, several levels deep, pushed out as it ends, go under their ancestors' (#294).
+
+    As `f14`'s subtree ends, a step at a time, the rows of `f10` to `f14` are pushed out together, and pass under the
+    rows of their ancestors, those seven or more levels deep included, which share a layer without JavaScript.
+    """
+    page.emulate_media(reduced_motion="reduce")
+    squash = squash_page(page, forked, "tree-page", names=[*FORK_CHAIN, "s10"])
+    last, height = squash.top + squash.last * squash.height, squash.height
+    x = box(squash.rows[14])["x"] + 40  # across all of the chain's rows
+    overlaps = 0
+    for steps in [0.75, 0.5, 0.25, 0, -0.5, -1, -1.5, -2, -3, -4, -5]:
+        scroll_row_to(squash, squash.rows[15], last + steps * height)
+        found, wrong = page.evaluate(UNDER_ANCESTORS, x)
+        assert not wrong, steps
+        overlaps += found
+    assert overlaps  # so rows did pass under their ancestors'
+
+
 def test_squashed_rows_resized(page: Page, deep: LiveServer) -> None:
     """Check that a tree page's squashed rows squash afresh when the navigation bar wraps, moving where they stick.
 
