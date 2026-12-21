@@ -141,8 +141,9 @@ top:
   through, and screen readers hear "(deprecated)" after it. In search results it comes after the entities whose
   values match the search as well as its do.
 - Its **IRI**, in a section that unfolds, and its **CURIE** (a short form such as `UBERON:0000955`) when it has one.
-- Its **RDF**, in a section beside the IRI that unfolds to a link for each format: Turtle, RDF/XML, N-Triples and
-  JSON-LD. Each link downloads the triples the page's annotations and axioms come from (see [Getting RDF](#getting-rdf)).
+- Its **RDF**, in a section beside the IRI that unfolds to a link for each format, under **Download**: Turtle,
+  RDF/XML, N-Triples and JSON-LD. Each link downloads the triples the page's annotations and axioms come from (see
+  [Getting RDF](#getting-rdf)).
 
 Below, in tabs:
 

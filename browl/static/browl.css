@@ -1528,7 +1528,7 @@ a.pager-arrow:focus-visible,
 }
 
 .entity-iri dl,
-.entity-rdf ul {
+.entity-rdf-panel {
   position: absolute;
   inset-block-start: 100%;
   inset-inline-start: 0;
@@ -1558,7 +1558,13 @@ a.pager-arrow:focus-visible,
 .entity-rdf ul {
   display: grid;
   gap: var(--sp-1);
+  margin: var(--sp-1) 0 0;
+  padding: 0;
   list-style: none;
+}
+
+.entity-rdf-heading {
+  color: var(--muted);
 }
 
 /* On a phone, the header's width, below it, rather than the narrower column from where the name starts. */

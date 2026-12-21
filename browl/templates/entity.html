@@ -40,14 +40,20 @@
           <dd><code dir="ltr">{{ entity.iri | visible_iri }}</code> {{ copy_button(entity.iri, "Copy the IRI") }}</dd>
         </dl>
       </details>
-      {# Its RDF to download, a link per format, Turtle first (U-23): real links, which work without JS. #}
+      {# Its RDF to download, a link per format, Turtle first (U-23): real links, which work without JS. Grouped under
+         a heading, so other groups can join it. #}
       <details class="entity-rdf" name="entity-meta">
         <summary>RDF</summary>
-        <ul>
-          {% for link in alternates %}
-          <li><a href="{{ link.href }}" type="{{ link.spec.media_type }}">{{ link.spec.label }}</a></li>
-          {% endfor %}
-        </ul>
+        <div class="entity-rdf-panel">
+          <div role="group" aria-labelledby="rdf-download">
+            <span class="entity-rdf-heading" id="rdf-download">Download</span>
+            <ul>
+              {% for link in alternates %}
+              <li><a href="{{ link.href }}" type="{{ link.spec.media_type }}">{{ link.spec.label }}</a></li>
+              {% endfor %}
+            </ul>
+          </div>
+        </div>
       </details>
     </div>
     {# At the end of the CURIE's line, which stays put when the view changes; the one-page view moves the tab bar

@@ -1677,10 +1677,15 @@ Header, above the tabs (U-5):
   link: on a browl site it often resolves to the page it's on. Both are shown with invisible characters encoded
   ([2.9](#29-page-layout)). _(P-14c)_
 - Beside "▸ IRI", "▸ RDF", a `<details>` styled like it, whose box, under its own summary, lists the entity's RDF to
-  download, one link per format, Turtle first (U-23, P-65). One control, not four links, and no JavaScript: each format
-  is a real link, to copy, bookmark, fetch with `curl` or crawl. (Rejected: a split button, which still needs the menu
-  and makes one format the default; a format `<select>` with a submit button, which gives no link.) Printed, it's left
-  out.
+  download, one link per format, Turtle first (U-23, P-65), under a "Download" heading that names their group
+  (`role="group"`), so other groups can join it. One control, not four links, and no JavaScript: each format is a real
+  link, to copy, bookmark, fetch with `curl` or crawl. (Rejected: a split button, which still needs the menu and makes
+  one format the default; a format `<select>` with a submit button, which gives no link.) Printed, it's left out.
+- Viewing an entity's RDF in the browser (not yet filed) is undecided among three designs. (a) A "View" group in the
+  RDF menu, leading to an HTML page of the RDF in the same tab: highlighted, its IRIs linked to their browl pages, with
+  a format switch. (b) An "RDF" page tab beside the entity's others; the menu could then be "RDF Download". (c) A "View"
+  item in the menu that opens an RDF tab, in the tab bar only once opened, keeping RDF out of the way of users who
+  don't need it.
 - A button beside the CURIE copies it, and one in the IRI's box copies the IRI, as they are (`static/entity-page.js`).
   For a moment a button then says "Copied", or "Couldn't copy" if the browser refuses, in its tooltip and name, and
   the header's status region (`role="status"`) says it to screen readers. The buttons need the script, so the markup

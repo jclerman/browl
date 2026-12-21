@@ -8381,17 +8381,22 @@ def open_squashed(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatc
 
 
 def test_rdf_menu(page: Page, live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that the RDF menu opens under its own summary, with its links, and closes the IRI's box (U-23)."""
+    """Check that the RDF menu opens under its own summary, with its links, and closes the IRI's box (U-23).
+
+    The links are a group named by its "Download" heading.
+    """
     monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
     page.set_viewport_size(WIDE)
     page.goto(f"{serve_routing(live_server).url}{THING}")
     page.locator(".entity-iri summary").click()
     expect(page.locator(".entity-iri dl")).to_be_visible()
     page.locator(".entity-rdf summary").click()
-    menu = page.locator(".entity-rdf ul")
+    menu = page.locator(".entity-rdf-panel")
     expect(menu).to_be_visible()
     expect(page.locator(".entity-iri dl")).to_be_hidden()
-    expect(menu.get_by_role("link")).to_have_text(["Turtle", "RDF/XML", "N-Triples", "JSON-LD"])
+    expect(menu.get_by_text("Download", exact=True)).to_be_visible()
+    group = menu.get_by_role("group", name="Download")
+    expect(group.get_by_role("link")).to_have_text(["Turtle", "RDF/XML", "N-Triples", "JSON-LD"])
     assert box(menu)["x"] == pytest.approx(box(page.locator(".entity-rdf summary"))["x"], abs=1)
     assert box(menu)["y"] >= box(page.locator(".entity-rdf summary"))["y"]
 
@@ -8402,7 +8407,7 @@ def open_rdf_menu(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatc
     monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
     page.goto(f"{serve_routing(serve).url}{THING}")
     page.locator(".entity-rdf summary").click()
-    expect(page.locator(".entity-rdf ul").get_by_role("link", name="Turtle")).to_be_visible()
+    expect(page.locator(".entity-rdf-panel").get_by_role("link", name="Turtle")).to_be_visible()
 
 
 @scans("hash IRI")
