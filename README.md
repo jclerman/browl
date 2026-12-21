@@ -74,7 +74,7 @@
 | browl/render\_worker.py         |       87 |       18 |     79.31% |137-138, 148-149, 180-192, 196 |
 | browl/robot.py                  |      182 |        0 |    100.00% |           |
 | browl/routes.py                 |       11 |        0 |    100.00% |           |
-| browl/sandbox.py                |      144 |        3 |     97.92% |73-74, 149 |
+| browl/sandbox.py                |      144 |        4 |     97.22% |60, 73-74, 149 |
 | browl/search.py                 |      348 |        4 |     98.85% |64-65, 825, 950 |
 | browl/search\_page.py           |      203 |        2 |     99.01% |   458-459 |
 | browl/settings.py               |      143 |        0 |    100.00% |           |
@@ -89,7 +89,7 @@
 | browl/usage\_tab.py             |      340 |        0 |    100.00% |           |
 | browl/usage\_tables.py          |      234 |        0 |    100.00% |           |
 | browl/usages.py                 |      244 |        2 |     99.18% |  290, 366 |
-| **TOTAL**                       | **13259** |   **81** | **99.39%** |           |
+| **TOTAL**                       | **13259** |   **82** | **99.38%** |           |
 
 
 ## Setup coverage badge
