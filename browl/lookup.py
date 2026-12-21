@@ -28,7 +28,7 @@ from starlette.types import Scope
 
 from browl.admin import REASONER_LABELS
 from browl.derived import TYPE_LABELS, Entity, Meta, entities_at, entities_with_iri, is_hash_prefix, read_meta
-from browl.entity_rdf import entity_alternates, entity_rdf, ontology_alternates, ontology_redirect
+from browl.entity_rdf import entity_alternates, entity_rdf, is_ontology, ontology_alternates, ontology_redirect
 from browl.enums import EntityType
 from browl.fuseki import SparqlError, SparqlTimeoutError
 from browl.hierarchy_column import IndividualTypes, fetch_types, read_column
@@ -179,10 +179,13 @@ def _tabs(members: int) -> tuple[Tab, ...]:
 
 
 def _alternates(request: Request, found: _Found) -> list[Alternate] | None:
-    """Return the links to the RDF of what a URL leads to, if it's one IRI's: the whole ontology's for its own IRI."""
+    """Return the links to the RDF of what a URL leads to, if it's one IRI's: the whole ontology's for its own IRI.
+
+    The ontology's IRI is told by its own entities' types, not by `found.meta`, which another IRI sharing the URL sets.
+    """
     if len({entity.iri for entity in found.entities}) != 1:
         return None
-    if found.meta is not None:  # read only for the home page (`_found`)
+    if is_ontology(found.entities):
         return ontology_alternates(request)
     return entity_alternates(request, found.entities[0].iri)
 
@@ -193,19 +196,23 @@ async def _negotiated(
     """Return an entity URL's response: its RDF if `Accept` prefers an RDF format to HTML, else its `page` (U-23).
 
     The ontology's IRI redirects to the whole ontology in the format (`browl.entity_rdf.ontology_redirect`). A page
-    names its RDF's links in `Link` headers, as its `<link rel="alternate">` elements do; every response has
-    `Vary: Accept`, as it depends on that header. A URL several IRIs share is always the disambiguation page.
+    names its RDF's links in `Link` headers, as its `<link rel="alternate">` elements do. A URL several IRIs share is
+    always the disambiguation page. The caller adds `Vary: Accept` (`_varied`).
     """
     links = _alternates(request, found)
-    format_ = None if links is None else negotiate(request.headers.get("Accept"))
+    format_ = None if links is None else negotiate(", ".join(request.headers.getlist("Accept")))
     if format_ is None:
         response = await page()
         if links is not None and response.status_code == 200:
             response.headers["Link"] = link_header(links)
-    elif found.meta is not None:
-        response = ontology_redirect(request, format_)
-    else:
-        response = await entity_rdf(request, state, found.entities[0].iri, format_, download=False)
+        return response
+    if is_ontology(found.entities):
+        return ontology_redirect(request, format_)
+    return await entity_rdf(request, state, found.entities[0].iri, format_, download=False)
+
+
+def _varied(response: Response) -> Response:
+    """Return an entity URL's response with `Vary: Accept`, as every one has, 404s too (U-23)."""
     response.headers.add_vary_header("Accept")
     return response
 
@@ -528,6 +535,10 @@ async def entity_by_iri(request: Request, iri: str = "") -> Response:
 
     Any other entity is redirected to its own URL, so its page has one URL.
     """
+    return _varied(await _entity_by_iri(request, iri))
+
+
+async def _entity_by_iri(request: Request, iri: str) -> Response:
     prefix: str = request.app.state.settings.reserved_prefix
     query = read_tab_query(request)
     if query is None:
@@ -590,6 +601,10 @@ async def hash_entity(request: Request, path: str = "", fragment: str = "") -> R
 @catch_all_router.api_route("/{_:path}", methods=["GET", "HEAD"], include_in_schema=False)
 async def entity_page(request: Request) -> Response:
     """Serve the page an entity URL's path leads to (DESIGN.md §2.3, Lookup); never one under the reserved prefix."""
+    return _varied(await _entity_page(request))
+
+
+async def _entity_page(request: Request) -> Response:
     prefix: str = request.app.state.settings.reserved_prefix
     path = request_path(request)
     query = read_tab_query(request)

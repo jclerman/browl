@@ -72,7 +72,8 @@ curl -OJ https://your.site/_browl/download/served.gz
 
 Add `?format=` to any of them for another RDF format: `ttl` (Turtle), `rdf` (RDF/XML), `nt` (N-Triples) or `jsonld`
 (JSON-LD), as in `/_browl/download/served?format=jsonld`. The first request for a format converts the version, which
-can take a while for a large ontology; the result is kept until the next load. The ontology's own address answers the
+can take a while for a large ontology; the result is kept until the next load. While another format is being
+converted, the server answers 503 with `Retry-After`; try again then. The ontology's own address answers the
 same way to programs that ask for RDF ([Getting RDF](#getting-rdf)).
 
 The addresses answer `HEAD`, and range requests, so an interrupted download can resume (`curl -C -`). The first

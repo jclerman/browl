@@ -6227,7 +6227,7 @@
     },
     "/_browl/download/{version}": {
       "get": {
-        "description": "Return a version of the served ontology, in its syntax's media type, or converted to an RDF format.\n\nThe `served` version is the reasoned ontology if a reasoner ran, else the file as uploaded. A client that accepts\ngzip (`Accept-Encoding`) gets the file gzipped, as the `.gz` route sends it, with `Content-Encoding: gzip`, which\nthe client undoes; `Vary: Accept-Encoding` says the response depends on that header. A client that doesn't accept\ngzip gets a gzipped upload decompressed as it's sent, without a `Content-Length` or ranges. Range requests are\nanswered otherwise. `HEAD` gets the headers alone.\n\nThe `ETag` is the file's SHA-256 (of its decompressed content, for a gzipped upload). Sent gzipped, it's the\nSHA-256 of the bytes sent: a gzipped upload's own if the upload is one gzip member, else the file's SHA-256\nfollowed by `+gzip`. `Repr-Digest` gives the SHA-256 too, unless it's followed by `+gzip`. A request whose\n`If-None-Match` or `If-Modified-Since` matches gets 304 Not Modified.\n\nWith `format` (Turtle, RDF/XML, N-Triples or JSON-LD), a version in another syntax is converted to it on the first\nrequest, which waits for it; the server keeps the result, gzipped, until the next load. An OWL Functional Syntax\nupload is converted from its Turtle. Its `ETag` is weak, the SHA-256 of the file converted followed by `+` and the\nformat, and `+gzip` sent gzipped, as it names the same triples, not the same bytes, from load to load. A version\nalready in the format is sent as without it.",
+        "description": "Return a version of the served ontology, in its syntax's media type, or converted to an RDF format.\n\nThe `served` version is the reasoned ontology if a reasoner ran, else the file as uploaded. A client that accepts\ngzip (`Accept-Encoding`) gets the file gzipped, as the `.gz` route sends it, with `Content-Encoding: gzip`, which\nthe client undoes; `Vary: Accept-Encoding` says the response depends on that header. A client that doesn't accept\ngzip gets a gzipped upload decompressed as it's sent, without a `Content-Length` or ranges. Range requests are\nanswered otherwise. `HEAD` gets the headers alone, converting a version to `format` first, as `GET` does.\n\nThe `ETag` is the file's SHA-256 (of its decompressed content, for a gzipped upload). Sent gzipped, it's the\nSHA-256 of the bytes sent: a gzipped upload's own if the upload is one gzip member, else the file's SHA-256\nfollowed by `+gzip`. `Repr-Digest` gives the SHA-256 too, unless it's followed by `+gzip`. A request whose\n`If-None-Match` or `If-Modified-Since` matches gets 304 Not Modified.\n\nWith `format` (Turtle, RDF/XML, N-Triples or JSON-LD), a version in another syntax is converted to it on the first\nrequest, which waits for it; the server keeps the result, gzipped, until the next load, or the failure, which later\nrequests then get at once. While another version or format is converted, the request gets 503, to retry. An OWL\nFunctional Syntax upload is converted from its Turtle. Its `ETag` is weak, the SHA-256 of the file converted\nfollowed by `+` and the format, and `+gzip` sent gzipped, as it names the same triples, not the same bytes, from\nload to load. A version already in the format is sent as without it.",
         "operationId": "download__browl_download__version__get",
         "parameters": [
           {
@@ -6269,6 +6269,8 @@
         "responses": {
           "200": {
             "content": {
+              "application/ld+json": {},
+              "application/n-triples": {},
               "application/rdf+xml": {},
               "text/owl-functional": {},
               "text/turtle": {}
@@ -6292,10 +6294,10 @@
             "description": "Validation Error"
           },
           "500": {
-            "description": "The version couldn't be converted to the format asked for; `{\"detail\": \u2026}` says so."
+            "description": "The version couldn't be converted to the format asked for, now or earlier in this load; `{\"detail\": \u2026}` says so."
           },
           "503": {
-            "description": "No ontology is loaded, or one is loading: the site's \"loading\" or \"not available\" page. Also when too many downloads are being compressed or decompressed as they're sent (`MAX_DOWNLOAD_STREAMS`), or the server has no room to convert a version: `{\"detail\": \u2026}` then says so, and `Retry-After`, if given, says when to try again."
+            "description": "No ontology is loaded, or one is loading: the site's \"loading\" or \"not available\" page. Also when too many downloads are being compressed or decompressed as they're sent (`MAX_DOWNLOAD_STREAMS`), or another conversion is running, or the server has no room to convert a version: `{\"detail\": \u2026}` then says so, and `Retry-After`, if given, says when to try again."
           }
         },
         "summary": "Download a version of the ontology",
@@ -6306,7 +6308,7 @@
     },
     "/_browl/download/{version}.gz": {
       "get": {
-        "description": "Return a version of the served ontology gzipped, as `application/gzip`, its file name ending in `.gz`.\n\nA gzipped upload is sent as it was uploaded. Any other file is sent as a gzipped copy that the server writes on the\nfirst request, which may take a few seconds. Range requests are answered, unless the server has no room for the\ncopy; it then compresses the file as it's sent, without a `Content-Length`. `HEAD` gets the headers alone, without\na `Content-Length` until the copy is written.\n\nThe `ETag` is a gzipped upload's SHA-256, which `Repr-Digest` also gives; for any other file, the file's SHA-256\nfollowed by `+gzip`. A request whose `If-None-Match` or `If-Modified-Since` matches gets 304 Not Modified.\n\nWith `format`, the version is converted to that RDF format, unless it's in it already, as for the plain route.",
+        "description": "Return a version of the served ontology gzipped, as `application/gzip`, its file name ending in `.gz`.\n\nA gzipped upload is sent as it was uploaded. Any other file is sent as a gzipped copy that the server writes on the\nfirst request, which may take a few seconds. Range requests are answered, unless the server has no room for the\ncopy; it then compresses the file as it's sent, without a `Content-Length`. `HEAD` gets the headers alone, without\na `Content-Length` until the copy is written, but converts a version to `format`, as `GET` does.\n\nThe `ETag` is a gzipped upload's SHA-256, which `Repr-Digest` also gives; for any other file, the file's SHA-256\nfollowed by `+gzip`. A request whose `If-None-Match` or `If-Modified-Since` matches gets 304 Not Modified.\n\nWith `format`, the version is converted to that RDF format, unless it's in it already, as for the plain route.",
         "operationId": "download_gzipped__browl_download__version__gz_get",
         "parameters": [
           {
@@ -6369,10 +6371,10 @@
             "description": "Validation Error"
           },
           "500": {
-            "description": "The version couldn't be converted to the format asked for; `{\"detail\": \u2026}` says so."
+            "description": "The version couldn't be converted to the format asked for, now or earlier in this load; `{\"detail\": \u2026}` says so."
           },
           "503": {
-            "description": "No ontology is loaded, or one is loading: the site's \"loading\" or \"not available\" page. Also when too many downloads are being compressed or decompressed as they're sent (`MAX_DOWNLOAD_STREAMS`), or the server has no room to convert a version: `{\"detail\": \u2026}` then says so, and `Retry-After`, if given, says when to try again."
+            "description": "No ontology is loaded, or one is loading: the site's \"loading\" or \"not available\" page. Also when too many downloads are being compressed or decompressed as they're sent (`MAX_DOWNLOAD_STREAMS`), or another conversion is running, or the server has no room to convert a version: `{\"detail\": \u2026}` then says so, and `Retry-After`, if given, says when to try again."
           }
         },
         "summary": "Download a version of the ontology, gzipped",
@@ -6383,7 +6385,7 @@
     },
     "/_browl/rdf": {
       "get": {
-        "description": "Return an entity's RDF, the triples its page's axioms and annotations come from, as a file to download.\n\nThey're its own triples, with the blank nodes they lead to; the axioms that list or mention it, such as\n`DisjointClasses`; symmetric axioms other entities state about it; the annotations of all these axioms; and the\ntypes of the IRIs they mention. Turtle, RDF/XML and JSON-LD use the ontology's prefixes. The response's\n`Content-Disposition` names the file from the IRI's fragment or last path segment. For the ontology's own IRI, the\nresponse redirects to the whole ontology's download in the format.\n\nThe `ETag` is weak, and changes with each load. A request whose `If-None-Match` matches gets 304 Not Modified.",
+        "description": "Return an entity's RDF, the triples its page's axioms and annotations come from, as a file to download.\n\nThey're its own triples, with the blank nodes they lead to; the axioms that list or mention it, such as\n`DisjointClasses`; symmetric axioms other entities state about it; the annotations of all these axioms; and the\ntypes of the IRIs they mention. Turtle, RDF/XML and JSON-LD use the ontology's prefixes. The response's\n`Content-Disposition` names the file from the IRI's fragment or last path segment. For the ontology's own IRI, the\nresponse redirects to the whole ontology's download in the format, unless the IRI is also another entity's.\n\nThe `ETag` is weak, and changes with each load. A request whose `If-None-Match` matches gets 304 Not Modified.",
         "operationId": "rdf__browl_rdf_get",
         "parameters": [
           {
@@ -6442,7 +6444,7 @@
             "description": "The entity's RDF couldn't be read, or is larger than the server serves for one entity (`RDF_MAX_BYTES`); `{\"detail\": \u2026}` says which. If it's too large, a `Link` header (`rel=\"alternate\"`) names the whole ontology's download, which holds it."
           },
           "503": {
-            "description": "No ontology is loaded, or one is loading: the site's \"loading\" or \"not available\" page."
+            "description": "No ontology is loaded, or one is loading: the site's \"loading\" or \"not available\" page. Also when other entities' RDF is being served for longer than a few seconds: `{\"detail\": \u2026}` then says so, and `Retry-After` says when to try again."
           }
         },
         "summary": "Download an entity's RDF",

@@ -6,7 +6,7 @@ One table, `FORMAT_SPECS`, so content negotiation, the pages' links and the down
 from dataclasses import dataclass
 from enum import StrEnum
 
-from python_multipart.multipart import parse_options_header
+import mimeparse
 
 from browl.documented import Documented
 from browl.enums import FileSyntax
@@ -70,13 +70,18 @@ class Alternate:
         return FORMAT_SPECS[self.format]
 
 
-def alternates(url: str) -> list[Alternate]:
-    """Return a link to each format: the URL with its `format` parameter.
+def alternate(url: str, format_: RdfFormat) -> Alternate:
+    """Return the link to a format: the URL with its `format` parameter.
 
-    >>> [each.href for each in alternates("/x?iri=a")][:2]
-    ['/x?iri=a&format=ttl', '/x?iri=a&format=rdf']
+    >>> alternate("/x?iri=a", RdfFormat.RDF_XML).href
+    '/x?iri=a&format=rdf'
     """
-    return [Alternate(format_, with_query(url, [("format", format_)])) for format_ in FORMAT_SPECS]
+    return Alternate(format_, with_query(url, [("format", format_)]))
+
+
+def alternates(url: str) -> list[Alternate]:
+    """Return a link to each format, in `FORMAT_SPECS`' order (`alternate`)."""
+    return [alternate(url, format_) for format_ in FORMAT_SPECS]
 
 
 def link_header(links: list[Alternate]) -> str:
@@ -88,12 +93,13 @@ def link_header(links: list[Alternate]) -> str:
     return ", ".join(f'<{link.href}>; rel="alternate"; type="{link.spec.media_type}"' for link in links)
 
 
-def negotiate(accept: str | None) -> RdfFormat | None:
+def negotiate(accept: str) -> RdfFormat | None:
     """Return the RDF format an `Accept` header prefers to HTML; None if it prefers HTML, or ranks them the same.
 
-    Each media type gets the quality of the most specific range that matches it (`type/subtype`, then `type/*`, then
-    `*/*`), or 0 if none does. HTML wins ties, so no header, `*/*` and browsers' usual headers get pages; of RDF
-    formats, the first in `FORMAT_SPECS` does. An entry whose quality isn't a number from 0 to 1 is ignored.
+    `mimeparse.best_match` ranks by quality, then by how specific the matching range is, then by `_NEGOTIATED`'s
+    order, so HTML wins ties, and Turtle among the formats: no header, `*/*` and browsers' usual headers get pages. The
+    header is lowercased first, as media types are case-insensitive and mimeparse compares them as given. A header it
+    can't parse gets the page.
 
     Examples:
         >>> negotiate("text/turtle"), negotiate("text/html,application/xhtml+xml,*/*;q=0.8"), negotiate("*/*")
@@ -101,20 +107,16 @@ def negotiate(accept: str | None) -> RdfFormat | None:
         >>> negotiate("application/rdf+xml;q=0.9, text/turtle;q=0.5, text/html;q=0.1")
         <RdfFormat.RDF_XML: 'rdf'>
     """
-    ranges: dict[str, float] = {}
-    for element in (accept or "").split(","):
-        value, params = parse_options_header(element)
-        media_range = value.decode("latin-1").strip().lower()
-        try:
-            quality = float(params.get(b"q", b"1"))
-        except ValueError:
-            continue
-        if media_range.count("/") == 1 and 0 <= quality <= 1:
-            ranges.setdefault(media_range, quality)  # the first of repeated ranges
+    try:
+        best = mimeparse.best_match(_NEGOTIATED, accept.lower())
+    except mimeparse.MimeTypeParseException:
+        return None
+    return _BY_MEDIA_TYPE.get(best)
 
-    def quality_of(media_type: str) -> float:
-        kind = media_type.partition("/")[0]
-        return next((ranges[each] for each in (media_type, f"{kind}/*", "*/*") if each in ranges), 0.0)
 
-    best = max(FORMAT_SPECS, key=lambda format_: quality_of(FORMAT_SPECS[format_].media_type))  # the first of equals
-    return best if quality_of(FORMAT_SPECS[best].media_type) > quality_of(HTML_MEDIA_TYPE) else None
+_BY_MEDIA_TYPE = {spec.media_type: format_ for format_, spec in FORMAT_SPECS.items()}
+"""Each format by its media type."""
+
+_NEGOTIATED = [*reversed(_BY_MEDIA_TYPE), HTML_MEDIA_TYPE]
+"""The media types negotiation chooses among, least preferred first, as `mimeparse.best_match` takes them: HTML last,
+and Turtle, the first in `FORMAT_SPECS`, last of the formats."""

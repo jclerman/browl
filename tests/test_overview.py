@@ -6,7 +6,6 @@ import logging
 import re
 import sqlite3
 import threading
-import urllib.parse
 from collections.abc import Iterator
 
 import httpx2
@@ -30,7 +29,15 @@ from browl.loading import dataset_name
 from browl.overview import ReadAnnotations, ReadAxioms
 from browl.rdf import IRI, OWL, RDF, RDFS, RDFSyntaxError
 from browl.render import FailureKey, Reply, WorkerLostError
-from tests.helpers import LocalRenderer, TestClient, derived_stage, make_app, no_axioms, no_value_annotations
+from tests.helpers import (
+    LocalRenderer,
+    TestClient,
+    derived_stage,
+    make_app,
+    no_axioms,
+    no_value_annotations,
+    sent_query,
+)
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -465,7 +472,8 @@ async def test_failed_query_cancels_other() -> None:
     symmetric = filled_query(browl.axioms._SYMMETRIC, {"$entity": f"<{ENTITY_IRI}>"})
 
     async def fuseki(request: httpx2.Request) -> httpx2.Response:
-        query = urllib.parse.parse_qs((await request.aread()).decode())["query"][0]
+        await request.aread()
+        query = sent_query(request)[0]
         if query == symmetric:  # hangs; the others fail
             started.set()
             try:

@@ -141,28 +141,16 @@ async def fetch_fragment(
     if len(triples) > max_bytes:  # each query's result is capped, but not the two together
         raise TooManyAxiomsError(f"the fragment comes to {len(triples):,} bytes, more than {max_bytes:,}")
     mentioned = await asyncio.to_thread(fragment_iris, triples, limited=not whole)
-    annotation_triples, left_out = b"", None
-    result = annotations.result()
-    if whole and isinstance(result, SparqlError):
-        if isinstance(result, ResultTooLargeError):
-            raise TooManyAxiomsError(f"the fragment is too large with its annotations: {result}") from result
-        raise result
-    if isinstance(result, ResultTooLargeError):
+    annotation_triples, left_out, failure = b"", None, None
+    if isinstance(result := annotations.result(), ResultTooLargeError):
         left_out = AnnotationsLeftOut.TOO_MANY
     elif isinstance(result, SparqlError):
-        logger.error(
-            "Showing the axioms of %s without their annotations, which couldn't be read",
-            logged_iri(iri),
-            exc_info=result,
-        )
-        left_out = AnnotationsLeftOut.FAILED
+        left_out, failure = AnnotationsLeftOut.FAILED, result
     elif result:
         checked = await asyncio.to_thread(
             _checked_annotations, result, len(triples), mentioned, max_bytes, max_iris, max_annotations
         )
         if checked is None:
-            if whole:
-                raise TooManyAxiomsError("the fragment is too large with its annotations")
             left_out = AnnotationsLeftOut.TOO_MANY
         else:
             annotation_triples, mentioned = checked
@@ -176,10 +164,16 @@ async def fetch_fragment(
         except ResultTooLargeError as error:
             raise TooManyAxiomsError(f"the fragment is too large with its IRIs' types: {error}") from error
         if len(triples) + len(annotation_triples) > max_bytes:  # the types of the annotations' IRIs took it past
-            if whole:
-                raise TooManyAxiomsError(f"the fragment with its annotations comes to more than {max_bytes:,} bytes")
             annotation_triples, left_out = b"", AnnotationsLeftOut.TOO_MANY
-    if left_out == AnnotationsLeftOut.TOO_MANY:
+    if left_out is not None and whole:
+        raise failure or TooManyAxiomsError(f"the fragment with its annotations comes to more than {max_bytes:,} bytes")
+    if failure is not None:
+        logger.error(
+            "Showing the axioms of %s without their annotations, which couldn't be read",
+            logged_iri(iri),
+            exc_info=failure,
+        )
+    elif left_out == AnnotationsLeftOut.TOO_MANY:
         logger.warning("Showing the axioms of %s without their annotations, which are too many", logged_iri(iri))
     return Fragment(triples, annotation_triples, left_out)
 

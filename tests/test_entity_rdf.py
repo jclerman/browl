@@ -2,6 +2,7 @@
 
 import contextlib
 import dataclasses
+import json
 import logging
 import urllib.parse
 from collections.abc import Iterator
@@ -16,7 +17,7 @@ from rdflib.compare import isomorphic
 import browl.download
 import browl.entity_rdf
 import browl.imports
-from browl import owlapi
+from browl import axioms, owl
 from browl.axioms import Fragment, TooManyAxiomsError
 from browl.download import CACHE_DIR
 from browl.entity_rdf import file_name
@@ -26,6 +27,7 @@ from browl.jobs import JobState
 from browl.rdf import OWL, RDFS
 from browl.rdf import RDF as RDF_NS
 from browl.rdf_formats import FORMAT_SPECS, RdfFormat, negotiate
+from browl.settings import Settings
 from tests.helpers import Element, Elements, StaticServer, TestClient, derived_stage, make_app, parsed_rdf
 
 pytestmark = pytest.mark.usefixtures("data_dir")
@@ -70,11 +72,6 @@ def varies(response: Any) -> list[str]:
     return [name.strip() for name in response.headers.get("vary", "").split(",")]
 
 
-def parsed(body: bytes | str, format_: RdfFormat) -> Graph:
-    """Return RDF in a format, parsed with rdflib."""
-    return parsed_rdf(body, FORMAT_SPECS[format_].media_type)
-
-
 @pytest.fixture
 def fetched(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Make an entity's fragment `TRIPLES`, without Fuseki, recording the IRIs fetched."""
@@ -95,20 +92,27 @@ def app() -> FastAPI:
     return make_app()
 
 
+@contextlib.contextmanager
+def serving(app: FastAPI, entities: list[tuple[str, EntityType]]) -> Iterator[TestClient]:
+    """Yield a client of an app with the ontology and `entities` loaded."""
+    with TestClient(app, follow_redirects=False) as test_client:
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, ONTOLOGY, "Onto"))
+        test_client.call(app.state.jobs.start)
+        test_client.call(app.state.jobs.wait)
+        yield test_client
+
+
 @pytest.fixture
 def client(app: FastAPI, fetched: list[str]) -> Iterator[TestClient]:
     """Yield a client of an app with the ontology and `ENTITIES` loaded, whose fragments are `TRIPLES`."""
-    with TestClient(app, follow_redirects=False) as test_client:
-        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(ENTITIES, ONTOLOGY, "Onto"))
-        test_client.call(app.state.jobs.start)
-        test_client.call(app.state.jobs.wait)
+    with serving(app, ENTITIES) as test_client:
         yield test_client
 
 
 @pytest.mark.parametrize(
     ("accept", "expected"),
     [
-        (None, None),
+        ("", None),
         ("*/*", None),
         (BROWSER, None),
         ("text/*", None),  # a tie with Turtle: HTML
@@ -119,14 +123,17 @@ def client(app: FastAPI, fetched: list[str]) -> Iterator[TestClient]:
         ("text/turtle;q=0.9, text/html", None),
         ("text/html;q=0, */*", RdfFormat.TURTLE),
         ("text/turtle;q=0", None),
-        ("text/turtle;q=x, application/n-triples;q=0.5", RdfFormat.N_TRIPLES),  # not a quality: ignored
-        ("text/turtle;q=2", None),
+        ("text/turtle;q=x, application/n-triples;q=0.5", RdfFormat.TURTLE),  # not a quality: 1, as mimeparse reads it
+        ("text/turtle;q=2", RdfFormat.TURTLE),  # likewise
+        ("text/turtle, */*", RdfFormat.TURTLE),  # the more specific range wins a tie
+        ("text/turtle;charset=utf-8", RdfFormat.TURTLE),
+        ('application/ld+json;profile="a,b"', None),  # a quoted comma: mimeparse can't parse it, so the page
         ('application/ld+json;profile="http://www.w3.org/ns/json-ld#expanded"', RdfFormat.JSON_LD),
         ("text/turtle, text/turtle;q=0", RdfFormat.TURTLE),  # the first of repeated ranges
         ("nonsense", None),
     ],
 )
-def test_negotiate(accept: str | None, expected: RdfFormat | None) -> None:
+def test_negotiate(accept: str, expected: RdfFormat | None) -> None:
     """Check the format `Accept` chooses: by quality and specificity, HTML winning ties, then Turtle."""
     assert negotiate(accept) is expected
 
@@ -140,6 +147,9 @@ def test_negotiate(accept: str | None, expected: RdfFormat | None) -> None:
         ("http://example.org/a%20b", "entity.ttl"),
         ("urn:isbn:123", "entity.ttl"),
         ("http://example.org/onto#", "onto.ttl"),
+        ('http://example.org/a"b', "entity.ttl"),
+        ("http://example.org/é", "entity.ttl"),
+        ("http://example.org/.hidden", "entity.ttl"),
     ],
 )
 def test_file_name(iri: str, name: str) -> None:
@@ -160,10 +170,11 @@ def test_rdf(client: TestClient, fetched: list[str], format_: RdfFormat, by_link
     assert response.status_code == 200
     assert response.headers["content-type"].split(";")[0] == spec.media_type
     assert response.headers["etag"] == f'W/"1-{format_}"'
-    assert isomorphic(parsed(response.content, format_), Graph().parse(data=TRIPLES, format="nt"))
+    assert isomorphic(parsed_rdf(response.content, format_), Graph().parse(data=TRIPLES, format="nt"))
     disposition = f'attachment; filename="Heart{spec.suffix}"' if by_link else None
     assert response.headers.get("content-disposition") == disposition
     assert ("Accept" in varies(response)) is not by_link
+    assert response.headers["content-security-policy"] == "default-src 'none'; sandbox"
     head = client.head(path, headers=headers)
     assert (head.status_code, head.content, head.headers["content-type"]) == (
         200,
@@ -230,13 +241,18 @@ def test_download_link_default_format(client: TestClient) -> None:
 
 
 def test_not_modified(client: TestClient, fetched: list[str]) -> None:
-    """Check that a matching `If-None-Match` gets 304 before anything is fetched, and a new load changes the tag."""
+    """Check that a matching `If-None-Match` gets 304 before anything is fetched, and a new load changes the tag.
+
+    It matches weakly, so the tag without `W/` and `*` match too; at the entity's URL, it varies with `Accept`.
+    """
     first = client.get(rdf_href(ORGAN, RdfFormat.TURTLE))
     etag = first.headers["etag"]
     for path, headers in [(rdf_href(ORGAN, RdfFormat.TURTLE), {}), ("/Organ", {"Accept": "text/turtle"})]:
-        response = client.get(path, headers={**headers, "If-None-Match": etag})
-        assert response.status_code == 304
-        assert response.headers["etag"] == etag
+        for condition in (etag, etag.removeprefix("W/"), "*"):
+            response = client.get(path, headers={**headers, "If-None-Match": condition})
+            assert response.status_code == 304
+            assert response.headers["etag"] == etag
+            assert ("Accept" in varies(response)) is (path == "/Organ")
     assert fetched == [ORGAN]
     other = client.get(rdf_href(ORGAN, RdfFormat.N_TRIPLES), headers={"If-None-Match": etag})
     assert other.status_code == 200
@@ -250,7 +266,10 @@ def test_not_found(client: TestClient, fetched: list[str]) -> None:
     response = client.get(RDF_ROUTE, params={"iri": "http://example.org/none"})
     assert response.status_code == 404
     assert response.json() == {"detail": "No entity has this IRI."}
-    assert client.get("/none", headers={"Accept": "text/turtle"}).status_code == 404
+    for path, params in [("/none", {}), ("/_browl/iri", {"iri": "urn:x:none"})]:
+        response = client.get(path, params=params, headers={"Accept": "text/turtle"})
+        assert response.status_code == 404
+        assert "Accept" in varies(response)  # an entity URL's
     assert fetched == []
 
 
@@ -316,12 +335,11 @@ def test_loading(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
         return running
 
     monkeypatch.setattr(client.app.state.jobs, "current", current)
-    for response in (
-        client.get(rdf_href(ORGAN, RdfFormat.TURTLE)),
-        client.get("/Organ", headers={"Accept": "text/turtle"}),
-    ):
+    for path, headers in [(rdf_href(ORGAN, RdfFormat.TURTLE), {}), ("/Organ", {"Accept": "text/turtle"})]:
+        response = client.get(path, headers=headers)
         assert response.status_code == 503
         assert response.headers["retry-after"]
+        assert ("Accept" in varies(response)) is (path == "/Organ")  # an entity URL's
 
 
 @pytest.mark.parametrize("format_", list(RdfFormat))
@@ -336,6 +354,7 @@ def test_ontology_iri_redirects(client: TestClient, fetched: list[str], format_:
         assert response.status_code == 303
         assert response.headers["location"] == location
         assert response.headers["cache-control"] == "no-store"
+        assert ("Accept" in varies(response)) is (response.request.url.path == "/onto")
     assert fetched == []
 
 
@@ -353,6 +372,82 @@ def test_home_page_links(client: TestClient) -> None:
     assert menu_of(response.text) == []
 
 
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ([("Accept", "")], "text/html"),
+        ([("Accept", "text/html;q=0.1"), ("Accept", "text/turtle")], "text/turtle"),  # every field read
+        ([("Accept", "text/turtle;charset=utf-8")], "text/turtle"),
+    ],
+    ids=["empty", "two-fields", "parameter"],
+)
+def test_accept_fields(client: TestClient, fields: list[tuple[str, str]], expected: str) -> None:
+    """Check that an empty `Accept` gets the page, and that every `Accept` field is read, with its parameters."""
+    response = client.get("/Organ", headers=fields)
+    assert response.headers["content-type"].split(";")[0] == expected
+
+
+def test_serialization_fails(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an entity's RDF that Fuseki fails to write gets 500, as one it fails to read does."""
+
+    async def failed(*args: object) -> bytes:
+        raise SparqlError("Fuseki failed")
+
+    monkeypatch.setattr(client.app.state.sparql, "construct_as", failed)
+    response = client.get(rdf_href(ORGAN, RdfFormat.JSON_LD))
+    assert (response.status_code, response.json()) == (500, {"detail": "This entity's RDF couldn't be read."})
+
+
+def test_busy(client: TestClient, fetched: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that while another entity's RDF is served past the wait, a request gets 503 without fetching anything."""
+    monkeypatch.setattr(browl.entity_rdf, "SERIALIZATION_WAIT_S", 0.05)
+    limiter, holder = client.app.state.rdf_serializations, object()
+    client.call(limiter.acquire_on_behalf_of, holder)
+    try:
+        response = client.get("/Organ", headers={"Accept": "text/turtle"})
+    finally:
+        client.call(limiter.release_on_behalf_of, holder)
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == str(browl.entity_rdf.SERIALIZATION_WAIT_S)
+    assert "Accept" in varies(response)
+    assert fetched == []
+    assert client.get("/Organ", headers={"Accept": "text/turtle"}).status_code == 200
+
+
+HTTPS_ONTOLOGY = ONTOLOGY.replace("http:", "https:", 1)
+"""A class's IRI that differs from the ontology's only in its scheme, so has its URL (DESIGN.md §2.3)."""
+
+
+def test_shares_ontology_url(app: FastAPI, fetched: list[str]) -> None:
+    """Check that an entity sharing its URL with the ontology's IRI has its own RDF, not the whole ontology's."""
+    with serving(app, [*ENTITIES, (HTTPS_ONTOLOGY, EntityType.CLASS)]) as client:
+        page = client.get("/_browl/iri", params={"iri": HTTPS_ONTOLOGY})
+        expected = [(spec.media_type, rdf_href(HTTPS_ONTOLOGY, format_)) for format_, spec in FORMAT_SPECS.items()]
+        assert alternates_of(page.text) == expected
+        assert page.headers["link"] == ", ".join(
+            f'<{href}>; rel="alternate"; type="{type_}"' for type_, href in expected
+        )
+        rdf = client.get("/_browl/iri", params={"iri": HTTPS_ONTOLOGY}, headers={"Accept": "text/turtle"})
+        assert rdf.status_code == 200
+        assert rdf.headers["content-type"].startswith("text/turtle")
+    assert fetched == [HTTPS_ONTOLOGY]
+
+
+def test_punned_ontology_iri(app: FastAPI, fetched: list[str]) -> None:
+    """Check that an ontology IRI also declared a class redirects to the whole ontology, but downloads its own triples.
+
+    The whole ontology holds the class's triples; its `rdf?iri=` link serves them alone.
+    """
+    with serving(app, [*ENTITIES, (ONTOLOGY, EntityType.CLASS)]) as client:
+        redirect = client.get("/onto", headers={"Accept": "text/turtle"})
+        assert (redirect.status_code, redirect.headers["location"]) == (303, "/_browl/download/served?format=ttl")
+        assert client.get("/onto").headers["link"].startswith("</_browl/download/served?format=ttl>")
+        own = client.get(rdf_href(ONTOLOGY, RdfFormat.TURTLE))
+        assert own.status_code == 200
+        assert own.headers["content-disposition"] == 'attachment; filename="onto.ttl"'
+    assert fetched == [ONTOLOGY]
+
+
 EX = "http://example.org/"
 UPLOAD = f"""@prefix : <{ONTOLOGY}#> .
 @prefix ex: <{EX}> .
@@ -365,22 +460,21 @@ UPLOAD = f"""@prefix : <{ONTOLOGY}#> .
 [] a owl:Axiom ; owl:annotatedSource :Heart ; owl:annotatedProperty rdfs:subClassOf ; owl:annotatedTarget ex:Organ ;
     rdfs:comment "a source" .
 ex:Organ a owl:Class ; rdfs:label "organ" .
-ex:Body a owl:Class .
+ex:Body a owl:Class ;
+    rdfs:subClassOf [ a owl:Restriction ; owl:onProperty ex:near ; owl:someValuesFrom ex:Organ ] .
 :partOf a owl:ObjectProperty .
 ex:Old a owl:Class ; owl:deprecated true .
+ex:heart1 a owl:NamedIndividual ; ex:near ex:heart2 .
+ex:heart2 a owl:NamedIndividual .
 """
-"""An ontology with a hash IRI's blank-node axiom and annotated axiom, a deprecated class, and an import."""
-
-
-def ttl_graph(text: str) -> Graph:
-    """Return Turtle, parsed."""
-    return Graph().parse(data=text, format="turtle")
+"""An ontology with a hash IRI's blank-node axiom and annotated axiom, a deprecated class, an import, and an assertion
+of an undeclared object property (`ex:near`, one by its use in a restriction)."""
 
 
 @contextlib.contextmanager
-def loaded(upload: str, fuseki_url: str, fuseki_base: Path, jena_home: Path) -> Iterator[TestClient]:
-    """Yield a client of an app with real stages, Fuseki and Jena, once Turtle uploaded to it is loaded."""
-    settings = {"FUSEKI_URL": fuseki_url, "FUSEKI_BASE": str(fuseki_base), "JENA_HOME": str(jena_home)}
+def loaded(upload: str, fuseki_url: str, fuseki_base: Path, jena_home: Path, **settings: str) -> Iterator[TestClient]:
+    """Yield a client of an app with real stages, Fuseki and Jena, and any other settings, once an upload is loaded."""
+    settings |= {"FUSEKI_URL": fuseki_url, "FUSEKI_BASE": str(fuseki_base), "JENA_HOME": str(jena_home)}
     app = make_app(real_stages=True, settings=settings)
     with TestClient(app, follow_redirects=False) as client:
         files = {"ontology": ("onto.ttl", upload.encode())}
@@ -388,6 +482,18 @@ def loaded(upload: str, fuseki_url: str, fuseki_base: Path, jena_home: Path) -> 
         client.call(app.state.jobs.wait)
         assert app.state.jobs.state.stage == JobStage.READY, app.state.jobs.state.reason
         yield client
+
+
+HEART_PAGE = "/_browl/hash?path=/onto&fragment=Heart"
+"""The page of `HEART`, a hash IRI's, as its page's script fetches it."""
+
+
+def ex_prefix(text: str, format_: RdfFormat) -> str | None:
+    """Return the namespace RDF in a format names `ex:`, if it names one; N-Triples names none."""
+    if format_ is RdfFormat.JSON_LD:
+        return json.loads(text)["@context"].get("ex")
+    namespace = dict(parsed_rdf(text, format_).namespaces()).get("ex")
+    return None if namespace is None else str(namespace)
 
 
 def test_end_to_end(
@@ -401,8 +507,10 @@ def test_end_to_end(
 ) -> None:
     """Check an uploaded ontology's RDF: each entity's by its URL and link, the ontology's whole, converted once.
 
-    An entity's triples parse with the OWLAPI to its page's axioms, a blank-node one and an annotated one included; a
-    deprecated entity's and an imported one's come from the store, the import's graph too.
+    An entity's triples, in each format as Fuseki writes it with the upload's prefixes, are one graph, which parses with
+    the OWLAPI to the axioms its page renders, a blank-node one and an annotated one included, and with the
+    declarations the page adds for undeclared properties; a deprecated entity's and an imported one's come from the
+    store, the import's graph too.
     """
     monkeypatch.setattr(browl.imports, "is_public", lambda address: True)  # the import is on the local server
     imported = site.url + "/imported.ttl"
@@ -415,35 +523,70 @@ def test_end_to_end(
         heart_graph = Graph().parse(data=heart.content, format="nt")
         assert len(list(heart_graph.triples((None, URIRef(f"{OWL}annotatedSource"), URIRef(HEART))))) == 1
         assert (URIRef(f"{EX}Organ"), URIRef(f"{RDF_NS}type"), URIRef(f"{OWL}Class")) in heart_graph  # a type
+        for format_ in RdfFormat:
+            text = client.get(rdf_href(HEART, format_)).text
+            assert isomorphic(parsed_rdf(text, format_), heart_graph), format_
+            assert ex_prefix(text, format_) == (None if format_ is RdfFormat.N_TRIPLES else EX), format_
 
-        with owlapi.ntriples_ontology(heart.content) as fragment:
-            heart_axioms = sorted(str(axiom) for axiom in fragment.getAxioms())
-        assert f'SubClassOf(Annotation(rdfs:comment "a source"^^xsd:string) <{HEART}> <{EX}Organ>)' in heart_axioms
-        assert f"SubClassOf(<{HEART}> ObjectSomeValuesFrom(<{ONTOLOGY}#partOf> <{EX}Body>))" in heart_axioms
+        heart_axioms = sorted(axiom.manchester for axiom in axioms.entity_axioms(heart.content, HEART))
+        assert f"<{HEART}> SubClassOf <{ONTOLOGY}#partOf> some <{EX}Body>" in heart_axioms
+        renderer = client.app.state.renderer
+        rendered: list[str] = []
 
-        turtle = ttl_graph(client.get(rdf_href(HEART, RdfFormat.TURTLE)).text)
-        assert ("ex", URIRef(EX)) in set(turtle.namespaces())  # the upload's prefixes, as the dataset keeps them
-        assert isomorphic(turtle, heart_graph)
+        async def recorded(key: object, ntriples: bytes, iri: str) -> list[owl.AnyAxiom]:
+            found = await type(renderer).entity_axioms(renderer, key, ntriples, iri)
+            rendered.extend(axiom.manchester for axiom in found)
+            return found
+
+        monkeypatch.setattr(renderer, "entity_axioms", recorded)
+        assert client.get(HEART_PAGE).status_code == 200
+        assert sorted(rendered) == heart_axioms
+        assert any(axiom.annotations for axiom in axioms.entity_axioms(heart.content, HEART))
+
+        near = client.get("/heart1", headers={"Accept": "application/n-triples"})
+        assert f"<{EX}near> <{RDF_NS}type> <{OWL}ObjectProperty> .".encode() in near.content  # declared, as on its page
+        assert [axiom.kind for axiom in axioms.entity_axioms(near.content, f"{EX}heart1")] == [
+            "ObjectPropertyAssertion"
+        ]
 
         old = client.get("/Old", headers={"Accept": "text/turtle"})
-        assert (URIRef(f"{EX}Old"), URIRef(f"{OWL}deprecated"), Literal(True)) in ttl_graph(old.text)
+        assert (URIRef(f"{EX}Old"), URIRef(f"{OWL}deprecated"), Literal(True)) in parsed_rdf(old.text, RdfFormat.TURTLE)
         imported_rdf = client.get("/Imported", headers={"Accept": "application/n-triples"})
         label = (URIRef(f"{EX}Imported"), URIRef(f"{RDFS}label"), Literal("imported"))
         assert label in Graph().parse(data=imported_rdf.content, format="nt")
 
-        whole = ttl_graph(upload)
+        whole = parsed_rdf(upload, RdfFormat.TURTLE)
         for format_ in RdfFormat:
             redirect = client.get("/onto", headers={"Accept": FORMAT_SPECS[format_].media_type})
             assert redirect.status_code == 303
             response = client.get(redirect.headers["location"], headers={"Accept-Encoding": "identity"})
             assert response.status_code == 200
-            assert isomorphic(parsed(response.content, format_), whole), format_
+            assert isomorphic(parsed_rdf(response.content, format_), whole), format_
         cache = data_dir / "uploads" / str(client.app.state.jobs.state.ready_generation) / CACHE_DIR
         assert sorted(path.name for path in cache.iterdir()) == [
             "ontology.ttl.jsonld.gz",
             "ontology.ttl.nt.gz",
             "ontology.ttl.rdf.gz",
         ]
+
+
+def test_past_render_caps(fuseki_url: str, fuseki_base: Path, jena_home: Path, jvm: None) -> None:
+    """Check that an entity whose axioms are too many to show still has its whole RDF, under `RDF_MAX_BYTES`.
+
+    Past `RDF_MAX_BYTES`, it gets the 500 that says so.
+    """
+    upload = UPLOAD.replace(" ; owl:imports <{imported}>", "")
+    with loaded(upload, fuseki_url, fuseki_base, jena_home, RENDER_MAX_BYTES="300") as client:
+        assert "This entity has too many axioms to show here." in client.get(HEART_PAGE).text
+        heart = client.get(rdf_href(HEART, RdfFormat.N_TRIPLES))
+        assert heart.status_code == 200
+        assert len(heart.content) > 300
+        assert b'"a source"' in heart.content  # with its annotations
+        settings: Settings = client.app.state.settings
+        client.app.state.settings = settings.model_copy(update={"rdf_max_bytes": 300})
+        too_large = client.get(rdf_href(HEART, RdfFormat.N_TRIPLES))
+    assert too_large.status_code == 500
+    assert "RDF_MAX_BYTES" in too_large.json()["detail"]
 
 
 def test_base_direction(fuseki_url: str, fuseki_base: Path, jena_home: Path) -> None:

@@ -8,16 +8,18 @@ query whose template is the fragment's checked N-Triples. The ontology's own RDF
 """
 
 import logging
+from collections.abc import Iterable
 from pathlib import PurePosixPath
 from typing import Annotated
 from urllib.parse import urlsplit
 
+import anyio
 from fastapi import APIRouter, Query, Request, status
 from fastapi.responses import JSONResponse, Response
 
 from browl.axioms import TooManyAxiomsError, fetch_fragment
-from browl.derived import entities_with_iri
-from browl.download import DownloadVersion, download_path, is_plain_name, not_modified
+from browl.derived import Entity, entities_with_iri
+from browl.download import SANDBOXED, DownloadVersion, disposition, download_path, is_plain_name, not_modified
 from browl.enums import EntityType
 from browl.fuseki import SparqlError
 from browl.jobs import JobState
@@ -26,7 +28,7 @@ from browl.overview import declared
 from browl.pages import href, read_derived
 from browl.precache.core import logged_iri
 from browl.rdf import RDFSyntaxError
-from browl.rdf_formats import FORMAT_SPECS, Alternate, RdfFormat, alternates, link_header
+from browl.rdf_formats import FORMAT_SPECS, Alternate, RdfFormat, alternate, alternates, link_header
 from browl.settings import Settings
 from browl.tabs import with_query
 from browl.usages import ready_store
@@ -39,6 +41,10 @@ RDF_PATH = "rdf"
 DEFAULT_STEM = "entity"
 """An entity's RDF's file name without its suffix when its IRI's last segment isn't a plain file name (`file_name`)."""
 
+SERIALIZATION_WAIT_S = 5
+"""How long a request for an entity's RDF waits for another's to end (`entity_rdf`) before it gets 503, in seconds;
+also the 503's `Retry-After`."""
+
 router = APIRouter(prefix=f"/{RDF_PATH}", tags=["Download"])
 """The route of entities' RDF, under the reserved prefix; public, and in the API's docs."""
 
@@ -49,15 +55,24 @@ def entity_alternates(request: Request, iri: str) -> list[Alternate]:
     return alternates(href(request, with_query(f"/{prefix}/{RDF_PATH}", [("iri", iri)])))
 
 
+def is_ontology(entities: Iterable[Entity]) -> bool:
+    """Return whether one IRI's entities, as `entities_with_iri` reads them, are the ontology, punned or not."""
+    return any(entity.type == EntityType.ONTOLOGY for entity in entities)
+
+
+def _served(request: Request) -> str:
+    """Return the link to the whole ontology, as served: the `served` download's."""
+    return href(request, download_path(request.app.state.settings.reserved_prefix, DownloadVersion.SERVED))
+
+
 def ontology_alternates(request: Request) -> list[Alternate]:
-    """Return the links to the whole ontology, as served, in each format: the `served` download's."""
-    prefix: str = request.app.state.settings.reserved_prefix
-    return alternates(href(request, download_path(prefix, DownloadVersion.SERVED)))
+    """Return the links to the whole ontology, as served, in each format."""
+    return alternates(_served(request))
 
 
 def _ontology_link(request: Request, format_: RdfFormat) -> Alternate:
     """Return the link to the whole ontology, as served, in a format."""
-    return next(link for link in ontology_alternates(request) if link.format is format_)
+    return alternate(_served(request), format_)
 
 
 def ontology_redirect(request: Request, format_: RdfFormat) -> Response:
@@ -88,12 +103,10 @@ def file_name(iri: str, format_: RdfFormat) -> str:
 async def entity_rdf(request: Request, state: JobState, iri: str, format_: RdfFormat, *, download: bool) -> Response:
     """Return an entity's RDF in a format; with `Content-Disposition: attachment` if it's a `download`.
 
-    Its `ETag` is weak, from the generation and the format, so a client can revalidate it; 304 Not Modified for a
-    matching `If-None-Match`, before anything is fetched. `HEAD` fetches and serializes it too, for its length.
-
-    Fuseki builds JSON-LD and RDF/XML in its heap, so `RDF_MAX_BYTES` bounds what each serialization takes, and they run
-    one at a time in a process (`app.state.rdf_serializations`), each read whole before it's sent, so a slow client
-    doesn't hold Fuseki's memory (DESIGN.md §2.8, RDF).
+    Its `ETag` is weak, from the generation and the format; 304 Not Modified for a matching `If-None-Match`, before
+    anything is fetched. `HEAD` fetches and serializes it too, for its length. One request at a time in a process
+    fetches and serializes (`app.state.rdf_serializations`), reading it whole before it's sent; another waits up to
+    `SERIALIZATION_WAIT_S`, then gets 503 (DESIGN.md §2.8, An entity's RDF).
 
     Args:
         request: The request.
@@ -109,13 +122,23 @@ async def entity_rdf(request: Request, state: JobState, iri: str, format_: RdfFo
     settings: Settings = request.app.state.settings
     sparql, dataset = request.app.state.sparql, dataset_name(generation)
     spec = FORMAT_SPECS[format_]
+    limiter: anyio.CapacityLimiter = request.app.state.rdf_serializations
+    try:
+        with anyio.fail_after(SERIALIZATION_WAIT_S):
+            await limiter.acquire()
+    except TimeoutError:
+        logger.warning("Refused the RDF of %s: another entity's is being served", logged_iri(iri))
+        return JSONResponse(
+            {"detail": "The server is busy serving other entities' RDF; try again shortly."},
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            headers={"Retry-After": str(SERIALIZATION_WAIT_S)},
+        )
     try:
         fragment = await fetch_fragment(sparql, dataset, iri, graphs, max_bytes=settings.rdf_max_bytes, whole=True)
         fragment = await declared(request, generation, fragment, iri)
         # The checked N-Triples are a valid template: Fuseki writes them as they are, blank nodes and all.
         query = f"CONSTRUCT {{\n{fragment.ntriples.decode()}\n}}\nWHERE {{}}\n"
-        async with request.app.state.rdf_serializations:
-            body = await sparql.construct_as(dataset, query, spec.media_type)
+        body = await sparql.construct_as(dataset, query, spec.media_type)
     except TooManyAxiomsError as error:
         logger.warning(
             "Not serving the RDF of %s: %s (RDF_MAX_BYTES=%d)", logged_iri(iri), error, settings.rdf_max_bytes
@@ -131,8 +154,11 @@ async def entity_rdf(request: Request, state: JobState, iri: str, format_: RdfFo
     except (SparqlError, RDFSyntaxError):
         logger.exception("Couldn't serve the RDF of %s", logged_iri(iri))
         return JSONResponse({"detail": "This entity's RDF couldn't be read."}, status.HTTP_500_INTERNAL_SERVER_ERROR)
+    finally:
+        limiter.release()
+    headers["Content-Security-Policy"] = SANDBOXED
     if download:
-        headers["Content-Disposition"] = f'attachment; filename="{file_name(iri, format_)}"'
+        headers["Content-Disposition"] = disposition(file_name(iri, format_))
     return Response(body, media_type=spec.media_type, headers=headers)
 
 
@@ -152,6 +178,8 @@ async def entity_rdf(request: Request, state: JobState, iri: str, format_: RdfFo
         },
         503: {
             "description": 'No ontology is loaded, or one is loading: the site\'s "loading" or "not available" page.'
+            " Also when other entities' RDF is being served for longer than a few seconds:"
+            ' `{"detail": …}` then says so, and `Retry-After` says when to try again.'
         },
     },
     summary="Download an entity's RDF",
@@ -167,7 +195,7 @@ async def rdf(
     `DisjointClasses`; symmetric axioms other entities state about it; the annotations of all these axioms; and the
     types of the IRIs they mention. Turtle, RDF/XML and JSON-LD use the ontology's prefixes. The response's
     `Content-Disposition` names the file from the IRI's fragment or last path segment. For the ontology's own IRI, the
-    response redirects to the whole ontology's download in the format.
+    response redirects to the whole ontology's download in the format, unless the IRI is also another entity's.
 
     The `ETag` is weak, and changes with each load. A request whose `If-None-Match` matches gets 304 Not Modified.
     """
@@ -175,6 +203,6 @@ async def rdf(
     entities = await read_derived(request, lambda connection: entities_with_iri(connection, iri), state)
     if not entities:
         return JSONResponse({"detail": "No entity has this IRI."}, status.HTTP_404_NOT_FOUND)
-    if any(entity.type == EntityType.ONTOLOGY for entity in entities):
+    if all(entity.type == EntityType.ONTOLOGY for entity in entities):  # punned, its own triples (DESIGN.md §2.8)
         return ontology_redirect(request, format_)
     return await entity_rdf(request, state, iri, format_, download=True)

@@ -2065,6 +2065,21 @@ files = [
 cli = ["click (>=5.0)"]
 
 [[package]]
+name = "python-mimeparse"
+version = "2.0.0"
+description = "A module provides basic functions for parsing mime-type names and matching them against a list of media-ranges."
+optional = false
+python-versions = ">=3.8"
+groups = ["main"]
+files = [
+    {file = "python_mimeparse-2.0.0-py3-none-any.whl", hash = "sha256:574062a06f2e1d416535c8d3b83ccc6ebe95941e74e2c5939fc010a12e37cc09"},
+    {file = "python_mimeparse-2.0.0.tar.gz", hash = "sha256:5b9a9dcf7aa82465e31bd667f5cb7000604811dce83554f1c8a43693a32cb303"},
+]
+
+[package.extras]
+test = ["pytest"]
+
+[[package]]
 name = "python-multipart"
 version = "0.0.34"
 description = "A streaming multipart parser for Python"
@@ -2789,4 +2804,4 @@ test = ["pytest", "ruff"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12"
-content-hash = "2f5f649c2ec13cc8ec5ceb9b570b8b2a7d2d87516470ab671334e0619972c53d"
+content-hash = "b282173053ed1bfdbf7fc3032503ad5ec832f5c9805caf665af74fd0060f05b5"

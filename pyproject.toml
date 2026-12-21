@@ -105,6 +105,7 @@ docstring-parser = "^0.18.0"
 idna = "^3.22"
 click = "^8.5.1"
 regex = "^2026.12.19"
+python-mimeparse = "^2.0.0"
 
 [tool.poetry.group.dev.dependencies]
 mypy = "^2.4.1"
@@ -200,6 +201,11 @@ init_forbid_extra = true
 [[tool.mypy.overrides]]
 # JPype has no type annotations; Java objects reached through it are Any (docs/CODING-STANDARDS.md).
 module = ["jpype", "jpype.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Nor does python-mimeparse, which content negotiation uses (`browl.rdf_formats.negotiate`); typeshed has no stubs.
+module = ["mimeparse"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

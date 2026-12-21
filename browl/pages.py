@@ -34,6 +34,7 @@ from browl.jobs import JobState
 from browl.owl import manchester_lines
 from browl.search import MAX_QUERY_CHARS
 from browl.static import static_url
+from browl.urls import FALLBACK_PATH
 
 logger = logging.getLogger(__name__)
 
@@ -445,6 +446,8 @@ def loading_context(job: JobState) -> dict[str, Any]:
 def unavailable_page(request: Request, site: SiteState, job: JobState) -> Response:
     """Return the "loading" or "not available" page, as the gate serves it."""
     headers = {"Cache-Control": "no-store"}
+    if is_entity_url(request.scope):
+        headers["Vary"] = "Accept"  # as every response of an entity URL has (U-23)
     if site == SiteState.LOADING:
         headers["Retry-After"] = str(RETRY_AFTER_S)
         template, context = "loading.html", loading_context(job)
@@ -571,6 +574,15 @@ def app_path(scope: Scope) -> str:
 def is_under_any(path: str, prefixes: Iterable[str]) -> bool:
     """Return whether a path is under any of the prefixes (`is_under`)."""
     return any(is_under(path, prefix) for prefix in prefixes)
+
+
+def is_entity_url(scope: Scope) -> bool:
+    """Return whether a request is for an entity URL, a path outside the reserved prefix or a fallback URL (§2.3).
+
+    Their responses depend on `Accept` (U-23, `browl.lookup`).
+    """
+    path, prefix = app_path(scope), f"/{scope['app'].state.settings.reserved_prefix}"
+    return not is_under(path, prefix) or path == f"{prefix}/{FALLBACK_PATH}"
 
 
 def is_under(path: str, prefix: str) -> bool:

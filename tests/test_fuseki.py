@@ -22,7 +22,7 @@ from browl.fuseki import (
     SparqlTimeoutError,
 )
 from browl.rdf import IRI, RDF_LANG_STRING, XSD, Literal
-from tests.helpers import fuseki_dataset
+from tests.helpers import fuseki_dataset, sent_query
 
 pytestmark = pytest.mark.anyio
 
@@ -84,18 +84,24 @@ async def test_select_request() -> None:
 @pytest.mark.parametrize("graphs", [(), UNION_GRAPHS], ids=["none", "union"])
 @pytest.mark.parametrize("method", ["select", "construct"])
 async def test_default_graphs(method: str, graphs: tuple[IRI, ...]) -> None:
-    """Check that a query's default graphs are sent as the protocol's `default-graph-uri`, in order, its text as is."""
-    forms: list[dict[str, list[str]]] = []
+    """Check that a query's default graphs are sent as the protocol's `default-graph-uri`, in order, its text as is.
+
+    A SELECT is a form; a CONSTRUCT is sent raw, its graphs in the URL.
+    """
+    requests: list[httpx2.Request] = []
     content_type, body = (TSV, "?s\n") if method == "select" else (NTRIPLES, "")
 
     async def handler(request: httpx2.Request) -> httpx2.Response:
-        forms.append(urllib.parse.parse_qs(request.content.decode()))
+        requests.append(request)
         return httpx2.Response(200, headers={"Content-Type": content_type}, content=body)
 
     query = "SELECT ?s WHERE { ?s ?p ?o }" if method == "select" else "CONSTRUCT WHERE { ?s ?p ?o }"
     await getattr(stub(handler), method)("ds", query, default_graphs=graphs)
-    expected = {"query": [query]} | ({"default-graph-uri": list(graphs)} if graphs else {})
-    assert forms == [expected]
+    [request] = requests
+    assert sent_query(request) == (query, graphs)
+    assert (request.headers["Content-Type"] == SPARQL_QUERY) is (method == "construct")
+    if method == "construct" and not graphs:
+        assert str(request.url) == "http://fuseki:3030/ds/sparql"  # no bare "?"
 
 
 @pytest.mark.parametrize("graphs", ["", "x:g", ("x:g",), (IRI("x:g"), "x:h")])
