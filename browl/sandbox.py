@@ -21,6 +21,7 @@ import sys
 from contextlib import suppress
 from pathlib import Path
 
+from browl import logs
 from browl.outbox import OUTBOX_DIR
 from browl.process import READ_BYTES, Reply, Request, output_lines, start_process, stop_group
 
@@ -217,7 +218,7 @@ def check_jobs_volume(jobs: Path) -> None:
 
 def main() -> None:
     """Check the jobs volume's mounts (`check_jobs_volume`), then serve runs on the socket the command line names."""
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logs.configure(others=logging.INFO)
     if len(sys.argv) != 3:
         raise SystemExit(
             "usage: python -m browl.sandbox SOCKET JOBS: after the socket, name the jobs volume's mount, "

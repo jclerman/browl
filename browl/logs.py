@@ -1,12 +1,14 @@
-"""The app's logging: plain text to stderr, for `docker compose logs`. uvicorn sets up only its own loggers."""
+"""The logging of browl's processes: plain text to stderr, for `docker compose logs`."""
 
 import logging
 
 
-def configure() -> None:
-    """Have the app's process log browl's lines from INFO, and other packages' from WARNING.
+def configure(others: int = logging.WARNING) -> None:
+    """Have this process log browl's lines from INFO, and other packages' from a level.
 
-    Other packages' INFO includes httpx2's line for each request to Fuseki.
+    For the app, which uvicorn runs, setting up only its own loggers, that's WARNING: other packages' INFO includes
+    httpx2's line for each request to Fuseki. A process run as `python -m browl.…` needs INFO, as its main module's
+    logger, `__main__`, isn't one of browl's by name.
     """
-    logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(level=others, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("browl").setLevel(logging.INFO)
