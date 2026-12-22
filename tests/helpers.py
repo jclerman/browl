@@ -60,8 +60,10 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from browl import auth, derived, outbox, render_worker, search
 from browl.annotations import AnnotationValue, LiteralValue
+from browl.api_tokens import ApiToken, TokenStore
 from browl.app import create_app
 from browl.derived import DerivedReader
+from browl.emails import canonical_email
 from browl.enums import EntityType, Reasoner
 from browl.fuseki import END_VARIABLE, NTRIPLES, SPARQL_QUERY, TSV, UNION_GRAPHS, FusekiClient, SelectResult
 from browl.imports import OWL_IMPORTS
@@ -257,6 +259,17 @@ def session_cookie(data_dir: Path, email: str, signed_in_at: bool = True) -> str
 def sign_in_as(client: TestClient, data_dir: Path, email: str) -> None:
     """Give a client a session signed in as an email address (`session_cookie`)."""
     client.cookies.set(auth.SESSION_COOKIE, session_cookie(data_dir, email))
+
+
+def tokens_of(store: TokenStore, owner: str | None) -> list[ApiToken]:
+    """Return an owner's tokens, given in any form, or for None the service tokens, newest first."""
+    with store._connect("ro") as connection:
+        return store._tokens(connection, "owner IS ?", None if owner is None else canonical_email(owner))
+
+
+def service_tokens(store: TokenStore) -> list[ApiToken]:
+    """Return the service tokens, whoever issued them, newest first."""
+    return tokens_of(store, None)
 
 
 def state_at_version(data_dir: Path, version: int, script: str = "") -> Path:

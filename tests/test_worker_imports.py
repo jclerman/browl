@@ -31,6 +31,7 @@ ALLOWED_BROWL = frozenset(
         # fetch, which P-35's implementation may split out.
         "browl.fuseki",
         "browl.jobtypes",  # by browl.precache.core
+        "browl.logs",  # by browl.render_worker (standard library only)
         "browl.names",  # by browl.owl
         "browl.nesting",
         "browl.owl",

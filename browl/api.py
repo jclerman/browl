@@ -2,20 +2,22 @@
 
 Each read-only route returns, as JSON, the data an HTML page shows, from the functions that page uses. `info`,
 `ontology` and the docs are public; the rest need an API token, or the session of a user or admin
-(`browl.api_tokens.require_api_access`), and `caches` an admin's (`require_admin_access`). An entity
-is named by its IRI in the query string. Errors are JSON, `{"detail": …}`: an unknown IRI is 404, a bad parameter 400
-(`validation_error`), an unexpected error 500 (`server_error`). While no ontology is ready, the site gate answers
-every route but `info` and the docs with 503 (`browl.pages.unavailable_json`). Responses carry
+(`browl.api_tokens.require_api_access`), and `caches`, `users` and `users/tokens` an admin's (`require_admin_access`).
+An entity is named by its IRI in the query string. Errors are JSON, `{"detail": …}`: an unknown IRI is 404, a bad
+parameter 400 (`validation_error`), an unexpected error 500 (`server_error`). While no ontology is ready, the site gate
+answers every route but `info`, the docs and `users` with 503 (`browl.pages.unavailable_json`). Responses carry
 `Access-Control-Allow-Origin: *`, without credentials (`ApiCors`), unless `AUTH_DISABLED`, when the API needs no token.
 """
 
+import asyncio
 import logging
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from datetime import UTC, datetime
 from typing import Annotated, Any, Final, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
@@ -27,16 +29,21 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 import browl
 from browl import caches, enums
+from browl.accounts import AccountStore, AlreadyListedError, NotAllowedError, NotAUserError, SeedAdminError
 from browl.admin import with_root_server
 from browl.api_models import (
     API_TITLE,
+    BAD_PARAMETER_FIELDS,
     AnnotationsPanel,
     AxiomCountKind,
     CacheStats,
     CommonMatch,
+    CreatedToken,
+    EmailAddress,
     EntityAxioms,
     EntityHeader,
     EntityType,
+    ErrorMessage,
     FunctionCacheStats,
     Hierarchy,
     HierarchyNode,
@@ -44,6 +51,8 @@ from browl.api_models import (
     IndividualTypes,
     Info,
     MatchedBy,
+    NewToken,
+    NewUser,
     Ontology,
     Page,
     PageCacheStats,
@@ -53,6 +62,8 @@ from browl.api_models import (
     SearchResult,
     UsageGroup,
     UsagePage,
+    User,
+    UserToken,
     annotations_panel,
     api_value,
     axiom_iris,
@@ -64,7 +75,17 @@ from browl.api_models import (
     linked,
     named_unions,
 )
-from browl.api_tokens import requester, require_admin_access, require_api_access
+from browl.api_tokens import (
+    MAX_TOKEN_ID,
+    MAX_TOKENS,
+    DuplicateLabelError,
+    TokenStore,
+    TooManyTokensError,
+    acting_account,
+    requester,
+    require_admin_access,
+    require_api_access,
+)
 from browl.derived import ALL_INDIVIDUALS, Entity, entities_with_iri, read_meta, ready_generation
 from browl.download import DOWNLOAD_PATH
 from browl.entity_rdf import RDF_PATH
@@ -135,11 +156,17 @@ MAX_SEARCH_PROPERTIES = 100
 MAX_PAGE = 1_000_000_000
 """The largest `page` any paged route takes: far past any ontology's last, but small enough to keep offsets in range."""
 
+MAX_BODY_BYTES = 4096
+"""The largest request body the admin routes accept: an email address and a label, with room to spare."""
+
 PAGE_CACHE: Final = "page"
 """The page cache's name in the caches' statistics (`cache_stats`)."""
 
-UNGATED_PATHS = ("info", "docs", "openapi.json")
-"""The routes under `VERSION_PATH` the site gate lets through while no ontology is ready."""
+UNGATED_PATHS = ("info", "docs", "openapi.json", "users")
+"""The routes under `VERSION_PATH`, with those below each, that the site gate lets through while no ontology is ready.
+
+Managing users needs no ontology, as on the admin pages.
+"""
 
 TAG_ORDER = ("Download", "Public", "Ontology", "Admin")
 """The order of the API docs' sections: the public downloads first, as what most visitors look for."""
@@ -216,10 +243,11 @@ async def api_openapi(request: Request) -> JSONResponse:
                 get_openapi(
                     title=API_TITLE,
                     version=browl.__version__,
-                    description="Read-only JSON of what browl's pages show, admin routes that report and clear its"
-                    " caches, and the public downloads of the ontology's files and entities' RDF. Routes but the"
-                    " public ones need an API token, which its owner, or an admin for a service, creates on the API"
-                    " tokens page, sent as `Authorization: Bearer …`; the admin routes, a read/write one.",
+                    description="Read-only JSON of what browl's pages show, admin routes that manage users and their"
+                    " API tokens and report and clear browl's caches, and the public downloads of the ontology's files"
+                    " and entities' RDF. Routes but the public ones need an API token, which its owner, or an admin"
+                    " for a user or a service, creates on the API tokens page, sent as `Authorization: Bearer …`; the"
+                    " admin routes, a read/write one.",
                     routes=routes,
                     tags=[{"name": name} for name in TAG_ORDER],
                 )
@@ -652,19 +680,30 @@ async def search(
     return SearchPage(page=page, page_size=page_size, total=count, total_exact=exact, items=items, common=common)
 
 
-admin = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Admin"], dependencies=[Depends(require_admin_access)])
-"""The routes only admins may use: those that change state, and the caches' statistics (§2.13)."""
+def _no_store(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store"
+
+
+admin = APIRouter(
+    prefix=f"/{VERSION_PATH}",
+    tags=["Admin"],
+    dependencies=[Depends(require_admin_access), Depends(_no_store)],
+    max_body_size=MAX_BODY_BYTES,
+)
+"""The routes only admins may use: users, their tokens, and the caches (§2.13), whose answers aren't cached.
+
+FastAPI reads a body before the dependencies run, so the cap bounds what anyone can make it read: over it, 413.
+"""
 
 
 @admin.get("/caches")
-async def cache_stats(request: Request, response: Response) -> list[CacheStats]:
+async def cache_stats(request: Request) -> list[CacheStats]:
     """Return the statistics of the app's in-process caches: the page cache, then cached functions by name. Admins only.
 
     Only the app process's caches are listed, not its render workers' (DESIGN.md §2.10). The page cache's statistics
     are reset when it's cleared, by a load or by `DELETE caches`, so a benchmark can start from zero. Each cache's
     `kind` says which statistics it has: a field its kind lacks is left out, and null means a limit isn't set.
     """
-    response.headers["Cache-Control"] = "no-store"
     page_cache: PageCache = request.app.state.page_cache
     stats = page_cache.cache_info()
     assert page_cache.maxentrybytes is not None  # set by `page_cache`
@@ -701,11 +740,169 @@ async def clear_caches(request: Request) -> None:
     logger.info("Cleared the page cache and the render failure record, for %s", requester(request))
 
 
+def _needs_sign_in(request: Request) -> None:
+    """Refuse a request about tokens while sign-in is off: none are used, made or revoked.
+
+    Raises:
+        HTTPException: 409, with `AUTH_DISABLED`.
+    """
+    settings: Settings = request.app.state.settings
+    if settings.auth_disabled:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Sign-in is off (AUTH_DISABLED), so the API uses no tokens.")
+
+
+@contextmanager
+def _refusals() -> Iterator[None]:
+    """Answer what the stores refuse in the block: 403, 404 or 409, saying why.
+
+    An admin's address gets the answer that one with no role gets, but where it's to be added.
+
+    Raises:
+        HTTPException: The store refused.
+    """
+    try:
+        yield
+    except NotAllowedError as error:  # no longer an admin, though they were when the request's access was checked
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only an admin may do this.") from error
+    except NotAUserError as error:
+        detail = f"{error.email} isn't a user's address. The API doesn't manage admins or their tokens."
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail) from error
+    except (AlreadyListedError, SeedAdminError) as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"{error.email} has access already.") from error
+    except DuplicateLabelError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, "The user has a token with that label already.") from error
+    except TooManyTokensError as error:
+        detail = f"The user holds {MAX_TOKENS} tokens, the most allowed: revoke one first."
+        raise HTTPException(status.HTTP_409_CONFLICT, detail) from error
+
+
+def _errors(reasons: Mapping[int, str] = {}) -> dict[int | str, dict[str, Any]]:
+    """Return the OpenAPI responses of an admin route's errors: 401 and 403, and its own reasons by status."""
+    descriptions = {
+        status.HTTP_401_UNAUTHORIZED: "No API token or session, or a token that isn't valid",
+        status.HTTP_403_FORBIDDEN: "Not an admin's read/write token or session, or a session's request from another"
+        " site",
+        **reasons,
+    }
+    return {code: {"model": ErrorMessage, "description": text} for code, text in descriptions.items()}
+
+
+_NOT_A_USER = "The address isn't a user's: it has no access, or it's an admin's"
+_SIGN_IN_OFF = "Sign-in is off (`AUTH_DISABLED`), so there are no tokens"
+
+# In the query string, not the path, as an IRI is: an address may hold a "/", which a path can't, even escaped.
+EmailParam = Annotated[EmailAddress, Query(description="The user's email address, with any `+` written `%2B`.")]
+
+
+@admin.get("/users", responses=_errors())
+async def users(request: Request) -> list[User]:
+    """Return the users who aren't admins, by email address. Admins only.
+
+    Admins aren't listed: the API can't add, change or remove one.
+    """
+    accounts: AccountStore = request.app.state.accounts
+    listed = await asyncio.to_thread(accounts.users)
+    return [User(email=account.email, added_at=account.added_at) for account in listed]
+
+
+@admin.post(
+    "/users",
+    status_code=status.HTTP_201_CREATED,
+    responses=_errors({409: "The address has access already, as a user or an admin"}),
+)
+async def add_api_user(request: Request, new: NewUser) -> User:
+    """Add a user by the email address of their Google account. Admins only.
+
+    They can read the API at once: by signing in and creating a token, or with one created for them here.
+    """
+    accounts: AccountStore = request.app.state.accounts
+    now = datetime.now(UTC)
+    with _refusals():
+        await asyncio.to_thread(accounts.add_user, new.email, acting_account(request), now)
+    logger.info("User added: %s, as user, by %s", new.email, requester(request))
+    return User(email=new.email, added_at=now)
+
+
+@admin.delete(
+    "/users",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=_errors({404: _NOT_A_USER}),
+)
+async def remove_api_user(request: Request, email: EmailParam) -> None:
+    """Remove a user, whose access ends at once, and delete their API tokens. Admins only."""
+    accounts: AccountStore = request.app.state.accounts
+    with _refusals():
+        await asyncio.to_thread(accounts.remove_user, email, acting_account(request))
+    logger.info("User removed: %s, by %s", email, requester(request))
+
+
+@admin.get(
+    "/users/tokens",
+    dependencies=[Depends(_needs_sign_in)],
+    responses=_errors({404: _NOT_A_USER, 409: _SIGN_IN_OFF}),
+)
+async def user_tokens(request: Request, email: EmailParam) -> list[UserToken]:
+    """Return a user's API tokens, newest first, without the tokens themselves. Admins only."""
+    tokens: TokenStore = request.app.state.api_tokens
+    with _refusals():
+        rows = await asyncio.to_thread(tokens.users_tokens, email)
+    return [UserToken.model_validate(row) for row in rows]
+
+
+@admin.post(
+    "/users/tokens",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(_needs_sign_in)],
+    responses=_errors(
+        {
+            404: _NOT_A_USER,
+            409: f"The user has a token with that label, or holds {MAX_TOKENS}, the most allowed; or sign-in is off"
+            " (`AUTH_DISABLED`)",
+        }
+    ),
+)
+async def create_user_token(request: Request, new: NewToken) -> CreatedToken:
+    """Create a read-only API token for a user, and return it, this once. Admins only.
+
+    The token is the user's: they see it on their API tokens page and can revoke it, and it's deleted when they're
+    removed.
+    """
+    tokens: TokenStore = request.app.state.api_tokens
+    issuer = acting_account(request)
+    assert issuer is not None  # sign-in is on, so an admin's session or token let the request in
+    with _refusals():
+        token, row = await asyncio.to_thread(tokens.create_for, new.email, issuer, new.label, datetime.now(UTC))
+    logger.info("%s created by %s: %s", row, requester(request), row.type)
+    return CreatedToken(**UserToken.model_validate(row).model_dump(), token=token)
+
+
+@admin.delete(
+    "/users/tokens",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(_needs_sign_in)],
+    responses=_errors({404: "No user has a token with that number; an admin or a service may", 409: _SIGN_IN_OFF}),
+)
+async def revoke_user_token(
+    request: Request,
+    token_id: Annotated[int, Query(alias="id", ge=1, le=MAX_TOKEN_ID, description="The token's number.")],
+) -> None:
+    """Revoke a user's API token, which stops working at once. Admins only."""
+    tokens: TokenStore = request.app.state.api_tokens
+    actor = acting_account(request)
+    assert actor is not None  # as for `create_user_token`
+    with _refusals():
+        revoked = await asyncio.to_thread(tokens.revoke_users_token, actor, token_id)
+    if revoked is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No user has a token with the number {token_id}.")
+    logger.info("%s revoked by %s", revoked, requester(request))
+
+
 async def validation_error(request: Request, error: Exception) -> Response:
     """Answer a request with invalid parameters: the API's with 400 and the errors; others as FastAPI does."""
     assert isinstance(error, RequestValidationError)
     if is_api(request.scope):
-        return JSONResponse({"detail": jsonable_encoder(error.errors())}, status_code=status.HTTP_400_BAD_REQUEST)
+        errors = [{field: each[field] for field in BAD_PARAMETER_FIELDS} for each in error.errors()]
+        return JSONResponse({"detail": errors}, status_code=status.HTTP_400_BAD_REQUEST)
     return await request_validation_exception_handler(request, error)
 
 

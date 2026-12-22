@@ -8,7 +8,7 @@
 {% set current = "users_page" %}{% include "admin/_nav.html" %}
 <h1>Users</h1>
 <p>A user can read the JSON API, and create API tokens for it. An admin can also use the admin pages: load ontologies,
-  manage users, and issue tokens to services.</p>
+  manage users, and create tokens for users and services.</p>
 {% if auth_disabled %}
 <p class="note">Sign-in is off (<code>AUTH_DISABLED</code>), so everyone is an admin: this list takes effect once it's on.</p>
 {% endif %}

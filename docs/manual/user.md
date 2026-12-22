@@ -309,10 +309,14 @@ Programs can read what the pages show as JSON. The API's docs, at `/_browl/api/v
    curl -H "Authorization: Bearer browl_…" "https://your.site/_browl/api/v1/entity?iri=http://purl.obolibrary.org/obo/UBERON_0000948"
    ```
 
-Your tokens are read-only: they can use every route but the ones that report and clear browl's caches, which are for
-admins. The page lists your tokens, with each one's type and when it was created and last used, in your browser's time
-zone. **Revoke** one you no longer need, or that may have leaked; it stops working at once. Your tokens also stop
-working if an admin removes you.
+An admin can also create a token for you, and send it to you. You then needn't sign in at all: use it as in step 4. It's
+yours like the others: it's on your **API tokens** page, with who issued it, and you can revoke it there. If it reached
+you in a way others could have read, such as an email, create a token of your own and revoke that one. Admins can see
+that you have a token, its label and when it was last used, but not the token itself, and can revoke it.
+
+Your tokens are read-only: they can use every route but those for admins. The page lists your tokens, with each one's
+type and when it was created and last used, in your browser's time zone. **Revoke** one you no longer need, or that may
+have leaked; it stops working at once. Your tokens also stop working if an admin removes you.
 
 While you're signed in, the docs' **Try it out** works without a token.
 

@@ -312,7 +312,7 @@ def test_no_matches(client: TestClient) -> None:
     page = Hits(response.text)
     assert page.hits == []
     assert page.options == ["search-option-none", "search-option-all"]
-    assert 'id="search-option-none" class="search-none" aria-disabled="true"' in response.text
+    assert 'id="search-option-none" class="option-none" aria-disabled="true"' in response.text
 
 
 @pytest.mark.parametrize("text", ["", "   "])

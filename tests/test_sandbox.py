@@ -403,7 +403,8 @@ async def test_runner_shutdown(runner_process: RunnerProcess, short_dir: Path) -
     process.send_signal(signal.SIGTERM)
     assert await asyncio.to_thread(process.wait, 2 * browl.process.TERM_GRACE_S) == 0
     logged = runner_process.log.read_text()
-    assert "Stopped" in logged  # so a log written elsewhere can't pass the next check
+    # So a log written elsewhere can't pass the next check; and in the app's format, though not a `browl` logger's.
+    assert " INFO __main__: Stopped\n" in logged
     assert "didn't exit on SIGTERM" not in logged
     with pytest.raises(StageError, match=r"^the tool sandbox closed the connection while process ran$"):
         await task

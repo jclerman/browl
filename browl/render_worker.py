@@ -19,7 +19,7 @@ from typing import Annotated, BinaryIO, Literal
 import jpype
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from browl import owl
+from browl import logs, owl
 from browl.axioms import TooManyAxiomsError, entity_axioms
 from browl.owl import FirstErrorOnly
 from browl.owlapi import FragmentError
@@ -178,7 +178,7 @@ def start_java(robot_jar: str, options: Sequence[str]) -> None:
 def main(argv: Sequence[str]) -> None:
     """Start the JVM, warm it up, say it's ready, and render requests until the standard input ends."""
     die_with_parent(os.getppid())
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logs.configure(others=logging.INFO)
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl-C reaches the whole process group; the web process stops it
     replies = os.fdopen(os.dup(sys.stdout.fileno()), "wb")
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())

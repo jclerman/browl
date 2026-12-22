@@ -65,6 +65,7 @@ from tests.helpers import (
     no_value_annotations,
     sign_in_as,
     state_at_version,
+    tokens_of,
 )
 
 pytestmark = pytest.mark.usefixtures("data_dir")
@@ -300,6 +301,8 @@ def test_openapi(client: TestClient) -> None:
                     "individual/types",
                     "search",
                     "caches",
+                    "users",
+                    "users/tokens",
                 )
             ),
         ]
@@ -671,12 +674,12 @@ def test_token_lifecycle(secured: TestClient, data_dir: Path) -> None:
     assert rows == [(digest(token), SEED, "laptop")]
     assert token not in (data_dir / STATE_DB).read_bytes().decode("latin-1")
     assert with_token(secured, token) == 200
-    [row] = token_store(data_dir).tokens(SEED)
+    [row] = tokens_of(token_store(data_dir), SEED)
     assert row.last_used_at is not None
     sign_in_as(secured, data_dir, SEED)
     response = secured.post(f"{TOKENS}/revoke", data={"id": str(row.id)}, headers=SAME_SITE)
     assert (response.status_code, response.headers["Location"]) == (303, TOKENS)
-    assert token_store(data_dir).tokens(SEED) == []
+    assert tokens_of(token_store(data_dir), SEED) == []
     assert with_token(secured, token) == 401
 
 
@@ -718,13 +721,13 @@ def test_former_seed_admin_tokens(data_dir: Path, caplog: pytest.LogCaptureFixtu
     with caplog.at_level(logging.INFO), TestClient(make_app(settings=AUTH_ON)):
         pass
     both = {TokenType.READ_ONLY, TokenType.READ_WRITE}
-    assert [{token.type for token in before.tokens(owner)} for owner in owners] == [
+    assert [{token.type for token in tokens_of(before, owner)} for owner in owners] == [
         both,
         set(),
         both,
         {TokenType.READ_ONLY},
     ]
-    assert len(before.tokens("user@example.org")) == 2
+    assert len(tokens_of(before, "user@example.org")) == 2
     assert "Deleted or made read-only 3 API tokens" in caplog.text
     found = token_store(data_dir).find(service)
     assert found is not None and found[1] is Role.USER
@@ -761,7 +764,7 @@ def test_former_admin_tokens_unreadable(data_dir: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(AccountStore, "settle_tokens", broken)
     with TestClient(make_app(settings=AUTH_ON)) as client:
         assert client.get(f"{API}/info").status_code == 200
-        assert len(former.tokens("former@example.org")) == 1
+        assert len(tokens_of(former, "former@example.org")) == 1
         response = client.get(TOKENS, headers={"Authorization": f"Bearer {token}"})
         assert response.status_code == 401  # a valid token gets 403 from a page (`page_sign_in_required`)
 
@@ -770,10 +773,10 @@ def test_tokens_kept_with_sign_in_off(data_dir: Path) -> None:
     """Check that a start with `AUTH_DISABLED`, which may lack `SEED_ADMINS`, leaves the seed admins' tokens (#351)."""
     with TestClient(make_app(settings=AUTH_ON)) as client:
         client.app.state.api_tokens.create(SEED, "ci", TokenType.READ_WRITE, datetime.now(UTC))
-    before = token_store(data_dir).tokens(SEED)
+    before = tokens_of(token_store(data_dir), SEED)
     with TestClient(make_app()) as client:
         assert client.app.state.settings.seed_admins == []
-    assert token_store(data_dir).tokens(SEED) == before != []
+    assert tokens_of(token_store(data_dir), SEED) == before != []
 
 
 @pytest.mark.parametrize("token_id", ["0", str(2**63)])
@@ -800,11 +803,11 @@ def test_tokens_page_database_error(
         raise sqlite3.OperationalError("disk I/O error")
 
     sign_in_as(secured, data_dir, SEED)
-    monkeypatch.setattr(TokenStore, {"list": "tokens", "create": "create", "revoke": "revoke"}[action], broken)
+    monkeypatch.setattr(TokenStore, {"list": "visible_to", "create": "create", "revoke": "revoke"}[action], broken)
     if action == "list":
         response = secured.get(TOKENS)
     elif action == "create":
-        response = secured.post(TOKENS, data={"label": "x"}, headers=SAME_SITE)
+        response = secured.post(TOKENS, data={"label": "x", "choice": "read-only"}, headers=SAME_SITE)
     else:
         response = secured.post(f"{TOKENS}/revoke", data={"id": "1"}, headers=SAME_SITE)
     assert response.status_code == 500
@@ -817,13 +820,15 @@ def test_tokens_page_database_error(
 
 
 def test_revoke_only_own(secured: TestClient, data_dir: Path) -> None:
-    """Check that an admin can't revoke another's own token, nor see it listed."""
+    """Check that an admin sees another admin's token listed, but can't revoke it, and is told why (A-16)."""
     store = token_store(data_dir)
     store.accounts.add("other@example.org", Role.ADMIN, SEED, datetime.now(UTC))
     token, row = store.create("other@example.org", "theirs", TokenType.READ_ONLY, datetime.now(UTC))
     sign_in_as(secured, data_dir, SEED)
-    assert "theirs" not in secured.get(TOKENS).text
-    assert secured.post(f"{TOKENS}/revoke", data={"id": str(row.id)}, headers=SAME_SITE).status_code == 404
+    assert "<td>theirs</td>" in secured.get(TOKENS).text
+    response = secured.post(f"{TOKENS}/revoke", data={"id": str(row.id)}, headers=SAME_SITE)
+    assert response.status_code == 403
+    assert "other@example.org's, who is an admin, so only they can revoke it" in html.unescape(response.text)
     assert store.find(token) is not None
 
 
@@ -831,10 +836,10 @@ def test_revoke_only_own(secured: TestClient, data_dir: Path) -> None:
 def test_bad_label(secured: TestClient, data_dir: Path, label: str) -> None:
     """Check that an empty, overlong or control-character label is refused, and no token made."""
     sign_in_as(secured, data_dir, SEED)
-    response = secured.post(TOKENS, data={"label": label}, headers=SAME_SITE)
+    response = secured.post(TOKENS, data={"label": label, "choice": "read-only"}, headers=SAME_SITE)
     assert response.status_code == 422
     assert TOKEN_PREFIX not in response.text
-    assert token_store(data_dir).tokens(SEED) == []
+    assert tokens_of(token_store(data_dir), SEED) == []
 
 
 def test_too_many_tokens(secured: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -842,7 +847,7 @@ def test_too_many_tokens(secured: TestClient, data_dir: Path, monkeypatch: pytes
     monkeypatch.setattr(browl.api_tokens, "MAX_TOKENS", 1)
     sign_in_as(secured, data_dir, SEED)
     create(secured)
-    response = secured.post(TOKENS, data={"label": "two"}, headers=SAME_SITE)
+    response = secured.post(TOKENS, data={"label": "two", "choice": "read-only"}, headers=SAME_SITE)
     assert response.status_code == 409
     assert "the most allowed" in response.text
     assert MAX_TOKENS == 100
@@ -852,7 +857,8 @@ def test_tokens_page_needs_sign_in(secured: TestClient, data_dir: Path) -> None:
     """Check that the tokens page needs a user signed in, and refuses another site's posts."""
     assert secured.get(TOKENS).status_code == 303  # to sign in
     sign_in_as(secured, data_dir, SEED)
-    assert secured.post(TOKENS, data={"label": "x"}, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    form = {"label": "x", "choice": "read-only"}
+    assert secured.post(TOKENS, data=form, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
     assert 'aria-current="page">API tokens' in secured.get(TOKENS).text
 
 
@@ -861,7 +867,7 @@ def test_auth_disabled(client: TestClient) -> None:
     assert client.get(f"{API}/entity", params={"iri": HASH}).status_code == 200
     page = client.get(TOKENS)
     assert "the API needs no token" in page.text
-    assert client.post(TOKENS, data={"label": "x"}, headers=SAME_SITE).status_code == 409
+    assert client.post(TOKENS, data={"label": "x", "choice": "read-only"}, headers=SAME_SITE).status_code == 409
     assert client.post(f"{TOKENS}/revoke", data={"id": "1"}, headers=SAME_SITE).status_code == 404
 
 
@@ -873,12 +879,12 @@ def test_last_used_step(data_dir: Path) -> None:
     now = datetime.now(UTC)
     _, row = store.create(SEED, "x", TokenType.READ_ONLY, now)
     store.used(row, now)
-    [used] = store.tokens(SEED)
+    [used] = tokens_of(store, SEED)
     assert used.last_used_at == now
     store.used(used, now + LAST_USED_STEP / 2)
-    assert store.tokens(SEED) == [used]
+    assert tokens_of(store, SEED) == [used]
     store.used(used, now + LAST_USED_STEP + timedelta(seconds=1))
-    [again] = store.tokens(SEED)
+    [again] = tokens_of(store, SEED)
     assert again.last_used_at == now + LAST_USED_STEP + timedelta(seconds=1)
 
 
@@ -1686,9 +1692,9 @@ def test_clear_caches_token(secured: TestClient, data_dir: Path, caplog: pytest.
     secured.cookies.clear()
     with caplog.at_level(logging.INFO, logger="browl.api"):
         assert secured.delete(f"{API}/caches", headers={"Authorization": f"Bearer {token}"}).status_code == 204
-    row, _ = token_store(data_dir).tokens(SEED)
+    row, _ = tokens_of(token_store(data_dir), SEED)
     assert row.last_used_at is not None
-    assert f"for API token {row.id} (“{row.label}”) of {SEED}" in caplog.text
+    assert f"for API token {row.id} ({row.label!r}) of {SEED}" in caplog.text
     response = secured.delete(f"{API}/caches", headers={"Authorization": f"Bearer {read_only}"})
     assert response.status_code == 403
     assert "read/write" in response.json()["detail"]

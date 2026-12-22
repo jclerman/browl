@@ -58,7 +58,7 @@
                  hx-swap="innerHTML" hx-sync="this:replace">
           <kbd class="search-key" aria-hidden="true">/</kbd>
         </span>
-        <ul id="site-search-list" class="search-list" role="listbox" aria-label="Suggestions" hidden></ul>
+        <ul id="site-search-list" class="option-list" role="listbox" aria-label="Suggestions" hidden></ul>
         <span id="site-search-status" class="visually-hidden" role="status"></span>
         {# While the box searches with filters saved on the search page (P-43; `static/search.js`), which adds them to
            the form as hidden fields; it opens the search page with them checked, where they can be cleared. Not on the
@@ -135,6 +135,7 @@
   </main>
   {# Not deferred, so the search settings and a remembered "Scroll as one page" are applied before the page is first
      drawn. #}
+  <script src="{{ static_url('combobox.js') }}"></script>
   <script src="{{ static_url('search.js') }}"></script>
   <script src="{{ static_url('entity-page.js') }}"></script>
 </body>

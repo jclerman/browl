@@ -386,8 +386,23 @@ ontologies.
 
 ## Upgrading
 
-When no load is running, set both Deployments' images to the new release's ([Images](#images); if you build your
-own, build and push them first):
+1. **Back up first.** A new release can upgrade the database that holds the users, API tokens, sign-outs and job state
+   (`state.sqlite3`, on the `browl-data` volume) as it starts, and an older browl then refuses to open it. So going back
+   to the old release needs a backup made before the upgrade.
+   - When no load is running, scale the `browl` Deployment to 0, so that the files are consistent, and wait until its pod
+     is gone. The site is down from then until the upgrade is done.
+   - Back up the `browl-data` and `browl-fuseki` volumes, with your cluster's volume snapshots or backup tool, and check
+     that both backups are complete. They belong together: the job state on `browl-data` names the store on
+     `browl-fuseki`. Store them as secrets ([Manifests](#manifests), Notes). The other two volumes need no backup.
+   - To go back, restore both volumes and set the images back to the old release's, with the Deployment scaled to 0
+     meanwhile. Setting the images back isn't enough.
+2. **Read the release notes** on the [Releases page](https://github.com/jclerman/browl/releases).
+3. **Upgrade**, as below, then scale the `browl` Deployment back to 1.
+
+**Up to 0.3.0**, the database had an earlier form. A later release upgrades it, and 0.3.0 can't open it afterwards.
+
+To upgrade, set both Deployments' images to the new release's ([Images](#images); if you build your own, build and push
+them first):
 
 ```sh
 kubectl set image deploy/browl fuseki=ghcr.io/jclerman/browl-fuseki:0.3.0 app=ghcr.io/jclerman/browl:0.3.0
@@ -406,7 +421,8 @@ The `Recreate` strategy stops each old pod before its replacement starts. As wit
 ## Logs
 
 ```sh
-kubectl logs deploy/browl -c app        # the app: each load's stages, and errors
+# The app: each load's stages, changes to users and API tokens, and any errors
+kubectl logs deploy/browl -c app
 kubectl logs deploy/browl -c fuseki
 kubectl logs deploy/browl-sandbox
 ```

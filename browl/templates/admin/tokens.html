@@ -1,9 +1,13 @@
 {% extends "base.html" %}
 {% from "times.html" import time_element %}
-{# The user's own API tokens (DESIGN.md §2.11), and for an admin the service tokens too: a new one shown once, then the
-   list, each with Revoke, which asks first (`static/confirm.js`); without JS (U-17), the form posts at once. #}
+{# The user's own API tokens (DESIGN.md §2.11), or for an admin everyone's: a new one shown once, then the list, each
+   that the viewer controls with Revoke, which asks first (`static/confirm.js`); without JS (U-17), the form posts at
+   once. #}
+{% macro address(email) %}{{ addresses.get(email, email) }}{% endmacro %}
+{% macro issued_by(token) %}{% if token.issuer != token.owner %} <span class="note">issued by {{ address(token.issuer) }}</span>{% endif %}{% endmacro %}
 {% block head %}<script src="{{ static_url('confirm.js') }}" defer></script>
-<script src="{{ static_url('sort.js') }}" defer></script>{% endblock %}
+<script src="{{ static_url('sort.js') }}" defer></script>
+<script src="{{ static_url('user-picker.js') }}" defer></script>{% endblock %}
 {% block title %}API tokens{% endblock %}
 {% block content %}
 {% set current = "tokens_page" %}{% include "admin/_nav.html" %}
@@ -11,9 +15,14 @@
 <p>A token lets a program use the <a href="{{ api_docs }}">JSON API</a>'s routes that need one, sent as
   <code>Authorization: Bearer</code> and the token. Yours work while you have access, until you revoke them. A
   read-only token can use the routes that read; a read/write one, which only an admin can have, can also use the API's
-  admin routes, which report and clear browl's caches.
-  {%- if is_admin %} Service tokens are for programs that belong to no one: they belong to the site, so they work until
-  an admin revokes them, and every admin sees them here.{% endif %}</p>
+  admin routes, which manage users and their tokens, and report and clear browl's caches.</p>
+{% if is_admin %}
+<p>You see everyone's tokens here. You can create and revoke your own, those of users who aren't admins, and service
+  tokens, which are for programs that belong to no one, and work until an admin revokes them. Another admin's tokens can
+  only be revoked by that admin.</p>
+{% else %}
+<p>An admin can also create tokens for you, and revoke yours.</p>
+{% endif %}
 {% if auth_disabled %}
 <p class="note">Sign-in is off (<code>AUTH_DISABLED</code>), so the API needs no token.</p>
 {% endif %}
@@ -23,7 +32,8 @@
 {% if created %}
 <div class="new-token" role="status">
   {% set token, row = created %}
-  <p><strong>Your new {% if row.owner is none %}service {% endif %}token</strong>, “{{ row.label }}” ({{ type_labels[row.type] }}). Copy it now: it isn't shown again.</p>
+  <p><strong>{% if row.owner is none %}Your new service token{% elif row.owner == viewer %}Your new token{% else %}New token for {{ address(row.owner) }}{% endif %}</strong>, “{{ row.label }}” ({{ type_labels[row.type] }}). Copy it now: it isn't shown again.
+    {%- if row.owner is not none and row.owner != viewer %} Send it to them privately, as anyone who has it can use it.{% endif %}</p>
   <p><code class="token" dir="ltr">{{ token }}</code></p>
 </div>
 {% endif %}
@@ -32,28 +42,33 @@
 <table class="listing">
   <thead><tr><th scope="col" data-sort="text">Label</th>{% if is_admin %}<th scope="col" data-sort="text">Owner</th>{% endif %}<th scope="col" data-sort="text">Type</th><th scope="col" data-sort="time" aria-sort="descending">Created</th><th scope="col" data-sort="time">Last used</th><th scope="col"><span class="visually-hidden">Revoke</span></th></tr></thead>
   <tbody>
-    {% for token in tokens %}
-    {% set service = token.owner is none %}
+    {% for listed in tokens %}
+    {% set token = listed.token %}
+    {% set mine = token.owner == viewer %}
+    {# Whose it is, for Revoke's question and name: labels repeat between owners. #}
+    {% set whose = "service token" if token.owner is none else ("your token" if mine else address(token.owner) ~ "'s token") %}
     <tr>
-      <td>{{ token.label }}</td>
+      <td>{{ token.label }}{% if not is_admin %}{{ issued_by(token) }}{% endif %}</td>
       {% if is_admin %}
-      <td>{% if service %}<span class="service-badge">Service token</span> <span class="note">issued by {{ token.issuer }}</span>{% else %}You{% endif %}</td>
+      <td>{% if token.owner is none %}<span class="service-badge">Service token</span>{% elif mine %}You{% else %}{{ address(token.owner) }}{% endif %}{{ issued_by(token) }}</td>
       {% endif %}
       <td>{{ type_labels[token.type] }}</td>
       <td>{{ time_element(token.created_at) }}</td>
       <td>{% if token.last_used_at %}{{ time_element(token.last_used_at) }}{% else %}<span class="note">Never</span>{% endif %}</td>
       <td>
-        <form method="post" action="{{ url_for('revoke_token').path }}" data-confirm="Revoke the {{ 'service ' if service }}token “{{ token.label }}”? Programs using it lose access at once.">
+        {%- if listed.revocable %}
+        <form method="post" action="{{ url_for('revoke_token').path }}" data-confirm="Revoke {{ 'the ' if token.owner is none }}{{ whose }} “{{ token.label }}”? Programs using it lose access at once.">
           <input type="hidden" name="id" value="{{ token.id }}">
-          <button type="submit" class="button danger" aria-label="Revoke {{ 'service token ' if service }}{{ token.label }}">Revoke</button>
+          <button type="submit" class="button danger" aria-label="Revoke {{ whose }} {{ token.label }}">Revoke</button>
         </form>
+        {% endif -%}
       </td>
     </tr>
     {% endfor %}
   </tbody>
 </table>
 {% elif not error %}
-<p class="note">{{ "You have no tokens, and there are no service tokens." if is_admin else "You have no tokens." }}</p>
+<p class="note">{{ "There are no tokens." if is_admin else "You have no tokens." }}</p>
 {% endif %}
 <h2>Create a token</h2>
 <form class="add-form" method="post" action="{{ url_for('create_token').path }}">
@@ -61,8 +76,24 @@
   {% if is_admin %}
   <fieldset class="token-choices">
     <legend>Whose, and which type</legend>
+    {# One must be chosen. "A user's" is never checked while it's disabled: browsers would send no choice at all. #}
     {% for value, label in choices.items() %}
-    <label><input type="radio" name="choice" value="{{ value }}"{% if value == entered.choice %} checked{% endif %}> {{ label }}</label>
+    {% set state = "disabled" if value == "user" and not users else ("checked" if value == entered.choice) %}
+    <label><input type="radio" name="choice" required value="{{ value }}" {{ state }}> {{ label }}</label>
+    {% if value == "user" %}
+    {# Shown only while the choice above it is chosen (the stylesheet), and ignored otherwise. #}
+    <div class="token-owner">
+      {% if users %}
+      <label for="token-owner">Which user</label>
+      <select id="token-owner" name="owner"{% if error %} aria-describedby="tokens-error"{% endif %}>
+        <option value="">Choose a user</option>
+        {% for user in users %}<option{% if user == entered.owner %} selected{% endif %}>{{ user }}</option>{% endfor %}
+      </select>
+      {% elif not error %}
+      <span class="note">There are no users who aren't admins. Add them on the <a href="{{ url_for('users_page').path }}">Users</a> page.</span>
+      {% endif %}
+    </div>
+    {% endif %}
     {% endfor %}
   </fieldset>
   {% endif %}

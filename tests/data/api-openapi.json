@@ -819,6 +819,66 @@
         "title": "CommonMatch",
         "type": "object"
       },
+      "CreatedToken": {
+        "description": "A user's new API token, with the token itself, which isn't given again.",
+        "properties": {
+          "created_at": {
+            "description": "When it was created.",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "description": "Its number, by which it's revoked. No other token ever has it.",
+            "exclusiveMinimum": 0.0,
+            "title": "Id",
+            "type": "integer"
+          },
+          "issuer": {
+            "description": "The email address of who created it: the user, or an admin. In lower case, and a Gmail address without dots before the `@`.",
+            "title": "Issuer",
+            "type": "string"
+          },
+          "label": {
+            "description": "Its name, unique among the user's.",
+            "title": "Label",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When a request last used it, to within a minute; null if none has.",
+            "title": "Last Used At"
+          },
+          "token": {
+            "description": "The token, to send as `Authorization: Bearer` and it.",
+            "title": "Token",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/TokenType",
+            "description": "What it may be used for; a user's is always `read-only`."
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "type",
+          "issuer",
+          "created_at",
+          "last_used_at",
+          "token"
+        ],
+        "title": "CreatedToken",
+        "type": "object"
+      },
       "DataAllValuesFrom": {
         "description": "A universal restriction on a data property (`only`).",
         "properties": {
@@ -2110,6 +2170,21 @@
         "title": "EquivalentObjectProperties",
         "type": "object"
       },
+      "ErrorMessage": {
+        "description": "Why a request was refused.",
+        "properties": {
+          "detail": {
+            "description": "The reason.",
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "ErrorMessage",
+        "type": "object"
+      },
       "FacetRestriction": {
         "description": "A constraining facet and its value, in a datatype restriction.",
         "properties": {
@@ -3222,6 +3297,44 @@
           "manchester"
         ],
         "title": "NegativeObjectPropertyAssertion",
+        "type": "object"
+      },
+      "NewToken": {
+        "additionalProperties": false,
+        "description": "A token to create for a user, which is always read-only.",
+        "properties": {
+          "email": {
+            "description": "The user's email address.",
+            "title": "Email",
+            "type": "string"
+          },
+          "label": {
+            "description": "Its name, which none of the user's other tokens may have.",
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "label"
+        ],
+        "title": "NewToken",
+        "type": "object"
+      },
+      "NewUser": {
+        "additionalProperties": false,
+        "description": "A user to add. They aren't an admin: only the site's Users page makes one.",
+        "properties": {
+          "email": {
+            "description": "The email address of their Google account.",
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "NewUser",
         "type": "object"
       },
       "ObjectAllValuesFrom": {
@@ -4924,6 +5037,15 @@
         "title": "SymmetricObjectProperty",
         "type": "object"
       },
+      "TokenType": {
+        "description": "What an API token lets a request do at most, as `api_token.type` stores it; its owner's role limits it too.",
+        "enum": [
+          "read-only",
+          "read-write"
+        ],
+        "title": "TokenType",
+        "type": "string"
+      },
       "TransitiveObjectProperty": {
         "description": "An object property is transitive.",
         "properties": {
@@ -5088,15 +5210,84 @@
         "title": "UsagePage",
         "type": "object"
       },
+      "User": {
+        "description": "A user who isn't an admin.",
+        "properties": {
+          "added_at": {
+            "description": "When they were added.",
+            "format": "date-time",
+            "title": "Added At",
+            "type": "string"
+          },
+          "email": {
+            "description": "Their email address, as it was added, in lower case.",
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "added_at"
+        ],
+        "title": "User",
+        "type": "object"
+      },
+      "UserToken": {
+        "description": "A user's API token, without the token itself, which only the response that creates it has.",
+        "properties": {
+          "created_at": {
+            "description": "When it was created.",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "description": "Its number, by which it's revoked. No other token ever has it.",
+            "exclusiveMinimum": 0.0,
+            "title": "Id",
+            "type": "integer"
+          },
+          "issuer": {
+            "description": "The email address of who created it: the user, or an admin. In lower case, and a Gmail address without dots before the `@`.",
+            "title": "Issuer",
+            "type": "string"
+          },
+          "label": {
+            "description": "Its name, unique among the user's.",
+            "title": "Label",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When a request last used it, to within a minute; null if none has.",
+            "title": "Last Used At"
+          },
+          "type": {
+            "$ref": "#/components/schemas/TokenType",
+            "description": "What it may be used for; a user's is always `read-only`."
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "type",
+          "issuer",
+          "created_at",
+          "last_used_at"
+        ],
+        "title": "UserToken",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
-          "ctx": {
-            "title": "Context",
-            "type": "object"
-          },
-          "input": {
-            "title": "Input"
-          },
           "loc": {
             "items": {
               "anyOf": [
@@ -5131,14 +5322,14 @@
     },
     "securitySchemes": {
       "HTTPBearer": {
-        "description": "An API token, which its owner, or an admin for a service, creates on the API tokens page.",
+        "description": "An API token, which its owner, or an admin for a user or a service, creates on the API tokens page.",
         "scheme": "bearer",
         "type": "http"
       }
     }
   },
   "info": {
-    "description": "Read-only JSON of what browl's pages show, admin routes that report and clear its caches, and the public downloads of the ontology's files and entities' RDF. Routes but the public ones need an API token, which its owner, or an admin for a service, creates on the API tokens page, sent as `Authorization: Bearer \u2026`; the admin routes, a read/write one.",
+    "description": "Read-only JSON of what browl's pages show, admin routes that manage users and their API tokens and report and clear browl's caches, and the public downloads of the ontology's files and entities' RDF. Routes but the public ones need an API token, which its owner, or an admin for a user or a service, creates on the API tokens page, sent as `Authorization: Bearer \u2026`; the admin routes, a read/write one.",
     "title": "browl JSON API",
     "version": "VERSION"
   },
@@ -6222,6 +6413,540 @@
         "summary": "Tree Roots",
         "tags": [
           "Ontology"
+        ]
+      }
+    },
+    "/_browl/api/v1/users": {
+      "delete": {
+        "description": "Remove a user, whose access ends at once, and delete their API tokens. Admins only.",
+        "operationId": "remove_api_user__browl_api_v1_users_delete",
+        "parameters": [
+          {
+            "description": "The user's email address, with any `+` written `%2B`.",
+            "in": "query",
+            "name": "email",
+            "required": true,
+            "schema": {
+              "description": "The user's email address, with any `+` written `%2B`.",
+              "title": "Email",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "No API token or session, or a token that isn't valid"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "Not an admin's read/write token or session, or a session's request from another site"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "The address isn't a user's: it has no access, or it's an admin's"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove Api User",
+        "tags": [
+          "Admin"
+        ]
+      },
+      "get": {
+        "description": "Return the users who aren't admins, by email address. Admins only.\n\nAdmins aren't listed: the API can't add, change or remove one.",
+        "operationId": "users__browl_api_v1_users_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/User"
+                  },
+                  "title": "Response Users  Browl Api V1 Users Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "No API token or session, or a token that isn't valid"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "Not an admin's read/write token or session, or a session's request from another site"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Users",
+        "tags": [
+          "Admin"
+        ]
+      },
+      "post": {
+        "description": "Add a user by the email address of their Google account. Admins only.\n\nThey can read the API at once: by signing in and creating a token, or with one created for them here.",
+        "operationId": "add_api_user__browl_api_v1_users_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewUser"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "No API token or session, or a token that isn't valid"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "Not an admin's read/write token or session, or a session's request from another site"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "The address has access already, as a user or an admin"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add Api User",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/_browl/api/v1/users/tokens": {
+      "delete": {
+        "description": "Revoke a user's API token, which stops working at once. Admins only.",
+        "operationId": "revoke_user_token__browl_api_v1_users_tokens_delete",
+        "parameters": [
+          {
+            "description": "The token's number.",
+            "in": "query",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The token's number.",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "No API token or session, or a token that isn't valid"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "Not an admin's read/write token or session, or a session's request from another site"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "No user has a token with that number; an admin or a service may"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "Sign-in is off (`AUTH_DISABLED`), so there are no tokens"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Revoke User Token",
+        "tags": [
+          "Admin"
+        ]
+      },
+      "get": {
+        "description": "Return a user's API tokens, newest first, without the tokens themselves. Admins only.",
+        "operationId": "user_tokens__browl_api_v1_users_tokens_get",
+        "parameters": [
+          {
+            "description": "The user's email address, with any `+` written `%2B`.",
+            "in": "query",
+            "name": "email",
+            "required": true,
+            "schema": {
+              "description": "The user's email address, with any `+` written `%2B`.",
+              "title": "Email",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/UserToken"
+                  },
+                  "title": "Response User Tokens  Browl Api V1 Users Tokens Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "No API token or session, or a token that isn't valid"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "Not an admin's read/write token or session, or a session's request from another site"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "The address isn't a user's: it has no access, or it's an admin's"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "Sign-in is off (`AUTH_DISABLED`), so there are no tokens"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "User Tokens",
+        "tags": [
+          "Admin"
+        ]
+      },
+      "post": {
+        "description": "Create a read-only API token for a user, and return it, this once. Admins only.\n\nThe token is the user's: they see it on their API tokens page and can revoke it, and it's deleted when they're\nremoved.",
+        "operationId": "create_user_token__browl_api_v1_users_tokens_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedToken"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "No API token or session, or a token that isn't valid"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "Not an admin's read/write token or session, or a session's request from another site"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "The address isn't a user's: it has no access, or it's an admin's"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "The user has a token with that label, or holds 100, the most allowed; or sign-in is off (`AUTH_DISABLED`)"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create User Token",
+        "tags": [
+          "Admin"
         ]
       }
     },

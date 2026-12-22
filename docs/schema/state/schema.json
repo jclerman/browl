@@ -266,7 +266,7 @@
           "name": "added_by",
           "type": "TEXT",
           "nullable": true,
-          "comment": "The email address of the admin who added them, as they signed in; NULL if added with AUTH_DISABLED, or before P-23."
+          "comment": "The email address of the admin who added them, as they signed in, or canonical if they used an API token; NULL if added with AUTH_DISABLED, or before P-23."
         }
       ],
       "indexes": [
@@ -332,7 +332,7 @@
     {
       "name": "api_token",
       "type": "table",
-      "comment": "The JSON API's tokens (DESIGN.md 2.11, P-33, P-72), managed on the API tokens page: a request's token is valid while its row is here and its owner has a role, or it's a service token, which has no owner. Only each token's digest is kept, never the token.",
+      "comment": "The JSON API's tokens (DESIGN.md 2.11, P-33, P-72, P-73), managed on the API tokens page: a request's token is valid while its row is here and its owner has a role, or it's a service token, which has no owner. Only each token's digest is kept, never the token.",
       "columns": [
         {
           "name": "id",
@@ -356,7 +356,7 @@
           "name": "issuer",
           "type": "TEXT",
           "nullable": false,
-          "comment": "The email address of who created it, in its canonical form: its owner, or for a service token, the admin who issued it."
+          "comment": "The email address of who created it, in its canonical form: its owner, or the admin who created it for a user or a service."
         },
         {
           "name": "type",

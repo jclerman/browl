@@ -23,10 +23,10 @@ from browl.enums import Role, TokenType
 
 
 class _AddressError(Exception):
-    """An address can't be added or changed.
+    """What was asked can't be done to an address, or to its account or tokens.
 
     Attributes:
-        email: The address, as it's listed.
+        email: The address, as it's listed, or if it may not be, as it was given.
     """
 
     def __init__(self, email: str) -> None:
@@ -41,6 +41,14 @@ class SeedAdminError(_AddressError):
 
 class AlreadyListedError(_AddressError):
     """An address can't be added, as it's in the `account` table already."""
+
+
+class NotAUserError(_AddressError):
+    """An address isn't a plain user's, one who isn't an admin, so what's only for those can't be done to it."""
+
+
+class OwnerIsAdminError(NotAUserError):
+    """An address is an admin's, who alone controls their account's tokens."""
 
 
 class NotAllowedError(Exception):
@@ -77,8 +85,8 @@ class ListedAccount:
         email: Their email address as it was added, lowercased.
         role: Their role.
         added_at: When they were added.
-        added_by: The address of the admin who added them, as they signed in; None if no one was signed in, with
-            `AUTH_DISABLED`.
+        added_by: The address of the admin who added them: as they signed in, or canonical, if with an API token. None
+            if no one was signed in, with `AUTH_DISABLED`.
     """
 
     email: str
@@ -184,6 +192,22 @@ class AccountStore(StateStore):
             ).fetchall()
         return [ListedAccount(*row) for key, *row in rows if key not in self._seeds]
 
+    def users(self) -> list[ListedAccount]:
+        """Return the plain users, those who aren't admins, by email address.
+
+        Raises:
+            sqlite3.Error: The database couldn't be read.
+        """
+        return [account for account in self.listed() if account.role is Role.USER]
+
+    def addresses(self, listed: Iterable[ListedAccount]) -> dict[str, str]:
+        """Return the address each account with a role is listed by, by its canonical address.
+
+        Args:
+            listed: Those in the `account` table (`listed`), which the seed admins are added to.
+        """
+        return {canonical_email(account.email): account.email for account in listed} | self._seeds
+
     @contextmanager
     def _change(self, email: str, by: str | None) -> Iterator[tuple[sqlite3.Connection, str]]:
         """Run the block, which changes an address's row, in a transaction, given its connection and the row's key.
@@ -237,6 +261,10 @@ class AccountStore(StateStore):
                 (key, email, role, at.isoformat(), by),
             )
 
+    def add_user(self, email: str, by: str | None, at: datetime) -> None:
+        """Add an email address as a plain user: `add`, for the API, which can't give anyone another role."""
+        self.add(email, Role.USER, by, at)
+
     def set_role(self, email: str, role: Role, by: str | None) -> bool:
         """Change the role of an address in the `account` table, returning whether it was there.
 
@@ -256,8 +284,8 @@ class AccountStore(StateStore):
     def remove(self, email: str, by: str | None) -> bool:
         """Remove an address from the `account` table, and delete its own API tokens, returning whether it was there.
 
-        Both in one transaction (`_settle_tokens`). Service tokens have no owner, so those an admin issued stay. `by` is
-        as for `add`, and may be the address itself.
+        Both in one transaction (`_settle_tokens`). The tokens an admin issued to others stay, as they aren't the
+        admin's. `by` is as for `add`, and may be the address itself.
 
         Raises:
             NotAllowedError: `by` isn't an admin.
@@ -265,8 +293,30 @@ class AccountStore(StateStore):
             sqlite3.Error: The database couldn't be written.
         """
         with self._change(email, by) as (connection, key):
-            cursor = connection.execute("DELETE FROM account WHERE email = ?", (key,))
-            self._settle_tokens(connection, key)
+            return self._delete(connection, key)
+
+    def remove_user(self, email: str, by: str | None) -> None:
+        """Remove a plain user, as `remove` does: for the API, which can't touch an admin's account.
+
+        Their role is checked in the transaction, so someone being made an admin meanwhile isn't removed.
+
+        Raises:
+            NotAllowedError: `by` isn't an admin.
+            NotAUserError: The address isn't a plain user's: it has no role, or it's an admin's.
+            sqlite3.Error: The database couldn't be written.
+        """
+        try:
+            with self._change(email, by) as (connection, key):
+                if self.role_in(connection, key) is not Role.USER:
+                    raise NotAUserError(email)
+                self._delete(connection, key)
+        except SeedAdminError as error:
+            raise OwnerIsAdminError(email) from error
+
+    def _delete(self, connection: sqlite3.Connection, key: str) -> bool:
+        """Delete an address's row, and with it its own tokens, returning whether it was there."""
+        cursor = connection.execute("DELETE FROM account WHERE email = ?", (key,))
+        self._settle_tokens(connection, key)
         return cursor.rowcount == 1
 
     def settle_tokens(self) -> int:

@@ -28,6 +28,7 @@ from browl import (
     imports,
     individuals,
     loading,
+    logs,
     lookup,
     pages,
     robot,
@@ -128,7 +129,7 @@ def create_app(
     stages: Mapping[JobStage, StageFunction] | None = None,
     usage_tables: bool | None = None,
 ) -> FastAPI:
-    """Build the application, loading the settings from the environment unless given.
+    """Build the application, loading the settings from the environment, and setting up logging, unless they're given.
 
     On startup the app makes its process undumpable on Linux (`browl.prctl.forbid_inspection`), starts its render
     workers (`app.state.renderer`, a `browl.render.RenderPool`; DESIGN.md §2.1), and waits until they're ready; it opens
@@ -159,6 +160,7 @@ def create_app(
         pydantic.ValidationError: A setting is missing or invalid.
     """
     if settings is None:
+        logs.configure()  # run by uvicorn, which leaves that to the app; tests give settings
         settings = load_settings()
 
     @asynccontextmanager

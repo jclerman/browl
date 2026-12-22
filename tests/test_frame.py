@@ -339,7 +339,7 @@ def test_button_classes(data_dir: Path) -> None:
         client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, SEED_ADMIN))
         same_site = {"Sec-Fetch-Site": "same-origin"}
         assert client.post("/_browl/admin/users", data={"email": "x@example.org"}, headers=same_site).is_redirect
-        tokens = client.post("/_browl/admin/tokens", data={"label": "laptop"}, headers=same_site)
+        tokens = client.post("/_browl/admin/tokens", data={"label": "laptop", "choice": "read-only"}, headers=same_site)
         assert tokens.status_code == 200
         pages = {
             "/_browl/search": client.get("/_browl/search").text,

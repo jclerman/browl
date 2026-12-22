@@ -1,10 +1,11 @@
 """The JSON API's tokens (DESIGN.md §2.11, API tokens): their store, who may use the API, and the page to manage them.
 
 On the API tokens page, under `/{RESERVED_PREFIX}/admin`, a user creates and revokes their own tokens, and an admin also
-the service tokens, which have no owner. A token is shown once, when it's created; the persistent database's `api_token`
-table keeps only its SHA-256 digest, with its owner's and its issuer's canonical emails
-(`browl.emails.canonical_email`), its type, a label, and when it was created and last used. A request with a token has
-the lesser of what the token's type allows and its owner's current role (`token_role`), checked on each request.
+those of users who aren't admins, and the service tokens, which have no owner (`controls`); `browl.api` has routes for
+the users' tokens. A token is shown once, when it's created; the persistent database's `api_token` table keeps only its
+SHA-256 digest, with its owner's and its issuer's canonical emails (`browl.emails.canonical_email`), its type, a label,
+and when it was created and last used. A request with a token has the lesser of what the token's type allows and its
+owner's current role (`token_role`), checked on each request.
 
 Only an admin ever has a read/write token (`browl.accounts.AccountStore._settle_tokens`).
 """
@@ -25,9 +26,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic.dataclasses import dataclass as validated_dataclass
 
-from browl.accounts import AccountStore, NotAllowedError, StateStore
-from browl.auth import require_role, sign_in_required
-from browl.emails import canonical_email
+from browl.accounts import AccountStore, NotAllowedError, NotAUserError, OwnerIsAdminError, StateStore
+from browl.auth import RoleNeededError, require_role, sign_in_required
+from browl.emails import canonical_email, parse_email
 from browl.enums import Role, TokenType
 from browl.pages import route_href, same_origin, templates
 from browl.settings import Settings
@@ -48,11 +49,11 @@ MAX_TOKEN_ID = 2**63 - 1
 """The largest token number the revoke form takes: SQLite's largest integer, past which a lookup would fail."""
 
 MAX_FORM_BYTES = 4096
-"""The largest request body the API tokens page's forms accept: a label or a token's number, with room to spare."""
+"""The largest request body the API tokens page's forms accept: an address and a label, with room to spare."""
 
 bearer = HTTPBearer(
     auto_error=False,
-    description="An API token, which its owner, or an admin for a service, creates on the API tokens page.",
+    description="An API token, which its owner, or an admin for a user or a service, creates on the API tokens page.",
 )
 """The API's `Authorization: Bearer …` header; absent or of another scheme, it's None, and a session may be used."""
 
@@ -66,11 +67,13 @@ class TokenChoice(StrEnum):
     Attributes:
         READ_ONLY: Their own, of that type.
         READ_WRITE: Their own, of that type.
+        USER: A user's, which is always read-only.
         SERVICE: A service token, which is always read-only.
     """
 
     READ_ONLY = TokenType.READ_ONLY
     READ_WRITE = TokenType.READ_WRITE
+    USER = "user"
     SERVICE = "service"
 
 
@@ -79,7 +82,8 @@ TYPE_LABELS = {TokenType.READ_ONLY: "Read-only", TokenType.READ_WRITE: "Read/wri
 
 CHOICE_LABELS = {
     TokenChoice.READ_ONLY: "Yours, read-only",
-    TokenChoice.READ_WRITE: "Yours, read/write: also for the API's admin routes, which report and clear the caches",
+    TokenChoice.READ_WRITE: "Yours, read/write: also for the API's admin routes, e.g. to manage users with a script",
+    TokenChoice.USER: "A user's, read-only: they see it on this page, and it stops working if they're removed",
     TokenChoice.SERVICE: "A service token, read-only: it belongs to the site, so it keeps working if you leave",
 }
 """The create form's choices, for an admin."""
@@ -108,9 +112,51 @@ class ApiToken:
     last_used_at: datetime | None
 
     def __str__(self) -> str:
-        """Name the token, for a log line, by its number and label, and whose it is."""
-        whose = f"of {self.owner}" if self.owner is not None else f"for a service, issued by {self.issuer}"
-        return f"API token {self.id} (“{self.label}”) {whose}"
+        """Name the token, for a log line, by its number and label, and whose it is.
+
+        The label is quoted as Python writes it, any quotes in it escaped, so it can't pass for the rest of the line.
+        """
+        whose = "for a service" if self.owner is None else f"of {self.owner}"
+        if self.owner != self.issuer:
+            whose += f", issued by {self.issuer}"
+        return f"API token {self.id} ({self.label!r}) {whose}"
+
+
+def controls(actor: str, actor_role: Role | None, owner: str | None, owner_role: Role | None) -> bool:
+    """Return whether an account may create and revoke the tokens of an owner: its own, a user's, or a service's.
+
+    The one place that decides it, for the pages and the API, from the roles both have at the time. An admin controls
+    everyone's tokens but the other admins'; anyone else with a role, only their own.
+
+    Args:
+        actor: The email address of the account asking, in any form.
+        actor_role: Its role.
+        owner: The owner's email address, likewise; None for service tokens.
+        owner_role: The owner's role; None for service tokens too.
+
+    Examples:
+        >>> user, admin = Role.USER, Role.ADMIN
+        >>> controls("a@x.org", user, "a@x.org", user), controls("a@x.org", user, "b@x.org", user)
+        (True, False)
+        >>> controls("a@x.org", admin, "b@x.org", user), controls("a@x.org", admin, "b@x.org", admin)
+        (True, False)
+    """
+    if owner is not None and canonical_email(owner) == canonical_email(actor):
+        return actor_role is not None
+    return actor_role is Role.ADMIN and owner_role is not Role.ADMIN
+
+
+@dataclass(frozen=True)
+class ListedToken:
+    """A token as the API tokens page lists it for a viewer.
+
+    Attributes:
+        token: Its row.
+        revocable: Whether the viewer may revoke it (`controls`).
+    """
+
+    token: ApiToken
+    revocable: bool
 
 
 def token_role(token: ApiToken, owner_role: Role | None) -> Role | None:
@@ -203,7 +249,38 @@ class TokenStore(StateStore):
             DuplicateLabelError: The owner has a token with that label.
             sqlite3.Error: The database couldn't be written.
         """
-        return self._insert(owner, owner, token_type, label, at)
+        # In one transaction, so a token can't outlive its owner's removal, or be read/write past their demotion.
+        with self._transaction() as connection:
+            role = self._check_control(connection, owner, owner)
+            if token_type is TokenType.READ_WRITE and role is not Role.ADMIN:
+                raise NotAllowedError(role)
+            return self._insert(connection, owner, owner, token_type, label, at)
+
+    def create_for(self, owner: str, issuer: str, label: str, at: datetime) -> tuple[str, ApiToken]:
+        """Create a plain user's token, always read-only, for an admin, returning it, which isn't stored, and its row.
+
+        Args:
+            owner: The user's email address, in any form.
+            issuer: The email address of the admin creating it, in any form.
+            label: Its label (`browl.token_labels.parse_label`).
+            at: When it's created.
+
+        Raises:
+            NotAllowedError: The issuer isn't an admin.
+            OwnerIsAdminError: The address is an admin's, the issuer's own included.
+            NotAUserError: The address has no role.
+            TooManyTokensError: The user holds `MAX_TOKENS` already.
+            DuplicateLabelError: The user has a token with that label.
+            sqlite3.Error: The database couldn't be written.
+        """
+        with self._transaction() as connection:
+            self._check_control(connection, issuer, None)  # as for service tokens: only an admin
+            role = self.accounts.role_in(connection, owner)
+            if role is Role.ADMIN:
+                raise OwnerIsAdminError(owner)
+            if role is None:
+                raise NotAUserError(owner)
+            return self._insert(connection, owner, issuer, TokenType.READ_ONLY, label, at)
 
     def issue(self, issuer: str, label: str, at: datetime) -> tuple[str, ApiToken]:
         """Issue a service token, read-only and with no owner, returning it, which isn't stored, and its row.
@@ -219,90 +296,147 @@ class TokenStore(StateStore):
             DuplicateLabelError: Another service token has that label.
             sqlite3.Error: The database couldn't be written.
         """
-        return self._insert(None, issuer, TokenType.READ_ONLY, label, at)
+        with self._transaction() as connection:
+            self._check_control(connection, issuer, None)
+            return self._insert(connection, None, issuer, TokenType.READ_ONLY, label, at)
 
+    def _check_control(self, connection: sqlite3.Connection, actor: str, owner: str | None) -> Role | None:
+        """Return an owner's role, once `controls` allows an account to create or revoke their tokens.
+
+        Every write calls it in its own transaction, so the roles it goes by are still so when the write is done.
+
+        Args:
+            connection: The transaction's connection.
+            actor: The email address of the account asking, in any form.
+            owner: The owner's, likewise; None for service tokens.
+
+        Raises:
+            OwnerIsAdminError: The account is an admin's, but the owner is another admin.
+            NotAllowedError: The account isn't an admin's, and the owner is someone else, or it has no role.
+        """
+        actor_role = self.accounts.role_in(connection, actor)
+        owner_role = None if owner is None else self.accounts.role_in(connection, owner)
+        if controls(actor, actor_role, owner, owner_role):
+            return owner_role
+        if owner is not None and actor_role is Role.ADMIN:
+            raise OwnerIsAdminError(owner)
+        raise NotAllowedError(actor_role)
+
+    @staticmethod
     def _insert(
-        self, owner: str | None, issuer: str, token_type: TokenType, label: str, at: datetime
+        connection: sqlite3.Connection, owner: str | None, issuer: str, token_type: TokenType, label: str, at: datetime
     ) -> tuple[str, ApiToken]:
+        """Insert a new token, which the caller has checked may be created, in the caller's transaction."""
         token = new_token()
         owner_key, issuer_key = None if owner is None else canonical_email(owner), canonical_email(issuer)
-        with self._transaction() as connection:
-            # In the transaction, so a token can't outlive its owner's removal, or be read/write past their demotion.
-            role = self.accounts.role_in(connection, issuer if owner is None else owner)
-            for_admins = owner is None or token_type is TokenType.READ_WRITE
-            if role is None or (for_admins and role is not Role.ADMIN):
-                raise NotAllowedError(role)
-            labels = {
-                each for (each,) in connection.execute("SELECT label FROM api_token WHERE owner IS ?", (owner_key,))
-            }
-            if len(labels) >= MAX_TOKENS:
-                raise TooManyTokensError(f"{owner or 'services'}: {len(labels)} tokens")
-            if label in labels:
-                raise DuplicateLabelError(label)
-            cursor = connection.execute(
-                "INSERT INTO api_token (digest, owner, issuer, type, label, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                (digest(token), owner_key, issuer_key, token_type, label, at.isoformat()),
-            )
+        labels = {each for (each,) in connection.execute("SELECT label FROM api_token WHERE owner IS ?", (owner_key,))}
+        if len(labels) >= MAX_TOKENS:
+            raise TooManyTokensError(f"{owner or 'services'}: {len(labels)} tokens")
+        if label in labels:
+            raise DuplicateLabelError(label)
+        cursor = connection.execute(
+            "INSERT INTO api_token (digest, owner, issuer, type, label, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (digest(token), owner_key, issuer_key, token_type, label, at.isoformat()),
+        )
         assert cursor.lastrowid is not None  # an INSERT's
         return token, ApiToken(cursor.lastrowid, owner_key, issuer_key, token_type, label, at, None)
 
-    def tokens(self, owner: str, with_services: bool = False) -> list[ApiToken]:
-        """Return an owner's tokens, and if asked, the service tokens too, newest first.
+    def visible_to(self, viewer: str) -> tuple[Role | None, list[ListedToken]]:
+        """Return an account's role, and the tokens it may see, newest first: an admin's all, anyone else's their own.
 
         Raises:
             sqlite3.Error: The database couldn't be read.
         """
-        return self._tokens("owner = ? OR (? AND owner IS NULL)", canonical_email(owner), with_services)
-
-    def service_tokens(self) -> list[ApiToken]:
-        """Return the service tokens, whoever issued them, newest first.
-
-        Raises:
-            sqlite3.Error: The database couldn't be read.
-        """
-        return self._tokens("owner IS NULL")
-
-    def _tokens(self, condition: str, *values: object) -> list[ApiToken]:
         with self._connect("ro") as connection:
-            rows = connection.execute(
-                f"SELECT {_COLUMNS} FROM api_token WHERE {condition} ORDER BY created_at DESC, id DESC", values
-            ).fetchall()
+            role = self.accounts.role_in(connection, viewer)
+            rows = self._tokens(connection, "? OR owner = ?", role is Role.ADMIN, canonical_email(viewer))
+            owner_roles = {
+                owner: self.accounts.role_in(connection, owner)
+                for owner in {row.owner for row in rows}
+                if owner is not None
+            }
+        return role, [
+            ListedToken(row, controls(viewer, role, row.owner, owner_roles.get(row.owner or ""))) for row in rows
+        ]
+
+    def users_tokens(self, user: str) -> list[ApiToken]:
+        """Return a plain user's tokens, newest first: for the API, which doesn't list an admin's.
+
+        Raises:
+            NotAUserError: The address isn't a plain user's: it has no role, or it's an admin's.
+            sqlite3.Error: The database couldn't be read.
+        """
+        with self._connect("ro") as connection:
+            if self.accounts.role_in(connection, user) is not Role.USER:
+                raise NotAUserError(user)
+            return self._tokens(connection, "owner = ?", canonical_email(user))
+
+    @staticmethod
+    def _tokens(connection: sqlite3.Connection, condition: str, *values: object) -> list[ApiToken]:
+        rows = connection.execute(
+            f"SELECT {_COLUMNS} FROM api_token WHERE {condition} ORDER BY created_at DESC, id DESC", values
+        ).fetchall()
         return [ApiToken(*row) for row in rows]
 
+    @classmethod
+    def _token(cls, connection: sqlite3.Connection, condition: str, value: object) -> ApiToken | None:
+        """Return the token that a condition on a unique column finds, if any."""
+        return next(iter(cls._tokens(connection, condition, value)), None)
+
     def issued_counts(self) -> Counter[str]:
-        """Return how many service tokens each admin issued, by canonical email address.
+        """Return how many tokens each account issued to others, services' and users', by canonical email address.
 
         Raises:
             sqlite3.Error: The database couldn't be read.
         """
-        return Counter(token.issuer for token in self.service_tokens())
+        with self._connect("ro") as connection:
+            return Counter(token.issuer for token in self._tokens(connection, "owner IS NOT issuer"))
 
     def revoke(self, by: str, token_id: int) -> ApiToken | None:
-        """Delete a token of an account's own, or for an admin, a service token, returning its row.
+        """Delete a token that an account controls (`controls`), returning its row.
 
-        None if the account has no such token to revoke, whether it's another's, a service token and the account isn't
-        an admin's, or there's none with that number: which of them isn't said, so no one learns of others' tokens.
+        None if there's none with that number, or the account isn't an admin's and the token isn't its own: which of
+        them isn't said, so no one learns of others' tokens.
 
         Args:
             by: The email address of the account revoking it, in any form.
             token_id: The token's number.
 
         Raises:
+            OwnerIsAdminError: The account is an admin's, and the token another admin's, which the account may see.
             sqlite3.Error: The database couldn't be written.
         """
         with self._transaction() as connection:
-            values = connection.execute(f"SELECT {_COLUMNS} FROM api_token WHERE id = ?", (token_id,)).fetchone()
-            if values is None:
+            row = self._token(connection, "id = ?", token_id)
+            if row is None:
                 return None
-            row = ApiToken(*values)
-            if row.owner is None:
-                allowed = self.accounts.role_in(connection, by) is Role.ADMIN
-            else:
-                allowed = row.owner == canonical_email(by)
-            if not allowed:
+            try:
+                self._check_control(connection, by, row.owner)
+            except NotAllowedError:
                 return None
-            connection.execute("DELETE FROM api_token WHERE id = ?", (token_id,))
+            self._delete(connection, row)
         return row
+
+    def revoke_users_token(self, by: str, token_id: int) -> ApiToken | None:
+        """Delete a plain user's token, for an admin, returning its row: for the API, which can't revoke any other.
+
+        None if there's none with that number, or it's an admin's, `by`'s own included, or a service token.
+
+        Raises:
+            NotAllowedError: `by` isn't an admin.
+            sqlite3.Error: The database couldn't be written.
+        """
+        with self._transaction() as connection:
+            self._check_control(connection, by, None)  # as for service tokens: only an admin
+            row = self._token(connection, "id = ?", token_id)
+            if row is None or row.owner is None or self.accounts.role_in(connection, row.owner) is not Role.USER:
+                return None
+            self._delete(connection, row)
+        return row
+
+    @staticmethod
+    def _delete(connection: sqlite3.Connection, token: ApiToken) -> None:
+        connection.execute("DELETE FROM api_token WHERE id = ?", (token.id,))
 
     def find(self, token: str) -> tuple[ApiToken, Role] | None:
         """Return the row of a token, by its digest, and the role a request with it acts in (`token_role`).
@@ -313,12 +447,9 @@ class TokenStore(StateStore):
             sqlite3.Error: The database couldn't be read.
         """
         with self._connect("ro") as connection:
-            values = connection.execute(
-                f"SELECT {_COLUMNS} FROM api_token WHERE digest = ?", (digest(token),)
-            ).fetchone()
-            if values is None:
+            row = self._token(connection, "digest = ?", digest(token))
+            if row is None:
                 return None
-            row = ApiToken(*values)
             role = token_role(row, None if row.owner is None else self.accounts.role_in(connection, row.owner))
         return None if role is None else (row, role)
 
@@ -376,6 +507,17 @@ def requester(request: Request) -> str:
         return str(token)
     user: str | None = getattr(request.state, "user", None)
     return user or "no one signed in (AUTH_DISABLED)"
+
+
+def acting_account(request: Request) -> str | None:
+    """Return the email address of the account an API request acts for: its token's owner's, else who's signed in.
+
+    None if there's none: with `AUTH_DISABLED` and no session. Never a service token's on an admin route, as those are
+    read-only.
+    """
+    token: ApiToken | None = getattr(request.state, "api_token", None)
+    user: str | None = request.state.user if token is None else token.owner
+    return user
 
 
 async def require_api_access(
@@ -465,7 +607,8 @@ class _Form:
     """What the create form holds, kept when it's shown again with an error."""
 
     label: str = ""
-    choice: TokenChoice = TokenChoice.READ_ONLY
+    choice: TokenChoice | None = TokenChoice.READ_ONLY
+    owner: str = ""
 
 
 async def _tokens_page(
@@ -475,28 +618,42 @@ async def _tokens_page(
     entered: _Form = _Form(),
     status_code: int = status.HTTP_200_OK,
 ) -> HTMLResponse:
-    """Return the API tokens page: the user's own tokens, and for an admin, the service tokens too, newest first.
+    """Return the API tokens page: the user's own tokens, or for an admin, everyone's, newest first.
 
+    The page is for the role the user has as the tokens are read, which may have changed since the request arrived.
     With `AUTH_DISABLED`, it says that the API needs no token, and lists none.
+
+    Raises:
+        RoleNeededError: The user has no role any more.
     """
     settings: Settings = request.app.state.settings
     store: TokenStore = request.app.state.api_tokens
     user: str | None = None if settings.auth_disabled else request.state.user
-    is_admin = request.state.role is Role.ADMIN
-    rows: list[ApiToken] = []
+    rows: list[ListedToken] = []
+    addresses: dict[str, str] = {}
+    users: list[str] = []
     if user is not None:
         try:
-            rows = await asyncio.to_thread(store.tokens, user, is_admin)
+            request.state.role, rows = await asyncio.to_thread(store.visible_to, user)
+            listed = await asyncio.to_thread(store.accounts.listed)
+            addresses = store.accounts.addresses(listed)
+            if request.state.role is Role.ADMIN:
+                users = [account.email for account in listed if account.role is Role.USER]
         except sqlite3.Error:
             logger.exception("Couldn't read the API tokens from %s", store.path)
             error = " ".join(filter(None, [error, "The tokens couldn't be read."]))
             status_code = max(status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        if request.state.role is None:
+            raise RoleNeededError
     return templates.TemplateResponse(
         request,
         "admin/tokens.html",
         {
             "tokens": rows,
-            "is_admin": is_admin,
+            "viewer": None if user is None else canonical_email(user),
+            "addresses": addresses,
+            "users": users,
+            "is_admin": request.state.role is Role.ADMIN,
             "auth_disabled": settings.auth_disabled,
             "error": error,
             "created": created,
@@ -513,66 +670,97 @@ async def _tokens_page(
 
 @router.get("/tokens", response_class=HTMLResponse)
 async def tokens_page(request: Request) -> HTMLResponse:
-    """List the user's API tokens, and an admin's service tokens, with a form to create one (§2.11)."""
+    """List the user's API tokens, or for an admin, everyone's, with a form to create one (§2.11)."""
     return await _tokens_page(request)
 
 
 @router.post("/tokens", response_class=HTMLResponse, dependencies=[Depends(same_origin)])
 async def create_token(
-    request: Request, label: Annotated[str, Form()] = "", choice: Annotated[TokenChoice, Form()] = TokenChoice.READ_ONLY
+    request: Request,
+    label: Annotated[str, Form()] = "",
+    choice: Annotated[TokenChoice | None, Form()] = None,
+    owner: Annotated[str, Form()] = "",
 ) -> Response:
-    """Create an API token for the user signed in, or for a service, and show it, once, above the list.
+    """Create an API token for the user signed in, another user or a service, and show it, once, above the list.
 
-    The page isn't a redirect, as the token is shown only in this response. Only an admin may choose anything but
-    read-only (`TokenStore`). With `AUTH_DISABLED`, none is made: the API needs none, and a token needs an issuer.
+    The page isn't a redirect, as the token is shown only in this response. An admin must choose what it is to be; only
+    they may choose anything but read-only (`TokenStore`), so anyone else's form has no choice. An `owner` counts only
+    with the choice of a user's: with another, the page hides it. With `AUTH_DISABLED`, none is made: the API needs
+    none, and a token needs an issuer.
     """
     settings: Settings = request.app.state.settings
     user: str | None = request.state.user
 
     async def refuse(message: str, status_code: int) -> Response:
-        return await _tokens_page(request, message, entered=_Form(label, choice), status_code=status_code)
+        return await _tokens_page(request, message, entered=_Form(label, choice, owner), status_code=status_code)
 
     if settings.auth_disabled or user is None:
         message = "Sign-in is off (AUTH_DISABLED), so no token can be created; the API needs none."
         return await refuse(message, status.HTTP_409_CONFLICT)
+    if choice is None:
+        if request.state.role is Role.ADMIN:
+            return await refuse("Choose whose token it is, and which type.", status.HTTP_422_UNPROCESSABLE_CONTENT)
+        choice = TokenChoice.READ_ONLY
     try:
         text = parse_label(label)
     except ValueError:
         message = f"Enter a label of up to {MAX_LABEL_CHARS} characters, without control characters."
         return await refuse(message, status.HTTP_422_UNPROCESSABLE_CONTENT)
+    address = owner.strip()
+    if choice is TokenChoice.USER:
+        try:
+            address = parse_email(address)
+        except ValueError:
+            message = f"“{address}” isn't an email address." if address else "Choose the user it's for."
+            return await refuse(message, status.HTTP_422_UNPROCESSABLE_CONTENT)
     store: TokenStore = request.app.state.api_tokens
     now = datetime.now(UTC)
     try:
-        if choice is TokenChoice.SERVICE:
-            token, row = await asyncio.to_thread(store.issue, user, text, now)
-        else:
-            token, row = await asyncio.to_thread(store.create, user, text, TokenType(choice.value), now)
+        match choice:
+            case TokenChoice.SERVICE:
+                token, row = await asyncio.to_thread(store.issue, user, text, now)
+            case TokenChoice.USER:
+                token, row = await asyncio.to_thread(store.create_for, address, user, text, now)
+            case TokenChoice.READ_ONLY | TokenChoice.READ_WRITE:
+                token, row = await asyncio.to_thread(store.create, user, text, TokenType(choice.value), now)
     except NotAllowedError:
         message = "Your account may not create that kind of token: only an admin's may."
         return await refuse(message, status.HTTP_403_FORBIDDEN)
+    except OwnerIsAdminError:
+        message = f"{address} is an admin, and only they can create their tokens."
+        return await refuse(message, status.HTTP_403_FORBIDDEN)
+    except NotAUserError:
+        message = f"{address} isn't a user. Add them on the Users page first."
+        return await refuse(message, status.HTTP_404_NOT_FOUND)
     except DuplicateLabelError:
-        whose = "There's a service token" if choice is TokenChoice.SERVICE else "You have a token"
-        message = f"{whose} labeled “{text}” already: choose another label, or revoke that one first."
+        whose = {TokenChoice.SERVICE: "There's a service token", TokenChoice.USER: f"{address} has a token"}
+        message = (
+            f"{whose.get(choice, 'You have a token')} labeled “{text}” already: choose another label, or revoke that"
+            " one first."
+        )
         return await refuse(message, status.HTTP_409_CONFLICT)
     except TooManyTokensError:
-        whose = "There are" if choice is TokenChoice.SERVICE else "You hold"
-        what = "service tokens" if choice is TokenChoice.SERVICE else "tokens"
-        message = f"{whose} {MAX_TOKENS} {what}, the most allowed: revoke one first."
+        held = {
+            TokenChoice.SERVICE: f"There are {MAX_TOKENS} service tokens",
+            TokenChoice.USER: f"{address} holds {MAX_TOKENS} tokens",
+        }
+        message = f"{held.get(choice, f'You hold {MAX_TOKENS} tokens')}, the most allowed: revoke one first."
         return await refuse(message, status.HTTP_409_CONFLICT)
     except sqlite3.Error:
         logger.exception("Couldn't add an API token to %s", store.path)
         message = "Couldn't create the token: the database couldn't be written."
         return await refuse(message, status.HTTP_500_INTERNAL_SERVER_ERROR)
-    logger.info("%s created by %s: %s", row, user, choice)
+    logger.info("%s created by %s: %s", row, user, row.type)
     return await _tokens_page(request, created=(token, row))
 
 
 @router.post("/tokens/revoke", response_class=HTMLResponse, dependencies=[Depends(same_origin)])
 async def revoke_token(request: Request, token_id: Annotated[int, Form(alias="id", ge=1, le=MAX_TOKEN_ID)]) -> Response:
-    """Revoke one of the user's own tokens, or for an admin, a service token, then show the list.
+    """Revoke a token the user controls (`controls`), then show the list.
 
-    Any other number gets one 404, whoever asks and whatever it is, one already revoked included (`TokenStore.revoke`).
-    So does every number with `AUTH_DISABLED`, when no one has tokens.
+    Another admin's gets an admin 403, as they can see it. Any other number gets one 404, whoever asks and whatever it
+    is, one already revoked included (`TokenStore.revoke`). So does every number with `AUTH_DISABLED`, when no one has
+    tokens.
     """
     settings: Settings = request.app.state.settings
     user: str | None = request.state.user
@@ -581,6 +769,9 @@ async def revoke_token(request: Request, token_id: Annotated[int, Form(alias="id
     if not settings.auth_disabled and user is not None:
         try:
             revoked = await asyncio.to_thread(store.revoke, user, token_id)
+        except OwnerIsAdminError as error:
+            message = f"That token is {error.email}'s, who is an admin, so only they can revoke it."
+            return await _tokens_page(request, message, status_code=status.HTTP_403_FORBIDDEN)
         except sqlite3.Error:
             logger.exception("Couldn't revoke an API token in %s", store.path)
             message = "Couldn't revoke the token: the database couldn't be written."
