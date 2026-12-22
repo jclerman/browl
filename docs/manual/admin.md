@@ -1,6 +1,6 @@
 # Administering browl
 
-For admins: loading the ontology browl serves, and managing who else is an admin. Everything here is under the admin
+For admins: loading the ontology browl serves, and managing who else has access. Everything here is under the admin
 pages, `/_browl/admin/` on your site, linked as **Admin** in the navigation bar (on a narrow screen, under its Browse
 menu).
 
@@ -11,15 +11,16 @@ menu).
 - [Following a load](#following-a-load)
 - [Imports](#imports)
 - [When a load fails](#when-a-load-fails)
-- [Managing admins](#managing-admins)
+- [Managing users](#managing-users)
 - [The JSON API and its tokens](#the-json-api-and-its-tokens)
 - [The API docs](#the-api-docs)
 
 ## Signing in
 
-Choose **Admin sign-in** in the navigation bar and sign in with Google. If your browser is signed in to several Google
+Choose **Sign in** in the navigation bar and sign in with Google. If your browser is signed in to several Google
 accounts, Google asks which; choose the one your operator or another admin listed. A signed-in account that isn't an
-admin's is refused the admin pages.
+admin's is refused the admin pages. A user who isn't an admin has just the [API tokens](#the-json-api-and-its-tokens)
+page, which signing in opens.
 
 A sign-in lasts 12 hours. **Sign out** in the navigation bar ends your sign-ins on every device.
 
@@ -126,16 +127,32 @@ upload the previous ontology to restore it. The common reasons:
 | An import the reasoner found but browl didn't | See [Imports](#imports) |
 | Interrupted by restart, or by shutdown | The server restarted during the load. Upload again |
 
-## Managing admins
+## Managing users
 
-The **Admins** page lists the admins:
+Anyone can browse the site without an account. The **Users** page lists the people who can do more, each with a role:
 
-- **Seed admins**, set by the operator (`SEED_ADMINS`). They can't be removed here.
-- **Admins added here**, with who added them and when.
+- A **User** can read the JSON API, and create read-only tokens for it ([below](#the-json-api-and-its-tokens)). They see
+  no admin pages.
+- An **Admin** can do everything: load ontologies, manage users, and create tokens of every kind.
 
-To add one, enter their Google account's email address. Addresses match whatever their case, and Gmail addresses
-whatever dots they have before the `@`. To remove one, choose **Remove**. Removing yourself takes effect at once: the
-admin pages refuse you from your next request.
+**Seed admins**, set by the operator (`SEED_ADMINS`), come first; they can't be changed here. The others are listed with
+who added them and when.
+
+- **To add someone**, enter their Google account's email address, and tick **Make them an admin** if they should be one.
+  They can sign in at once. Addresses match whatever their case, and Gmail addresses whatever dots they have before the
+  `@`. Someone already listed can't be added again; change their role instead.
+- **To change someone's role**, choose **Make admin** or **Make user** on their row. It takes effect at once. Someone who
+  is no longer an admin keeps their API tokens, but their read/write ones become read-only, and stay so even if you make
+  them an admin again.
+- **To remove someone**, choose **Remove**. Their access ends at once, and their API tokens are deleted: adding them back
+  doesn't bring the tokens back.
+
+Service tokens an admin issued keep working when they stop being an admin or are removed. The page tells you how many
+they issued before you confirm. If they may have kept a copy of one, revoke it on the **API tokens** page, and issue
+another.
+
+If you give up your own admin role, or remove yourself, the admin pages refuse you from your next request, and only
+another admin can undo it.
 
 ## The JSON API and its tokens
 
@@ -151,16 +168,16 @@ CURIE or IRI (`matched_by`).
 
 `info` (browl's version), `ontology` (the home page's data, with the ontology's downloads) and the docs are public, as
 are the downloads themselves, under `/_browl/download/` ([Downloading the ontology](user.md#downloading-the-ontology)),
-which the docs list too. The other routes need an API token, sent as `Authorization: Bearer` and the token, or an admin
-signed in (so the docs' **Try it out** works for you):
+which the docs list too. The other routes need an API token, sent as `Authorization: Bearer` and the token, or a user
+or admin signed in (so the docs' **Try it out** works for you):
 
 ```sh
 curl -H "Authorization: Bearer browl_…" "https://your.site/_browl/api/v1/entity?iri=http://purl.obolibrary.org/obo/UBERON_0000948"
 ```
 
-Two routes are for admins only. `DELETE /_browl/api/v1/caches` changes state: a page's axioms that failed to render
-twice, or ran out of memory once, aren't rendered again until the next load, and say they can't be shown; this route
-forgets those failures, and clears the page cache, so they're tried afresh:
+Two routes are for admins only, and need a read/write token. `DELETE /_browl/api/v1/caches` changes state: a page's
+axioms that failed to render twice, or ran out of memory once, aren't rendered again until the next load, and say they
+can't be shown; this route forgets those failures, and clears the page cache, so they're tried afresh:
 
 ```sh
 curl -X DELETE -H "Authorization: Bearer browl_…" "https://your.site/_browl/api/v1/caches"
@@ -175,16 +192,36 @@ bytes, or null if `0`) and how many they take (`bytes`), the most one page takes
 page wasn't kept as larger than that (`rejected`; each request counts), and its largest page's bytes (`largest`, null if
 it's empty). A load, or the `DELETE` above, empties the page cache and sets its counts to 0.
 
-On the **API tokens** page, give a token a label and choose **Create**. A token is `browl_` and a random UUID, such as
-`browl_0b6c8f3e-6f1a-4c5d-9e2b-7a4d1c3e5f60`. It's shown once, then: copy it at once.
-browl keeps only a digest of it, so can't show it again; create another if you lose it. The page lists your tokens,
-with when each was created and last used; **Revoke** one to stop it working at once. A token works only while its
-owner is an admin: removing an admin deletes their tokens, so adding them back doesn't bring the tokens back, and so
-does dropping a seed admin from `SEED_ADMINS`, at the next start. Each admin sees and revokes only their own.
+Tokens are created on the **API tokens** page, by every user for themselves. Each has a type, which the page shows:
 
-![The API tokens page just after creating a token labelled notebook: the new token, browl_ and a UUID, in a box saying to copy it now as it isn't shown again, above the list of tokens and the form to create another](screenshots/admin-tokens-created.png)
+- **Read-only** tokens can use all the routes but the two for admins.
+- **Read/write** tokens can use those two as well: they report and clear browl's caches. Only an admin can have one.
 
-![The API tokens page listing two tokens, ci and notebook, each created today, never used, with a Revoke button](screenshots/admin-tokens.png)
+An admin chooses what a new token is:
+
+- **Yours, read-only**, the default.
+- **Yours, read/write**, for a script of your own that uses the admin routes.
+- **A service token**, for a program that belongs to no one, such as an indexer. It's always read-only. It belongs to the
+  site, not to you, so it keeps working if you leave. Every admin sees the service tokens, marked so and with who issued
+  each, and can revoke them.
+
+Give the token a label and choose **Create**. You can't have two tokens with the same label, nor can there be two service
+tokens with one; once you revoke a token, its label is free again. A token is `browl_` and a random UUID, such as
+`browl_0b6c8f3e-6f1a-4c5d-9e2b-7a4d1c3e5f60`. It's shown once, then: copy it at once. browl keeps only a digest of it,
+so can't show it again; create another if you lose it.
+
+The page lists your tokens and the service tokens, with when each was created and last used; **Revoke** one to stop it
+working at once. You don't see other users' own tokens; to end those, remove the user ([above](#managing-users)). When
+the operator drops a seed admin from `SEED_ADMINS`, the next start treats their tokens in the same way: they're deleted,
+or if the Users page lists them as a user, made read-only.
+
+After upgrading from a version without types, the tokens there were are read/write, so scripts that use them keep
+working. If a script only reads, replace its token with a read-only one. Where you had given several tokens one label, all
+but one now have a number after it.
+
+![The API tokens page just after creating a token labelled notebook: the new token, browl_ and a UUID, in a box saying it's read-only and to copy it now as it isn't shown again, above the list of tokens and the form to create another](screenshots/admin-tokens-created.png)
+
+![The API tokens page listing three tokens, each with its owner and type, created today, never used, with a Revoke button: indexer, a service token issued by admin@example.org, read-only; ci, yours, read/write; and notebook, yours, read-only](screenshots/admin-tokens.png)
 
 While a load runs, or no ontology is loaded, the API answers 503, with `Retry-After` while a load runs.
 

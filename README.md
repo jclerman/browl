@@ -53,8 +53,9 @@ For admins and programs:
   [HermiT](https://github.com/owlcs/hermit-reasoner) reasoner. The ontology's imports are fetched and served beside
   it. A status page follows each load stage by stage; small ontologies load in seconds, and NCBITaxon (3 million
   classes) in about 8½ minutes.
-- **Sign-in with Google** for admins, who manage the list of admins in the UI.
-- **A JSON API** serving what the pages show, with interactive docs, and API tokens that admins create and revoke.
+- **Sign-in with Google** for admins, who manage the users and their roles in the UI, and for users of the API.
+- **A JSON API** serving what the pages show, with interactive docs, and API tokens that users create and revoke,
+  read-only or, for admins, read/write.
 
 ## Screenshots
 

@@ -34,8 +34,8 @@ User's. Each one is marked **v1** or **Later**.
 | Persona | Who they are |
 | --- | --- |
 | **User** | Anyone browsing the ontology. Anonymous; no sign-in. |
-| **API user** | A technical consumer: a person or a program that reads the ontology through the JSON API. Given access by an admin; can't change anything on the site but their own API tokens. _(P-72)_ |
-| **Admin** | Signs in to load or replace the ontology, choose reasoning, and manage who else is an admin. |
+| **API user** | A technical consumer: a person or a program that reads the ontology through the JSON API. Given access by an admin; can't change anything on the site but their own API tokens. In browl's pages and code, this is the role **User** (`browl.enums.Role.USER`), the one everyone an admin adds has unless they're made an admin. _(P-72)_ |
+| **Admin** | Signs in to load or replace the ontology, choose reasoning, and manage who else has access, and as what. |
 | **Operator** | Deploys and configures the service: base URL, limits, authentication, storage. |
 
 ### 1.2 User requirements
@@ -97,7 +97,7 @@ User's. Each one is marked **v1** or **Later**.
 | **U-40** · An inferred parent or axiom has a "Why?" link that shows its explanation: the asserted axioms that entail it, in Manchester syntax. | Later |
 | **U-41** · Each class page can list similar classes, ranked by similarity computed from the ontology's structure (graph embeddings of its axioms and hierarchies), at least as an option alongside any similarity from label text. | Later |
 | **U-42** · The main content of the pages is also available as JSON from a read-only API: an entity's header, annotations, logical axioms, direct parents and children, and Usage, plus search and the ontology's metadata. It returns the same data the pages show, from the same functions (see [2.13](#213-url-space-for-the-services-own-pages)). | v1 |
-| **U-59** · An API user can call every read-only route of the API (U-42), but no admin route. They sign in with Google, and create and revoke their own API tokens. _(P-72)_ | v1 |
+| **U-59** · An API user can call every read-only route of the API (U-42), but no admin route. They sign in with Google, and create and revoke their own API tokens, which are read-only. _(P-72)_ | v1 |
 | **U-56** · The hierarchy trees and the hierarchy column can hide deprecated entities (U-46), at a visitor's choice. _(P-39 left it Later)_ | Later |
 | **U-57** · Search can be filtered by deprecation (U-46): only current entities, or only deprecated ones. The search index holds the flag in its keys (2.6, rule 8), so the filter needs no join. _(P-39's review)_ | Later |
 | **U-43** · Ontology diff: show how two versions of an ontology differ, with each change in its local graph context. A new area of work, with its own requirements and open questions in [ONTOLOGY-DIFF.md](ONTOLOGY-DIFF.md). | Later |
@@ -112,13 +112,13 @@ User's. Each one is marked **v1** or **Later**.
 | **A-4** · Uploading replaces the current ontology. One ontology is served at a time. _(Q14)_ | v1 |
 | **A-5** · The upload page shows the current stage: uploading, reasoning, loading, pre-caching, ready. _(Q7b)_ | v1 |
 | **A-6** · If a stage fails, the upload page says which stage failed and why. For a reasoner failure caused by a limit, it says which limit (time or memory) was hit, where possible. _(Q7)_ | v1 |
-| **A-7** · Admins can add and remove admin email addresses. The seed admins (O-6) can't be removed through the UI. _(Q16a)_ | v1 |
+| **A-7** · Admins can add and remove admins by email address, and make a user an admin, or an admin a user, in place. The seed admins (O-6) can't be changed or removed through the UI. _(Q16a; P-72)_ | v1 |
 | **A-8** · Detailed logs for each stage, inline or on a linked page. _(Q7b)_ | Later |
 | **A-10** · An admin can cancel a running load, rebuild or background build (such as P-27c's usage table), e.g. if it's taking too long. A cancelled load leaves the ontology being served as it was. | v1 |
 | **A-11** · An admin can change, for the served ontology, the name properties and their order, the language ranking, which annotation properties search indexes, which of them are prose (U-50) and which it searches by default (U-47), choosing from the properties and languages the ontology has. The change applies without reloading the ontology, while the site keeps serving the current pages until it's ready. _(P-44)_ | v1 |
-| **A-14** · Admins can add and remove API users by email address. Removing one ends their access, and their tokens', at once. _(P-72)_ | v1 |
-| **A-15** · Admins can issue read-only API tokens to services, which have no account to sign in with, and any admin can see and revoke them. An admin's own tokens are read-only too, unless they choose admin access. _(P-72)_ | v1 |
-| **A-16** · An admin, or a script with an admin's API token, can add an API user and create a read-only token for them, so they needn't sign in to get one. The token is the user's: they can see and revoke it, and it ends with their access. _(P-73)_ | Later |
+| **A-14** · Admins can add and remove users who aren't admins (§1.1's API users) by email address, in the same list. Removing one ends their access, and their tokens', at once. _(P-72)_ | v1 |
+| **A-15** · Admins can issue read-only service tokens, for services, which have no account to sign in with, and any admin can see and revoke them. An admin's own tokens are read-only too, unless they choose read/write, which only an admin can have. Wherever a token is listed, its type is shown. _(P-72)_ | v1 |
+| **A-16** · An admin, or a script with an admin's read/write API token, can add an API user and create a read-only token for them, so they needn't sign in to get one. The token is the user's: they can see and revoke it, and it ends with their access. _(P-73)_ | Later |
 | **A-9** · Several ontologies loaded and ready to serve. Whether one or many are served at a time is to be decided. _(Q14)_ | Later |
 
 ### 1.4 Operator requirements
@@ -322,7 +322,7 @@ containers' own file systems hold only what's lost harmlessly (last row).
 | --- | --- | --- | --- | --- |
 | Job state: generation numbers, the latest job's stage, reason, imports, triple counts, the ontology file's prefixes, and the SHA-256 of each file kept to download | `DATA_DIR/state.sqlite3` (`/data`) | `data` volume | app | Authoritative. Lost, the site shows no ontology until an admin uploads again; Fuseki's store is then orphaned, and replaced by the next load (2.4) |
 | Job lock (`flock`) | `DATA_DIR/job.lock` | `data` volume | app | No; recreated |
-| Admins added in the UI (`admin` table, [2.11](#211-authentication-and-admins)) | `DATA_DIR/state.sqlite3` | `data` volume | app | Authoritative. Lost, only the seed admins remain, and must add the others again (P-23) |
+| Users added in the UI, and their roles (`account` table, [2.11](#211-authentication-and-admins)) | `DATA_DIR/state.sqlite3` | `data` volume | app | Authoritative. Lost, only the seed admins remain, and must add the others again (P-23, P-72) |
 | When each account last signed out (`sign_out` table, [2.11](#211-authentication-and-admins)) | `DATA_DIR/state.sqlite3` | `data` volume | app | Authoritative. Lost, sessions signed out in the last 12 hours, on other devices or copied, work again until they expire |
 | The key that signs session cookies ([2.11](#211-authentication-and-admins)) | `DATA_DIR/session.key` | `data` volume | app | No: made again at the next start. Lost, everyone signed in is signed out; emptied or cut short, startup fails until it's deleted |
 | Derived database: whole-ontology data and the ontology's `meta` row ([2.5](#25-derived-data-pre-caching)) | `DATA_DIR/derived/{generation}.sqlite3` | `data` volume | app | No: rebuilt from Fuseki's store. Lost, the next start rebuilds it, with the site on "loading" meanwhile (2.4) |
@@ -476,7 +476,7 @@ reach a lookup (P-5).
 One background job at a time, run in the app process. Its state (stage, start time, error) is stored in SQLite, so every
 server worker reports it consistently. _(Q7b, Q14a)_ It's kept in `DATA_DIR/state.sqlite3`, a persistent database
 separate from the derived one, which records its schema version and migrates forward from it (its tables are in
-[`SCHEMA.md`](SCHEMA.md)); the `admin` table ([2.11](#211-authentication-and-admins)) goes there too. Each job gets the
+[`SCHEMA.md`](SCHEMA.md)); the `account` table ([2.11](#211-authentication-and-admins)) goes there too. Each job gets the
 next generation number, and the database also records the generation of the last job that reached ready. No job
 survives a restart: at startup, a job recorded as running is marked failed ("interrupted by restart"). Startup also
 records the download hashes of a load stored before they were (Downloads, Hashes). The upload handler starts the job
@@ -2557,7 +2557,7 @@ Every page has the same frame (U-27, U-28, U-29):
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────┐
-│ <ontology name> [ Search… ]  Classes  Object props ◐☼☾ Admin sign-in │  navigation bar
+│ <ontology name> [ Search… ]  Classes  Object props       ◐☼☾ Sign in │  navigation bar
 │                  Data props  Annotation props      hosted with browl │
 ├──────────────────────────────────────────────────────────────────────┤
 │  CLASS  Heart                                                        │  page header
@@ -2594,10 +2594,10 @@ Every page has the same frame (U-27, U-28, U-29):
     schema's and the hook's build keys, so the derived database is rebuilt once, with no migration.
 - The full search page with type and property filters (U-10) is reached from the search box, by "All results…" or
   Enter (below, Search).
-- An admin link appears only for signed-in admins: the base template shows it when `request.state.is_admin` is true,
-  which `browl.auth.AdminMark` sets (2.11). At the bar's end is a small "Admin sign-in" link, which leads to the upload
-  page once signed in; a signed-in user gets "Sign out" in its place. With `AUTH_DISABLED`, everyone is an admin, and
-  the bar has neither.
+- The bar has one link by role (`browl.pages.frame_context`), from `request.state.role`, which `browl.auth.RoleMark`
+  sets (2.11): "Admin" for a signed-in admin, to the upload page; "API tokens" for a user who isn't an admin, to their
+  only page. At the bar's end is a small "Sign in" link; once signed in, "Sign out" is in its place. With
+  `AUTH_DISABLED`, everyone is an admin, and the bar has neither.
   Pages have no footer: an entity page, filling the window, has no room for one.
 - _(#274)_ Before the sign-in or sign-out link, a small **theme switch**: automatic (the browser's setting), light or
   dark, a segmented control (`.segmented`, unrelated to the switches below): three icons in a pill (a half-filled
@@ -3175,9 +3175,9 @@ can't fill the cache. The tab is the one the page shows, not the query's `tab`, 
 Usage tab's `page` (2.8); `panel only` is whether the response is a tab panel alone (`panel=1`, 2.9). A Usage tab
 showing "Preparing…" (its count over T before the usage table is ready, P-27c) isn't cached, as it changes once the
 table is ready. _(Q13)_ Including the generation number in the key means a reload invalidates entries in every worker
-without coordination. Pages differ by user: an admin's have the navigation bar's admin link, and a signed-in user's
-"Sign out" in place of "Admin sign-in" (2.9). So the cache must hold pages without the frame's per-user part and add it
-after the lookup, or else key on whether the user is signed in and whether they're an admin (from P-14a's and P-22's
+without coordination. Pages differ by user: the navigation bar's link depends on their role, and a signed-in user has
+"Sign out" in place of "Sign in" (2.9). So the cache must hold pages without the frame's per-user part and add it
+after the lookup, or else key on whether the user is signed in and their role (from P-14a's and P-22's
 reviews). If search pages and fragments (2.9, Search) are cached, key them on the query as `search_page._params` gives
 it, plus `suggest`, not on the raw URL: their `type` and `property` filters are repeated parameters, which it gives each
 once, in a fixed order, so reordered URLs share an entry (from P-20's review). The cache stores rendered pages, not
@@ -3193,8 +3193,8 @@ page from the cache or renders and keeps it:
   hash route's path and fragment) and whether it has the hash-IRI script and `noindex`; the tab shown, the page of a
   paged tab shown, and whether it's a panel alone; the frame's ontology link (`request.state.ontology_link`), as
   `PageFrame` reads it before the route reads the job state, so a load can become ready between the two; whether the
-  user is signed in and whether they're an admin, the frame's only per-user parts (`pages.frame_role`, which
-  `frame_context` uses too), which is simpler than adding the frame after the lookup; and the root path. Hash-IRI pages
+  user is signed in and their role, if any, the frame's only per-user parts (`pages.frame_role`, which `frame_context`
+  uses too), which is simpler than adding the frame after the lookup; and the root path. Hash-IRI pages
   are cached like the rest, as their script's attributes come from the key's path.
 - **What's kept:** a 200's body and its headers (`Content-Type`, and a panel's `X-Robots-Tag`). The headers
   `PageFrame` adds, such as the Content-Security-Policy, are added to a cached page as to any.
@@ -3247,25 +3247,14 @@ record, in case a page is ever cached in a bad state (2.13).
 - Google sign-in via OpenID Connect (Authlib); the session is a signed cookie. Only routes under
   `/{RESERVED_PREFIX}/admin` require it, and the JSON API's non-public routes, which also take an API token. _(Q16;
   P-33)_
-- An admin is a signed-in user whose verified email is in the seed list (from configuration) or in the `admin` table in
-  a persistent SQLite file. Seed admins can't be removed in the UI. Whole-domain rules are not supported. _(Q16a)_
+- A signed-in account's role is found by its verified email: an admin's if it's in the seed list (from configuration),
+  else the one in the `account` table in a persistent SQLite file, if any. Seed admins can't be changed or removed in
+  the UI. Whole-domain rules are not supported. _(Q16a; P-72)_
 - Email addresses are shown lowercased, as configured, added or signed in with, but compared in one canonical form
   (`browl.admins.canonical_email`): lowercased, and for `gmail.com` without the dots in the local part, which Gmail
-  ignores, so `J.Doe@gmail.com` and `jdoe@gmail.com` are one admin. The `admin` and `sign_out` tables are keyed by
-  it; `admin` also keeps the address as added, to show. Gmail's other equivalences (`+` tags, `googlemail.com`)
+  ignores, so `J.Doe@gmail.com` and `jdoe@gmail.com` are one account. The `account` and `sign_out` tables are keyed
+  by it; `account` also keeps the address as added, to show. Gmail's other equivalences (`+` tags, `googlemail.com`)
   aren't applied. _(P-23)_
-- API tokens _(P-33)_: an admin creates and revokes their own on the admin pages. A token is shown once, when created;
-  the persistent SQLite file keeps only its SHA-256 digest, with its owner's canonical email, a label, and when it was
-  created and last used. A request's token is valid while it's unrevoked and its owner is an admin, checked on each
-  request. Removing an admin deletes their tokens, in the same transaction, so re-adding them doesn't revive one; a seed
-  admin dropped from the settings, who can't be removed in the UI, has theirs deleted at the next startup
-  (`TokenStore.remove_orphans`). One function, `browl.api_tokens.has_api_access`, decides who may use the API
-  ([2.13](#213-url-space-for-the-services-own-pages), JSON API), for a token's owner and a signed-in session alike; P-72
-  widens it from admins to API users (below, Proposed: API users). A token is `browl_` +
-  `str(uuid.uuid4())`, whose 122 random bits come from `os.urandom`; the prefix makes a leaked one recognizable, and a
-  bearer value not of that form is refused (401) without a lookup. Revoking deletes its row. An admin holds at most
-  `MAX_TOKENS` (100). Its last use is recorded to within a minute (`LAST_USED_STEP`), so a busy client writes the
-  database at most once a minute. _(P-33)_
 - `AUTH_DISABLED=true` turns authentication off for development. It logs a prominent warning at startup and is never the
   default. _(Q16)_ `browl demo` (#241) sets it too, which O-7 allows: the demo enables it explicitly, in a Compose
   project of its own with none of a deployment's settings, and listens on `127.0.0.1` only (2.12). Anyone who can reach
@@ -3275,7 +3264,21 @@ record, in case a page is ever cached in a bad state (2.13).
   (`TrustedHostMiddleware`, outermost), so a site whose domain re-resolves to this machine (DNS rebinding) can't
   reach it as same-origin.
 
-How it works (P-22, `browl.auth`):
+**Roles** (`browl.enums.Role`; U-59, A-7, A-14; P-72), each with all the access of the one before:
+
+| Role | Who | Access |
+| --- | --- | --- |
+| Anonymous | Anyone, and an account with no role | Pages, downloads, entities' RDF, and the API's public routes |
+| User | An account an admin added: the API user of [1.1](#11-personas). A service's token has this access too | Also the routes marked API in [2.13](#213-url-space-for-the-services-own-pages), and, signed in, the API tokens page for their own tokens |
+| Admin | A seed admin, or an account added as an admin, or made one | Everything, including the routes marked Admin and every other admin page |
+
+An account has one role by construction: the `account` table has a row for each, with a role column. One method,
+`browl.admins.AccountStore.role_in`, decides an account's role, seed admins' included, on the connection it's given, so
+a write that depends on a role checks it in its own transaction. Admin routes keep their guards (`require_admin`,
+`require_admin_access`); only the API routes and the tokens page admit users who aren't admins. A test goes through
+every route of the app, and fails for one that a user can reach and that isn't on its list of those they may.
+
+How sign-in works (P-22, `browl.auth`):
 
 - **Sign-in** (`admin/sign-in?next=…`) redirects to Google with the scope `openid email` and `prompt=select_account`, so
   someone signed in to Google with the wrong account can pick another. Google returns to `admin/oidc-callback`, whose
@@ -3283,9 +3286,11 @@ How it works (P-22, `browl.auth`):
   scheme or host; it's the redirect URI each operator registers with their OAuth client
   ([`AUTHENTICATION.md`](AUTHENTICATION.md)). Authlib checks the state and the ID token's signature, issuer, audience
   and nonce. The token's email must be verified; it's lowercased, and the browser returns to `next`, which must be a
-  path of this app (no open redirect), else to the upload page. Authlib keeps only the latest sign-in's state, so an
-  admin already signed in who reaches the callback again (a second sign-in tab, or Back) goes straight to `next` rather
-  than to "Sign-in failed". The routes are in `browl.auth`, beside the admin routes' guard.
+  path of this app (no open redirect), else to the upload page for an admin, or the API tokens page for anyone else, which
+  tells an account with no role that it has none. Someone already signed in whose account has a role goes straight there,
+  or to `next`, from the sign-in route, and from the callback too if they reach it again (a second sign-in tab, or
+  Back), as Authlib keeps only the latest sign-in's state. The refusal pages' link to sign in with another account
+  asks Google all the same (`?switch=1`). The routes are in `browl.auth`, beside the admin routes' guard.
 - **Token exchanges are capped**: anyone can send the browser's half of a sign-in, and each callback with a code makes
   browl call Google's token endpoint. So the callback makes at most `TOKEN_EXCHANGES_PER_MINUTE` (30) in any minute,
   across the app, counted in memory (one worker); past that it answers 429 with `Retry-After`, without calling Google.
@@ -3297,91 +3302,101 @@ How it works (P-22, `browl.auth`):
   next start. A stored key shorter than the 43 characters browl makes (e.g. a file emptied by `touch`, or a truncated
   restore) fails startup with an error saying to delete it: anyone can sign a session with an empty key, and failing,
   rather than making a new key, brings the damaged file to the operator's notice, when other files may be damaged too.
-- **Each request** is marked by `AdminMark`: `request.state.user` is the signed-in email, and `request.state.is_admin`
-  whether it's an admin's, from the seed list and the `admin` table. Every request with a session reads the database
-  once (`browl.admins.AdminStore`), seed admins' too: the `admin` table and the account's sign-out time (below), in one
-  query, so removing an admin (P-23) or signing out elsewhere takes effect at once. Requests with no session cost no
-  read. The database is opened read-only, so a missing file isn't created; if it can't be read, the error is logged and
-  the user counts as signed in but not an admin, so pages are still served.
-- **Admin routes** depend on `require_admin`. Someone not signed in is redirected (303) to sign in and back, on a GET;
-  an htmx request, such as the status poll after the session expired, gets 401 with `HX-Refresh`, so the page reloads
-  and its GET is redirected; any other request gets 401. A signed-in user who isn't an admin gets 403, and an htmx
-  request 403 with `HX-Refresh`, so the status poll of an admin removed meanwhile reloads to the refusal rather than
-  polling on. The admin routes' pages and API docs are all covered; sign-in, the callback and sign-out are not.
+- **Each request** is marked by `RoleMark`: `request.state.user` is the signed-in email, and `request.state.role` its
+  role, None if it has none. Every request with a session reads the database once (`browl.admins.AccountStore`), seed
+  admins' too, for the role and the account's sign-out time (below), so changing a role, removing an account or signing
+  out elsewhere takes effect at once. Requests with no session cost no read. The database is opened read-only, so a
+  missing file isn't created; if it can't be read, the error is logged and the user counts as signed in with no role,
+  so pages are still served.
+- **Admin routes** depend on `require_admin`, and the API tokens page on `require_role`. Someone not signed in is
+  redirected (303) to sign in and back, on a GET; an htmx request, such as the status poll after the session expired,
+  gets 401 with `HX-Refresh`, so the page reloads and its GET is redirected; any other request gets 401. A signed-in
+  account without the role gets 403, and an htmx request 403 with `HX-Refresh`, so the status poll of an admin removed
+  meanwhile reloads to the refusal rather than polling on. The pages take no API token: a request with one gets JSON
+  instead of the redirect, 403 if the token is valid, else 401. The admin routes' pages and API docs are all covered;
+  sign-in, the callback and sign-out are not.
 - **Sign-out** (`admin/sign-out`) is a POST, refused from another site's page like the upload (`Sec-Fetch-Site`), so
   another site can't sign you out; it clears the session and goes to the ontology's home page, or the search page if
   the ontology has none (the site's root has a page only if an entity's IRI maps there). It also stores the time for
-  the account in the `sign_out` table, beside `admin`, so it covers every account, admin or not. `AdminMark` then
+  the account in the `sign_out` table, beside `account`, so it covers every account, with a role or not. `RoleMark` then
   clears any session for that account that started at or before it: signing out ends the account's sessions on every
   device, and a copied cookie stops working. If the time can't be stored, the error is logged, and only this browser
   is signed out. The table holds a row for each account that has ever signed out.
 
-The admins page (P-23, `browl.admins_page`, `admin/admins`) delivers A-7:
+The **users page** (P-23, P-72; `browl.users_page`, `admin/users`) delivers A-7 and A-14:
 
-- **It lists** the seed admins first, as configured, then the admins in the `admin` table, as added, with when and by
-  whom. An address in both, e.g. added here and later seeded, is listed once, as a seed admin; its row stays, so
-  dropping it from `SEED_ADMINS` leaves it an admin who can be removed here. With `AUTH_DISABLED`, the page works and
-  says the list takes effect once sign-in is on.
-- **Adding** checks an address only loosely (no spaces or control characters, one `@`, a dot in the domain); Google
-  checks the rest at sign-in. A seed admin's address, or one already listed, in any form, is refused.
-- **Removing** asks first (`static/confirm.js`), more starkly on your own row: removing yourself refuses you the admin
-  pages from your next request. Seed admins can't be removed. Without JS, Remove posts at once. The page is a plain
-  form post and a redirect, not htmx, so a refusal or error shows as a page like any other.
-- Both are POSTs refused from another site's page (`Sec-Fetch-Site`), like the upload. FastAPI parses a form's body
+- **It lists** everyone with a role, and their role, User or Admin: the seed admins first, as configured, then the
+  accounts in the `account` table, as added, with when and by whom. An address in both, e.g. added here and later
+  seeded, is listed once, as a seed admin; its row stays, so dropping it from `SEED_ADMINS` leaves it the role the row
+  gives. With `AUTH_DISABLED`, the page works and says the list takes effect once sign-in is on.
+- **Adding** gives the role User unless "Make them an admin" is ticked. It checks an address only loosely (no spaces or
+  control characters, one `@`, a dot in the domain); Google checks the rest at sign-in. A seed admin's address, or one
+  already listed, in any form and with either role, is refused, with a message that points to changing the role.
+- **Changing a role** is done in place, by a button on the row. Making a user an admin doesn't ask first; making an admin
+  a user does. Their tokens stay, but read-only (below, Only an admin has a read/write token).
+- **Removing** asks first (`static/confirm.js`). An account's own tokens are deleted in the same transaction, so adding
+  it back doesn't revive one.
+- Giving up your own role, or removing yourself, asks more starkly, as only another admin can undo it: it refuses you
+  the admin pages from your next request. An admin may have kept a copy of the service tokens they issued, which go on
+  working, so the question that comes before making an admin a user, or removing anyone, says how many they issued, if
+  any.
+- Seed admins can't be changed or removed. Without JS, the buttons post at once. The page is a plain form post and a
+  redirect, not htmx, so a refusal or error shows as a page like any other.
+- All are POSTs refused from another site's page (`Sec-Fetch-Site`), like the upload. FastAPI parses a form's body
   before the routes' dependencies run, so before the admin and cross-site checks; so the router caps it (FastAPI's
   `max_body_size` and `form_limits`), whoever sends it.
-- The admin pages link to each other (Upload · Status · Admins) above their titles; the navigation bar's Admin link
-  still goes to the upload page.
+- The admin pages link to each other (Upload · Status · Users · API tokens) above their titles, for admins only; the
+  navigation bar's Admin link goes to the upload page.
 
-**Proposed: API users** (U-59, A-14, A-15; P-72). Not yet built; the rest of this section describes browl without it.
+**API tokens** (P-33, P-72; `browl.api_tokens`, `admin/tokens`; U-59, A-15) let programs use the API:
 
-Three roles, each with all the access of the one before:
-
-| Role | Who | Access |
-| --- | --- | --- |
-| Anonymous | Anyone | Pages, downloads, entities' RDF, and the API's public routes |
-| API user | An account an admin added as one, or a service with an issued token | Also the routes marked API in [2.13](#213-url-space-for-the-services-own-pages), and, signed in, the API tokens page for their own tokens |
-| Admin | A seed admin, or an account added as an admin | Everything, including the routes marked Admin and every other admin page |
-
-- **Accounts.** Admins add and remove API users by email address, with the admins page's checks and confirmation. An
-  account has one role, by construction: a role column in one table of accounts (today's `admin` table), not a second
-  table.
-  - Adding an admin as an API user is refused.
-  - Adding an API user as an admin promotes them. They keep their tokens, which stay read-only.
-  - Removing an account, of either role, deletes its tokens in the same transaction. A removed admin doesn't become an
-    API user.
-  - A seed admin is an admin whatever the table says. One dropped from `SEED_ADMINS` has the role the table gives them,
-    if any; the next startup deletes the tokens that role doesn't allow.
-- **Token access.** Each token is read-only or admin.
-  - A new one is read-only unless an admin chooses admin access; an API user isn't offered the choice, and a request for
-    it is refused.
-  - A request has the lesser of its token's access and its owner's current role, so an admin's read-only token can't
-    clear the caches, and an admin token works only while its owner is an admin.
-  - The migration gives existing tokens admin access, so scripts that use them keep working.
-- **Issued tokens** are for services, which have no account.
+- **A token** is `browl_` + `str(uuid.uuid4())`, whose 122 random bits come from `os.urandom`; the prefix makes a leaked
+  one recognizable, and a bearer value not of that form is refused (401) without a lookup. It's shown once, when created;
+  the persistent SQLite file keeps only its SHA-256 digest, with its owner's and its issuer's canonical emails, its type,
+  a label, and when it was created and last used. Its last use is recorded to within a minute (`LAST_USED_STEP`), so a
+  busy client writes the database at most once a minute. Revoking deletes its row. An account holds at most `MAX_TOKENS`
+  (100).
+- **Each token has a type** (`browl.enums.TokenType`), shown wherever tokens are listed and when one is created.
+  **Read-only** tokens can use the API's read-only routes. **Read/write** ones can also use its admin routes, which today
+  report and clear the caches ([2.13](#213-url-space-for-the-services-own-pages), JSON API). A new one is read-only
+  unless an admin chooses read/write. The migration (version 13) made the tokens there were read/write, the access they
+  had, so scripts that use them keep working.
+- **Only an admin has a read/write token.** This is an invariant of the stored data:
+  - `TokenStore.create` checks the owner's role in the transaction that inserts the token, and raises an error unless
+    it's an admin's. So a token can't slip in while its owner loses the role.
+  - Every change to an account's role, or its removal, brings its tokens in line in the same transaction
+    (`AccountStore._settle_tokens`): with no role left they're deleted, and a user's become read-only. Making them an
+    admin again doesn't make them read/write again.
+  - Startup does the same for every owner, before requests are served (`AccountStore.settle_tokens`). That covers a seed
+    admin dropped from `SEED_ADMINS`, and tokens the migration made read/write whose owner is no longer an admin. A
+    failure is logged, and doesn't stop the app.
+  - The table refuses a read/write token with no owner. It can't check an owner's role itself, as seed admins are in the
+    settings, not the database.
+  - As a second layer, a request has the lesser of what its token's type allows and its owner's current role
+    (`browl.api_tokens.token_role`), read on each request, so a stored type that's wrong gives no access.
+- **Service tokens** are for services, which have no account.
   - Only admins issue them, and they're always read-only.
-  - They belong to the site, not to the admin who issued them, so removing that admin doesn't stop a service. That admin
-    may have kept a copy of one, so the page that confirms the removal says how many they issued.
-  - Every admin sees them all, with their labels, who issued each, and when it was created and last used, and can revoke
-    any. `MAX_TOKENS` caps them together, as it does one owner's.
-  - A token's owner and its issuer are separate columns: an issued token has an issuer and no owner. So a token an admin
-    creates for an API user (A-16, P-73), which has both, can come later with no change to the table.
-- **Labels.** Every token has a label, as today, and no two tokens of one owner have the same one, nor do two issued
-  tokens, whoever issued them. Creating a duplicate is refused with a message; a revoked token's label can be used again.
-  - The table enforces it, with two unique indexes: on owner and label, and on label alone where there's no owner, as
-    SQLite counts NULL owners as different.
-  - Labels needn't be unique today, so the migration adds a number to an owner's repeated ones ("ci", "ci (2)").
+  - They belong to the site, not to the admin who issued them, so removing that admin doesn't stop a service.
+  - Every admin sees them all, and can revoke any. `MAX_TOKENS` caps them together, as it does one owner's.
+  - A token's owner and its issuer are separate columns: a service token has an issuer and no owner, and any other's
+    issuer is its owner. So a token an admin creates for a user (A-16, P-73), which has both, can come later with no
+    change to the table.
+- **One page serves everyone.** A user sees only their own tokens. An admin sees theirs and all the service tokens in one
+  table, whose Owner column says "You", or "Service token" and who issued it, and chooses which a new one is to be. An
+  admin doesn't see other users' own tokens; removing the user ends them. The page's guard admits every user, so what
+  only an admin may do there, creating a read/write or a service token, or revoking a service token, is checked in
+  `TokenStore`, in the write's transaction, and refused with 403.
+- **Labels.** Every token has a label, and no two tokens of one owner have the same one, nor do two service tokens,
+  whoever issued them. Creating a duplicate is refused with a message (409); a revoked token's label can be used again.
+  The table enforces it, with two unique indexes: on owner and label, and on label alone where there's no owner, as
+  SQLite counts NULL owners as different. Labels weren't always unique, so the migration added a number to an owner's
+  repeated ones ("ci", "ci (2)").
 - **Refusals.** On an admin route, a valid token or session without enough access gets 403, and a missing or invalid one
-  401 (or, for a page, the redirect to sign in). Today a valid token that isn't an admin's gets 401.
-- **Secure by default.** Admin routes keep their guards (`require_admin`, `require_admin_access`); only the API routes
-  and the tokens page admit API users. A test goes through every route of the app and fails for one an API user can
-  reach that isn't on the list of those they may.
-- **Pages.** An API user's sign-in leads to the API tokens page, not the upload page. Their navigation bar links to it in
-  place of Admin, and the sign-in link reads "Sign in". The page cache's key (`pages.frame_role`) tells the three roles
-  apart.
-- **With `AUTH_DISABLED`** nothing changes: everyone is an admin, and no tokens are made, issued ones included.
-- **Not included:** self-service sign-up, tokens that expire, permissions by route, a setting that seeds API users, and
-  rate limits (2.13, JSON API, Not done).
+  401 (or, for a page, the redirect to sign in). A token is invalid if it's unknown or revoked, or its owner has no role.
+  On the API's other routes, a signed-in account with no role gets 403 too.
+- **With `AUTH_DISABLED`**, everyone is an admin, and no tokens are made, service tokens included.
+- **Not included:** self-service sign-up, tokens that expire, permissions by route, a setting that seeds users who aren't
+  admins, and rate limits (2.13, JSON API, Not done).
 
 ### 2.12 Configuration
 
@@ -3465,11 +3480,12 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | `rdf?iri=…&format=…` | _(P-65)_ An entity's RDF to download (U-23), `format` one of `ttl` (the default), `rdfxml`, `nt` and `jsonld`, which alone chooses it (`Accept` is ignored); gzipped for a client that accepts gzip; public, and in the API's docs, like the downloads, with their `Content-Security-Policy`. See [2.8](#28-entity-pages), An entity's RDF |
 | `usage-count?iri=…` | An entity's Usage tab label with its count, "Usage (128)", which its page fetches once it renders ([2.8](#28-entity-pages)); marked `noindex`; a 404 for an IRI with no entity (P-27b) |
 | `static/…` | CSS, htmx, hash-IRI script, page-tabs, tree and search-box scripts; pages link them versioned by content, `?v=…`, kept for good, and revalidated without it ([2.9](#29-page-layout), Static files) |
-| `admin/…` | Upload, status, admin list, sign-in and sign-out |
+| `admin/…` | Upload, status, users, API tokens, sign-in and sign-out |
 | `admin/sign-in?next=…`, `admin/oidc-callback`, `admin/sign-out` | Sign-in with Google, Google's redirect back, and sign-out (a POST): the admin routes anyone may use ([2.11](#211-authentication-and-admins), P-22) |
 | `admin/upload` | The upload form (A-2, A-3) and the load job's status. The form is parsed as it streams in, the file written straight to the jobs volume, never held whole in memory or spooled to a temporary file; its reasoner field must come before its file. The job is claimed only once the file's name has been checked and its first 8 KiB found to look like the syntax the name says, so a malformed request or a mislabelled, OWL/XML or non-gzip compressed file leaves the served ontology alone; a gzipped file's start is decompressed for the check (P-29a). A post a browser sent from another site's page (by `Sec-Fetch-Site`) is refused, against CSRF (P-6). While a job runs, the form is disabled, and a post (e.g. from a page loaded earlier) is refused with 409. With JS, `static/upload.js` sends the form from the page (an `XMLHttpRequest`, for its upload progress; htmx's swaps don't fit a response that's a redirect or a whole refusal page): under the form, a progress bar and the bytes sent of the file's size, and the Upload button disabled from the click until the response, so a large upload can't be sent twice (a second post would be refused, and the browser would abandon the first). The response's redirect is then followed, as by the plain form; a refused upload's page takes the place of the page's content, polling while a job runs. The status doesn't poll while the form is sent, so a poll can't find a refused upload's job ended and load the page afresh, losing the refusal. Without JS (U-17), the plain form posts (P-31). A client that accepts JSON and not HTML, such as the `browl` command (#241), gets a refused upload's reason as JSON, `{"detail": …}`, with the same status |
 | `admin/status` | The load job's outcome (running, ready or failed), start time and elapsed time. A stepper: a box per stage, each the same width, colored by its state (done, running, not started, failed, or skipped, as reasoning is without a reasoner), with an icon, the state's label, a tooltip saying what the stage does (`browl.job_view.STAGE_LABELS`), the reasoner's name under reasoning's, and how long the stage took, or the current one's time so far (P-31). Below it, a details panel for the running stage: its label and time so far, what it's doing (`detail`, and the IRI it's on, `detail_iri`), and a progress bar when it can tell how far it has got (P-31). Then the failure's reason, the uploaded file (name, syntax, size), the triple count and the imports, collapsed unless one was dropped (A-5, A-6); and once the job has ended, "After publishing": a panel for each background build still running, such as the usage table's (P-27c), with its time so far and progress, or a line saying it failed (P-31). An HTML fragment for htmx requests (`HX-Request`), which polls itself while a job runs (a poll that finds the job ended gets `HX-Redirect` to a fresh GET of the page it's on, the upload page if `HX-Current-URL` has its path, else the status page; `static/job-status.js` then stops the polls, as a later poll's redirect would abort the fresh page's navigation, #203), and while a background build runs, with `?background`, which gets no redirect; else a page, which polls the same way, or refreshes itself while a job runs if JS is off (P-5) |
-| `admin/tokens` | _(P-33)_ The admin's own API tokens ([2.11](#211-authentication-and-admins)): a form to create one, which the response shows once, and a list of them, with when each was created and last used, each with Revoke (a POST to `admin/tokens/revoke`, which asks first, as Remove on the admins page does). With `AUTH_DISABLED`, no one owns a token, so none is made |
+| `admin/users` | _(P-23, P-72)_ Everyone with a role ([2.11](#211-authentication-and-admins)): a form to add a user, as an admin or not, and a list of them, each but a seed admin with buttons to change their role (a POST to `admin/users/role`) and to remove them (a POST to `admin/users/remove`) |
+| `admin/tokens` | _(P-33, P-72)_ For every user, not only admins: their own API tokens, and for an admin, the service tokens too ([2.11](#211-authentication-and-admins)). It has a form to create one, which the response shows once, and a list of them, with each one's type and when it was created and last used, each with Revoke (a POST to `admin/tokens/revoke`, which asks first, as Remove on the users page does). With `AUTH_DISABLED`, a token could have no owner or issuer, so none is made |
 | `admin/docs`, `admin/openapi.json` | FastAPI's API docs (Swagger UI only, no ReDoc), as admin routes, so admin sign-in covers them; moved from FastAPI's default root paths, where they would shadow ontology entities. Swagger UI loads its assets from a CDN at an exact pinned version: an accepted exception to the no-CDN rule ([2.2](#22-libraries-and-components)), for admin pages and the public API docs, `api/v1/docs`, only, checked by Subresource Integrity (P-5, P-33) |
 | `api/v1/…` | JSON API (U-42, P-33), below |
 | `health` | Liveness check for the container; also reports whether Fuseki answers |
@@ -3496,9 +3512,9 @@ Pages link to the service's own routes by root-relative paths, never by URLs bui
 **JSON API** (U-42, P-33). Read-only routes under `api/v1/` that return, as JSON, the same data the HTML pages show,
 from the same functions ([2.8](#28-entity-pages), "Panel data apart from its HTML"), and two admin-only routes:
 `GET api/v1/caches` reports the in-process caches' statistics, and `DELETE api/v1/caches`, the one that changes state,
-clears the page cache and P-35's failure record (2.10). Each takes an admin's
-session, refused from another site's page (`Sec-Fetch-Site`) like the other admin POSTs (2.11), or an admin's API
-token (`browl.api_tokens.require_admin_access`). An entity
+clears the page cache and P-35's failure record (2.10). Each takes an admin's session, refused from another site's page
+(`Sec-Fetch-Site`) like the other admin POSTs (2.11), or a read/write API token, which only an admin can have
+(`browl.api_tokens.require_admin_access`). An entity
 is named by its IRI in the query string, as in `iri?iri=…`, so hash IRIs and IRIs that share a URL need no special
 handling. The version in the path leaves room for incompatible changes, such as relation trees (U-38) changing what
 parents and children mean.
@@ -3556,10 +3572,11 @@ Settled in P-33:
   entity, the value matched, the property it matched through (IRI and display name, e.g. `rdfs:label`, exact synonym;
   none for a CURIE or IRI), what it matched by (`matched_by`: `value`, `curie` or `iri`) and whether the match is
   exact. No autocomplete route.
-- **Access.** The routes marked API require an API token (`Authorization: Bearer …`) or an admin's session cookie
-  (for Swagger UI's "Try it out" on the same site); for now a token is valid only while its owner is an admin
-  ([2.11](#211-authentication-and-admins)). P-72 opens them to API users too (2.11, Proposed: API users). Without
-  either, 401 with a JSON body.
+- **Access.** The routes marked API require an API token (`Authorization: Bearer …`) or the session cookie of
+  a user, admin or not (for Swagger UI's "Try it out" on the same site); a token is valid while it's unrevoked and its
+  owner, unless it's a service token, has a role ([2.11](#211-authentication-and-admins)). Without either, 401 with a
+  JSON body; with the session of an account with no role, or on an admin route with a read-only token or the session of
+  a user who isn't an admin, 403.
 - **CORS.** `api/v1/` responses send `Access-Control-Allow-Origin: *` without credentials, so a page on another site
   can call the public routes, and the others with a token; a session cookie is never sent cross-origin. With
   `AUTH_DISABLED`, when no route needs a token, they send no CORS headers, and preflights aren't approved (2.11).
@@ -3702,7 +3719,6 @@ flowchart LR
         P44["P-44 Admin search settings"]
         P46["P-46 Prose search"]
         P21["P-21 Page cache"]
-        P72["P-72 API users"]
         P73["P-73 Tokens for API users"]
     end
     subgraph P6["Phase 6: Hardening"]
@@ -3714,7 +3730,6 @@ flowchart LR
         P50["P-50 Load step history"]
     end
     S5b["S-5b OLS4 comparison"]
-    P72 --> P73
 ```
 
 ### Phase 0: Spikes
@@ -3804,7 +3819,7 @@ go into this document.
 | P-21 | Page cache keyed by generation | O-10, N-3 | P-16 | Done | [#40](https://github.com/jclerman/browl/issues/40) |
 | P-22 | Google sign-in, admin-route protection, dev no-auth mode (cancelling a job: P-36) | A-1, O-6, O-7 | P-6 | Done | [#17](https://github.com/jclerman/browl/issues/17) |
 | P-23 | Admin list management page and persistence | A-7 | P-22 | Done | [#19](https://github.com/jclerman/browl/issues/19) |
-| P-72 | API users: a role with read-only access to the JSON API, whose list admins manage; API users' own tokens; tokens issued to services; each token read-only or admin (2.11, Proposed: API users) | U-59, A-14, A-15 | P-22, P-23, P-33 | To do | [#346](https://github.com/jclerman/browl/issues/346) |
+| P-72 | API users: a role with read-only access to the JSON API, and one page where admins manage every user and their role; users' own tokens; service tokens; each token read-only or read/write, which only an admin's can be (2.11) | U-59, A-14, A-15 | P-22, P-23, P-33 | Done | [#346](https://github.com/jclerman/browl/issues/346) |
 | P-73 | Tokens that admins create for API users, on the admin pages and by script: admin-only API routes to manage API users and their tokens (2.11, 2.13) | A-16 | P-72 | To do | [#349](https://github.com/jclerman/browl/issues/349) |
 
 ### Phase 6: Hardening
