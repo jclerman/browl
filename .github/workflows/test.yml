@@ -1,6 +1,6 @@
-# The tests, which ci.yml runs: in Chromium, with the linters and coverage (`make ci`), and the browser tests alone in
-# WebKit or Firefox (`make test-webkit`, `make test-firefox`, #263), WebKit on macOS. One workflow, so they get the same
-# setup.
+# The tests, which ci.yml runs on Linux: in Chromium, with the linters and coverage (`make ci`), and the browser tests
+# alone in WebKit or Firefox (`make test-webkit`, `make test-firefox`, #263). webkit-macos.yml runs those in WebKit on
+# macOS too, not required (#347). One workflow, so they get the same setup.
 name: Test
 
 on:

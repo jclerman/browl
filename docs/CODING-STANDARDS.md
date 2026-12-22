@@ -94,11 +94,13 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   WCAG 2.1 A and AA, in both themes (P-55). A new page, popup or panel state gets a scan added there in the same PR. Fix
   what it finds; an entry in `AXE_EXCEPTIONS`, naming the rule, the page and the reason, is a decision for review, not
   a way to make CI pass.
-- **WebKit and Firefox:** CI runs the browser tests in WebKit, Safari's engine, on macOS, and in Firefox too, as part
-  of the required check (#263); `make test-webkit` and `make test-firefox` run them locally. Linux's WebKit is another
-  port, without some of macOS's behaviors. The engines differ in ways that matter here: in WebKit on macOS, as in
-  Safari, a click doesn't focus a link or button, Tab skips links and
-  buttons (`tab_key` in `tests/test_browser.py`), and some characters in URLs are escaped differently; in Firefox, a
+- **WebKit and Firefox:** CI runs the browser tests in WebKit, Safari's engine, and in Firefox too, both on Linux, as
+  part of the required check (#263); `make test-webkit` and `make test-firefox` run them locally. Linux's WebKit is
+  another port, without some of macOS's behaviors, so a workflow of its own, "WebKit on macOS", runs them there as well,
+  on the port Safari's users get. It isn't required, as GitHub sometimes has no macOS runner for it (#347): check its
+  result by hand before merging, and re-run it if it never got a runner. The engines differ in ways that matter here: in
+  WebKit on macOS, as in Safari, a click doesn't focus a link or button (`clicks_focus` in `tests/test_browser.py`); in
+  WebKit, Tab skips links and buttons (`tab_key`), and some characters in URLs are escaped differently; in Firefox, a
   script's `focus()` after a click doesn't show as from the keyboard, and print media can't be clicked. Make a test that
   fails in one pass in all, unless the engine can't do what it needs (CDP sessions) or differs on purpose, as Safari
   does; then mark it `chromium_only(reason=...)`, or `not_in("webkit", reason=...)` to skip it only in the engines

@@ -1,0 +1,29 @@
+# The browser tests in WebKit on macOS, the port Safari's users get. Linux's WebKit, which ci.yml requires, is another
+# port of the same engine, where e.g. a click focuses a link (`clicks_focus` in tests/test_browser.py).
+#
+# Not required, and a workflow of its own (#347): GitHub sometimes has no macOS runner for the job and cancels it after
+# 15 minutes. Here that neither blocks a merge nor fails CI's run, and the job can be re-run separately. So a failure
+# only on macOS doesn't block a merge either: check this run's result by hand.
+name: WebKit on macOS
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Cancel an in-progress run when a newer commit is pushed to the same branch or PR.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser-tests:
+    name: Browser tests (webkit, macOS, not required)
+    uses: ./.github/workflows/test.yml
+    with:
+      python-version: "3.14"
+      browser: webkit
+      runner: macos-latest

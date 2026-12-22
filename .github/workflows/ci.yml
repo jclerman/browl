@@ -32,23 +32,18 @@ jobs:
       browser: chromium
       upload-coverage: ${{ matrix.upload-coverage == true }}
 
-  # The browser tests in the other engines Playwright has (#263): engines differ in ways the tests catch.
+  # The browser tests in the other engines Playwright has (#263): engines differ in ways the tests catch. WebKit runs on
+  # Linux here, as macOS runners aren't always available; webkit-macos.yml runs it on macOS too, not required (#347).
   browser-engines:
     name: Browser tests (${{ matrix.browser }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # On macOS, the WebKit port Safari's users get, where e.g. a click doesn't focus a link; Linux's differs.
-          - browser: webkit
-            runner: macos-latest
-          - browser: firefox
-            runner: ubuntu-latest
+        browser: [webkit, firefox]
     uses: ./.github/workflows/test.yml
     with:
       python-version: "3.14"
       browser: ${{ matrix.browser }}
-      runner: ${{ matrix.runner }}
 
   images:
     name: Build and start the Docker images

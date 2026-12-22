@@ -1430,7 +1430,8 @@ def in_webkit(page: Page) -> bool:
 def clicks_focus(page: Page) -> bool:
     """Return whether a click focuses the link or button clicked: not in WebKit on macOS, as in Safari.
 
-    WebKit's Linux ports focus it, as Chromium and Firefox do; CI runs WebKit on macOS.
+    WebKit's Linux ports focus it, as Chromium and Firefox do. CI runs WebKit on both: on Linux as a required check, and
+    on macOS as one that isn't (#347), so only that one tests what follows where this returns False.
     """
     return not (in_webkit(page) and page.evaluate("navigator.platform").startswith("Mac"))
 
@@ -5836,7 +5837,8 @@ def test_column_heading_wraps(page: Page, punned: LiveServer) -> None:
     column = hierarchy_column(page)
     heading = column.get_by_role("heading").last
     label, link = heading.locator("span"), heading.get_by_role("link", name="Full tree")
-    label.evaluate("(each) => { each.textContent = 'Local hierarchy: Object properties, at length'; }")
+    # Long enough for different systems' fonts: in WebKit on Linux, "at length" left the link room beside it.
+    label.evaluate("(each) => { each.textContent = 'Local hierarchy: Object properties, at a greater length'; }")
     link.scroll_into_view_if_needed()  # the column scrolls
     shown_label, shown_link, sides = box(label), box(link), box(column)
     assert shown_link["y"] >= shown_label["y"] + shown_label["height"]  # on a line of its own
