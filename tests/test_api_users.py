@@ -174,6 +174,20 @@ def test_admin_table(client: TestClient, data_dir: Path, store: TokenStore) -> N
     assert "another admin's" not in text and "a user's" not in text
 
 
+@pytest.mark.parametrize(
+    ("email", "choice", "text"),
+    [
+        (USER, "read-only", "Your new token (Read-only)."),
+        (ADMIN, "read-write", "Your new token (Read/write)."),
+        (ADMIN, "service", "Your new service token (Read-only)."),
+    ],
+)
+def test_new_token_type_shown(client: TestClient, data_dir: Path, email: str, choice: str, text: str) -> None:
+    """Check that a new token's type is shown with it, the one time it's shown (A-15)."""
+    response = post(client, data_dir, email, TOKENS, label="x", choice=choice)
+    assert text in re.sub(r"<[^>]*>", "", response.text)
+
+
 def test_service_token(client: TestClient, data_dir: Path, store: TokenStore) -> None:
     """Check that a service token outlives the admin who issued it, and any admin can revoke it (A-15)."""
     token = shown_token(post(client, data_dir, ADMIN, TOKENS, label="indexer", choice="service"))
