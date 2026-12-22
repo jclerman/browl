@@ -42,7 +42,7 @@ from playwright.sync_api import Error as PlaywrightError
 from browl import render_worker
 from browl.settings import Settings
 from tests import stress
-from tests.helpers import STAND_IN_FAILURES, LiveServer, OwnServer, StaticServer, new_test_dataset
+from tests.helpers import STAND_IN_FAILURES, LiveServer, OwnServer, ReadOnly, StaticServer, new_test_dataset
 
 ROOT = Path(__file__).parent.parent
 DATA = Path(__file__).parent / "data"
@@ -119,11 +119,28 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> Generator[None]:
         items[:] = stress.shuffle(items, lambda item: item.nodeid.split("::")[0], stress.SHUFFLE_SEED)
 
 
+@pytest.fixture(scope="session")
+def shared_servers() -> list[OwnServer]:
+    """Return the list of the servers running that tests share, which `shared_server` fills."""
+    return []
+
+
 @pytest.fixture(autouse=True)
-def stand_in_answered() -> Iterator[None]:
-    """Fail a test whose stand-in Fuseki (`helpers.empty_fuseki`) couldn't answer a request, even if the app went on."""
+def stand_in_answered(shared_servers: list[OwnServer], monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Fail a test whose stand-in Fuseki (`helpers.empty_fuseki`) couldn't answer a request, even if the app went on.
+
+    First wait for the test's requests to shared servers to finish, as its page can close before they do: else their
+    failures could count against the next test. It uses `monkeypatch` so that the test's patches last until then.
+    """
     STAND_IN_FAILURES.clear()
     yield
+    for server in shared_servers:
+        server.wait_idle()
+    fail_if_unanswered()
+
+
+def fail_if_unanswered() -> None:
+    """Fail if the stand-in Fuseki couldn't answer a request (`STAND_IN_FAILURES`)."""
     if STAND_IN_FAILURES:
         pytest.fail(f"{STAND_IN_FAILURES[0]} ({len(STAND_IN_FAILURES)} unanswered requests in all)", pytrace=False)
 
@@ -196,12 +213,12 @@ def site() -> Iterator[StaticServer]:
 
 
 @contextlib.contextmanager
-def serving(shared: bool = False) -> Iterator[Callable[[FastAPI], OwnServer]]:
+def serving() -> Iterator[Callable[[FastAPI], OwnServer]]:
     """Yield a function that serves an app on a free local port (`OwnServer`); each server stops at the end."""
     servers: list[OwnServer] = []
 
     def serve(app: FastAPI) -> OwnServer:
-        servers.append(OwnServer(app, shared))
+        servers.append(OwnServer(app))
         return servers[-1]
 
     yield serve
@@ -227,24 +244,34 @@ Build = Callable[[Callable[[FastAPI], OwnServer]], OwnServer]
 
 
 @pytest.fixture(scope="session")
-def shared_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Callable[[Build], LiveServer]]:
+def shared_server(
+    tmp_path_factory: pytest.TempPathFactory, shared_servers: list[OwnServer]
+) -> Iterator[Callable[[Build], LiveServer]]:
     """Yield a function that starts a server for many tests to share, for session-scoped fixtures to call (#333).
 
     It builds the server with the function given, in a `DATA_DIR` of its own. No test can change what the others see:
-    they get only its URL and `DATA_DIR` (`LiveServer`), and it refuses requests but GET and HEAD (`read_only`). Tests
+    they get only its URL and `DATA_DIR` (`LiveServer`), and it refuses requests but GET and HEAD (`ReadOnly`). Tests
     may patch the functions it runs (`monkeypatch`), so its page cache must be off. A test that needs more, such as to
     run a job or add an admin, uses `live_server`.
     """
-    with serving(shared=True) as serve:
+    with serving() as serve:
+
+        def serve_read_only(app: FastAPI) -> OwnServer:
+            app.add_middleware(ReadOnly)
+            return serve(app)
 
         def share(build: Build) -> LiveServer:
+            STAND_IN_FAILURES.clear()
             with pytest.MonkeyPatch.context() as patch:
                 patch.setenv("DATA_DIR", str(tmp_path_factory.mktemp("shared")))
-                server = build(serve)
-            assert server.app.state.settings.page_cache_size == 0
+                server = build(serve_read_only)
+            fail_if_unanswered()  # here, as `stand_in_answered` starts after session-scoped fixtures
+            assert server.app.state.settings.page_cache_size == 0, "a shared server's page cache must be off"
+            shared_servers.append(server)
             return LiveServer(server.url, server.data_dir)
 
         yield share
+        shared_servers.clear()
 
 
 # pytest-playwright (0.10) keeps one Playwright for the whole session, but its sync API marks its event loop as running

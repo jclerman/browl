@@ -1,7 +1,8 @@
 """Browser tests: what only a browser running browl's scripts shows (the hash-IRI script, htmx, no-JS fallbacks).
 
 They drive headless Chromium, or WebKit or Firefox (`make test-webkit`, `make test-firefox`), through Playwright
-against the app on a live server (`live_server`).
+against the app on a live server: a shared one (`shared_server`), or, for a test that changes its state, its own
+(`live_server`).
 """
 
 import asyncio
@@ -647,7 +648,7 @@ ONTOLOGY = "/example.org/onto"
 @pytest.fixture
 def loading_server(
     live_server: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch
-) -> tuple[LiveServer, asyncio.Event]:
+) -> tuple[OwnServer, asyncio.Event]:
     """Return `serve_routing`'s server, whose "loading" page polls every `POLL_S`, with a load held at storing.
 
     Also returns the gate that lets the load go on (`release`). Its pre-caching builds the same entities, so the
@@ -8104,19 +8105,31 @@ Paged search results and the Individuals list need fixtures of their own: `test_
 """
 
 
+def serve_long_admin(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
+    """Return `serve_routing`'s live server, with an admin whose addresses are long."""
+    server = serve_routing(live_server)
+    long = "a.very.long.local.part.for.an.address"
+    server.app.state.admins.add(f"{long}@a-long-subdomain.example.org", f"{long}@example.org", datetime.now(UTC))
+    return server
+
+
+@pytest.fixture(scope="session")
+def long_admin(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
+    """Return `serve_long_admin`'s live server, shared."""
+    return shared_server(serve_long_admin)
+
+
 @pytest.mark.parametrize("font", PHONE_FONTS)
 @pytest.mark.parametrize("width", PHONE_WIDTHS)
 @pytest.mark.parametrize("path", PHONE_PAGES)
-def test_fits_phone_width(font_page: Page, own_server: OwnServer, path: str, width: int, font: int) -> None:
+def test_fits_phone_width(font_page: Page, long_admin: LiveServer, path: str, width: int, font: int) -> None:
     """Check that each kind of page fits a phone's width, also with the menu open (review S4).
 
     It's signed in as an admin, with long addresses listed: the admins table once pushed its Remove buttons off screen.
     It's checked at the browser's default font size, and at a raised one, which every size in rem follows.
     """
-    long = "a.very.long.local.part.for.an.address"
-    own_server.app.state.admins.add(f"{long}@a-long-subdomain.example.org", f"{long}@example.org", datetime.now(UTC))
-    sign_in(font_page, own_server)
-    assert_fits_phone(font_page, f"{own_server.url}{path}", width, font)
+    sign_in(font_page, long_admin)
+    assert_fits_phone(font_page, f"{long_admin.url}{path}", width, font)
 
 
 def assert_fits_phone(page: Page, url: str, width: int, font: int) -> None:
@@ -8534,14 +8547,14 @@ def open_squashed(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch
     expect(page.locator(".tree-squash")).to_be_visible()
 
 
-def test_rdf_menu(page: Page, live_server: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_rdf_menu(page: Page, server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that the RDF menu opens under its own summary, with its links, and closes the IRI's box (U-23).
 
     The links are a group named by its "Download" heading.
     """
     monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
     page.set_viewport_size(WIDE)
-    page.goto(f"{serve_routing(live_server).url}{THING}")
+    page.goto(f"{server.url}{THING}")
     page.locator(".entity-iri summary").click()
     expect(page.locator(".entity-iri dl")).to_be_visible()
     page.locator(".entity-rdf summary").click()
@@ -8560,7 +8573,7 @@ def test_rdf_menu(page: Page, live_server: Callable[[FastAPI], OwnServer], monke
 )
 def test_header_panel_dismiss(
     page: Page,
-    live_server: Callable[[FastAPI], OwnServer],
+    server: LiveServer,
     monkeypatch: pytest.MonkeyPatch,
     panel: str,
     content: str,
@@ -8569,7 +8582,7 @@ def test_header_panel_dismiss(
     """Check that a header panel closes on a press outside it, not inside, and on Escape, which focuses its summary."""
     monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
     page.set_viewport_size(WIDE)
-    page.goto(f"{serve_routing(live_server).url}{THING}")
+    page.goto(f"{server.url}{THING}")
     details = page.locator(f".entity-{panel}")
     summary, shown = details.locator("summary"), details.locator(content)
     summary.click()

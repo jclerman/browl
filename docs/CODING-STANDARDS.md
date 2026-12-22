@@ -84,13 +84,12 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   (`browl/imports.py`): its address checks sit below the layer pytest-httpx2 patches, so test it against local servers,
   as `tests/test_imports.py` does. Why: [#255's review](https://github.com/jclerman/browl/issues/255#issuecomment-7665289559).
 - Test what only a browser shows (scripts such as `static/hash.js`, htmx, `<noscript>` fallbacks) with Playwright
-  (pytest-playwright): have such tests use the `page` fixture and the `live_server` fixture, which serves an app on a
-  free local port, since a browser can't reach the `TestClient`. Tests that only read pages share a server, which a
-  session-scoped fixture starts with `shared_server`: it refuses requests but GET and HEAD, and gives tests only its URL
-  and data directory. A test that changes the app's state, e.g. runs a job or adds an admin, needs a server of its own
-  (`live_server`, or `own_server` in `tests/test_browser.py`). Hold or stub responses with `page.route`, so tests of
-  ordering or failures don't depend on timing. `make test` installs the headless Chromium (`make browser`); these tests
-  are skipped or fail without it, like those above.
+  (pytest-playwright): have such tests use the `page` fixture, and an app served on a free local port, since a browser
+  can't reach the `TestClient`. Tests that only read pages share a server, from a session-scoped fixture that calls
+  `shared_server`; it answers only GET and HEAD. A test that changes the app's state, e.g. runs a job or adds an admin,
+  needs its own (`live_server`, or `own_server` in `tests/test_browser.py`). Hold or stub responses with `page.route`,
+  so tests of ordering or failures don't depend on timing. `make test` installs the headless Chromium (`make browser`);
+  these tests are skipped or fail without it, like those above.
 - **Accessibility:** `test_axe` (`tests/test_browser.py`) scans each page and state in `SCANS` with axe-core, against
   WCAG 2.1 A and AA, in both themes (P-55). A new page, popup or panel state gets a scan added there in the same PR. Fix
   what it finds; an entry in `AXE_EXCEPTIONS`, naming the rule, the page and the reason, is a decision for review, not

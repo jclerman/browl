@@ -2,6 +2,7 @@
 
 import asyncio
 import itertools
+import os
 import threading
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -9,6 +10,9 @@ from pathlib import Path
 import httpx2
 import pytest
 from fastapi import FastAPI
+from starlette.requests import Request
+from starlette.responses import Response
+from starlette.routing import Route
 
 from browl import render_worker
 from browl.axioms import Fragment, fetch_fragment
@@ -20,6 +24,7 @@ from tests import helpers
 from tests.conftest import Build
 from tests.helpers import (
     LiveServer,
+    OwnServer,
     StandInError,
     TestClient,
     fresh_generation,
@@ -27,10 +32,10 @@ from tests.helpers import (
     new_dataset,
     new_test_dataset,
     serial,
-    static_href,
     until,
     until_sync,
 )
+from tests.test_marks import INI
 
 pytestmark = pytest.mark.anyio
 
@@ -376,14 +381,129 @@ async def test_fuseki_refuses_dataset() -> None:
     helpers.STAND_IN_FAILURES.clear()  # else `stand_in_answered` fails the test
 
 
+UNGATED = f"{helpers.STATIC_PREFIX}any"
+"""A path served even with no ontology loaded."""
+
+
 def test_shared_server_read_only(shared_server: Callable[[Build], LiveServer]) -> None:
-    """Check that a shared server serves pages from its own `DATA_DIR`, refuses changes, and doesn't expose its app."""
-    server = shared_server(lambda serve: serve(make_app()))
-    other = shared_server(lambda serve: serve(make_app()))
-    assert server.data_dir != other.data_dir
-    url = f"{server.url}{static_href('htmx.min.js')}"
-    assert httpx2.get(url).status_code == httpx2.head(url).status_code == 200
+    """Check that a shared server refuses requests that could change it, and doesn't expose its app."""
+    reached: list[str] = []
+
+    async def record(request: Request) -> Response:
+        reached.append(request.method)
+        return Response()
+
+    def build(serve: Callable[[FastAPI], OwnServer]) -> OwnServer:
+        app = make_app()
+        app.router.routes.insert(0, Route(UNGATED, record, methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]))
+        return serve(app)
+
+    server = shared_server(build)
+    url = f"{server.url}{UNGATED}"
     for method in ("POST", "PUT", "PATCH", "DELETE"):
         response = httpx2.request(method, url)
         assert (response.status_code, response.headers["Allow"]) == (405, "GET, HEAD")
+    assert httpx2.get(url).status_code == httpx2.head(url).status_code == 200
+    assert reached == ["GET", "HEAD"]
     assert not hasattr(server, "app") and not hasattr(server, "call")
+
+
+def test_shared_server_data_dir(shared_server: Callable[[Build], LiveServer], data_dir: Path) -> None:
+    """Check that each shared server has a `DATA_DIR` of its own, set in the environment only while it's built."""
+    built = [shared_server(lambda serve: serve(make_app())) for _ in range(2)]
+    assert len({data_dir, *(server.data_dir for server in built)}) == 3
+    assert os.environ["DATA_DIR"] == str(data_dir)
+
+
+def test_shared_server_page_cache_off(shared_server: Callable[[Build], LiveServer]) -> None:
+    """Check that a server with its page cache on can't be shared."""
+    with pytest.raises(AssertionError, match="page cache must be off"):
+        shared_server(lambda serve: serve(make_app(settings={"PAGE_CACHE_SIZE": 10})))
+
+
+def test_shared_server_build_unanswered(shared_server: Callable[[Build], LiveServer]) -> None:
+    """Check that a shared server isn't built if the stand-in Fuseki couldn't answer it, even if the app went on."""
+
+    def build(serve: Callable[[FastAPI], OwnServer]) -> OwnServer:
+        with pytest.raises(StandInError):
+            helpers.empty_fuseki(httpx2.Request("GET", "http://fuseki/nope"))
+        return serve(make_app())
+
+    with pytest.raises(pytest.fail.Exception, match="no answer to GET /nope"):
+        shared_server(build)
+    helpers.STAND_IN_FAILURES.clear()  # else `stand_in_answered` fails the test
+
+
+def test_live_server_without_settings(live_server: Callable[[FastAPI], OwnServer]) -> None:
+    """Check that an app without settings is refused before its server starts, so none is left running."""
+    threads = threading.active_count()
+    with pytest.raises(AttributeError, match="settings"):
+        live_server(FastAPI())
+    assert threading.active_count() == threads
+
+
+LATE_CONFTEST = "from tests.conftest import data_dir, shared_server, shared_servers, stand_in_answered\n"
+
+LATE_REQUEST = """
+import asyncio
+import socket
+import threading
+
+import httpx2
+import pytest
+from starlette.responses import Response
+from starlette.routing import Route
+
+from tests import helpers
+
+started, ended = threading.Event(), threading.Event()
+PATH = "/unpatched"
+
+
+async def late(request):
+    started.set()
+    while not ended.is_set():
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.2)  # slow work, which outlasts the test
+    try:
+        helpers.empty_fuseki(httpx2.Request("GET", "http://fuseki" + PATH))
+    except helpers.StandInError:
+        pass  # the app goes on
+    return Response()
+
+
+@pytest.fixture(scope="session")
+def server(shared_server):
+    def build(serve):
+        app = helpers.make_app()
+        app.router.routes.insert(0, Route(helpers.STATIC_PREFIX + "late", late))
+        return serve(app)
+    return shared_server(build)
+
+
+def test_leaves_request(server, monkeypatch):
+    monkeypatch.setitem(globals(), "PATH", "/patched")
+    host, port = server.url.removeprefix("http://").split(":")
+    with socket.create_connection((host, int(port))) as client:
+        client.sendall(f"GET {helpers.STATIC_PREFIX}late HTTP/1.1\\r\\nHost: {host}\\r\\n\\r\\n".encode())
+        assert started.wait(helpers.WAIT_S)
+    ended.set()
+
+
+def test_next(server):
+    pass
+"""
+"""A test that ends while a shared server still runs its request, which then goes wrong, and one after it."""
+
+
+def test_shared_server_requests_finish(pytester: pytest.Pytester) -> None:
+    """Check that a request to a shared server that outlasts its test fails that test, not the next, if it goes wrong.
+
+    The test's patches last until the request has finished.
+    """
+    pytester.makeconftest(LATE_CONFTEST)
+    pytester.makeini(INI)
+    pytester.makepyfile(LATE_REQUEST)
+    result = pytester.runpytest()
+    result.assert_outcomes(passed=2, errors=1)
+    result.stdout.fnmatch_lines(["*ERROR at teardown of test_leaves_request*", "*GET /patched*"])

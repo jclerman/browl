@@ -56,7 +56,7 @@ from starlette.applications import Starlette
 from starlette.datastructures import State
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse
-from starlette.types import ASGIApp
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from browl import auth, derived, outbox, render_worker, search
 from browl.annotations import AnnotationValue, LiteralValue
@@ -336,24 +336,26 @@ class _QuickServer(uvicorn.Server):
         await self.lifespan.shutdown()
 
 
-def read_only(app: ASGIApp) -> ASGIApp:
-    """Return an ASGI app that answers an app's HTTP requests with 405 (Method Not Allowed), but for GET and HEAD."""
+class ReadOnly:
+    """ASGI middleware that answers HTTP requests with 405 (Method Not Allowed), but for GET and HEAD."""
 
-    async def serve(scope: Any, receive: Any, send: Any) -> None:
+    def __init__(self, app: ASGIApp) -> None:
+        """Wrap an app."""
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Refuse the request, or pass it on to the app."""
         if scope["type"] == "http" and scope["method"] not in ("GET", "HEAD"):
             refusal = PlainTextResponse("This server is shared, so read-only.", 405, {"Allow": "GET, HEAD"})
             await refusal(scope, receive, send)
         else:
-            await app(scope, receive, send)
-
-    return serve
+            await self.app(scope, receive, send)
 
 
 class LiveServer:
-    """What a browser test needs of a live server: where it is, and where its data is.
+    """A live server's address and data directory: all that a test gets of a shared one (`shared_server`).
 
-    It's all a test gets of a server shared with other tests (`shared_server`), so it can't change what they see. A
-    server of the test's own is an `OwnServer`.
+    A test's own server is an `OwnServer`.
 
     Attributes:
         url: Its base URL, with no trailing slash.
@@ -377,10 +379,11 @@ class OwnServer(LiveServer):
         app: The app, with its settings in `app.state.settings`, as `make_app`'s has.
     """
 
-    def __init__(self, app: FastAPI, shared: bool = False) -> None:
-        """Start serving the app, and return once it's ready. If it's `shared`, it's `read_only`."""
+    def __init__(self, app: FastAPI) -> None:
+        """Start serving the app, and return once it's ready."""
         self.app = app
-        served = stress.delayed(read_only(app) if shared else app, stress.LATENCY, stress.NAV_DELAY)
+        data_dir = app.state.settings.data_dir  # before starting, so an app without settings leaves no server running
+        served = stress.delayed(app, stress.LATENCY, stress.NAV_DELAY)
         config = uvicorn.Config(served, host="127.0.0.1", port=0, log_level="warning", timeout_graceful_shutdown=1)
         self._server = _QuickServer(config)
         self._loop = asyncio.new_event_loop()
@@ -394,7 +397,7 @@ class OwnServer(LiveServer):
                 raise RuntimeError("the live server didn't start")
             time.sleep(0.01)
         port = self._server.servers[0].sockets[0].getsockname()[1]
-        super().__init__(f"http://127.0.0.1:{port}", app.state.settings.data_dir)
+        super().__init__(f"http://127.0.0.1:{port}", data_dir)
 
     def call[T](self, coroutine: Coroutine[Any, Any, T]) -> T:
         """Run a coroutine on the server's event loop, as the app's own code runs, and return its result.
@@ -402,6 +405,10 @@ class OwnServer(LiveServer):
         It takes a coroutine, not a function and its arguments as `TestClient.call` does.
         """
         return asyncio.run_coroutine_threadsafe(coroutine, self._loop).result(WAIT_S)
+
+    def wait_idle(self) -> None:
+        """Wait until the server has no requests running, failing after `WAIT_S`."""
+        until_sync(lambda: not self._server.server_state.tasks, f"the requests to {self.url} to finish")
 
     def close(self) -> None:
         """Stop serving, running the app's shutdown."""
