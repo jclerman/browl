@@ -26,13 +26,15 @@ implied by its IRI.
 ## 1. Requirements
 
 Requirements have stable IDs so plan items and tests can refer to them. The prefix gives the persona: **U** (User),
-**A** (Admin), **O** (Operator), **N** (non-functional). Each one is marked **v1** or **Later**.
+**A** (Admin), **O** (Operator), **N** (non-functional). An API user's requirements are among the
+User's. Each one is marked **v1** or **Later**.
 
 ### 1.1 Personas
 
 | Persona | Who they are |
 | --- | --- |
 | **User** | Anyone browsing the ontology. Anonymous; no sign-in. |
+| **API user** | A technical consumer: a person or a program that reads the ontology through the JSON API. Given access by an admin; can't change anything on the site but their own API tokens. _(P-72)_ |
 | **Admin** | Signs in to load or replace the ontology, choose reasoning, and manage who else is an admin. |
 | **Operator** | Deploys and configures the service: base URL, limits, authentication, storage. |
 
@@ -95,6 +97,7 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 | **U-40** · An inferred parent or axiom has a "Why?" link that shows its explanation: the asserted axioms that entail it, in Manchester syntax. | Later |
 | **U-41** · Each class page can list similar classes, ranked by similarity computed from the ontology's structure (graph embeddings of its axioms and hierarchies), at least as an option alongside any similarity from label text. | Later |
 | **U-42** · The main content of the pages is also available as JSON from a read-only API: an entity's header, annotations, logical axioms, direct parents and children, and Usage, plus search and the ontology's metadata. It returns the same data the pages show, from the same functions (see [2.13](#213-url-space-for-the-services-own-pages)). | v1 |
+| **U-59** · An API user can call every read-only route of the API (U-42), but no admin route. They sign in with Google, and create and revoke their own API tokens. _(P-72)_ | v1 |
 | **U-56** · The hierarchy trees and the hierarchy column can hide deprecated entities (U-46), at a visitor's choice. _(P-39 left it Later)_ | Later |
 | **U-57** · Search can be filtered by deprecation (U-46): only current entities, or only deprecated ones. The search index holds the flag in its keys (2.6, rule 8), so the filter needs no join. _(P-39's review)_ | Later |
 | **U-43** · Ontology diff: show how two versions of an ontology differ, with each change in its local graph context. A new area of work, with its own requirements and open questions in [ONTOLOGY-DIFF.md](ONTOLOGY-DIFF.md). | Later |
@@ -103,7 +106,7 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 
 | Requirement | Priority |
 | --- | --- |
-| **A-1** · Admins sign in with a Google account. Only admin pages need sign-in. _(Q16)_ | v1 |
+| **A-1** · Admins sign in with a Google account. Only admin pages, and an API user's own tokens page (U-59), need sign-in. _(Q16)_ | v1 |
 | **A-2** · An admin can upload an ontology in RDF/XML, Turtle or OWL Functional Syntax (`.ofn`), each optionally gzipped (`.ttl.gz`; P-29a). OWL/XML is not required. _(Q15)_ | v1 |
 | **A-3** · When uploading, an admin chooses no reasoner, ELK, or HermiT. _(Q7c)_ | v1 |
 | **A-4** · Uploading replaces the current ontology. One ontology is served at a time. _(Q14)_ | v1 |
@@ -113,6 +116,9 @@ Requirements have stable IDs so plan items and tests can refer to them. The pref
 | **A-8** · Detailed logs for each stage, inline or on a linked page. _(Q7b)_ | Later |
 | **A-10** · An admin can cancel a running load, rebuild or background build (such as P-27c's usage table), e.g. if it's taking too long. A cancelled load leaves the ontology being served as it was. | v1 |
 | **A-11** · An admin can change, for the served ontology, the name properties and their order, the language ranking, which annotation properties search indexes, which of them are prose (U-50) and which it searches by default (U-47), choosing from the properties and languages the ontology has. The change applies without reloading the ontology, while the site keeps serving the current pages until it's ready. _(P-44)_ | v1 |
+| **A-14** · Admins can add and remove API users by email address. Removing one ends their access, and their tokens', at once. _(P-72)_ | v1 |
+| **A-15** · Admins can issue read-only API tokens to services, which have no account to sign in with, and any admin can see and revoke them. An admin's own tokens are read-only too, unless they choose admin access. _(P-72)_ | v1 |
+| **A-16** · An admin, or a script with an admin's API token, can add an API user and create a read-only token for them, so they needn't sign in to get one. The token is the user's: they can see and revoke it, and it ends with their access. _(P-73)_ | Later |
 | **A-9** · Several ontologies loaded and ready to serve. Whether one or many are served at a time is to be decided. _(Q14)_ | Later |
 
 ### 1.4 Operator requirements
@@ -3253,9 +3259,9 @@ record, in case a page is ever cached in a bad state (2.13).
   created and last used. A request's token is valid while it's unrevoked and its owner is an admin, checked on each
   request. Removing an admin deletes their tokens, in the same transaction, so re-adding them doesn't revive one; a seed
   admin dropped from the settings, who can't be removed in the UI, has theirs deleted at the next startup
-  (`TokenStore.remove_orphans`). Later, an "api-access" permission, granted by a role of its own (name TBD), replaces
-  the admin check ([2.13](#213-url-space-for-the-services-own-pages), JSON API), in one place,
-  `browl.api_tokens.has_api_access`, which also decides for a signed-in session. A token is `browl_` +
+  (`TokenStore.remove_orphans`). One function, `browl.api_tokens.has_api_access`, decides who may use the API
+  ([2.13](#213-url-space-for-the-services-own-pages), JSON API), for a token's owner and a signed-in session alike; P-72
+  widens it from admins to API users (below, Proposed: API users). A token is `browl_` +
   `str(uuid.uuid4())`, whose 122 random bits come from `os.urandom`; the prefix makes a leaked one recognizable, and a
   bearer value not of that form is refused (401) without a lookup. Revoking deletes its row. An admin holds at most
   `MAX_TOKENS` (100). Its last use is recorded to within a minute (`LAST_USED_STEP`), so a busy client writes the
@@ -3326,6 +3332,56 @@ The admins page (P-23, `browl.admins_page`, `admin/admins`) delivers A-7:
   `max_body_size` and `form_limits`), whoever sends it.
 - The admin pages link to each other (Upload · Status · Admins) above their titles; the navigation bar's Admin link
   still goes to the upload page.
+
+**Proposed: API users** (U-59, A-14, A-15; P-72). Not yet built; the rest of this section describes browl without it.
+
+Three roles, each with all the access of the one before:
+
+| Role | Who | Access |
+| --- | --- | --- |
+| Anonymous | Anyone | Pages, downloads, entities' RDF, and the API's public routes |
+| API user | An account an admin added as one, or a service with an issued token | Also the routes marked API in [2.13](#213-url-space-for-the-services-own-pages), and, signed in, the API tokens page for their own tokens |
+| Admin | A seed admin, or an account added as an admin | Everything, including the routes marked Admin and every other admin page |
+
+- **Accounts.** Admins add and remove API users by email address, with the admins page's checks and confirmation. An
+  account has one role, by construction: a role column in one table of accounts (today's `admin` table), not a second
+  table.
+  - Adding an admin as an API user is refused.
+  - Adding an API user as an admin promotes them. They keep their tokens, which stay read-only.
+  - Removing an account, of either role, deletes its tokens in the same transaction. A removed admin doesn't become an
+    API user.
+  - A seed admin is an admin whatever the table says. One dropped from `SEED_ADMINS` has the role the table gives them,
+    if any; the next startup deletes the tokens that role doesn't allow.
+- **Token access.** Each token is read-only or admin.
+  - A new one is read-only unless an admin chooses admin access; an API user isn't offered the choice, and a request for
+    it is refused.
+  - A request has the lesser of its token's access and its owner's current role, so an admin's read-only token can't
+    clear the caches, and an admin token works only while its owner is an admin.
+  - The migration gives existing tokens admin access, so scripts that use them keep working.
+- **Issued tokens** are for services, which have no account.
+  - Only admins issue them, and they're always read-only.
+  - They belong to the site, not to the admin who issued them, so removing that admin doesn't stop a service. That admin
+    may have kept a copy of one, so the page that confirms the removal says how many they issued.
+  - Every admin sees them all, with their labels, who issued each, and when it was created and last used, and can revoke
+    any. `MAX_TOKENS` caps them together, as it does one owner's.
+  - A token's owner and its issuer are separate columns: an issued token has an issuer and no owner. So a token an admin
+    creates for an API user (A-16, P-73), which has both, can come later with no change to the table.
+- **Labels.** Every token has a label, as today, and no two tokens of one owner have the same one, nor do two issued
+  tokens, whoever issued them. Creating a duplicate is refused with a message; a revoked token's label can be used again.
+  - The table enforces it, with two unique indexes: on owner and label, and on label alone where there's no owner, as
+    SQLite counts NULL owners as different.
+  - Labels needn't be unique today, so the migration adds a number to an owner's repeated ones ("ci", "ci (2)").
+- **Refusals.** On an admin route, a valid token or session without enough access gets 403, and a missing or invalid one
+  401 (or, for a page, the redirect to sign in). Today a valid token that isn't an admin's gets 401.
+- **Secure by default.** Admin routes keep their guards (`require_admin`, `require_admin_access`); only the API routes
+  and the tokens page admit API users. A test goes through every route of the app and fails for one an API user can
+  reach that isn't on the list of those they may.
+- **Pages.** An API user's sign-in leads to the API tokens page, not the upload page. Their navigation bar links to it in
+  place of Admin, and the sign-in link reads "Sign in". The page cache's key (`pages.frame_role`) tells the three roles
+  apart.
+- **With `AUTH_DISABLED`** nothing changes: everyone is an admin, and no tokens are made, issued ones included.
+- **Not included:** self-service sign-up, tokens that expire, permissions by route, a setting that seeds API users, and
+  rate limits (2.13, JSON API, Not done).
 
 ### 2.12 Configuration
 
@@ -3502,8 +3558,8 @@ Settled in P-33:
   exact. No autocomplete route.
 - **Access.** The routes marked API require an API token (`Authorization: Bearer …`) or an admin's session cookie
   (for Swagger UI's "Try it out" on the same site); for now a token is valid only while its owner is an admin
-  ([2.11](#211-authentication-and-admins)). Later, an "api-access" permission on a role of its own (name TBD) replaces
-  that check. Without either, 401 with a JSON body.
+  ([2.11](#211-authentication-and-admins)). P-72 opens them to API users too (2.11, Proposed: API users). Without
+  either, 401 with a JSON body.
 - **CORS.** `api/v1/` responses send `Access-Control-Allow-Origin: *` without credentials, so a page on another site
   can call the public routes, and the others with a token; a session cookie is never sent cross-origin. With
   `AUTH_DISABLED`, when no route needs a token, they send no CORS headers, and preflights aren't approved (2.11).
@@ -3589,9 +3645,9 @@ Settled in P-33:
     `WWW-Authenticate: Bearer`.
     CORS preflights allow `GET` and the `Authorization` header.
 - **Not done.** Entity URLs don't answer `Accept: application/json`: their content negotiation offers only RDF formats
-  (U-23, P-65), and JSON stays at the API's own URLs, which name entities by IRI, hash IRIs too. Rate
-  limiting comes later, and where browl runs as replicas (e.g. on Kubernetes) belongs upstream, at the ingress. The
-  page cache (P-21) doesn't keep JSON responses.
+  (U-23, P-65), and JSON stays at the API's own URLs, which name entities by IRI, hash IRIs too. browl
+  has no rate limits of its own, and none are planned _(P-72)_: an operator who needs them sets them upstream, in the
+  reverse proxy or ingress. The page cache (P-21) doesn't keep JSON responses.
 - **Version.** `api/v1/info` reports `browl.__version__`, which poetry-dynamic-versioning sets from git: a release's
   tag, or between releases a development version that sorts after it, so a build between releases is told apart from
   the release. `make up` gives the app's image the same version; a plain `docker compose up` reports `0.0.0+unknown`
@@ -3646,6 +3702,8 @@ flowchart LR
         P44["P-44 Admin search settings"]
         P46["P-46 Prose search"]
         P21["P-21 Page cache"]
+        P72["P-72 API users"]
+        P73["P-73 Tokens for API users"]
     end
     subgraph P6["Phase 6: Hardening"]
         P24["P-24 Performance check"]
@@ -3656,6 +3714,7 @@ flowchart LR
         P50["P-50 Load step history"]
     end
     S5b["S-5b OLS4 comparison"]
+    P72 --> P73
 ```
 
 ### Phase 0: Spikes
@@ -3745,6 +3804,8 @@ go into this document.
 | P-21 | Page cache keyed by generation | O-10, N-3 | P-16 | Done | [#40](https://github.com/jclerman/browl/issues/40) |
 | P-22 | Google sign-in, admin-route protection, dev no-auth mode (cancelling a job: P-36) | A-1, O-6, O-7 | P-6 | Done | [#17](https://github.com/jclerman/browl/issues/17) |
 | P-23 | Admin list management page and persistence | A-7 | P-22 | Done | [#19](https://github.com/jclerman/browl/issues/19) |
+| P-72 | API users: a role with read-only access to the JSON API, whose list admins manage; API users' own tokens; tokens issued to services; each token read-only or admin (2.11, Proposed: API users) | U-59, A-14, A-15 | P-22, P-23, P-33 | To do | [#346](https://github.com/jclerman/browl/issues/346) |
+| P-73 | Tokens that admins create for API users, on the admin pages and by script: admin-only API routes to manage API users and their tokens (2.11, 2.13) | A-16 | P-72 | To do | [#349](https://github.com/jclerman/browl/issues/349) |
 
 ### Phase 6: Hardening
 
