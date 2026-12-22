@@ -193,10 +193,18 @@ Named individuals' pages show their types and property assertions, and where the
 
 ## Hierarchy trees
 
-The tree pages show each hierarchy from its roots. Each node shows how many children it has and how many
-descendants in all; a class with two parents counts under both, but only once under an ancestor they share. Equivalent
+The tree pages show each hierarchy from its roots. Beside each node's name are the numbers of its children and of all
+its descendants; a class with two parents counts under both, but only once under an ancestor they share. Equivalent
 classes appear as one node. Expand a node to load its children. The trees work from the keyboard: arrow keys move
 through them and open and close nodes.
+
+The bars behind the descendant counts compare them with the largest in the whole hierarchy. **Bars**, beside the
+page's title, sets their scale: **Log scale**, the default, keeps small counts comparable, and **Linear scale** shows
+true proportions. The entity pages' hierarchy column uses the same scale.
+
+The names' column fits the longest name shown. To set its width, drag the line to the left of the "Children" heading,
+or focus it and press the left and right arrow keys; double-click it to fit the names again. Your browser remembers the
+scale and the width.
 
 ![The class tree, with living thing, animal, pet, vertebrate and mammal open, each node with its counts of children and descendants](screenshots/tree.png)
 
