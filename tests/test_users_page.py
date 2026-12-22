@@ -280,12 +280,13 @@ def test_auth_disabled(data_dir: Path) -> None:
 
 
 def test_admin_nav(client: TestClient) -> None:
-    """Check that each admin page links to the others, marking itself."""
+    """Check that each admin page links to the others, marking itself, and the bar's Admin link."""
     for path in [UPLOAD, "/_browl/admin/status", USERS, TOKENS]:
         page = client.get(path).text
         assert 'aria-label="Admin"' in page
         assert f'<a href="{path}" aria-current="page">' in page
-        assert page.count('aria-current="page"') == 1
+        assert page.count('aria-current="page"') == 2
+        assert '<li class="role-link"><a href="/_browl/admin/upload" aria-current="page">Admin</a>' in page
 
 
 @pytest.mark.parametrize(

@@ -81,8 +81,8 @@
           <li><a href="{{ link }}"{% if current %} aria-current="page"{% endif %}>{{ label }}</a></li>
           {% endfor %}
           {% if frame.role_link is not none %}
-          {% set link, label = frame.role_link %}
-          <li class="role-link"><a href="{{ link }}">{{ label }}</a></li>
+          {% set link, label, current = frame.role_link %}
+          <li class="role-link"><a href="{{ link }}"{% if current %} aria-current="page"{% endif %}>{{ label }}</a></li>
           {% endif %}
         </ul>
       </details>

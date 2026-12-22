@@ -47,8 +47,8 @@ STATUS = "/_browl/admin/status"
 TOKENS = "/_browl/admin/tokens"
 SEED = "seed@example.org"
 VISITOR = "visitor@example.org"
-ADMIN_LINK = f'<a href="{UPLOAD}">Admin</a>'
-TOKENS_LINK = f'<a href="{TOKENS}">API tokens</a>'
+ADMIN_LINK = f'<li class="role-link"><a href="{UPLOAD}"'
+TOKENS_LINK = f'<li class="role-link"><a href="{TOKENS}"'
 PUBLIC_PAGES = ["/onto", "/_browl/tree/classes", "/_browl/search"]
 """The ontology's home page, a tree page, and the search page, all served once the fixtures' job has run."""
 
@@ -627,9 +627,9 @@ def test_admin_token_on_pages(client: TestClient) -> None:
 
 
 def test_user_sign_in(client: TestClient, google: FakeGoogle, data_dir: Path) -> None:
-    """Check that a user's sign-in leads to the API tokens page, with no admin links there or elsewhere (U-59)."""
+    """Check that a user's sign-in leads to the home page, with no admin links there or elsewhere (U-59)."""
     add_account(data_dir, "user@example.org", Role.USER)
-    assert sign_in(client, google, "user@example.org").headers["Location"] == TOKENS
+    assert sign_in(client, google, "user@example.org").headers["Location"] == "/onto"
     for path in [TOKENS, *PUBLIC_PAGES]:
         page = client.get(path)
         assert page.status_code == 200, path
@@ -641,15 +641,67 @@ def test_user_sign_in(client: TestClient, google: FakeGoogle, data_dir: Path) ->
     assert "user@example.org, which isn&#39;t an admin&#39;s account." in page.text
 
 
+@pytest.mark.parametrize(
+    ("role", "referer", "location"),
+    [
+        (Role.USER, "http://example.org/other.org/y?tab=usage", "/other.org/y?tab=usage"),
+        (Role.USER, "http://example.org/%C3%A9?q=a%26b", "/%C3%A9?q=a%26b"),
+        (Role.USER, "http://example.org", "/"),
+        (Role.USER, None, "/onto"),
+        (Role.USER, "not a URL", "/onto"),
+        (Role.USER, "https://example.org/other.org/y", "/onto"),  # another scheme, port or host: another site
+        (Role.USER, "http://example.org:8001/other.org/y", "/onto"),
+        (Role.USER, "http://evil.example/other.org/y", "/onto"),
+        (Role.USER, "http://example.org//evil.example/", "/onto"),
+        (Role.USER, f"http://example.org{UPLOAD}", "/onto"),  # its refusal: they'd only be refused again
+        (Role.USER, f"http://example.org/{'a' * 5000}", "/onto"),
+        (Role.ADMIN, "http://example.org/other.org/y", UPLOAD),
+        (None, "http://example.org/other.org/y", TOKENS),  # which says they have no access
+    ],
+)
+def test_sign_in_returns(
+    client: TestClient, google: FakeGoogle, data_dir: Path, role: Role | None, referer: str | None, location: str
+) -> None:
+    """Check that a user returns to the page they signed in from, if it's this site's; others go where they start."""
+    if role is not None:
+        add_account(data_dir, "someone@example.org", role)
+    if referer is not None:
+        client.headers["Referer"] = referer
+    assert sign_in(client, google, "someone@example.org").headers["Location"] == location
+
+
+def test_next_before_page(client: TestClient, google: FakeGoogle, data_dir: Path) -> None:
+    """Check that a user sent to sign in by a page that needs it goes on to it, not to the page they came from."""
+    add_account(data_dir, "user@example.org", Role.USER)
+    client.headers["Referer"] = "http://example.org/onto"
+    assert sign_in(client, google, "user@example.org", next=TOKENS).headers["Location"] == TOKENS
+
+
+def test_role_link_current(client: TestClient, google: FakeGoogle, data_dir: Path) -> None:
+    """Check that the bar marks its "Admin" link on every admin page, and "API tokens" on a user's, and nowhere else."""
+    add_account(data_dir, "user@example.org", Role.USER)
+    current = re.compile(r'<li class="role-link"><a href="[^"]*" aria-current="page">([^<]*)</a>')
+    named = re.compile(r'<span class="current-browse">: ([^<]*)</span>')  # by the menu's button, on narrow screens
+    pages = [UPLOAD, "/_browl/admin/status", "/_browl/admin/users", TOKENS]
+    marked = {SEED: {path: ["Admin"] for path in pages}, "user@example.org": {TOKENS: ["API tokens"], UPLOAD: []}}
+    for email, expected in marked.items():
+        client.cookies.clear()
+        client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, email))
+        for path, labels in (expected | {"/onto": [], "/_browl/search": []}).items():
+            text = client.get(path).text
+            assert (current.findall(text), named.findall(text)) == (labels, labels), (email, path)
+        assert not current.search(client.get("/_browl/tree/classes").text)
+
+
 def test_signed_in_user_skips_google(client: TestClient, google: FakeGoogle, data_dir: Path) -> None:
     """Check that a user already signed in goes on from sign-in, or the callback of an older one, as an admin does."""
     add_account(data_dir, "user@example.org", Role.USER)
     first = start_sign_in(client, google)
     sign_in(client, google, "user@example.org")
-    assert client.get(SIGN_IN).headers["Location"] == TOKENS
+    assert client.get(SIGN_IN).headers["Location"] == "/onto"
     assert client.get(SIGN_IN, params={"next": "/onto"}).headers["Location"] == "/onto"
     response = client.get(CALLBACK, params={"code": "c", "state": first["state"]})
-    assert (response.status_code, response.headers["Location"]) == (303, TOKENS)
+    assert (response.status_code, response.headers["Location"]) == (303, "/onto")
     assert len(google.token_requests) == 1
 
 
@@ -686,10 +738,19 @@ def test_under_root_path(data_dir: Path, google: FakeGoogle) -> None:
         assert response.headers["Location"] == "/root/_site/admin/status"
         page = client.get("/root/_site/admin/upload").text
         assert 'action="/root/_site/admin/sign-out"' in page
-        assert '<a href="/root/_site/admin/upload">Admin</a>' in page
+        assert '<a href="/root/_site/admin/upload" aria-current="page">Admin</a>' in page
         # No ontology is loaded, so it has no home page: sign-out goes to the search page.
         assert client.post("/root/_site/admin/sign-out").headers["Location"] == "/root/_site/search"
         assert 'href="/root/_site/admin/sign-in"' in client.get("/root/_site/search").text
+        add_account(data_dir, "user@example.org", Role.USER)
+        for page_url, returned in (("/root/other", "/root/other"), ("/rooted", "/root/_site/search")):
+            headers = {"Referer": f"http://example.org{page_url}"}
+            location = urlsplit(client.get("/root/_site/admin/sign-in", headers=headers).headers["Location"])
+            query = {name: values[0] for name, values in parse_qs(location.query).items()}
+            google.nonce, google.email = query["nonce"], "user@example.org"
+            response = client.get("/root/_site/admin/oidc-callback", params={"code": "c", "state": query["state"]})
+            assert response.headers["Location"] == returned
+            client.cookies.clear()
 
 
 def test_auth_disabled(data_dir: Path) -> None:

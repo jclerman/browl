@@ -1032,6 +1032,17 @@ def violations(page: Page) -> list[str]:
     return result
 
 
+def test_sign_in_names_page(page: Page, server: LiveServer) -> None:
+    """Check that the "Sign in" link's request names the page shown, once a tab has changed its URL too."""
+    page.goto(f"{server.url}/example.org/thing")
+    page.get_by_role("tab", name="Usage").click()
+    expect(page).to_have_url(f"{server.url}/example.org/thing?tab=usage")
+    page.route("**/admin/sign-in", lambda route: route.fulfill(body="Google"))
+    with page.expect_request("**/admin/sign-in") as sent:
+        page.get_by_role("link", name="Sign in").click()
+    assert sent.value.all_headers()["referer"] == f"{server.url}/example.org/thing?tab=usage"
+
+
 def test_navigation_bar_wide(page: Page, server: LiveServer) -> None:
     """Check that, on a wide screen, the tree links sit in the bar without a menu button, and the name links home."""
     page.set_viewport_size(WIDE)

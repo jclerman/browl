@@ -350,6 +350,11 @@ def home_href(request: Request) -> str | None:
     return None if link.path is None else href(request, link.path, link.fragment)
 
 
+def front_href(request: Request) -> str:
+    """Return the home page's link, or the search page's if the ontology has none (`home_href`)."""
+    return home_href(request) or route_href(request, "search_page")
+
+
 class FrameRole(NamedTuple):
     """The frame's only per-user part, so the page cache keys on it (`browl.page_cache`).
 
@@ -367,13 +372,17 @@ def frame_role(request: Request) -> FrameRole:
     return FrameRole(bool(getattr(request.state, "user", None)), getattr(request.state, "role", None))
 
 
-def _role_link(request: Request, role: Role) -> tuple[str, str]:
-    """Return the link and label of the pages a role adds: an admin's admin pages, or a user's tokens page."""
+def _role_link(request: Request, role: Role) -> tuple[str, str, bool]:
+    """Return the link of the pages a role adds, its label, and whether the page shown is one of them.
+
+    They're all the admin pages for an admin, and the API tokens page for a user.
+    """
     match role:
         case Role.ADMIN:
-            return route_href(request, "upload_page"), "Admin"
+            route, label, pages = "upload_page", "Admin", f"/{request.app.state.settings.reserved_prefix}/admin"
         case Role.USER:
-            return route_href(request, "tokens_page"), "API tokens"
+            route, label, pages = "tokens_page", "API tokens", str(request.app.url_path_for("tokens_page"))
+    return route_href(request, route), label, is_under(app_path(request.scope), pages)
 
 
 def frame_context(request: Request) -> dict[str, object]:
@@ -394,16 +403,18 @@ def frame_context(request: Request) -> dict[str, object]:
         *((tree_href(request, tree), tree.label, tree.slug == current) for tree in TREES),
         (href(request, f"{reserved}/{INDIVIDUALS_PATH}"), INDIVIDUALS_LABEL, current == INDIVIDUALS_PATH),
     ]
+    role_link = None if role.role is None else _role_link(request, role.role)
+    links = browse if role_link is None else [*browse, role_link]
     return {
         "frame": {
             "name": link.name,
             "home": home_href(request),
             "browse": browse,
-            "current_browse": next((label for _, label, is_current in browse if is_current), None),
+            "current_browse": next((label for _, label, is_current in links if is_current), None),
             "search": href(request, f"{reserved}/{SEARCH_PATH}"),
             "suggest": href(request, f"{reserved}/{SEARCH_PATH}?{SUGGEST_PARAM}=1"),
             "max_query_chars": MAX_QUERY_CHARS,
-            "role_link": None if role.role is None else _role_link(request, role.role),
+            "role_link": role_link,
             "is_admin": role.role is Role.ADMIN,
             "signed_in": role.signed_in,
             "sign_in": route_href(request, "sign_in"),

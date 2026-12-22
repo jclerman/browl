@@ -532,7 +532,7 @@ code {
   color: var(--accent);
 }
 
-/* The tree page shown: its link in the bar, bold, with an underline in the accent color. */
+/* The link of the page shown, or of the pages it's one of (Admin): its link in the bar, bold, with an underline in the accent color. */
 .site-menu a[aria-current="page"] {
   font-weight: 600;
   text-decoration: underline 2px var(--accent);

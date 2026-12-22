@@ -2596,8 +2596,9 @@ Every page has the same frame (U-27, U-28, U-29):
   Enter (below, Search).
 - The bar has one link by role (`browl.pages.frame_context`), from `request.state.role`, which `browl.auth.RoleMark`
   sets (2.11): "Admin" for a signed-in admin, to the upload page; "API tokens" for a user who isn't an admin, to their
-  only page. At the bar's end is a small "Sign in" link; once signed in, "Sign out" is in its place. With
-  `AUTH_DISABLED`, everyone is an admin, and the bar has neither.
+  only page. It's marked as the current page on any of those pages, as the tree links are on theirs. At the bar's end is
+  a small "Sign in" link; once signed in, "Sign out" is in its place. With `AUTH_DISABLED`, everyone is an admin, and
+  the bar has neither.
   Pages have no footer: an entity page, filling the window, has no room for one.
 - _(#274)_ Before the sign-in or sign-out link, a small **theme switch**: automatic (the browser's setting), light or
   dark, a segmented control (`.segmented`, unrelated to the switches below): three icons in a pill (a half-filled
@@ -3289,8 +3290,11 @@ How sign-in works (P-22, `browl.auth`):
   scheme or host; it's the redirect URI each operator registers with their OAuth client
   ([`AUTHENTICATION.md`](AUTHENTICATION.md)). Authlib checks the state and the ID token's signature, issuer, audience
   and nonce. The token's email must be verified; it's lowercased, and the browser returns to `next`, which must be a
-  path of this app (no open redirect), else to the upload page for an admin, or the API tokens page for anyone else, which
-  tells an account with no role that it has none. Someone already signed in whose account has a role goes straight there,
+  path of this app (no open redirect). Without one, an admin goes to the upload page, which shows the site's status
+  too, and a user who isn't an admin stays on the page they signed in from. That's the sign-in request's `Referer`, as a
+  link in the page would be stale once a tab changed the URL; it counts only if it's one of this site's, by `BASE_URL`,
+  outside `admin/`, else they go to the home page. An account with no role goes to the API tokens page, whose refusal
+  says it has none. Someone already signed in whose account has a role goes straight there,
   or to `next`, from the sign-in route, and from the callback too if they reach it again (a second sign-in tab, or
   Back), as Authlib keeps only the latest sign-in's state. The refusal pages' link to sign in with another account
   asks Google all the same (`?switch=1`). The routes are in `browl.auth`, beside the admin routes' guard.

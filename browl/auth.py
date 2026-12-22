@@ -16,19 +16,31 @@ from collections import deque
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 import httpx2
 from authlib.integrations.starlette_client import OAuth, OAuthError, StarletteOAuth2App
 from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.responses import RedirectResponse
 from joserfc.errors import JoseError
+from pydantic import HttpUrl
 from starlette.applications import Starlette
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from browl.admins import AccountStore
 from browl.enums import Role
-from browl.pages import app_path, home_href, href, is_htmx, is_under_any, route_href, same_origin, templates
+from browl.pages import (
+    app_path,
+    front_href,
+    href,
+    is_htmx,
+    is_under,
+    is_under_any,
+    link_root,
+    route_href,
+    same_origin,
+    templates,
+)
 from browl.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -59,6 +71,12 @@ _SESSION_SIGNED_IN_AT = "signed_in_at"
 
 _SESSION_NEXT = "next"
 """The session's key for the path to return to once signed in, if one was asked for."""
+
+_SESSION_PAGE = "page"
+"""The session's key for the page the sign-in link was on (`_page_before`), if known."""
+
+MAX_PAGE_CHARS = 1000
+"""The longest path to a page kept while signing in: a browser drops a cookie over 4 KB, and the sign-in with it."""
 
 _SESSION_SWITCHING = "switching"
 """The session's key for whether a signed-in user is signing in with another account."""
@@ -185,14 +203,61 @@ def sign_in_href(request: Request, next_path: str | None = None) -> str:
     return route_href(request, "sign_in", {"next": next_path} if next_path else None)
 
 
-def _signed_in_redirect(request: Request, next_path: str | None, role: Role | None) -> RedirectResponse:
-    """Send someone signed in to a path relative to the app's root, or if none is given, to their role's first page.
+def _page_before(request: Request) -> str | None:
+    """Return the page the browser came from (`Referer`), as a path relative to the app's root; None if it isn't known.
 
-    That's the upload page for an admin, and the API tokens page for others: a user's only page, which tells someone
-    with no role that they have none.
+    That's the page shown, even after htmx changed the URL, as when switching tabs, which a link in the page wouldn't
+    follow. The browser leaves out any fragment. None too for another site's page (by `BASE_URL`), and for one under
+    `admin/`: a refusal, or a page needing sign-in, which names itself in `next`.
     """
-    path = next_path or str(request.app.url_path_for("upload_page" if role is Role.ADMIN else "tokens_page"))
-    return RedirectResponse(href(request, path), status.HTTP_303_SEE_OTHER, headers={"Cache-Control": "no-store"})
+    settings: Settings = request.app.state.settings
+    root, admin = link_root(request.scope), f"/{settings.reserved_prefix}/admin"
+    try:
+        url = HttpUrl(request.headers.get("Referer", ""))
+    except ValueError:
+        return None
+    here = settings.base_url
+    path = url.path or "/"
+    if (url.scheme, url.host, url.port) != (here.scheme, here.host, here.port):
+        return None
+    if root and not is_under(path, root):
+        return None
+    path = path[len(root) :] or "/"
+    if is_under(unquote(path), admin):
+        return None
+    page = safe_next(f"{path}?{url.query}" if url.query else path)
+    return page if page is not None and len(page) <= MAX_PAGE_CHARS else None
+
+
+def _pop_destination(request: Request) -> tuple[str | None, str | None]:
+    """Take from the session the path asked for and the page signed in from, as `_signed_in_redirect` takes them."""
+    return safe_next(request.session.pop(_SESSION_NEXT, None)), safe_next(request.session.pop(_SESSION_PAGE, None))
+
+
+def _signed_in_redirect(
+    request: Request, role: Role | None, next_path: str | None, page: str | None
+) -> RedirectResponse:
+    """Send someone signed in to `next`, or if none was asked for, to where their role starts.
+
+    An admin starts at the upload page, which shows the site's status too. A user stays on the page they signed in
+    from, or if that's unknown, goes to the home page. Someone with no role goes to the API tokens page, whose refusal
+    says so.
+
+    Args:
+        request: The request.
+        role: Their role.
+        next_path: The path asked for, relative to the app's root.
+        page: The page they signed in from, likewise (`_page_before`).
+    """
+    if next_path is not None:
+        target = href(request, next_path)
+    elif role is Role.ADMIN:
+        target = route_href(request, "upload_page")
+    elif role is Role.USER:
+        target = href(request, page) if page is not None else front_href(request)
+    else:
+        target = route_href(request, "tokens_page")
+    return RedirectResponse(target, status.HTTP_303_SEE_OTHER, headers={"Cache-Control": "no-store"})
 
 
 class RoleMark:
@@ -332,16 +397,17 @@ router = APIRouter(prefix="/admin", include_in_schema=False)
 async def sign_in(request: Request, next: str | None = None, switch: bool = False) -> Response:
     """Send the browser to Google to sign in, then back to `next`, a path relative to the app's root (A-1).
 
-    Without `next`, or with one that isn't a path of this app, it returns to the first page of the user's role
+    Without `next`, or with one that isn't a path of this app, where it returns to depends on the user's role
     (`_signed_in_redirect`). Someone with a role already signed in goes straight there, unless they're to `switch`
     accounts; so does anyone with `AUTH_DISABLED`.
     """
     settings: Settings = request.app.state.settings
-    target = safe_next(next)
+    target, page = safe_next(next), _page_before(request)
     if settings.auth_disabled or (request.state.role is not None and not switch):
-        return _signed_in_redirect(request, target, request.state.role)
+        return _signed_in_redirect(request, request.state.role, target, page)
     client: StarletteOAuth2App = request.app.state.oidc
     request.session[_SESSION_NEXT] = target
+    request.session[_SESSION_PAGE] = page
     request.session[_SESSION_SWITCHING] = switch
     try:
         # select_account, so someone signed in to Google with an account that has no role here can pick another.
@@ -362,14 +428,15 @@ async def oidc_callback(request: Request) -> Response:
     """Finish signing in: Google sends the browser back here with an authorization code (A-1).
 
     The ID token Google returns for the code gives the user's email address, which must be verified. Then the browser
-    returns to the path the sign-in started with, or else to the first page of the address's role; it's refused there
-    if its role doesn't allow it. Someone with a role already signed in, e.g. back from a second sign-in tab, or with
-    Back, goes straight there, as Authlib keeps only the latest sign-in's state; but not if they're switching accounts.
+    returns to the path the sign-in started with, or else to where the address's role starts (`_signed_in_redirect`);
+    it's refused there if its role doesn't allow it. Someone with a role already signed in, e.g. back from a second
+    sign-in tab, or with Back, goes straight there, as Authlib keeps only the latest sign-in's state; but not if they're
+    switching accounts.
     """
     settings: Settings = request.app.state.settings
     switching = request.session.pop(_SESSION_SWITCHING, False)
     if settings.auth_disabled or (request.state.role is not None and not switching):
-        return _signed_in_redirect(request, safe_next(request.session.pop(_SESSION_NEXT, None)), request.state.role)
+        return _signed_in_redirect(request, request.state.role, *_pop_destination(request))
     # Only a callback with a code makes Authlib call Google; one with `error`, or without a code, is refused first.
     limit: ExchangeLimit = request.app.state.exchange_limit
     if "code" in request.query_params and "error" not in request.query_params and not limit.allow():
@@ -396,7 +463,6 @@ async def oidc_callback(request: Request) -> Response:
         message = "Google didn't give a verified email address."
         return auth_page(request, "Sign-in failed", message, status.HTTP_400_BAD_REQUEST)
     email = email.lower()
-    target = safe_next(request.session.pop(_SESSION_NEXT, None))
     request.session[_SESSION_EMAIL] = email
     request.session[_SESSION_SIGNED_IN_AT] = datetime.now(UTC).isoformat()
     logger.info("Signed in: %s", email)
@@ -406,7 +472,7 @@ async def oidc_callback(request: Request) -> Response:
     except sqlite3.Error:
         logger.exception("Couldn't read the accounts from %s; treating the user as having no role", store.path)
         role = None
-    return _signed_in_redirect(request, target, role)
+    return _signed_in_redirect(request, role, *_pop_destination(request))
 
 
 @router.post("/sign-out", dependencies=[Depends(same_origin)])
@@ -426,5 +492,4 @@ async def sign_out(request: Request) -> RedirectResponse:
             await asyncio.to_thread(store.sign_out, email, datetime.now(UTC))
         except sqlite3.Error:
             logger.exception("Couldn't record a sign-out in %s; other sessions stay signed in", store.path)
-    target = home_href(request) or route_href(request, "search_page")
-    return RedirectResponse(target, status.HTTP_303_SEE_OTHER)
+    return RedirectResponse(front_href(request), status.HTTP_303_SEE_OTHER)

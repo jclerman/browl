@@ -19,8 +19,8 @@ menu).
 
 Choose **Sign in** in the navigation bar and sign in with Google. If your browser is signed in to several Google
 accounts, Google asks which; choose the one your operator or another admin listed. A signed-in account that isn't an
-admin's is refused the admin pages. A user who isn't an admin has just the [API tokens](#the-json-api-and-its-tokens)
-page, which signing in opens.
+admin's is refused the admin pages. Signing in opens the Upload page for an admin. Anyone else returns to the page they
+were on, and has just the [API tokens](#the-json-api-and-its-tokens) page, linked in the navigation bar.
 
 A sign-in lasts 12 hours. **Sign out** in the navigation bar ends your sign-ins on every device.
 

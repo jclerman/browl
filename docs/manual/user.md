@@ -299,7 +299,8 @@ Programs can read what the pages show as JSON. The API's docs, at `/_browl/api/v
 [Administering browl](admin.md#the-json-api-and-its-tokens) describes its routes. Most of them need an API token:
 
 1. Ask an admin of the site to add your Google account's email address.
-2. Choose **Sign in** in the navigation bar, and sign in with that account. The **API tokens** page opens.
+2. Choose **Sign in** in the navigation bar, and sign in with that account. You return to the page you were on.
+   Then choose **API tokens** in the navigation bar.
 3. Give the token a label, such as the name of the program that will use it, and choose **Create**. Each of your tokens
    needs a label of its own.
 4. Copy the token at once, as it isn't shown again, and send it with each request:
