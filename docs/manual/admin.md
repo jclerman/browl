@@ -13,6 +13,8 @@ menu).
 - [When a load fails](#when-a-load-fails)
 - [Managing users](#managing-users)
 - [The JSON API and its tokens](#the-json-api-and-its-tokens)
+- [Creating a token for a user](#creating-a-token-for-a-user)
+- [Managing users with a script](#managing-users-with-a-script)
 - [The API docs](#the-api-docs)
 
 ## Signing in
@@ -139,17 +141,18 @@ Anyone can browse the site without an account. The **Users** page lists the peop
 who added them and when.
 
 - **To add someone**, enter their Google account's email address, and tick **Make them an admin** if they should be one.
-  They can sign in at once. Addresses match whatever their case, and Gmail addresses whatever dots they have before the
-  `@`. Someone already listed can't be added again; change their role instead.
+  They can sign in at once, or you can [create a token for them](#creating-a-token-for-a-user). Addresses match whatever
+  their case, and Gmail addresses whatever dots they have before the `@`. Someone already listed can't be added again;
+  change their role instead.
 - **To change someone's role**, choose **Make admin** or **Make user** on their row. It takes effect at once. Someone who
   is no longer an admin keeps their API tokens, but their read/write ones become read-only, and stay so even if you make
   them an admin again.
 - **To remove someone**, choose **Remove**. Their access ends at once, and their API tokens are deleted: adding them back
   doesn't bring the tokens back.
 
-Service tokens an admin issued keep working when they stop being an admin or are removed. The page tells you how many
-they issued before you confirm. If they may have kept a copy of one, revoke it on the **API tokens** page, and issue
-another.
+The tokens an admin issued to services and other users keep working when they stop being an admin or are removed. The
+page tells you how many there are before you confirm. If they may have kept a copy of one, revoke it on the **API
+tokens** page, and issue another.
 
 If you give up your own admin role, or remove yourself, the admin pages refuse you from your next request, and only
 another admin can undo it.
@@ -175,9 +178,10 @@ or admin signed in (so the docs' **Try it out** works for you):
 curl -H "Authorization: Bearer browl_…" "https://your.site/_browl/api/v1/entity?iri=http://purl.obolibrary.org/obo/UBERON_0000948"
 ```
 
-Two routes are for admins only, and need a read/write token. `DELETE /_browl/api/v1/caches` changes state: a page's
-axioms that failed to render twice, or ran out of memory once, aren't rendered again until the next load, and say they
-can't be shown; this route forgets those failures, and clears the page cache, so they're tried afresh:
+Some routes are for admins only, and need a read/write token. Those under `/_browl/api/v1/users` manage users and their
+tokens ([below](#managing-users-with-a-script)). `DELETE /_browl/api/v1/caches` clears browl's caches: a page's axioms
+that failed to render twice, or ran out of memory once, aren't rendered again until the next load, and say they can't be
+shown; this route forgets those failures, and clears the page cache, so they're tried afresh:
 
 ```sh
 curl -X DELETE -H "Authorization: Bearer browl_…" "https://your.site/_browl/api/v1/caches"
@@ -192,39 +196,135 @@ bytes, or null if `0`) and how many they take (`bytes`), the most one page takes
 page wasn't kept as larger than that (`rejected`; each request counts), and its largest page's bytes (`largest`, null if
 it's empty). A load, or the `DELETE` above, empties the page cache and sets its counts to 0.
 
-Tokens are created on the **API tokens** page, by every user for themselves. Each has a type, which the page shows:
+Tokens are created on the **API tokens** page, by every user for themselves, and by admins for others too. Each has a
+type, which the page shows:
 
-- **Read-only** tokens can use all the routes but the two for admins.
-- **Read/write** tokens can use those two as well: they report and clear browl's caches. Only an admin can have one.
+- **Read-only** tokens can use all the routes but those for admins.
+- **Read/write** tokens can use those as well: they manage users, and report and clear browl's caches. Only an admin can
+  have one. Keep it as safe as a password.
 
 An admin chooses what a new token is:
 
 - **Yours, read-only**, the default.
 - **Yours, read/write**, for a script of your own that uses the admin routes.
+- **A user's**, for someone who isn't an admin ([below](#creating-a-token-for-a-user)). It's always read-only.
 - **A service token**, for a program that belongs to no one, such as an indexer. It's always read-only. It belongs to the
-  site, not to you, so it keeps working if you leave. Every admin sees the service tokens, marked so and with who issued
-  each, and can revoke them.
+  site, not to you, so it keeps working if you leave.
 
 Give the token a label and choose **Create**. You can't have two tokens with the same label, nor can there be two service
 tokens with one; once you revoke a token, its label is free again. A token is `browl_` and a random UUID, such as
 `browl_0b6c8f3e-6f1a-4c5d-9e2b-7a4d1c3e5f60`. It's shown once, then: copy it at once. browl keeps only a digest of it,
 so can't show it again; create another if you lose it.
 
-The page lists your tokens and the service tokens, with when each was created and last used, in your browser's time
-zone. Choose a column's header to sort by it, and again to reverse the order. **Revoke** a token to stop it working at
-once. You don't see other users' own tokens; to end those, remove the user ([above](#managing-users)). When the operator
-drops a seed admin from `SEED_ADMINS`, the next start with sign-in on treats their tokens in the same way: they're
-deleted, or if the Users page lists them as a user, made read-only.
+The page lists everyone's tokens, with whose each is, who issued it if that's someone else, and when it was created and
+last used, in your browser's time zone. No one can see a token itself again. Choose a column's header to sort by it, and
+again to reverse the order.
+
+**Revoke** a token to stop it working at once. You can revoke your own tokens, service tokens, and those of any user who
+isn't an admin. Another admin's have no **Revoke** button: only that admin can revoke them. If you must end them, make
+that admin a user first, or remove them ([above](#managing-users)). When the operator drops a seed admin from
+`SEED_ADMINS`, the next start with sign-in on treats their tokens in the same way: they're deleted, or if the Users page
+lists them as a user, made read-only.
 
 After upgrading from a version without types, the tokens there were are read/write, so scripts that use them keep
 working. If a script only reads, replace its token with a read-only one. Where you had given several tokens one label, all
 but one now have a number after it.
 
-![The API tokens page just after creating a token labelled notebook: the new token, browl_ and a UUID, in a box with its label, saying it's read-only and to copy it now as it isn't shown again, above the list of tokens and the form to create another](screenshots/admin-tokens-created.png)
+![The API tokens page listing four tokens, each with its owner and type, created today, never used, with a Revoke button: indexer, a service token issued by admin@example.org, read-only; laptop, user@example.org's, issued by admin@example.org, read-only; ci, yours, read/write; and notebook, yours, read-only. Below, the form to create a token, with its four choices, the user's email address and the label](screenshots/admin-tokens.png)
 
-![The API tokens page listing three tokens, each with its owner and type, created today, never used, with a Revoke button: indexer, a service token issued by admin@example.org, read-only; ci, yours, read/write; and notebook, yours, read-only](screenshots/admin-tokens.png)
+While a load runs, or no ontology is loaded, the API answers 503, with `Retry-After` while a load runs, but for `info`,
+the docs and the routes that manage users.
 
-While a load runs, or no ontology is loaded, the API answers 503, with `Retry-After` while a load runs.
+## Creating a token for a user
+
+You can give someone a working token, without their having to sign in first:
+
+1. Add them on the **Users** page ([above](#managing-users)), if they aren't there yet.
+2. On the **API tokens** page, choose **A user's, read-only**, and enter their email address; the field suggests the
+   users there are.
+3. Give the token a label, which none of their other tokens has, and choose **Create**.
+4. Copy the token and send it to them. It isn't shown again, to you or to them.
+
+![The API tokens page just after creating a token labelled laptop for user@example.org: the new token, browl_ and a UUID, in a box that says whose it is, that it's read-only, to copy it now as it isn't shown again, and to send it privately, above the list of tokens](screenshots/admin-tokens-created.png)
+
+**Send it safely.** Anyone who has the token can use it. Send it in a way that only they can read and that keeps no
+copy, such as a password manager's share or a one-time secret link, rather than in an email, a ticket or a shared
+channel. Don't keep a copy yourself. If it may have been seen, revoke it and create another.
+
+The token is theirs. They see it on their own API tokens page, with your address as who issued it, and can revoke it.
+It counts among the 100 tokens they can have, and it's deleted when they're removed. It isn't affected if you leave. If
+they're made an admin, only they can revoke it from then on.
+
+## Managing users with a script
+
+With a read/write token of yours, a script can manage users and their tokens:
+
+| Request | Does |
+| --- | --- |
+| `GET /_browl/api/v1/users` | Lists the users, with when each was added |
+| `POST /_browl/api/v1/users` | Adds a user, given `{"email": "…"}` |
+| `DELETE /_browl/api/v1/users?email=…` | Removes a user, and their tokens |
+| `GET /_browl/api/v1/users/tokens?email=…` | Lists a user's tokens, with each one's number (`id`) |
+| `POST /_browl/api/v1/users/tokens` | Creates a read-only token for a user, given `{"email": "…", "label": "…"}`, and returns it, once, as `token` |
+| `DELETE /_browl/api/v1/users/tokens?id=…` | Revokes a user's token, by its number |
+
+These routes cover only users who aren't admins, so that a leaked token can't be used to become an admin or to shut
+admins out. An admin's address is answered as an unknown one is, with 404, and service tokens aren't covered either. Use
+the admin pages for those. Creating a token for someone who isn't a user is refused: add them first. In a URL, write the
+`+` of an address as `%2B`.
+
+For example, this Python script adds a user, unless they have access already, creates a token for them, and prints it:
+
+```python
+"""Add a user to browl and create an API token for them: python give_token.py EMAIL LABEL"""
+
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+API = "https://your.site/_browl/api/v1"
+
+
+def post(route, body, allowed=None):
+    headers = {"Authorization": f"Bearer {os.environ['BROWL_TOKEN']}", "Content-Type": "application/json"}
+    request = urllib.request.Request(f"{API}/{route}", json.dumps(body).encode(), headers)
+    try:
+        with urllib.request.urlopen(request) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        if error.code == allowed:
+            return None
+        sys.exit(f"{route}: {error.code} {error.read().decode()}")
+
+
+email, label = sys.argv[1:]
+post("users", {"email": email}, allowed=409)  # 409: they have access already
+print(post("users/tokens", {"email": email, "label": label})["token"])
+```
+
+Give it your own token in the environment, not on the command line, where other users of the computer could see it. Run
+this, paste your read/write token, which isn't shown, and press Enter:
+
+```sh
+read -rs BROWL_TOKEN && export BROWL_TOKEN
+```
+
+Then run the script:
+
+```sh
+python3 give_token.py user@example.org laptop
+```
+
+And this lists that user's tokens; `-H @-` has curl read the header from its input, to keep the token off its command
+line:
+
+```sh
+curl -H @- <<< "Authorization: Bearer $BROWL_TOKEN" "https://your.site/_browl/api/v1/users/tokens?email=user@example.org"
+```
+
+If the operator has turned sign-in off (`AUTH_DISABLED`), there are no tokens, so the token routes answer 409.
 
 ## The API docs
 
