@@ -1769,6 +1769,25 @@ def test_usage_label_fails(page: Page, server: LiveServer) -> None:
     expect_selected(page, "Overview")
 
 
+def test_usage_click_while_label_fills_in(page: Page, server: LiveServer) -> None:
+    """Check that a click on the Usage tab opens it, even if its count arrives between the press and the release.
+
+    The count replaces the label's element; if the press had landed on that, the browser would drop the click.
+    """
+    held: list[Route] = []
+    page.route(re.compile(r"/_browl/usage-count\?"), lambda route: held.append(route))
+    page.goto(f"{server.url}/example.org/plain")
+    page_until(page, lambda: bool(held), "the request for the Usage tab's label")
+    tab(page, "Usage").hover()
+    page.mouse.down()
+    held[0].fulfill(body="Usage (7)", content_type="text/html")
+    expect(tab(page, "Usage")).to_have_text("Usage (7)")
+    page.mouse.up()
+    expect(page).to_have_url(f"{server.url}/example.org/plain?tab=usage")
+    expect_selected(page, "Usage")
+    expect_usage_none(page)
+
+
 def test_tab_keyboard(page: Page, server: LiveServer) -> None:
     """Check the WAI-ARIA keyboard support, with manual activation: arrows, Home and End move, Enter or Space opens.
 

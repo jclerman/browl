@@ -1681,6 +1681,12 @@ a.pager-arrow:focus-visible,
   text-decoration: none;
 }
 
+/* The Usage tab's count replaces this element. If it were the element pressed, the browser would drop a click under way;
+   without pointer events, the press lands on the tab (#352). */
+.tabs [role="tab"] > span {
+  pointer-events: none;
+}
+
 .tabs [role="tab"]:hover {
   color: var(--fg);
   border-bottom-color: var(--border);

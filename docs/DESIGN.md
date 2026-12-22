@@ -1719,7 +1719,8 @@ Tabs (U-28; see [2.9](#29-page-layout)):
   never waits for it. The tab isn't the default. _(P-27; [S-7 findings](../research/S-7/README.md).)_
   - **The label** _(P-27b)_: fetched from `usage-count?iri=…` ([2.13](#213-url-space-for-the-services-own-pages))
     once the page renders, by an element of its own within the tab, whose request `tabs.js` doesn't take as the tab's:
-    the fetch neither opens the tab nor, if it fails, loads the tab's page. A failed count leaves the label "Usage".
+    the fetch neither opens the tab nor, if it fails, loads the tab's page. The element takes no pointer events, so a
+    click under way when the count replaces it still reaches the tab (#352). A failed count leaves the label "Usage".
     A served Usage tab knows its count already, so its label comes with it, and nothing is fetched.
   - **Usages** are axioms, from three sources: triples with the entity as object (`?s ?p <entity>`); for a property,
     triples that use it as predicate (`?s <entity> ?o`, looked for whatever the entity's type, so an IRI also used as
