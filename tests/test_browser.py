@@ -6703,12 +6703,10 @@ def test_squashed_rows_resized(page: Page, deep: LiveServer) -> None:
     squash = squash_page(page, deep, "tree-page")
     scroll_row_to(squash, squash.rows[12], squash.top + squash.last * squash.height)
     check_stack(page, squash, 12)
-    bar = page.locator(".site-bar")
-    unwrapped = box(bar)["height"]
     page.set_viewport_size(WRAPPED_BAR)
-    page_until(page, lambda: box(bar)["height"] > unwrapped, "the bar to wrap")
+    # Not for the bar to grow: the rows move only once a script has seen it grow.
+    page_until(page, lambda: box(squash.rows[0])["y"] > squash.top, "the rows to move down as the bar wraps")
     moved = squash._replace(top=box(squash.rows[0])["y"])
-    assert moved.top > squash.top
     check_stack(page, moved, deepest_across(moved))
 
 
