@@ -25,6 +25,7 @@ from datetime import UTC, datetime
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, TypedDict
+from zoneinfo import ZoneInfo
 
 import httpx2
 import pytest
@@ -8143,7 +8144,7 @@ def test_times_local(page: Page, live_server: Callable[[FastAPI], OwnServer]) ->
     expect(page.locator("tbody time").first).to_have_attribute("title", "2026-12-22 06:13 UTC")
     assert violations(page) == []
     added_at = datetime(2026, 7, 2, 3, 0, tzinfo=UTC)
-    server.app.state.accounts.add("user@example.org", Role.USER, None, added_at)
+    server.app.state.accounts.add("user@example.org", Role.USER, SEED_ADMIN, added_at)
     page.goto(f"{server.url}/_browl/admin/users")
     expect(page.locator("tbody time")).to_have_text("2026-07-01 20:00 PDT")
     page.goto(f"{server.url}/example.org/onto")
@@ -8162,27 +8163,53 @@ def test_times_without_js(page: Page, live_server: Callable[[FastAPI], OwnServer
 
 @pytest.mark.browser_context_args(timezone_id="Asia/Tokyo", locale="en-US")
 def test_times_local_when_polled(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
-    """Check that the job status's time, to the second, is never drawn in UTC once a poll has swapped it in."""
+    """Check that the job status's time, to the second, is right, and never in UTC once a poll has swapped it in.
+
+    What a script leaves in the page before its mutation observers have run could be drawn, so an observer of the test's
+    own, which runs after `times.js`'s, records the text at each change.
+    """
     server = serve_routing(live_server)
     start_endless_job(server)
     sign_in(page, server)
     page.goto(f"{server.url}{STATUS}")
+    started = server.app.state.jobs.state.started_at.astimezone(ZoneInfo("Asia/Tokyo"))
     shown = page.locator("#job-status time")
-    expect(shown).to_have_text(re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d (GMT\+9|JST)$"))
+    expect(shown).to_have_text(re.compile(rf"^{started:%Y-%m-%d %H:%M:%S} (GMT\+9|JST)$"))
+    text = shown.inner_text()
     page.evaluate(
         """() => {
-            window.drawn = [];
+            window.seen = [];
             const old = document.querySelector("#job-status");
-            const look = () => {
-                window.swapped ||= document.querySelector("#job-status") !== old;
-                window.drawn.push(document.querySelector("#job-status time")?.textContent ?? "");
-                requestAnimationFrame(look);
-            };
-            look();
+            new MutationObserver(() => {
+                const now = document.querySelector("#job-status");
+                if (now && now !== old) {
+                    window.seen.push(now.querySelector("time")?.textContent ?? "");
+                }
+            }).observe(document.body, { childList: true, subtree: true });
         }"""
     )
-    page_until(page, lambda: page.evaluate("Boolean(window.swapped) && window.drawn.length > 10"), "a poll's swap")
-    assert not [text for text in page.evaluate("window.drawn") if "UTC" in text]
+    page_until(page, lambda: page.evaluate("window.seen.length > 0"), "a poll's swap")
+    expect(shown).to_have_text(text)
+    assert set(page.evaluate("window.seen")) == {text}
+
+
+@pytest.mark.browser_context_args(timezone_id="America/Los_Angeles", locale="en-US")
+def test_sort_times(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
+    """Check that times sort as times, not as shown, when a clock change repeats an hour, and keep UTC on hover."""
+    server = serve_routing(live_server)
+    for label, hour, minute in (("before", 8, 30), ("after", 9, 10)):
+        at = datetime(2026, 11, 1, hour, minute, tzinfo=UTC)
+        server.app.state.api_tokens.create(SEED_ADMIN, label, TokenType.READ_ONLY, at)
+    sign_in(page, server)
+    page.goto(f"{server.url}/_browl/admin/tokens")
+    times = [("after", "2026-11-01 01:10 PST", "2026-11-01 09:10 UTC")]
+    times.append(("before", "2026-11-01 01:30 PDT", "2026-11-01 08:30 UTC"))
+    created = page.get_by_role("columnheader", name="Created")
+    for order, expected in (("descending", times), ("ascending", times[::-1]), ("descending", times)):
+        expect(created).to_have_attribute("aria-sort", order)
+        titles = [time.get_attribute("title") for time in page.locator("tbody time").all()]
+        assert list(zip(column(page, 1), column(page, 4), titles, strict=True)) == expected
+        created.get_by_role("button").click()
 
 
 def test_sort_tokens(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
@@ -8194,21 +8221,19 @@ def test_sort_tokens(page: Page, live_server: Callable[[FastAPI], OwnServer]) ->
     created = page.get_by_role("columnheader", name="Created")
     expect(created).to_have_attribute("aria-sort", "descending")  # as served: newest first
     assert column(page, 1) == ["token 10", "able", "Token 9"]
-    orders = {
-        "Label": (["able", "Token 9", "token 10"], "ascending", "descending"),
-        "Owner": (["Token 9", "token 10", "able"], "ascending", "descending"),
-        "Last used": (["token 10"], "descending", "ascending"),
-        "Created": (["token 10", "able", "Token 9"], "descending", "ascending"),
+    orders = {  # each on the rows as the one before leaves them, which equal ones keep
+        "Label": {"ascending": ["able", "Token 9", "token 10"], "descending": ["token 10", "Token 9", "able"]},
+        "Owner": {"ascending": ["Token 9", "token 10", "able"], "descending": ["token 10", "able", "Token 9"]},
+        "Last used": {"descending": ["token 10", "able", "Token 9"], "ascending": ["able", "Token 9", "token 10"]},
+        "Created": {"descending": ["token 10", "able", "Token 9"], "ascending": ["Token 9", "able", "token 10"]},
     }
-    for name, (labels, first, second) in orders.items():
+    for name, expected_labels in orders.items():
         header = page.get_by_role("columnheader", name=name)
-        header.get_by_role("button").click()
-        expect(header).to_have_attribute("aria-sort", first)
-        expect(page.locator("th[aria-sort]")).to_have_count(1)
-        assert column(page, 1)[: len(labels)] == labels, name
-        header.get_by_role("button").click()
-        expect(header).to_have_attribute("aria-sort", second)
-        assert column(page, 1)[-1] == labels[0] or name == "Owner", name
+        for order, labels in expected_labels.items():
+            header.get_by_role("button").click()
+            expect(header).to_have_attribute("aria-sort", order)
+            expect(page.locator("th[aria-sort]")).to_have_count(1)
+            assert column(page, 1) == labels, (name, order)
     kind = page.get_by_role("columnheader", name="Type")
     types = ["Read-only", "Read-only", "Read/write"]
     for order, expected in (("ascending", types), ("descending", types[::-1])):
@@ -8257,13 +8282,12 @@ def serve_long_admin(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
     """Return `serve_routing`'s live server, with an admin, a user and tokens whose addresses or labels are long."""
     server = serve_routing(live_server)
     long = "a.very.long.local.part.for.an.address"
-    server.app.state.accounts.add(
-        f"{long}@a-long-subdomain.example.org", Role.ADMIN, f"{long}@example.org", datetime.now(UTC)
-    )
-    server.app.state.accounts.add(f"{long}@api.example.org", Role.USER, f"{long}@example.org", datetime.now(UTC))
+    admin = f"{long}@a-long-subdomain.example.org"
+    server.app.state.accounts.add(admin, Role.ADMIN, SEED_ADMIN, datetime.now(UTC))
+    server.app.state.accounts.add(f"{long}@api.example.org", Role.USER, admin, datetime.now(UTC))
     tokens = server.app.state.api_tokens
     tokens.create(SEED_ADMIN, "a-long-label-" * 7, TokenType.READ_WRITE, datetime.now(UTC))
-    tokens.issue(f"{long}@a-long-subdomain.example.org", "a-long-label-" * 7, datetime.now(UTC))
+    tokens.issue(admin, "a-long-label-" * 7, datetime.now(UTC))
     return server
 
 
@@ -8854,8 +8878,8 @@ def open_upload(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: 
 def open_users_page(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open the users page, signed in, with another admin and a user listed."""
     server = serve_routing(serve)
-    server.app.state.accounts.add("other@example.org", Role.ADMIN, None, datetime.now(UTC))
-    server.app.state.accounts.add("user@example.org", Role.USER, None, datetime.now(UTC))
+    server.app.state.accounts.add("other@example.org", Role.ADMIN, SEED_ADMIN, datetime.now(UTC))
+    server.app.state.accounts.add("user@example.org", Role.USER, SEED_ADMIN, datetime.now(UTC))
     sign_in(page, server)
     page.goto(f"{server.url}/_browl/admin/users")
     expect(page.get_by_text("other@example.org")).to_be_visible()
@@ -8880,7 +8904,7 @@ def open_tokens(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: 
 def open_user_tokens(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open the API tokens page, signed in as a user who isn't an admin."""
     server = serve_routing(serve)
-    server.app.state.accounts.add("user@example.org", Role.USER, None, datetime.now(UTC))
+    server.app.state.accounts.add("user@example.org", Role.USER, SEED_ADMIN, datetime.now(UTC))
     sign_in(page, server, "user@example.org")
     page.goto(f"{server.url}/_browl/admin/tokens")
     expect(page.locator("main h1")).to_have_text("API tokens")
