@@ -118,6 +118,7 @@ User's. Each one is marked **v1** or **Later**.
 | **A-11** · An admin can change, for the served ontology, the name properties and their order, the language ranking, which annotation properties search indexes, which of them are prose (U-50) and which it searches by default (U-47), choosing from the properties and languages the ontology has. The change applies without reloading the ontology, while the site keeps serving the current pages until it's ready. _(P-44)_ | v1 |
 | **A-14** · Admins can add and remove API users by email address. Removing one ends their access, and their tokens', at once. _(P-72)_ | v1 |
 | **A-15** · Admins can issue read-only API tokens to services, which have no account to sign in with, and any admin can see and revoke them. An admin's own tokens are read-only too, unless they choose admin access. _(P-72)_ | v1 |
+| **A-16** · An admin, or a script with an admin's API token, can add an API user and create a read-only token for them, so they needn't sign in to get one. The token is the user's: they can see and revoke it, and it ends with their access. _(P-73)_ | Later |
 | **A-9** · Several ontologies loaded and ready to serve. Whether one or many are served at a time is to be decided. _(Q14)_ | Later |
 
 ### 1.4 Operator requirements
@@ -3363,6 +3364,8 @@ Three roles, each with all the access of the one before:
     may have kept a copy of one, so the page that confirms the removal says how many they issued.
   - Every admin sees them all, with their labels, who issued each, and when it was created and last used, and can revoke
     any. `MAX_TOKENS` caps them together, as it does one owner's.
+  - A token's owner and its issuer are separate columns: an issued token has an issuer and no owner. So a token an admin
+    creates for an API user (A-16, P-73), which has both, can come later with no change to the table.
 - **Refusals.** On an admin route, a valid token or session without enough access gets 403, and a missing or invalid one
   401 (or, for a page, the redirect to sign in). Today a valid token that isn't an admin's gets 401.
 - **Secure by default.** Admin routes keep their guards (`require_admin`, `require_admin_access`); only the API routes
@@ -3695,6 +3698,7 @@ flowchart LR
         P46["P-46 Prose search"]
         P21["P-21 Page cache"]
         P72["P-72 API users"]
+        P73["P-73 Tokens for API users"]
     end
     subgraph P6["Phase 6: Hardening"]
         P24["P-24 Performance check"]
@@ -3705,6 +3709,7 @@ flowchart LR
         P50["P-50 Load step history"]
     end
     S5b["S-5b OLS4 comparison"]
+    P72 --> P73
 ```
 
 ### Phase 0: Spikes
@@ -3795,6 +3800,7 @@ go into this document.
 | P-22 | Google sign-in, admin-route protection, dev no-auth mode (cancelling a job: P-36) | A-1, O-6, O-7 | P-6 | Done | [#17](https://github.com/jclerman/browl/issues/17) |
 | P-23 | Admin list management page and persistence | A-7 | P-22 | Done | [#19](https://github.com/jclerman/browl/issues/19) |
 | P-72 | API users: a role with read-only access to the JSON API, whose list admins manage; API users' own tokens; tokens issued to services; each token read-only or admin (2.11, Proposed: API users) | U-59, A-14, A-15 | P-22, P-23, P-33 | To do | [#346](https://github.com/jclerman/browl/issues/346) |
+| P-73 | Tokens that admins create for API users, on the admin pages and by script: admin-only API routes to manage API users and their tokens (2.11, 2.13) | A-16 | P-72 | To do | [#349](https://github.com/jclerman/browl/issues/349) |
 
 ### Phase 6: Hardening
 
