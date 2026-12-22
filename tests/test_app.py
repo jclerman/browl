@@ -3,6 +3,7 @@
 import asyncio
 import os
 import subprocess
+import sys
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -331,3 +332,16 @@ def test_shutdown_cancels_usage_table(data_dir: Path, monkeypatch: pytest.Monkey
         assert temp.exists()
     assert not app.state.usage_tables.building(1)
     assert sorted(path.name for path in (data_dir / "usages").iterdir()) == ["build.lock"]
+
+
+def test_logs_shown(data_dir: Path) -> None:
+    """Check that the app as uvicorn runs it logs browl's own lines from INFO, once each, and others' from WARNING."""
+    code = (
+        "import logging; from browl.app import create_app; create_app();"
+        " logging.getLogger('browl.api').info('ours'); logging.getLogger('httpx2').info('theirs')"
+    )
+    env = os.environ | {"BASE_URL": "http://localhost:8000/", "AUTH_DISABLED": "true", "DATA_DIR": str(data_dir)}
+    result = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True)
+    [line] = [line for line in result.stderr.splitlines() if "ours" in line]
+    assert line.endswith(" INFO browl.api: ours")
+    assert "theirs" not in result.stderr
