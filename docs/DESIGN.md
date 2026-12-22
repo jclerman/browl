@@ -3366,6 +3366,9 @@ Three roles, each with all the access of the one before:
     any. `MAX_TOKENS` caps them together, as it does one owner's.
   - A token's owner and its issuer are separate columns: an issued token has an issuer and no owner. So a token an admin
     creates for an API user (A-16, P-73), which has both, can come later with no change to the table.
+- **Labels.** A token without an owner must have a label, as nothing else says what it's for; the table enforces it (a
+  `CHECK` constraint). For a token with an owner it's optional, where today it's required; the lists show one without a
+  label as "Unlabeled", told apart by when it was created and last used.
 - **Refusals.** On an admin route, a valid token or session without enough access gets 403, and a missing or invalid one
   401 (or, for a page, the redirect to sign in). Today a valid token that isn't an admin's gets 401.
 - **Secure by default.** Admin routes keep their guards (`require_admin`, `require_admin_access`); only the API routes
