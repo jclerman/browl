@@ -1,6 +1,6 @@
 # The tests, which ci.yml runs: in Chromium, with the linters and coverage (`make ci`), and the browser tests alone in
-# WebKit or Firefox (`make test-webkit`, `make test-firefox`, #263), WebKit on macOS. One workflow, so they get the same
-# setup.
+# WebKit or Firefox (`make test-webkit`, `make test-firefox`, #263), as webkit-macos.yml does on macOS. One workflow, so
+# they get the same setup.
 name: Test
 
 on:
@@ -32,6 +32,7 @@ jobs:
     # ci.yml's required check.
     name: Run
     runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30  # a run takes about 10
     env:
       BROWL_TEST_FUSEKI_IMAGE: browl-fuseki-ci
       # `make test`'s test processes. The runner has 4 vCPUs, which the tests' JVM and Docker work also needs.

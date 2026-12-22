@@ -1427,19 +1427,42 @@ def in_webkit(page: Page) -> bool:
     return engine(page) == "webkit"
 
 
-def clicks_focus(page: Page) -> bool:
+# Imitates how a click moves the focus in WebKit on macOS, as in Safari: not to the link or button clicked, but to the
+# nearest element around it that can have the focus, or else to none.
+SAFARI_CLICKS = """
+document.addEventListener("mousedown", (event) => {
+  const control = event.target.closest("a, button");
+  if (control) {
+    event.preventDefault();
+    const around = control.parentElement.closest("[tabindex]");
+    if (around) {
+      around.focus({ preventScroll: true });
+    } else {
+      document.activeElement?.blur();
+    }
+  }
+}, true);
+"""
+
+
+@pytest.fixture(params=["own-clicks", "safari-clicks"])
+def clicks_focus(page: Page, request: pytest.FixtureRequest) -> bool:
     """Return whether a click focuses the link or button clicked: not in WebKit on macOS, as in Safari.
 
-    WebKit's Linux ports focus it, as Chromium and Firefox do; CI runs WebKit on macOS.
+    A test that uses this runs twice: as the browser does it, and imitating Safari (`SAFARI_CLICKS`), so that the
+    required checks, none on macOS (#347), test that too.
     """
+    if request.param == "safari-clicks":
+        page.add_init_script(SAFARI_CLICKS)
+        return False
     return not (in_webkit(page) and page.evaluate("navigator.platform").startswith("Mac"))
 
 
 def tab_key(page: Page) -> str:
     """Return the key that moves the focus to the next control of any kind: Alt+Tab in WebKit.
 
-    WebKit's Tab, like Safari's on macOS by default, moves only between text boxes and the like, skipping links,
-    buttons and checkboxes.
+    On macOS, WebKit's Tab, like Safari's by default, moves only between text boxes and the like, skipping links,
+    buttons and checkboxes. On Linux it skips none, and Alt+Tab does the same.
     """
     return "Alt+Tab" if in_webkit(page) else "Tab"
 
@@ -1696,13 +1719,15 @@ def test_selected_tab_not_fetched(page: Page, server: LiveServer) -> None:
     assert [query_of(url).get("tab") for url in requests] == [["usage"], None]
 
 
-def test_first_click_focuses_tab(page: Page, server: LiveServer) -> None:
+def test_first_click_focuses_tab(page: Page, server: LiveServer, clicks_focus: bool) -> None:
     """Check that a tab opened by a first click is in the Tab sequence, with the focus if a click gives it (#92, S3)."""
     page.goto(f"{server.url}/example.org/plain")
     tab(page, "Usage").click()
     expect_selected(page, "Usage")
-    if clicks_focus(page):
+    if clicks_focus:
         expect(tab(page, "Usage")).to_be_focused()
+    else:
+        expect(tab(page, "Usage")).not_to_be_focused()
     expect(tab(page, "Usage")).to_have_attribute("tabindex", "0")
 
 
@@ -3727,11 +3752,11 @@ def go_to(page: Page, number: str) -> None:
     pager(page).get_by_role("spinbutton").press("Enter")
 
 
-def test_usage_next_swaps_panel(page: Page, paged: LiveServer) -> None:
+def test_usage_next_swaps_panel(page: Page, paged: LiveServer, clicks_focus: bool) -> None:
     """Check that Next fetches only the next page's panel, swaps it in and pushes its URL, without a page load.
 
     The panel scrolls to its top, and the focus stays on Next, or goes to the panel if the last page has none. In
-    WebKit on macOS, where a click doesn't focus the link, the panel has the focus throughout.
+    Safari, where a click doesn't focus the link (`clicks_focus`), the panel has the focus throughout.
     """
     page.goto(f"{paged.url}{THING}?tab=usage&page=3")
     mark(page)
@@ -3748,7 +3773,7 @@ def test_usage_next_swaps_panel(page: Page, paged: LiveServer) -> None:
     assert page.evaluate("history.length") == length + 1
     expect(page.locator("main h1")).to_have_count(1)  # the panel alone, not a page inside the page
     assert panel.evaluate("(each) => each.scrollTop") == 0
-    expect(pager_link(page, "Next page") if clicks_focus(page) else panel).to_be_focused()
+    expect(pager_link(page, "Next page") if clicks_focus else panel).to_be_focused()
     pager_link(page, "Next page").click()
     expect_usage_page(page, 5)
     expect(panel).to_be_focused()
@@ -5836,7 +5861,8 @@ def test_column_heading_wraps(page: Page, punned: LiveServer) -> None:
     column = hierarchy_column(page)
     heading = column.get_by_role("heading").last
     label, link = heading.locator("span"), heading.get_by_role("link", name="Full tree")
-    label.evaluate("(each) => { each.textContent = 'Local hierarchy: Object properties, at length'; }")
+    # Long enough for different systems' fonts: in WebKit on Linux, "at length" left the link room beside it.
+    label.evaluate("(each) => { each.textContent = 'Local hierarchy: Object properties, at a greater length'; }")
     link.scroll_into_view_if_needed()  # the column scrolls
     shown_label, shown_link, sides = box(label), box(link), box(column)
     assert shown_link["y"] >= shown_label["y"] + shown_label["height"]  # on a line of its own
