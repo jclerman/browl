@@ -241,11 +241,11 @@ You can give someone a working token, without their having to sign in first:
 
 1. Add them on the **Users** page ([above](#managing-users)), if they aren't there yet.
 2. On the **API tokens** page, choose **A user's, read-only**. Under it, choose the user: type part of their address to
-   narrow the list. It has only users who aren't admins.
+   narrow the list, whose best match is first, and press Enter to choose it. The list has only users who aren't admins.
 3. Give the token a label, which none of their other tokens has, and choose **Create**.
 4. Copy the token and send it to them. It isn't shown again, to you or to them.
 
-![The API tokens page just after creating a token labelled laptop for user@example.org: the new token, browl_ and a UUID, in a box that says whose it is, that it's read-only, to copy it now as it isn't shown again, and to send it privately, above the list of tokens](screenshots/admin-tokens-created.png)
+![The API tokens page just after creating a token labeled laptop for user@example.org: the new token, browl_ and a UUID, in a box that says whose it is, that it's read-only, to copy it now as it isn't shown again, and to send it privately, above the list of tokens](screenshots/admin-tokens-created.png)
 
 **Send it safely.** Anyone who has the token can use it. Send it in a way that only they can read and that keeps no
 copy, such as a password manager's share or a one-time secret link, rather than in an email, a ticket or a shared
@@ -272,6 +272,10 @@ These routes cover only users who aren't admins, so that a leaked token can't be
 admins out. An admin's address is answered as an unknown one is, with 404, and service tokens aren't covered either. Use
 the admin pages for those. Creating a token for someone who isn't a user is refused: add them first. In a URL, write the
 `+` of an address as `%2B`.
+
+**If a read/write token leaks**, revoking it isn't enough: the users and tokens created with it go on working. Look on
+the **Users** and **API tokens** pages for any that you don't recognize, and remove or revoke them. Those created with
+your token are listed as added or issued by you.
 
 For example, this Python script adds a user, unless they have access already, creates a token for them, and prints it:
 

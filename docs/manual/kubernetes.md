@@ -421,7 +421,8 @@ The `Recreate` strategy stops each old pod before its replacement starts. As wit
 ## Logs
 
 ```sh
-kubectl logs deploy/browl -c app        # the app: each load's stages, and errors
+# The app: each load's stages, changes to users and API tokens, and any errors
+kubectl logs deploy/browl -c app
 kubectl logs deploy/browl -c fuseki
 kubectl logs deploy/browl-sandbox
 ```

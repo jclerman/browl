@@ -47,10 +47,12 @@ API_DOCS_VIEWPORT: ViewportSize = {"width": 1280, "height": 1170}
 """Taller than `VIEWPORT`, so the API docs' screenshot shows the open operation's parameter under the docs' title."""
 USER = "user@example.org"
 """The user the script adds, and creates a token for."""
+USERS_CHOICE = "A user's, read-only"
+"""The choice on the form for a token for `USER`."""
 TOKENS = (
     ("notebook", "Yours, read-only"),
     ("ci", "Yours, read/write"),
-    ("laptop", "A user's, read-only"),
+    ("laptop", USERS_CHOICE),
     ("indexer", "A service token"),
 )
 """The API tokens the script creates, each a label and a choice on the form: the user's is shown as just created, then
@@ -126,14 +128,13 @@ def main() -> None:
         page.goto(f"{base}/_browl/admin/tokens")
         for label, choice in TOKENS:
             page.get_by_label(choice).check()
-            is_users = choice == TOKENS[2][1]
-            if is_users:
+            if choice == USERS_CHOICE:
                 page.get_by_label("Which user").click()
                 page.get_by_role("option", name=USER).click()
             page.get_by_label("Label").fill(label)
             page.get_by_role("button", name="Create", exact=True).click()
             expect(page.locator(".new-token")).to_be_visible()
-            if is_users:
+            if choice == USERS_CHOICE:
                 shoot(page, "admin-tokens-created")
         page.goto(f"{base}/_browl/admin/tokens")
         shoot(page, "admin-tokens")

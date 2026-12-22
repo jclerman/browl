@@ -446,7 +446,8 @@ The two archives belong together: the job state on `data` names the store on `fu
 
 `docker compose logs -f app` follows the app's log, which records each load's stages, changes to users and API
 tokens, and any errors; `fuseki` and `sandbox` log too. Docker keeps the logs until a container is removed, and by
-default never rotates them, so on a long-running host, cap them in Docker's `/etc/docker/daemon.json` (then restart Docker):
+default never rotates them, so on a long-running host, cap them in Docker's `/etc/docker/daemon.json` (then restart
+Docker):
 
 ```json
 {

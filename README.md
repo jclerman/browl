@@ -54,8 +54,8 @@ For admins and programs:
   it. A status page follows each load stage by stage; small ontologies load in seconds, and NCBITaxon (3 million
   classes) in about 8½ minutes.
 - **Sign-in with Google** for admins, who manage the users and their roles in the UI, and for users of the API.
-- **A JSON API** serving what the pages show, with interactive docs, and API tokens that users create and revoke,
-  read-only or, for admins, read/write.
+- **A JSON API** serving what the pages show, with interactive docs, and API tokens, read-only or, for admins,
+  read/write. Users create and revoke their own, and admins also create them for users and services.
 
 ## Screenshots
 

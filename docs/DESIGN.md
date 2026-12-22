@@ -2917,15 +2917,21 @@ too (P-38), and the JSON API's (P-33).
 **Search** (U-10, U-17, P-20): the navigation bar's search box and the full results page, `search` (2.13).
 
 - **The box** is a form that opens the full results page, so it works without JS. With it, it's a WAI-ARIA combobox
-  (`static/search.js`): typing fetches up to 10 suggestions as an htmx fragment, after a 150 ms pause, each request
-  replacing any still pending (`hx-sync="this:replace"`), so a superseded one is aborted and its answer never shown.
-  Down and Up move the active option (`aria-activedescendant`; past either end, back to the box), Enter opens it, or
-  with none active submits the form, and Escape closes the list until the text changes, then clears the box. "No
-  matches" is a disabled option; the last option is "All results…", the full results page for the text. Every
-  option but "No matches" is itself a link (`<a role="option">`), so a click or a modifier click follows it as any
-  link does, and it holds no control, which an option mustn't (P-55). A status region announces how many suggestions
-  there are. The fragment is asked for by a parameter, not by `HX-Request`, so each URL has one response, for the page
-  cache (2.10).
+  (`static/combobox.js`, below, and `static/search.js`): typing fetches up to 10 suggestions as an htmx fragment, after
+  a 150 ms pause, each request replacing any still pending (`hx-sync="this:replace"`), so a superseded one is aborted
+  and its answer never shown. Down and Up move the active option (`aria-activedescendant`; past either end, back to the
+  box), Enter opens it, or with none active submits the form, and Escape closes the list until the text changes, then
+  clears the box. "No matches" is a disabled option; the last option is "All results…", the full results page for the
+  text. Every option but "No matches" is itself a link (`<a role="option">`), so a click or a modifier click follows it
+  as any link does, and it holds no control, which an option mustn't (P-55). A status region announces how many
+  suggestions there are. The fragment is asked for by a parameter, not by `HX-Request`, so each URL has one response,
+  for the page cache (2.10).
+- **Comboboxes share** `static/combobox.js`: opening and closing the list, the active option with its ARIA, the arrow
+  keys, Enter and Escape, the pointer, and the status text. The other is the API tokens page's choice of a user
+  ([2.11](#211-authentication-and-admins)). Each script fills its own list, and adds what only it does. Moving the
+  pointer over an option makes it active; a list that opens under a pointer at rest doesn't, or Enter would choose an
+  option that no one pointed at. It's loaded just before `search.js`, neither deferred, so that the settings below
+  apply before the page is first drawn, and is the scripts' one global, `browl`: modules are always deferred.
 - **The `/` shortcut**: pressing `/` anywhere on the page focuses the box and selects its text, without typing
   the `/`; not while typing in an input, textarea, select or editable element (the box, or the search page's filters,
   included), and not with Ctrl, Meta or Alt, so the browser's and the system's shortcuts are left alone (Shift and
@@ -3423,7 +3429,11 @@ The **users page** (P-23, P-72; `browl.users_page`, `admin/users`) delivers A-7 
   sees everyone's in one table, whose Owner column says "You", the owner's address, or "Service token", and who issued
   it if that's not the owner. They choose whose a new one is to be, and for a user's, which user, in a field under that
   choice that shows only while it's chosen. It offers the users who aren't admins and takes nothing else: a drop-down,
-  which with JS is a combobox that typing filters (`static/user-picker.js`). A user sent with another choice is ignored.
+  which with JS is a combobox that typing filters (`static/user-picker.js`; [2.9](#29-page-layout), Search). The best
+  match comes first, and Enter chooses it: the whole address, then the start of it or of a part of it (after `.`, `-`,
+  `_`, `+` or `@`), then anywhere in it. So a last name and Enter is enough, and a full address always means that user.
+  A user sent with another choice is ignored. An admin must make a choice: with no users left, "A user's" is disabled
+  and never checked, and an admin's form sent without a choice is refused (422), not taken as a token of their own.
   The page's guard admits every user, so what only an admin may do there is checked in `TokenStore`, in the write's
   transaction; creating is refused with 403, revoking as above. What the page lists goes by the role read with the
   tokens, not the one the request arrived with. The table is served newest first; a click on a column's header sorts it
@@ -3437,8 +3447,9 @@ The **users page** (P-23, P-72; `browl.users_page`, `admin/users`) delivers A-7 
   401 (or, for a page, the redirect to sign in). A token is invalid if it's unknown or revoked, or its owner has no role.
   On the API's other routes, a signed-in account with no role gets 403 too.
 - **Logging.** Each creation and revocation is logged with who did it (an account, or the API token used), and the
-  token's number, label, owner and issuer, never the token. `browl.logs` has the app log its own lines from INFO, which
-  uvicorn, setting up only its own loggers, doesn't.
+  token's number, label, owner and issuer, never the token. The label is quoted with any quotes in it escaped, so it
+  can't pass for another owner. `browl.logs` sets up logging for the app, whose own lines uvicorn wouldn't show from
+  INFO, and for the render workers and the sandbox.
 - **With `AUTH_DISABLED`**, everyone is an admin, and no tokens are made or revoked, whoever they're for. The API's
   token routes answer 409; its users routes work, as the users page does.
 - **Not included:** self-service sign-up, tokens that expire, permissions by route, a setting that seeds users who aren't
@@ -3631,9 +3642,9 @@ Settled in P-33:
 - **Managing users and their tokens** _(P-73)_, for scripts.
   - **Only users who aren't admins.** A leaked read/write token mustn't give anyone admin access, or lock admins out. So
     the routes call the store's methods that can't do so, rather than checking first: `AccountStore.add_user` takes no
-    role, `remove_user`, `TokenStore.users_tokens` and `revoke_users` refuse an address or owner that isn't a user's,
-    and `create_for` takes no type. A write's check is in its transaction. A body with any other field, such as `role`
-    or `type`, is refused (400), not ignored.
+    role, `remove_user`, `TokenStore.users_tokens` and `revoke_users_token` refuse an address or owner that isn't a
+    user's, and `create_for` takes no type. A write's check is in its transaction. A body with any other field, such as
+    `role` or `type`, is refused (400), not ignored.
   - **Refusals.** An admin's address is answered as one with no access is: 404, "isn't a user's address". So are an
     admin's and a service's token numbers, as one never used is. Adding an address that has access already, as a user or
     an admin, gets 409, as do a repeated label and a user's token over `MAX_TOKENS`.
@@ -3643,17 +3654,19 @@ Settled in P-33:
     space, which no address has, so the request gets 400, with that advice, rather than acting on another user.
     Addresses match in any form (`canonical_email`).
   - Access is checked before the address or number is looked at, so the 401 or 403 doesn't tell whether it's a user's.
-  - Successful answers are sent with `Cache-Control: no-store`. A body over 4 KiB gets 413, whoever sends it.
+  - Successful answers are sent with `Cache-Control: no-store`, as every admin route's are, from the router. A body
+    over 4 KiB gets 413, whoever sends it.
   - The site gate lets these routes through, as it does the admin pages: users can be managed with no ontology loaded.
 - **CORS.** `api/v1/` responses send `Access-Control-Allow-Origin: *` without credentials, so a page on another site
   can call the public routes, and the others with a token; a session cookie is never sent cross-origin. With
   `AUTH_DISABLED`, when no route needs a token, they send no CORS headers, and preflights aren't approved (2.11).
   Preflights approve only `GET`, so another site's page can't change users, tokens or the caches, even with a token.
-- **Errors and availability.** Errors are JSON (FastAPI's `{"detail": …}`): an unknown IRI is 404, a bad parameter
-  400, and an unexpected error 500, without its details, with the CORS header too (`browl.api.server_error`, which
-  Starlette calls outside the middleware). Failing to record a token's last use is logged, not an error. While no
-  ontology is ready, the site gate (above) answers `api/v1/` routes, but `info`, the docs and `users`, with 503 and a
-  JSON body, with `Retry-After` while a load runs, rather than the "loading" page.
+- **Errors and availability.** Errors are JSON (FastAPI's `{"detail": …}`): an unknown IRI is 404, a bad parameter 400,
+  with each error's type, place and message but not the input, which JSON can't always carry back, and an unexpected
+  error 500, without its details, with the CORS header too (`browl.api.server_error`, which Starlette calls outside the
+  middleware). Failing to record a token's last use is logged, not an error. While no ontology is ready, the site gate
+  (above) answers `api/v1/` routes, but `info`, the docs and `users`, with 503 and a JSON body, with `Retry-After` while
+  a load runs, rather than the "loading" page.
 - **Docs.** `api/v1/docs` is public. Swagger UI loads its assets from a CDN at an exact pinned version, as
   `admin/docs` does; the CDN exception ([2.2](#22-libraries-and-components)) widens to this page. Both pages are
   browl's own template (`browl.swagger_ui`; FastAPI's `get_swagger_ui_html` can't add attributes), which loads the
