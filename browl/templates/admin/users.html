@@ -15,7 +15,7 @@
 {% if error %}
 <p id="users-error" class="failure" role="alert">{{ error }}</p>
 {% endif %}
-<table class="admins">
+<table class="listing">
   <thead><tr><th scope="col">Email address</th><th scope="col">Role</th><th scope="col">Added</th><th scope="col"><span class="visually-hidden">Change</span></th></tr></thead>
   <tbody>
     {% for row in rows %}
@@ -45,7 +45,7 @@
   </tbody>
 </table>
 <h2>Add a user</h2>
-<form class="add-admin" method="post" action="{{ url_for('add_user').path }}">
+<form class="add-form" method="post" action="{{ url_for('add_user').path }}">
   <p>
     <label for="user-email">Email address of their Google account</label>
     <input type="email" id="user-email" name="email" value="{{ entered.email }}" required autocomplete="off"

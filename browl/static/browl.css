@@ -1067,8 +1067,8 @@ code {
   text-decoration: none;
 }
 
-.add-admin input[type="email"],
-.add-admin input[type="text"] {
+.add-form input[type="email"],
+.add-form input[type="text"] {
   width: min(30ch, 100%);
 }
 
@@ -3054,12 +3054,12 @@ a.pager-arrow:focus-visible,
 /* A table, one line per hit; on a narrow screen, each hit's cells wrap as one block. The users and API tokens
    pages' tables share its look. */
 .hits,
-.admins {
+.listing {
   border-collapse: collapse;
 }
 
 .hits th,
-.admins th {
+.listing th {
   color: var(--muted);
   font-size: var(--text-xs);
   font-weight: normal;
@@ -3068,8 +3068,8 @@ a.pager-arrow:focus-visible,
 
 .hits th,
 .hits td,
-.admins th,
-.admins td {
+.listing th,
+.listing td {
   padding: var(--sp-1) var(--sp-2);
   vertical-align: baseline;
 }
@@ -3122,15 +3122,15 @@ a.pager-arrow:focus-visible,
   }
 }
 
-/* The users and API tokens pages (A-7, A-14): a table like the hits', with a line under each row. A long address wraps rather than
-   widening the page. */
-.admins th,
-.admins td {
+/* The users and API tokens pages (A-7, A-14): a table like the hits', with a line under each row. A long address wraps
+   rather than widening the page. */
+.listing th,
+.listing td {
   border-bottom: 1px solid var(--border);
   overflow-wrap: anywhere;
 }
 
-.admins form {
+.listing form {
   margin: 0;
 }
 
@@ -3156,7 +3156,7 @@ a.pager-arrow:focus-visible,
   content: " ▼" / "";
 }
 
-.admins time {
+.listing time {
   white-space: nowrap;
 }
 
@@ -3175,32 +3175,32 @@ a.pager-arrow:focus-visible,
 
 /* On a narrow screen, each row is a block: the address or label, then the rest and its buttons. */
 @media (width <= 40rem) {
-  .admins,
-  .admins tbody,
-  .admins tr {
+  .listing,
+  .listing tbody,
+  .listing tr {
     display: block;
   }
 
-  .admins thead {
+  .listing thead {
     display: none;
   }
 
-  .admins tr {
+  .listing tr {
     border-bottom: 1px solid var(--border);
     padding: var(--sp-1) 0;
   }
 
-  .admins td {
+  .listing td {
     border: 0;
     display: inline-block;
     padding: 0 var(--sp-2) 0 0;
   }
 
-  .admins td:first-child {
+  .listing td:first-child {
     display: block;
   }
 
-  .admins td:empty {
+  .listing td:empty {
     display: none;
   }
 }

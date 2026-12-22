@@ -29,7 +29,7 @@
 {% endif %}
 {% if not auth_disabled %}
 {% if tokens %}
-<table class="admins">
+<table class="listing">
   <thead><tr><th scope="col" data-sort="text">Label</th>{% if is_admin %}<th scope="col" data-sort="text">Owner</th>{% endif %}<th scope="col" data-sort="text">Type</th><th scope="col" data-sort="time" aria-sort="descending">Created</th><th scope="col" data-sort="time">Last used</th><th scope="col"><span class="visually-hidden">Revoke</span></th></tr></thead>
   <tbody>
     {% for token in tokens %}
@@ -56,7 +56,7 @@
 <p class="note">{{ "You have no tokens, and there are no service tokens." if is_admin else "You have no tokens." }}</p>
 {% endif %}
 <h2>Create a token</h2>
-<form class="add-admin" method="post" action="{{ url_for('create_token').path }}">
+<form class="add-form" method="post" action="{{ url_for('create_token').path }}">
   {# Only an admin has a choice; any other user's token is read-only. #}
   {% if is_admin %}
   <fieldset class="token-choices">
