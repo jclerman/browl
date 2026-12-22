@@ -42,7 +42,7 @@ from playwright.sync_api import Error as PlaywrightError
 from browl import render_worker
 from browl.settings import Settings
 from tests import stress
-from tests.helpers import STAND_IN_FAILURES, LiveServer, StaticServer, new_test_dataset
+from tests.helpers import STAND_IN_FAILURES, LiveServer, OwnServer, StaticServer, new_test_dataset
 
 ROOT = Path(__file__).parent.parent
 DATA = Path(__file__).parent / "data"
@@ -195,13 +195,13 @@ def site() -> Iterator[StaticServer]:
         server.close()
 
 
-@pytest.fixture
-def live_server() -> Iterator[Callable[[FastAPI], LiveServer]]:
-    """Yield a function that serves an app on a free local port (`LiveServer`); each server stops after the test."""
-    servers: list[LiveServer] = []
+@contextlib.contextmanager
+def serving(shared: bool = False) -> Iterator[Callable[[FastAPI], OwnServer]]:
+    """Yield a function that serves an app on a free local port (`OwnServer`); each server stops at the end."""
+    servers: list[OwnServer] = []
 
-    def serve(app: FastAPI) -> LiveServer:
-        servers.append(LiveServer(app))
+    def serve(app: FastAPI) -> OwnServer:
+        servers.append(OwnServer(app, shared))
         return servers[-1]
 
     yield serve
@@ -213,6 +213,38 @@ def live_server() -> Iterator[Callable[[FastAPI], LiveServer]]:
             errors.append(error)
     if errors:
         raise errors[0]
+
+
+@pytest.fixture
+def live_server() -> Iterator[Callable[[FastAPI], OwnServer]]:
+    """Yield a function that serves an app on a free local port, for this test alone; each server stops after it."""
+    with serving() as serve:
+        yield serve
+
+
+Build = Callable[[Callable[[FastAPI], OwnServer]], OwnServer]
+"""A function that serves an app with the function given, and loads what it's to serve."""
+
+
+@pytest.fixture(scope="session")
+def shared_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Callable[[Build], LiveServer]]:
+    """Yield a function that starts a server for many tests to share, for session-scoped fixtures to call (#333).
+
+    It builds the server with the function given, in a `DATA_DIR` of its own. No test can change what the others see:
+    they get only its URL and `DATA_DIR` (`LiveServer`), and it refuses requests but GET and HEAD (`read_only`). Tests
+    may patch the functions it runs (`monkeypatch`), so its page cache must be off. A test that needs more, such as to
+    run a job or add an admin, uses `live_server`.
+    """
+    with serving(shared=True) as serve:
+
+        def share(build: Build) -> LiveServer:
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setenv("DATA_DIR", str(tmp_path_factory.mktemp("shared")))
+                server = build(serve)
+            assert server.app.state.settings.page_cache_size == 0
+            return LiveServer(server.url, server.data_dir)
+
+        yield share
 
 
 # pytest-playwright (0.10) keeps one Playwright for the whole session, but its sync API marks its event loop as running

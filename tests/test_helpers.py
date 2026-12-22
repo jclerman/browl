@@ -17,13 +17,17 @@ from browl.loading import count_fuseki, dataset_name
 from browl.precache.core import PREFIXES, sparql_file
 from browl.rdf import XSD, Literal
 from tests import helpers
+from tests.conftest import Build
 from tests.helpers import (
+    LiveServer,
     StandInError,
     TestClient,
     fresh_generation,
+    make_app,
     new_dataset,
     new_test_dataset,
     serial,
+    static_href,
     until,
     until_sync,
 )
@@ -370,3 +374,16 @@ async def test_fuseki_refuses_dataset() -> None:
         assert await select("SELECT ?s WHERE { ?s ?p ?o }")(http) == SelectResult(("s",), [])
     assert [str(raised.value)] == helpers.STAND_IN_FAILURES
     helpers.STAND_IN_FAILURES.clear()  # else `stand_in_answered` fails the test
+
+
+def test_shared_server_read_only(shared_server: Callable[[Build], LiveServer]) -> None:
+    """Check that a shared server serves pages from its own `DATA_DIR`, refuses changes, and doesn't expose its app."""
+    server = shared_server(lambda serve: serve(make_app()))
+    other = shared_server(lambda serve: serve(make_app()))
+    assert server.data_dir != other.data_dir
+    url = f"{server.url}{static_href('htmx.min.js')}"
+    assert httpx2.get(url).status_code == httpx2.head(url).status_code == 200
+    for method in ("POST", "PUT", "PATCH", "DELETE"):
+        response = httpx2.request(method, url)
+        assert (response.status_code, response.headers["Allow"]) == (405, "GET, HEAD")
+    assert not hasattr(server, "app") and not hasattr(server, "call")

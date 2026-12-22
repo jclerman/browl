@@ -8,6 +8,7 @@ import asyncio
 import base64
 import contextlib
 import dataclasses
+import functools
 import gzip
 import hashlib
 import itertools
@@ -58,13 +59,14 @@ from browl.rdf import RDF as RDF_NS
 from browl.search_page import PAGE_SIZE
 from browl.upload import UploadError
 from browl.usage_tab import PageNotFoundError, UsageGroup, UsageTab
-from tests.conftest import DATA
+from tests.conftest import DATA, Build
 from tests.helpers import (
     AUTH_ON,
     SEED_ADMIN,
     THEME_NAMES,
     WAIT_S,
     LiveServer,
+    OwnServer,
     derived_stage,
     iso,
     literals,
@@ -108,7 +110,7 @@ def routing_entities() -> tuple[str, list[tuple[str, EntityType]]]:
     return ontology, [(iri, EntityType.CLASS) for iri in [*classes, SPECIAL, SPECIAL_PATH]]
 
 
-def run_job(server: LiveServer) -> None:
+def run_job(server: OwnServer) -> None:
     """Run a load job to its end, its derived database holding `routing_entities`."""
     ontology, entities = routing_entities()
     server.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, ontology, title=TITLE))
@@ -130,7 +132,7 @@ async def release(event: asyncio.Event) -> None:
     event.set()
 
 
-def start_endless_job(server: LiveServer) -> None:
+def start_endless_job(server: OwnServer) -> None:
     """Start a load job, and return once it's in its loading stage, where it stays until the app shuts down."""
     reached = threading.Event()
 
@@ -143,7 +145,7 @@ def start_endless_job(server: LiveServer) -> None:
     assert reached.wait(WAIT_S)
 
 
-def serve_routing(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
+def serve_routing(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
     """Return a live server for an app whose entity URLs are all proxied, at /example.org/…, with the entities loaded.
 
     That's the manual setup `tests/data/routing.ttl` describes. Authentication is on, so the bar shows "Admin sign-in",
@@ -154,13 +156,19 @@ def serve_routing(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     return server
 
 
+@pytest.fixture(scope="session")
+def server(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
+    """Return `serve_routing`'s live server, shared."""
+    return shared_server(serve_routing)
+
+
 @pytest.fixture
-def server(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
-    """Return `serve_routing`'s live server."""
+def own_server(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
+    """Return `serve_routing`'s live server, for this test alone, which can change its state."""
     return serve_routing(live_server)
 
 
-def fail_next_load(server: LiveServer) -> None:
+def fail_next_load(server: OwnServer) -> None:
     """Run a load job that fails, so the site is "not available"."""
 
     async def fail(context: JobContext) -> None:
@@ -173,7 +181,7 @@ def fail_next_load(server: LiveServer) -> None:
 
 def sign_in(page: Page, server: LiveServer, email: str = SEED_ADMIN) -> None:
     """Sign the page's browser in with an email address, by default `serve_routing`'s seed admin's."""
-    cookie = session_cookie(server.app.state.settings.data_dir, email)
+    cookie = session_cookie(server.data_dir, email)
     page.context.add_cookies([{"name": SESSION_COOKIE, "value": cookie, "url": server.url}])
 
 
@@ -254,7 +262,7 @@ def test_root_goes_home(page: Page, server: LiveServer) -> None:
 
 @pytest.mark.parametrize(("fragment", "landing", "heading"), [("", "/onto", TITLE), ("#A", "/#A", f"{EX}/#A")])
 def test_root_hash_prefix(
-    page: Page, live_server: Callable[[FastAPI], LiveServer], fragment: str, landing: str, heading: str
+    page: Page, live_server: Callable[[FastAPI], OwnServer], fragment: str, landing: str, heading: str
 ) -> None:
     """Check that a root only hash entities share shows a fragment's entity, and goes home without a fragment.
 
@@ -331,11 +339,11 @@ def test_stale_response_ignored(page: Page, server: LiveServer, new: str) -> Non
     expect(page.locator("main h1")).to_have_text(shown)
 
 
-def test_loading_reloads(page: Page, server: LiveServer) -> None:
+def test_loading_reloads(page: Page, own_server: OwnServer) -> None:
     """Check that a fragment change while a load job runs reloads the page, which then shows "loading" (#87, C1)."""
-    page.goto(f"{server.url}/example.org/onto")
+    page.goto(f"{own_server.url}/example.org/onto")
     mark(page)
-    start_endless_job(server)
+    start_endless_job(own_server)
     page.evaluate("location.hash = 'Alpha'")
     expect(page.locator("main h1")).to_have_text("Loading the ontology")
     expect(page.locator("#load-progress")).to_have_count(1)
@@ -343,11 +351,11 @@ def test_loading_reloads(page: Page, server: LiveServer) -> None:
     assert not marked(page)  # reloaded, not swapped in
 
 
-def test_not_available_reloads(page: Page, server: LiveServer) -> None:
+def test_not_available_reloads(page: Page, own_server: OwnServer) -> None:
     """Check that a fragment change once a later load has failed reloads the page, which then shows "not available"."""
-    page.goto(f"{server.url}/example.org/onto")
+    page.goto(f"{own_server.url}/example.org/onto")
     mark(page)
-    fail_next_load(server)
+    fail_next_load(own_server)
     page.evaluate("location.hash = 'Alpha'")
     expect(page.locator("main h1")).to_have_text("Not available")
     assert not marked(page)
@@ -456,13 +464,13 @@ def assert_one_reload(page: Page, url: str, end: Callable[[], None]) -> None:
 
 
 @pytest.fixture
-def status_server(live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> LiveServer:
+def status_server(live_server: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> OwnServer:
     """Return a live server for an app whose status polls every `POLL_S`, with no job yet."""
     monkeypatch.setattr(browl.admin, "STATUS_POLL_S", POLL_S)
     return live_server(make_app())
 
 
-def test_status_polls_while_running(page: Page, status_server: LiveServer) -> None:
+def test_status_polls_while_running(page: Page, status_server: OwnServer) -> None:
     """Check that the status shows each stage without a reload while a job runs, then loads anew once and stops."""
     jobs = status_server.app.state.jobs
     reasoned, loaded = asyncio.Event(), asyncio.Event()
@@ -490,7 +498,7 @@ def test_status_polls_while_running(page: Page, status_server: LiveServer) -> No
 
 
 @pytest.mark.parametrize("path", [STATUS, UPLOAD])
-def test_slow_fresh_page_not_aborted(page: Page, status_server: LiveServer, path: str) -> None:
+def test_slow_fresh_page_not_aborted(page: Page, status_server: OwnServer, path: str) -> None:
     """Check that once a poll finds the job ended, no later poll redirects, aborting a slow fresh page (#203)."""
     jobs = status_server.app.state.jobs
     loaded = asyncio.Event()
@@ -504,7 +512,7 @@ def test_slow_fresh_page_not_aborted(page: Page, status_server: LiveServer, path
     assert not marked(page)
 
 
-def test_background_polls_stop(page: Page, status_server: LiveServer) -> None:
+def test_background_polls_stop(page: Page, status_server: OwnServer) -> None:
     """Check that the status polls while a background build runs, without loading anew, and stops once it ends."""
     jobs = status_server.app.state.jobs
     status_server.call(jobs.start())
@@ -522,7 +530,7 @@ def test_background_polls_stop(page: Page, status_server: LiveServer) -> None:
 
 
 @pytest.mark.parametrize("path", [STATUS, UPLOAD])
-def test_header_shows_new_ontology(page: Page, status_server: LiveServer, path: str) -> None:
+def test_header_shows_new_ontology(page: Page, status_server: OwnServer, path: str) -> None:
     """Check that, once a load ends, the status and upload pages' header names and links the new ontology (#101)."""
     jobs = status_server.app.state.jobs
     jobs.register(JobStage.PRE_CACHING, derived_stage([], f"{EX}/old", title="Old ontology"))
@@ -552,7 +560,7 @@ def record_navigations(page: Page) -> list[tuple[str, str]]:
     return navigations
 
 
-def refuse_upload(page: Page, server: LiveServer) -> tuple[asyncio.Event, list[tuple[str, str]]]:
+def refuse_upload(page: Page, server: OwnServer) -> tuple[asyncio.Event, list[tuple[str, str]]]:
     """Submit the upload form, loaded before a job started, while that job runs, so it's refused (409).
 
     Returns:
@@ -572,7 +580,7 @@ def refuse_upload(page: Page, server: LiveServer) -> tuple[asyncio.Event, list[t
     return loaded, record_navigations(page)
 
 
-def test_refused_upload_page_loads_afresh(page: Page, status_server: LiveServer) -> None:
+def test_refused_upload_page_loads_afresh(page: Page, status_server: OwnServer) -> None:
     """Check that a refused upload's page, once the running job ends, is fetched afresh, not re-posted (#101).
 
     Reloading the page would re-send the form, which starts another upload (headless Chromium re-posts without asking).
@@ -590,7 +598,7 @@ def test_refused_upload_page_loads_afresh(page: Page, status_server: LiveServer)
 
 @NO_JS
 def test_refused_upload_page_refreshes_without_javascript(
-    page: Page, status_server: LiveServer, monkeypatch: pytest.MonkeyPatch
+    page: Page, status_server: OwnServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Check that, without JavaScript, a refused upload's page refreshes by a GET, never re-posting the form."""
     monkeypatch.setattr(browl.admin, "STATUS_POLL_S", REFRESH_S)
@@ -609,7 +617,7 @@ def test_refused_upload_page_refreshes_without_javascript(
 @NO_JS
 @pytest.mark.parametrize("path", [STATUS, UPLOAD])
 def test_status_refreshes_without_javascript(
-    page: Page, status_server: LiveServer, monkeypatch: pytest.MonkeyPatch, path: str
+    page: Page, status_server: OwnServer, monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
     """Check that, without JavaScript, the status and upload pages refresh themselves while a job runs."""
     monkeypatch.setattr(browl.admin, "STATUS_POLL_S", REFRESH_S)
@@ -620,7 +628,7 @@ def test_status_refreshes_without_javascript(
 
 @NO_JS
 @pytest.mark.parametrize("path", [STATUS, UPLOAD])
-def test_no_refresh_once_finished(page: Page, status_server: LiveServer, path: str) -> None:
+def test_no_refresh_once_finished(page: Page, status_server: OwnServer, path: str) -> None:
     """Check that, without JavaScript, the status and upload pages don't refresh once the job has ended."""
     status_server.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage())
     status_server.call(status_server.app.state.jobs.start())
@@ -638,7 +646,7 @@ ONTOLOGY = "/example.org/onto"
 
 @pytest.fixture
 def loading_server(
-    live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch
+    live_server: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch
 ) -> tuple[LiveServer, asyncio.Event]:
     """Return `serve_routing`'s server, whose "loading" page polls every `POLL_S`, with a load held at storing.
 
@@ -653,7 +661,7 @@ def loading_server(
     return server, loaded
 
 
-def test_loading_polls_then_reloads(page: Page, loading_server: tuple[LiveServer, asyncio.Event]) -> None:
+def test_loading_polls_then_reloads(page: Page, loading_server: tuple[OwnServer, asyncio.Event]) -> None:
     """Check that the "loading" page swaps in its progress without a reload, then reloads once, as the load ends."""
     server, loaded = loading_server
     watch_policy(page)
@@ -671,7 +679,7 @@ def test_loading_polls_then_reloads(page: Page, loading_server: tuple[LiveServer
     assert violations(page) == []  # htmx works under the Content-Security-Policy
 
 
-def test_loading_slow_reload_not_aborted(page: Page, loading_server: tuple[LiveServer, asyncio.Event]) -> None:
+def test_loading_slow_reload_not_aborted(page: Page, loading_server: tuple[OwnServer, asyncio.Event]) -> None:
     """Check that once a poll finds the load ended, no later poll reloads the page again, aborting a slow reload."""
     server, loaded = loading_server
     page.goto(f"{server.url}{ONTOLOGY}")
@@ -691,7 +699,7 @@ POST_FORM = """href => {
 """Post an empty form to a URL."""
 
 
-def test_loading_after_post_reloads_by_get(page: Page, loading_server: tuple[LiveServer, asyncio.Event]) -> None:
+def test_loading_after_post_reloads_by_get(page: Page, loading_server: tuple[OwnServer, asyncio.Event]) -> None:
     """Check that a "loading" page the gate gave a POST reloads by a GET as the load ends, not re-sending the form.
 
     The ontology's page answers a POST with 405, and headless Chromium re-posts on a reload without asking.
@@ -707,7 +715,7 @@ def test_loading_after_post_reloads_by_get(page: Page, loading_server: tuple[Liv
     assert navigations == [("GET", f"{server.url}{ONTOLOGY}")]
 
 
-def test_loading_hash_page_reloads(page: Page, loading_server: tuple[LiveServer, asyncio.Event]) -> None:
+def test_loading_hash_page_reloads(page: Page, loading_server: tuple[OwnServer, asyncio.Event]) -> None:
     """Check that a hash IRI's "loading" page reloads as the load ends, though going to its URL would only scroll."""
     server, loaded = loading_server
     page.goto(f"{server.url}/example.org/vocab#Gamma")
@@ -720,7 +728,7 @@ def test_loading_hash_page_reloads(page: Page, loading_server: tuple[LiveServer,
 
 @NO_JS
 def test_loading_refreshes_without_javascript(
-    page: Page, loading_server: tuple[LiveServer, asyncio.Event], monkeypatch: pytest.MonkeyPatch
+    page: Page, loading_server: tuple[OwnServer, asyncio.Event], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Check that, without JavaScript, the "loading" page refreshes itself, showing the ontology once the load ends."""
     server, loaded = loading_server
@@ -751,7 +759,7 @@ UPLOAD_MB = 64
 )
 def test_upload_refused_early(
     page: Page,
-    live_server: Callable[[FastAPI], LiveServer],
+    live_server: Callable[[FastAPI], OwnServer],
     tmp_path: Path,
     name: str,
     limit: int | None,
@@ -782,7 +790,7 @@ def test_upload_refused_early(
     ids=["other-site", "other-port"],
 )
 def test_upload_from_another_site_refused(
-    page: Page, live_server: Callable[[FastAPI], LiveServer], origin: str, site: str
+    page: Page, live_server: Callable[[FastAPI], OwnServer], origin: str, site: str
 ) -> None:
     """Check that the upload refuses a form submitted from another site's page, or another port's (CSRF).
 
@@ -816,7 +824,7 @@ def test_upload_from_another_site_refused(
 # The in-page upload (P-31)
 
 
-def test_upload_shows_progress(page: Page, status_server: LiveServer) -> None:
+def test_upload_shows_progress(page: Page, status_server: OwnServer) -> None:
     """Check that, with JS, the button is disabled and progress shows until the response, and the page then loads.
 
     The form is sent from the page, and can't be sent twice; the response's redirect is followed as the plain form's.
@@ -854,7 +862,7 @@ def test_upload_shows_progress(page: Page, status_server: LiveServer) -> None:
 
 
 @pytest.mark.parametrize(("size", "shown"), [(123_456_789, "123.5 MB"), (1_560_000_000, "1.6 GB")])
-def test_upload_size_units(page: Page, status_server: LiveServer, size: int, shown: str) -> None:
+def test_upload_size_units(page: Page, status_server: OwnServer, size: int, shown: str) -> None:
     """Check that the in-page upload shows a large file's size in MB or GB, as the status does.
 
     The file is small; the page is told it's `size` bytes, which is all the script reads of its size.
@@ -876,7 +884,7 @@ def test_upload_size_units(page: Page, status_server: LiveServer, size: int, sho
         ("500", "The upload failed: HTTP 500."),
     ],
 )
-def test_upload_failure_shown(page: Page, status_server: LiveServer, failure: str, message: str) -> None:
+def test_upload_failure_shown(page: Page, status_server: OwnServer, failure: str, message: str) -> None:
     """Check that, with JS, an upload that fails without the server's refusal page says so, and can be tried again.
 
     The connection is lost, or the response is an error page without the refusal's message.
@@ -901,7 +909,7 @@ def test_upload_failure_shown(page: Page, status_server: LiveServer, failure: st
     assert page.url == f"{status_server.url}{UPLOAD}"
 
 
-def test_upload_pauses_status_polls(page: Page, status_server: LiveServer, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_upload_pauses_status_polls(page: Page, status_server: OwnServer, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that, with JS, the status doesn't poll while the form is sent, and polls again once it's refused.
 
     So a poll can't find the refused upload's job ended, and load the page afresh, losing the refusal. The server holds
@@ -935,7 +943,7 @@ def test_upload_pauses_status_polls(page: Page, status_server: LiveServer, monke
 
 
 @NO_JS
-def test_upload_without_javascript(page: Page, status_server: LiveServer) -> None:
+def test_upload_without_javascript(page: Page, status_server: OwnServer) -> None:
     """Check that, without JS, the plain form posts the upload, and the redirect loads the upload page (U-17)."""
     page.goto(f"{status_server.url}{UPLOAD}")
     page.set_input_files("#ontology", DATA / "routing.ttl")
@@ -948,7 +956,7 @@ def test_upload_without_javascript(page: Page, status_server: LiveServer) -> Non
     assert status_server.call(status_server.app.state.jobs.current()).generation == 1
 
 
-def test_file_picker_takes_clicks_on_its_button(page: Page, status_server: LiveServer) -> None:
+def test_file_picker_takes_clicks_on_its_button(page: Page, status_server: OwnServer) -> None:
     """Check that only the file picker's button takes clicks, not the rest of its box, "No file chosen" (#222).
 
     Checked by hit testing: a chooser opened by a click beside the button couldn't be told from one the button opened.
@@ -984,7 +992,7 @@ DROP = """([target, names]) => {
 
 
 @pytest.mark.parametrize("target", ["form.upload p:has(#ontology)", "#ontology"], ids=["beside", "on-button"])
-def test_file_dropped_on_upload_form(page: Page, status_server: LiveServer, target: str) -> None:
+def test_file_dropped_on_upload_form(page: Page, status_server: OwnServer, target: str) -> None:
     """Check that a file dropped on the upload form goes in its file box, rather than the browser opening it (#275).
 
     The box takes clicks, and so drops, on its button only, so a drop beside it lands on the form. Of several files,
@@ -994,7 +1002,7 @@ def test_file_dropped_on_upload_form(page: Page, status_server: LiveServer, targ
     assert page.evaluate(DROP, [target, ["dropped.ttl", "other.ttl"]]) == [True, True, ["dropped.ttl"], 1]
 
 
-def test_file_dropped_on_disabled_upload_form(page: Page, status_server: LiveServer) -> None:
+def test_file_dropped_on_disabled_upload_form(page: Page, status_server: OwnServer) -> None:
     """Check that a file dropped on the upload form while it's disabled is ignored, and the browser doesn't open it."""
     page.goto(f"{status_server.url}{UPLOAD}")
     page.evaluate("document.querySelector('.upload-controls').disabled = true")  # as while a job runs
@@ -1040,11 +1048,11 @@ def test_navigation_bar_wide(page: Page, server: LiveServer) -> None:
 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW], ids=["wide", "narrow"])
-def test_signed_in_bar(page: Page, server: LiveServer, size: ViewportSize) -> None:
+def test_signed_in_bar(page: Page, own_server: OwnServer, size: ViewportSize) -> None:
     """Check that, signed in, "Sign out" sits over the credit at the bar's end, and signs out (review S11)."""
-    sign_in(page, server)
+    sign_in(page, own_server)
     page.set_viewport_size(size)
-    page.goto(f"{server.url}/example.org/thing")
+    page.goto(f"{own_server.url}/example.org/thing")
     nav = page.get_by_role("navigation", name="Site")
     expect(nav.get_by_role("link", name="Admin sign-in")).to_have_count(0)
     expect(nav.locator(".admin-link")).to_have_count(1)  # hidden in the closed menu on a narrow screen
@@ -1604,7 +1612,7 @@ def test_tab_swaps_panel(page: Page, server: LiveServer) -> None:
     expect(page).to_have_url(f"{server.url}/example.org/plain")
 
 
-def test_tabs_from_page_cache(page: Page, live_server: Callable[[FastAPI], LiveServer]) -> None:
+def test_tabs_from_page_cache(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
     """Check that tabs, history and hash-IRI pages work on pages and panels served from the page cache (P-21)."""
     server = live_server(make_app(settings=AUTH_ON | {"BASE_URL": "http://localhost:8000/", "PAGE_CACHE_SIZE": 10}))
     run_job(server)
@@ -2562,7 +2570,7 @@ def test_theme_focus_ring(page: Page, server: LiveServer) -> None:
     expect(label).to_have_css("outline-style", "solid")
 
 
-def test_disabled_button_faded(page: Page, status_server: LiveServer) -> None:
+def test_disabled_button_faded(page: Page, status_server: OwnServer) -> None:
     """Check that the Upload button is faded while disabled, as while a job runs or the form is sent (#222)."""
     page.goto(f"{status_server.url}{UPLOAD}")
     upload = page.get_by_role("button", name="Upload")
@@ -3129,10 +3137,8 @@ PUN, PUN_CURIE = "pun", "ex:pun"
 """`headed`'s entity with a CURIE and three types, and that CURIE; its `FEW` has no CURIE and one type."""
 
 
-@pytest.fixture
-def headed(live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> LiveServer:
-    """Return a live server with `PUN` and `FEW`, at /example.org/…, their Overviews as `varied`'s (no Fuseki)."""
-    vary_overview(monkeypatch)
+def serve_headed(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
+    """Return a live server with `PUN` and `FEW`, at /example.org/…."""
     pun = f"{EX}/{PUN}"
     entities = [(pun, kind) for kind in (EntityType.CLASS, EntityType.OBJECT_PROPERTY, EntityType.ANNOTATION_PROPERTY)]
     server = live_server(make_app(settings={"BASE_URL": "http://localhost:8000/"}))
@@ -3141,6 +3147,19 @@ def headed(live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.Mon
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
     return server
+
+
+@pytest.fixture(scope="session")
+def headed_shared(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
+    """Return `serve_headed`'s live server, shared."""
+    return shared_server(serve_headed)
+
+
+@pytest.fixture
+def headed(headed_shared: LiveServer, monkeypatch: pytest.MonkeyPatch) -> LiveServer:
+    """Return `serve_headed`'s live server, its Overviews as `varied`'s (no Fuseki)."""
+    vary_overview(monkeypatch)
+    return headed_shared
 
 
 def pause_clock(page: Page) -> None:
@@ -3549,7 +3568,7 @@ def test_usage_tab_narrow(page: Page, paged: LiveServer) -> None:
     assert_fits(page)
 
 
-def test_usage_label_fills_in_on_usage_tab(page: Page, live_server: Callable[[FastAPI], LiveServer]) -> None:
+def test_usage_label_fills_in_on_usage_tab(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
     """Check that the label of a Usage tab served without its count fills in, the tab staying selected.
 
     The tab is served without its count when the count fails, as here, where Fuseki fails every query. The label's
@@ -4114,7 +4133,7 @@ TOP_AND_BIG = urllib.parse.urlencode([("open", f"{EX}/Top"), ("open", f"{EX}/Big
 """The query that opens `Top` and its child `Big`, which has two and a half pages of children."""
 
 
-def serve_trees(live_server: Callable[[FastAPI], LiveServer], deprecated: Sequence[str] = ()) -> LiveServer:
+def serve_trees(live_server: Callable[[FastAPI], OwnServer], deprecated: Sequence[str] = ()) -> OwnServer:
     """Return a live server with `tests.test_trees`' hierarchies loaded, with these IRIs deprecated."""
     server = live_server(make_app())
     server.app.state.jobs.register(JobStage.PRE_CACHING, tree_stage(deprecated))
@@ -4123,10 +4142,10 @@ def serve_trees(live_server: Callable[[FastAPI], LiveServer], deprecated: Sequen
     return server
 
 
-@pytest.fixture
-def trees(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
-    """Return `serve_trees`' live server."""
-    return serve_trees(live_server)
+@pytest.fixture(scope="session")
+def trees(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
+    """Return `serve_trees`' live server, shared."""
+    return shared_server(serve_trees)
 
 
 def tree_item(within: Page | Locator, name: str) -> Locator:
@@ -5006,7 +5025,7 @@ def column_scroller(page: Page) -> Locator:
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_deprecated_reference_marked(
-    page: Page, live_server: Callable[[FastAPI], LiveServer], scheme: ColorScheme
+    page: Page, live_server: Callable[[FastAPI], OwnServer], scheme: ColorScheme
 ) -> None:
     """Check that a reference to a deprecated entity in its column has its struck-through name marked, not its note."""
     server = serve_trees(live_server, deprecated=[f"{EX}/Bottom"])
@@ -5642,7 +5661,7 @@ def test_column_edge_covered(page: Page, deep: LiveServer, size: ViewportSize, r
     assert not leaked
 
 
-def serve_punned(live_server: Callable[[FastAPI], LiveServer], *, thrice: bool = False, depth: int = 4) -> LiveServer:
+def serve_punned(live_server: Callable[[FastAPI], OwnServer], *, thrice: bool = False, depth: int = 4) -> OwnServer:
     """Return a live server where `pun` is a class and an object property, each tree too tall for a narrow column.
 
     As a class it's under `c0` to `c3` with 30 subclasses, `k00` to `k29`; as a property, under `p0` to `p3` with 12
@@ -5676,21 +5695,27 @@ def serve_punned(live_server: Callable[[FastAPI], LiveServer], *, thrice: bool =
     return server
 
 
-@pytest.fixture
-def punned(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
-    """Return `serve_punned`'s live server, `pun` a class and an object property."""
-    return serve_punned(live_server)
+@pytest.fixture(scope="session")
+def punned(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
+    """Return `serve_punned`'s live server, shared, `pun` a class and an object property."""
+    return shared_server(serve_punned)
+
+
+@pytest.fixture(scope="session")
+def punned_thrice_shared(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
+    """Return `serve_punned`'s live server, shared, with three trees for `pun`."""
+    return shared_server(functools.partial(serve_punned, thrice=True))
 
 
 @pytest.fixture
-def punned_thrice(live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> LiveServer:
+def punned_thrice(punned_thrice_shared: LiveServer, monkeypatch: pytest.MonkeyPatch) -> LiveServer:
     """Return `serve_punned`'s live server with three trees for `pun`, its class's with a note (`SELF_TYPED`)."""
 
     async def fetch_types(*args: object) -> IndividualTypes:
         return IndividualTypes((IRI(f"{EX}/pun"),), more=False)
 
     monkeypatch.setattr(browl.lookup, "fetch_types", fetch_types)
-    return serve_punned(live_server, thrice=True)
+    return punned_thrice_shared
 
 
 TALL_NARROW: ViewportSize = {"width": 375, "height": 1100}
@@ -5790,7 +5815,7 @@ def test_column_heading_wraps(page: Page, punned: LiveServer) -> None:
     assert last["overflows"] and abs(last["height"] - last["minimum"]) < 1
 
 
-def test_column_leaf_below_stuck_rows(page: Page, live_server: Callable[[FastAPI], LiveServer]) -> None:
+def test_column_leaf_below_stuck_rows(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
     """Check that a tree scrolled to show the page's entity, a leaf, puts it below the rows stuck above it.
 
     `x` is drawn under `as`, five levels down, between two longer branches of its ancestors, each with a reference to
@@ -6013,7 +6038,7 @@ def test_tree_page_rows_stick(page: Page, trees: LiveServer, size: ViewportSize)
     assert abs(big["y"] - (top["y"] + top["height"])) < 2
 
 
-def serve_deep(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
+def serve_deep(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
     """Return a live server with a tall hierarchy column, and one that leaves levels out, each class named by its IRI.
 
     `e` is under `z` → `a1` … `a8`, `a8` its first parent by name, and under the roots `b00` to `b29` (`TALL_ROOTS`),
@@ -6042,10 +6067,10 @@ def serve_deep(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     return server
 
 
-@pytest.fixture
-def deep(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
-    """Return `serve_deep`'s live server."""
-    return serve_deep(live_server)
+@pytest.fixture(scope="session")
+def deep(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
+    """Return `serve_deep`'s live server, shared."""
+    return shared_server(serve_deep)
 
 
 CURRENT_SHOWN = """(column) => [...column.querySelectorAll(".hierarchy-scroller")].map((scroller) => {
@@ -6437,11 +6462,10 @@ def test_squashed_rows_roll(page: Page, deep: LiveServer, scope: str) -> None:
 
 
 FORK_CHAIN = [f"f{n:02}" for n in range(15)]
-"""`forked`'s chain, from the root down."""
+"""`serve_forked`'s chain, from the root down."""
 
 
-@pytest.fixture
-def forked(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
+def serve_forked(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
     """Return a live server with a chain that forks: `f00` to `f09`, then its children `f10`, on to `f14`, and `s10`.
 
     `f14` has 10 children, `x0` to `x9`, and `s10` 40, `y00` to `y39`, so each can be scrolled to the last place.
@@ -6464,6 +6488,12 @@ def forked(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
     return server
+
+
+@pytest.fixture(scope="session")
+def forked(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
+    """Return `serve_forked`'s live server, shared."""
+    return shared_server(serve_forked)
 
 
 def test_squashed_rows_below_open_root(page: Page, deep: LiveServer) -> None:
@@ -6691,10 +6721,10 @@ def test_squashed_rows_printed(page: Page, deep: LiveServer) -> None:
     expect(marker).to_be_hidden()
 
 
-@pytest.fixture
-def punned_deep(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
-    """Return `serve_punned`'s live server, `pun` 12 levels deep in each of its trees."""
-    return serve_punned(live_server, depth=12)
+@pytest.fixture(scope="session")
+def punned_deep(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
+    """Return `serve_punned`'s live server, shared, `pun` 12 levels deep in each of its trees."""
+    return shared_server(functools.partial(serve_punned, depth=12))
 
 
 def test_squashed_rows_several_trees(page: Page, punned_deep: LiveServer) -> None:
@@ -6720,7 +6750,7 @@ def test_squashed_rows_several_trees(page: Page, punned_deep: LiveServer) -> Non
 SUGGEST = re.compile(r"/_browl/search\?suggest=1")
 
 
-def serve_search(live_server: Callable[[FastAPI], LiveServer], deprecated: Sequence[str] = ()) -> LiveServer:
+def serve_search(live_server: Callable[[FastAPI], OwnServer], deprecated: Sequence[str] = ()) -> OwnServer:
     """Return a live server with `tests.test_search_page`' names loaded and indexed, with these IRIs deprecated."""
     server = live_server(make_app(settings={"NAME_PROPERTIES": ["rdfs:label", SYNONYM]}))
     server.app.state.jobs.register(JobStage.PRE_CACHING, search_stage(deprecated))
@@ -6729,10 +6759,10 @@ def serve_search(live_server: Callable[[FastAPI], LiveServer], deprecated: Seque
     return server
 
 
-@pytest.fixture
-def searchable(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
-    """Return `serve_search`'s live server."""
-    return serve_search(live_server)
+@pytest.fixture(scope="session")
+def searchable(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
+    """Return `serve_search`'s live server, shared."""
+    return shared_server(serve_search)
 
 
 def stub_entity_pages(page: Page, server: LiveServer) -> None:
@@ -7490,7 +7520,7 @@ def test_saved_filters_from_other_load_ignored(page: Page, searchable: LiveServe
     assert stored_filters(page)["filters"] == SYNONYM_FILTER
 
 
-def test_saved_filters_without_load(page: Page, live_server: Callable[[FastAPI], LiveServer]) -> None:
+def test_saved_filters_without_load(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
     """Check that a page with no ontology served, so no load, ignores saved filters, and keeps them."""
     server = live_server(make_app())
     page.goto(f"{server.url}/_browl/admin/upload")
@@ -8006,7 +8036,7 @@ def open_admins(page: Page, server: LiveServer, accept: bool) -> list[str]:
     return questions
 
 
-def test_remove_admin_confirmed(page: Page, live_server: Callable[[FastAPI], LiveServer]) -> None:
+def test_remove_admin_confirmed(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
     """Check that removing an admin asks first, and removes them once confirmed, without breaking the CSP (A-7)."""
     server = live_server(make_app())
     server.app.state.admins.add("other@example.org", None, datetime.now(UTC))
@@ -8019,7 +8049,7 @@ def test_remove_admin_confirmed(page: Page, live_server: Callable[[FastAPI], Liv
     assert violations(page) == []
 
 
-def test_remove_admin_declined(page: Page, live_server: Callable[[FastAPI], LiveServer]) -> None:
+def test_remove_admin_declined(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
     """Check that declining the question cancels the removal: the form isn't sent (A-7)."""
     server = live_server(make_app())
     server.app.state.admins.add("other@example.org", None, datetime.now(UTC))
@@ -8030,7 +8060,7 @@ def test_remove_admin_declined(page: Page, live_server: Callable[[FastAPI], Live
     assert [admin.email for admin in server.app.state.admins.admins()] == ["other@example.org"]
 
 
-def test_remove_admin_fails(page: Page, live_server: Callable[[FastAPI], LiveServer]) -> None:
+def test_remove_admin_fails(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
     """Check that a removal the database refuses shows why, rather than nothing (review M2)."""
     server = live_server(make_app())
     server.app.state.admins.add("other@example.org", None, datetime.now(UTC))
@@ -8079,16 +8109,16 @@ Paged search results and the Individuals list need fixtures of their own: `test_
 @pytest.mark.parametrize("font", PHONE_FONTS)
 @pytest.mark.parametrize("width", PHONE_WIDTHS)
 @pytest.mark.parametrize("path", PHONE_PAGES)
-def test_fits_phone_width(font_page: Page, server: LiveServer, path: str, width: int, font: int) -> None:
+def test_fits_phone_width(font_page: Page, own_server: OwnServer, path: str, width: int, font: int) -> None:
     """Check that each kind of page fits a phone's width, also with the menu open (review S4).
 
     It's signed in as an admin, with long addresses listed: the admins table once pushed its Remove buttons off screen.
     It's checked at the browser's default font size, and at a raised one, which every size in rem follows.
     """
     long = "a.very.long.local.part.for.an.address"
-    server.app.state.admins.add(f"{long}@a-long-subdomain.example.org", f"{long}@example.org", datetime.now(UTC))
-    sign_in(font_page, server)
-    assert_fits_phone(font_page, f"{server.url}{path}", width, font)
+    own_server.app.state.admins.add(f"{long}@a-long-subdomain.example.org", f"{long}@example.org", datetime.now(UTC))
+    sign_in(font_page, own_server)
+    assert_fits_phone(font_page, f"{own_server.url}{path}", width, font)
 
 
 def assert_fits_phone(page: Page, url: str, width: int, font: int) -> None:
@@ -8280,7 +8310,7 @@ def test_tall_name_folded(page: Page, server: LiveServer, monkeypatch: pytest.Mo
     assert next_name["y"] == pytest.approx(name["y"] + name["height"] + gap, abs=1)
 
 
-def serve_downloads(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
+def serve_downloads(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
     """Return a live server like `serve_routing`'s, its load reasoned over a gzipped OFN upload, with its files kept.
 
     Its home page offers all three versions to download (U-37): the reasoned one, served, the upload and its Turtle,
@@ -8314,7 +8344,7 @@ DOWNLOADED = b"<http://example.org/onto> a <http://www.w3.org/2002/07/owl#Ontolo
 
 
 @NO_JS
-def test_download(page: Page, live_server: Callable[[FastAPI], LiveServer], tmp_path: Path) -> None:
+def test_download(page: Page, live_server: Callable[[FastAPI], OwnServer], tmp_path: Path) -> None:
     """Check that the home page's link downloads the ontology as served, named for it, without JavaScript (U-37)."""
     page.goto(f"{serve_downloads(live_server).url}/example.org/onto")
     panel = page.get_by_role("region", name="Ontology")
@@ -8346,7 +8376,7 @@ Adding one is a reviewed decision, not a way to make CI pass: fix the page where
 QUIET_S = 3600
 """The poll and refresh intervals during a scan: long enough that no poll or refresh changes the page under it."""
 
-Opener = Callable[[Page, Callable[[FastAPI], LiveServer], pytest.MonkeyPatch], None]
+Opener = Callable[[Page, Callable[[FastAPI], OwnServer], pytest.MonkeyPatch], None]
 """A function that serves an app, opens a page in it, and brings it to the state to scan."""
 
 SCANS: dict[str, Opener] = {}
@@ -8363,7 +8393,7 @@ def scans(name: str) -> Callable[[Opener], Opener]:
     return add
 
 
-def serve_individuals(live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> LiveServer:
+def serve_individuals(live_server: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> OwnServer:
     """Return a live server with named individuals: `Dog`'s members Fido and Rex, also an `Animal`, and the untyped Tom.
 
     `Dog` is a subclass of `Animal`, so its page and the individuals' have a hierarchy column.
@@ -8391,14 +8421,14 @@ def serve_individuals(live_server: Callable[[FastAPI], LiveServer], monkeypatch:
 
 
 @scans("home")
-def open_home(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_home(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open the ontology's home page."""
     page.goto(f"{serve_routing(serve).url}/example.org/onto")
     expect(page.locator("main h1")).to_have_text(TITLE)
 
 
 @scans("home, lists folded")
-def open_home_folded(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_home_folded(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open the ontology's home page with long lists, folded (U-58)."""
     fold_home_lists(monkeypatch)
     page.goto(f"{serve_routing(serve).url}/example.org/onto")
@@ -8406,7 +8436,7 @@ def open_home_folded(page: Page, serve: Callable[[FastAPI], LiveServer], monkeyp
 
 
 @scans("home, lists unfolded")
-def open_home_unfolded(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_home_unfolded(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open the ontology's home page with long lists, and unfold them (U-58)."""
     open_home_folded(page, serve, monkeypatch)
     for summary in page.locator("main summary").all():
@@ -8415,7 +8445,7 @@ def open_home_unfolded(page: Page, serve: Callable[[FastAPI], LiveServer], monke
 
 
 @scans("home, downloads")
-def open_home_downloads(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_home_downloads(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open the ontology's home page, offering three versions of the ontology to download (U-37)."""
     page.goto(f"{serve_downloads(serve).url}/example.org/onto")
     panel = page.get_by_role("region", name="Ontology")
@@ -8426,7 +8456,7 @@ def open_home_downloads(page: Page, serve: Callable[[FastAPI], LiveServer], monk
 
 
 @scans("overview, values folded")
-def open_values_folded(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_values_folded(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open an entity page whose Overview folds a property's many values (U-58)."""
     annotate(monkeypatch, literals(f"{RDFS}comment", (f"comment {i:02}" for i in range(FOLDED_VALUES))))
     monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
@@ -8435,7 +8465,7 @@ def open_values_folded(page: Page, serve: Callable[[FastAPI], LiveServer], monke
 
 
 @scans("overview, tree expanded")
-def open_overview(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_overview(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open an entity page's Overview, and expand a node of its hierarchy column's tree."""
     vary_overview(monkeypatch)
     page.goto(f"{serve_trees(serve).url}/Left")
@@ -8444,7 +8474,7 @@ def open_overview(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatc
 
 
 @scans("overview, many values")
-def open_varied(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_varied(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open an entity page whose Overview has many annotations and axioms."""
     vary_overview(monkeypatch)
     page.goto(f"{serve_routing(serve).url}{THING}")
@@ -8452,7 +8482,7 @@ def open_varied(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch:
 
 
 @scans("usage")
-def open_usage(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_usage(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open an entity page's Usage tab, with its pager, beside the hierarchy column."""
     page_usage(monkeypatch)
     page.goto(f"{serve_trees(serve).url}/Bottom?tab=usage")
@@ -8461,7 +8491,7 @@ def open_usage(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: 
 
 
 @scans("usage, preparing")
-def open_usage_preparing(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_usage_preparing(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open an entity page's Usage tab by its tab, while its table is still being prepared."""
 
     async def read_usage_tab(request: object, state: object, iri: str, number: int) -> UsageTab:
@@ -8474,7 +8504,7 @@ def open_usage_preparing(page: Page, serve: Callable[[FastAPI], LiveServer], mon
 
 
 @scans("hierarchy folded")
-def open_folded(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_folded(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open an entity page, and fold its hierarchy column."""
     page.goto(f"{serve_trees(serve).url}/Bottom")
     fold_control(page).click()
@@ -8482,7 +8512,7 @@ def open_folded(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch:
 
 
 @scans("tree")
-def open_tree(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_tree(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open the classes' tree page, with nodes open and a "show more" link, and two deprecated nodes struck through."""
     server = serve_trees(serve, deprecated=[f"{EX}/Big", f"{EX}/kid1"])
     page.goto(f"{server.url}/_browl/tree/classes?{TOP_AND_BIG}")
@@ -8491,7 +8521,7 @@ def open_tree(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: p
 
 
 @scans("tree, lone root")
-def open_lone_root_tree(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_lone_root_tree(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open the object properties' tree page, whose only root is open by default (P-68)."""
     server = serve_trees(serve)
     page.goto(f"{server.url}{PROPERTY_TREE}")
@@ -8499,14 +8529,14 @@ def open_lone_root_tree(page: Page, serve: Callable[[FastAPI], LiveServer], monk
 
 
 @scans("column, levels squashed")
-def open_squashed(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_squashed(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open a deep entity's page, its column scrolled so its stuck rows' middle levels are squashed (#294)."""
     page.goto(f"{serve_deep(serve).url}/{DEEP_NAMES[-1]}")
     column_scroller(page).evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
     expect(page.locator(".tree-squash")).to_be_visible()
 
 
-def test_rdf_menu(page: Page, live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_rdf_menu(page: Page, live_server: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that the RDF menu opens under its own summary, with its links, and closes the IRI's box (U-23).
 
     The links are a group named by its "Download" heading.
@@ -8532,7 +8562,7 @@ def test_rdf_menu(page: Page, live_server: Callable[[FastAPI], LiveServer], monk
 )
 def test_header_panel_dismiss(
     page: Page,
-    live_server: Callable[[FastAPI], LiveServer],
+    live_server: Callable[[FastAPI], OwnServer],
     monkeypatch: pytest.MonkeyPatch,
     panel: str,
     content: str,
@@ -8559,7 +8589,7 @@ def test_header_panel_dismiss(
 
 
 @scans("RDF menu open")
-def open_rdf_menu(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_rdf_menu(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open an entity page's RDF menu, its download links over the panels (U-23)."""
     monkeypatch.setattr(browl.overview, "_read_axioms", no_axioms)
     page.goto(f"{serve_routing(serve).url}{THING}")
@@ -8568,21 +8598,21 @@ def open_rdf_menu(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatc
 
 
 @scans("hash IRI")
-def open_hash(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_hash(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open a hash IRI's entity page, which the hash-IRI script shows."""
     page.goto(f"{serve_routing(serve).url}/example.org/vocab#Gamma")
     expect(page.locator("main h1")).to_have_text(f"{EX}/vocab#Gamma")
 
 
 @scans("choose")
-def open_choose(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_choose(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open the page that asks which of two entities a hash URL means."""
     page.goto(f"{serve_routing(serve).url}/example.org/vocab#Epsilon")
     expect(page.locator("main h1")).to_have_text("Choose an entity")
 
 
 @scans("search results")
-def open_search(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_search(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open a search's results, with filters, a pager, and two deprecated entities struck through."""
     server = serve_search(serve, deprecated=[f"{EX}/item1", f"{EX}/item2"])
     page.goto(f"{server.url}/_browl/search?q=item&type=class")
@@ -8591,7 +8621,7 @@ def open_search(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch:
 
 
 @scans("autocomplete")
-def open_suggestions(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_suggestions(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Type in the search box, which lists suggestions, and mark one."""
     box = typed(page, serve_search(serve), "myo")
     expect(page.get_by_role("listbox", name="Suggestions")).to_be_visible()
@@ -8600,14 +8630,14 @@ def open_suggestions(page: Page, serve: Callable[[FastAPI], LiveServer], monkeyp
 
 
 @scans("autocomplete, no matches")
-def open_no_matches(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_no_matches(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Type in the search box what nothing matches, which lists "No matches" and "All results…"."""
     typed(page, serve_search(serve), "qqq")
     expect(page.get_by_role("option", name="No matches")).to_be_visible()
 
 
 @scans("narrow, menu open")
-def open_narrow(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_narrow(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open an entity page in a phone's width, its hierarchy column above the tabs, and open the bar's Browse menu."""
     page.set_viewport_size(NARROW)
     page.goto(f"{serve_trees(serve).url}/Bottom")
@@ -8618,7 +8648,7 @@ def open_narrow(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch:
 
 
 @scans("status")
-def open_status(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_status(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open the admin status, signed in, after a load that succeeded."""
     server = serve_routing(serve)
     sign_in(page, server)
@@ -8627,7 +8657,7 @@ def open_status(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch:
 
 
 @scans("job running")
-def open_running_job(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_running_job(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open the admin status, signed in, while a load job runs."""
     server = serve_routing(serve)
     sign_in(page, server)
@@ -8637,7 +8667,7 @@ def open_running_job(page: Page, serve: Callable[[FastAPI], LiveServer], monkeyp
 
 
 @scans("job failed")
-def open_failed_job(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_failed_job(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open the admin status, signed in, after a load that failed."""
     server = serve_routing(serve)
     sign_in(page, server)
@@ -8647,7 +8677,7 @@ def open_failed_job(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypa
 
 
 @scans("upload")
-def open_upload(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_upload(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open the admin upload page, signed in."""
     server = serve_routing(serve)
     sign_in(page, server)
@@ -8656,7 +8686,7 @@ def open_upload(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch:
 
 
 @scans("admins")
-def open_admins_page(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_admins_page(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open the admins page, signed in, with another admin listed."""
     server = serve_routing(serve)
     server.app.state.admins.add("other@example.org", None, datetime.now(UTC))
@@ -8666,7 +8696,7 @@ def open_admins_page(page: Page, serve: Callable[[FastAPI], LiveServer], monkeyp
 
 
 @scans("tokens")
-def open_tokens(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_tokens(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open the API tokens page, signed in."""
     server = serve_routing(serve)
     sign_in(page, server)
@@ -8675,7 +8705,7 @@ def open_tokens(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch:
 
 
 @scans("not an admin")
-def open_not_admin(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_not_admin(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open an admin page signed in as someone who isn't an admin, which refuses it."""
     server = serve_routing(serve)
     sign_in(page, server, "visitor@example.org")
@@ -8684,7 +8714,7 @@ def open_not_admin(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypat
 
 
 @scans("loading")
-def open_loading(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_loading(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open a page while a load job runs, which shows its progress."""
     server = serve_routing(serve)
     start_endless_job(server)
@@ -8694,7 +8724,7 @@ def open_loading(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch
 
 
 @scans("not available")
-def open_not_available(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_not_available(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open a page after a load has failed."""
     server = serve_routing(serve)
     fail_next_load(server)
@@ -8703,14 +8733,14 @@ def open_not_available(page: Page, serve: Callable[[FastAPI], LiveServer], monke
 
 
 @scans("not found")
-def open_not_found(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_not_found(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open a URL that no entity has."""
     page.goto(f"{serve_routing(serve).url}/example.org/nothing-here")
     expect(page.locator("main h1")).to_have_text("Not found")
 
 
 @scans("error")
-def open_error(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_error(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open a hash IRI's page whose content fails to load, which shows an error in its place."""
     server = serve_routing(serve)
     page.route(HASH_ROUTE, lambda route: route.abort())
@@ -8719,7 +8749,7 @@ def open_error(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: 
 
 
 @scans("individuals")
-def open_individuals(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_individuals(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open the list of every named individual, at a page with a pager."""
     page.goto(f"{serve_individuals(serve, monkeypatch).url}/_browl/individuals?page=2")
     expect(page.get_by_role("navigation", name="Individuals pages")).to_be_visible()
@@ -8727,7 +8757,7 @@ def open_individuals(page: Page, serve: Callable[[FastAPI], LiveServer], monkeyp
 
 
 @scans("individuals tab")
-def open_members(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_members(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open a class's Individuals tab by its tab, with a pager, beside the hierarchy column."""
     page.goto(f"{serve_individuals(serve, monkeypatch).url}/Dog")
     tab(page, "Individuals (2)").click()
@@ -8736,7 +8766,7 @@ def open_members(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch
 
 
 @scans("individual")
-def open_individual(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_individual(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open a named individual's page, whose hierarchy column shows its types, given without a query."""
 
     async def fetch_types(*args: object) -> IndividualTypes:
@@ -8748,7 +8778,7 @@ def open_individual(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypa
 
 
 @scans("deprecated")
-def open_deprecated(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def open_deprecated(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
     """Open a deprecated class's Individuals tab: its header's badge, and deprecated names struck through (U-46).
 
     `Dog` and its equivalent `Hound` are deprecated, as is its member `Rex`, so the column's node, the group's other
@@ -8775,7 +8805,7 @@ def open_deprecated(page: Page, serve: Callable[[FastAPI], LiveServer], monkeypa
 
 @scans("autocomplete, deprecated")
 def open_deprecated_suggestions(
-    page: Page, serve: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch
+    page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Type in the search box what a deprecated entity's name matches, whose suggestion strikes it through (U-46)."""
     server = serve(make_app(settings={"NAME_PROPERTIES": ["rdfs:label", SYNONYM]}))
@@ -8851,7 +8881,7 @@ def axe_scan(page: Page, name: str, pending: set[Request]) -> None:
 
 @pytest.mark.parametrize("name", list(SCANS))
 def test_axe(
-    page: Page, live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch, name: str
+    page: Page, live_server: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     """Check that a page or state has no violation of WCAG 2.1 A and AA rules that axe-core finds, in each theme (P-55).
 

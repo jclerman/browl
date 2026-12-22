@@ -20,7 +20,7 @@ from playwright.sync_api import Error as PlaywrightError
 
 from tests import stress
 from tests.conftest import chromium_switches, keep_media
-from tests.helpers import LiveServer, StaticServer, run_apart
+from tests.helpers import OwnServer, StaticServer, make_settings, run_apart
 from tests.stress import Flaky
 
 ROOT = Path(__file__).parent.parent
@@ -329,9 +329,12 @@ def test_delayed_navigations(headers: list[tuple[bytes, bytes]], latency: bool, 
     assert delays * DELAY_S <= run_apart(run()) < (delays + 1) * DELAY_S
 
 
-def test_live_server_delayed(live_server: Callable[[FastAPI], LiveServer], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_live_server_delayed(
+    live_server: Callable[[FastAPI], OwnServer], data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Check that the live server holds its responses under `BROWL_TEST_LATENCY`."""
     app = FastAPI()
+    app.state.settings = make_settings()
     app.get("/")(lambda: "ok")
     monkeypatch.setattr(stress, "LATENCY", (DELAY_S, DELAY_S))
     server = live_server(app)

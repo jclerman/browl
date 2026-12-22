@@ -85,7 +85,10 @@ instructions specific to coding agents. Requirements and architecture are in [`D
   as `tests/test_imports.py` does. Why: [#255's review](https://github.com/jclerman/browl/issues/255#issuecomment-7665289559).
 - Test what only a browser shows (scripts such as `static/hash.js`, htmx, `<noscript>` fallbacks) with Playwright
   (pytest-playwright): have such tests use the `page` fixture and the `live_server` fixture, which serves an app on a
-  free local port, since a browser can't reach the `TestClient`. Hold or stub responses with `page.route`, so tests of
+  free local port, since a browser can't reach the `TestClient`. Tests that only read pages share a server, which a
+  session-scoped fixture starts with `shared_server`: it refuses requests but GET and HEAD, and gives tests only its URL
+  and data directory. A test that changes the app's state, e.g. runs a job or adds an admin, needs a server of its own
+  (`live_server`, or `own_server` in `tests/test_browser.py`). Hold or stub responses with `page.route`, so tests of
   ordering or failures don't depend on timing. `make test` installs the headless Chromium (`make browser`); these tests
   are skipped or fail without it, like those above.
 - **Accessibility:** `test_axe` (`tests/test_browser.py`) scans each page and state in `SCANS` with axe-core, against

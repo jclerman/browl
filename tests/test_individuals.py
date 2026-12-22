@@ -16,7 +16,8 @@ from browl.derived import ALL_INDIVIDUALS
 from browl.enums import EntityType, JobStage
 from browl.individuals import MAX_MEMBER_TYPES, PAGE_MEMBERS, read_member_page
 from browl.usage_tab import UsageTab
-from tests.helpers import LiveServer, TestClient, connect, derived_stage, make_app
+from tests.conftest import Build
+from tests.helpers import LiveServer, OwnServer, TestClient, connect, derived_stage, make_app
 from tests.test_browser import PHONE_FONTS, PHONE_WIDTHS, assert_fits_phone, expect_beside, settled
 from tests.test_lookup import HASH_SCRIPT
 
@@ -397,8 +398,7 @@ PAGED = pytest.mark.parametrize("first", ["/Big?tab=individuals", "/_browl/indiv
 """The tab's and the list's first pages."""
 
 
-@pytest.fixture
-def server(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
+def serve_individuals(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
     """Return a live server with `ENTITIES` loaded."""
     server = live_server(make_app())
     stage = derived_stage(ENTITIES, f"{EX}onto", "Onto", names=NAMES, types=TYPES)
@@ -406,6 +406,12 @@ def server(live_server: Callable[[FastAPI], LiveServer]) -> LiveServer:
     server.call(server.app.state.jobs.start())
     server.call(server.app.state.jobs.wait())
     return server
+
+
+@pytest.fixture(scope="session")
+def server(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
+    """Return `serve_individuals`' live server, shared."""
+    return shared_server(serve_individuals)
 
 
 def pager(page: Page) -> Locator:
