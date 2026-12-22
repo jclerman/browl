@@ -5,14 +5,14 @@
 | Name                            |    Stmts |     Miss |      Cover |   Missing |
 |-------------------------------- | -------: | -------: | ---------: | --------: |
 | browl/\_\_init\_\_.py           |        6 |        0 |    100.00% |           |
-| browl/accounts.py               |      102 |        0 |    100.00% |           |
+| browl/accounts.py               |      120 |        0 |    100.00% |           |
 | browl/admin.py                  |       87 |        0 |    100.00% |           |
 | browl/annotation\_properties.py |       67 |        0 |    100.00% |           |
 | browl/annotations.py            |      160 |        2 |     98.75% |  218, 220 |
-| browl/api.py                    |      335 |        0 |    100.00% |           |
-| browl/api\_models.py            |      224 |        1 |     99.55% |       375 |
-| browl/api\_tokens.py            |      267 |        1 |     99.63% |       163 |
-| browl/app.py                    |      155 |        0 |    100.00% |           |
+| browl/api.py                    |      412 |        0 |    100.00% |           |
+| browl/api\_models.py            |      256 |        1 |     99.61% |       501 |
+| browl/api\_tokens.py            |      349 |        1 |     99.71% |       209 |
+| browl/app.py                    |      156 |        0 |    100.00% |           |
 | browl/auth.py                   |      264 |        2 |     99.24% |   116-117 |
 | browl/axioms.py                 |      329 |        2 |     99.39% |  640, 689 |
 | browl/caches.py                 |       80 |        0 |    100.00% |           |
@@ -37,6 +37,7 @@
 | browl/jobtypes.py               |       11 |        0 |    100.00% |           |
 | browl/links.py                  |       32 |        0 |    100.00% |           |
 | browl/loading.py                |      189 |        6 |     96.83% |162, 315-316, 327-329 |
+| browl/logs.py                   |        4 |        0 |    100.00% |           |
 | browl/lookup.py                 |      307 |        0 |    100.00% |           |
 | browl/names.py                  |       89 |        0 |    100.00% |           |
 | browl/nesting.py                |       28 |        0 |    100.00% |           |
@@ -74,7 +75,7 @@
 | browl/render\_worker.py         |       87 |       18 |     79.31% |137-138, 148-149, 180-192, 196 |
 | browl/robot.py                  |      182 |        0 |    100.00% |           |
 | browl/routes.py                 |       11 |        0 |    100.00% |           |
-| browl/sandbox.py                |      144 |        3 |     97.92% |73-74, 149 |
+| browl/sandbox.py                |      145 |        3 |     97.93% |74-75, 150 |
 | browl/search.py                 |      348 |        4 |     98.85% |64-65, 825, 950 |
 | browl/search\_page.py           |      203 |        2 |     99.01% |   458-459 |
 | browl/settings.py               |      140 |        0 |    100.00% |           |
@@ -90,8 +91,8 @@
 | browl/usage\_tab.py             |      340 |        0 |    100.00% |           |
 | browl/usage\_tables.py          |      234 |        0 |    100.00% |           |
 | browl/usages.py                 |      244 |        2 |     99.18% |  290, 366 |
-| browl/users\_page.py            |      137 |        0 |    100.00% |           |
-| **TOTAL**                       | **13512** |   **78** | **99.42%** |           |
+| browl/users\_page.py            |      139 |        0 |    100.00% |           |
+| **TOTAL**                       | **13729** |   **78** | **99.43%** |           |
 
 
 ## Setup coverage badge
