@@ -16,7 +16,16 @@ from collections.abc import Iterable, Mapping
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt, TypeAdapter
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    NonNegativeInt,
+    PositiveInt,
+    TypeAdapter,
+)
 
 import browl.annotations
 import browl.axioms
@@ -27,12 +36,15 @@ import browl.overview
 from browl import owl
 from browl.documented import Described, Documented
 from browl.download import Download
+from browl.emails import parse_email
+from browl.enums import TokenType
 from browl.frames import AxiomGroup
 from browl.hierarchy import TreeNode
 from browl.jobtypes import ImportResult
 from browl.links import EntityLink, no_link
 from browl.overview import shown_name
 from browl.rdf import IRI, LanguageTag, PrefixName
+from browl.token_labels import MAX_LABEL_CHARS, parse_label
 
 API_TITLE = "browl JSON API"
 """The title of the API's OpenAPI schema and docs page."""
@@ -62,6 +74,28 @@ BAD_PARAMETER = {
     },
 }
 """The API's answer to a bad parameter, 400 (`browl.api.validation_error`), as its schema gives it."""
+
+
+def _email(text: str) -> str:
+    try:
+        return parse_email(text)
+    except ValueError as error:
+        # In a query string an unescaped "+" is a space, which no address has, so it can't name another user.
+        raise ValueError("not an email address; in a URL, write its + as %2B") from error
+
+
+def _label(text: str) -> str:
+    try:
+        return parse_label(text)
+    except ValueError as error:
+        raise ValueError(f"a label has 1 to {MAX_LABEL_CHARS} characters, none of them control characters") from error
+
+
+EmailAddress = Annotated[str, AfterValidator(_email)]
+"""An email address a request gives, trimmed and lowercased (`browl.emails.parse_email`)."""
+
+TokenLabel = Annotated[str, AfterValidator(_label)]
+"""A token's label a request gives, trimmed (`browl.token_labels.parse_label`)."""
 
 
 def api_value[E: StrEnum](enum: type[E], value: StrEnum) -> E:
@@ -178,6 +212,91 @@ class Info(Documented, BaseModel):
 
     name: Literal["browl"]
     version: str
+
+
+class NewUser(Documented, BaseModel):
+    """A user to add. They aren't an admin: only the site's Users page makes one.
+
+    Attributes:
+        email: The email address of their Google account.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    email: EmailAddress
+
+
+class User(Documented, BaseModel):
+    """A user who isn't an admin.
+
+    Attributes:
+        email: Their email address, as it was added, in lower case.
+        added_at: When they were added.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    email: str
+    added_at: AwareDatetime
+
+
+class NewToken(Documented, BaseModel):
+    """A token to create for a user, which is always read-only.
+
+    Attributes:
+        email: The user's email address.
+        label: Its name, which none of the user's other tokens may have.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    email: EmailAddress
+    label: TokenLabel
+
+
+class UserToken(Documented, BaseModel):
+    """A user's API token, without the token itself, which only the response that creates it has.
+
+    Attributes:
+        id: Its number, by which it's revoked. No other token ever has it.
+        label: Its name, unique among the user's.
+        type: What it may be used for; a user's is always `read-only`.
+        issuer: The email address of who created it: the user, or an admin. In lower case, and a Gmail address without
+            dots before the `@`.
+        created_at: When it was created.
+        last_used_at: When a request last used it, to within a minute; null if none has.
+    """
+
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    id: PositiveInt
+    label: str
+    type: Annotated[TokenType, Described(TokenType)]
+    issuer: str
+    created_at: AwareDatetime
+    last_used_at: AwareDatetime | None
+
+
+class CreatedToken(UserToken):
+    """A user's new API token, with the token itself, which isn't given again.
+
+    Attributes:
+        token: The token, to send as `Authorization: Bearer` and it.
+    """
+
+    token: str
+
+
+class ErrorMessage(Documented, BaseModel):
+    """Why a request was refused.
+
+    Attributes:
+        detail: The reason.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    detail: str
 
 
 class FunctionCacheStats(Documented, BaseModel):

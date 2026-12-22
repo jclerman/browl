@@ -466,8 +466,8 @@ def test_give_up_own_role(client: TestClient, data_dir: Path) -> None:
     page = html.unescape(client.get(USERS).text)
     assert (
         "Give up your admin role? You'll lose access to the admin pages at once, and only another admin can give it"
-        " back. Your read/write API tokens will become read-only. You issued 1 service token, which will keep working"
-        " until revoked." in page
+        " back. Your read/write API tokens will become read-only. You issued 1 token to a service or another user,"
+        " which will keep working until revoked." in page
     )
     data = {"email": "self@example.org", "role": "user"}
     assert client.post(ROLE, data=data, headers=SAME_SITE).status_code == 303

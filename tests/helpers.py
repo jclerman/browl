@@ -60,6 +60,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from browl import auth, derived, outbox, render_worker, search
 from browl.annotations import AnnotationValue, LiteralValue
+from browl.api_tokens import ApiToken, TokenStore
 from browl.app import create_app
 from browl.derived import DerivedReader
 from browl.enums import EntityType, Reasoner
@@ -257,6 +258,12 @@ def session_cookie(data_dir: Path, email: str, signed_in_at: bool = True) -> str
 def sign_in_as(client: TestClient, data_dir: Path, email: str) -> None:
     """Give a client a session signed in as an email address (`session_cookie`)."""
     client.cookies.set(auth.SESSION_COOKIE, session_cookie(data_dir, email))
+
+
+def service_tokens(store: TokenStore) -> list[ApiToken]:
+    """Return the service tokens, whoever issued them, newest first."""
+    with store._connect("ro") as connection:
+        return store._tokens(connection, "owner IS NULL")
 
 
 def state_at_version(data_dir: Path, version: int, script: str = "") -> Path:

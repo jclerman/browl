@@ -300,6 +300,8 @@ def test_openapi(client: TestClient) -> None:
                     "individual/types",
                     "search",
                     "caches",
+                    "users",
+                    "users/tokens",
                 )
             ),
         ]
@@ -800,7 +802,7 @@ def test_tokens_page_database_error(
         raise sqlite3.OperationalError("disk I/O error")
 
     sign_in_as(secured, data_dir, SEED)
-    monkeypatch.setattr(TokenStore, {"list": "tokens", "create": "create", "revoke": "revoke"}[action], broken)
+    monkeypatch.setattr(TokenStore, {"list": "visible_to", "create": "create", "revoke": "revoke"}[action], broken)
     if action == "list":
         response = secured.get(TOKENS)
     elif action == "create":
@@ -817,13 +819,15 @@ def test_tokens_page_database_error(
 
 
 def test_revoke_only_own(secured: TestClient, data_dir: Path) -> None:
-    """Check that an admin can't revoke another's own token, nor see it listed."""
+    """Check that an admin sees another admin's token listed, but can't revoke it, and is told why (A-16)."""
     store = token_store(data_dir)
     store.accounts.add("other@example.org", Role.ADMIN, SEED, datetime.now(UTC))
     token, row = store.create("other@example.org", "theirs", TokenType.READ_ONLY, datetime.now(UTC))
     sign_in_as(secured, data_dir, SEED)
-    assert "theirs" not in secured.get(TOKENS).text
-    assert secured.post(f"{TOKENS}/revoke", data={"id": str(row.id)}, headers=SAME_SITE).status_code == 404
+    assert "<td>theirs</td>" in secured.get(TOKENS).text
+    response = secured.post(f"{TOKENS}/revoke", data={"id": str(row.id)}, headers=SAME_SITE)
+    assert response.status_code == 403
+    assert "other@example.org's, who is an admin, so only they can revoke it" in html.unescape(response.text)
     assert store.find(token) is not None
 
 

@@ -92,14 +92,14 @@ def _row(account: ListedAccount, viewer: str | None, issued_counts: Counter[str]
     Args:
         account: The user.
         viewer: The canonical address of the admin viewing the page; None if no one is signed in.
-        issued_counts: How many service tokens each admin has issued, by canonical address, which the questions say, as
-            those outlive their access.
+        issued_counts: How many tokens each admin has issued to others, by canonical address, which the questions say,
+            as those outlive their access.
     """
     key = canonical_email(account.email)
     you, issued = key == viewer, issued_counts[key]
     tokens = ""
     if issued:
-        count = "1 service token" if issued == 1 else f"{issued} service tokens"
+        count = "1 token to a service or another user" if issued == 1 else f"{issued} tokens to services or other users"
         tokens = f" {'You' if you else 'They'} issued {count}, which will keep working until revoked."
     if account.role is Role.USER:
         change = Change(Role.ADMIN, "Make admin", None)

@@ -75,6 +75,7 @@ from tests.helpers import (
     make_app,
     no_axioms,
     no_value_annotations,
+    service_tokens,
     session_cookie,
 )
 from tests.stress import scaled
@@ -8105,7 +8106,7 @@ def test_make_admin_user(page: Page, live_server: Callable[[FastAPI], OwnServer]
 
 
 def test_remove_admin_says_tokens_issued(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
-    """Check that removing an admin says how many service tokens they issued, which then stay (A-15)."""
+    """Check that removing an admin says how many tokens they issued to others, which then stay (A-15, A-16)."""
     server = live_server(make_app())
     server.app.state.accounts.add("other@example.org", Role.ADMIN, None, datetime.now(UTC))
     for label in ("one", "two"):
@@ -8113,8 +8114,63 @@ def test_remove_admin_says_tokens_issued(page: Page, live_server: Callable[[Fast
     questions = open_users(page, server, accept=True)
     with page.expect_navigation():
         page.get_by_role("button", name="Remove other@example.org").click()
-    assert questions == [f"{REMOVE_OTHER} They issued 2 service tokens, which will keep working until revoked."]
-    assert len(server.app.state.api_tokens.service_tokens()) == 2
+    assert questions == [
+        f"{REMOVE_OTHER} They issued 2 tokens to services or other users, which will keep working until revoked."
+    ]
+    assert len(service_tokens(server.app.state.api_tokens)) == 2
+
+
+def create_users_token(page: Page, server: OwnServer) -> str:
+    """Create a token for `user@example.org` on the API tokens page, as the seed admin, returning it."""
+    server.app.state.accounts.add("user@example.org", Role.USER, SEED_ADMIN, datetime.now(UTC))
+    sign_in(page, server)
+    page.goto(f"{server.url}/_browl/admin/tokens")
+    page.get_by_label("A user's, read-only").check()
+    page.get_by_label("User's email address").fill("user@example.org")
+    page.get_by_label("Label").fill("laptop")
+    page.get_by_role("button", name="Create", exact=True).click()
+    expect(page.locator(".new-token")).to_contain_text("New token for user@example.org, “laptop” (Read-only).")
+    return page.locator(".new-token code").inner_text()
+
+
+def test_create_token_for_user(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
+    """Check that an admin creates a user's token, choosing among the users, and revokes it, asked whose it is (A-16).
+
+    Another admin's token, listed beside it, has no Revoke.
+    """
+    server = serve_routing(live_server)
+    server.app.state.accounts.add("other@example.org", Role.ADMIN, SEED_ADMIN, datetime.now(UTC))
+    tokens = server.app.state.api_tokens
+    tokens.create("other@example.org", "theirs", TokenType.READ_ONLY, datetime.now(UTC))
+    questions: list[str] = []
+
+    def accept(dialog: Dialog) -> None:
+        questions.append(dialog.message)
+        dialog.accept()
+
+    page.on("dialog", accept)
+    watch_policy(page)
+    assert tokens.find(create_users_token(page, server)) is not None
+    options = page.locator("#token-users option")
+    assert [option.get_attribute("value") for option in options.all()] == ["user@example.org"]
+    theirs = page.get_by_role("row", name="theirs")
+    expect(theirs).to_have_count(1)
+    expect(theirs.get_by_role("button")).to_have_count(0)
+    page.get_by_role("button", name="Revoke user@example.org's token laptop").click()
+    expect(theirs).to_have_count(1)
+    expect(page.locator("tbody tr")).to_have_count(1)
+    assert questions == ["Revoke user@example.org's token “laptop”? Programs using it lose access at once."]
+    assert tokens.tokens("user@example.org") == []
+    assert violations(page) == []
+
+
+@NO_JS
+def test_create_token_for_user_without_js(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
+    """Check that an admin creates a user's token, and revokes it, without JS (U-17)."""
+    server = serve_routing(live_server)
+    assert server.app.state.api_tokens.find(create_users_token(page, server)) is not None
+    page.get_by_role("button", name="Revoke user@example.org's token laptop").click()
+    expect(page.get_by_text("There are no tokens.")).to_be_visible()
 
 
 def column(page: Page, number: int) -> list[str]:
@@ -8288,6 +8344,8 @@ def serve_long_admin(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
     tokens = server.app.state.api_tokens
     tokens.create(SEED_ADMIN, "a-long-label-" * 7, TokenType.READ_WRITE, datetime.now(UTC))
     tokens.issue(admin, "a-long-label-" * 7, datetime.now(UTC))
+    tokens.create_for(f"{long}@api.example.org", admin, "a-long-label-" * 7, datetime.now(UTC))
+    tokens.create(admin, "a-long-label-" * 7, TokenType.READ_ONLY, datetime.now(UTC))
     return server
 
 
@@ -8887,8 +8945,13 @@ def open_users_page(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypat
 
 @scans("tokens")
 def open_tokens(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Open the API tokens page, signed in as an admin, just after creating a service token."""
+    """Open the API tokens page, signed in as an admin, just after creating a service token, with others' listed."""
     server = serve_routing(serve)
+    server.app.state.accounts.add("other@example.org", Role.ADMIN, SEED_ADMIN, datetime.now(UTC))
+    server.app.state.accounts.add("user@example.org", Role.USER, SEED_ADMIN, datetime.now(UTC))
+    tokens = server.app.state.api_tokens
+    tokens.create("other@example.org", "theirs", TokenType.READ_ONLY, datetime.now(UTC))
+    tokens.create_for("user@example.org", "other@example.org", "ci", datetime.now(UTC))
     sign_in(page, server)
     page.goto(f"{server.url}/_browl/admin/tokens")
     page.get_by_label("Label").fill("laptop")
@@ -8905,6 +8968,7 @@ def open_user_tokens(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypa
     """Open the API tokens page, signed in as a user who isn't an admin."""
     server = serve_routing(serve)
     server.app.state.accounts.add("user@example.org", Role.USER, SEED_ADMIN, datetime.now(UTC))
+    server.app.state.api_tokens.create_for("user@example.org", SEED_ADMIN, "ci", datetime.now(UTC))
     sign_in(page, server, "user@example.org")
     page.goto(f"{server.url}/_browl/admin/tokens")
     expect(page.locator("main h1")).to_have_text("API tokens")

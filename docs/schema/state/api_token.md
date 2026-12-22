@@ -2,7 +2,7 @@
 
 ## Description
 
-The JSON API's tokens (DESIGN.md 2.11, P-33, P-72), managed on the API tokens page: a request's token is valid while its row is here and its owner has a role, or it's a service token, which has no owner. Only each token's digest is kept, never the token.
+The JSON API's tokens (DESIGN.md 2.11, P-33, P-72, P-73), managed on the API tokens page: a request's token is valid while its row is here and its owner has a role, or it's a service token, which has no owner. Only each token's digest is kept, never the token.
 
 <details>
 <summary><strong>Table Definition</strong></summary>
@@ -30,7 +30,7 @@ CREATE TABLE "api_token" (
 | id           | INTEGER |         | true     |          |         | The token's number, by which it's revoked, and which is never used again (AUTOINCREMENT).                                                                                             |
 | digest       | TEXT    |         | false    |          |         | The token's SHA-256 digest, in hex (browl.api_tokens.digest), which a request's token is looked up by.                                                                                |
 | owner        | TEXT    |         | true     |          |         | The email address of the user whose token it is, in its canonical form (browl.emails.canonical_email); NULL for a service token.                                                      |
-| issuer       | TEXT    |         | false    |          |         | The email address of who created it, in its canonical form: its owner, or for a service token, the admin who issued it.                                                               |
+| issuer       | TEXT    |         | false    |          |         | The email address of who created it, in its canonical form: its owner, or the admin who created it for a user or a service.                                                           |
 | type         | TEXT    |         | false    |          |         | What it allows at most (browl.enums.TokenType): 'read-only', the API's read-only routes, or 'read-write', its admin routes too. Only an admin's is read-write, never a service token. |
 | label        | TEXT    |         | false    |          |         | What it's called, to tell it apart; unique among its owner's tokens, or among the service tokens.                                                                                     |
 | created_at   | TEXT    |         | false    |          |         | When it was created, ISO 8601 with a time zone.                                                                                                                                       |
