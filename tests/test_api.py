@@ -46,10 +46,9 @@ from browl.api_models import (
 from browl.api_models import EntityType as ApiEntityType
 from browl.api_models import MatchedBy as ApiMatchedBy
 from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest, is_token, new_token
-from browl.auth import SESSION_COOKIE
 from browl.enums import EntityKind, EntityType, JobStage, RenderPanel, Role, SearchMatchedBy, TokenType
 from browl.hierarchy_column import IndividualTypes
-from browl.jobs import MIGRATIONS, STATE_DB, JobState
+from browl.jobs import STATE_DB, JobState
 from browl.overview import ReadAxioms
 from browl.page_cache import MAX_CACHED_PAGE_BYTES
 from browl.pages import CONTENT_SECURITY_POLICY, RETRY_AFTER_S, TREES
@@ -58,7 +57,15 @@ from browl.render import FailureKey
 from browl.search import MAX_OFFSET, CommonValue, SearchQuery, SearchResults
 from browl.swagger_ui import SWAGGER_UI_URL
 from browl.usage_tab import PAGE_USAGES, POLL_S, PageNotFoundError, UsageGroup, UsageTab
-from tests.helpers import AUTH_ON, TestClient, derived_stage, make_app, no_value_annotations, session_cookie
+from tests.helpers import (
+    AUTH_ON,
+    TestClient,
+    derived_stage,
+    make_app,
+    no_value_annotations,
+    sign_in_as,
+    state_at_version,
+)
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -592,12 +599,12 @@ def test_cors_gate_and_root_path(data_dir: Path) -> None:
     origin = ORIGIN
     app = make_app(settings=AUTH_ON)
     with TestClient(app) as client:
-        sign_in(client, data_dir, "seed@example.org")
+        sign_in_as(client, data_dir, "seed@example.org")
         response = client.get(f"{API}/entity", params={"iri": HASH}, headers=origin)
         assert (response.status_code, response.headers["Access-Control-Allow-Origin"]) == (503, "*")
         load(client, app)
     with TestClient(app, root_path="/browl") as client:
-        sign_in(client, data_dir, "seed@example.org")
+        sign_in_as(client, data_dir, "seed@example.org")
         response = client.get(f"/browl{API}/entity", params={"iri": ex("nothing")}, headers=origin)
         assert (response.status_code, response.headers["Access-Control-Allow-Origin"]) == (404, "*")
         assert "No entity has the IRI" in response.json()["detail"]
@@ -622,11 +629,6 @@ def create(client: TestClient, label: str = "laptop", access: TokenType = TokenT
     return token
 
 
-def sign_in(client: TestClient, data_dir: Path, email: str) -> None:
-    """Give the client a session signed in as an email address."""
-    client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, email))
-
-
 def with_token(client: TestClient, token: str, route: str = "entity") -> int:
     """Return the status of an API request with a token and no session."""
     client.cookies.clear()
@@ -649,16 +651,16 @@ def test_refused_without_access(secured: TestClient) -> None:
 
 def test_session(secured: TestClient, data_dir: Path) -> None:
     """Check that an admin's session is let through, as for Swagger UI's "Try it out", but not one of no role."""
-    sign_in(secured, data_dir, SEED)
+    sign_in_as(secured, data_dir, SEED)
     assert secured.get(f"{API}/entity", params={"iri": HASH}).status_code == 200
-    sign_in(secured, data_dir, "someone@example.org")
+    sign_in_as(secured, data_dir, "someone@example.org")
     response = secured.get(f"{API}/entity", params={"iri": HASH})
     assert (response.status_code, response.json()["detail"]) == (403, "The account signed in has no access to the API.")
 
 
 def test_token_lifecycle(secured: TestClient, data_dir: Path) -> None:
     """Check that a token is shown once, stored only as its digest, works, records its use, and stops once revoked."""
-    sign_in(secured, data_dir, SEED)
+    sign_in_as(secured, data_dir, SEED)
     token = create(secured)
     page = secured.get(TOKENS).text
     assert token not in page
@@ -671,7 +673,7 @@ def test_token_lifecycle(secured: TestClient, data_dir: Path) -> None:
     assert with_token(secured, token) == 200
     [row] = token_store(data_dir).tokens(SEED)
     assert row.last_used_at is not None
-    sign_in(secured, data_dir, SEED)
+    sign_in_as(secured, data_dir, SEED)
     response = secured.post(f"{TOKENS}/revoke", data={"id": str(row.id)}, headers=SAME_SITE)
     assert (response.status_code, response.headers["Location"]) == (303, TOKENS)
     assert token_store(data_dir).tokens(SEED) == []
@@ -680,17 +682,17 @@ def test_token_lifecycle(secured: TestClient, data_dir: Path) -> None:
 
 def test_owner_no_longer_admin(secured: TestClient, data_dir: Path) -> None:
     """Check that removing an admin deletes their tokens, so one doesn't work again if they're added back."""
-    sign_in(secured, data_dir, SEED)
+    sign_in_as(secured, data_dir, SEED)
     added = secured.post("/_browl/admin/users", data={"email": "New@example.org"}, headers=SAME_SITE)
     assert added.status_code == 303
-    sign_in(secured, data_dir, "new@example.org")
+    sign_in_as(secured, data_dir, "new@example.org")
     token = create(secured)
     assert with_token(secured, token) == 200
-    sign_in(secured, data_dir, SEED)
+    sign_in_as(secured, data_dir, SEED)
     secured.post("/_browl/admin/users/remove", data={"email": "new@example.org"}, headers=SAME_SITE)
     assert with_token(secured, token) == 401
     assert token_store(data_dir).find(token) is None
-    sign_in(secured, data_dir, SEED)
+    sign_in_as(secured, data_dir, SEED)
     secured.post("/_browl/admin/users", data={"email": "new@example.org"}, headers=SAME_SITE)
     assert with_token(secured, token) == 401
 
@@ -704,7 +706,7 @@ def test_former_seed_admin_tokens(data_dir: Path, caplog: pytest.LogCaptureFixtu
     with TestClient(make_app(settings=AUTH_ON)):  # creates the database
         pass
     now = datetime.now(UTC)
-    table = AccountStore(data_dir / STATE_DB, [])
+    table = AccountStore(data_dir / STATE_DB, [SEED])
     table.add("admin@example.org", Role.ADMIN, SEED, now)
     table.add("user@example.org", Role.USER, SEED, now)
     owners = [SEED.upper(), "former@example.org", "admin@example.org", "user@example.org"]
@@ -733,21 +735,25 @@ def test_startup_corrects_migrated_tokens(data_dir: Path) -> None:
 
     The migration makes every token read/write, but only admins may have one (§2.11).
     """
-    with closing(sqlite3.connect(data_dir / STATE_DB)) as connection:
-        connection.executescript(f"BEGIN;\n{';'.join(MIGRATIONS[:12])}\nPRAGMA user_version = 12;\nCOMMIT;")
-        connection.executemany(
-            "INSERT INTO api_token (digest, owner, label, created_at) VALUES (?, ?, 'ci', '2026-01-02T00:00:00+00:00')",
-            [("d1", SEED), ("d2", "former@example.org")],
-        )
-        connection.commit()
+    path = state_at_version(
+        data_dir,
+        12,
+        "INSERT INTO api_token (digest, owner, label, created_at) VALUES"
+        f" ('d1', '{SEED}', 'ci', '2026-01-02T00:00:00+00:00'),"
+        " ('d2', 'former@example.org', 'ci', '2026-01-02T00:00:00+00:00');",
+    )
     with TestClient(make_app(settings=AUTH_ON)):
         pass
-    with closing(sqlite3.connect(data_dir / STATE_DB)) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         assert connection.execute("SELECT owner, type FROM api_token").fetchall() == [(SEED, "read-write")]
 
 
 def test_former_admin_tokens_unreadable(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that startup goes on if the tokens of former admins can't be deleted, as each request refuses them."""
+    with TestClient(make_app(settings=AUTH_ON)):  # creates the database
+        pass
+    former = TokenStore(AccountStore(data_dir / STATE_DB, ["former@example.org"]))  # when they were a seed admin
+    token, _ = former.create("former@example.org", "ci", TokenType.READ_WRITE, datetime.now(UTC))
 
     def broken(*args: object) -> int:
         raise sqlite3.OperationalError("disk I/O error")
@@ -755,18 +761,31 @@ def test_former_admin_tokens_unreadable(data_dir: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(AccountStore, "settle_tokens", broken)
     with TestClient(make_app(settings=AUTH_ON)) as client:
         assert client.get(f"{API}/info").status_code == 200
+        assert len(former.tokens("former@example.org")) == 1
+        response = client.get(TOKENS, headers={"Authorization": f"Bearer {token}"})
+        assert response.status_code == 401  # a valid token gets 403 from a page (`page_sign_in_required`)
+
+
+def test_tokens_kept_with_sign_in_off(data_dir: Path) -> None:
+    """Check that a start with `AUTH_DISABLED`, which may lack `SEED_ADMINS`, leaves the seed admins' tokens (#351)."""
+    with TestClient(make_app(settings=AUTH_ON)) as client:
+        client.app.state.api_tokens.create(SEED, "ci", TokenType.READ_WRITE, datetime.now(UTC))
+    before = token_store(data_dir).tokens(SEED)
+    with TestClient(make_app()) as client:
+        assert client.app.state.settings.seed_admins == []
+    assert token_store(data_dir).tokens(SEED) == before != []
 
 
 @pytest.mark.parametrize("token_id", ["0", str(2**63)])
 def test_revoke_out_of_range(secured: TestClient, data_dir: Path, token_id: str) -> None:
     """Check that a token number no token can have is refused as invalid, not a server error."""
-    sign_in(secured, data_dir, SEED)
+    sign_in_as(secured, data_dir, SEED)
     assert secured.post(f"{TOKENS}/revoke", data={"id": token_id}, headers=SAME_SITE).status_code == 422
 
 
 def test_bad_token_with_session(secured: TestClient, data_dir: Path) -> None:
     """Check that a bad token is refused though an admin's session comes with it: a token given is what counts."""
-    sign_in(secured, data_dir, SEED)
+    sign_in_as(secured, data_dir, SEED)
     response = secured.get(f"{API}/entity", params={"iri": HASH}, headers={"Authorization": f"Bearer {new_token()}"})
     assert response.status_code == 401
 
@@ -780,7 +799,7 @@ def test_tokens_page_database_error(
     def broken(*args: object) -> None:
         raise sqlite3.OperationalError("disk I/O error")
 
-    sign_in(secured, data_dir, SEED)
+    sign_in_as(secured, data_dir, SEED)
     monkeypatch.setattr(TokenStore, {"list": "tokens", "create": "create", "revoke": "revoke"}[action], broken)
     if action == "list":
         response = secured.get(TOKENS)
@@ -798,20 +817,20 @@ def test_tokens_page_database_error(
 
 
 def test_revoke_only_own(secured: TestClient, data_dir: Path) -> None:
-    """Check that an admin can't revoke another's token, nor see it listed."""
+    """Check that an admin can't revoke another's own token, nor see it listed."""
     store = token_store(data_dir)
-    store.accounts.add("other@example.org", Role.ADMIN, None, datetime.now(UTC))
+    store.accounts.add("other@example.org", Role.ADMIN, SEED, datetime.now(UTC))
     token, row = store.create("other@example.org", "theirs", TokenType.READ_ONLY, datetime.now(UTC))
-    sign_in(secured, data_dir, SEED)
+    sign_in_as(secured, data_dir, SEED)
     assert "theirs" not in secured.get(TOKENS).text
-    secured.post(f"{TOKENS}/revoke", data={"id": str(row.id)}, headers=SAME_SITE)
+    assert secured.post(f"{TOKENS}/revoke", data={"id": str(row.id)}, headers=SAME_SITE).status_code == 404
     assert store.find(token) is not None
 
 
 @pytest.mark.parametrize("label", ["", "   ", "x" * 101, "a\nb"])
 def test_bad_label(secured: TestClient, data_dir: Path, label: str) -> None:
     """Check that an empty, overlong or control-character label is refused, and no token made."""
-    sign_in(secured, data_dir, SEED)
+    sign_in_as(secured, data_dir, SEED)
     response = secured.post(TOKENS, data={"label": label}, headers=SAME_SITE)
     assert response.status_code == 422
     assert TOKEN_PREFIX not in response.text
@@ -821,7 +840,7 @@ def test_bad_label(secured: TestClient, data_dir: Path, label: str) -> None:
 def test_too_many_tokens(secured: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that an admin holding `MAX_TOKENS` can't create another."""
     monkeypatch.setattr(browl.api_tokens, "MAX_TOKENS", 1)
-    sign_in(secured, data_dir, SEED)
+    sign_in_as(secured, data_dir, SEED)
     create(secured)
     response = secured.post(TOKENS, data={"label": "two"}, headers=SAME_SITE)
     assert response.status_code == 409
@@ -829,10 +848,10 @@ def test_too_many_tokens(secured: TestClient, data_dir: Path, monkeypatch: pytes
     assert MAX_TOKENS == 100
 
 
-def test_tokens_page_needs_admin(secured: TestClient, data_dir: Path) -> None:
-    """Check that the tokens page is an admin page, and refuses another site's posts."""
+def test_tokens_page_needs_sign_in(secured: TestClient, data_dir: Path) -> None:
+    """Check that the tokens page needs a user signed in, and refuses another site's posts."""
     assert secured.get(TOKENS).status_code == 303  # to sign in
-    sign_in(secured, data_dir, SEED)
+    sign_in_as(secured, data_dir, SEED)
     assert secured.post(TOKENS, data={"label": "x"}, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
     assert 'aria-current="page">API tokens' in secured.get(TOKENS).text
 
@@ -843,8 +862,7 @@ def test_auth_disabled(client: TestClient) -> None:
     page = client.get(TOKENS)
     assert "the API needs no token" in page.text
     assert client.post(TOKENS, data={"label": "x"}, headers=SAME_SITE).status_code == 409
-    response = client.post(f"{TOKENS}/revoke", data={"id": "1"}, headers=SAME_SITE, follow_redirects=False)
-    assert response.status_code == 303
+    assert client.post(f"{TOKENS}/revoke", data={"id": "1"}, headers=SAME_SITE).status_code == 404
 
 
 def test_last_used_step(data_dir: Path) -> None:
@@ -878,7 +896,7 @@ def test_database_error(secured: TestClient, monkeypatch: pytest.MonkeyPatch) ->
 def test_last_use_unrecorded(secured: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch,
                              caplog: pytest.LogCaptureFixture) -> None:  # fmt: skip
     """Check that a token's use that can't be recorded, e.g. with the database locked, doesn't fail the request."""
-    sign_in(secured, data_dir, SEED)
+    sign_in_as(secured, data_dir, SEED)
     token = create(secured)
 
     def locked(*args: object) -> None:
@@ -886,7 +904,7 @@ def test_last_use_unrecorded(secured: TestClient, data_dir: Path, monkeypatch: p
 
     monkeypatch.setattr(TokenStore, "used", locked)
     assert with_token(secured, token) == 200
-    assert "Couldn't record API token" in caplog.text
+    assert "Couldn't record the use of API token" in caplog.text
 
 
 @pytest.mark.parametrize(("overrides", "cors"), [(AUTH_ON, "*"), ({}, None)], ids=["auth on", "auth off"])
@@ -1611,9 +1629,9 @@ def test_clear_caches(secured: TestClient, data_dir: Path, monkeypatch: pytest.M
         return response.status_code
 
     assert clear() == 401
-    sign_in(secured, data_dir, "someone@example.org")
+    sign_in_as(secured, data_dir, "someone@example.org")
     assert clear(SAME_SITE) == 403
-    sign_in(secured, data_dir, SEED)
+    sign_in_as(secured, data_dir, SEED)
     assert clear({"Sec-Fetch-Site": "cross-site"}) == 403
     assert clear(SAME_SITE) == 204
     token, read_only = create(secured, access=TokenType.READ_WRITE), create(secured, "read-only")
@@ -1628,9 +1646,9 @@ def test_clear_caches(secured: TestClient, data_dir: Path, monkeypatch: pytest.M
 def test_cache_stats(secured: TestClient, data_dir: Path) -> None:
     """Check that an admin gets the caches' statistics: the page cache first, then the registered functions by name."""
     assert secured.get(f"{API}/caches").status_code == 401
-    sign_in(secured, data_dir, "someone@example.org")
+    sign_in_as(secured, data_dir, "someone@example.org")
     assert secured.get(f"{API}/caches", headers=SAME_SITE).status_code == 403
-    sign_in(secured, data_dir, SEED)
+    sign_in_as(secured, data_dir, SEED)
     response = secured.get(f"{API}/caches", headers=SAME_SITE)
     assert response.status_code == 200
     stats = response.json()
@@ -1663,14 +1681,14 @@ def test_cache_stats(secured: TestClient, data_dir: Path) -> None:
 
 def test_clear_caches_token(secured: TestClient, data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
     """Check that an admin's token records its use, and is logged by number and owner; a read-only one is refused."""
-    sign_in(secured, data_dir, SEED)
+    sign_in_as(secured, data_dir, SEED)
     read_only, token = create(secured, "read-only"), create(secured, access=TokenType.READ_WRITE)
     secured.cookies.clear()
     with caplog.at_level(logging.INFO, logger="browl.api"):
         assert secured.delete(f"{API}/caches", headers={"Authorization": f"Bearer {token}"}).status_code == 204
     row, _ = token_store(data_dir).tokens(SEED)
     assert row.last_used_at is not None
-    assert f"for API token {row.id} of {SEED}" in caplog.text
+    assert f"for API token {row.id} (“{row.label}”) of {SEED}" in caplog.text
     response = secured.delete(f"{API}/caches", headers={"Authorization": f"Bearer {read_only}"})
     assert response.status_code == 403
     assert "read/write" in response.json()["detail"]

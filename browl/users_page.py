@@ -17,9 +17,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Form, Request, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from browl.accounts import AccountStore, AlreadyListedError, ListedAccount, SeedAdminError
+from browl.accounts import AccountStore, AlreadyListedError, ListedAccount, NotAllowedError, SeedAdminError
 from browl.api_tokens import TokenStore
-from browl.auth import require_admin
+from browl.auth import RoleNeededError, require_admin
 from browl.emails import canonical_email, parse_email
 from browl.enums import Role
 from browl.pages import route_href, same_origin, templates
@@ -86,14 +86,17 @@ class UserRow:
     remove_question: str | None = None
 
 
-def _row(account: ListedAccount, you: bool, issued: int) -> UserRow:
+def _row(account: ListedAccount, viewer: str | None, issued_counts: Counter[str]) -> UserRow:
     """Return the row of a user who isn't a seed admin.
 
     Args:
         account: The user.
-        you: Whether they're the admin viewing the page.
-        issued: How many service tokens they've issued, which the questions say, as those outlive their access.
+        viewer: The canonical address of the admin viewing the page; None if no one is signed in.
+        issued_counts: How many service tokens each admin has issued, by canonical address, which the questions say, as
+            those outlive their access.
     """
+    key = canonical_email(account.email)
+    you, issued = key == viewer, issued_counts[key]
     tokens = ""
     if issued:
         count = "1 service token" if issued == 1 else f"{issued} service tokens"
@@ -136,7 +139,7 @@ async def _users_page(
     settings: Settings = request.app.state.settings
     accounts: AccountStore = request.app.state.accounts
     tokens: TokenStore = request.app.state.api_tokens
-    you = None if request.state.user is None else canonical_email(request.state.user)
+    viewer = None if request.state.user is None else canonical_email(request.state.user)
     listed: list[ListedAccount] = []
     issued: Counter[str] = Counter()
     try:
@@ -147,8 +150,9 @@ async def _users_page(
         logger.exception("Couldn't read the users from %s", accounts.path)
         error = " ".join(filter(None, [error, "The users added here couldn't be read."]))
         status_code = max(status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
-    seeds = [UserRow(email, ROLE_LABELS[Role.ADMIN], canonical_email(email) == you) for email in settings.seed_admins]
-    added = [_row(account, key == you, issued[key]) for account in listed for key in [canonical_email(account.email)]]
+    admin = ROLE_LABELS[Role.ADMIN]
+    seeds = [UserRow(email, admin, canonical_email(email) == viewer) for email in settings.seed_admins]
+    added = [_row(account, viewer, issued) for account in listed]
     return templates.TemplateResponse(
         request,
         "admin/users.html",
@@ -163,6 +167,15 @@ async def _users_page(
         status_code=status_code,
         headers={"Cache-Control": "no-store"},
     )
+
+
+def _no_longer_admin(request: Request, error: NotAllowedError) -> RoleNeededError:
+    """Return the refusal (403) of someone who stopped being an admin after their request arrived.
+
+    The request is marked with the role they have now, for the refusal's page.
+    """
+    request.state.role = error.role
+    return RoleNeededError()
 
 
 def _as_listed(address: str, listed: str) -> str:
@@ -194,6 +207,8 @@ async def add_user(
     accounts: AccountStore = request.app.state.accounts
     try:
         await asyncio.to_thread(accounts.add, address, role, request.state.user, datetime.now(UTC))
+    except NotAllowedError as error:
+        raise _no_longer_admin(request, error) from error
     except SeedAdminError as error:
         message = f"{_as_listed(address, error.email)} is a seed admin already."
         return await _users_page(request, message, entered, status.HTTP_409_CONFLICT)
@@ -225,6 +240,8 @@ async def _change(request: Request, address: str, what: str, write: Callable[[],
     accounts: AccountStore = request.app.state.accounts
     try:
         found = await asyncio.to_thread(write)
+    except NotAllowedError as error:
+        raise _no_longer_admin(request, error) from error
     except SeedAdminError:
         message = f"{address} is a seed admin, set in SEED_ADMINS, so can't be {what} here."
         return await _users_page(request, message, status_code=status.HTTP_409_CONFLICT)
@@ -242,7 +259,9 @@ async def change_role(request: Request, email: Annotated[str, Form()], role: Ann
     """Change a user's role; an admin made a user keeps their API tokens, now read-only (`_change`; A-7, A-14)."""
     accounts: AccountStore = request.app.state.accounts
     address = email.strip().lower()
-    return await _change(request, address, f"made {_WITH_ARTICLE[role]}", lambda: accounts.set_role(address, role))
+    user: str | None = request.state.user
+    what = f"made {_WITH_ARTICLE[role]}"
+    return await _change(request, address, what, lambda: accounts.set_role(address, role, user))
 
 
 @router.post("/users/remove", response_class=HTMLResponse, dependencies=[Depends(same_origin)])
@@ -250,4 +269,5 @@ async def remove_user(request: Request, email: Annotated[str, Form()] = "") -> R
     """Remove a user, and delete their own API tokens (`_change`; A-7, A-14)."""
     accounts: AccountStore = request.app.state.accounts
     address = email.strip().lower()
-    return await _change(request, address, "removed", lambda: accounts.remove(address))
+    user: str | None = request.state.user
+    return await _change(request, address, "removed", lambda: accounts.remove(address, user))

@@ -176,7 +176,8 @@ MIGRATIONS: list[str] = [
     # API token, and its type. Tokens from before stay read/write, and were each made by their owner; startup corrects
     # those whose owner isn't an admin (`browl.accounts.AccountStore.settle_tokens`). A service token has no owner.
     # Labels are now unique, so repeated ones are numbered (`number_repeated`, which `JobStore` gives SQLite); the
-    # service tokens' need an index of their own, as SQLite takes NULL owners as distinct.
+    # service tokens' need an index of their own, as SQLite takes NULL owners as distinct. A revoked token's number is
+    # never used again (AUTOINCREMENT), so a page from before can't revoke another token by it.
     """
     CREATE TABLE account (
         email TEXT PRIMARY KEY CHECK (email = lower(email)),
@@ -189,7 +190,7 @@ MIGRATIONS: list[str] = [
         SELECT email, display_email, 'admin', added_at, added_by FROM admin;
     DROP TABLE admin;
     CREATE TABLE api_token_new (
-        id INTEGER PRIMARY KEY,
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
         digest TEXT NOT NULL UNIQUE,
         owner TEXT CHECK (owner = lower(owner)),
         issuer TEXT NOT NULL CHECK (issuer = lower(issuer)),

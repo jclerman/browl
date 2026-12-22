@@ -131,10 +131,10 @@ def create_app(
     """Build the application, loading the settings from the environment unless given.
 
     On startup the app makes its process undumpable on Linux (`browl.prctl.forbid_inspection`), starts its render
-    workers (`app.state.renderer`, a `browl.render.RenderPool`; DESIGN.md §2.1), and waits until they're ready; it
-    opens its Fuseki client, the load job runner (`app.state.jobs`) and the derived database's reader
-    (`app.state.derived`, read through `browl.pages.read_derived`), and deletes or limits the API tokens of owners
-    who have lost their role (`browl.accounts.AccountStore.settle_tokens`). If the ready generation's derived database
+    workers (`app.state.renderer`, a `browl.render.RenderPool`; DESIGN.md §2.1), and waits until they're ready; it opens
+    its Fuseki client, the load job runner (`app.state.jobs`) and the derived database's reader (`app.state.derived`,
+    read through `browl.pages.read_derived`), and deletes or limits the API tokens of owners who have lost their role
+    (`browl.accounts.AccountStore.settle_tokens`), unless `AUTH_DISABLED`. If the ready generation's derived database
     isn't current (`browl.precache.keys`), e.g. after an upgrade changed the code that builds it, it's rebuilt in the
     background (`JobRunner.rebuild`, §2.4). Its usage table (`app.state.usage_tables`) is built in the background once
     it's current, if it isn't already. On shutdown a running usage table build, load job or rebuild is cancelled, the
@@ -207,7 +207,8 @@ def create_app(
             app.state.jobs = await JobRunner.open(
                 settings, functions, on_ready=on_ready, kept_hashes=download.kept_hashes
             )
-            await _settle_tokens(app.state.accounts)
+            if not settings.auth_disabled:  # else no token is used, and `SEED_ADMINS` may be unset only for now
+                await _settle_tokens(app.state.accounts)
             app.state.derived = DerivedReader(settings.data_dir, keys)
             app.state.search = search.BACKEND(app.state.derived)
             try:
@@ -244,7 +245,7 @@ def create_app(
     app.state.settings = settings
     app.state.oidc = auth.oidc_client(settings, oidc_transport)
     # The job runner creates and migrates its database.
-    app.state.accounts = AccountStore(settings.data_dir / STATE_DB, settings.seed_admins)
+    app.state.accounts = AccountStore(settings.data_dir / STATE_DB, settings.seed_admins, settings.auth_disabled)
     app.state.api_tokens = api_tokens.TokenStore(app.state.accounts)
     app.state.exchange_limit = auth.ExchangeLimit()
     app.state.page_cache = page_cache(settings)

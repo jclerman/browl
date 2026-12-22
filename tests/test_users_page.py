@@ -7,16 +7,17 @@ from collections.abc import Iterator
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import urlencode
 
 import pytest
 
-from browl.accounts import AccountStore, AlreadyListedError, ListedAccount, SeedAdminError
-from browl.auth import SESSION_COOKIE
+from browl.accounts import AccountStore, AlreadyListedError, ListedAccount, NotAllowedError, SeedAdminError
+from browl.api_tokens import TokenStore
 from browl.emails import canonical_email, parse_email
-from browl.enums import Role
+from browl.enums import Role, TokenType
 from browl.jobs import STATE_DB, JobStore
 from browl.users_page import MAX_FORM_BYTES
-from tests.helpers import AUTH_ON, TestClient, make_app, session_cookie
+from tests.helpers import AUTH_ON, TestClient, make_app, sign_in_as
 
 USERS = "/_browl/admin/users"
 ROLE = "/_browl/admin/users/role"
@@ -33,11 +34,6 @@ def client(data_dir: Path) -> Iterator[TestClient]:
     with TestClient(make_app(settings=AUTH_ON), follow_redirects=False) as test_client:
         sign_in_as(test_client, data_dir, SEED)
         yield test_client
-
-
-def sign_in_as(client: TestClient, data_dir: Path, email: str) -> None:
-    """Give the client a session signed in as an email address."""
-    client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, email))
 
 
 def store(client: TestClient) -> AccountStore:
@@ -179,7 +175,7 @@ def test_remove_yourself(client: TestClient, data_dir: Path) -> None:
     sign_in_as(client, data_dir, "self@example.org")
     page = client.get(USERS).text
     assert "Remove yourself? You'll lose access at once" in html.unescape(page)
-    client.post(REMOVE, data={"email": "self@example.org"}, headers=SAME_SITE)
+    assert client.post(REMOVE, data={"email": "self@example.org"}, headers=SAME_SITE).status_code == 303
     assert client.get(USERS).status_code == 403
 
 
@@ -235,7 +231,7 @@ def test_list_unreadable(client: TestClient, monkeypatch: pytest.MonkeyPatch) ->
     assert page.status_code == 500
     assert "The users added here couldn&#39;t be read." in page.text
     assert f"<td>{SEED}" in page.text
-    monkeypatch.setattr(store(client), "remove", lambda email: fail())
+    monkeypatch.setattr(store(client), "remove", lambda *args: fail())
     response = client.post(REMOVE, data={"email": "y@example.org"}, headers=SAME_SITE)
     assert response.status_code == 500
     text = html.unescape(response.text)
@@ -272,12 +268,67 @@ def test_not_admin_cant_change(client: TestClient, data_dir: Path) -> None:
     assert [admin.email for admin in store(client).listed()] == ["kept@example.org"]
 
 
+@pytest.mark.parametrize("role", [None, Role.USER], ids=["removed", "made a user"])
+@pytest.mark.parametrize(
+    ("path", "data"),
+    [
+        (USERS, {"email": "acting@example.org", "role": "admin"}),
+        (USERS, {"email": "new@example.org", "role": "admin"}),
+        (ROLE, {"email": "acting@example.org", "role": "admin"}),
+        (ROLE, {"email": "other@example.org", "role": "admin"}),
+        (REMOVE, {"email": "other@example.org"}),
+        (REMOVE, {"email": SEED}),
+    ],
+)
+def test_role_lost_during_request(
+    client: TestClient, data_dir: Path, path: str, data: dict[str, str], role: Role | None
+) -> None:
+    """Check that an admin who loses the role once their request has started can't finish it, e.g. to undo that (#351).
+
+    The body is sent only once they've lost it, which is after the app has marked the request with their role.
+    """
+    add(client, "acting@example.org")
+    add(client, "other@example.org", role=None)
+    accounts = store(client)
+    expected = []
+
+    def body() -> Iterator[bytes]:
+        if role is None:
+            accounts.remove("acting@example.org", SEED)
+        else:
+            accounts.set_role("acting@example.org", role, SEED)
+        expected.extend(accounts.listed())
+        yield urlencode(data).encode()
+
+    sign_in_as(client, data_dir, "acting@example.org")
+    headers = SAME_SITE | {"Content-Type": "application/x-www-form-urlencoded"}
+    response = client.post(path, content=body(), headers=headers)
+    assert response.status_code == 403
+    message = "hasn't been given access" if role is None else "isn't an admin's account"
+    assert f"acting@example.org, which {message}" in html.unescape(response.text)
+    assert SEED not in response.text and ">Admin</a>" not in response.text  # not the list, nor an admin's bar
+    assert accounts.listed() == expected != []
+
+
+def test_add_deletes_leftover_tokens(client: TestClient, data_dir: Path) -> None:
+    """Check that adding an address deletes tokens left from when it had a role, e.g. if startup couldn't (#351)."""
+    owner = "former@example.org"
+    former = TokenStore(AccountStore(data_dir / STATE_DB, [owner]))  # when they were a seed admin
+    token, _ = former.create(owner, "ci", TokenType.READ_WRITE, datetime.now(UTC))
+    add(client, owner)
+    assert client.app.state.api_tokens.find(token) is None
+
+
 def test_auth_disabled(data_dir: Path) -> None:
     """Check that with `AUTH_DISABLED` the page works, says the list has no effect yet, and records no adder."""
     with TestClient(make_app(), follow_redirects=False) as client:
         assert "Sign-in is off" in client.get(USERS).text
         add(client, "x@example.org")
         assert [(admin.email, admin.added_by) for admin in store(client).listed()] == [("x@example.org", None)]
+        response = client.post(ROLE, data={"email": "x@example.org", "role": "user"}, headers=SAME_SITE)
+        assert (response.status_code, [each.role for each in store(client).listed()]) == (303, [Role.USER])
+        assert client.post(REMOVE, data={"email": "x@example.org"}, headers=SAME_SITE).status_code == 303
+        assert store(client).listed() == []
 
 
 def test_admin_nav(client: TestClient) -> None:
@@ -323,22 +374,32 @@ def test_store_accounts(tmp_path: Path) -> None:
     JobStore(path)
     accounts = AccountStore(path, [SEED])
     at = datetime(2026, 11, 25, tzinfo=UTC)
+    accounts.add("a@example.org", Role.ADMIN, SEED, at)
     accounts.add("b@example.org", Role.USER, "a@example.org", at)
-    accounts.add("a@example.org", Role.ADMIN, None, at)
     for role in Role:  # adding doesn't change a role
         with pytest.raises(AlreadyListedError):
-            accounts.add("b@example.org", role, "x@example.org", at)
-    first = ListedAccount("a@example.org", Role.ADMIN, at, None)
+            accounts.add("b@example.org", role, SEED, at)
+    first = ListedAccount("a@example.org", Role.ADMIN, at, SEED)
     assert accounts.listed() == [first, ListedAccount("b@example.org", Role.USER, at, "a@example.org")]
-    assert accounts.set_role("b@example.org", Role.ADMIN)
+    assert accounts.set_role("b@example.org", Role.ADMIN, SEED)
     assert accounts.listed() == [first, ListedAccount("b@example.org", Role.ADMIN, at, "a@example.org")]
-    assert accounts.remove("a@example.org")
-    assert not accounts.remove("a@example.org")
-    assert not accounts.set_role("a@example.org", Role.ADMIN)  # gone, so not added
+    assert accounts.remove("a@example.org", SEED)
+    assert not accounts.remove("a@example.org", SEED)
+    assert not accounts.set_role("a@example.org", Role.ADMIN, SEED)  # gone, so not added
     assert [each.email for each in accounts.listed()] == ["b@example.org"]
-    for change in (lambda: accounts.remove(SEED), lambda: accounts.set_role(SEED, Role.USER)):
+    for change in (lambda: accounts.remove(SEED, SEED), lambda: accounts.set_role(SEED, Role.USER, SEED)):
         with pytest.raises(SeedAdminError):
             change()
+
+
+def test_store_needs_admin(tmp_path: Path) -> None:
+    """Check that the store takes no change from no one, unless it's told that sign-in is off."""
+    path = tmp_path / STATE_DB
+    JobStore(path)
+    at = datetime.now(UTC)
+    with pytest.raises(NotAllowedError):
+        AccountStore(path, [SEED]).add("a@example.org", Role.USER, None, at)
+    AccountStore(path, [SEED], auth_disabled=True).add("a@example.org", Role.USER, None, at)
 
 
 @pytest.mark.parametrize("role", list(Role))
@@ -346,7 +407,7 @@ def test_table_takes_each_role(tmp_path: Path, role: Role) -> None:
     """Check that the `account` table's constraint allows each of `Role`'s members, and nothing else."""
     path = tmp_path / STATE_DB
     JobStore(path)
-    AccountStore(path, []).add("a@example.org", role, None, datetime.now(UTC))
+    AccountStore(path, [], auth_disabled=True).add("a@example.org", role, None, datetime.now(UTC))
     with closing(sqlite3.connect(path)) as connection, pytest.raises(sqlite3.IntegrityError):
         connection.execute("UPDATE account SET role = 'other'")
 
@@ -408,7 +469,8 @@ def test_give_up_own_role(client: TestClient, data_dir: Path) -> None:
         " back. Your read/write API tokens will become read-only. You issued 1 service token, which will keep working"
         " until revoked." in page
     )
-    client.post(ROLE, data={"email": "self@example.org", "role": "user"}, headers=SAME_SITE)
+    data = {"email": "self@example.org", "role": "user"}
+    assert client.post(ROLE, data=data, headers=SAME_SITE).status_code == 303
     assert client.get(USERS).status_code == 403
     assert client.get(TOKENS).status_code == 200
 

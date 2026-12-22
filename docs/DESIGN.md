@@ -3277,10 +3277,13 @@ record, in case a page is ever cached in a bad state (2.13).
 | Admin | A seed admin, or an account added as an admin, or made one | Everything, including the routes marked Admin and every other admin page |
 
 An account has one role by construction: the `account` table has a row for each, with a role column. One method,
-`browl.accounts.AccountStore.role_in`, decides an account's role, seed admins' included, on the connection it's given, so
-a write that depends on a role checks it in its own transaction. Admin routes keep their guards (`require_admin`,
-`require_admin_access`); only the API routes and the tokens page admit users who aren't admins. A test goes through
-every route of the app, and fails for one that a user can reach and that isn't on its list of those they may.
+`browl.accounts.AccountStore.role_in`, decides an account's role, seed admins' included, on the connection it's given,
+so a write that depends on a role checks it in its own transaction: adding, changing or removing a user, and creating or
+revoking a token. Whoever stopped being an admin after their request arrived is refused, so can't undo that with a
+request they opened before; with `AUTH_DISABLED`, which the store is told of, anyone may write. Admin routes keep their
+guards (`require_admin`, `require_admin_access`); only the API routes and the tokens page admit users who aren't admins.
+A test goes through every route of the app, and fails for one that a user can reach and that isn't on its list of those
+they may.
 
 How sign-in works (P-22, `browl.auth`):
 
@@ -3338,7 +3341,8 @@ The **users page** (P-23, P-72; `browl.users_page`, `admin/users`) delivers A-7 
   gives. With `AUTH_DISABLED`, the page works and says the list takes effect once sign-in is on.
 - **Adding** gives the role User unless "Make them an admin" is ticked. It checks an address only loosely (no spaces or
   control characters, one `@`, a dot in the domain); Google checks the rest at sign-in. A seed admin's address, or one
-  already listed, in any form and with either role, is refused, with a message that points to changing the role.
+  already listed, in any form and with either role, is refused, with a message that points to changing the role. Any
+  tokens left from when the address had a role are deleted in the same transaction, so adding it revives none.
 - **Changing a role** is done in place, by a button on the row. Making a user an admin doesn't ask first; making an admin
   a user does. Their tokens stay, but read-only (below, Only an admin has a read/write token).
 - **Removing** asks first (`static/confirm.js`). An account's own tokens are deleted in the same transaction, so adding
@@ -3363,6 +3367,13 @@ The **users page** (P-23, P-72; `browl.users_page`, `admin/users`) delivers A-7 
   a label, and when it was created and last used. Its last use is recorded to within a minute (`LAST_USED_STEP`), so a
   busy client writes the database at most once a minute. Revoking deletes its row. An account holds at most `MAX_TOKENS`
   (100).
+- **A token's number** identifies it inside browl: in the Revoke form and, with its label and owner, in the logs. The
+  page doesn't show it. It's never used again (SQLite's `AUTOINCREMENT`), so a page from before a token was revoked can't
+  revoke another by its number; a label can be used again, so doesn't identify one.
+- **Revoking** a token that isn't yours to revoke gets one answer, 404 and "You have no such token. It may have been
+  revoked already.", for every role: a service token if you aren't an admin, another account's own token, one already
+  revoked, and a number never used. So a user learns nothing of others' tokens, and an admin with a stale page is told.
+  It's the answer to every number with `AUTH_DISABLED` too.
 - **Each token has a type** (`browl.enums.TokenType`), shown wherever tokens are listed, and with its label when
   one is created.
   **Read-only** tokens can use the API's read-only routes. **Read/write** ones can also use its admin routes, which today
@@ -3377,7 +3388,8 @@ The **users page** (P-23, P-72; `browl.users_page`, `admin/users`) delivers A-7 
     admin again doesn't make them read/write again.
   - Startup does the same for every owner, before requests are served (`AccountStore.settle_tokens`). That covers a seed
     admin dropped from `SEED_ADMINS`, and tokens the migration made read/write whose owner is no longer an admin. A
-    failure is logged, and doesn't stop the app.
+    failure is logged, and doesn't stop the app. With `AUTH_DISABLED` it's left to the next start with sign-in on:
+    `SEED_ADMINS` may be unset then, which would delete the seed admins' tokens.
   - The table refuses a read/write token with no owner. It can't check an owner's role itself, as seed admins are in the
     settings, not the database.
   - As a second layer, a request has the lesser of what its token's type allows and its owner's current role
@@ -3389,13 +3401,13 @@ The **users page** (P-23, P-72; `browl.users_page`, `admin/users`) delivers A-7 
   - A token's owner and its issuer are separate columns: a service token has an issuer and no owner, and any other's
     issuer is its owner. So a token an admin creates for a user (A-16, P-73), which has both, can come later with no
     change to the table.
-- **One page serves everyone.** A user sees only their own tokens. An admin sees theirs and all the service tokens in one
-  table, whose Owner column says "You", or "Service token" and who issued it, and chooses which a new one is to be. An
-  admin doesn't see other users' own tokens; removing the user ends them. The page's guard admits every user, so what
+- **One page serves everyone.** A user sees only their own tokens. An admin sees theirs and all the service tokens in
+  one table, whose Owner column says "You", or "Service token" and who issued it, and chooses which a new one is to be.
+  An admin doesn't see other users' own tokens; removing the user ends them. The page's guard admits every user, so what
   only an admin may do there, creating a read/write or a service token, or revoking a service token, is checked in
-  `TokenStore`, in the write's transaction, and refused with 403. The table is served newest first; a click on a
-  column's header sorts it by that column, and another reverses it (`static/sort.js`), but not on a phone, where the
-  table has no headers.
+  `TokenStore`, in the write's transaction; creating is refused with 403, revoking as above. The table is served newest
+  first; a click on a column's header sorts it by that column, and another reverses it (`static/sort.js`), but not on a
+  phone, where the table has no headers.
 - **Labels.** Every token has a label, and no two tokens of one owner have the same one, nor do two service tokens,
   whoever issued them. Creating a duplicate is refused with a message (409); a revoked token's label can be used again.
   The table enforces it, with two unique indexes: on owner and label, and on label alone where there's no owner, as
@@ -3404,7 +3416,7 @@ The **users page** (P-23, P-72; `browl.users_page`, `admin/users`) delivers A-7 
 - **Refusals.** On an admin route, a valid token or session without enough access gets 403, and a missing or invalid one
   401 (or, for a page, the redirect to sign in). A token is invalid if it's unknown or revoked, or its owner has no role.
   On the API's other routes, a signed-in account with no role gets 403 too.
-- **With `AUTH_DISABLED`**, everyone is an admin, and no tokens are made, service tokens included.
+- **With `AUTH_DISABLED`**, everyone is an admin, and no tokens are made or revoked, service tokens included.
 - **Not included:** self-service sign-up, tokens that expire, permissions by route, a setting that seeds users who aren't
   admins, and rate limits (2.13, JSON API, Not done).
 

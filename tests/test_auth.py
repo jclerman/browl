@@ -17,6 +17,7 @@ from fastapi import FastAPI
 from fastapi.routing import iter_route_contexts
 from joserfc import jwt
 from joserfc.jwk import RSAKey
+from starlette.routing import Mount
 
 import browl.auth
 from browl.accounts import AccountStore
@@ -167,8 +168,8 @@ def sign_in(client: TestClient, google: FakeGoogle, email: str = SEED, **params:
 
 
 def add_account(data_dir: Path, email: str, role: Role = Role.ADMIN) -> None:
-    """Add an account with a role to the `account` table, as the admins page does."""
-    AccountStore(data_dir / STATE_DB, []).add(email, role, None, datetime.now(UTC))
+    """Add an account with a role to the `account` table, as the users page does with sign-in off."""
+    AccountStore(data_dir / STATE_DB, [], auth_disabled=True).add(email, role, None, datetime.now(UTC))
 
 
 @pytest.mark.parametrize(
@@ -586,6 +587,8 @@ def test_every_route_access(client: TestClient, google: FakeGoogle, data_dir: Pa
         for method in context.methods or ()
     }
     assert routes >= OPEN_ROUTES | API_ROUTES | USER_PAGES  # so none is listed that isn't there
+    mounts = [route.path for route in client.app.routes if isinstance(route, Mount)]
+    assert mounts == ["/_browl/static"]  # an app mounted has routes that the walk doesn't see
     assert {("POST", UPLOAD), ("GET", "/_browl/admin/docs/oauth2-redirect")} < routes
 
     def refusal(method: str, path: str, email: str | None = None, token: str | None = None) -> int | None:
@@ -623,6 +626,9 @@ def test_admin_token_on_pages(client: TestClient) -> None:
     response = client.get(UPLOAD, headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 403
     assert "API tokens work only on the API" in response.json()["detail"]
+    assert response.headers["Cache-Control"] == "no-store"
+    response = client.get(UPLOAD, headers={"Authorization": f"Bearer {new_token()}"})
+    assert (response.status_code, response.headers["Cache-Control"]) == (401, "no-store")
     assert client.get("/_browl/api/v1/caches", headers={"Authorization": f"Bearer {token}"}).status_code == 200
 
 
@@ -712,6 +718,28 @@ def test_switch_account(client: TestClient, google: FakeGoogle, data_dir: Path) 
     assert f'<a href="{SIGN_IN}?switch=1">Sign in</a> with another account' in client.get(UPLOAD).text
     assert sign_in(client, google, SEED, switch="1").headers["Location"] == UPLOAD
     assert client.get(UPLOAD).status_code == 200
+
+
+def test_switch_used_once(client: TestClient, google: FakeGoogle) -> None:
+    """Check that after a switch of accounts fails, a callback goes on as the account signed in, as without a switch."""
+    sign_in(client, google)
+    start_sign_in(client, google, switch="1")
+    assert client.get(CALLBACK, params={"error": "access_denied"}).status_code == 400
+    response = client.get(CALLBACK)
+    assert (response.status_code, response.headers["Location"]) == (303, UPLOAD)
+
+
+def test_sign_in_accounts_unreadable(
+    client: TestClient, google: FakeGoogle, data_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Check that someone who signs in when the accounts can't be read counts as having no role, and it's logged."""
+    query = start_sign_in(client, google)
+    with closing(sqlite3.connect(data_dir / STATE_DB)) as connection, connection:
+        connection.execute("DROP TABLE account")
+        connection.execute("DROP TABLE sign_out")
+    response = client.get(CALLBACK, params={"code": "the-code", "state": query["state"]})
+    assert (response.status_code, response.headers["Location"]) == (303, TOKENS)
+    assert "Couldn't read the accounts" in caplog.text
 
 
 def test_sign_in_no_role(client: TestClient, google: FakeGoogle) -> None:

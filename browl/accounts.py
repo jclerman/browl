@@ -22,11 +22,11 @@ from browl.emails import canonical_email
 from browl.enums import Role, TokenType
 
 
-class SeedAdminError(Exception):
-    """An address can't be added or removed, as it's a seed admin's.
+class _AddressError(Exception):
+    """An address can't be added or changed.
 
     Attributes:
-        email: The address, as configured.
+        email: The address, as it's listed.
     """
 
     def __init__(self, email: str) -> None:
@@ -35,17 +35,25 @@ class SeedAdminError(Exception):
         self.email = email
 
 
-class AlreadyListedError(Exception):
-    """An address can't be added, as it's in the `account` table already.
+class SeedAdminError(_AddressError):
+    """An address can't be added, changed or removed, as it's a seed admin's."""
+
+
+class AlreadyListedError(_AddressError):
+    """An address can't be added, as it's in the `account` table already."""
+
+
+class NotAllowedError(Exception):
+    """An account's role doesn't allow what it asked for.
 
     Attributes:
-        email: The address, as it was added.
+        role: The role it has now; None if it has none.
     """
 
-    def __init__(self, email: str) -> None:
-        """Keep the address."""
-        super().__init__(email)
-        self.email = email
+    def __init__(self, role: Role | None) -> None:
+        """Keep the role."""
+        super().__init__(f"not allowed with the role {role}")
+        self.role = role
 
 
 @dataclass(frozen=True)
@@ -116,11 +124,13 @@ class AccountStore(StateStore):
     Args:
         path: The database file.
         seed_admins: The seed admins' addresses (`SEED_ADMINS`), who are admins whatever the table says.
+        auth_disabled: Whether sign-in is off (`AUTH_DISABLED`), so anyone may change the table.
     """
 
-    def __init__(self, path: Path, seed_admins: Iterable[str]) -> None:
+    def __init__(self, path: Path, seed_admins: Iterable[str], auth_disabled: bool = False) -> None:
         """Use the database at a path, and the seed admins; nothing is opened until a call."""
         super().__init__(path)
+        self._auth_disabled = auth_disabled
         self._seeds = {canonical_email(email): email for email in seed_admins}
 
     def role_in(self, connection: sqlite3.Connection, email: str) -> Role | None:
@@ -174,69 +184,87 @@ class AccountStore(StateStore):
             ).fetchall()
         return [ListedAccount(*row) for key, *row in rows if key not in self._seeds]
 
-    def _table_key(self, email: str) -> str:
-        """Return an address's canonical form.
+    @contextmanager
+    def _change(self, email: str, by: str | None) -> Iterator[tuple[sqlite3.Connection, str]]:
+        """Run the block, which changes an address's row, in a transaction, given its connection and the row's key.
+
+        The transaction checks that whoever asks is still an admin: they may have stopped being one since their request
+        arrived.
+
+        Args:
+            email: The address.
+            by: The address of the admin asking; None if no one is signed in, allowed only with `AUTH_DISABLED`.
 
         Raises:
-            SeedAdminError: It's a seed admin's, whose role the table doesn't give.
+            NotAllowedError: They aren't an admin.
+            SeedAdminError: The address is a seed admin's, whose role the table doesn't give.
         """
         key = canonical_email(email)
-        if key in self._seeds:
-            raise SeedAdminError(self._seeds[key])
-        return key
+        with self._transaction() as connection:
+            if not self._auth_disabled:
+                role = None if by is None else self.role_in(connection, by)
+                if role is not Role.ADMIN:
+                    raise NotAllowedError(role)
+            if key in self._seeds:
+                raise SeedAdminError(self._seeds[key])
+            yield connection, key
 
     def add(self, email: str, role: Role, by: str | None, at: datetime) -> None:
         """Add an email address to the `account` table.
 
+        Any API tokens left from when it had a role, e.g. a dropped seed admin's that startup couldn't delete, are
+        deleted, so adding it back revives none.
+
         Args:
             email: The address, lowercased; it's shown as given.
             role: Its role.
-            by: The address of the admin adding it; None if no one is signed in.
+            by: The address of the admin adding it; None if no one is signed in, with `AUTH_DISABLED`.
             at: When it's added.
 
         Raises:
+            NotAllowedError: `by` isn't an admin.
             SeedAdminError: It's a seed admin's.
             AlreadyListedError: It's in the table already, whatever its role (`set_role` changes that).
             sqlite3.Error: The database couldn't be written.
         """
-        key = self._table_key(email)
-        with self._transaction() as connection:
+        with self._change(email, by) as (connection, key):
             row = connection.execute("SELECT display_email FROM account WHERE email = ?", (key,)).fetchone()
             if row is not None:
                 raise AlreadyListedError(row[0])
+            self._settle_tokens(connection, key)
             connection.execute(
                 "INSERT INTO account (email, display_email, role, added_at, added_by) VALUES (?, ?, ?, ?, ?)",
                 (key, email, role, at.isoformat(), by),
             )
 
-    def set_role(self, email: str, role: Role) -> bool:
+    def set_role(self, email: str, role: Role, by: str | None) -> bool:
         """Change the role of an address in the `account` table, returning whether it was there.
 
-        Its tokens are brought in line with the role in the same transaction (`_settle_tokens`), so an admin made a user
-        and then an admin again doesn't regain their read/write tokens.
+        Its tokens are brought in line with the role in the same transaction (`_settle_tokens`). `by` is as for `add`,
+        and may be the address itself.
 
         Raises:
+            NotAllowedError: `by` isn't an admin.
             SeedAdminError: It's a seed admin's.
             sqlite3.Error: The database couldn't be written.
         """
-        key = self._table_key(email)
-        with self._transaction() as connection:
+        with self._change(email, by) as (connection, key):
             cursor = connection.execute("UPDATE account SET role = ? WHERE email = ?", (role, key))
             self._settle_tokens(connection, key)
         return cursor.rowcount == 1
 
-    def remove(self, email: str) -> bool:
+    def remove(self, email: str, by: str | None) -> bool:
         """Remove an address from the `account` table, and delete its own API tokens, returning whether it was there.
 
-        Both in one transaction, so a token can't outlive its owner's removal and work again if they're added back.
-        Service tokens have no owner, so those an admin issued stay.
+        Both in one transaction (`_settle_tokens`). Service tokens have no owner, so those an admin issued stay. `by` is
+        as for `add`, and may be the address itself.
 
         Raises:
+            NotAllowedError: `by` isn't an admin.
             SeedAdminError: It's a seed admin's.
             sqlite3.Error: The database couldn't be written.
         """
-        key = self._table_key(email)
-        with self._transaction() as connection:
+        with self._change(email, by) as (connection, key):
             cursor = connection.execute("DELETE FROM account WHERE email = ?", (key,))
             self._settle_tokens(connection, key)
         return cursor.rowcount == 1
@@ -244,9 +272,8 @@ class AccountStore(StateStore):
     def settle_tokens(self) -> int:
         """Bring every account's own API tokens in line with its role, returning how many were deleted or changed.
 
-        Changing a role or removing an account does it for that account's; this is for startup, for seed admins dropped
-        from `SEED_ADMINS`. Their tokens are limited on each request anyway, but this keeps the access they've lost from
-        coming back if the address is added again.
+        Every change to an account does it for that account's; this is for startup, for seed admins dropped from
+        `SEED_ADMINS`.
 
         Raises:
             sqlite3.Error: The database couldn't be written.
@@ -259,7 +286,8 @@ class AccountStore(StateStore):
         """Bring an account's own tokens in line with its role, as the transaction sees it; return how many changed.
 
         With no role, they're deleted; a user's become read-only; an admin's stay as they are. So only an admin ever has
-        a read/write token, as `browl.api_tokens.TokenStore` creates none for anyone else.
+        a read/write token (DESIGN.md §2.11), and access that an account has lost doesn't come back if it's added, or
+        made an admin, again.
         """
         match self.role_in(connection, key):
             case None:

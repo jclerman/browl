@@ -338,7 +338,7 @@
           "name": "id",
           "type": "INTEGER",
           "nullable": true,
-          "comment": "The token's number, by which it's revoked."
+          "comment": "The token's number, by which it's revoked, and which is never used again (AUTOINCREMENT)."
         },
         {
           "name": "digest",
@@ -476,7 +476,7 @@
           ]
         }
       ],
-      "def": "CREATE TABLE \"api_token\" (\n        id INTEGER PRIMARY KEY,\n        digest TEXT NOT NULL UNIQUE,\n        owner TEXT CHECK (owner = lower(owner)),\n        issuer TEXT NOT NULL CHECK (issuer = lower(issuer)),\n        type TEXT NOT NULL CHECK (type IN ('read-only', 'read-write')),\n        label TEXT NOT NULL CHECK (label != ''),\n        created_at TEXT NOT NULL,\n        last_used_at TEXT,\n        CHECK (owner IS NOT NULL OR type = 'read-only')\n    )"
+      "def": "CREATE TABLE \"api_token\" (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        digest TEXT NOT NULL UNIQUE,\n        owner TEXT CHECK (owner = lower(owner)),\n        issuer TEXT NOT NULL CHECK (issuer = lower(issuer)),\n        type TEXT NOT NULL CHECK (type IN ('read-only', 'read-write')),\n        label TEXT NOT NULL CHECK (label != ''),\n        created_at TEXT NOT NULL,\n        last_used_at TEXT,\n        CHECK (owner IS NOT NULL OR type = 'read-only')\n    )"
     }
   ],
   "driver": {

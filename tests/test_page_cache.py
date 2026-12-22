@@ -137,7 +137,7 @@ def test_roles(data_dir: Path) -> None:
     app = make_app(settings=AUTH_ON | {"PAGE_CACHE_SIZE": 10})
     with TestClient(app) as client:
         run(client, app)
-        app.state.accounts.add("user@example.org", Role.USER, None, datetime.now(UTC))
+        app.state.accounts.add("user@example.org", Role.USER, SEED_ADMIN, datetime.now(UTC))
         pages = {}
         for email in (None, "someone@example.org", "user@example.org", SEED_ADMIN):
             client.cookies.clear()

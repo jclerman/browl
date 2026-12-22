@@ -213,8 +213,8 @@ so can't show it again; create another if you lose it.
 The page lists your tokens and the service tokens, with when each was created and last used, in your browser's time
 zone. Choose a column's header to sort by it, and again to reverse the order. **Revoke** a token to stop it working at
 once. You don't see other users' own tokens; to end those, remove the user ([above](#managing-users)). When the operator
-drops a seed admin from `SEED_ADMINS`, the next start treats their tokens in the same way: they're deleted, or if the
-Users page lists them as a user, made read-only.
+drops a seed admin from `SEED_ADMINS`, the next start with sign-in on treats their tokens in the same way: they're
+deleted, or if the Users page lists them as a user, made read-only.
 
 After upgrading from a version without types, the tokens there were are read/write, so scripts that use them keep
 working. If a script only reads, replace its token with a read-only one. Where you had given several tokens one label, all

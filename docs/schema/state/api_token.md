@@ -9,7 +9,7 @@ The JSON API's tokens (DESIGN.md 2.11, P-33, P-72), managed on the API tokens pa
 
 ```sql
 CREATE TABLE "api_token" (
-        id INTEGER PRIMARY KEY,
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
         digest TEXT NOT NULL UNIQUE,
         owner TEXT CHECK (owner = lower(owner)),
         issuer TEXT NOT NULL CHECK (issuer = lower(issuer)),
@@ -27,7 +27,7 @@ CREATE TABLE "api_token" (
 
 | Name         | Type    | Default | Nullable | Children | Parents | Comment                                                                                                                                                                               |
 | ------------ | ------- | ------- | -------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| id           | INTEGER |         | true     |          |         | The token's number, by which it's revoked.                                                                                                                                            |
+| id           | INTEGER |         | true     |          |         | The token's number, by which it's revoked, and which is never used again (AUTOINCREMENT).                                                                                             |
 | digest       | TEXT    |         | false    |          |         | The token's SHA-256 digest, in hex (browl.api_tokens.digest), which a request's token is looked up by.                                                                                |
 | owner        | TEXT    |         | true     |          |         | The email address of the user whose token it is, in its canonical form (browl.emails.canonical_email); NULL for a service token.                                                      |
 | issuer       | TEXT    |         | false    |          |         | The email address of who created it, in its canonical form: its owner, or for a service token, the admin who issued it.                                                               |
