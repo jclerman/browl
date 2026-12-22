@@ -133,7 +133,7 @@ User's. Each one is marked **v1** or **Later**.
 | **O-6** · Google OAuth client settings and a seed list of admin email addresses are configurable. _(Q16, Q16a)_ | v1 |
 | **O-7** · A development mode turns authentication off. It must be enabled explicitly and is never the default. _(Q16)_ | v1 |
 | **O-8** · Reasoner time and memory limits are configurable. _(Q7)_ | v1 |
-| **O-9** · Data that must survive restarts (the loaded ontology, derived data, the admin list) lives on mounted volumes. _(Q16a)_ | v1 |
+| **O-9** · Data that must survive restarts (the loaded ontology, derived data, the users and their roles, the API tokens) lives on mounted volumes. _(Q16a)_ | v1 |
 | **O-10** · The page cache size is configurable, in pages (default 2,000) and in MiB (default 64). _(Q13)_ | v1 |
 | **O-11** · Extra CURIE prefix mappings are configurable and override the ontology's own and the built-in ones. _(Q18b)_ | v1 |
 | **O-13** · The name properties, the language ranking (O-4, O-5) and the properties search leaves out (U-47) set in the environment are defaults. An admin's changes (A-11) override them for the ontology they were made for, by its IRI, and survive restarts. Ideally they're also kept for later uploads of the same ontology IRI; P-44 may leave that for later. _(P-44)_ | v1 |
@@ -187,7 +187,7 @@ Tooling and code conventions are in [`CODING-STANDARDS.md`](CODING-STANDARDS.md)
    └──────────────────────┘  └──────────────────────────┘
 
    named volume   holds                                            mounted by
-   data           DATA_DIR: job state, admins, derived SQLite      app
+   data           DATA_DIR: job state, users, derived SQLite       app
                   (aggregates, search index)
    jobs           DATA_DIR/uploads: the current job's files        app; sandbox (read-only
                   and the tools' outbox/                           but for outbox/)
@@ -923,7 +923,7 @@ past the listing reaches no network and nothing secret; the job fails, naming it
   set explicitly, and only the image's environment (no `.env`). Of the app's volumes it mounts only the socket's and the
   jobs volume, the latter at `DATA_DIR/uploads` as in the app, so the paths the app sends hold there too. Each upload
   removes the earlier jobs' files, so it holds only the current job's: the upload, fetched imports, catalog and outputs.
-  Not the data volume (job database, admins, derived database) nor Fuseki's.
+  Not the data volume (job database, users, derived database) nor Fuseki's.
 - **The outbox** (P-64): the sandbox mounts the jobs volume read-only, and only its `outbox/` directory read-write, a
   second mount of the volume's subpath (`volume.subpath`, Docker Engine 26 and Compose 2.26 or later). So a tool that ran
   code there can't create, replace or symlink anything the app wrote: the upload, the fetched imports, the catalog. The

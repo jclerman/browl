@@ -125,7 +125,8 @@ derived database. [DESIGN.md](../DESIGN.md#data-and-persistence) has the details
    Sign in and upload an ontology ([Administering browl](admin.md)).
 
 `docker compose stop` and `start` stop and restart the containers; `down` also removes them, but keeps the volumes.
-`docker compose down -v` **deletes the volumes**, and with them the ontology and the admin list.
+`docker compose down -v` **deletes the volumes**, and with them the ontology, the users added in the UI and all API
+tokens.
 
 The Compose project's name, `browl` (set in the compose files), prefixes the volumes: `browl_data`, …. A second
 deployment on the same host needs a name of its own, even from another directory, or it takes over the first one's
@@ -380,7 +381,7 @@ The volumes live in Docker's data root (on Docker Desktop, inside its VM), so ho
 `data` and `fuseki`; `jobs` and `sandbox` need none.
 
 **A backup of `data` is a secret.** It holds the key that signs sign-in cookies (`session.key`), with which anyone can
-sign in as an admin, and the admins' email addresses. Keep backups outside the git checkout, readable only by you, and
+sign in as an admin, and the users' email addresses. Keep backups outside the git checkout, readable only by you, and
 store them as you would a password. (Leaving `session.key` out, with `--exclude=./session.key`, is also fine: browl
 makes a new one, and everyone signs in again.)
 

@@ -112,7 +112,7 @@ class Settings(BaseSettings):
             it, they run in the app's container.
         oidc_client_id: Google OAuth client ID (O-6).
         oidc_client_secret: Google OAuth client secret (O-6).
-        seed_admins: Admin email addresses, lowercased; they can't be removed in the UI (O-6).
+        seed_admins: Admin email addresses, lowercased; they can't be changed or removed in the UI (O-6).
             `browl.accounts.AccountStore` compares them.
         auth_disabled: Turns authentication off, for development only (O-7).
     """
