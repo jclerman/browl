@@ -230,7 +230,7 @@ After upgrading from a version without types, the tokens there were are read/wri
 working. If a script only reads, replace its token with a read-only one. Where you had given several tokens one label, all
 but one now have a number after it.
 
-![The API tokens page listing four tokens, each with its owner and type, created today, never used, with a Revoke button: indexer, a service token issued by admin@example.org, read-only; laptop, user@example.org's, issued by admin@example.org, read-only; ci, yours, read/write; and notebook, yours, read-only. Below, the form to create a token, with its four choices, the user's email address and the label](screenshots/admin-tokens.png)
+![The API tokens page listing four tokens, each with its owner and type, created today, never used, with a Revoke button: indexer, a service token issued by admin@example.org, read-only; laptop, user@example.org's, issued by admin@example.org, read-only; ci, yours, read/write; and notebook, yours, read-only. Below, the form to create a token, with its four choices and the label](screenshots/admin-tokens.png)
 
 While a load runs, or no ontology is loaded, the API answers 503, with `Retry-After` while a load runs, but for `info`,
 the docs and the routes that manage users.
@@ -240,8 +240,8 @@ the docs and the routes that manage users.
 You can give someone a working token, without their having to sign in first:
 
 1. Add them on the **Users** page ([above](#managing-users)), if they aren't there yet.
-2. On the **API tokens** page, choose **A user's, read-only**, and enter their email address; the field suggests the
-   users there are.
+2. On the **API tokens** page, choose **A user's, read-only**. Under it, choose the user: type part of their address to
+   narrow the list. It has only users who aren't admins.
 3. Give the token a label, which none of their other tokens has, and choose **Create**.
 4. Copy the token and send it to them. It isn't shown again, to you or to them.
 

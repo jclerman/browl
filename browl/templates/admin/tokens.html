@@ -6,7 +6,8 @@
 {% macro address(email) %}{{ addresses.get(email, email) }}{% endmacro %}
 {% macro issued_by(token) %}{% if token.issuer != token.owner %} <span class="note">issued by {{ address(token.issuer) }}</span>{% endif %}{% endmacro %}
 {% block head %}<script src="{{ static_url('confirm.js') }}" defer></script>
-<script src="{{ static_url('sort.js') }}" defer></script>{% endblock %}
+<script src="{{ static_url('sort.js') }}" defer></script>
+<script src="{{ static_url('user-picker.js') }}" defer></script>{% endblock %}
 {% block title %}API tokens{% endblock %}
 {% block content %}
 {% set current = "tokens_page" %}{% include "admin/_nav.html" %}
@@ -76,15 +77,23 @@
   <fieldset class="token-choices">
     <legend>Whose, and which type</legend>
     {% for value, label in choices.items() %}
-    <label><input type="radio" name="choice" value="{{ value }}"{% if value == entered.choice %} checked{% endif %}> {{ label }}</label>
+    <label><input type="radio" name="choice" value="{{ value }}"{% if value == entered.choice %} checked{% endif %}{% if value == 'user' and not users %} disabled{% endif %}> {{ label }}</label>
+    {% if value == "user" %}
+    {# Shown only while the choice above it is chosen (the stylesheet), and ignored otherwise. #}
+    <div class="token-owner">
+      {% if users %}
+      <label for="token-owner">Which user</label>
+      <select id="token-owner" name="owner"{% if error %} aria-describedby="tokens-error"{% endif %}>
+        <option value="">Choose a user</option>
+        {% for user in users %}<option{% if user == entered.owner %} selected{% endif %}>{{ user }}</option>{% endfor %}
+      </select>
+      {% elif not error %}
+      <span class="note">There are no users who aren't admins. Add them on the <a href="{{ url_for('users_page').path }}">Users</a> page.</span>
+      {% endif %}
+    </div>
+    {% endif %}
     {% endfor %}
   </fieldset>
-  <p>
-    <label for="token-owner">User's email address, only for a user's token</label>
-    <input type="email" id="token-owner" name="owner" value="{{ entered.owner }}" list="token-users"
-           autocomplete="off"{% if error %} aria-describedby="tokens-error"{% endif %}>
-    <datalist id="token-users">{% for user in users %}<option value="{{ user }}"></option>{% endfor %}</datalist>
-  </p>
   {% endif %}
   <p>
     <label for="token-label">Label, to tell it apart</label>

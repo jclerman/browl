@@ -1084,6 +1084,48 @@ code {
   display: block;
 }
 
+/* The user a token is for: under the choice it belongs to, and there only while that's chosen, with or without JS. */
+.token-owner {
+  position: relative; /* the picker's list opens under it */
+  margin: var(--sp-1) 0 var(--sp-2) var(--sp-5);
+  padding-left: var(--sp-3);
+  border-left: 2px solid var(--border);
+  max-width: 30ch;
+}
+
+.token-choices:has([value="user"]:not(:checked, :disabled)) .token-owner {
+  display: none;
+}
+
+.token-owner select {
+  max-width: 100%;
+}
+
+.token-owner .search-list {
+  left: var(--sp-3);
+  min-width: 0;
+  max-height: 40vh;
+}
+
+.token-owner [role="option"] {
+  padding: var(--sp-1) var(--sp-2);
+  overflow-wrap: anywhere;
+}
+
+.token-owner [role="option"]:not([aria-disabled="true"]) {
+  cursor: pointer;
+}
+
+.token-owner [role="option"]:not([aria-disabled="true"]):hover,
+.token-owner [role="option"][aria-selected="true"] {
+  background: var(--bar-bg);
+}
+
+.token-owner [role="option"][aria-selected="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 /* The API tokens page's new token, shown once: boxed, and wrapping anywhere, as it has no spaces. */
 .new-token {
   border: 1px solid var(--border);

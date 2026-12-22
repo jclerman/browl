@@ -693,8 +693,8 @@ async def create_token(
     """Create an API token for the user signed in, another user or a service, and show it, once, above the list.
 
     The page isn't a redirect, as the token is shown only in this response. Only an admin may choose anything but
-    read-only (`TokenStore`). An `owner` is refused with any choice but a user's, so that a token meant for someone else
-    isn't made the admin's own. With `AUTH_DISABLED`, none is made: the API needs none, and a token needs an issuer.
+    read-only (`TokenStore`). An `owner` counts only with the choice of a user's: with another, the page hides it. With
+    `AUTH_DISABLED`, none is made: the API needs none, and a token needs an issuer.
     """
     settings: Settings = request.app.state.settings
     user: str | None = request.state.user
@@ -715,11 +715,8 @@ async def create_token(
         try:
             address = parse_email(address)
         except ValueError:
-            message = f"“{address}” isn't an email address." if address else "Enter the user's email address."
+            message = f"“{address}” isn't an email address." if address else "Choose the user it's for."
             return await refuse(message, status.HTTP_422_UNPROCESSABLE_CONTENT)
-    elif address:
-        message = f"To create a token for {address}, choose “A user's”; for any other token, leave the address empty."
-        return await refuse(message, status.HTTP_422_UNPROCESSABLE_CONTENT)
     store: TokenStore = request.app.state.api_tokens
     now = datetime.now(UTC)
     try:

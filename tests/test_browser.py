@@ -8125,8 +8125,14 @@ def create_users_token(page: Page, server: OwnServer) -> str:
     server.app.state.accounts.add("user@example.org", Role.USER, SEED_ADMIN, datetime.now(UTC))
     sign_in(page, server)
     page.goto(f"{server.url}/_browl/admin/tokens")
+    expect(page.get_by_label("Which user")).to_be_hidden()
     page.get_by_label("A user's, read-only").check()
-    page.get_by_label("User's email address").fill("user@example.org")
+    user = page.get_by_label("Which user")
+    if user.evaluate("element => element.tagName") == "SELECT":  # without JS
+        user.select_option("user@example.org")
+    else:
+        user.fill("USER@")
+        page.get_by_role("option", name="user@example.org").click()
     page.get_by_label("Label").fill("laptop")
     page.get_by_role("button", name="Create", exact=True).click()
     expect(page.locator(".new-token")).to_contain_text("New token for user@example.org, “laptop” (Read-only).")
@@ -8151,8 +8157,6 @@ def test_create_token_for_user(page: Page, live_server: Callable[[FastAPI], OwnS
     page.on("dialog", accept)
     watch_policy(page)
     assert tokens.find(create_users_token(page, server)) is not None
-    options = page.locator("#token-users option")
-    assert [option.get_attribute("value") for option in options.all()] == ["user@example.org"]
     theirs = page.get_by_role("row", name="theirs")
     expect(theirs).to_have_count(1)
     expect(theirs.get_by_role("button")).to_have_count(0)
@@ -8171,6 +8175,55 @@ def test_create_token_for_user_without_js(page: Page, live_server: Callable[[Fas
     assert server.app.state.api_tokens.find(create_users_token(page, server)) is not None
     page.get_by_role("button", name="Revoke user@example.org's token laptop").click()
     expect(page.get_by_text("There are no tokens.")).to_be_visible()
+
+
+def test_user_picker(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
+    """Check the choice of a token's user: only while it's needed, filtered by typing, and only ever a listed user."""
+    server = serve_routing(live_server)
+    accounts = server.app.state.accounts
+    for name in ("ann", "bob", "bobby"):
+        accounts.add(f"{name}@example.org", Role.USER, SEED_ADMIN, datetime.now(UTC))
+    accounts.add("boss@example.org", Role.ADMIN, SEED_ADMIN, datetime.now(UTC))
+    sign_in(page, server)
+    watch_policy(page)
+    page.goto(f"{server.url}/_browl/admin/tokens")
+    box, options = page.get_by_role("combobox", name="Which user"), page.locator("#token-owner-list [role=option]")
+    chosen, label = page.locator("select[name=owner]"), page.get_by_label("Label")
+    create = page.get_by_role("button", name="Create", exact=True)
+    expect(box).to_be_hidden()
+    page.get_by_label("A user's, read-only").check()
+    box.click()
+    expect(options).to_have_text(["ann@example.org", "bob@example.org", "bobby@example.org"])  # no admins
+    # Typing filters, and Enter chooses the active match without sending the form.
+    box.fill("BOB")
+    expect(options).to_have_text(["bob@example.org", "bobby@example.org"])
+    box.press("ArrowDown")
+    expect(page.locator("[aria-selected=true]")).to_have_text("bobby@example.org")
+    box.press("Enter")
+    expect(box).to_have_value("bobby@example.org")
+    expect(chosen).to_have_value("bobby@example.org")
+    expect(options.first).to_be_hidden()
+    # Changing the text unchooses, and text that isn't a user's address isn't kept.
+    box.fill("boss@example.org")
+    expect(options).to_have_text(["No matching users"])
+    expect(chosen).to_have_value("")
+    label.fill("laptop")
+    expect(box).to_have_value("")
+    create.click()
+    assert box.evaluate("box => box.validationMessage") == "Choose a user from the list."
+    assert server.app.state.api_tokens.tokens("bobby@example.org") == []
+    # An address typed in full is chosen on leaving the box.
+    box.fill("Ann@example.org")
+    label.click()
+    expect(chosen).to_have_value("ann@example.org")
+    # With another choice, the box is hidden and stops nothing.
+    box.fill("")
+    create.click()
+    page.get_by_label("Yours, read-only").check()
+    expect(box).to_be_hidden()
+    create.click()
+    expect(page.locator(".new-token")).to_contain_text("Your new token, “laptop”")
+    assert violations(page) == []
 
 
 def column(page: Page, number: int) -> list[str]:

@@ -127,7 +127,9 @@ def main() -> None:
         for label, choice in TOKENS:
             page.get_by_label(choice).check()
             is_users = choice == TOKENS[2][1]
-            page.get_by_label("User's email address").fill(USER if is_users else "")
+            if is_users:
+                page.get_by_label("Which user").click()
+                page.get_by_role("option", name=USER).click()
             page.get_by_label("Label").fill(label)
             page.get_by_role("button", name="Create", exact=True).click()
             expect(page.locator(".new-token")).to_be_visible()

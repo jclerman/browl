@@ -107,7 +107,7 @@ def create_for(client: TestClient, data_dir: Path, by: str, owner: str, label: s
 
 def test_token_for_user(client: TestClient, data_dir: Path, store: TokenStore) -> None:
     """Check that an admin creates a user's token, which works though they never signed in, and they can revoke it."""
-    assert f'<option value="{USER}">' in page(client, data_dir, ADMIN, TOKENS)
+    assert f"<option>{USER}</option>" in page(client, data_dir, ADMIN, TOKENS)
     response = create_for(client, data_dir, ADMIN, USER, "laptop")
     token = shown_token(response)
     assert response.headers["Cache-Control"] == "no-store"
@@ -165,25 +165,40 @@ def test_control_on_page(client: TestClient, data_dir: Path, store: TokenStore, 
         (SEED, 403, f"{SEED} is an admin, and only they can create their tokens."),
         (ADMIN, 403, f"{ADMIN} is an admin, and only they can create their tokens."),  # their own: another choice
         ("no one", 422, "“no one” isn't an email address."),
-        (" ", 422, "Enter the user's email address."),
+        (" ", 422, "Choose the user it's for."),
     ],
 )
 def test_owner_refused(
     client: TestClient, data_dir: Path, store: TokenStore, owner: str, status: int, message: str
 ) -> None:
-    """Check that a token is created only for a user's address, the page saying why and keeping what was entered."""
+    """Check that a token is created only for a user's address, the page saying why, whatever the request gives."""
     response = create_for(client, data_dir, ADMIN, owner)
     text = html.unescape(response.text)
     assert (response.status_code, everything(store)) == (status, [])
-    assert message in text and f'name="owner" value="{owner}"' in text and 'value="user" checked' in text
+    assert message in text and 'value="user" checked' in text and " selected>" not in text
 
 
 @pytest.mark.parametrize("choice", ["read-only", "read-write", "service"])
 def test_owner_with_other_choice(client: TestClient, data_dir: Path, store: TokenStore, choice: str) -> None:
-    """Check that an address given with another choice is refused, so an admin's own token isn't made by mistake."""
+    """Check that a user counts only with the choice of a user's token, as the page hides it with any other."""
     response = post(client, data_dir, ADMIN, TOKENS, label="ci", choice=choice, owner=USER)
-    assert (response.status_code, everything(store)) == (422, [])
-    assert f"To create a token for {USER}, choose “A user's”" in html.unescape(response.text)
+    [row] = everything(store)
+    assert (response.status_code, row.owner) == (200, None if choice == "service" else ADMIN)
+
+
+def test_users_offered(client: TestClient, data_dir: Path, store: TokenStore) -> None:
+    """Check that the form offers the users who aren't admins, keeps the choice on an error, or says there's none."""
+    offered = [account.email for account in store.accounts.users()]
+    assert offered
+    options = re.findall(r"<option( selected)?>([^<]+)</option>", page(client, data_dir, ADMIN, TOKENS))
+    assert options == [("", email) for email in offered]
+    refused = post(client, data_dir, ADMIN, TOKENS, label=" ", choice="user", owner=USER)
+    assert refused.status_code == 422 and f"<option selected>{USER}</option>" in refused.text
+    for email in offered:
+        store.accounts.remove(email, SEED)
+    text = page(client, data_dir, ADMIN, TOKENS)
+    assert "There are no users who aren't admins." in text and 'value="user" disabled' in text
+    assert "<select" not in text
 
 
 def test_user_learns_nothing(client: TestClient, data_dir: Path) -> None:
@@ -193,7 +208,7 @@ def test_user_learns_nothing(client: TestClient, data_dir: Path) -> None:
         answer.text.replace(owner, "") for answer, owner in zip(answers, (OTHER, ADMIN, SEED, VISITOR), strict=True)
     }
     assert {answer.status_code for answer in answers} == {403} and len(texts) == 1
-    assert "datalist" not in answers[0].text
+    assert "token-owner" not in answers[0].text
 
 
 def test_users_labels_and_limit(
@@ -317,7 +332,7 @@ def test_role_lost_during_request(
     response = client.request(method, path, content=body(), headers=SAME_SITE | {"Content-Type": kind})
     assert response.status_code == status
     assert everything(store) == [row]
-    assert "someone&#39;s" not in response.text and "datalist" not in response.text
+    assert "someone&#39;s" not in response.text and "token-owner" not in response.text
     assert VISITOR not in [each.email for each in store.accounts.listed()]
 
 

@@ -3421,13 +3421,13 @@ The **users page** (P-23, P-72; `browl.users_page`, `admin/users`) delivers A-7 
   - The page shows the token once, to the admin, saying whose it is. browl sends no email, so the admin passes it on.
 - **One page serves everyone.** A user sees only their own tokens, with who issued each if someone else did. An admin
   sees everyone's in one table, whose Owner column says "You", the owner's address, or "Service token", and who issued
-  it if that's not the owner. They choose what a new one is to be, and for a user's, give the address: a plain field
-  that suggests the users (a `datalist`), which needs no JS and stays short however many there are. An address given
-  with another choice is refused, so a token meant for someone else isn't made the admin's own. The page's guard admits
-  every user, so what only an admin may do there is checked in `TokenStore`, in the write's transaction; creating is
-  refused with 403, revoking as above. What the page lists goes by the role read with the tokens, not the one the
-  request arrived with. The table is served newest first; a click on a column's header sorts it by that column, and
-  another reverses it (`static/sort.js`), but not on a phone, where the table has no headers.
+  it if that's not the owner. They choose whose a new one is to be, and for a user's, which user, in a field under that
+  choice that shows only while it's chosen. It offers the users who aren't admins and takes nothing else: a drop-down,
+  which with JS is a combobox that typing filters (`static/user-picker.js`). A user sent with another choice is ignored.
+  The page's guard admits every user, so what only an admin may do there is checked in `TokenStore`, in the write's
+  transaction; creating is refused with 403, revoking as above. What the page lists goes by the role read with the
+  tokens, not the one the request arrived with. The table is served newest first; a click on a column's header sorts it
+  by that column, and another reverses it (`static/sort.js`), but not on a phone, where the table has no headers.
 - **Labels.** Every token has a label, and no two tokens of one owner have the same one, nor do two service tokens,
   whoever issued them. Creating a duplicate is refused with a message (409); a revoked token's label can be used again.
   The table enforces it, with two unique indexes: on owner and label, and on label alone where there's no owner, as
