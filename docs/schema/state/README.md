@@ -4,17 +4,17 @@
 
 The schema of the SQLite database browl calls `state`, which holds the app's own persistent state. These pages are generated from the code by [tbls](https://github.com/k1LoW/tbls) (`make schema-docs`; overview in [docs/SCHEMA.md](../../SCHEMA.md)): edit `.tbls/state.yml`, not them.  
   
-browl keeps this SQLite file, `DATA_DIR/state.sqlite3`, for the load job's state (stage, generation numbers, errors), shared by all the app's workers, the admins added in the UI, when accounts signed out, and the JSON API's tokens. It's authoritative and persistent, and migrates forward from its recorded version when browl starts ([DESIGN.md 2.4](../../DESIGN.md#24-load-pipeline)).  
+browl keeps this SQLite file, `DATA_DIR/state.sqlite3`, for the load job's state (stage, generation numbers, errors), shared by all the app's workers, the users added in the UI and their roles, when accounts signed out, and the JSON API's tokens. It's authoritative and persistent, and migrates forward from its recorded version when browl starts ([DESIGN.md 2.4](../../DESIGN.md#24-load-pipeline)).  
 
 
 ## Tables
 
-| Name                      | Columns | Comment                                                                                                                                                                                                                   | Type  |
-| ------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| [job](job.md)             | 23      | The latest load job (browl.jobs.JobState), at most one row: each job replaces the previous one's. Times are ISO 8601 with a time zone.                                                                                    | table |
-| [admin](admin.md)         | 4       | Admins added in the UI (DESIGN.md 2.11): a signed-in user whose verified email is here, or in SEED_ADMINS, is an admin. It's managed on the admins page.                                                                  | table |
-| [sign_out](sign_out.md)   | 2       | When each account last signed out (DESIGN.md 2.11), admin or not: a session for that email that started at or before then is refused, so signing out ends the account's sessions on every device.                         | table |
-| [api_token](api_token.md) | 6       | The JSON API's tokens (DESIGN.md 2.11, P-33), managed on the admin pages' API tokens page: a request's token is valid while its row is here and its owner is an admin. Only each token's digest is kept, never the token. | table |
+| Name                      | Columns | Comment                                                                                                                                                                                                                                                        | Type  |
+| ------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| [job](job.md)             | 23      | The latest load job (browl.jobs.JobState), at most one row: each job replaces the previous one's. Times are ISO 8601 with a time zone.                                                                                                                         | table |
+| [sign_out](sign_out.md)   | 2       | When each account last signed out (DESIGN.md 2.11), whatever its role: a session for that email that started at or before then is refused, so signing out ends the account's sessions on every device.                                                         | table |
+| [account](account.md)     | 5       | Users added in the UI (DESIGN.md 2.11), admins or not: a signed-in user whose verified email is here has its role, unless it's in SEED_ADMINS, which makes it an admin's. It's managed on the users page.                                                      | table |
+| [api_token](api_token.md) | 8       | The JSON API's tokens (DESIGN.md 2.11, P-33, P-72), managed on the API tokens page: a request's token is valid while its row is here and its owner has a role, or it's a service token, which has no owner. Only each token's digest is kept, never the token. | table |
 
 ## Relations
 
@@ -47,20 +47,23 @@ erDiagram
   TEXT sha256
   INTEGER single_gzip_member
 }
-"admin" {
-  TEXT email PK
-  TEXT display_email
-  TEXT added_at
-  TEXT added_by
-}
 "sign_out" {
   TEXT email PK
   TEXT signed_out_at
+}
+"account" {
+  TEXT email PK
+  TEXT display_email
+  TEXT role
+  TEXT added_at
+  TEXT added_by
 }
 "api_token" {
   INTEGER id
   TEXT digest
   TEXT owner
+  TEXT issuer
+  TEXT type
   TEXT label
   TEXT created_at
   TEXT last_used_at

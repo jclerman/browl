@@ -1,7 +1,9 @@
 """Tests for the page cache (DESIGN.md §2.10): its key, what it keeps and doesn't, eviction, and clearing."""
 
 import dataclasses
+import re
 from collections.abc import AsyncIterator, Callable, Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -14,7 +16,7 @@ import browl.usage_tab
 from browl.auth import SESSION_COOKIE
 from browl.axioms import Fragment
 from browl.caches import CacheInfo
-from browl.enums import AnnotationsLeftOut, EntityType
+from browl.enums import AnnotationsLeftOut, EntityType, Role
 from browl.fuseki import FusekiClient, SparqlError
 from browl.jobs import JobState
 from browl.lookup import POLL_ID
@@ -24,7 +26,7 @@ from browl.pages import NO_LINK, PANEL_HEADERS, OntologyLink, PageFrame
 from browl.rdf import IRI
 from browl.render import NoWorkerError
 from browl.usage_tab import PageNotFoundError, UsageTab
-from tests.helpers import AUTH_ON, SEED_ADMIN, TestClient, make_app, session_cookie
+from tests.helpers import AUTH_ON, LOADED_AT, SEED_ADMIN, TestClient, make_app, session_cookie
 from tests.test_lookup import ENTITIES, iri_link, run
 
 pytestmark = pytest.mark.usefixtures("data_dir")
@@ -131,22 +133,40 @@ def test_key_parts(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_roles(data_dir: Path) -> None:
-    """Check that the signed-out, a signed-in user and an admin each get their own entry, with their own frame."""
+    """Check that the signed-out, an account with no role, a user and an admin each get their own entry and frame."""
     app = make_app(settings=AUTH_ON | {"PAGE_CACHE_SIZE": 10})
     with TestClient(app) as client:
         run(client, app)
+        app.state.accounts.add("user@example.org", Role.USER, SEED_ADMIN, datetime.now(UTC))
         pages = {}
-        for email in (None, "someone@example.org", SEED_ADMIN):
+        for email in (None, "someone@example.org", "user@example.org", SEED_ADMIN):
             client.cookies.clear()
             if email is not None:
                 client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, email))
             pages[email] = client.get(ENTITY).text
             assert client.get(ENTITY).text == pages[email]
-        assert info(client) == CacheInfo(hits=3, misses=3, maxsize=10, currsize=3)
-    signed_out, user, admin = pages.values()
-    assert "Admin sign-in" in signed_out and "Sign out" not in signed_out
-    assert "Sign out" in user and 'class="admin-link"' not in user
-    assert "Sign out" in admin and 'class="admin-link"' in admin
+        assert info(client) == CacheInfo(hits=4, misses=4, maxsize=10, currsize=4)
+    admin_link, tokens_link = (
+        '<a href="/_browl/admin/upload">Admin</a>',
+        '<a href="/_browl/admin/tokens">API tokens</a>',
+    )
+    # Each frame's "Sign out", "Sign in", admin and tokens links.
+    parts = ("Sign out", ">Sign in</a>", admin_link, tokens_link)
+    assert [[part in page for part in parts] for page in pages.values()] == [
+        [False, True, False, False],
+        [True, False, False, False],
+        [True, False, False, True],
+        [True, False, True, False],
+    ]
+
+
+def test_times(client: TestClient) -> None:
+    """Check that a cached page holds its times in UTC, not in one visitor's time zone (P-72)."""
+    first = client.get("/onto")
+    again = client.get("/onto")
+    assert info(client).hits == 1
+    assert first.text == again.text
+    assert re.findall(r"<time [^>]*>([^<]*)</time>", again.text) == [f"{LOADED_AT:%Y-%m-%d %H:%M} UTC"]
 
 
 def test_generation(client: TestClient, app: FastAPI, overviews: list[str]) -> None:

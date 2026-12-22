@@ -65,7 +65,7 @@ from browl.derived import DerivedReader
 from browl.enums import EntityType, Reasoner
 from browl.fuseki import END_VARIABLE, NTRIPLES, SPARQL_QUERY, TSV, UNION_GRAPHS, FusekiClient, SelectResult
 from browl.imports import OWL_IMPORTS
-from browl.jobs import JobContext, StageFunction
+from browl.jobs import MIGRATIONS, STATE_DB, JobContext, StageFunction
 from browl.jobtypes import ImportResult
 from browl.loading import dataset_name
 from browl.names import curie_prefixes, name_property_iris
@@ -252,6 +252,21 @@ def session_cookie(data_dir: Path, email: str, signed_in_at: bool = True) -> str
         session[auth._SESSION_SIGNED_IN_AT] = datetime.now(UTC).isoformat()
     signer = itsdangerous.TimestampSigner(auth.session_key(data_dir))
     return signer.sign(base64.b64encode(json.dumps(session).encode())).decode()
+
+
+def sign_in_as(client: TestClient, data_dir: Path, email: str) -> None:
+    """Give a client a session signed in as an email address (`session_cookie`)."""
+    client.cookies.set(auth.SESSION_COOKIE, session_cookie(data_dir, email))
+
+
+def state_at_version(data_dir: Path, version: int, script: str = "") -> Path:
+    """Create the persistent database as it was at a schema version, run a script on it, and return its path."""
+    path = data_dir / STATE_DB
+    with contextlib.closing(sqlite3.connect(path)) as connection:
+        connection.executescript(
+            f"BEGIN;\n{';'.join(MIGRATIONS[:version])}\nPRAGMA user_version = {version};\n{script}\nCOMMIT;"
+        )
+    return path
 
 
 class StaticServer:

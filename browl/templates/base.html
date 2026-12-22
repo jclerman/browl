@@ -20,6 +20,7 @@
   <script src="{{ static_url('links.js') }}" defer></script>
   <script src="{{ static_url('tabs.js') }}" defer></script>
   <script src="{{ static_url('tree.js') }}" defer></script>
+  <script src="{{ static_url('times.js') }}" defer></script>
   {% if hash_script is defined and hash_script %}
   <script src="{{ static_url('hash.js') }}" data-lookup="{{ hash_script.lookup }}"
           data-path="{{ hash_script.path }}" data-prefix-only="{{ hash_script.prefix_only }}"
@@ -79,8 +80,9 @@
           {% for link, label, current in frame.browse %}
           <li><a href="{{ link }}"{% if current %} aria-current="page"{% endif %}>{{ label }}</a></li>
           {% endfor %}
-          {% if frame.is_admin %}
-          <li class="admin-link"><a href="{{ frame.admin }}">Admin</a></li>
+          {% if frame.role_link is not none %}
+          {% set link, label, current = frame.role_link %}
+          <li class="role-link"><a href="{{ link }}"{% if current %} aria-current="page"{% endif %}>{{ label }}</a></li>
           {% endif %}
         </ul>
       </details>
@@ -115,7 +117,7 @@
           <form class="sign-out" method="post" action="{{ frame.sign_out }}"><button type="submit">Sign out</button>
           </form>
           {% elif not frame.is_admin %}
-          <a class="sign-in" href="{{ frame.sign_in }}">Admin sign-in</a>
+          <a class="sign-in" href="{{ frame.sign_in }}">Sign in</a>
           {% endif %}
         </div>
         {# The wordmark in each theme's colors, the stylesheet showing the page's: in an `<img>`, WebKit draws an SVG

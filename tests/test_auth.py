@@ -1,9 +1,8 @@
 """Tests for admin sign-in and the admin routes' protection (P-22; A-1, O-6, O-7; DESIGN.md §2.11)."""
 
-import importlib
 import logging
 import os
-import pkgutil
+import re
 import sqlite3
 import time
 from collections.abc import Iterator, Mapping
@@ -14,15 +13,15 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx2
 import pytest
-from fastapi import APIRouter, FastAPI
-from fastapi.routing import APIRoute
+from fastapi import FastAPI
+from fastapi.routing import iter_route_contexts
 from joserfc import jwt
 from joserfc.jwk import RSAKey
+from starlette.routing import Mount
 
-import browl
 import browl.auth
-from browl import auth
-from browl.admins import AdminStore
+from browl.accounts import AccountStore
+from browl.api_tokens import TokenStore, new_token
 from browl.auth import (
     GOOGLE_METADATA_URL,
     SESSION_COOKIE,
@@ -33,7 +32,7 @@ from browl.auth import (
     safe_next,
     session_key,
 )
-from browl.enums import EntityType, JobStage
+from browl.enums import EntityType, JobStage, Role, TokenType
 from browl.jobs import STATE_DB
 from tests.helpers import AUTH_ON, TestClient, derived_stage, make_app, session_cookie
 
@@ -46,9 +45,11 @@ CALLBACK = "/_browl/admin/oidc-callback"
 SIGN_OUT = "/_browl/admin/sign-out"
 UPLOAD = "/_browl/admin/upload"
 STATUS = "/_browl/admin/status"
+TOKENS = "/_browl/admin/tokens"
 SEED = "seed@example.org"
 VISITOR = "visitor@example.org"
-ADMIN_LINK = 'class="admin-link"'
+ADMIN_LINK = f'<li class="role-link"><a href="{UPLOAD}"'
+TOKENS_LINK = f'<li class="role-link"><a href="{TOKENS}"'
 PUBLIC_PAGES = ["/onto", "/_browl/tree/classes", "/_browl/search"]
 """The ontology's home page, a tree page, and the search page, all served once the fixtures' job has run."""
 
@@ -166,9 +167,9 @@ def sign_in(client: TestClient, google: FakeGoogle, email: str = SEED, **params:
     return client.get(CALLBACK, params={"code": "the-code", "state": query["state"]})
 
 
-def add_admin(data_dir: Path, email: str) -> None:
-    """Add an admin to the `admin` table, as the admins page does."""
-    AdminStore(data_dir / STATE_DB).add(email, None, datetime.now(UTC))
+def add_account(data_dir: Path, email: str, role: Role = Role.ADMIN) -> None:
+    """Add an account with a role to the `account` table, as the users page does with sign-in off."""
+    AccountStore(data_dir / STATE_DB, [], auth_disabled=True).add(email, role, None, datetime.now(UTC))
 
 
 @pytest.mark.parametrize(
@@ -201,7 +202,7 @@ def test_admin_post_and_poll_need_sign_in(client: TestClient) -> None:
 
 
 def test_public_pages_need_no_sign_in(client: TestClient) -> None:
-    """Check that only admin routes need sign-in: the other pages and routes are served, with "Admin sign-in" (A-1)."""
+    """Check that only admin routes need sign-in: the other pages and routes are served, with "Sign in" (A-1)."""
     for path in [*PUBLIC_PAGES, "/_browl/health"]:
         response = client.get(path)
         assert response.status_code == 200, path
@@ -213,7 +214,7 @@ def test_public_pages_signed_in(
     client: TestClient, google: FakeGoogle, data_dir: Path, email: str, admin: bool
 ) -> None:
     """Check that a signed-in user's public pages have "Sign out", and an admin's the admin link (A-1)."""
-    add_admin(data_dir, "listed@example.org")
+    add_account(data_dir, "listed@example.org")
     sign_in(client, google, email)
     for path in PUBLIC_PAGES:
         page = client.get(path)
@@ -242,18 +243,18 @@ def test_sign_in_seed_admin(client: TestClient, google: FakeGoogle) -> None:
 
 
 def test_sign_in_table_admin(client: TestClient, google: FakeGoogle, data_dir: Path) -> None:
-    """Check that an admin in the `admin` table is let in, and refused as soon as they're removed."""
-    add_admin(data_dir, "listed@example.org")
+    """Check that an admin in the `account` table is let in, and refused as soon as they're removed."""
+    add_account(data_dir, "listed@example.org")
     assert sign_in(client, google, "listed@example.org").headers["Location"] == UPLOAD
     assert client.get(UPLOAD).status_code == 200
     with closing(sqlite3.connect(data_dir / STATE_DB)) as connection, connection:
-        connection.execute("DELETE FROM admin")
+        connection.execute("DELETE FROM account")
     assert client.get(UPLOAD).status_code == 403
 
 
 def test_sign_in_gmail_dots(client: TestClient, google: FakeGoogle, data_dir: Path) -> None:
     """Check that a Gmail admin is let in when Google gives their address with other dots or case (P-23)."""
-    add_admin(data_dir, "jdoe@gmail.com")
+    add_account(data_dir, "jdoe@gmail.com")
     assert sign_in(client, google, "J.Doe@Gmail.com").headers["Location"] == UPLOAD
     assert client.get(UPLOAD).status_code == 200
 
@@ -271,8 +272,8 @@ def test_not_admin(client: TestClient, google: FakeGoogle) -> None:
     assert VISITOR in page.text
     assert ADMIN_LINK not in page.text
     assert f'action="{SIGN_OUT}"' in page.text
-    assert f'<a href="{SIGN_IN}">Sign in</a> with another account' in page.text
-    start_sign_in(client, google)  # 302 to Google
+    assert f'<a href="{SIGN_IN}?switch=1">Sign in</a> with another account' in page.text
+    start_sign_in(client, google, switch="1")  # 302 to Google
     poll = client.get(STATUS, headers={"HX-Request": "true"})
     assert poll.status_code == 403
     assert poll.headers["HX-Refresh"] == "true"
@@ -422,22 +423,22 @@ def test_session_without_sign_in_time(client: TestClient, data_dir: Path) -> Non
 def test_admins_unreadable(
     client: TestClient, google: FakeGoogle, data_dir: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Check that if the admins can't be read, pages are still served, and the user counts as not an admin (S2)."""
+    """Check that if the admins can't be read, pages are still served, and the user counts as having no role (S2)."""
     sign_in(client, google)
     with closing(sqlite3.connect(data_dir / STATE_DB)) as connection, connection:
-        connection.execute("DROP TABLE admin")
+        connection.execute("DROP TABLE sign_out")
     with caplog.at_level(logging.ERROR, logger="browl.auth"):
         page = client.get("/onto")
         assert page.status_code == 200
         assert ADMIN_LINK not in page.text
         assert f'action="{SIGN_OUT}"' in page.text
         assert client.get(UPLOAD).status_code == 403
-    assert "Couldn't read the admins" in caplog.text
+    assert "Couldn't read the accounts" in caplog.text
 
 
-def test_admin_store_missing_file(tmp_path: Path) -> None:
+def test_account_store_missing_file(tmp_path: Path) -> None:
     """Check that the store doesn't create a missing database, which would hide that it's gone (S2)."""
-    store = AdminStore(tmp_path / STATE_DB)
+    store = AccountStore(tmp_path / STATE_DB, [])
     with pytest.raises(sqlite3.OperationalError):
         store.account(SEED)
     with pytest.raises(sqlite3.OperationalError):
@@ -524,31 +525,229 @@ def test_callback_url_from_base_url(data_dir: Path) -> None:
     assert callback_url(app) == "https://example.org/onto/_site/admin/oidc-callback"
 
 
-def test_every_admin_route_protected(client: TestClient, google: FakeGoogle) -> None:
-    """Check that every route under the admin prefix, but signing in and out, needs an admin (S8)."""
-    # Every module's routers, as FastAPI doesn't list an app's included routes; each is included under the prefix.
-    routers = [
-        router
-        for info in pkgutil.walk_packages(browl.__path__, "browl.")
-        for router in vars(importlib.import_module(info.name)).values()
-        if isinstance(router, APIRouter) and router is not auth.router
-    ]
-    admin = sorted(
-        {
-            (method, f"/_browl{route.path}")
-            for router in routers
-            for route in router.routes
-            if isinstance(route, APIRoute) and route.path.startswith("/admin/")
-            for method in route.methods or ()
-        }
-    )
-    assert len(admin) >= 6  # upload (GET and POST), status, docs, its OAuth2 redirect, openapi.json
-    assert ("GET", "/_browl/admin/docs/oauth2-redirect") in admin
-    for method, path in admin:
-        assert client.request(method, path).status_code == (303 if method == "GET" else 401), (method, path)
-    sign_in(client, google, VISITOR)
-    for method, path in admin:
-        assert client.request(method, path).status_code == 403, (method, path)
+OPEN_ROUTES = {
+    ("GET", "/_browl/health"),
+    ("GET", SIGN_IN),
+    ("GET", CALLBACK),
+    ("POST", SIGN_OUT),
+    ("GET", "/_browl/api/v1/info"),
+    ("GET", "/_browl/api/v1/ontology"),
+    ("GET", "/_browl/api/v1/docs"),
+    ("GET", "/_browl/api/v1/openapi.json"),
+    ("GET", "/_browl/download/{version}"),
+    ("GET", "/_browl/download/{version}.gz"),
+    ("GET", "/_browl/rdf"),
+    ("GET", "/_browl/iri"),
+    ("GET", "/_browl/hash"),
+    ("GET", "/_browl/usage-count"),
+    ("GET", "/_browl/tree/{slug}"),
+    ("GET", "/_browl/search"),
+    ("GET", "/_browl/individuals"),
+    ("GET", "/_browl/load-progress"),
+    ("GET", "/{_}"),
+}
+"""The routes anyone may use, by method and path; a HEAD is its GET's. The static files, a mount, aren't routes."""
+
+API_ROUTES = {
+    ("GET", "/_browl/api/v1/entity"),
+    ("GET", "/_browl/api/v1/entity/annotations"),
+    ("GET", "/_browl/api/v1/entity/axioms"),
+    ("GET", "/_browl/api/v1/entity/parents"),
+    ("GET", "/_browl/api/v1/entity/children"),
+    ("GET", "/_browl/api/v1/entity/usage"),
+    ("GET", "/_browl/api/v1/tree/{hierarchy}/roots"),
+    ("GET", "/_browl/api/v1/class/individuals"),
+    ("GET", "/_browl/api/v1/individual/types"),
+    ("GET", "/_browl/api/v1/individuals"),
+    ("GET", "/_browl/api/v1/search"),
+}
+"""The API's routes marked API in DESIGN.md §2.13, for users who aren't admins too, by session or token."""
+
+USER_PAGES = {("GET", TOKENS), ("POST", TOKENS), ("POST", f"{TOKENS}/revoke")}
+"""The pages users who aren't admins may use too, signed in; `test_api_users.py` checks what they're refused there."""
+
+
+def test_every_route_access(client: TestClient, google: FakeGoogle, data_dir: Path) -> None:
+    """Check who may use every route of the app: anyone, users, or, unless listed above, only admins (S8, P-72).
+
+    So a new route fails until it's either guarded for admins or listed here as open, and to whom.
+    """
+    add_account(data_dir, "user@example.org", Role.USER)
+    store: TokenStore = client.app.state.api_tokens
+    now = datetime.now(UTC)
+    tokens = {
+        "user's": store.create("user@example.org", "walk", TokenType.READ_ONLY, now)[0],
+        "admin's, read-only": store.create(SEED, "walk", TokenType.READ_ONLY, now)[0],
+        "service's": store.issue(SEED, "walk", now)[0],
+    }
+    routes = {
+        (method, context.path_format)
+        for context in iter_route_contexts(client.app.routes)
+        if context.path_format is not None
+        for method in context.methods or ()
+    }
+    assert routes >= OPEN_ROUTES | API_ROUTES | USER_PAGES  # so none is listed that isn't there
+    mounts = [route.path for route in client.app.routes if isinstance(route, Mount)]
+    assert mounts == ["/_browl/static"]  # an app mounted has routes that the walk doesn't see
+    assert {("POST", UPLOAD), ("GET", "/_browl/admin/docs/oauth2-redirect")} < routes
+
+    def refusal(method: str, path: str, email: str | None = None, token: str | None = None) -> int | None:
+        """Return the status that refuses a request for want of access, 401 for a redirect to sign in; None if none."""
+        client.cookies.clear()
+        if email is not None:
+            client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, email))
+        response = client.request(
+            method,
+            path.format(version="served", hierarchy="classes", slug="classes", _="onto"),
+            headers={} if token is None else {"Authorization": f"Bearer {token}"},
+        )
+        if response.status_code == 303 and response.headers["Location"].startswith(f"{SIGN_IN}?next="):
+            return 401
+        return response.status_code if response.status_code in (401, 403) else None
+
+    for method, path in sorted(routes):
+        route = (method, path)
+        listed = ("GET", path) if method == "HEAD" else route
+        is_open = listed in OPEN_ROUTES
+        assert refusal(*route) == (None if is_open else 401), route
+        assert refusal(*route, email=VISITOR) == (None if is_open else 403), route
+        for_users = is_open or listed in API_ROUTES | USER_PAGES
+        assert refusal(*route, email="user@example.org") == (None if for_users else 403), route
+        assert refusal(*route, email=SEED) is None, route
+        for whose, token in tokens.items():
+            by_token = is_open or listed in API_ROUTES  # the pages take no token
+            assert refusal(*route, token=token) == (None if by_token else 403), (*route, whose)
+        assert refusal(*route, token=new_token()) == (None if is_open else 401), route
+
+
+def test_admin_token_on_pages(client: TestClient) -> None:
+    """Check that the pages take no API token, not even a read/write one, and say so in JSON."""
+    token, _ = client.app.state.api_tokens.create(SEED, "laptop", TokenType.READ_WRITE, datetime.now(UTC))
+    response = client.get(UPLOAD, headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 403
+    assert "API tokens work only on the API" in response.json()["detail"]
+    assert response.headers["Cache-Control"] == "no-store"
+    response = client.get(UPLOAD, headers={"Authorization": f"Bearer {new_token()}"})
+    assert (response.status_code, response.headers["Cache-Control"]) == (401, "no-store")
+    assert client.get("/_browl/api/v1/caches", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+
+
+def test_user_sign_in(client: TestClient, google: FakeGoogle, data_dir: Path) -> None:
+    """Check that a user's sign-in leads to the home page, with no admin links there or elsewhere (U-59)."""
+    add_account(data_dir, "user@example.org", Role.USER)
+    assert sign_in(client, google, "user@example.org").headers["Location"] == "/onto"
+    for path in [TOKENS, *PUBLIC_PAGES]:
+        page = client.get(path)
+        assert page.status_code == 200, path
+        assert TOKENS_LINK in page.text
+        links = set(re.findall(r'(?:href|action)="(/_browl/admin/[^"]*)"', page.text))
+        assert links == {TOKENS, SIGN_OUT} | ({f"{TOKENS}/revoke"} & links), path
+    page = client.get(UPLOAD)
+    assert page.status_code == 403
+    assert "user@example.org, which isn&#39;t an admin&#39;s account." in page.text
+
+
+@pytest.mark.parametrize(
+    ("role", "referer", "location"),
+    [
+        (Role.USER, "http://example.org/other.org/y?tab=usage", "/other.org/y?tab=usage"),
+        (Role.USER, "http://example.org/%C3%A9?q=a%26b", "/%C3%A9?q=a%26b"),
+        (Role.USER, "http://example.org", "/"),
+        (Role.USER, None, "/onto"),
+        (Role.USER, "not a URL", "/onto"),
+        (Role.USER, "https://example.org/other.org/y", "/onto"),  # another scheme, port or host: another site
+        (Role.USER, "http://example.org:8001/other.org/y", "/onto"),
+        (Role.USER, "http://evil.example/other.org/y", "/onto"),
+        (Role.USER, "http://example.org//evil.example/", "/onto"),
+        (Role.USER, f"http://example.org{UPLOAD}", "/onto"),  # its refusal: they'd only be refused again
+        (Role.USER, f"http://example.org/{'a' * 5000}", "/onto"),
+        (Role.ADMIN, "http://example.org/other.org/y", UPLOAD),
+        (None, "http://example.org/other.org/y", TOKENS),  # which says they have no access
+    ],
+)
+def test_sign_in_returns(
+    client: TestClient, google: FakeGoogle, data_dir: Path, role: Role | None, referer: str | None, location: str
+) -> None:
+    """Check that a user returns to the page they signed in from, if it's this site's; others go where they start."""
+    if role is not None:
+        add_account(data_dir, "someone@example.org", role)
+    if referer is not None:
+        client.headers["Referer"] = referer
+    assert sign_in(client, google, "someone@example.org").headers["Location"] == location
+
+
+def test_next_before_page(client: TestClient, google: FakeGoogle, data_dir: Path) -> None:
+    """Check that a user sent to sign in by a page that needs it goes on to it, not to the page they came from."""
+    add_account(data_dir, "user@example.org", Role.USER)
+    client.headers["Referer"] = "http://example.org/onto"
+    assert sign_in(client, google, "user@example.org", next=TOKENS).headers["Location"] == TOKENS
+
+
+def test_role_link_current(client: TestClient, google: FakeGoogle, data_dir: Path) -> None:
+    """Check that the bar marks its "Admin" link on every admin page, and "API tokens" on a user's, and nowhere else."""
+    add_account(data_dir, "user@example.org", Role.USER)
+    current = re.compile(r'<li class="role-link"><a href="[^"]*" aria-current="page">([^<]*)</a>')
+    named = re.compile(r'<span class="current-browse">: ([^<]*)</span>')  # by the menu's button, on narrow screens
+    pages = [UPLOAD, "/_browl/admin/status", "/_browl/admin/users", TOKENS]
+    marked = {SEED: {path: ["Admin"] for path in pages}, "user@example.org": {TOKENS: ["API tokens"], UPLOAD: []}}
+    for email, expected in marked.items():
+        client.cookies.clear()
+        client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, email))
+        for path, labels in (expected | {"/onto": [], "/_browl/search": []}).items():
+            text = client.get(path).text
+            assert (current.findall(text), named.findall(text)) == (labels, labels), (email, path)
+        assert not current.search(client.get("/_browl/tree/classes").text)
+
+
+def test_signed_in_user_skips_google(client: TestClient, google: FakeGoogle, data_dir: Path) -> None:
+    """Check that a user already signed in goes on from sign-in, or the callback of an older one, as an admin does."""
+    add_account(data_dir, "user@example.org", Role.USER)
+    first = start_sign_in(client, google)
+    sign_in(client, google, "user@example.org")
+    assert client.get(SIGN_IN).headers["Location"] == "/onto"
+    assert client.get(SIGN_IN, params={"next": "/onto"}).headers["Location"] == "/onto"
+    response = client.get(CALLBACK, params={"code": "c", "state": first["state"]})
+    assert (response.status_code, response.headers["Location"]) == (303, "/onto")
+    assert len(google.token_requests) == 1
+
+
+def test_switch_account(client: TestClient, google: FakeGoogle, data_dir: Path) -> None:
+    """Check that a user refused an admin page can sign in with another account, which takes the place of theirs."""
+    add_account(data_dir, "user@example.org", Role.USER)
+    sign_in(client, google, "user@example.org")
+    assert f'<a href="{SIGN_IN}?switch=1">Sign in</a> with another account' in client.get(UPLOAD).text
+    assert sign_in(client, google, SEED, switch="1").headers["Location"] == UPLOAD
+    assert client.get(UPLOAD).status_code == 200
+
+
+def test_switch_used_once(client: TestClient, google: FakeGoogle) -> None:
+    """Check that after a switch of accounts fails, a callback goes on as the account signed in, as without a switch."""
+    sign_in(client, google)
+    start_sign_in(client, google, switch="1")
+    assert client.get(CALLBACK, params={"error": "access_denied"}).status_code == 400
+    response = client.get(CALLBACK)
+    assert (response.status_code, response.headers["Location"]) == (303, UPLOAD)
+
+
+def test_sign_in_accounts_unreadable(
+    client: TestClient, google: FakeGoogle, data_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Check that someone who signs in when the accounts can't be read counts as having no role, and it's logged."""
+    query = start_sign_in(client, google)
+    with closing(sqlite3.connect(data_dir / STATE_DB)) as connection, connection:
+        connection.execute("DROP TABLE account")
+        connection.execute("DROP TABLE sign_out")
+    response = client.get(CALLBACK, params={"code": "the-code", "state": query["state"]})
+    assert (response.status_code, response.headers["Location"]) == (303, TOKENS)
+    assert "Couldn't read the accounts" in caplog.text
+
+
+def test_sign_in_no_role(client: TestClient, google: FakeGoogle) -> None:
+    """Check that someone with no role who signs in is told so, and how to get one."""
+    assert sign_in(client, google, VISITOR).headers["Location"] == TOKENS
+    page = client.get(TOKENS)
+    assert page.status_code == 403
+    assert f"{VISITOR}, which hasn&#39;t been given access. An admin can add it" in page.text
 
 
 def test_under_root_path(data_dir: Path, google: FakeGoogle) -> None:
@@ -567,10 +766,19 @@ def test_under_root_path(data_dir: Path, google: FakeGoogle) -> None:
         assert response.headers["Location"] == "/root/_site/admin/status"
         page = client.get("/root/_site/admin/upload").text
         assert 'action="/root/_site/admin/sign-out"' in page
-        assert '<a href="/root/_site/admin/upload">Admin</a>' in page
+        assert '<a href="/root/_site/admin/upload" aria-current="page">Admin</a>' in page
         # No ontology is loaded, so it has no home page: sign-out goes to the search page.
         assert client.post("/root/_site/admin/sign-out").headers["Location"] == "/root/_site/search"
         assert 'href="/root/_site/admin/sign-in"' in client.get("/root/_site/search").text
+        add_account(data_dir, "user@example.org", Role.USER)
+        for page_url, returned in (("/root/other", "/root/other"), ("/rooted", "/root/_site/search")):
+            headers = {"Referer": f"http://example.org{page_url}"}
+            location = urlsplit(client.get("/root/_site/admin/sign-in", headers=headers).headers["Location"])
+            query = {name: values[0] for name, values in parse_qs(location.query).items()}
+            google.nonce, google.email = query["nonce"], "user@example.org"
+            response = client.get("/root/_site/admin/oidc-callback", params={"code": "c", "state": query["state"]})
+            assert response.headers["Location"] == returned
+            client.cookies.clear()
 
 
 def test_auth_disabled(data_dir: Path) -> None:
@@ -581,8 +789,8 @@ def test_auth_disabled(data_dir: Path) -> None:
         assert client.get(SIGN_IN, params={"next": STATUS}).headers["Location"] == STATUS
         assert client.get(CALLBACK).headers["Location"] == UPLOAD
         page = client.get("/_browl/search").text
-        assert 'class="admin-link"' in page
-        assert "Admin sign-in" not in page
+        assert ADMIN_LINK in page
+        assert SIGN_IN not in page
         assert "Sign out" not in page
 
 

@@ -10,6 +10,32 @@ described there by its docstring, so write that for the API's users, or annotate
 from enum import IntEnum, StrEnum
 
 
+class Role(StrEnum):
+    """What a signed-in account may do on the site, as `account.role` stores it (DESIGN.md §2.11).
+
+    An account with no role may do what anyone may; an admin may do all a user may.
+
+    Attributes:
+        USER: Use the API's read-only routes, and manage its own API tokens: the "API user" of DESIGN.md §1.1.
+        ADMIN: Everything.
+    """
+
+    USER = "user"
+    ADMIN = "admin"
+
+
+class TokenType(StrEnum):
+    """What an API token lets a request do at most, as `api_token.type` stores it; its owner's role limits it too.
+
+    Attributes:
+        READ_ONLY: Use the API's read-only routes, as a user may.
+        READ_WRITE: Use its admin routes too. Only an admin may own one.
+    """
+
+    READ_ONLY = "read-only"
+    READ_WRITE = "read-write"
+
+
 class Reasoner(StrEnum):
     """The reasoner an admin chooses for a load job; `none` skips the reasoning stage."""
 

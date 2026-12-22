@@ -2,6 +2,7 @@
 {% from "annotations.html" import annotation_list %}
 {% from "fold.html" import list_fold %}
 {% from "links.html" import web_iri %}
+{% from "times.html" import time_element %}
 {% block title %}{{ name | isolate }}{% endblock %}
 {# The ontology is the page's subject, so its title isn't repeated. #}
 {% block title_suffix %} · {{ frame.site_name }}{% endblock %}
@@ -69,7 +70,7 @@
     <dt>Reasoner</dt>
     <dd>{{ reasoners[meta.reasoner] }}</dd>
     <dt>Loaded</dt>
-    <dd><time datetime="{{ meta.loaded_at.isoformat() }}">{{ meta.loaded_at.strftime("%Y-%m-%d %H:%M UTC") }}</time></dd>
+    <dd>{{ time_element(meta.loaded_at) }}</dd>
     <dt>Entities</dt>
     {% for url, tree in trees %}
     <dd><a href="{{ url }}">{{ tree.label }}</a>: {{ "{:,}".format(home.entity_counts.get(tree.hierarchy, 0)) }}</dd>

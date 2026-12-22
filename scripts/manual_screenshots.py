@@ -1,7 +1,7 @@
 """Take the manual's screenshots (docs/manual/screenshots/) from a running browl, signed in as a seed admin.
 
 Uploads the demo ontology, `browl/deploy/pets.ttl` (`browl demo`'s), with ELK, then captures the pages the manual
-shows, and creates two API tokens to show the API tokens page. Run it against a throwaway stack, never one serving a
+shows, and creates three API tokens to show the API tokens page. Run it against a throwaway stack, never one serving a
 real ontology, since it replaces the ontology and signs in without Google:
 
     BROWL_PORT=127.0.0.1:8765 docker compose -p browl-manual -f docker-compose.yml -f override.yml up -d --build --wait
@@ -45,8 +45,9 @@ API_ENTITY = "/_browl/api/v1/entity"
 """The operation open in the API docs' screenshot."""
 API_DOCS_VIEWPORT: ViewportSize = {"width": 1280, "height": 1170}
 """Taller than `VIEWPORT`, so the API docs' screenshot shows the open operation's parameter under the docs' title."""
-TOKEN_LABELS = ("notebook", "ci")
-"""The API tokens the script creates, the first shown as just created, then both listed."""
+TOKENS = (("notebook", "Yours, read-only"), ("ci", "Yours, read/write"), ("indexer", "A service token"))
+"""The API tokens the script creates, each a label and a choice on the form: the first is shown as just created, then
+all are listed."""
 
 
 def shoot(page: Page, name: str, full_page: bool = False) -> None:
@@ -97,7 +98,7 @@ def main() -> None:
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
-        page = browser.new_page(viewport=VIEWPORT, color_scheme="light")
+        page = browser.new_page(viewport=VIEWPORT, color_scheme="light", timezone_id="UTC")
         page.context.add_cookies([{"name": SESSION_COOKIE, "value": session_cookie(key, args.admin), "url": base}])
 
         page.goto(f"{base}/_browl/admin/upload")
@@ -111,11 +112,12 @@ def main() -> None:
         shoot(page, "admin-status")
 
         page.goto(f"{base}/_browl/admin/tokens")
-        for label in TOKEN_LABELS:
+        for label, choice in TOKENS:
+            page.get_by_label(choice).check()
             page.get_by_label("Label").fill(label)
-            page.get_by_role("button", name="Create").click()
+            page.get_by_role("button", name="Create", exact=True).click()
             expect(page.locator(".new-token")).to_be_visible()
-            if label == TOKEN_LABELS[0]:
+            if label == TOKENS[0][0]:
                 shoot(page, "admin-tokens-created")
         page.goto(f"{base}/_browl/admin/tokens")
         shoot(page, "admin-tokens")

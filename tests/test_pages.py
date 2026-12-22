@@ -519,7 +519,8 @@ def test_status_running(client: TestClient, app: FastAPI) -> None:
     started = app.state.jobs.state.started_at
     html = fragment(client)
     assert "Running</span>" in html
-    assert f'Load 1 · started <time datetime="{started.isoformat()}">{started:%Y-%m-%d %H:%M:%S} UTC</time>' in html
+    shown = f"{started:%Y-%m-%d %H:%M:%S} UTC"
+    assert f'Load 1 · started <time datetime="{started.isoformat()}" data-time="seconds">{shown}</time>' in html
     assert "· running for " in html
     assert 'hx-get="/_browl/admin/status" hx-trigger="every 2s" hx-swap="outerHTML"' in html
     assert steps(html) == [

@@ -1,6 +1,7 @@
 {# The load job's status (A-5, A-6). While a job runs, or work after it in the background, it polls its route and
    replaces itself. #}
 {% from "_load_progress.html" import activity_panel, stepper %}
+{% from "times.html" import time_element %}
 <section id="job-status" class="job-status" aria-live="polite"
   {%- if job.running or background is not none %} hx-get="{{ url_for('job_status').path }}
   {%- if not job.running %}?{{ background_poll }}{% endif %}" hx-trigger="every {{ poll_s }}s" hx-swap="outerHTML"{% endif %}>
@@ -11,7 +12,7 @@
   <p class="job-summary">
     <span class="pill pill-{{ outcome }}">{{ outcome | capitalize }}</span>
     <span>Load {{ job.generation }} · started
-      <time datetime="{{ job.started_at.isoformat() }}">{{ job.started_at.strftime("%Y-%m-%d %H:%M:%S UTC") }}</time>
+      {{ time_element(job.started_at, seconds=True) }}
       · {% if job.running %}running for{% elif outcome == "failed" %}failed after{% else %}took{% endif %} {{ elapsed }}</span>
   </p>
   {{ stepper(steps) }}

@@ -20,8 +20,9 @@ import pytest
 from pydantic import ValidationError
 
 import browl.jobs
-from browl.admins import AdminStore
-from browl.enums import JobStage, Reasoner, SiteState
+from browl.accounts import AccountStore
+from browl.api_tokens import TokenStore
+from browl.enums import JobStage, Reasoner, SiteState, TokenType
 from browl.job_view import job_elapsed
 from browl.jobs import (
     CANCELLED,
@@ -44,7 +45,7 @@ from browl.jobs import (
 from browl.jobtypes import ImportResult, StageError
 from browl.outbox import outbox_dir
 from browl.progress_text import format_duration
-from tests.helpers import make_settings, until
+from tests.helpers import make_settings, state_at_version, until
 
 pytestmark = pytest.mark.anyio
 
@@ -73,7 +74,7 @@ def schema_version(path: Path) -> int:
 def test_store_migrates_new_database(data_dir: Path) -> None:
     """Check that a new database is created at the latest schema version, with no job."""
     store = JobStore(data_dir / "sub" / STATE_DB)
-    assert schema_version(store.path) == len(browl.jobs.MIGRATIONS) == 12
+    assert schema_version(store.path) == len(browl.jobs.MIGRATIONS) == 13
     assert store.read() == JobState()
 
 
@@ -286,13 +287,12 @@ async def test_reasoner_choice(data_dir: Path) -> None:
 
 def test_store_migrates_version_1(data_dir: Path) -> None:
     """Check that a version 1 database migrates, its job read as having no reasoner and no upload recorded."""
-    path = data_dir / STATE_DB
-    with closing(sqlite3.connect(path)) as connection:
-        connection.executescript(
-            f"BEGIN;\n{browl.jobs.MIGRATIONS[0]}\nPRAGMA user_version = 1;\n"
-            "INSERT INTO job VALUES (1, 4, 'ready', '2026-01-02T03:04:05+00:00', '2026-01-02T03:04:06+00:00',"
-            " NULL, NULL, 4);\nCOMMIT;"
-        )
+    path = state_at_version(
+        data_dir,
+        1,
+        "INSERT INTO job VALUES (1, 4, 'ready', '2026-01-02T03:04:05+00:00', '2026-01-02T03:04:06+00:00',"
+        " NULL, NULL, 4);",
+    )
     state = JobStore(path).read()
     assert (state.generation, state.reasoner) == (4, Reasoner.NONE)
     assert (state.upload_name, state.upload_syntax, state.upload_bytes) == (None, None, None)
@@ -302,13 +302,12 @@ def test_store_migrates_version_1(data_dir: Path) -> None:
 
 def test_store_migrates_version_2(data_dir: Path) -> None:
     """Check that a version 2 database migrates, its job keeping its upload and read as having no imports or count."""
-    path = data_dir / STATE_DB
-    with closing(sqlite3.connect(path)) as connection:
-        connection.executescript(
-            f"BEGIN;\n{browl.jobs.MIGRATIONS[0]}\n{browl.jobs.MIGRATIONS[1]}\nPRAGMA user_version = 2;\n"
-            "INSERT INTO job VALUES (1, 4, 'ready', '2026-01-02T03:04:05+00:00', '2026-01-02T03:04:06+00:00',"
-            " NULL, NULL, 4, 'elk', 'o.ttl', 'Turtle', 123);\nCOMMIT;"
-        )
+    path = state_at_version(
+        data_dir,
+        2,
+        "INSERT INTO job VALUES (1, 4, 'ready', '2026-01-02T03:04:05+00:00', '2026-01-02T03:04:06+00:00',"
+        " NULL, NULL, 4, 'elk', 'o.ttl', 'Turtle', 123);",
+    )
     state = JobStore(path).read()
     assert (state.generation, state.reasoner) == (4, Reasoner.ELK)
     assert (state.upload_name, state.upload_syntax, state.upload_bytes) == ("o.ttl", "Turtle", 123)
@@ -318,14 +317,13 @@ def test_store_migrates_version_2(data_dir: Path) -> None:
 
 def test_store_migrates_version_3(data_dir: Path) -> None:
     """Check that a version 3 database migrates, its job keeping its imports and count, with no prefixes."""
-    path = data_dir / STATE_DB
     imports = '[{"iri": "http://a/", "imported_by": null, "reason": null, "triples": 3}]'
-    with closing(sqlite3.connect(path)) as connection:
-        connection.executescript(
-            f"BEGIN;\n{';'.join(browl.jobs.MIGRATIONS[:3])}\nPRAGMA user_version = 3;\n"
-            "INSERT INTO job VALUES (1, 4, 'ready', '2026-01-02T03:04:05+00:00', '2026-01-02T03:04:06+00:00',"
-            f" NULL, NULL, 4, 'elk', 'o.ttl', 'Turtle', 123, '{imports}', 9);\nCOMMIT;"
-        )
+    path = state_at_version(
+        data_dir,
+        3,
+        "INSERT INTO job VALUES (1, 4, 'ready', '2026-01-02T03:04:05+00:00', '2026-01-02T03:04:06+00:00',"
+        f" NULL, NULL, 4, 'elk', 'o.ttl', 'Turtle', 123, '{imports}', 9);",
+    )
     state = JobStore(path).read()
     assert (state.generation, state.reasoner, state.upload_name) == (4, Reasoner.ELK, "o.ttl")
     assert (state.imports, state.triples) == ((ImportResult("http://a/", triples=3),), 9)
@@ -335,13 +333,12 @@ def test_store_migrates_version_3(data_dir: Path) -> None:
 
 def test_store_migrates_version_11(data_dir: Path) -> None:
     """Check that a version 11 database migrates, its job with no hashes, as recorded before them (P-61)."""
-    path = data_dir / STATE_DB
-    with closing(sqlite3.connect(path)) as connection:
-        connection.executescript(
-            f"BEGIN;\n{';'.join(browl.jobs.MIGRATIONS[:11])}\nPRAGMA user_version = 11;\n"
-            "INSERT INTO job (id, generation, stage, started_at, ready_generation)"
-            " VALUES (1, 4, 'ready', '2026-01-02T03:04:05+00:00', 4);\nCOMMIT;"
-        )
+    path = state_at_version(
+        data_dir,
+        11,
+        "INSERT INTO job (id, generation, stage, started_at, ready_generation)"
+        " VALUES (1, 4, 'ready', '2026-01-02T03:04:05+00:00', 4);",
+    )
     state = JobStore(path).read()
     assert (state.generation, state.sha256, state.single_gzip_member) == (4, {}, False)
     assert schema_version(path) == len(browl.jobs.MIGRATIONS)
@@ -351,13 +348,12 @@ def test_store_migrates_version_11(data_dir: Path) -> None:
 
 def test_store_migrates_version_6(data_dir: Path) -> None:
     """Check that a version 6 database migrates, its job read with no stage times or progress, timed start to end."""
-    path = data_dir / STATE_DB
-    with closing(sqlite3.connect(path)) as connection:
-        connection.executescript(
-            f"BEGIN;\n{';'.join(browl.jobs.MIGRATIONS[:6])}\nPRAGMA user_version = 6;\n"
-            "INSERT INTO job VALUES (1, 4, 'ready', '2026-01-02T03:04:05+00:00', '2026-01-02T03:05:17+00:00',"
-            " NULL, NULL, 4, 'elk', 'o.ttl', 'Turtle', 123, '[]', 9, '{}');\nCOMMIT;"
-        )
+    path = state_at_version(
+        data_dir,
+        6,
+        "INSERT INTO job VALUES (1, 4, 'ready', '2026-01-02T03:04:05+00:00', '2026-01-02T03:05:17+00:00',"
+        " NULL, NULL, 4, 'elk', 'o.ttl', 'Turtle', 123, '[]', 9, '{}');",
+    )
     state = JobStore(path).read()
     assert (state.generation, state.stage, state.triples) == (4, JobStage.READY, 9)
     assert (state.stage_started_at, state.stage_seconds) == (None, {})
@@ -372,36 +368,73 @@ def test_store_migrates_version_8(data_dir: Path) -> None:
     Gmail rows that then coincide merge into the earliest addition and the latest sign-out. Each `added_at` becomes
     ISO 8601 in UTC; one SQLite can't read as a time becomes the migration's (review C4).
     """
-    path = data_dir / STATE_DB
-    with closing(sqlite3.connect(path)) as connection:
-        connection.executescript(
-            f"BEGIN;\n{';'.join(browl.jobs.MIGRATIONS[:8])}\nPRAGMA user_version = 8;\n"
-            "INSERT INTO admin VALUES ('j.doe@gmail.com', '2026-01-02T00:00:00+00:00'),"
-            " ('jdoe@gmail.com', '2026-01-01T00:00:00+00:00'), ('a.b@example.org', '2026-01-03T00:00:00+00:00'),"
-            " ('by-hand@example.org', '2026-01-05 10:00:00'), ('zone@example.org', '2026-01-04T01:00:00+01:00'),"
-            " ('junk@example.org', 'yesterday');\n"
-            "INSERT INTO sign_out VALUES ('j.doe@gmail.com', '2026-02-02T00:00:00+00:00'),"
-            " ('jdoe@gmail.com', '2026-02-01T00:00:00+00:00'), ('a.b@example.org', '2026-02-03T00:00:00+00:00');\n"
-            "COMMIT;"
-        )
+    path = state_at_version(
+        data_dir,
+        8,
+        "INSERT INTO admin VALUES ('j.doe@gmail.com', '2026-01-02T00:00:00+00:00'),"
+        " ('jdoe@gmail.com', '2026-01-01T00:00:00+00:00'), ('a.b@example.org', '2026-01-03T00:00:00+00:00'),"
+        " ('by-hand@example.org', '2026-01-05 10:00:00'), ('zone@example.org', '2026-01-04T01:00:00+01:00'),"
+        " ('junk@example.org', 'yesterday');\n"
+        "INSERT INTO sign_out VALUES ('j.doe@gmail.com', '2026-02-02T00:00:00+00:00'),"
+        " ('jdoe@gmail.com', '2026-02-01T00:00:00+00:00'), ('a.b@example.org', '2026-02-03T00:00:00+00:00');",
+    )
     before = datetime.now(UTC)
     JobStore(path)
     assert schema_version(path) == len(browl.jobs.MIGRATIONS)
     with closing(sqlite3.connect(path)) as connection:
-        admins = connection.execute("SELECT * FROM admin WHERE email != 'junk@example.org' ORDER BY email").fetchall()
+        admins = connection.execute("SELECT * FROM account WHERE email != 'junk@example.org' ORDER BY email").fetchall()
         sign_outs = connection.execute("SELECT * FROM sign_out ORDER BY email").fetchall()
     assert admins == [
-        ("a.b@example.org", "a.b@example.org", "2026-01-03T00:00:00.000+00:00", None),
-        ("by-hand@example.org", "by-hand@example.org", "2026-01-05T10:00:00.000+00:00", None),
-        ("jdoe@gmail.com", "j.doe@gmail.com", "2026-01-01T00:00:00.000+00:00", None),
-        ("zone@example.org", "zone@example.org", "2026-01-04T00:00:00.000+00:00", None),
+        ("a.b@example.org", "a.b@example.org", "admin", "2026-01-03T00:00:00.000+00:00", None),
+        ("by-hand@example.org", "by-hand@example.org", "admin", "2026-01-05T10:00:00.000+00:00", None),
+        ("jdoe@gmail.com", "j.doe@gmail.com", "admin", "2026-01-01T00:00:00.000+00:00", None),
+        ("zone@example.org", "zone@example.org", "admin", "2026-01-04T00:00:00.000+00:00", None),
     ]
     assert sign_outs == [
         ("a.b@example.org", "2026-02-03T00:00:00+00:00"),
         ("jdoe@gmail.com", "2026-02-02T00:00:00+00:00"),
     ]
-    [junk] = [admin for admin in AdminStore(path).admins() if admin.email == "junk@example.org"]
+    [junk] = [admin for admin in AccountStore(path, []).listed() if admin.email == "junk@example.org"]
     assert before - timedelta(seconds=1) <= junk.added_at <= datetime.now(UTC)
+
+
+def test_store_migrates_version_12(data_dir: Path) -> None:
+    """Check that a version 12 database migrates its admins and API tokens (P-72).
+
+    Admins stay admins. Every token keeps its number, digest and times, and is read/write, with its owner as its
+    issuer; an owner's repeated labels are numbered, past labels already there, and a long one is cut to fit. A number
+    revoked after the migration isn't used again (#351).
+    """
+    path = state_at_version(data_dir, 12)
+    long = "x" * 100
+    labels = [("a", "ci"), ("a", "ci"), ("a", "ci (2)"), ("a", "ci"), ("b", "ci"), ("b", long), ("b", long)]
+    at, used = "2026-01-02T00:00:00+00:00", "2026-01-03T00:00:00+00:00"
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute("INSERT INTO admin VALUES ('jdoe@gmail.com', 'j.doe@gmail.com', ?, 'a@example.org')", (at,))
+        connection.execute("INSERT INTO sign_out VALUES ('a@example.org', ?)", (at,))
+        connection.executemany(
+            "INSERT INTO api_token VALUES (?, ?, ?, ?, ?, ?)",
+            [(3 * i, f"d{i}", f"{owner}@example.org", label, at, used) for i, (owner, label) in enumerate(labels, 1)],
+        )
+        connection.commit()
+    JobStore(path)
+    assert schema_version(path) == len(browl.jobs.MIGRATIONS)
+    with closing(sqlite3.connect(path)) as connection:
+        assert connection.execute("SELECT * FROM account").fetchall() == [
+            ("jdoe@gmail.com", "j.doe@gmail.com", "admin", at, "a@example.org")
+        ]
+        assert connection.execute("SELECT * FROM sign_out").fetchall() == [("a@example.org", at)]
+        rows = connection.execute(
+            "SELECT id, digest, owner, issuer, type, label, created_at, last_used_at FROM api_token ORDER BY id"
+        ).fetchall()
+    new = ["ci", "ci (3)", "ci (2)", "ci (4)", "ci", long, "x" * 96 + " (2)"]
+    assert rows == [
+        (3 * i, f"d{i}", f"{owner}@example.org", f"{owner}@example.org", "read-write", label, at, used)
+        for i, ((owner, _), label) in enumerate(zip(labels, new, strict=True), 1)
+    ]
+    tokens = TokenStore(AccountStore(path, ["a@example.org", "b@example.org"]))
+    assert tokens.revoke("b@example.org", 21) is not None  # the newest, whose number SQLite would else use again
+    assert tokens.create("a@example.org", "new", TokenType.READ_ONLY, datetime.now(UTC))[1].id == 22
 
 
 @pytest.mark.parametrize(

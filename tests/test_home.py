@@ -164,7 +164,7 @@ def test_metadata(annotations: list[str], client: TestClient) -> None:
     assert "<h1><bdi>The &lt;Onto&gt;</bdi></h1>" in text
     assert f'<a href="{ONTOLOGY}" rel="nofollow noreferrer"><code dir="ltr">{ONTOLOGY}</code></a>' in text
     assert "<dt>Reasoner</dt>\n    <dd>None</dd>" in text
-    assert '<time datetime="2026-11-17T00:00:00+00:00">2026-11-17 00:00 UTC</time>' in text
+    assert '<time datetime="2026-11-17T00:00:00+00:00" data-time="minutes">2026-11-17 00:00 UTC</time>' in text
     assert '<a href="/_browl/tree/classes">Classes</a>: 3</dd>' in text
     assert '<a href="/_browl/tree/object-properties">Object properties</a>: 1</dd>' in text
     assert '<a href="/_browl/tree/data-properties">Data properties</a>: 0</dd>' in text

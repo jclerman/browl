@@ -1,6 +1,7 @@
 # Using browl
 
-For anyone browsing an ontology on a browl site. No account or sign-in is needed.
+For anyone browsing an ontology on a browl site. No account or sign-in is needed, except to use most of the
+[JSON API](#using-the-json-api).
 
 **Contents:**
 
@@ -12,6 +13,7 @@ For anyone browsing an ontology on a browl site. No account or sign-in is needed
 - [Individuals](#individuals)
 - [Search](#search)
 - [URLs](#urls)
+- [Using the JSON API](#using-the-json-api)
 - [When the site is loading or unavailable](#when-the-site-is-loading-or-unavailable)
 
 ## The home page
@@ -120,7 +122,8 @@ On every page:
   ([Individuals](#individuals)). On a narrow screen they're under a **Browse** menu.
 - The **theme switch**: automatic (follow your browser or system setting), light or dark. Your choice is remembered
   in your browser. Pages always print in the light theme.
-- **Admin sign-in**, for admins ([Administering browl](admin.md)); once signed in, **Admin** and **Sign out**.
+- **Sign in**, for admins ([Administering browl](admin.md)) and [users of the JSON API](#using-the-json-api). Once signed
+  in, **Admin** or **API tokens**, and **Sign out**.
 
 ## Entity pages
 
@@ -289,6 +292,29 @@ asked for ([Downloading the ontology](#downloading-the-ontology)). So does a has
 `#Foo`; for `#Foo`'s own triples, use its RDF link. Each page also names its RDF links in its `<link rel="alternate">`
 elements and in `Link` headers, so a program needn't parse it to find them. JSON is at the
 [JSON API](admin.md#the-json-api-and-its-tokens)'s own addresses, not by `Accept`.
+
+## Using the JSON API
+
+Programs can read what the pages show as JSON. The API's docs, at `/_browl/api/v1/docs`, are open to anyone, and
+[Administering browl](admin.md#the-json-api-and-its-tokens) describes its routes. Most of them need an API token:
+
+1. Ask an admin of the site to add your Google account's email address.
+2. Choose **Sign in** in the navigation bar, and sign in with that account. You return to the page you were on.
+   Then choose **API tokens** in the navigation bar.
+3. Give the token a label, such as the name of the program that will use it, and choose **Create**. Each of your tokens
+   needs a label of its own.
+4. Copy the token at once, as it isn't shown again, and send it with each request:
+
+   ```sh
+   curl -H "Authorization: Bearer browl_…" "https://your.site/_browl/api/v1/entity?iri=http://purl.obolibrary.org/obo/UBERON_0000948"
+   ```
+
+Your tokens are read-only: they can use every route but the ones that report and clear browl's caches, which are for
+admins. The page lists your tokens, with each one's type and when it was created and last used, in your browser's time
+zone. **Revoke** one you no longer need, or that may have leaked; it stops working at once. Your tokens also stop
+working if an admin removes you.
+
+While you're signed in, the docs' **Try it out** works without a token.
 
 ## When the site is loading or unavailable
 

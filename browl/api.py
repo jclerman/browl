@@ -1,8 +1,8 @@
 """The JSON API (U-42; DESIGN.md §2.13, JSON API): routes under `/{RESERVED_PREFIX}/api/v1/`.
 
 Each read-only route returns, as JSON, the data an HTML page shows, from the functions that page uses. `info`,
-`ontology` and the docs are public; the rest need an API token or an admin's session
-(`browl.api_tokens.require_api_access`). One admin route, `caches`, changes state (`require_admin_access`). An entity
+`ontology` and the docs are public; the rest need an API token, or the session of a user or admin
+(`browl.api_tokens.require_api_access`), and `caches` an admin's (`require_admin_access`). An entity
 is named by its IRI in the query string. Errors are JSON, `{"detail": …}`: an unknown IRI is 404, a bad parameter 400
 (`validation_error`), an unexpected error 500 (`server_error`). While no ontology is ready, the site gate answers
 every route but `info` and the docs with 503 (`browl.pages.unavailable_json`). Responses carry
@@ -157,7 +157,7 @@ public = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Public"])
 """The routes anyone may use."""
 
 router = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Ontology"], dependencies=[Depends(require_api_access)])
-"""The routes that need an API token, or an admin's session."""
+"""The routes that need an API token, or the session of a user or admin."""
 
 # An `IRI`, so a malformed one is a bad parameter (400, `validation_error`), and the schema gives its pattern; one that
 # names no entity is a 404.
@@ -216,10 +216,10 @@ async def api_openapi(request: Request) -> JSONResponse:
                 get_openapi(
                     title=API_TITLE,
                     version=browl.__version__,
-                    description="Read-only JSON of what browl's pages show, one admin route that clears caches, and the"
-                    " public downloads of the ontology's files and entities' RDF. Routes but the public ones need an"
-                    " API token, which an admin creates on the admin pages' API tokens page, sent as"
-                    " `Authorization: Bearer …`.",
+                    description="Read-only JSON of what browl's pages show, admin routes that report and clear its"
+                    " caches, and the public downloads of the ontology's files and entities' RDF. Routes but the"
+                    " public ones need an API token, which its owner, or an admin for a service, creates on the API"
+                    " tokens page, sent as `Authorization: Bearer …`; the admin routes, a read/write one.",
                     routes=routes,
                     tags=[{"name": name} for name in TAG_ORDER],
                 )

@@ -24,7 +24,7 @@ import pytest
 from pydantic import Secret, SecretBytes, SecretStr
 
 import browl
-from browl import derived, urls
+from browl import accounts, api_tokens, derived, urls
 from browl.derived import Meta
 from browl.enums import Reasoner
 from browl.fuseki import FusekiClient
@@ -600,6 +600,12 @@ def test_entities_key_covers_urls() -> None:
     """
     [entities] = [hook for hook in HOOKS if hook.name == "entities"]
     assert urls.__name__ in closure(entities.module).modules
+
+
+def test_accounts_not_in_keys() -> None:
+    """Check that no key covers the code that manages users and tokens, so changing it doesn't rebuild sites (#351)."""
+    for module in [header.__name__, usage_table.__name__, *(each.module for each in HOOKS)]:
+        assert not closure(module).modules.keys() & {accounts.__name__, api_tokens.__name__}, module
 
 
 async def test_uncovered_reports(package: tuple[str, Path], settings: Settings) -> None:

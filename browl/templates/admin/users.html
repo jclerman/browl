@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% from "times.html" import time_element %}
+{# The users and their roles (A-7, A-14): seed admins, who can't be changed here, then those added here. Removing one, or
+   taking the admin role away, asks first (`static/confirm.js`); without JS (U-17), the form posts at once. #}
+{% block head %}<script src="{{ static_url('confirm.js') }}" defer></script>{% endblock %}
+{% block title %}Users{% endblock %}
+{% block content %}
+{% set current = "users_page" %}{% include "admin/_nav.html" %}
+<h1>Users</h1>
+<p>A user can read the JSON API, and create API tokens for it. An admin can also use the admin pages: load ontologies,
+  manage users, and issue tokens to services.</p>
+{% if auth_disabled %}
+<p class="note">Sign-in is off (<code>AUTH_DISABLED</code>), so everyone is an admin: this list takes effect once it's on.</p>
+{% endif %}
+{% if error %}
+<p id="users-error" class="failure" role="alert">{{ error }}</p>
+{% endif %}
+<table class="listing">
+  <thead><tr><th scope="col">Email address</th><th scope="col">Role</th><th scope="col">Added</th><th scope="col"><span class="visually-hidden">Change</span></th></tr></thead>
+  <tbody>
+    {% for row in rows %}
+    <tr>
+      <td>{{ row.email }}{% if row.you %} <span class="note">(you)</span>{% endif %}</td>
+      <td>{{ row.role }}</td>
+      {% if row.change is none %}
+      <td class="note">Seed admin, set in <code>SEED_ADMINS</code></td>
+      <td></td>
+      {% else %}
+      <td>{{ time_element(row.added_at) }}
+        {%- if row.added_by %} by {{ row.added_by }}{% endif %}</td>
+      <td class="row-actions">
+        <form method="post" action="{{ url_for('change_role').path }}"{% if row.change.question %} data-confirm="{{ row.change.question }}"{% endif %}>
+          <input type="hidden" name="email" value="{{ row.email }}">
+          <input type="hidden" name="role" value="{{ row.change.role }}">
+          <button type="submit" class="button" aria-label="{{ row.change.label }}: {{ row.email }}">{{ row.change.label }}</button>
+        </form>
+        <form method="post" action="{{ url_for('remove_user').path }}" data-confirm="{{ row.remove_question }}">
+          <input type="hidden" name="email" value="{{ row.email }}">
+          <button type="submit" class="button danger" aria-label="Remove {{ row.email }}">Remove</button>
+        </form>
+      </td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<h2>Add a user</h2>
+<form class="add-form" method="post" action="{{ url_for('add_user').path }}">
+  <p>
+    <label for="user-email">Email address of their Google account</label>
+    <input type="email" id="user-email" name="email" value="{{ entered.email }}" required autocomplete="off"
+           {%- if form_error %} aria-describedby="users-error"{% endif %}>
+  </p>
+  <p><label><input type="checkbox" name="role" value="{{ admin_role }}"{% if entered.role == admin_role %} checked{% endif %}> Make them an admin</label></p>
+  <p><button type="submit" class="button primary">Add</button></p>
+  <p class="note">They can sign in at once. In a Gmail address, dots before the <code>@</code> don't matter.</p>
+</form>
+{% endblock %}
