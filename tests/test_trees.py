@@ -15,7 +15,7 @@ from fastapi import FastAPI
 
 import browl.trees
 from browl.enums import EntityType, JobStage
-from browl.hierarchy import CHILD_PAGE, child_index, node_ids, read_children, read_node
+from browl.hierarchy import CHILD_PAGE, child_index, most_descendants, node_ids, read_children, read_node
 from browl.pages import TREES
 from browl.rdf import IRI
 from tests.helpers import TestClient, connect, derived_stage, make_app, make_settings
@@ -123,7 +123,7 @@ class Tree(html.parser.HTMLParser):
         self._groups: list[bool] = []  # each open group: hidden?
         self._toggle: tuple[str, str | None] | None = None
         self._text: list[str] | None = None
-        self._counts: Item | None = None
+        self._counts: Item | None = None  # while in the counts' text for screen readers
         self._counts_text: list[str] = []
         self.feed(page)
 
@@ -147,7 +147,7 @@ class Tree(html.parser.HTMLParser):
             )
             self.items.append(item)
             self._text = []
-        elif tag == "span" and at.get("class") == "tree-counts":
+        elif tag == "span" and self.items and at.get("id") == f"{self.items[-1].id}-n":  # its item's description
             self._counts = self.items[-1]
             self._counts_text = []
 
@@ -235,6 +235,36 @@ def test_roots(client: TestClient) -> None:
     assert query(top.toggle or "") == opened("Top")
     assert top.toggle is not None and top.toggle.endswith("#t-1")  # back where it was
     assert query(top.load or "") == [("node", ex("Top")), ("at", "t-1")]  # no open nodes above it
+
+
+def test_counts_scaled_to_most(client: TestClient) -> None:
+    """Check that the tree alone gives the most descendants, which each count's bar follows from, fragments' too."""
+    page = client.get(TREE).text
+    assert "--descendants-most: 1257; --descendants-most-log: 7.137; --descendants-chars: 5" in page
+    assert 'title="3 children">3</span>' in page
+    assert re.search(r'title="1,257 descendants"\s+style="--count: 1257; --count-log: 7.137">1,257</span>', page)
+    fragment = fetch(client, [("node", ex("Bottom")), ("at", "t-1-1-1")]).text
+    assert "--descendants-most" not in fragment
+    item = tree(client, opened("Top", "Left")).item("Bottom")
+    assert item.counts == "1 child · 1 descendant"
+
+
+def test_most_descendants(client: TestClient) -> None:
+    """Check that the most descendants, read from the roots alone, is the most of all nodes; 0 with none."""
+    with closing(connect(make_settings(), 1)) as connection:
+        for each in TREES:
+            query = "SELECT coalesce(max(descendants), 0) FROM counts WHERE hierarchy = ?"
+            most = connection.execute(query, (each.hierarchy,)).fetchone()[0]
+            assert most_descendants(connection, each.hierarchy) == most
+        assert most_descendants(connection, EntityType.CLASS) == 1257
+
+
+def test_flat_tree_no_columns(client: TestClient) -> None:
+    """Check that a tree whose nodes have no children has no headings, scale or divider, having no counts."""
+    for slug, shown in (("classes", True), ("annotation-properties", False), ("data-properties", False)):
+        page = client.get(f"/_browl/tree/{slug}").text
+        for part in ("tree-headings", "tree-scale", "tree-divider"):
+            assert (part in page) == shown, (slug, part)
 
 
 @pytest.mark.parametrize("slug", ["classes", "object-properties"])

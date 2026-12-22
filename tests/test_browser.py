@@ -2671,8 +2671,8 @@ def assert_card(page: Page, card: Locator, scheme: ColorScheme) -> None:
         ("/Bottom", "section.axioms", NARROW),
         ("/Bottom", ".hierarchy-column", WIDE),
         ("/Bottom", ".hierarchy-column", NARROW),
-        ("/_browl/tree/classes", ".tree-page .tree", WIDE),
-        ("/_browl/tree/classes", ".tree-page .tree", NARROW),
+        ("/_browl/tree/classes", ".tree-card", WIDE),
+        ("/_browl/tree/classes", ".tree-card", NARROW),
         ("/_browl/admin/upload", ".upload-controls > fieldset", WIDE),
         ("/_browl/admin/upload", ".upload-controls > fieldset", NARROW),
     ],
@@ -4579,26 +4579,35 @@ def test_tree_lines_in_forced_colors(page: Page, trees: LiveServer) -> None:
         expect(hierarchy_column(page).locator(selector)).to_have_css("background-color", mark)
 
 
+SURFACE = """(row) => {
+    const style = getComputedStyle(row);
+    const drawn = style.backgroundImage.match(/rgba?\\([^)]*\\)/g);
+    return style.backgroundColor === "rgba(0, 0, 0, 0)" && drawn ? drawn.at(-1) : style.backgroundColor;
+}"""
+"""Return an open tree row's surface: its background's color, or in the column, that of the last layer over it."""
+
 STUCK_ROW_SURFACE = """(row) => {
     const style = getComputedStyle(row);
     const li = row.parentElement;
     const before = getComputedStyle(li, "::before");
     const item = li.getBoundingClientRect();
+    const shift = parseFloat(getComputedStyle(row.firstElementChild).marginLeft);
     const line = before.content === "none" ? item.left : item.left + parseFloat(before.left);
     return {
         position: style.position,
-        color: style.backgroundColor,
-        reach: row.getBoundingClientRect().left - line,
+        color: (SURFACE)(row),
+        reach: row.getBoundingClientRect().left + shift - line,
         padding: parseFloat(style.paddingLeft),
         content: row.firstElementChild.getBoundingClientRect().left - item.left,
         root: !row.closest('[role="group"]'),
         lines: [getComputedStyle(row, "::before").content,
             getComputedStyle(row.querySelector(".tree-toggle"), "::before").content],
     };
-}"""
-"""Return a stuck tree row's surface: its position and background color, how far its surface's left is from where its
-parent's line starts, its left padding, how far right of its item's left its content starts, whether it's a root's,
-and what its own `::before` and its toggle's, which draw its parent's line beside it, compute as content."""
+}""".replace("SURFACE", SURFACE)
+"""Return a stuck tree row's surface: its position and background color, how far its surface's left, past what's left
+clear (`--tree-shift`), is from where its parent's line starts, its left padding, how far right of its item's left its
+content starts, whether it's a root's, and what its own `::before` and its toggle's, which draw its parent's line beside
+it, compute as content."""
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
@@ -4728,7 +4737,7 @@ def check_row_lines(page: Page, names: Sequence[str]) -> None:
             }
         )
     surface, color = tree_row(page.locator(f"[id='{ids[-1]}']")).evaluate(
-        """(row) => [getComputedStyle(row).backgroundColor, getComputedStyle(row, "::before").borderLeftColor]"""
+        f"""(row) => [({SURFACE})(row), getComputedStyle(row, "::before").borderLeftColor]"""
     )
     drawn = painted(page, surface, color)
     line_pixel = [int(drawn[i : i + 2], 16) for i in (1, 3, 5)]
@@ -4759,7 +4768,7 @@ def test_tree_keyboard(page: Page, trees: LiveServer) -> None:
     Only one item is in the Tab sequence, and the toggles are in none.
     """
     page.goto(f"{trees.url}/_browl/tree/classes")
-    page.locator(".hosted-with").focus()  # the last stop before the tree
+    page.locator(".tree-divider").focus()  # the last stop before the tree
     page.keyboard.press("Tab")
     expect(tree_item(page, "Free")).to_be_focused()
     requests = record_fragments(page)
@@ -4834,7 +4843,7 @@ def test_tree_close_moves_roving_item(page: Page, trees: LiveServer) -> None:
     expect(tree_item(page, "Left")).to_be_hidden()
     expect(tree_item(page, "Top")).to_have_attribute("tabindex", "0")
     expect(page.locator('[role="tree"] [tabindex="0"]')).to_have_count(1)
-    page.locator(".hosted-with").focus()  # the last stop before the tree
+    page.locator(".tree-divider").focus()  # the last stop before the tree
     page.keyboard.press("Tab")
     expect(tree_item(page, "Top")).to_be_focused()
 
@@ -6061,9 +6070,9 @@ def test_column_row_leaves_under_parents(page: Page, trees: LiveServer) -> None:
     # Scroll until Big's row, pushed up by Left's, overlaps Top's; the tree's box is short, so it scrolls that far.
     column_scroller(page).evaluate(
         """(each) => {
-            each.style.maxHeight = "8rem";
+            each.style.maxHeight = "6rem";
             const top = each.querySelector("[role=treeitem][aria-current]").closest("li").getBoundingClientRect().y;
-            each.scrollTop += top - each.getBoundingClientRect().y - 22;
+            each.scrollTop += top - each.getBoundingClientRect().y - 18;
         }"""
     )
     at = box(top)
@@ -6081,20 +6090,21 @@ WRAPPED_BAR: ViewportSize = {"width": 780, "height": 800}
 
 @pytest.mark.parametrize("size", [WIDE, WRAPPED_BAR], ids=["wide", "wrapped"])
 def test_tree_page_rows_stick(page: Page, trees: LiveServer, size: ViewportSize) -> None:
-    """Check that, on a tree page, open nodes' rows stick below the navigation bar as their children scroll past.
+    """Check that, on a tree page, the headings, then open nodes' rows, stick below the navigation bar as it scrolls.
 
     The bar's height is measured, so this holds where it wraps too.
     """
     page.set_viewport_size(size)
     page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
     page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-    bar = box(page.locator(".site-bar"))
+    bar, headings = box(page.locator(".site-bar")), box(page.locator(".tree-headings"))
     parts = [box(each) for each in page.locator(".site-nav > :visible").all()]
     wrapped = any(each["y"] >= parts[0]["y"] + parts[0]["height"] for each in parts)  # a part below the first
     assert wrapped == (size == WRAPPED_BAR), "the bar should wrap at WRAPPED_BAR alone; a font change may need it moved"
     assert (bar["height"] > 60) == wrapped
     top, big = (box(tree_row(tree_item(page, name))) for name in ("Top", "Big"))
-    assert abs(top["y"] - (bar["y"] + bar["height"])) < 2
+    assert abs(headings["y"] - (bar["y"] + bar["height"])) < 1
+    assert abs(top["y"] - (headings["y"] + headings["height"])) < 1
     assert abs(big["y"] - (top["y"] + top["height"])) < 2
 
 
@@ -6230,7 +6240,8 @@ def test_column_elided(page: Page, deep: LiveServer) -> None:
     at, shown_column = box(current), box(scroller)
     assert shown_column["y"] <= at["y"] and at["y"] + at["height"] <= shown_column["y"] + shown_column["height"]
     assert at["x"] + at["width"] <= shown_column["x"] + shown_column["width"]
-    assert scroller.evaluate("(each) => each.scrollLeft") == 0  # its name fits, so the levels above aren't cut
+    counts = box(tree_row(current).locator(".tree-counts"))
+    assert abs(at["x"] + at["width"] - counts["x"]) < 1  # scrolled only as far as its name needs, clear of its counts
     tree_item(page, bottom[0]).focus()
     for key, name in [("ArrowUp", ELIDED), ("ArrowUp", names[2]), ("ArrowDown", ELIDED), ("ArrowDown", bottom[0])]:
         page.keyboard.press(key)
@@ -6356,6 +6367,8 @@ def squash_page(
         scroller, within = page.locator("html"), page.locator(".tree-page")
     else:
         names = names or COLUMN_ROWS
+        # Wide enough that the deepest names are clear of their counts with the tree not scrolled sideways.
+        page.add_init_script(f"localStorage.setItem('{WIDTH_KEY}', '400')")
         page.goto(f"{server.url}/{names[-1]}")
         scroller, within = column_scroller(page), hierarchy_column(page)
     ids = tree_item_ids(within, names)
@@ -6370,7 +6383,8 @@ def squash_page(
 def scroll_row_to(squash: Squash, row: Locator, y: float) -> None:
     """Scroll so that this open row, where it would be if it didn't stick, is at a height in the window, to a pixel."""
     by = row.evaluate(NATURAL_TOP) - y
-    squash.scroller.evaluate("(each, by) => { each.scrollTop += Math.round(by); }", by)  # as WebKit would truncate it
+    # To a whole pixel, as WebKit would truncate it, and Firefox scrolls to the foot at a fraction of one.
+    squash.scroller.evaluate("(each, by) => { each.scrollTop = Math.round(each.scrollTop + by); }", by)
 
 
 def deepest_across(squash: Squash) -> int:
@@ -6477,8 +6491,8 @@ def test_squashed_rows(page: Page, deep: LiveServer, scope: str, scheme: ColorSc
         assert on_top(page, text + 2, at["y"] + height / 2, ".tree-squash")
         expect(marker).to_have_attribute("aria-hidden", "true")
         colors = "(each) => [getComputedStyle(each).color, getComputedStyle(each).backgroundColor]"
-        muted = squash.rows[0].locator(".tree-counts").evaluate(colors)[0]
-        assert marker.evaluate(colors) == [muted, squash.rows[0].evaluate(colors)[1]]  # on a stuck row's surface
+        muted = squash.rows[0].locator(".tree-children").evaluate(colors)[0]
+        assert marker.evaluate(colors) == [muted, squash.rows[0].evaluate(SURFACE)]  # on a stuck row's surface
         check_stuck_rows(page, [names[index] for index in shown[1:]])
         if scheme == "light":  # where a line is darker than what it's drawn on
             check_row_lines(page, names[:2])  # the marker's tick, from the root's line
@@ -6652,6 +6666,7 @@ def test_stuck_rows_without_javascript(page: Page, deep: LiveServer, scope: str)
     squash = squash_page(page, deep, scope)
     for index, row in enumerate(squash.rows):
         assert abs(box(row)["y"] - (squash.top + min(index, squash.last) * squash.height)) < 0.5, squash.names[index]
+    squash.scroller.evaluate("(each) => { each.scrollLeft = 60; }")  # so its name is clear of its counts
     assert tree_item(page, squash.names[-1]).evaluate(HIT)
     expect(page.locator(".tree-squash")).to_have_count(0)
 
@@ -6801,6 +6816,315 @@ def test_squashed_rows_several_trees(page: Page, punned_deep: LiveServer) -> Non
     scrollers.first.evaluate("(each) => { each.scrollTop = 0; }")
     expect(scrollers.first.locator(".tree-squash")).to_have_count(0)
     expect(scrollers.last.locator(".tree-squash")).to_have_text("… 6 levels")
+
+
+# The trees' counts (#291, DESIGN.md §2.9 "Counts")
+
+SCALE_KEY = "browl.treeScale"
+"""Where `static/tree-columns.js` remembers the bars' scale."""
+
+NAME_WIDTH_KEY = "browl.treeNameWidth"
+"""Where `static/tree-columns.js` remembers the names' width."""
+
+TOP_OPEN = urllib.parse.urlencode([("open", f"{EX}/Top")])
+"""The query that opens `Top`."""
+
+
+def counts_of(item: Locator) -> Locator:
+    """Return a tree item's counts."""
+    return tree_row(item).locator(":scope > .tree-counts")
+
+
+def bar_share(item: Locator) -> float:
+    """Return how much of its cell the bar behind a tree item's descendants takes, from 0 to 1.
+
+    Measured on a stand-in as wide as the bar, as a gradient's size isn't resolved in the computed style.
+    """
+    share: float = (
+        counts_of(item)
+        .locator(".tree-bar")
+        .evaluate("""(cell) => {
+        const probe = cell.appendChild(document.createElement("i"));
+        const width = cell.getBoundingClientRect().width;
+        probe.style.cssText = `position: absolute; width: ${getComputedStyle(cell).backgroundSize
+            .replace(/ 100%$/, "").replace(/([\\d.]+)%/g, (_, share) => `${(share * width) / 100}px`)}`;
+        const share = probe.getBoundingClientRect().width / width;
+        probe.remove();
+        return share;
+    }""")
+    )
+    return share
+
+
+def expect_shares(page: Page, within: Page | Locator, scale: str) -> None:
+    """Check the bars of `Top` (1,257 descendants, the most) and `Left` (4) on a scale, `Left`'s at least 2px."""
+    expect(page.locator("html")).to_have_attribute("data-tree-scale", scale)
+    top, left = tree_item(within, "Top"), tree_item(within, "Left")
+    assert abs(bar_share(top) - 1) < 0.01
+    least = 2 / box(counts_of(left).locator(".tree-bar"))["width"]
+    share = math.log(5) / math.log(1258) if scale == "log" else least
+    assert abs(bar_share(left) - share) < 0.01
+
+
+def divider(page: Page) -> Locator:
+    """Return the divider that sets a tree page's names' width."""
+    return page.get_by_role("separator", name="Names' width")
+
+
+def name_width(page: Page) -> float:
+    """Return how wide a tree page's column of names is."""
+    return box(page.locator(".tree-headings .tree-counts"))["x"] - box(page.locator(".tree-table"))["x"]
+
+
+def drag(page: Page, handle: Locator, by: float) -> None:
+    """Drag a divider sideways."""
+    at = box(handle)
+    x, y = at["x"] + at["width"] / 2, at["y"] + 10
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + by, y, steps=4)
+    page.mouse.up()
+
+
+def test_tree_counts_columns(page: Page, trees: LiveServer) -> None:
+    """Check that a tree page's counts are in two columns under their headings, exact, worded in full in tooltips."""
+    page.set_viewport_size(WIDE)
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_OPEN}")
+    headings = page.locator(".tree-headings")
+    for kind, heading in ((".tree-children", "Children"), (".tree-descendants", "Descendants")):
+        expect(headings.locator(kind)).to_have_text(heading)
+        right = {round(box(each)["x"] + box(each)["width"]) for each in page.locator(kind).all() if each.is_visible()}
+        assert len(right) == 1
+    top = tree_item(page, "Top")
+    expect(top).to_have_accessible_description("3 children · 1,257 descendants")
+    expect(counts_of(top).locator(".tree-children")).to_have_text("3")
+    expect(counts_of(top).locator(".tree-children")).to_have_attribute("title", "3 children")
+    expect(counts_of(top).locator(".tree-descendants")).to_have_text("1,257")
+    expect(counts_of(top).locator(".tree-descendants")).to_have_attribute("title", "1,257 descendants")
+    assert "3 children" in tree_row(top).aria_snapshot()  # read once: the digits are hidden from screen readers
+    assert "1,257" not in tree_row(top).aria_snapshot().replace("1,257 descendants", "")
+    expect(counts_of(tree_item(page, "Free"))).to_have_count(0)  # a leaf
+
+
+@pytest.mark.parametrize("scope", ["tree-page", "column"])
+def test_tree_bars_scale(page: Page, trees: LiveServer, scope: str) -> None:
+    """Check that bars show counts on the scale chosen, remembered across pages, and keep it as nodes are added."""
+    page.set_viewport_size(WIDE)
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_OPEN}")
+    expect_shares(page, page, "log")
+    for scale in ("linear", "log"):
+        page.locator("#tree-scale").select_option(scale)
+        expect_shares(page, page, scale)
+        page.goto(f"{trees.url}/Left" if scope == "column" else f"{trees.url}/_browl/tree/classes")
+        within = hierarchy_column(page) if scope == "column" else page
+        if scope == "column":
+            column = hierarchy_column(page)
+            column.get_by_role("treeitem", name="Show its siblings (2)").click()
+            expect(tree_item(column, "Right")).to_be_visible()  # a fragment's
+        else:
+            expect(page.locator("#tree-scale")).to_have_value(scale)
+            before = bar_share(tree_item(page, "Top"))
+            tree_toggle(page, "Top").click()
+            expect(tree_item(page, "Left")).to_be_visible()
+            assert bar_share(tree_item(page, "Top")) == before
+        expect_shares(page, within, scale)
+        page.goto(f"{trees.url}/_browl/tree/classes?{TOP_OPEN}")
+
+
+def test_tree_scale_applied_before_drawn(page: Page, trees: LiveServer) -> None:
+    """Check that the remembered scale and names' width are set before the body is parsed, so they don't flash."""
+    page.add_init_script(
+        f"localStorage.setItem('{SCALE_KEY}', 'linear'); localStorage.setItem('{NAME_WIDTH_KEY}', '300');"
+        "new MutationObserver((changes, observer) => { if (document.body) { const root = document.documentElement;"
+        " window.atBody = [root.dataset.treeScale, root.style.getPropertyValue('--tree-name-width')];"
+        " observer.disconnect(); } }).observe(document, { childList: true, subtree: true });"
+    )
+    page.goto(f"{trees.url}/_browl/tree/classes")
+    assert page.evaluate("window.atBody") == ["linear", "300px"]
+    assert abs(name_width(page) - 300) < 1
+
+
+def test_tree_scale_follows_other_tab(page: Page, trees: LiveServer) -> None:
+    """Check that a scale chosen in one tab applies in another, whose select shows it."""
+    page.goto(f"{trees.url}/_browl/tree/classes")
+    other = page.context.new_page()
+    other.goto(f"{trees.url}/_browl/tree/classes")
+    other.locator("#tree-scale").select_option("linear")
+    expect(page.locator("html")).to_have_attribute("data-tree-scale", "linear")
+    expect(page.locator("#tree-scale")).to_have_value("linear")
+
+
+def test_tree_names_fitted(page: Page, trees: LiveServer) -> None:
+    """Check that, by default, the names' column fits the longest name shown, and follows as nodes open."""
+    page.set_viewport_size(WIDE)
+    page.goto(f"{trees.url}{PROPERTY_TREE}")
+    ends = [box(each)["x"] + box(each)["width"] for each in page.locator(".tree-row > [role=treeitem]").all()]
+    assert 0 <= box(page.locator(".tree-headings .tree-counts"))["x"] - max(ends) < 2
+    page.goto(f"{trees.url}/_browl/tree/classes")
+    assert abs(name_width(page) - 8 * rem(page)) < 1  # short names: the least the divider sets
+
+
+def test_tree_names_divider(page: Page, trees: LiveServer) -> None:
+    """Check that the divider sets the names' width by mouse and keys, within bounds, remembered until a double click.
+
+    It's a focusable separator, whose value is the names' width.
+    """
+    page.set_viewport_size(WIDE)
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
+    fitted = name_width(page)
+    expect(divider(page)).to_have_attribute("aria-valuenow", str(round(fitted)))
+    drag(page, divider(page), 0)
+    assert page.evaluate(f"localStorage.getItem('{NAME_WIDTH_KEY}')") is None  # only a click
+    drag(page, divider(page), 120)
+    assert abs(name_width(page) - (fitted + 120)) < 2
+    page.goto(f"{trees.url}{PROPERTY_TREE}")  # another tree
+    assert abs(name_width(page) - (fitted + 120)) < 2
+    divider(page).focus()
+    page.keyboard.press("ArrowLeft")
+    assert abs(name_width(page) - (fitted + 104)) < 2
+    expect(divider(page)).to_have_attribute("aria-valuenow", str(round(name_width(page))))
+    drag(page, divider(page), -1000)
+    assert abs(name_width(page) - 8 * rem(page)) < 1
+    expect(divider(page)).to_have_attribute("aria-valuemin", str(round(8 * rem(page))))
+    expect(divider(page)).to_have_attribute("aria-valuenow", str(round(8 * rem(page))))
+    drag(page, divider(page), page.evaluate("innerWidth") - box(divider(page))["x"] - 10)
+    assert_fits(page)
+    expect(divider(page)).to_have_attribute("aria-valuemax", str(round(name_width(page))))
+    divider(page).dblclick()
+    assert page.evaluate(f"localStorage.getItem('{NAME_WIDTH_KEY}')") is None
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
+    assert abs(name_width(page) - fitted) < 1
+
+
+@pytest.mark.parametrize("how", ["pointed at", "focused"])
+def test_tree_divider_look(page: Page, trees: LiveServer, how: str) -> None:
+    """Check that the divider is a hairline in the headings' row, and once pointed at or focused, an accent line."""
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_OPEN}")
+    line = "(each) => getComputedStyle(each).backgroundImage"
+    assert divider(page).evaluate(line) == "none"
+    hairline = page.locator(".tree-headings .tree-counts")
+    expect(hairline).to_have_css("border-left-width", "1px")
+    expect(hairline).to_have_css("border-left-color", token_color(page, "border"))
+    at = box(divider(page))
+    assert (at["width"], at["height"]) == (9, box(page.locator(".tree-table"))["height"])
+    assert abs(at["x"] + 4 - box(hairline)["x"]) < 0.5
+    if how == "focused":
+        divider(page).focus()
+    else:
+        divider(page).hover()
+    assert token_color(page, "accent") in divider(page).evaluate(line)
+
+
+@pytest.mark.parametrize("width", [320, 390, 780, 1280])
+@pytest.mark.parametrize("names", [None, 130])
+def test_tree_counts_never_cut(page: Page, deep: LiveServer, width: int, names: int | None) -> None:
+    """Check that no count on a tree page is cut or covered, however deep its node or narrow its names' column."""
+    if names is not None:
+        page.add_init_script(f"localStorage.setItem('{NAME_WIDTH_KEY}', '{names}')")
+    page.set_viewport_size({"width": width, "height": 900})
+    query = urllib.parse.urlencode([("open", f"{EX}/{name}") for name in DEEP_NAMES[:20]])
+    page.goto(f"{deep.url}/_browl/tree/classes?{query}")
+    cut = page.locator(".tree-counts").evaluate_all("""(all) => all.flatMap((counts) => {
+        const row = counts.parentElement.getBoundingClientRect();
+        const table = counts.closest(".tree-table").getBoundingClientRect();
+        const name = counts.previousElementSibling?.getBoundingClientRect();
+        const cells = counts.querySelectorAll(".tree-children, .tree-descendants");
+        return [...cells].filter((cell) => {
+            const at = cell.getBoundingClientRect();
+            return cell.scrollWidth > cell.clientWidth || at.right > row.right + 0.5 || at.right > table.right + 0.5
+                || (name && at.left < name.right - 0.5);
+        }).map((cell) => cell.textContent);
+    })""")
+    assert cut == []
+
+
+COUNTS_SHOWN = """(column) => {
+    const edge = column.querySelector(".hierarchy-scroller").getBoundingClientRect();
+    return [...column.querySelectorAll(".tree-children, .tree-descendants")].map((cell) => {
+        const at = cell.getBoundingClientRect();
+        const middle = at.top + at.height / 2;
+        const inside = at.left >= edge.left && at.right <= edge.right + 0.5;
+        const seen = middle < edge.top || middle > edge.bottom
+            || (cell.contains(document.elementFromPoint(at.left + 2, middle))
+                && cell.contains(document.elementFromPoint(at.right - 2, middle)));
+        return inside && seen;
+    });
+}"""
+"""Return, for each count in the hierarchy column, whether it's whole at the box's sides, and nothing is over it, unless
+it's scrolled out of view."""
+
+
+@pytest.mark.parametrize("forced", ["none", "active"])
+@pytest.mark.parametrize("width", [160, 400])
+def test_column_counts_stay_at_edge(
+    page: Page, deep: LiveServer, width: int, forced: Literal["none", "active"]
+) -> None:
+    """Check that the counts stay whole at the column's right edge, wherever its tree is scrolled sideways to."""
+    page.emulate_media(forced_colors=forced)
+    page.add_init_script(f"localStorage.setItem('{WIDTH_KEY}', '{width}')")
+    page.set_viewport_size(WIDE)
+    page.goto(f"{deep.url}/{DEEP_NAMES[-1]}")
+    column, scroller = hierarchy_column(page), column_scroller(page)
+    assert scroller.evaluate("(each) => each.scrollWidth > each.clientWidth") == (width == 160)
+    for part in (0, 0.5, 1):
+        scroller.evaluate("(each, part) => { each.scrollLeft = part * each.scrollWidth; }", part)
+        shown = column.evaluate(COUNTS_SHOWN)
+        assert shown and all(shown), part
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+@pytest.mark.parametrize("scope", ["tree-page", "column"])
+def test_tree_row_highlighted(page: Page, trees: LiveServer, scheme: ColorScheme, scope: str) -> None:
+    """Check that pointing at an open or a closed row tints it from its toggle to its counts, with an arrow pointer.
+
+    Text on the tint, and on a bar over it, meets WCAG AA (1.4.3), on either scale, as the bar's color is the same.
+    """
+    page.emulate_media(color_scheme=scheme)
+    page.set_viewport_size(WIDE)
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_OPEN}" if scope == "tree-page" else f"{trees.url}/Left")
+    within = page.locator(".tree-page") if scope == "tree-page" else hierarchy_column(page)
+    surface = token_color(page, "surface")
+    resolved = """(cell, token) => {
+        cell.style.outlineColor = `var(--${token})`;
+        return getComputedStyle(cell).outlineColor;
+    }"""
+    for name in ("Top", "Bottom" if scope == "column" else "Left"):
+        row = tree_row(tree_item(within, name))
+        children, descendants = row.locator(".tree-children"), row.locator(".tree-descendants")
+        toggle, counts = box(row.locator(":scope > .tree-toggle")), box(children)
+        places = [(toggle["x"] + 2, toggle["y"] + 2), (counts["x"] + 1, counts["y"] - 1)]  # clear of its text
+        pixels = [[x, y, x + 1, y + 1] for x, y in places]
+        page.mouse.move(0, 0)
+        for hovered in (False, True):
+            if hovered:
+                page.mouse.move(counts["x"] + 2, counts["y"] + counts["height"] / 2)
+            tint = children.evaluate(resolved, "row-tint")
+            on_row = painted(page, surface, tint)
+            assert (on_row != painted(page, surface)) == hovered
+            _, colors = png_colors(page, page.screenshot(), pixels)
+            expected = bytes.fromhex(on_row[1:])
+            for found in colors:
+                assert all(abs(a - b) <= 2 for a, b in zip(found["darkest"], expected, strict=True))
+            bar = descendants.evaluate(resolved, "bar")
+            expect(descendants).to_have_css("color", token_color(page, "fg"))
+            assert contrast(painted(page, token_color(page, "fg")), painted(page, surface, tint, bar)) >= 4.5
+            expect(children).to_have_css("color", token_color(page, "muted"))
+            for text in ("muted", "accent"):
+                assert contrast(painted(page, token_color(page, text)), on_row) >= 4.5
+        expect(row).to_have_css("cursor", "default")
+
+
+@NO_JS
+def test_tree_counts_without_javascript(page: Page, trees: LiveServer) -> None:
+    """Check that, without JavaScript, the columns and log bars show, the names fit, and the controls are hidden."""
+    page.set_viewport_size(WIDE)
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
+    expect(page.locator(".tree-scale")).to_be_hidden()
+    expect(page.locator(".tree-headings")).to_be_visible()
+    assert abs(bar_share(tree_item(page, "Left")) - math.log(5) / math.log(1258)) < 0.01
+    page.goto(f"{trees.url}{PROPERTY_TREE}")
+    name = box(tree_item(page, f"{EX}/q"))
+    assert 0 <= box(page.locator(".tree-headings .tree-counts"))["x"] - (name["x"] + name["width"]) < 2
 
 
 # The search box (P-20, U-10, U-17, DESIGN.md §2.9 "Search")

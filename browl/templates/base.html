@@ -13,9 +13,10 @@
   {% if noindex is defined and noindex %}<meta name="robots" content="noindex">{% endif %}
   <title>{% block title %}{% endblock %}{% block title_suffix %} · {{ frame.title_end }}{% endblock %}</title>
   <link rel="stylesheet" href="{{ static_url('browl.css') }}">
-  {# Not deferred, so a remembered theme is applied before the page is first drawn. #}
+  {# Not deferred, so a remembered theme, and the trees' columns, are applied before the page is first drawn. #}
   <script src="{{ static_url('preferences.js') }}"></script>
   <script src="{{ static_url('theme.js') }}"></script>
+  <script src="{{ static_url('tree-columns.js') }}"></script>
   <link rel="icon" type="image/svg+xml" href="{{ static_url('browl-logo.svg') }}">
   <script src="{{ static_url('htmx.min.js') }}" defer></script>
   <script src="{{ static_url('links.js') }}" defer></script>

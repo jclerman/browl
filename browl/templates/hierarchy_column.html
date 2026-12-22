@@ -3,7 +3,7 @@
    tree in a box that scrolls it, so nothing scrolls under the heading, and the tree's note, if it has one, below the
    box. The box is sized from the entity's depth, and isn't a tab stop, which Firefox would make it, as the keys move
    through the tree, scrolling it. The control on its left folds it (`browl.css`). #}
-{% from "tree_nodes.html" import tree_items %}
+{% from "tree_nodes.html" import tree_list %}
 
 {% macro hierarchy_column(column) -%}
 <nav class="hierarchy-column" id="hierarchy-column" aria-label="Hierarchy">
@@ -13,9 +13,7 @@
       tree</a></h2>
     <div class="hierarchy-box">
       <div class="hierarchy-scroller" tabindex="-1">
-        <ul class="tree" role="tree" aria-labelledby="{{ each.id }}-h">
-          {{- tree_items(each.roots) }}
-        </ul>
+        {{ tree_list(each.roots, each.id ~ "-h", each.most) }}
       </div>
     </div>
     {%- if each.note is not none %}

@@ -94,14 +94,16 @@
         continue;
       }
       const shown = scroller.getBoundingClientRect();
-      const at = current.parentElement.getBoundingClientRect(); // its line, from its toggle
+      const at = current.previousElementSibling.getBoundingClientRect(); // its line's start: its toggle, or its room
       if (at.bottom > shown.top + scroller.clientHeight) {
         const below = Math.max(scroller.clientHeight / 3, parseFloat(getComputedStyle(current).scrollMarginTop));
         scroller.scrollTop += at.top - shown.top - below;
       }
-      // Sideways, only as far as its name needs, so the levels above keep as much of theirs as they can.
+      // Sideways, only as far as its name needs, clear of its counts, which stay at the right edge, so the levels above
+      // keep as much of theirs as they can.
       const name = current.getBoundingClientRect();
-      const over = name.right - (shown.left + scroller.clientWidth);
+      const counts = current.parentElement.querySelector(":scope > .tree-counts");
+      const over = name.right - (counts?.getBoundingClientRect().left ?? shown.left + scroller.clientWidth);
       if (over > 0) {
         scroller.scrollLeft += Math.min(over, at.left - shown.left);
       }

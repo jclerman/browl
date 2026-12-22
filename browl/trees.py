@@ -17,6 +17,7 @@ from browl.hierarchy import (
     TreeNode,
     child_index,
     count_roots,
+    most_descendants,
     node_ids,
     node_iris,
     page_offset,
@@ -657,7 +658,7 @@ async def tree_page(request: Request, slug: str) -> Response:
     prefix: str = request.app.state.settings.reserved_prefix
     page_path = tree_path(prefix, tree)
 
-    def build(connection: sqlite3.Connection) -> ShownList | None:
+    def build(connection: sqlite3.Connection) -> tuple[ShownList, int] | None:
         target = query.children_of if query.at is None else query.node
         wanted = [
             *query.open,
@@ -703,6 +704,7 @@ async def tree_page(request: Request, slug: str) -> Response:
             total = count_roots(connection, hierarchy) if parent is None else parent.children
             if query.offset >= total or query.before > total:
                 return None
+        most = 0
         if query.at is not None:
             iris = node_iris(connection, (node for node in known if parent is None or node != parent.id))
             above = [*iris.items(), *([] if parent is None else [(parent.id, parent.link.iri)])]
@@ -710,16 +712,18 @@ async def tree_page(request: Request, slug: str) -> Response:
         else:
             # A window on a node that isn't shown open is ignored, e.g. once a link has closed it or its parent.
             shown = builder.build(None, ROOT_ID, 0 if window is not None else query.offset, [])
-        return shown
+            most = most_descendants(connection, hierarchy)  # the page's alone: a fragment's nodes go in its tree
+        return shown, most
 
-    shown = await read_derived(request, build)
-    if shown is None:
+    built = await read_derived(request, build)
+    if built is None:
         return not_found(request)
+    shown, most = built
     # Rendered in the thread pool, as a page of `MAX_SHOWN` nodes takes about 100 ms.
     if query.at is not None:
         return await asyncio.to_thread(
             templates.TemplateResponse, request, "tree_fragment.html", {"list": shown}, headers=PANEL_HEADERS
         )
     headers = PANEL_HEADERS if request.url.query else None  # the tree as it opens is at the plain URL
-    context = {"name": tree.label, "tree": shown}
+    context = {"name": tree.label, "tree": shown, "most": most}
     return await asyncio.to_thread(templates.TemplateResponse, request, "tree.html", context, headers=headers)
