@@ -28,7 +28,7 @@ from starlette.templating import Jinja2Templates
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from browl.derived import DerivedReader, NotCurrentError, entities_with_iri, read_meta, ready_generation
-from browl.enums import EntityType, SiteState
+from browl.enums import EntityType, Role, SiteState
 from browl.job_view import progress_context
 from browl.jobs import JobState
 from browl.owl import manchester_lines
@@ -355,16 +355,25 @@ class FrameRole(NamedTuple):
 
     Attributes:
         signed_in: Whether a user is signed in.
-        is_admin: Whether they're an admin.
+        role: Their role; None if they have none. With `AUTH_DISABLED`, everyone is an admin, signed in or not.
     """
 
     signed_in: bool
-    is_admin: bool
+    role: Role | None
 
 
 def frame_role(request: Request) -> FrameRole:
-    """Return the frame's per-user part, from `browl.auth` (`request.state.user` and `request.state.is_admin`)."""
-    return FrameRole(bool(getattr(request.state, "user", None)), getattr(request.state, "is_admin", False) is True)
+    """Return the frame's per-user part, from `browl.auth` (`request.state.user` and `request.state.role`)."""
+    return FrameRole(bool(getattr(request.state, "user", None)), getattr(request.state, "role", None))
+
+
+def _role_link(request: Request, role: Role) -> tuple[str, str]:
+    """Return the link and label of the pages a role adds: an admin's admin pages, or a user's tokens page."""
+    match role:
+        case Role.ADMIN:
+            return route_href(request, "upload_page"), "Admin"
+        case Role.USER:
+            return route_href(request, "tokens_page"), "API tokens"
 
 
 def frame_context(request: Request) -> dict[str, object]:
@@ -394,8 +403,8 @@ def frame_context(request: Request) -> dict[str, object]:
             "search": href(request, f"{reserved}/{SEARCH_PATH}"),
             "suggest": href(request, f"{reserved}/{SEARCH_PATH}?{SUGGEST_PARAM}=1"),
             "max_query_chars": MAX_QUERY_CHARS,
-            "admin": route_href(request, "upload_page"),
-            "is_admin": role.is_admin,
+            "role_link": None if role.role is None else _role_link(request, role.role),
+            "is_admin": role.role is Role.ADMIN,
             "signed_in": role.signed_in,
             "sign_in": route_href(request, "sign_in"),
             "sign_out": route_href(request, "sign_out"),

@@ -2,7 +2,7 @@
 
 ## Description
 
-When each account last signed out (DESIGN.md 2.11), admin or not: a session for that email that started at or before then is refused, so signing out ends the account's sessions on every device.
+When each account last signed out (DESIGN.md 2.11), whatever its role: a session for that email that started at or before then is refused, so signing out ends the account's sessions on every device.
 
 <details>
 <summary><strong>Table Definition</strong></summary>

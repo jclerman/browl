@@ -68,7 +68,7 @@ ADMIN_LINK = ("/_browl/admin/upload", "Admin")
 ADVANCED = ("/_browl/search", "Advanced search")
 SEARCH_LINKS = [("/_browl/search", "Filtered"), ADVANCED]
 """The links beside the search box: "Filtered", hidden until the script shows it, then "Advanced search"."""
-SIGN_IN = ("/_browl/admin/sign-in", "Admin sign-in")
+SIGN_IN = ("/_browl/admin/sign-in", "Sign in")
 CREDIT = (PROJECT_URL, "hosted with")
 TOKEN_FONT_SIZES = {"var(--title-size)", "inherit", "1em", "0.8em", "0.85em"}
 """Font sizes allowed besides `var(--text-*)`: an entity's title, and sizes inherited or relative to the text around,
@@ -338,13 +338,13 @@ def test_button_classes(data_dir: Path) -> None:
         run(client, client.app)
         client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, SEED_ADMIN))
         same_site = {"Sec-Fetch-Site": "same-origin"}
-        assert client.post("/_browl/admin/admins", data={"email": "x@example.org"}, headers=same_site).is_redirect
+        assert client.post("/_browl/admin/users", data={"email": "x@example.org"}, headers=same_site).is_redirect
         tokens = client.post("/_browl/admin/tokens", data={"label": "laptop"}, headers=same_site)
         assert tokens.status_code == 200
         pages = {
             "/_browl/search": client.get("/_browl/search").text,
             "/_browl/admin/upload": client.get("/_browl/admin/upload").text,
-            "/_browl/admin/admins": client.get("/_browl/admin/admins").text,
+            "/_browl/admin/users": client.get("/_browl/admin/users").text,
             "/_browl/admin/tokens": tokens.text,
         }
     expected = {
@@ -354,7 +354,7 @@ def test_button_classes(data_dir: Path) -> None:
             "Clear": "button",
         },
         "/_browl/admin/upload": {"Upload": "button primary"},
-        "/_browl/admin/admins": {"Add": "button primary", "Remove": "button danger"},
+        "/_browl/admin/users": {"Add": "button primary", "Remove": "button danger"},
         "/_browl/admin/tokens": {"Create": "button primary", "Revoke": "button danger"},
     }
     for path, buttons in expected.items():
@@ -529,7 +529,7 @@ def test_static_links_versioned(data_dir: Path) -> None:
         "/_browl/search",
         "/_browl/admin/upload",
         "/_browl/admin/status",
-        "/_browl/admin/admins",
+        "/_browl/admin/users",
         "/_browl/admin/tokens",
         "/_browl/admin/docs",
     ]

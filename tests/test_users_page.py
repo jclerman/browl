@@ -1,6 +1,7 @@
-"""Tests for the admins page: listing, adding and removing admins (P-23; A-7; DESIGN.md §2.11)."""
+"""Tests for the users page: listing, adding and removing users, and their roles (P-23, P-72; A-7, A-14; §2.11)."""
 
 import html
+import re
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing
@@ -9,14 +10,17 @@ from pathlib import Path
 
 import pytest
 
-from browl.admins import Admin, AdminStore, canonical_email, parse_email
-from browl.admins_page import MAX_FORM_BYTES
+from browl.admins import AccountStore, AlreadyListedError, ListedAccount, SeedAdminError, canonical_email, parse_email
 from browl.auth import SESSION_COOKIE
+from browl.enums import Role
 from browl.jobs import STATE_DB, JobStore
+from browl.users_page import MAX_FORM_BYTES
 from tests.helpers import AUTH_ON, TestClient, make_app, session_cookie
 
-ADMINS = "/_browl/admin/admins"
-REMOVE = "/_browl/admin/admins/remove"
+USERS = "/_browl/admin/users"
+ROLE = "/_browl/admin/users/role"
+REMOVE = "/_browl/admin/users/remove"
+TOKENS = "/_browl/admin/tokens"
 UPLOAD = "/_browl/admin/upload"
 SEED = "seed@example.org"
 SAME_SITE = {"Sec-Fetch-Site": "same-origin"}
@@ -35,23 +39,24 @@ def sign_in_as(client: TestClient, data_dir: Path, email: str) -> None:
     client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, email))
 
 
-def store(client: TestClient) -> AdminStore:
-    """Return the app's admin store."""
+def store(client: TestClient) -> AccountStore:
+    """Return the app's account store."""
     app = client.app
-    result: AdminStore = app.state.admins
+    result: AccountStore = app.state.accounts
     return result
 
 
-def add(client: TestClient, email: str) -> None:
-    """Add an admin through the page, checking it's sent back to the list."""
-    response = client.post(ADMINS, data={"email": email}, headers=SAME_SITE)
+def add(client: TestClient, email: str, role: Role | None = Role.ADMIN) -> None:
+    """Add a user through the page, checking it's sent back to the list; with no role, the form's box isn't ticked."""
+    data = {"email": email} if role is None else {"email": email, "role": role}
+    response = client.post(USERS, data=data, headers=SAME_SITE)
     assert response.status_code == 303, response.text
-    assert response.headers["Location"] == ADMINS
+    assert response.headers["Location"] == USERS
 
 
 def test_lists_seed_admins(client: TestClient) -> None:
     """Check that the page lists the seed admins, marked as such, with no button to remove them (A-7)."""
-    page = client.get(ADMINS)
+    page = client.get(USERS)
     assert page.status_code == 200
     assert page.headers["Cache-Control"] == "no-store"
     assert f'{SEED} <span class="note">(you)</span>' in page.text
@@ -62,18 +67,19 @@ def test_lists_seed_admins(client: TestClient) -> None:
 def test_add_and_remove(client: TestClient, data_dir: Path) -> None:
     """Check that an admin added is listed and stored, with who added them, and can sign in; then is removed (A-7)."""
     add(client, " New.Admin@Example.org ")
-    [admin] = store(client).admins()
+    [admin] = store(client).listed()
     assert (admin.email, admin.added_by) == ("new.admin@example.org", SEED)
-    page = client.get(ADMINS).text
+    page = html.unescape(client.get(USERS).text)
     assert 'aria-label="Remove new.admin@example.org"' in page
     assert f"by {SEED}" in page
-    assert 'data-confirm="Remove new.admin@example.org as an admin?"' in page
+    question = "Remove new.admin@example.org? They'll lose access at once, and their API tokens will be deleted."
+    assert 'data-confirm="' + question in page
     sign_in_as(client, data_dir, "new.admin@example.org")
     assert client.get(UPLOAD).status_code == 200
     sign_in_as(client, data_dir, SEED)
     response = client.post(REMOVE, data={"email": "new.admin@example.org"}, headers=SAME_SITE)
-    assert (response.status_code, response.headers["Location"]) == (303, ADMINS)
-    assert store(client).admins() == []
+    assert (response.status_code, response.headers["Location"]) == (303, USERS)
+    assert store(client).listed() == []
     sign_in_as(client, data_dir, "new.admin@example.org")
     assert client.get(UPLOAD).status_code == 403
 
@@ -84,7 +90,7 @@ def test_survives_restart(client: TestClient, data_dir: Path) -> None:
     with TestClient(make_app(settings=AUTH_ON), follow_redirects=False) as restarted:
         sign_in_as(restarted, data_dir, "kept@example.org")
         assert restarted.get(UPLOAD).status_code == 200
-        assert "kept@example.org" in restarted.get(ADMINS).text
+        assert "kept@example.org" in restarted.get(USERS).text
 
 
 @pytest.mark.parametrize(
@@ -101,39 +107,39 @@ def test_survives_restart(client: TestClient, data_dir: Path) -> None:
 )
 def test_add_refused(client: TestClient, entered: str, status: int, message: str) -> None:
     """Check that an invalid address, or a seed admin's, is refused, the page keeping what was entered (A-7)."""
-    response = client.post(ADMINS, data={"email": entered}, headers=SAME_SITE)
+    response = client.post(USERS, data={"email": entered}, headers=SAME_SITE)
     assert response.status_code == status
     assert message in html.unescape(response.text)
     assert 'role="alert"' in response.text
     assert f'value="{html.escape(entered)}"' in response.text
-    assert 'aria-describedby="admins-error"' in response.text
-    assert store(client).admins() == []
+    assert 'aria-describedby="users-error"' in response.text
+    assert store(client).listed() == []
 
 
 def test_add_duplicate(client: TestClient) -> None:
     """Check that an admin already added is refused, also as a Gmail address with other dots or case (A-7)."""
     add(client, "j.doe@gmail.com")
     for entered in ["j.doe@gmail.com", "JDoe@Gmail.com", "j.d.o.e@gmail.com"]:
-        response = client.post(ADMINS, data={"email": entered}, headers=SAME_SITE)
+        response = client.post(USERS, data={"email": entered}, headers=SAME_SITE)
         assert response.status_code == 409
         expected = (
             "j.doe@gmail.com" if entered == "j.doe@gmail.com" else f"{entered.lower()}, listed as j.doe@gmail.com,"
         )
-        assert f"{expected} is an admin already." in response.text
-    assert [admin.email for admin in store(client).admins()] == ["j.doe@gmail.com"]
+        assert f"{expected} is a user already." in response.text
+    assert [admin.email for admin in store(client).listed()] == ["j.doe@gmail.com"]
 
 
 def test_gmail_dots_shown_but_ignored(client: TestClient, data_dir: Path) -> None:
     """Check that a Gmail admin is shown with the dots they were added with, and is one however they sign in."""
     add(client, "J.Doe@Gmail.com")
-    page = client.get(ADMINS).text
+    page = client.get(USERS).text
     assert 'aria-label="Remove j.doe@gmail.com"' in page
     for signed_in in ["jdoe@gmail.com", "j.doe@gmail.com", "j.d.o.e@gmail.com"]:
         sign_in_as(client, data_dir, signed_in)
         assert client.get(UPLOAD).status_code == 200, signed_in
-        assert 'j.doe@gmail.com <span class="note">(you)</span>' in client.get(ADMINS).text
+        assert 'j.doe@gmail.com <span class="note">(you)</span>' in client.get(USERS).text
     response = client.post(REMOVE, data={"email": "jdoe@gmail.com"}, headers=SAME_SITE)
-    assert (response.status_code, store(client).admins()) == (303, [])
+    assert (response.status_code, store(client).listed()) == (303, [])
 
 
 def test_gmail_seed_dots_ignored(data_dir: Path) -> None:
@@ -142,11 +148,11 @@ def test_gmail_seed_dots_ignored(data_dir: Path) -> None:
         make_app(settings=AUTH_ON | {"SEED_ADMINS": ["J.Doe@gmail.com"]}), follow_redirects=False
     ) as client:
         sign_in_as(client, data_dir, "jdoe@gmail.com")
-        page = client.get(ADMINS)
+        page = client.get(USERS)
         assert page.status_code == 200
         assert 'j.doe@gmail.com <span class="note">(you)</span>' in page.text
-        response = client.post(ADMINS, data={"email": "jdo.e@gmail.com"}, headers=SAME_SITE)
-        assert (response.status_code, store(client).admins()) == (409, [])
+        response = client.post(USERS, data={"email": "jdo.e@gmail.com"}, headers=SAME_SITE)
+        assert (response.status_code, store(client).listed()) == (409, [])
         assert "jdo.e@gmail.com, listed as j.doe@gmail.com, is a seed admin already." in response.text
         response = client.post(REMOVE, data={"email": "jdoe@gmail.com"}, headers=SAME_SITE)
         assert response.status_code == 409
@@ -163,48 +169,55 @@ def test_remove_seed_refused(client: TestClient) -> None:
 def test_remove_absent(client: TestClient) -> None:
     """Check that removing an admin who's gone already, e.g. removed by another admin meanwhile, is no error."""
     response = client.post(REMOVE, data={"email": "gone@example.org"}, headers=SAME_SITE)
-    assert (response.status_code, response.headers["Location"]) == (303, ADMINS)
+    assert (response.status_code, response.headers["Location"]) == (303, USERS)
 
 
 def test_remove_yourself(client: TestClient, data_dir: Path) -> None:
     """Check that an admin removing themselves is warned, and refused the admin pages from then on."""
     add(client, "self@example.org")
     sign_in_as(client, data_dir, "self@example.org")
-    page = client.get(ADMINS).text
-    assert "Remove yourself as an admin? You'll lose access to the admin pages at once." in html.unescape(page)
+    page = client.get(USERS).text
+    assert "Remove yourself? You'll lose access at once" in html.unescape(page)
     client.post(REMOVE, data={"email": "self@example.org"}, headers=SAME_SITE)
-    assert client.get(ADMINS).status_code == 403
+    assert client.get(USERS).status_code == 403
 
 
-def test_seed_also_in_table(client: TestClient, data_dir: Path) -> None:
-    """Check that a seed admin also in the `admin` table, e.g. added before they were seeded, is listed once."""
-    store(client).add(SEED, None, datetime.now(UTC))
-    page = client.get(ADMINS).text
+@pytest.mark.parametrize("role", list(Role))
+def test_seed_also_in_table(client: TestClient, data_dir: Path, role: Role) -> None:
+    """Check that a seed admin also in the `account` table is listed once, as a seed admin, whatever role it gives.
+
+    As when they were added before they were seeded. They're an admin, and can't be added or removed.
+    """
+    with closing(sqlite3.connect(data_dir / STATE_DB)) as connection, connection:
+        connection.execute("INSERT INTO account VALUES (?1, ?1, ?2, ?3, NULL)", (SEED, role, "2026-01-01T00:00:00Z"))
+    page = client.get(USERS).text
     assert page.count(f"<td>{SEED}") == 1
+    assert client.post(USERS, data={"email": SEED}, headers=SAME_SITE).status_code == 409
+    assert client.post(REMOVE, data={"email": SEED}, headers=SAME_SITE).status_code == 409
     assert f'aria-label="Remove {SEED}"' not in page
 
 
 def test_cross_site_refused(client: TestClient) -> None:
     """Check that another site's page can't add or remove admins (CSRF)."""
     cross = {"Sec-Fetch-Site": "cross-site"}
-    assert client.post(ADMINS, data={"email": "x@example.org"}, headers=cross).status_code == 403
+    assert client.post(USERS, data={"email": "x@example.org"}, headers=cross).status_code == 403
     add(client, "y@example.org")
     assert client.post(REMOVE, data={"email": "y@example.org"}, headers=cross).status_code == 403
-    assert [admin.email for admin in store(client).admins()] == ["y@example.org"]
+    assert [admin.email for admin in store(client).listed()] == ["y@example.org"]
 
 
 def test_write_fails(client: TestClient, data_dir: Path) -> None:
     """Check that if the database can't be written, the page says so rather than failing."""
     add(client, "y@example.org")
     with closing(sqlite3.connect(data_dir / STATE_DB)) as connection, connection:
-        connection.execute("CREATE TRIGGER no_insert BEFORE INSERT ON admin BEGIN SELECT RAISE(ABORT, 'no'); END")
-        connection.execute("CREATE TRIGGER no_delete BEFORE DELETE ON admin BEGIN SELECT RAISE(ABORT, 'no'); END")
-    response = client.post(ADMINS, data={"email": "x@example.org"}, headers=SAME_SITE)
+        connection.execute("CREATE TRIGGER no_insert BEFORE INSERT ON account BEGIN SELECT RAISE(ABORT, 'no'); END")
+        connection.execute("CREATE TRIGGER no_delete BEFORE DELETE ON account BEGIN SELECT RAISE(ABORT, 'no'); END")
+    response = client.post(USERS, data={"email": "x@example.org"}, headers=SAME_SITE)
     assert response.status_code == 500
     assert "Couldn't add x@example.org" in html.unescape(response.text)
     response = client.post(REMOVE, data={"email": "y@example.org"}, headers=SAME_SITE)
     assert response.status_code == 500
-    assert "Couldn't remove y@example.org" in html.unescape(response.text)
+    assert "y@example.org couldn't be removed" in html.unescape(response.text)
 
 
 def test_list_unreadable(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -213,24 +226,28 @@ def test_list_unreadable(client: TestClient, monkeypatch: pytest.MonkeyPatch) ->
     It does so also after a write fails.
     """
 
-    def fail() -> list[Admin]:
+    def fail() -> list[ListedAccount]:
         raise sqlite3.OperationalError("disk I/O error")
 
-    monkeypatch.setattr(store(client), "admins", fail)
-    page = client.get(ADMINS)
+    monkeypatch.setattr(store(client), "listed", fail)
+    page = client.get(USERS)
     assert page.status_code == 500
-    assert "The admins added here couldn&#39;t be read." in page.text
+    assert "The users added here couldn&#39;t be read." in page.text
     assert f"<td>{SEED}" in page.text
     monkeypatch.setattr(store(client), "remove", lambda email: fail())
     response = client.post(REMOVE, data={"email": "y@example.org"}, headers=SAME_SITE)
     assert response.status_code == 500
     text = html.unescape(response.text)
-    assert "Couldn't remove y@example.org: the database couldn't be written." in text
-    assert "The admins added here couldn't be read." in text
-    monkeypatch.setattr(store(client), "add", lambda email, by, at: False)  # a duplicate, as far as it can tell
-    response = client.post(ADMINS, data={"email": "dup@example.org"}, headers=SAME_SITE)
+    assert "y@example.org couldn't be removed: the database couldn't be written." in text
+    assert "The users added here couldn't be read." in text
+
+    def duplicate(email: str, *args: object) -> None:
+        raise AlreadyListedError(email)
+
+    monkeypatch.setattr(store(client), "add", duplicate)
+    response = client.post(USERS, data={"email": "dup@example.org"}, headers=SAME_SITE)
     assert response.status_code == 500
-    assert "dup@example.org is an admin already." in response.text
+    assert "dup@example.org is a user already." in response.text
 
 
 def test_list_order(data_dir: Path) -> None:
@@ -240,7 +257,7 @@ def test_list_order(data_dir: Path) -> None:
         sign_in_as(client, data_dir, "amy@example.org")
         for email in ["mo@example.org", "bo@example.org"]:
             add(client, email)
-        page = client.get(ADMINS).text
+        page = client.get(USERS).text
         positions = [page.index(f"<td>{email}") for email in [*seeds, "bo@example.org", "mo@example.org"]]
         assert positions == sorted(positions)
 
@@ -249,22 +266,22 @@ def test_not_admin_cant_change(client: TestClient, data_dir: Path) -> None:
     """Check that a signed-in user who isn't an admin can't add or remove admins (review S3)."""
     add(client, "kept@example.org")
     sign_in_as(client, data_dir, "visitor@example.org")
-    assert client.post(ADMINS, data={"email": "visitor@example.org"}, headers=SAME_SITE).status_code == 403
+    assert client.post(USERS, data={"email": "visitor@example.org"}, headers=SAME_SITE).status_code == 403
     assert client.post(REMOVE, data={"email": "kept@example.org"}, headers=SAME_SITE).status_code == 403
-    assert [admin.email for admin in store(client).admins()] == ["kept@example.org"]
+    assert [admin.email for admin in store(client).listed()] == ["kept@example.org"]
 
 
 def test_auth_disabled(data_dir: Path) -> None:
     """Check that with `AUTH_DISABLED` the page works, says the list has no effect yet, and records no adder."""
     with TestClient(make_app(), follow_redirects=False) as client:
-        assert "Sign-in is off" in client.get(ADMINS).text
+        assert "Sign-in is off" in client.get(USERS).text
         add(client, "x@example.org")
-        assert [(admin.email, admin.added_by) for admin in store(client).admins()] == [("x@example.org", None)]
+        assert [(admin.email, admin.added_by) for admin in store(client).listed()] == [("x@example.org", None)]
 
 
 def test_admin_nav(client: TestClient) -> None:
     """Check that each admin page links to the others, marking itself."""
-    for path in [UPLOAD, "/_browl/admin/status", ADMINS]:
+    for path in [UPLOAD, "/_browl/admin/status", USERS, TOKENS]:
         page = client.get(path).text
         assert 'aria-label="Admin"' in page
         assert f'<a href="{path}" aria-current="page">' in page
@@ -298,21 +315,103 @@ def test_parse_email_refused(text: str) -> None:
         parse_email(text)
 
 
-def test_store_admins(tmp_path: Path) -> None:
-    """Check the store's admin list: ordered by address, with when and by whom each was added."""
+def test_store_accounts(tmp_path: Path) -> None:
+    """Check the store's list: ordered by address, with each user's role, and when and by whom they were added."""
     path = tmp_path / STATE_DB
     JobStore(path)
-    admins = AdminStore(path)
+    accounts = AccountStore(path, [SEED])
     at = datetime(2026, 11, 25, tzinfo=UTC)
-    assert admins.add("b@example.org", "a@example.org", at)
-    assert admins.add("a@example.org", None, at)
-    assert not admins.add("a@example.org", "x@example.org", at)
-    assert admins.admins() == [Admin("a@example.org", at, None), Admin("b@example.org", at, "a@example.org")]
-    assert admins.remove("a@example.org")
-    assert not admins.remove("a@example.org")
+    accounts.add("b@example.org", Role.USER, "a@example.org", at)
+    accounts.add("a@example.org", Role.ADMIN, None, at)
+    for role in Role:  # adding doesn't change a role
+        with pytest.raises(AlreadyListedError):
+            accounts.add("b@example.org", role, "x@example.org", at)
+    first = ListedAccount("a@example.org", Role.ADMIN, at, None)
+    assert accounts.listed() == [first, ListedAccount("b@example.org", Role.USER, at, "a@example.org")]
+    assert accounts.set_role("b@example.org", Role.ADMIN)
+    assert accounts.listed() == [first, ListedAccount("b@example.org", Role.ADMIN, at, "a@example.org")]
+    assert accounts.remove("a@example.org")
+    assert not accounts.remove("a@example.org")
+    assert not accounts.set_role("a@example.org", Role.ADMIN)  # gone, so not added
+    assert [each.email for each in accounts.listed()] == ["b@example.org"]
+    for change in (lambda: accounts.remove(SEED), lambda: accounts.set_role(SEED, Role.USER)):
+        with pytest.raises(SeedAdminError):
+            change()
 
 
-@pytest.mark.parametrize("path", [ADMINS, REMOVE])
+@pytest.mark.parametrize("role", list(Role))
+def test_table_takes_each_role(tmp_path: Path, role: Role) -> None:
+    """Check that the `account` table's constraint allows each of `Role`'s members, and nothing else."""
+    path = tmp_path / STATE_DB
+    JobStore(path)
+    AccountStore(path, []).add("a@example.org", role, None, datetime.now(UTC))
+    with closing(sqlite3.connect(path)) as connection, pytest.raises(sqlite3.IntegrityError):
+        connection.execute("UPDATE account SET role = 'other'")
+
+
+def test_add_user(client: TestClient, data_dir: Path) -> None:
+    """Check that someone added is a user, not an admin, unless that's asked for, and is listed so (A-7, A-14)."""
+    add(client, "user@example.org", role=None)
+    add(client, "admin@example.org")
+    assert [each.role for each in store(client).listed()] == [Role.ADMIN, Role.USER]
+    page = client.get(USERS).text
+    cells = re.findall(r"<td>([^<\s]+)</td>\s*<td>(\w+)</td>", page)
+    assert cells == [("admin@example.org", "Admin"), ("user@example.org", "User")]
+    sign_in_as(client, data_dir, "user@example.org")
+    assert client.get(USERS).status_code == 403
+    assert client.get(TOKENS).status_code == 200
+    sign_in_as(client, data_dir, SEED)
+    assert client.post(USERS, data={"email": "x@example.org", "role": "other"}, headers=SAME_SITE).status_code == 422
+
+
+def test_change_role(client: TestClient, data_dir: Path) -> None:
+    """Check that an admin makes a user an admin, and a user again, in place, taking effect at once (A-7, A-14)."""
+    add(client, "other@example.org", role=None)
+    assert 'aria-label="Make admin: other@example.org"' in client.get(USERS).text
+    for role, status in [(Role.ADMIN, 200), (Role.USER, 403)]:
+        response = client.post(ROLE, data={"email": "Other@example.org", "role": role}, headers=SAME_SITE)
+        assert (response.status_code, response.headers["Location"]) == (303, USERS)
+        sign_in_as(client, data_dir, "other@example.org")
+        assert client.get(UPLOAD).status_code == status
+        sign_in_as(client, data_dir, SEED)
+        if role is Role.ADMIN:
+            question = (
+                "Make other@example.org a user, no longer an admin? Their read/write API tokens will become read-only."
+            )
+            assert f'data-confirm="{question}"' in html.unescape(client.get(USERS).text)
+    for data in ({"email": "other@example.org"}, {"role": "admin"}, {"email": "other@example.org", "role": "x"}):
+        assert client.post(ROLE, data=data, headers=SAME_SITE).status_code == 422
+    assert [each.role for each in store(client).listed()] == [Role.USER]
+
+
+def test_change_role_refused(client: TestClient) -> None:
+    """Check that a seed admin's role can't be changed, nor anyone's from another site's page."""
+    response = client.post(ROLE, data={"email": SEED, "role": "user"}, headers=SAME_SITE)
+    assert response.status_code == 409
+    assert f"{SEED} is a seed admin, set in SEED_ADMINS, so can't be made a user here." in html.unescape(response.text)
+    add(client, "other@example.org")
+    data = {"email": "other@example.org", "role": "user"}
+    assert client.post(ROLE, data=data, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    assert [each.role for each in store(client).listed()] == [Role.ADMIN]
+
+
+def test_give_up_own_role(client: TestClient, data_dir: Path) -> None:
+    """Check that an admin giving up their own role is warned, and refused the admin pages from then on."""
+    add(client, "self@example.org")
+    sign_in_as(client, data_dir, "self@example.org")
+    client.app.state.api_tokens.issue("self@example.org", "indexer", datetime.now(UTC))
+    page = html.unescape(client.get(USERS).text)
+    assert (
+        "Give up your admin role? You'll lose access to the admin pages at once, and only another admin can give it"
+        " back. Your read/write API tokens will become read-only. You issued 1 service token, which will keep working"
+        " until revoked." in page
+    )
+    client.post(ROLE, data={"email": "self@example.org", "role": "user"}, headers=SAME_SITE)
+    assert client.get(USERS).status_code == 403
+    assert client.get(TOKENS).status_code == 200
+
+
+@pytest.mark.parametrize("path", [USERS, ROLE, REMOVE])
 def test_body_capped_before_sign_in(data_dir: Path, path: str) -> None:
     """Check that the forms' bodies are capped, since FastAPI parses them before the admin and CSRF checks (review M1).
 

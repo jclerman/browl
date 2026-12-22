@@ -9,6 +9,7 @@ import os
 import re
 import sqlite3
 from collections.abc import Iterator, Sequence
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -29,7 +30,7 @@ import browl.hierarchy
 import browl.links
 import browl.overview
 from browl import enums, owl
-from browl.admins import AdminStore
+from browl.admins import AccountStore
 from browl.annotations import IRIValue, LiteralValue
 from browl.api import MAX_PAGE
 from browl.api_models import (
@@ -46,9 +47,9 @@ from browl.api_models import EntityType as ApiEntityType
 from browl.api_models import MatchedBy as ApiMatchedBy
 from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest, is_token, new_token
 from browl.auth import SESSION_COOKIE
-from browl.enums import EntityKind, EntityType, JobStage, RenderPanel, SearchMatchedBy
+from browl.enums import EntityKind, EntityType, JobStage, RenderPanel, Role, SearchMatchedBy, TokenType
 from browl.hierarchy_column import IndividualTypes
-from browl.jobs import STATE_DB, JobState
+from browl.jobs import MIGRATIONS, STATE_DB, JobState
 from browl.overview import ReadAxioms
 from browl.page_cache import MAX_CACHED_PAGE_BYTES
 from browl.pages import CONTENT_SECURITY_POLICY, RETRY_AFTER_S, TREES
@@ -607,9 +608,14 @@ def test_cors_gate_and_root_path(data_dir: Path) -> None:
 # Access and tokens.
 
 
-def create(client: TestClient, label: str = "laptop") -> str:
+def token_store(data_dir: Path) -> TokenStore:
+    """Return the store of the app's tokens, with `AUTH_ON`'s seed admin."""
+    return TokenStore(AccountStore(data_dir / STATE_DB, [SEED]))
+
+
+def create(client: TestClient, label: str = "laptop", access: TokenType = TokenType.READ_ONLY) -> str:
     """Create a token on the API tokens page, returning it as the page shows it."""
-    response = client.post(TOKENS, data={"label": label}, headers=SAME_SITE)
+    response = client.post(TOKENS, data={"label": label, "choice": access}, headers=SAME_SITE)
     assert response.status_code == 200, response.text
     token = response.text.split('<code class="token" dir="ltr">', 1)[1].split("<", 1)[0]
     assert is_token(token)
@@ -642,11 +648,12 @@ def test_refused_without_access(secured: TestClient) -> None:
 
 
 def test_session(secured: TestClient, data_dir: Path) -> None:
-    """Check that an admin's session is let through, as for Swagger UI's "Try it out", but not a non-admin's."""
+    """Check that an admin's session is let through, as for Swagger UI's "Try it out", but not one of no role."""
     sign_in(secured, data_dir, SEED)
     assert secured.get(f"{API}/entity", params={"iri": HASH}).status_code == 200
     sign_in(secured, data_dir, "someone@example.org")
-    assert secured.get(f"{API}/entity", params={"iri": HASH}).status_code == 401
+    response = secured.get(f"{API}/entity", params={"iri": HASH})
+    assert (response.status_code, response.json()["detail"]) == (403, "The account signed in has no access to the API.")
 
 
 def test_token_lifecycle(secured: TestClient, data_dir: Path) -> None:
@@ -662,55 +669,90 @@ def test_token_lifecycle(secured: TestClient, data_dir: Path) -> None:
     assert rows == [(digest(token), SEED, "laptop")]
     assert token not in (data_dir / STATE_DB).read_bytes().decode("latin-1")
     assert with_token(secured, token) == 200
-    [row] = TokenStore(data_dir / STATE_DB).tokens(SEED)
+    [row] = token_store(data_dir).tokens(SEED)
     assert row.last_used_at is not None
     sign_in(secured, data_dir, SEED)
     response = secured.post(f"{TOKENS}/revoke", data={"id": str(row.id)}, headers=SAME_SITE)
     assert (response.status_code, response.headers["Location"]) == (303, TOKENS)
-    assert TokenStore(data_dir / STATE_DB).tokens(SEED) == []
+    assert token_store(data_dir).tokens(SEED) == []
     assert with_token(secured, token) == 401
 
 
 def test_owner_no_longer_admin(secured: TestClient, data_dir: Path) -> None:
     """Check that removing an admin deletes their tokens, so one doesn't work again if they're added back."""
     sign_in(secured, data_dir, SEED)
-    added = secured.post("/_browl/admin/admins", data={"email": "New@example.org"}, headers=SAME_SITE)
+    added = secured.post("/_browl/admin/users", data={"email": "New@example.org"}, headers=SAME_SITE)
     assert added.status_code == 303
     sign_in(secured, data_dir, "new@example.org")
     token = create(secured)
     assert with_token(secured, token) == 200
     sign_in(secured, data_dir, SEED)
-    secured.post("/_browl/admin/admins/remove", data={"email": "new@example.org"}, headers=SAME_SITE)
+    secured.post("/_browl/admin/users/remove", data={"email": "new@example.org"}, headers=SAME_SITE)
     assert with_token(secured, token) == 401
-    assert TokenStore(data_dir / STATE_DB).find(token) is None
+    assert token_store(data_dir).find(token) is None
     sign_in(secured, data_dir, SEED)
-    secured.post("/_browl/admin/admins", data={"email": "new@example.org"}, headers=SAME_SITE)
+    secured.post("/_browl/admin/users", data={"email": "new@example.org"}, headers=SAME_SITE)
     assert with_token(secured, token) == 401
 
 
 def test_former_seed_admin_tokens(data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
-    """Check that startup deletes the tokens of owners no longer admins, such as a seed admin dropped from settings."""
+    """Check that startup brings former seed admins' tokens in line with the role they have now (§2.11).
+
+    With no role, they're deleted; one the table makes a user keeps theirs, all read-only. Service tokens stay, though
+    their issuer has gone.
+    """
     with TestClient(make_app(settings=AUTH_ON)):  # creates the database
         pass
-    store = TokenStore(data_dir / STATE_DB)
     now = datetime.now(UTC)
-    kept, _ = store.create(SEED.upper(), "seed", now)
-    dropped, _ = store.create("former@example.org", "former", now)
-    listed, _ = store.create("listed@example.org", "listed", now)
-    AdminStore(data_dir / STATE_DB).add("listed@example.org", SEED, now)
+    table = AccountStore(data_dir / STATE_DB, [])
+    table.add("admin@example.org", Role.ADMIN, SEED, now)
+    table.add("user@example.org", Role.USER, SEED, now)
+    owners = [SEED.upper(), "former@example.org", "admin@example.org", "user@example.org"]
+    before = TokenStore(AccountStore(data_dir / STATE_DB, owners))  # when all were seed admins
+    for owner in owners:
+        for access in TokenType:
+            before.create(owner, access, access, now)
+    service, _ = before.issue("former@example.org", "indexer", now)
     with caplog.at_level(logging.INFO), TestClient(make_app(settings=AUTH_ON)):
         pass
-    assert [store.find(token) is not None for token in (kept, dropped, listed)] == [True, False, True]
-    assert "Deleted 1 API tokens" in caplog.text
+    both = {TokenType.READ_ONLY, TokenType.READ_WRITE}
+    assert [{token.type for token in before.tokens(owner)} for owner in owners] == [
+        both,
+        set(),
+        both,
+        {TokenType.READ_ONLY},
+    ]
+    assert len(before.tokens("user@example.org")) == 2
+    assert "Deleted or made read-only 3 API tokens" in caplog.text
+    found = token_store(data_dir).find(service)
+    assert found is not None and found[1] is Role.USER
+
+
+def test_startup_corrects_migrated_tokens(data_dir: Path) -> None:
+    """Check that the first start after the upgrade to API users deletes a former admin's tokens, keeping an admin's.
+
+    The migration makes every token read/write, but only admins may have one (§2.11).
+    """
+    with closing(sqlite3.connect(data_dir / STATE_DB)) as connection:
+        connection.executescript(f"BEGIN;\n{';'.join(MIGRATIONS[:12])}\nPRAGMA user_version = 12;\nCOMMIT;")
+        connection.executemany(
+            "INSERT INTO api_token (digest, owner, label, created_at) VALUES (?, ?, 'ci', '2026-01-02T00:00:00+00:00')",
+            [("d1", SEED), ("d2", "former@example.org")],
+        )
+        connection.commit()
+    with TestClient(make_app(settings=AUTH_ON)):
+        pass
+    with closing(sqlite3.connect(data_dir / STATE_DB)) as connection:
+        assert connection.execute("SELECT owner, type FROM api_token").fetchall() == [(SEED, "read-write")]
 
 
 def test_former_admin_tokens_unreadable(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that startup goes on if the tokens of former admins can't be deleted, as `has_api_access` refuses them."""
+    """Check that startup goes on if the tokens of former admins can't be deleted, as each request refuses them."""
 
     def broken(*args: object) -> int:
         raise sqlite3.OperationalError("disk I/O error")
 
-    monkeypatch.setattr(TokenStore, "remove_orphans", broken)
+    monkeypatch.setattr(AccountStore, "settle_tokens", broken)
     with TestClient(make_app(settings=AUTH_ON)) as client:
         assert client.get(f"{API}/info").status_code == 200
 
@@ -748,7 +790,7 @@ def test_tokens_page_database_error(
         response = secured.post(f"{TOKENS}/revoke", data={"id": "1"}, headers=SAME_SITE)
     assert response.status_code == 500
     message = {
-        "list": "Your tokens couldn't be read.",
+        "list": "The tokens couldn't be read.",
         "create": "Couldn't create the token",
         "revoke": "Couldn't revoke",
     }
@@ -757,8 +799,9 @@ def test_tokens_page_database_error(
 
 def test_revoke_only_own(secured: TestClient, data_dir: Path) -> None:
     """Check that an admin can't revoke another's token, nor see it listed."""
-    store = TokenStore(data_dir / STATE_DB)
-    token, row = store.create("other@example.org", "theirs", datetime.now(UTC))
+    store = token_store(data_dir)
+    store.accounts.add("other@example.org", Role.ADMIN, None, datetime.now(UTC))
+    token, row = store.create("other@example.org", "theirs", TokenType.READ_ONLY, datetime.now(UTC))
     sign_in(secured, data_dir, SEED)
     assert "theirs" not in secured.get(TOKENS).text
     secured.post(f"{TOKENS}/revoke", data={"id": str(row.id)}, headers=SAME_SITE)
@@ -772,7 +815,7 @@ def test_bad_label(secured: TestClient, data_dir: Path, label: str) -> None:
     response = secured.post(TOKENS, data={"label": label}, headers=SAME_SITE)
     assert response.status_code == 422
     assert TOKEN_PREFIX not in response.text
-    assert TokenStore(data_dir / STATE_DB).tokens(SEED) == []
+    assert token_store(data_dir).tokens(SEED) == []
 
 
 def test_too_many_tokens(secured: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -808,17 +851,17 @@ def test_last_used_step(data_dir: Path) -> None:
     """Check that a token's last use is recorded at most once per `LAST_USED_STEP`."""
     with TestClient(make_app()):  # creates the database
         pass
-    store = TokenStore(data_dir / STATE_DB)
+    store = token_store(data_dir)
     now = datetime.now(UTC)
-    token, row = store.create(SEED, "x", now)
+    _, row = store.create(SEED, "x", TokenType.READ_ONLY, now)
     store.used(row, now)
-    used = store.find(token)
-    assert used is not None and used.last_used_at == now
+    [used] = store.tokens(SEED)
+    assert used.last_used_at == now
     store.used(used, now + LAST_USED_STEP / 2)
-    assert store.find(token) == used
+    assert store.tokens(SEED) == [used]
     store.used(used, now + LAST_USED_STEP + timedelta(seconds=1))
-    again = store.find(token)
-    assert again is not None and again.last_used_at == now + LAST_USED_STEP + timedelta(seconds=1)
+    [again] = store.tokens(SEED)
+    assert again.last_used_at == now + LAST_USED_STEP + timedelta(seconds=1)
 
 
 def test_database_error(secured: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1573,8 +1616,9 @@ def test_clear_caches(secured: TestClient, data_dir: Path, monkeypatch: pytest.M
     sign_in(secured, data_dir, SEED)
     assert clear({"Sec-Fetch-Site": "cross-site"}) == 403
     assert clear(SAME_SITE) == 204
-    token = create(secured)
+    token, read_only = create(secured, access=TokenType.READ_WRITE), create(secured, "read-only")
     secured.cookies.clear()
+    assert clear({"Authorization": f"Bearer {read_only}"}) == 403
     assert clear({"Authorization": f"Bearer {token}", "Sec-Fetch-Site": "cross-site"}) == 204
     assert clear({"Authorization": f"Bearer {new_token()}"}) == 401
     assert len(cleared) == 2
@@ -1618,19 +1662,18 @@ def test_cache_stats(secured: TestClient, data_dir: Path) -> None:
 
 
 def test_clear_caches_token(secured: TestClient, data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
-    """Check that an admin's token records its use, and is logged by number and owner; a non-admin's is refused."""
+    """Check that an admin's token records its use, and is logged by number and owner; a read-only one is refused."""
     sign_in(secured, data_dir, SEED)
-    token = create(secured)
+    read_only, token = create(secured, "read-only"), create(secured, access=TokenType.READ_WRITE)
     secured.cookies.clear()
     with caplog.at_level(logging.INFO, logger="browl.api"):
         assert secured.delete(f"{API}/caches", headers={"Authorization": f"Bearer {token}"}).status_code == 204
-    [row] = TokenStore(data_dir / STATE_DB).tokens(SEED)
+    row, _ = token_store(data_dir).tokens(SEED)
     assert row.last_used_at is not None
     assert f"for API token {row.id} of {SEED}" in caplog.text
-    former, _ = TokenStore(data_dir / STATE_DB).create("former@example.org", "former", datetime.now(UTC))
-    response = secured.delete(f"{API}/caches", headers={"Authorization": f"Bearer {former}"})
-    assert response.status_code == 401
-    assert "not an admin's" in response.json()["detail"]
+    response = secured.delete(f"{API}/caches", headers={"Authorization": f"Bearer {read_only}"})
+    assert response.status_code == 403
+    assert "read/write" in response.json()["detail"]
 
 
 def test_clear_caches_auth_disabled(client: TestClient) -> None:

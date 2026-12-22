@@ -1,0 +1,381 @@
+"""Tests for users who aren't admins, service tokens, and tokens' labels and access (P-72; U-59, A-14, A-15; §2.11).
+
+`tests/test_auth.py` checks which routes those users may use, and `tests/test_users_page.py` how admins manage them.
+"""
+
+import html
+import logging
+import re
+import sqlite3
+import threading
+import time
+from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import closing
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx2
+import pytest
+
+import browl.api_tokens
+from browl.api_tokens import (
+    ApiToken,
+    DuplicateLabelError,
+    NotAllowedError,
+    TokenStore,
+    digest,
+    new_token,
+    token_role,
+)
+from browl.auth import SESSION_COOKIE
+from browl.enums import Role, TokenType
+from browl.jobs import STATE_DB
+from tests.helpers import AUTH_ON, TestClient, make_app, session_cookie
+from tests.test_auth import run_job
+
+SEED = "seed@example.org"
+USER = "user@example.org"
+ADMIN = "admin@example.org"
+USERS = "/_browl/admin/users"
+TOKENS = "/_browl/admin/tokens"
+REVOKE = "/_browl/admin/tokens/revoke"
+SEARCH = "/_browl/api/v1/search"
+"""An API route for reading: without its `q`, 400 for those who may use it."""
+CACHES = "/_browl/api/v1/caches"
+NOW = datetime(2026, 12, 1, tzinfo=UTC)
+READ_ONLY, READ_WRITE = TokenType.READ_ONLY, TokenType.READ_WRITE
+
+
+@pytest.fixture
+def client(data_dir: Path) -> Iterator[TestClient]:
+    """Yield a client of an app with authentication on, a user and an added admin; it follows no redirects."""
+    with TestClient(make_app(settings=AUTH_ON), follow_redirects=False) as test_client:
+        accounts = test_client.app.state.accounts
+        accounts.add(USER, Role.USER, SEED, NOW)
+        accounts.add(ADMIN, Role.ADMIN, SEED, NOW)
+        yield test_client
+
+
+@pytest.fixture
+def store(client: TestClient) -> TokenStore:
+    """Return the app's token store."""
+    tokens: TokenStore = client.app.state.api_tokens
+    return tokens
+
+
+def post(client: TestClient, data_dir: Path, email: str, path: str, /, **data: str) -> httpx2.Response:
+    """Post a form signed in as an email address, from this site's page."""
+    client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, email))
+    response = client.post(path, data=data, headers={"Sec-Fetch-Site": "same-origin"})
+    client.cookies.clear()
+    return response
+
+
+def page(client: TestClient, data_dir: Path, email: str, path: str) -> str:
+    """Return a page's HTML, unescaped, signed in as an email address."""
+    client.cookies.set(SESSION_COOKIE, session_cookie(data_dir, email))
+    response = client.get(path)
+    client.cookies.clear()
+    assert response.status_code == 200
+    return html.unescape(response.text)
+
+
+def shown_token(response: httpx2.Response) -> str:
+    """Return the new token a page shows."""
+    assert response.status_code == 200, response.text
+    match = re.search(r'<code class="token" dir="ltr">([^<]+)<', response.text)
+    assert match is not None
+    return match[1]
+
+
+def token_id(text: str) -> str:
+    """Return the number of the first token a page lists."""
+    match = re.search(r'name="id" value="(\d+)"', text)
+    assert match is not None
+    return match[1]
+
+
+def allowed(client: TestClient, token: str) -> tuple[bool, bool]:
+    """Return whether a token may read the API, and use its admin routes, checking how it's refused.
+
+    An API route answers 400 or 503 to those it lets through: the request lacks a parameter, or there's no ontology.
+    """
+    headers = {"Authorization": f"Bearer {token}"}
+    read, admin = client.get(SEARCH, headers=headers).status_code, client.get(CACHES, headers=headers).status_code
+    assert (read, admin) in {(401, 401), (400, 403), (400, 200)}
+    return read == 400, admin == 200
+
+
+@pytest.fixture(autouse=True)
+def ontology(client: TestClient) -> None:
+    """Load an ontology, so that the API's routes answer."""
+    run_job(client)
+
+
+def test_user_tokens(client: TestClient, data_dir: Path) -> None:
+    """Check that a user creates a token, which reads the API but can't use its admin routes, and revokes it (U-59)."""
+    empty = page(client, data_dir, USER, TOKENS)
+    assert 'name="choice"' not in empty and "service" not in empty.lower()  # no choice
+    token = shown_token(post(client, data_dir, USER, TOKENS, label="laptop"))
+    assert allowed(client, token) == (True, False)
+    text = page(client, data_dir, USER, TOKENS)
+    assert "laptop" in text and token not in text and ">Owner<" not in text
+    assert ">Type<" in text and "<td>Read-only</td>" in text
+    assert post(client, data_dir, USER, REVOKE, id=token_id(text)).status_code == 303
+    assert allowed(client, token) == (False, False)
+
+
+@pytest.mark.parametrize("kind", ["read-write", "service"])
+def test_user_refused_other_kinds(client: TestClient, data_dir: Path, store: TokenStore, kind: str) -> None:
+    """Check that a user's request for an read/write or service token is refused, though the page doesn't offer it."""
+    response = post(client, data_dir, USER, TOKENS, label="laptop", choice=kind)
+    assert response.status_code == 403
+    assert "may not create that kind of token" in response.text
+    assert 'class="token"' not in response.text
+    assert store.tokens(USER) == store.service_tokens() == []
+
+
+def test_user_cant_revoke_service_token(client: TestClient, data_dir: Path, store: TokenStore) -> None:
+    """Check that a user is refused when they ask to revoke a service token, which they don't see."""
+    token, row = store.issue(ADMIN, "indexer", NOW)
+    assert "indexer" not in page(client, data_dir, USER, TOKENS)
+    response = post(client, data_dir, USER, REVOKE, id=str(row.id))
+    assert response.status_code == 403
+    assert "Only an admin may revoke a service token." in response.text and "indexer" not in response.text
+    assert allowed(client, token) == (True, False)
+
+
+def test_admin_chooses_kind(client: TestClient, data_dir: Path, store: TokenStore) -> None:
+    """Check that an admin's token is their own and read-only unless they choose otherwise."""
+    assert 'value="read-only" checked' in page(client, data_dir, ADMIN, TOKENS)
+    assert allowed(client, shown_token(post(client, data_dir, ADMIN, TOKENS, label="one"))) == (True, False)
+    token = shown_token(post(client, data_dir, ADMIN, TOKENS, label="two", choice="read-write"))
+    assert allowed(client, token) == (True, True)
+    assert [each.type for each in store.tokens(ADMIN)] == [READ_WRITE, READ_ONLY]
+    assert store.service_tokens() == []
+    assert post(client, data_dir, ADMIN, TOKENS, label="three", choice="other").status_code == 422
+    response = post(client, data_dir, ADMIN, TOKENS, label="two", choice="read-write")
+    assert response.status_code == 409 and 'value="read-write" checked' in response.text  # the choice is kept
+
+
+def test_admin_table(client: TestClient, data_dir: Path, store: TokenStore) -> None:
+    """Check that an admin's table has their own tokens and every service token, marked so, but no one else's own."""
+    store.create(SEED, "mine", READ_WRITE, NOW)
+    store.create(ADMIN, "another admin's", READ_ONLY, NOW)
+    store.create(USER, "a user's", READ_ONLY, NOW)
+    store.issue(ADMIN, "indexer", NOW)
+    text = page(client, data_dir, SEED, TOKENS)
+    rows = [re.sub(r"<[^>]*>|\s+", " ", row).split() for row in text.split("</table>")[0].split("<tr>")[2:]]
+    assert [" ".join(row) for row in rows] == [
+        f"indexer Service token issued by {ADMIN} Read-only 2026-12-01 Never Revoke",
+        "mine You Read/write 2026-12-01 Never Revoke",
+    ]
+    assert "another admin's" not in text and "a user's" not in text
+
+
+def test_service_token(client: TestClient, data_dir: Path, store: TokenStore) -> None:
+    """Check that a service token outlives the admin who issued it, and any admin can revoke it (A-15)."""
+    token = shown_token(post(client, data_dir, ADMIN, TOKENS, label="indexer", choice="service"))
+    [row] = store.service_tokens()
+    assert (row.owner, row.issuer, row.type, row.label) == (None, ADMIN, READ_ONLY, "indexer")
+    assert page(client, data_dir, SEED, USERS).count("They issued 1 service token, which will keep working") == 2
+    assert post(client, data_dir, SEED, f"{USERS}/remove", email=ADMIN).status_code == 303
+    assert allowed(client, token) == (True, False)
+    assert token not in page(client, data_dir, SEED, TOKENS)
+    assert post(client, data_dir, SEED, REVOKE, id=str(row.id)).status_code == 303
+    assert allowed(client, token) == (False, False)
+
+
+def test_labels(client: TestClient, data_dir: Path) -> None:
+    """Check that a label is needed, unique among an owner's tokens, or the service tokens, and free once revoked."""
+    for email, kind in [(USER, "read-only"), (ADMIN, "read-only"), (ADMIN, "service")]:  # each may use the same label
+        assert post(client, data_dir, email, TOKENS, label=" ", choice=kind).status_code == 422
+        shown_token(post(client, data_dir, email, TOKENS, label="ci", choice=kind))
+        response = post(client, data_dir, email, TOKENS, label=" ci ", choice=kind)
+        assert response.status_code == 409
+        whose = "There's a service token" if kind == "service" else "You have a token"
+        assert f"{whose} labeled “ci” already" in html.unescape(response.text)
+    assert post(client, data_dir, SEED, TOKENS, label="ci", choice="service").status_code == 409  # whoever issued it
+    post(client, data_dir, USER, REVOKE, id=token_id(page(client, data_dir, USER, TOKENS)))
+    shown_token(post(client, data_dir, USER, TOKENS, label="ci"))
+
+
+@pytest.mark.parametrize("owner", [USER, None])
+def test_labels_unique_in_table(client: TestClient, data_dir: Path, owner: str | None) -> None:
+    """Check that the table itself refuses a repeated or empty label, and a read/write service token."""
+    insert = "INSERT INTO api_token (digest, owner, issuer, type, label, created_at) VALUES (?, ?, ?, ?, ?, '')"
+    with closing(sqlite3.connect(data_dir / STATE_DB)) as connection:
+        connection.execute(insert, ("1", owner, SEED, "read-only", "ci"))
+        for label in ("ci", "", None):
+            with pytest.raises(sqlite3.IntegrityError):
+                connection.execute(insert, ("2", owner, SEED, "read-only", label))
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(insert, ("2", None, SEED, "read-write", "other"))
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(insert, ("2", owner, None, "read-only", "other"))
+
+
+def test_concurrent_labels(store: TokenStore) -> None:
+    """Check that of several requests at once to create a token with one label, one succeeds."""
+    start = threading.Barrier(8)
+
+    def create(_: int) -> bool:
+        start.wait()
+        try:
+            store.create(USER, "ci", READ_ONLY, NOW)
+        except DuplicateLabelError:
+            return False
+        return True
+
+    with ThreadPoolExecutor(8) as pool:
+        assert sorted(pool.map(create, range(8))) == [False] * 7 + [True]
+    assert len(store.tokens(USER)) == 1
+
+
+def test_removed_user(client: TestClient, data_dir: Path, store: TokenStore) -> None:
+    """Check that removing a user ends their tokens and session at once, and adding them back revives no token."""
+    token, _ = store.create(USER, "laptop", READ_ONLY, NOW)
+    session = {"Cookie": f"{SESSION_COOKIE}={session_cookie(data_dir, USER)}"}
+    assert client.get(SEARCH, headers=session).status_code == 400  # let through, without its `q`
+    assert post(client, data_dir, SEED, f"{USERS}/remove", email=USER).status_code == 303
+    assert allowed(client, token) == (False, False)
+    assert client.get(SEARCH, headers=session).status_code == 403
+    assert client.get(TOKENS, headers=session).status_code == 403
+    assert post(client, data_dir, SEED, USERS, email=USER).status_code == 303
+    assert allowed(client, token) == (False, False)
+
+
+def test_change_of_role_keeps_tokens(client: TestClient, data_dir: Path, store: TokenStore) -> None:
+    """Check that an admin made a user keeps their tokens, all read-only from then on, even if made an admin again.
+
+    A user made an admin keeps theirs, read-only too. The service tokens they issued don't change.
+    """
+    tokens = [store.create(ADMIN, access, access, NOW)[0] for access in TokenType]
+    service, _ = store.issue(ADMIN, "indexer", NOW)
+    assert [allowed(client, token) for token in tokens] == [(True, False), (True, True)]
+    for role in (Role.USER, Role.ADMIN):
+        assert post(client, data_dir, SEED, f"{USERS}/role", email=ADMIN, role=role).status_code == 303
+        assert [allowed(client, token) for token in (*tokens, service)] == [(True, False)] * 3
+        assert {token.type for token in store.tokens(ADMIN)} == {READ_ONLY}
+
+
+def test_demotion_undone_whole(client: TestClient, data_dir: Path, store: TokenStore) -> None:
+    """Check that an admin's role isn't changed if their tokens can't be made read-only: both are one transaction."""
+    store.create(ADMIN, "laptop", READ_WRITE, NOW)
+    with closing(sqlite3.connect(data_dir / STATE_DB)) as connection, connection:
+        connection.execute("CREATE TRIGGER no BEFORE UPDATE ON api_token BEGIN SELECT RAISE(ABORT, 'no'); END")
+    response = post(client, data_dir, SEED, f"{USERS}/role", email=ADMIN, role="user")
+    assert response.status_code == 500
+    assert f"{ADMIN} couldn't be made a user" in html.unescape(response.text)
+    assert store.accounts.account(ADMIN).role is Role.ADMIN
+
+
+def test_role_checked_when_created(store: TokenStore) -> None:
+    """Check that the store refuses a token to an account whose role doesn't allow it, e.g. one just demoted."""
+    store.accounts.set_role(ADMIN, Role.USER)
+    with pytest.raises(NotAllowedError):
+        store.create(ADMIN, "late", READ_WRITE, NOW)
+    with pytest.raises(NotAllowedError):
+        store.issue(ADMIN, "late", NOW)
+    store.accounts.remove(ADMIN)
+    with pytest.raises(NotAllowedError):
+        store.create(ADMIN, "late", READ_ONLY, NOW)
+    assert store.tokens(ADMIN) == store.service_tokens() == []
+
+
+def test_token_waits_for_demotion(store: TokenStore) -> None:
+    """Check that a read/write token asked for while its owner is being demoted is refused, once that's done."""
+    with ThreadPoolExecutor() as pool:
+        with store.accounts._transaction() as connection:
+            creation = pool.submit(store.create, ADMIN, "late", READ_WRITE, NOW)
+            time.sleep(0.1)  # long enough to check the role too soon, if the check weren't in the insert's transaction
+            connection.execute("UPDATE account SET role = 'user' WHERE email = ?", (ADMIN,))
+        with pytest.raises(NotAllowedError):
+            creation.result()
+    assert store.tokens(ADMIN) == []
+
+
+def test_demotion_waits_for_token(store: TokenStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that an admin demoted while their read/write token is being created has it made read-only."""
+    role_in = store.accounts.role_in
+    demotions: list[Future[bool]] = []
+
+    def slow_role_in(connection: sqlite3.Connection, email: str) -> Role | None:
+        role = role_in(connection, email)
+        if not demotions:  # the creation's check: demote its owner before it inserts the token
+            demotions.append(pool.submit(store.accounts.set_role, ADMIN, Role.USER))
+            time.sleep(0.1)
+        return role
+
+    monkeypatch.setattr(store.accounts, "role_in", slow_role_in)
+    with ThreadPoolExecutor() as pool:
+        store.create(ADMIN, "laptop", READ_WRITE, NOW)
+        assert demotions[0].result()
+    assert [token.type for token in store.tokens(ADMIN)] == [READ_ONLY]
+
+
+def test_removal_undone_whole(client: TestClient, data_dir: Path, store: TokenStore) -> None:
+    """Check that an account isn't removed if its tokens can't be deleted: both are one transaction."""
+    store.create(USER, "laptop", READ_ONLY, NOW)
+    with closing(sqlite3.connect(data_dir / STATE_DB)) as connection, connection:
+        connection.execute("CREATE TRIGGER no BEFORE DELETE ON api_token BEGIN SELECT RAISE(ABORT, 'no'); END")
+    assert post(client, data_dir, SEED, f"{USERS}/remove", email=USER).status_code == 500
+    assert USER in [account.email for account in store.accounts.listed()]
+
+
+@pytest.mark.parametrize(
+    ("token_type", "owner_role", "expected"),
+    [
+        (READ_ONLY, None, None),
+        (READ_ONLY, Role.USER, Role.USER),
+        (READ_ONLY, Role.ADMIN, Role.USER),
+        (READ_WRITE, None, None),
+        (READ_WRITE, Role.USER, Role.USER),
+        (READ_WRITE, Role.ADMIN, Role.ADMIN),
+    ],
+)
+def test_token_role(token_type: TokenType, owner_role: Role | None, expected: Role | None) -> None:
+    """Check that a request has the lesser of its token's type and its owner's role; a service token only reads."""
+    assert token_role(ApiToken(1, "a@example.org", "a@example.org", token_type, "x", NOW, None), owner_role) is expected
+    assert token_role(ApiToken(1, None, "a@example.org", token_type, "x", NOW, None), owner_role) is Role.USER
+
+
+def test_too_many_service_tokens(
+    client: TestClient, data_dir: Path, store: TokenStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Check that service tokens are capped together, whoever issued them, apart from admins' own."""
+    monkeypatch.setattr(browl.api_tokens, "MAX_TOKENS", 1)
+    store.create(SEED, "own", READ_ONLY, NOW)
+    store.issue(ADMIN, "one", NOW)
+    response = post(client, data_dir, SEED, TOKENS, label="two", choice="service")
+    assert response.status_code == 409
+    assert "the most allowed" in response.text
+
+
+def test_log_lines(client: TestClient, data_dir: Path, store: TokenStore, caplog: pytest.LogCaptureFixture) -> None:
+    """Check that logs name tokens by number and whose they are, a service token's too, and never show a token."""
+    with caplog.at_level(logging.DEBUG):
+        service = shown_token(post(client, data_dir, ADMIN, TOKENS, label="indexer", choice="service"))
+        own = shown_token(post(client, data_dir, USER, TOKENS, label="laptop"))
+        assert allowed(client, service) == allowed(client, own) == (True, False)
+        [row] = store.service_tokens()
+        request = browl.api_tokens.Request({"type": "http", "state": {"api_token": row}})
+        assert browl.api_tokens.requester(request) == f"API token {row.id} for a service, issued by {ADMIN}"
+    assert f"API token {row.id} created by {ADMIN}: service" in caplog.text
+    stored = (data_dir / STATE_DB).read_bytes().decode("latin-1")
+    for token in (service, own):
+        assert token not in caplog.text and token not in stored
+        assert digest(token) in stored
+
+
+def test_auth_disabled(data_dir: Path) -> None:
+    """Check that with `AUTH_DISABLED` no token is made, service ones included, though a session is left from before."""
+    with TestClient(make_app(), follow_redirects=False) as client:
+        for kind in ("read-only", "read-write", "service"):
+            assert client.post(TOKENS, data={"label": "x", "choice": kind}).status_code == 409
+            assert post(client, data_dir, SEED, TOKENS, label="x", choice=kind).status_code == 409
+        assert "Create a token" not in client.get(TOKENS).text
+        store: TokenStore = client.app.state.api_tokens
+        assert store.service_tokens() == store.tokens(SEED) == []
+        assert client.get(CACHES, headers={"Authorization": f"Bearer {new_token()}"}).status_code == 200

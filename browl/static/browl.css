@@ -745,7 +745,7 @@ code {
       gap: 0 var(--sp-4);
     }
 
-    .admin-link {
+    .role-link {
       padding-left: var(--sp-4);
       border-left: 1px solid var(--border);
     }
@@ -1070,6 +1070,18 @@ code {
 .add-admin input[type="email"],
 .add-admin input[type="text"] {
   width: min(30ch, 100%);
+}
+
+/* The API tokens page's choice of what a new token is: a line for each. */
+.token-choices {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+
+.token-choices label {
+  display: block;
 }
 
 /* The API tokens page's new token, shown once: boxed, and wrapping anywhere, as it has no spaces. */
@@ -3039,8 +3051,8 @@ a.pager-arrow:focus-visible,
   font-style: italic;
 }
 
-/* A table, one line per hit; on a narrow screen, each hit's cells wrap as one block. The admins page's table shares
-   its look. */
+/* A table, one line per hit; on a narrow screen, each hit's cells wrap as one block. The users and API tokens
+   pages' tables share its look. */
 .hits,
 .admins {
   border-collapse: collapse;
@@ -3110,7 +3122,7 @@ a.pager-arrow:focus-visible,
   }
 }
 
-/* The admins page (A-7): a table like the hits', with a line under each admin. A long address wraps rather than
+/* The users and API tokens pages (A-7, A-14): a table like the hits', with a line under each row. A long address wraps rather than
    widening the page. */
 .admins th,
 .admins td {
@@ -3122,7 +3134,20 @@ a.pager-arrow:focus-visible,
   margin: 0;
 }
 
-/* On a narrow screen, each admin is a block: the address, then when they were added and the Remove button. */
+/* A user's two buttons, side by side where they fit. */
+.row-actions form {
+  display: inline-block;
+}
+
+/* A token that no user owns, set apart from the admin's own. */
+.service-badge {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0 var(--sp-1);
+  font-weight: bold;
+}
+
+/* On a narrow screen, each row is a block: the address or label, then the rest and its buttons. */
 @media (width <= 40rem) {
   .admins,
   .admins tbody,

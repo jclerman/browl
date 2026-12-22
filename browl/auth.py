@@ -1,8 +1,9 @@
-"""Admin sign-in with Google through OpenID Connect, and who is an admin (DESIGN.md §2.11).
+"""Sign-in with Google through OpenID Connect, and the guards of the pages that need it (DESIGN.md §2.11).
 
 A signed-in user's verified email is kept in a signed session cookie (Starlette's `SessionMiddleware`), with when they
-signed in. `AdminMark` marks each request from an admin; `require_admin` guards the admin routes. The routes here,
-signing in and out, are open to everyone.
+signed in. `RoleMark` marks each request with the user's role; `require_admin` guards the admin routes, and
+`require_role` the page that users who aren't admins may use too. The routes here, signing in and out, are open to
+everyone.
 """
 
 import asyncio
@@ -25,7 +26,8 @@ from joserfc.errors import JoseError
 from starlette.applications import Starlette
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from browl.admins import AdminStore
+from browl.admins import AccountStore
+from browl.enums import Role
 from browl.pages import app_path, home_href, href, is_htmx, is_under_any, route_href, same_origin, templates
 from browl.settings import Settings
 
@@ -56,15 +58,18 @@ _SESSION_SIGNED_IN_AT = "signed_in_at"
 """The session's key for when the user signed in, in ISO 8601: a sign-out since then ends the session."""
 
 _SESSION_NEXT = "next"
-"""The session's key for the path to return to once signed in."""
+"""The session's key for the path to return to once signed in, if one was asked for."""
+
+_SESSION_SWITCHING = "switching"
+"""The session's key for whether a signed-in user is signing in with another account."""
 
 
 class SignInRequiredError(Exception):
-    """An admin route was requested by someone not signed in."""
+    """A route that needs sign-in was requested by someone not signed in."""
 
 
-class NotAdminError(Exception):
-    """An admin route was requested by a signed-in user who isn't an admin."""
+class RoleNeededError(Exception):
+    """A route was requested by a signed-in user without the role it needs."""
 
 
 def session_key(data_dir: Path) -> str:
@@ -180,17 +185,22 @@ def sign_in_href(request: Request, next_path: str | None = None) -> str:
     return route_href(request, "sign_in", {"next": next_path} if next_path else None)
 
 
-def _upload_path(request: Request) -> str:
-    """Return the upload page's path relative to the app's root, where signing in leads by default."""
-    return str(request.app.url_path_for("upload_page"))
+def _signed_in_redirect(request: Request, next_path: str | None, role: Role | None) -> RedirectResponse:
+    """Send someone signed in to a path relative to the app's root, or if none is given, to their role's first page.
+
+    That's the upload page for an admin, and the API tokens page for others: a user's only page, which tells someone
+    with no role that they have none.
+    """
+    path = next_path or str(request.app.url_path_for("upload_page" if role is Role.ADMIN else "tokens_page"))
+    return RedirectResponse(href(request, path), status.HTTP_303_SEE_OTHER, headers={"Cache-Control": "no-store"})
 
 
-class AdminMark:
-    """Record who's signed in (`request.state.user`), and mark requests from admins (`request.state.is_admin`).
+class RoleMark:
+    """Record who's signed in (`request.state.user`), and their role (`request.state.role`), None if they have none.
 
-    Every page needs the mark, for the navigation bar's admin link. With `AUTH_DISABLED`, everyone is an admin. It
-    must run inside `SessionMiddleware`. A session from before its account last signed out is cleared, so signing out
-    ends the account's sessions on every device. If the database can't be read, the user counts as not an admin.
+    Every page needs the mark, for the navigation bar's links. With `AUTH_DISABLED`, everyone is an admin. It must run
+    inside `SessionMiddleware`. A session from before its account last signed out is cleared, so signing out ends the
+    account's sessions on every device. If the database can't be read, the user counts as having no role.
 
     Args:
         app: The application it wraps.
@@ -209,14 +219,14 @@ class AdminMark:
             settings: Settings = request.app.state.settings
             if settings.auth_disabled:
                 request.state.user = request.session.get(_SESSION_EMAIL)
-                request.state.is_admin = True
+                request.state.role = Role.ADMIN
             else:
-                await self._mark(request, settings)
+                await self._mark(request)
         await self.app(scope, receive, send)
 
     @staticmethod
-    async def _mark(request: Request, settings: Settings) -> None:
-        request.state.user, request.state.is_admin = None, False
+    async def _mark(request: Request) -> None:
+        request.state.user, request.state.role = None, None
         email = request.session.get(_SESSION_EMAIL)
         if email is None:
             return  # no database read
@@ -224,19 +234,19 @@ class AdminMark:
         if signed_in_at is None:  # a session from before sign-in times were kept
             request.session.clear()
             return
-        store: AdminStore = request.app.state.admins
+        store: AccountStore = request.app.state.accounts
         try:
-            # Read on every request, so removing an admin (P-23), or signing out elsewhere, takes effect at once.
+            # Read on every request, so removing an account (P-23), or signing out elsewhere, takes effect at once.
             account = await asyncio.to_thread(store.account, email)
         except sqlite3.Error:
-            logger.exception("Couldn't read the admins from %s; treating the user as not an admin", store.path)
+            logger.exception("Couldn't read the accounts from %s; treating the user as having no role", store.path)
             request.state.user = email
             return
         if account.signed_out_at is not None and datetime.fromisoformat(signed_in_at) <= account.signed_out_at:
             request.session.clear()
             return
         request.state.user = email
-        request.state.is_admin = settings.is_seed_admin(email) or account.listed
+        request.state.role = account.role
 
 
 async def require_admin(request: Request) -> None:
@@ -244,13 +254,23 @@ async def require_admin(request: Request) -> None:
 
     Raises:
         SignInRequiredError: No one is signed in.
-        NotAdminError: The user signed in isn't an admin.
+        RoleNeededError: The user signed in isn't an admin.
     """
-    if getattr(request.state, "is_admin", False) is True:
+    await require_role(request)
+    if request.state.role is not Role.ADMIN:
+        raise RoleNeededError
+
+
+async def require_role(request: Request) -> None:
+    """Let through anyone with a role, user or admin (U-59): only for pages both may use.
+
+    Raises:
+        SignInRequiredError: No one is signed in.
+        RoleNeededError: The user signed in has no role.
+    """
+    if request.state.role is not None:
         return
-    if getattr(request.state, "user", None) is not None:
-        raise NotAdminError
-    raise SignInRequiredError
+    raise SignInRequiredError if request.state.user is None else RoleNeededError
 
 
 async def sign_in_required(request: Request, error: Exception) -> Response:
@@ -267,11 +287,11 @@ async def sign_in_required(request: Request, error: Exception) -> Response:
         if request.url.query:
             path = f"{path}?{request.url.query}"
         return RedirectResponse(sign_in_href(request, path), status.HTTP_303_SEE_OTHER, headers=headers)
-    return auth_page(request, "Sign in required", "Sign in to use the admin pages.", status.HTTP_401_UNAUTHORIZED)
+    return auth_page(request, "Sign in required", "Sign in to use this page.", status.HTTP_401_UNAUTHORIZED)
 
 
-async def not_admin(request: Request, error: Exception) -> Response:
-    """Refuse a signed-in user who isn't an admin, with 403.
+async def role_needed(request: Request, error: Exception) -> Response:
+    """Refuse a signed-in user without the role a page needs, with 403, saying what their account may do.
 
     An htmx request, such as the status poll of an admin removed meanwhile, gets `HX-Refresh`, so the page reloads
     and shows the refusal, rather than polling on with stale content.
@@ -279,18 +299,26 @@ async def not_admin(request: Request, error: Exception) -> Response:
     if is_htmx(request):
         headers = {"Cache-Control": "no-store", "HX-Refresh": "true"}
         return Response(status_code=status.HTTP_403_FORBIDDEN, headers=headers)
-    message = f"You're signed in as {request.state.user}, which isn't an admin's account."
-    return auth_page(request, "Not an admin", message, status.HTTP_403_FORBIDDEN)
+    if request.state.role is Role.USER:
+        title, access = "Not an admin", "isn't an admin's account. Only admins can use this page."
+    else:
+        title, access = "No access", "hasn't been given access. An admin can add it."
+    message = f"You're signed in as {request.state.user}, which {access}"
+    return auth_page(request, title, message, status.HTTP_403_FORBIDDEN)
 
 
 def auth_page(
     request: Request, title: str, message: str, status_code: int, headers: dict[str, str] | None = None
 ) -> Response:
-    """Return a page saying why sign-in failed or an admin page was refused, with a link to sign in."""
+    """Return a page saying why sign-in failed or a page was refused, with a link to sign in.
+
+    For someone signed in, the link is to sign in with another account.
+    """
+    switch = {"switch": "1"} if request.state.user is not None else None
     return templates.TemplateResponse(
         request,
         "admin/auth.html",
-        {"title": title, "message": message, "sign_in": sign_in_href(request)},
+        {"title": title, "message": message, "sign_in": route_href(request, "sign_in", switch)},
         status_code=status_code,
         headers={"Cache-Control": "no-store"} | (headers or {}),
     )
@@ -301,19 +329,22 @@ router = APIRouter(prefix="/admin", include_in_schema=False)
 
 
 @router.get("/sign-in")
-async def sign_in(request: Request, next: str | None = None) -> Response:
+async def sign_in(request: Request, next: str | None = None, switch: bool = False) -> Response:
     """Send the browser to Google to sign in, then back to `next`, a path relative to the app's root (A-1).
 
-    Without `next`, or with one that isn't a path of this app, it returns to the upload page. An admin already
-    signed in, or anyone with `AUTH_DISABLED`, goes straight there.
+    Without `next`, or with one that isn't a path of this app, it returns to the first page of the user's role
+    (`_signed_in_redirect`). Someone with a role already signed in goes straight there, unless they're to `switch`
+    accounts; so does anyone with `AUTH_DISABLED`.
     """
-    target = safe_next(next) or _upload_path(request)
-    if request.state.is_admin:
-        return RedirectResponse(href(request, target), status.HTTP_303_SEE_OTHER)
+    settings: Settings = request.app.state.settings
+    target = safe_next(next)
+    if settings.auth_disabled or (request.state.role is not None and not switch):
+        return _signed_in_redirect(request, target, request.state.role)
     client: StarletteOAuth2App = request.app.state.oidc
     request.session[_SESSION_NEXT] = target
+    request.session[_SESSION_SWITCHING] = switch
     try:
-        # select_account, so someone signed in to Google with an account that isn't an admin's can pick another.
+        # select_account, so someone signed in to Google with an account that has no role here can pick another.
         response: Response = await client.authorize_redirect(
             request, callback_url(request.app), prompt="select_account"
         )
@@ -331,14 +362,14 @@ async def oidc_callback(request: Request) -> Response:
     """Finish signing in: Google sends the browser back here with an authorization code (A-1).
 
     The ID token Google returns for the code gives the user's email address, which must be verified. Then the browser
-    returns to the path the sign-in started with; it's refused there if the address isn't an admin's. An admin
-    already signed in, e.g. back from a second sign-in tab, or with Back, goes straight there, as Authlib keeps only
-    the latest sign-in's state.
+    returns to the path the sign-in started with, or else to the first page of the address's role; it's refused there
+    if its role doesn't allow it. Someone with a role already signed in, e.g. back from a second sign-in tab, or with
+    Back, goes straight there, as Authlib keeps only the latest sign-in's state; but not if they're switching accounts.
     """
-    headers = {"Cache-Control": "no-store"}
-    if request.state.is_admin:  # always, with AUTH_DISABLED
-        target = safe_next(request.session.pop(_SESSION_NEXT, None)) or _upload_path(request)
-        return RedirectResponse(href(request, target), status.HTTP_303_SEE_OTHER, headers=headers)
+    settings: Settings = request.app.state.settings
+    switching = request.session.pop(_SESSION_SWITCHING, False)
+    if settings.auth_disabled or (request.state.role is not None and not switching):
+        return _signed_in_redirect(request, safe_next(request.session.pop(_SESSION_NEXT, None)), request.state.role)
     # Only a callback with a code makes Authlib call Google; one with `error`, or without a code, is refused first.
     limit: ExchangeLimit = request.app.state.exchange_limit
     if "code" in request.query_params and "error" not in request.query_params and not limit.allow():
@@ -365,11 +396,17 @@ async def oidc_callback(request: Request) -> Response:
         message = "Google didn't give a verified email address."
         return auth_page(request, "Sign-in failed", message, status.HTTP_400_BAD_REQUEST)
     email = email.lower()
-    target = safe_next(request.session.pop(_SESSION_NEXT, None)) or _upload_path(request)
+    target = safe_next(request.session.pop(_SESSION_NEXT, None))
     request.session[_SESSION_EMAIL] = email
     request.session[_SESSION_SIGNED_IN_AT] = datetime.now(UTC).isoformat()
     logger.info("Signed in: %s", email)
-    return RedirectResponse(href(request, target), status.HTTP_303_SEE_OTHER, headers=headers)
+    store: AccountStore = request.app.state.accounts
+    try:
+        role = (await asyncio.to_thread(store.account, email)).role
+    except sqlite3.Error:
+        logger.exception("Couldn't read the accounts from %s; treating the user as having no role", store.path)
+        role = None
+    return _signed_in_redirect(request, target, role)
 
 
 @router.post("/sign-out", dependencies=[Depends(same_origin)])
@@ -379,12 +416,12 @@ async def sign_out(request: Request) -> RedirectResponse:
     The site's root may have no page: it's an entity's only if one's IRI maps there.
 
     The time is stored for the account, so its other sessions, and any copy of this one's cookie, are refused from
-    now on (`AdminMark`). If it can't be stored, this browser is still signed out.
+    now on (`RoleMark`). If it can't be stored, this browser is still signed out.
     """
     email = request.state.user
     request.session.clear()
     if email is not None and not request.app.state.settings.auth_disabled:
-        store: AdminStore = request.app.state.admins
+        store: AccountStore = request.app.state.accounts
         try:
             await asyncio.to_thread(store.sign_out, email, datetime.now(UTC))
         except sqlite3.Error:

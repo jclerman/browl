@@ -1,6 +1,6 @@
 {
   "name": "Database schema: `state`",
-  "desc": "The schema of the SQLite database browl calls `state`, which holds the app's own persistent state. These pages are generated from the code by [tbls](https://github.com/k1LoW/tbls) (`make schema-docs`; overview in [docs/SCHEMA.md](../../SCHEMA.md)): edit `.tbls/state.yml`, not them.\n\nbrowl keeps this SQLite file, `DATA_DIR/state.sqlite3`, for the load job's state (stage, generation numbers, errors), shared by all the app's workers, the admins added in the UI, when accounts signed out, and the JSON API's tokens. It's authoritative and persistent, and migrates forward from its recorded version when browl starts ([DESIGN.md 2.4](../../DESIGN.md#24-load-pipeline)).\n",
+  "desc": "The schema of the SQLite database browl calls `state`, which holds the app's own persistent state. These pages are generated from the code by [tbls](https://github.com/k1LoW/tbls) (`make schema-docs`; overview in [docs/SCHEMA.md](../../SCHEMA.md)): edit `.tbls/state.yml`, not them.\n\nbrowl keeps this SQLite file, `DATA_DIR/state.sqlite3`, for the load job's state (stage, generation numbers, errors), shared by all the app's workers, the users added in the UI and their roles, when accounts signed out, and the JSON API's tokens. It's authoritative and persistent, and migrates forward from its recorded version when browl starts ([DESIGN.md 2.4](../../DESIGN.md#24-load-pipeline)).\n",
   "tables": [
     {
       "name": "job",
@@ -175,90 +175,9 @@
       "def": "CREATE TABLE job (\n        id INTEGER PRIMARY KEY CHECK (id = 1),\n        generation INTEGER NOT NULL,\n        stage TEXT NOT NULL,\n        started_at TEXT NOT NULL,\n        finished_at TEXT,\n        failed_stage TEXT,\n        reason TEXT,\n        ready_generation INTEGER\n    , reasoner TEXT NOT NULL DEFAULT 'none', upload_name TEXT, upload_syntax TEXT, upload_bytes INTEGER, imports TEXT NOT NULL DEFAULT '[]', triples INTEGER, prefixes TEXT NOT NULL DEFAULT '{}', stage_started_at TEXT, stage_seconds TEXT NOT NULL DEFAULT '{}', detail TEXT, fraction REAL, detail_iri TEXT, declared_annotation_properties TEXT, sha256 TEXT NOT NULL DEFAULT '{}', single_gzip_member INTEGER NOT NULL DEFAULT 0)"
     },
     {
-      "name": "admin",
-      "type": "table",
-      "comment": "Admins added in the UI (DESIGN.md 2.11): a signed-in user whose verified email is here, or in SEED_ADMINS, is an admin. It's managed on the admins page.",
-      "columns": [
-        {
-          "name": "email",
-          "type": "TEXT",
-          "nullable": true,
-          "comment": "The admin's email address in its canonical form, which sign-ins are matched by (browl.admins.canonical_email): lowercased, and for Gmail without the dots in its local part."
-        },
-        {
-          "name": "display_email",
-          "type": "TEXT",
-          "nullable": false,
-          "comment": "The admin's email address as it was added, lowercased, to show."
-        },
-        {
-          "name": "added_at",
-          "type": "TEXT",
-          "nullable": false,
-          "comment": "When the admin was added, ISO 8601 with a time zone."
-        },
-        {
-          "name": "added_by",
-          "type": "TEXT",
-          "nullable": true,
-          "comment": "The email address of the admin who added them, as they signed in; NULL if added with AUTH_DISABLED, or before P-23."
-        }
-      ],
-      "indexes": [
-        {
-          "name": "sqlite_autoindex_admin_1",
-          "def": "PRIMARY KEY (email)",
-          "table": "admin",
-          "columns": [
-            "email"
-          ]
-        }
-      ],
-      "constraints": [
-        {
-          "name": "email",
-          "type": "PRIMARY KEY",
-          "def": "PRIMARY KEY (email)",
-          "table": "admin",
-          "columns": [
-            "email"
-          ]
-        },
-        {
-          "name": "sqlite_autoindex_admin_1",
-          "type": "PRIMARY KEY",
-          "def": "PRIMARY KEY (email)",
-          "table": "admin",
-          "columns": [
-            "email"
-          ]
-        },
-        {
-          "name": "-",
-          "type": "CHECK",
-          "def": "CHECK (email = lower(email))",
-          "table": "admin",
-          "columns": [
-            "email"
-          ]
-        },
-        {
-          "name": "-",
-          "type": "CHECK",
-          "def": "CHECK (display_email = lower(display_email))",
-          "table": "admin",
-          "columns": [
-            "email",
-            "display_email"
-          ]
-        }
-      ],
-      "def": "CREATE TABLE \"admin\" (\n        email TEXT PRIMARY KEY CHECK (email = lower(email)),\n        display_email TEXT NOT NULL CHECK (display_email = lower(display_email)),\n        added_at TEXT NOT NULL,\n        added_by TEXT\n    )"
-    },
-    {
       "name": "sign_out",
       "type": "table",
-      "comment": "When each account last signed out (DESIGN.md 2.11), admin or not: a session for that email that started at or before then is refused, so signing out ends the account's sessions on every device.",
+      "comment": "When each account last signed out (DESIGN.md 2.11), whatever its role: a session for that email that started at or before then is refused, so signing out ends the account's sessions on every device.",
       "columns": [
         {
           "name": "email",
@@ -315,15 +234,111 @@
       "def": "CREATE TABLE \"sign_out\" (\n        email TEXT PRIMARY KEY CHECK (email = lower(email)),\n        signed_out_at TEXT NOT NULL\n    )"
     },
     {
+      "name": "account",
+      "type": "table",
+      "comment": "Users added in the UI (DESIGN.md 2.11), admins or not: a signed-in user whose verified email is here has its role, unless it's in SEED_ADMINS, which makes it an admin's. It's managed on the users page.",
+      "columns": [
+        {
+          "name": "email",
+          "type": "TEXT",
+          "nullable": true,
+          "comment": "The user's email address in its canonical form, which sign-ins are matched by (browl.admins.canonical_email): lowercased, and for Gmail without the dots in its local part."
+        },
+        {
+          "name": "display_email",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The user's email address as it was added, lowercased, to show."
+        },
+        {
+          "name": "role",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "What the user may do (browl.enums.Role): 'user', use the API's read-only routes and hold read-only API tokens; or 'admin', everything."
+        },
+        {
+          "name": "added_at",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "When the user was added, ISO 8601 with a time zone."
+        },
+        {
+          "name": "added_by",
+          "type": "TEXT",
+          "nullable": true,
+          "comment": "The email address of the admin who added them, as they signed in; NULL if added with AUTH_DISABLED, or before P-23."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "sqlite_autoindex_account_1",
+          "def": "PRIMARY KEY (email)",
+          "table": "account",
+          "columns": [
+            "email"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "email",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (email)",
+          "table": "account",
+          "columns": [
+            "email"
+          ]
+        },
+        {
+          "name": "sqlite_autoindex_account_1",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (email)",
+          "table": "account",
+          "columns": [
+            "email"
+          ]
+        },
+        {
+          "name": "-",
+          "type": "CHECK",
+          "def": "CHECK (email = lower(email))",
+          "table": "account",
+          "columns": [
+            "email"
+          ]
+        },
+        {
+          "name": "-",
+          "type": "CHECK",
+          "def": "CHECK (display_email = lower(display_email))",
+          "table": "account",
+          "columns": [
+            "email",
+            "display_email"
+          ]
+        },
+        {
+          "name": "-",
+          "type": "CHECK",
+          "def": "CHECK (role IN ('user', 'admin'))",
+          "table": "account",
+          "columns": [
+            "role"
+          ]
+        }
+      ],
+      "def": "CREATE TABLE account (\n        email TEXT PRIMARY KEY CHECK (email = lower(email)),\n        display_email TEXT NOT NULL CHECK (display_email = lower(display_email)),\n        role TEXT NOT NULL CHECK (role IN ('user', 'admin')),\n        added_at TEXT NOT NULL,\n        added_by TEXT\n    )"
+    },
+    {
       "name": "api_token",
       "type": "table",
-      "comment": "The JSON API's tokens (DESIGN.md 2.11, P-33), managed on the admin pages' API tokens page: a request's token is valid while its row is here and its owner is an admin. Only each token's digest is kept, never the token.",
+      "comment": "The JSON API's tokens (DESIGN.md 2.11, P-33, P-72), managed on the API tokens page: a request's token is valid while its row is here and its owner has a role, or it's a service token, which has no owner. Only each token's digest is kept, never the token.",
       "columns": [
         {
           "name": "id",
           "type": "INTEGER",
           "nullable": true,
-          "comment": "The token's number, by which its owner revokes it."
+          "comment": "The token's number, by which it's revoked."
         },
         {
           "name": "digest",
@@ -334,14 +349,26 @@
         {
           "name": "owner",
           "type": "TEXT",
+          "nullable": true,
+          "comment": "The email address of the user whose token it is, in its canonical form (browl.admins.canonical_email); NULL for a service token."
+        },
+        {
+          "name": "issuer",
+          "type": "TEXT",
           "nullable": false,
-          "comment": "The email address of the admin who created it, in its canonical form (browl.admins.canonical_email)."
+          "comment": "The email address of who created it, in its canonical form: its owner, or for a service token, the admin who issued it."
+        },
+        {
+          "name": "type",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "What it allows at most (browl.enums.TokenType): 'read-only', the API's read-only routes, or 'read-write', its admin routes too. Only an admin's is read-write, never a service token."
         },
         {
           "name": "label",
           "type": "TEXT",
           "nullable": false,
-          "comment": "What its owner called it, to tell it apart."
+          "comment": "What it's called, to tell it apart; unique among its owner's tokens, or among the service tokens."
         },
         {
           "name": "created_at",
@@ -358,11 +385,20 @@
       ],
       "indexes": [
         {
-          "name": "api_token_owner",
-          "def": "CREATE INDEX api_token_owner ON api_token (owner)",
+          "name": "api_token_service_label",
+          "def": "CREATE UNIQUE INDEX api_token_service_label ON api_token (label) WHERE owner IS NULL",
           "table": "api_token",
           "columns": [
-            "owner"
+            "label"
+          ]
+        },
+        {
+          "name": "api_token_owner_label",
+          "def": "CREATE UNIQUE INDEX api_token_owner_label ON api_token (owner, label)",
+          "table": "api_token",
+          "columns": [
+            "owner",
+            "label"
           ]
         },
         {
@@ -401,9 +437,46 @@
           "columns": [
             "owner"
           ]
+        },
+        {
+          "name": "-",
+          "type": "CHECK",
+          "def": "CHECK (issuer = lower(issuer))",
+          "table": "api_token",
+          "columns": [
+            "issuer"
+          ]
+        },
+        {
+          "name": "-",
+          "type": "CHECK",
+          "def": "CHECK (type IN ('read-only', 'read-write'))",
+          "table": "api_token",
+          "columns": [
+            "type"
+          ]
+        },
+        {
+          "name": "-",
+          "type": "CHECK",
+          "def": "CHECK (label != '')",
+          "table": "api_token",
+          "columns": [
+            "label"
+          ]
+        },
+        {
+          "name": "-",
+          "type": "CHECK",
+          "def": "CHECK (owner IS NOT NULL OR type = 'read-only')",
+          "table": "api_token",
+          "columns": [
+            "owner",
+            "type"
+          ]
         }
       ],
-      "def": "CREATE TABLE api_token (\n        id INTEGER PRIMARY KEY,\n        digest TEXT NOT NULL UNIQUE,\n        owner TEXT NOT NULL CHECK (owner = lower(owner)),\n        label TEXT NOT NULL,\n        created_at TEXT NOT NULL,\n        last_used_at TEXT\n    )"
+      "def": "CREATE TABLE \"api_token\" (\n        id INTEGER PRIMARY KEY,\n        digest TEXT NOT NULL UNIQUE,\n        owner TEXT CHECK (owner = lower(owner)),\n        issuer TEXT NOT NULL CHECK (issuer = lower(issuer)),\n        type TEXT NOT NULL CHECK (type IN ('read-only', 'read-write')),\n        label TEXT NOT NULL CHECK (label != ''),\n        created_at TEXT NOT NULL,\n        last_used_at TEXT,\n        CHECK (owner IS NOT NULL OR type = 'read-only')\n    )"
     }
   ],
   "driver": {

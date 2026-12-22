@@ -1,13 +1,17 @@
 {% extends "base.html" %}
-{# The admin's own API tokens (DESIGN.md §2.11): a new one shown once, then the list, each with Revoke, which asks first
-   (`static/confirm.js`); without JS (U-17), the form posts at once. #}
+{# The user's own API tokens (DESIGN.md §2.11), and for an admin the service tokens too: a new one shown once, then the
+   list, each with Revoke, which asks first (`static/confirm.js`); without JS (U-17), the form posts at once. #}
 {% block head %}<script src="{{ static_url('confirm.js') }}" defer></script>{% endblock %}
 {% block title %}API tokens{% endblock %}
 {% block content %}
 {% set current = "tokens_page" %}{% include "admin/_nav.html" %}
 <h1>API tokens</h1>
 <p>A token lets a program use the <a href="{{ api_docs }}">JSON API</a>'s routes that need one, sent as
-  <code>Authorization: Bearer</code> and the token. It works while you're an admin, until you revoke it.</p>
+  <code>Authorization: Bearer</code> and the token. Yours work while you have access, until you revoke them. A
+  read-only token can use the routes that read; a read/write one, which only an admin can have, can also use the API's
+  admin routes, which report and clear browl's caches.
+  {%- if is_admin %} Service tokens are for programs that belong to no one: they belong to the site, so they work until
+  an admin revokes them, and every admin sees them here.{% endif %}</p>
 {% if auth_disabled %}
 <p class="note">Sign-in is off (<code>AUTH_DISABLED</code>), so the API needs no token.</p>
 {% endif %}
@@ -16,38 +20,53 @@
 {% endif %}
 {% if created %}
 <div class="new-token" role="status">
-  <p><strong>Your new token.</strong> Copy it now: it isn't shown again.</p>
-  <p><code class="token" dir="ltr">{{ created }}</code></p>
+  {% set token, row = created %}
+  <p><strong>Your new {% if row.owner is none %}service {% endif %}token</strong> ({{ type_labels[row.type] }}). Copy it now: it isn't shown again.</p>
+  <p><code class="token" dir="ltr">{{ token }}</code></p>
 </div>
 {% endif %}
-{% if signed_in %}
+{% if not auth_disabled %}
 {% if tokens %}
 <table class="admins">
-  <thead><tr><th scope="col">Label</th><th scope="col">Created</th><th scope="col">Last used</th><th scope="col"><span class="visually-hidden">Revoke</span></th></tr></thead>
+  <thead><tr><th scope="col">Label</th>{% if is_admin %}<th scope="col">Owner</th>{% endif %}<th scope="col">Type</th><th scope="col">Created</th><th scope="col">Last used</th><th scope="col"><span class="visually-hidden">Revoke</span></th></tr></thead>
   <tbody>
     {% for token in tokens %}
+    {% set service = token.owner is none %}
     <tr>
       <td>{{ token.label }}</td>
+      {% if is_admin %}
+      <td>{% if service %}<span class="service-badge">Service token</span> <span class="note">issued by {{ token.issuer }}</span>{% else %}You{% endif %}</td>
+      {% endif %}
+      <td>{{ type_labels[token.type] }}</td>
       <td><time datetime="{{ token.created_at.isoformat() }}">{{ token.created_at.strftime("%Y-%m-%d") }}</time></td>
       <td>{% if token.last_used_at %}<time datetime="{{ token.last_used_at.isoformat() }}">{{ token.last_used_at.strftime("%Y-%m-%d") }}</time>{% else %}<span class="note">Never</span>{% endif %}</td>
       <td>
-        <form method="post" action="{{ url_for('revoke_token').path }}" data-confirm="Revoke the token “{{ token.label }}”? Programs using it lose access at once.">
+        <form method="post" action="{{ url_for('revoke_token').path }}" data-confirm="Revoke the {{ 'service ' if service }}token “{{ token.label }}”? Programs using it lose access at once.">
           <input type="hidden" name="id" value="{{ token.id }}">
-          <button type="submit" class="button danger" aria-label="Revoke {{ token.label }}">Revoke</button>
+          <button type="submit" class="button danger" aria-label="Revoke {{ 'service token ' if service }}{{ token.label }}">Revoke</button>
         </form>
       </td>
     </tr>
     {% endfor %}
   </tbody>
 </table>
-{% else %}
-<p class="note">You have no tokens.</p>
+{% elif not error %}
+<p class="note">{{ "You have no tokens, and there are no service tokens." if is_admin else "You have no tokens." }}</p>
 {% endif %}
 <h2>Create a token</h2>
 <form class="add-admin" method="post" action="{{ url_for('create_token').path }}">
+  {# Only an admin has a choice; any other user's token is read-only. #}
+  {% if is_admin %}
+  <fieldset class="token-choices">
+    <legend>Whose, and which type</legend>
+    {% for value, label in choices.items() %}
+    <label><input type="radio" name="choice" value="{{ value }}"{% if value == entered.choice %} checked{% endif %}> {{ label }}</label>
+    {% endfor %}
+  </fieldset>
+  {% endif %}
   <p>
     <label for="token-label">Label, to tell it apart</label>
-    <input type="text" id="token-label" name="label" value="{{ entered }}" required maxlength="{{ max_label_chars }}"
+    <input type="text" id="token-label" name="label" value="{{ entered.label }}" required maxlength="{{ max_label_chars }}"
            autocomplete="off"{% if error %} aria-describedby="tokens-error"{% endif %}>
     <button type="submit" class="button primary">Create</button>
   </p>

@@ -19,7 +19,6 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 import browl
 from browl import (
     admin,
-    admins_page,
     api,
     api_tokens,
     auth,
@@ -35,8 +34,9 @@ from browl import (
     search,
     search_page,
     trees,
+    users_page,
 )
-from browl.admins import AdminStore
+from browl.admins import AccountStore
 from browl.derived import DerivedReader, NotCurrentError
 from browl.enums import JobStage
 from browl.fuseki import FusekiClient, dataset_graphs, ping
@@ -100,15 +100,15 @@ async def _start_usage_table(tables: UsageTables, state: JobState, settings: Set
         await tables.start(generation, graphs)
 
 
-async def _remove_orphan_tokens(tokens: api_tokens.TokenStore, settings: Settings) -> None:
-    """Delete the API tokens of owners no longer admins (`TokenStore.remove_orphans`); a failure is only logged."""
+async def _settle_tokens(accounts: AccountStore) -> None:
+    """Bring API tokens in line with their owners' roles (`AccountStore.settle_tokens`); a failure is only logged."""
     try:
-        removed = await asyncio.to_thread(tokens.remove_orphans, settings.seed_admins)
+        changed = await asyncio.to_thread(accounts.settle_tokens)
     except sqlite3.Error:
-        logger.exception("Couldn't delete the API tokens of former admins from %s", tokens.path)
+        logger.exception("Couldn't bring former admins' API tokens in %s in line with their roles", accounts.path)
         return
-    if removed:
-        logger.info("Deleted %d API tokens of owners who are no longer admins", removed)
+    if changed:
+        logger.info("Deleted or made read-only %d API tokens, whose owners aren't admins", changed)
 
 
 def allowed_hosts(settings: Settings) -> list[str]:
@@ -133,9 +133,9 @@ def create_app(
     On startup the app makes its process undumpable on Linux (`browl.prctl.forbid_inspection`), starts its render
     workers (`app.state.renderer`, a `browl.render.RenderPool`; DESIGN.md §2.1), and waits until they're ready; it
     opens its Fuseki client, the load job runner (`app.state.jobs`) and the derived database's reader
-    (`app.state.derived`, read through `browl.pages.read_derived`), and deletes the API tokens of owners who are no
-    longer admins (`browl.api_tokens.TokenStore.remove_orphans`). If the ready generation's derived database isn't
-    current (`browl.precache.keys`), e.g. after an upgrade changed the code that builds it, it's rebuilt in the
+    (`app.state.derived`, read through `browl.pages.read_derived`), and deletes or limits the API tokens of owners
+    who have lost their role (`browl.admins.AccountStore.settle_tokens`). If the ready generation's derived database
+    isn't current (`browl.precache.keys`), e.g. after an upgrade changed the code that builds it, it's rebuilt in the
     background (`JobRunner.rebuild`, §2.4). Its usage table (`app.state.usage_tables`) is built in the background once
     it's current, if it isn't already. On shutdown a running usage table build, load job or rebuild is cancelled, the
     render workers stopped, and the readers' connections closed. Pages are gated on the job state (`SiteGate`, §2.13).
@@ -207,7 +207,7 @@ def create_app(
             app.state.jobs = await JobRunner.open(
                 settings, functions, on_ready=on_ready, kept_hashes=download.kept_hashes
             )
-            await _remove_orphan_tokens(app.state.api_tokens, settings)
+            await _settle_tokens(app.state.accounts)
             app.state.derived = DerivedReader(settings.data_dir, keys)
             app.state.search = search.BACKEND(app.state.derived)
             try:
@@ -243,14 +243,15 @@ def create_app(
     )
     app.state.settings = settings
     app.state.oidc = auth.oidc_client(settings, oidc_transport)
-    app.state.admins = AdminStore(settings.data_dir / STATE_DB)  # the job runner creates and migrates it
-    app.state.api_tokens = api_tokens.TokenStore(settings.data_dir / STATE_DB)  # likewise
+    # The job runner creates and migrates its database.
+    app.state.accounts = AccountStore(settings.data_dir / STATE_DB, settings.seed_admins)
+    app.state.api_tokens = api_tokens.TokenStore(app.state.accounts)
     app.state.exchange_limit = auth.ExchangeLimit()
     app.state.page_cache = page_cache(settings)
     app.include_router(router, prefix=reserved)
     app.include_router(auth.router, prefix=reserved)
     app.include_router(admin.router, prefix=reserved)
-    app.include_router(admins_page.router, prefix=reserved)
+    app.include_router(users_page.router, prefix=reserved)
     app.include_router(api_tokens.router, prefix=reserved)
     app.include_router(api.public, prefix=reserved)
     app.include_router(api.router, prefix=reserved)
@@ -278,7 +279,7 @@ def create_app(
         ],
         csp_exempt=[f"{reserved}/admin/docs", f"{reserved}/{api.VERSION_PATH}/docs"],
     )
-    app.add_middleware(auth.AdminMark, passthrough=no_pages)
+    app.add_middleware(auth.RoleMark, passthrough=no_pages)
     # Outside the gate and the admin check, so their refusals, and preflights, get the API's CORS headers.
     app.add_middleware(api.ApiCors, auth_disabled=settings.auth_disabled)
     # Outermost but the host check, so every layer within can read the session. Lax, so the session comes back with
@@ -296,8 +297,8 @@ def create_app(
         # another site's domain resolved to this machine (DNS rebinding) must not get its pages as same-origin.
         app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts(settings), www_redirect=False)
     app.add_exception_handler(NotCurrentError, derived_not_current)
-    app.add_exception_handler(auth.SignInRequiredError, auth.sign_in_required)
-    app.add_exception_handler(auth.NotAdminError, auth.not_admin)
+    app.add_exception_handler(auth.SignInRequiredError, api_tokens.page_sign_in_required)
+    app.add_exception_handler(auth.RoleNeededError, auth.role_needed)
     app.add_exception_handler(RequestValidationError, api.validation_error)
     app.add_exception_handler(Exception, api.server_error)
     return app

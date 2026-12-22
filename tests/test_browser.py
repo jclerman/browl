@@ -46,7 +46,7 @@ from browl import owl
 from browl.annotations import AnnotationValue, IRIValue, LiteralValue
 from browl.auth import SESSION_COOKIE
 from browl.derived import Meta
-from browl.enums import EntityKind, EntityType, JobStage, Reasoner
+from browl.enums import EntityKind, EntityType, JobStage, Reasoner, Role, TokenType
 from browl.hierarchy import CHILD_PAGE
 from browl.hierarchy_column import MAX_COLUMN_DEPTH, SELF_TYPED, IndividualTypes
 from browl.home import Home
@@ -149,7 +149,7 @@ def start_endless_job(server: OwnServer) -> None:
 def serve_routing(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
     """Return a live server for an app whose entity URLs are all proxied, at /example.org/…, with the entities loaded.
 
-    That's the manual setup `tests/data/routing.ttl` describes. Authentication is on, so the bar shows "Admin sign-in",
+    That's the manual setup `tests/data/routing.ttl` describes. Authentication is on, so the bar shows "Sign in",
     as to a visitor.
     """
     server = live_server(make_app(settings=AUTH_ON | {"BASE_URL": "http://localhost:8000/"}))
@@ -1040,7 +1040,7 @@ def test_navigation_bar_wide(page: Page, server: LiveServer) -> None:
     for label in TREES:
         expect(nav.get_by_role("link", name=label)).to_be_visible()
     expect(nav.locator("summary")).to_be_hidden()
-    sign_in = box(nav.get_by_role("link", name="Admin sign-in"))
+    sign_in = box(nav.get_by_role("link", name="Sign in"))
     credit = box(nav.get_by_role("link", name="hosted with browl"))
     assert credit["y"] >= sign_in["y"] + sign_in["height"]  # under it, both at the bar's end
     assert abs(credit["x"] + credit["width"] - sign_in["x"] - sign_in["width"]) < 2
@@ -1055,17 +1055,17 @@ def test_signed_in_bar(page: Page, own_server: OwnServer, size: ViewportSize) ->
     page.set_viewport_size(size)
     page.goto(f"{own_server.url}/example.org/thing")
     nav = page.get_by_role("navigation", name="Site")
-    expect(nav.get_by_role("link", name="Admin sign-in")).to_have_count(0)
-    expect(nav.locator(".admin-link")).to_have_count(1)  # hidden in the closed menu on a narrow screen
+    expect(nav.get_by_role("link", name="Sign in")).to_have_count(0)
+    expect(nav.locator(".role-link")).to_have_count(1)  # hidden in the closed menu on a narrow screen
     sign_out = nav.get_by_role("button", name="Sign out")
     button, credit = box(sign_out), box(nav.get_by_role("link", name="hosted with browl"))
     assert credit["y"] >= button["y"] + button["height"]  # under it, both at the bar's end
     assert abs(credit["x"] + credit["width"] - button["x"] - button["width"]) < 2
     assert_fits(page)
     sign_out.click()
-    expect(nav.get_by_role("link", name="Admin sign-in")).to_be_visible()
+    expect(nav.get_by_role("link", name="Sign in")).to_be_visible()
     expect(page.locator("main h1")).to_have_text(TITLE)  # the ontology's home page, not "Not found"
-    expect(nav.locator(".admin-link")).to_have_count(0)
+    expect(nav.locator(".role-link")).to_have_count(0)
 
 
 @NO_JS
@@ -1381,14 +1381,14 @@ def test_hash_script_refuses_non_html(page: Page, server: LiveServer, content_ty
 
 
 def test_narrow_bar_one_row(page: Page, server: LiveServer) -> None:
-    """Check that, on a narrow screen, the name, Admin sign-in (over the credit) and the menu button share a row.
+    """Check that, on a narrow screen, the name, Sign in (over the credit) and the menu button share a row.
 
     The menu opens below them.
     """
     page.set_viewport_size(NARROW)
     page.goto(f"{server.url}/example.org/thing")
     bar, name, button = page.locator(".site-bar"), page.locator(".site-name"), page.locator(".site-menu summary")
-    sign_in = page.get_by_role("link", name="Admin sign-in")
+    sign_in = page.get_by_role("link", name="Sign in")
     expect(sign_in).to_be_visible()
     height = box(bar)["height"]
     middle = box(name)["y"] + box(name)["height"] / 2
@@ -3390,7 +3390,7 @@ def test_sign_in_in_view(page: Page, varied: LiveServer) -> None:
     """Check that the sign-in link is in the navigation bar, in view on an entity page, which has no footer."""
     page.set_viewport_size(WIDE)
     page.goto(f"{varied.url}/example.org/{MANY}")
-    expect(page.get_by_role("navigation", name="Site").get_by_role("link", name="Admin sign-in")).to_be_in_viewport()
+    expect(page.get_by_role("navigation", name="Site").get_by_role("link", name="Sign in")).to_be_in_viewport()
     expect(page.locator("footer")).to_have_count(0)
 
 
@@ -8011,8 +8011,12 @@ def test_suggestion_not_underlined(page: Page, searchable: LiveServer, scheme: C
     assert suggestion.evaluate("(each) => getComputedStyle(each).textDecorationLine") == "none"
 
 
-def open_admins(page: Page, server: LiveServer, accept: bool) -> list[str]:
-    """Open the admins page, answering each confirmation as `accept` says; return the questions asked.
+REMOVE_OTHER = "Remove other@example.org? They'll lose access at once, and their API tokens will be deleted."
+"""What removing the user `other@example.org` asks."""
+
+
+def open_users(page: Page, server: LiveServer, accept: bool) -> list[str]:
+    """Open the users page, answering each confirmation as `accept` says; return the questions asked.
 
     The page also records, in `window.submits`, whether each form submission was cancelled.
     """
@@ -8031,45 +8035,74 @@ def open_admins(page: Page, server: LiveServer, accept: bool) -> list[str]:
         "window.submits = [];"
         " window.addEventListener('submit', (event) => window.submits.push(event.defaultPrevented));"
     )
-    page.goto(f"{server.url}/_browl/admin/admins")
+    page.goto(f"{server.url}/_browl/admin/users")
     return questions
 
 
 def test_remove_admin_confirmed(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
     """Check that removing an admin asks first, and removes them once confirmed, without breaking the CSP (A-7)."""
     server = live_server(make_app())
-    server.app.state.admins.add("other@example.org", None, datetime.now(UTC))
-    questions = open_admins(page, server, accept=True)
+    server.app.state.accounts.add("other@example.org", Role.ADMIN, None, datetime.now(UTC))
+    questions = open_users(page, server, accept=True)
     with page.expect_navigation():
         page.get_by_role("button", name="Remove other@example.org").click()
     expect(page.get_by_role("button", name="Remove other@example.org")).to_have_count(0)
-    assert questions == ["Remove other@example.org as an admin?"]
-    assert server.app.state.admins.admins() == []
+    assert questions == [REMOVE_OTHER]
+    assert server.app.state.accounts.listed() == []
     assert violations(page) == []
 
 
 def test_remove_admin_declined(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
     """Check that declining the question cancels the removal: the form isn't sent (A-7)."""
     server = live_server(make_app())
-    server.app.state.admins.add("other@example.org", None, datetime.now(UTC))
-    questions = open_admins(page, server, accept=False)
+    server.app.state.accounts.add("other@example.org", Role.ADMIN, None, datetime.now(UTC))
+    questions = open_users(page, server, accept=False)
     page.get_by_role("button", name="Remove other@example.org").click()
-    assert questions == ["Remove other@example.org as an admin?"]
+    assert questions == [REMOVE_OTHER]
     assert page.evaluate("window.submits") == [True]  # cancelled, so no request was made
-    assert [admin.email for admin in server.app.state.admins.admins()] == ["other@example.org"]
+    assert [admin.email for admin in server.app.state.accounts.listed()] == ["other@example.org"]
 
 
 def test_remove_admin_fails(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
     """Check that a removal the database refuses shows why, rather than nothing (review M2)."""
     server = live_server(make_app())
-    server.app.state.admins.add("other@example.org", None, datetime.now(UTC))
-    with contextlib.closing(sqlite3.connect(server.app.state.admins.path)) as connection, connection:
-        connection.execute("CREATE TRIGGER no_delete BEFORE DELETE ON admin BEGIN SELECT RAISE(ABORT, 'no'); END")
-    open_admins(page, server, accept=True)
+    server.app.state.accounts.add("other@example.org", Role.ADMIN, None, datetime.now(UTC))
+    with contextlib.closing(sqlite3.connect(server.app.state.accounts.path)) as connection, connection:
+        connection.execute("CREATE TRIGGER no_delete BEFORE DELETE ON account BEGIN SELECT RAISE(ABORT, 'no'); END")
+    open_users(page, server, accept=True)
     with page.expect_navigation():
         page.get_by_role("button", name="Remove other@example.org").click()
-    expect(page.locator("#admins-error")).to_contain_text("Couldn't remove other@example.org")
+    expect(page.locator("#users-error")).to_contain_text("other@example.org couldn't be removed")
     expect(page.get_by_role("button", name="Remove other@example.org")).to_have_count(1)
+
+
+def test_make_admin_user(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
+    """Check that the page makes a user an admin without asking, and asks before making them a user again (A-14)."""
+    server = live_server(make_app())
+    server.app.state.accounts.add("other@example.org", Role.USER, None, datetime.now(UTC))
+    questions = open_users(page, server, accept=True)
+    page.get_by_role("button", name="Make admin: other@example.org").click()
+    expect(page.get_by_role("button", name="Make user: other@example.org")).to_be_visible()
+    assert questions == []
+    page.get_by_role("button", name="Make user: other@example.org").click()
+    expect(page.get_by_role("button", name="Make admin: other@example.org")).to_be_visible()
+    assert questions == [
+        "Make other@example.org a user, no longer an admin? Their read/write API tokens will become read-only."
+    ]
+    assert violations(page) == []
+
+
+def test_remove_admin_says_tokens_issued(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
+    """Check that removing an admin says how many service tokens they issued, which then stay (A-15)."""
+    server = live_server(make_app())
+    server.app.state.accounts.add("other@example.org", Role.ADMIN, None, datetime.now(UTC))
+    for label in ("one", "two"):
+        server.app.state.api_tokens.issue("other@example.org", label, datetime.now(UTC))
+    questions = open_users(page, server, accept=True)
+    with page.expect_navigation():
+        page.get_by_role("button", name="Remove other@example.org").click()
+    assert questions == [f"{REMOVE_OTHER} They issued 2 service tokens, which will keep working until revoked."]
+    assert len(server.app.state.api_tokens.service_tokens()) == 2
 
 
 PHONE_WIDTHS = [320, 390]
@@ -8096,7 +8129,8 @@ PHONE_PAGES = [
     "/_browl/search?q=Epsilon",
     "/_browl/admin/upload",
     "/_browl/admin/status",
-    "/_browl/admin/admins",
+    "/_browl/admin/users",
+    "/_browl/admin/tokens",
 ]
 """Pages of each kind, which `test_fits_phone_width` checks; add new pages here.
 
@@ -8106,10 +8140,16 @@ Paged search results and the Individuals list need fixtures of their own: `test_
 
 
 def serve_long_admin(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
-    """Return `serve_routing`'s live server, with an admin whose addresses are long."""
+    """Return `serve_routing`'s live server, with an admin, a user and tokens whose addresses or labels are long."""
     server = serve_routing(live_server)
     long = "a.very.long.local.part.for.an.address"
-    server.app.state.admins.add(f"{long}@a-long-subdomain.example.org", f"{long}@example.org", datetime.now(UTC))
+    server.app.state.accounts.add(
+        f"{long}@a-long-subdomain.example.org", Role.ADMIN, f"{long}@example.org", datetime.now(UTC)
+    )
+    server.app.state.accounts.add(f"{long}@api.example.org", Role.USER, f"{long}@example.org", datetime.now(UTC))
+    tokens = server.app.state.api_tokens
+    tokens.create(SEED_ADMIN, "a-long-label-" * 7, TokenType.READ_WRITE, datetime.now(UTC))
+    tokens.issue(f"{long}@a-long-subdomain.example.org", "a-long-label-" * 7, datetime.now(UTC))
     return server
 
 
@@ -8125,7 +8165,7 @@ def long_admin(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
 def test_fits_phone_width(font_page: Page, long_admin: LiveServer, path: str, width: int, font: int) -> None:
     """Check that each kind of page fits a phone's width, also with the menu open (review S4).
 
-    It's signed in as an admin, with long addresses listed: the admins table once pushed its Remove buttons off screen.
+    It's signed in as an admin, with long addresses listed: the users table once pushed its Remove buttons off screen.
     It's checked at the browser's default font size, and at a raised one, which every size in rem follows.
     """
     sign_in(font_page, long_admin)
@@ -8696,32 +8736,49 @@ def open_upload(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: 
     expect(page.locator("main h1")).to_be_visible()
 
 
-@scans("admins")
-def open_admins_page(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Open the admins page, signed in, with another admin listed."""
+@scans("users")
+def open_users_page(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the users page, signed in, with another admin and a user listed."""
     server = serve_routing(serve)
-    server.app.state.admins.add("other@example.org", None, datetime.now(UTC))
+    server.app.state.accounts.add("other@example.org", Role.ADMIN, None, datetime.now(UTC))
+    server.app.state.accounts.add("user@example.org", Role.USER, None, datetime.now(UTC))
     sign_in(page, server)
-    page.goto(f"{server.url}/_browl/admin/admins")
+    page.goto(f"{server.url}/_browl/admin/users")
     expect(page.get_by_text("other@example.org")).to_be_visible()
 
 
 @scans("tokens")
 def open_tokens(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Open the API tokens page, signed in."""
+    """Open the API tokens page, signed in as an admin, just after creating a service token."""
     server = serve_routing(serve)
     sign_in(page, server)
     page.goto(f"{server.url}/_browl/admin/tokens")
-    expect(page.locator("main h1")).to_be_visible()
+    page.get_by_label("Label").fill("laptop")
+    page.get_by_role("button", name="Create").click()
+    page.get_by_label("Label").fill("indexer")
+    page.get_by_label("A service token").check()
+    page.get_by_role("button", name="Create").click()
+    expect(page.locator(".new-token")).to_be_visible()
+    expect(page.locator(".service-badge")).to_have_text("Service token")
 
 
-@scans("not an admin")
-def open_not_admin(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Open an admin page signed in as someone who isn't an admin, which refuses it."""
+@scans("tokens, not an admin")
+def open_user_tokens(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the API tokens page, signed in as a user who isn't an admin."""
+    server = serve_routing(serve)
+    server.app.state.accounts.add("user@example.org", Role.USER, None, datetime.now(UTC))
+    sign_in(page, server, "user@example.org")
+    page.goto(f"{server.url}/_browl/admin/tokens")
+    expect(page.locator("main h1")).to_have_text("API tokens")
+
+
+@scans("no access")
+def open_no_access(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open an admin page signed in as someone with no role, which refuses it."""
     server = serve_routing(serve)
     sign_in(page, server, "visitor@example.org")
     page.goto(f"{server.url}{STATUS}")
-    expect(page.locator("main h1")).to_have_text("Not an admin")
+    expect(page.locator("main h1")).to_have_text("No access")
 
 
 @scans("loading")

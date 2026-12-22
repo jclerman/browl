@@ -112,8 +112,8 @@ class Settings(BaseSettings):
             it, they run in the app's container.
         oidc_client_id: Google OAuth client ID (O-6).
         oidc_client_secret: Google OAuth client secret (O-6).
-        seed_admins: Admin email addresses, lowercased; they can't be removed in the UI (O-6). Compare them with
-            `is_seed_admin`.
+        seed_admins: Admin email addresses, lowercased; they can't be removed in the UI (O-6).
+            `browl.admins.AccountStore` compares them.
         auth_disabled: Turns authentication off, for development only (O-7).
     """
 
@@ -260,11 +260,6 @@ class Settings(BaseSettings):
             if missing:
                 raise ValueError(f"{', '.join(missing)} required unless AUTH_DISABLED is true")
         return value
-
-    def is_seed_admin(self, email: str) -> bool:
-        """Return whether an email address is a seed admin's, comparing canonical forms (`canonical_email`)."""
-        key = canonical_email(email)
-        return any(canonical_email(seed) == key for seed in self.seed_admins)
 
 
 def load_settings() -> Settings:

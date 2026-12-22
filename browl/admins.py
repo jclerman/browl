@@ -1,7 +1,8 @@
-"""The admins added in the UI, and when each account last signed out, in the persistent database (DESIGN.md §2.11).
+"""Who may do what: the users and their roles, and when each account last signed out (DESIGN.md §2.11).
 
-`browl.jobs.JobStore` creates and migrates the database at startup; this reads and writes its `admin` and `sign_out`
-tables. Each call opens its own connection, so calls can run on any thread.
+The seed admins come from the settings; the others are in the persistent database's `account` table, each with one role
+(`browl.enums.Role`). `browl.jobs.JobStore` creates and migrates the database at startup; this reads and writes its
+`account` and `sign_out` tables.
 
 Email addresses are shown as given, lowercased, but compared in their canonical form (`canonical_email`), so an address
 typed in any case, or a Gmail address with or without dots, matches the account Google signs in. The store's methods
@@ -10,12 +11,15 @@ take addresses in either form.
 
 import re
 import sqlite3
-from contextlib import closing
+from collections.abc import Iterable, Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 from pydantic.dataclasses import dataclass as pydantic_dataclass
+
+from browl.enums import Role, TokenType
 
 _GMAIL_DOMAIN = "gmail.com"
 """The domain whose addresses ignore dots in the local part: `j.doe@gmail.com` is `jdoe@gmail.com`."""
@@ -58,37 +62,67 @@ def parse_email(text: str) -> str:
     return address
 
 
-@dataclass(frozen=True)
-class Account:
-    """What the persistent database says about a signed-in account.
+class SeedAdminError(Exception):
+    """An address can't be added or removed, as it's a seed admin's.
 
     Attributes:
-        listed: Whether its email is in the `admin` table.
+        email: The address, as configured.
+    """
+
+    def __init__(self, email: str) -> None:
+        """Keep the address."""
+        super().__init__(email)
+        self.email = email
+
+
+class AlreadyListedError(Exception):
+    """An address can't be added, as it's in the `account` table already.
+
+    Attributes:
+        email: The address, as it was added.
+    """
+
+    def __init__(self, email: str) -> None:
+        """Keep the address."""
+        super().__init__(email)
+        self.email = email
+
+
+@dataclass(frozen=True)
+class Account:
+    """What's known about a signed-in account.
+
+    Attributes:
+        role: Its role; None if it has none.
         signed_out_at: When it last signed out; None if it never has.
     """
 
-    listed: bool
+    role: Role | None
     signed_out_at: datetime | None
 
 
 @pydantic_dataclass(frozen=True)
-class Admin:
-    """An admin added in the UI: a row of the `admin` table.
+class ListedAccount:
+    """A user added in the UI, admin or not: a row of the `account` table.
 
     Attributes:
         email: Their email address as it was added, lowercased.
+        role: Their role.
         added_at: When they were added.
         added_by: The address of the admin who added them, as they signed in; None if no one was signed in, with
             `AUTH_DISABLED`.
     """
 
     email: str
+    role: Role
     added_at: datetime
     added_by: str | None
 
 
-class AdminStore:
-    """The persistent database's `admin` and `sign_out` tables; removing an admin deletes their `api_token` rows.
+class StateStore:
+    """A part of the persistent database, which `browl.jobs.JobStore` creates and migrates.
+
+    Each call opens its own connection, so calls can run on any thread.
 
     Args:
         path: The database file. It must exist: a missing one is an error, not created.
@@ -103,19 +137,57 @@ class AdminStore:
         uri = f"{self.path.absolute().as_uri()}?mode={mode}"
         return closing(sqlite3.connect(uri, uri=True, isolation_level=None))
 
+    @contextmanager
+    def _transaction(self) -> Iterator[sqlite3.Connection]:
+        """Run the block in one transaction, which no other writer can come between, undone if it raises."""
+        with self._connect("rw") as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                yield connection
+                connection.execute("COMMIT")
+            except BaseException:
+                connection.rollback()
+                raise
+
+
+class AccountStore(StateStore):
+    """Who has which role: the seed admins, and the persistent database's `account` table; and its `sign_out` table.
+
+    Args:
+        path: The database file.
+        seed_admins: The seed admins' addresses (`SEED_ADMINS`), who are admins whatever the table says.
+    """
+
+    def __init__(self, path: Path, seed_admins: Iterable[str]) -> None:
+        """Use the database at a path, and the seed admins; nothing is opened until a call."""
+        super().__init__(path)
+        self._seeds = {canonical_email(email): email for email in seed_admins}
+
+    def role_in(self, connection: sqlite3.Connection, email: str) -> Role | None:
+        """Return an account's role, None if it has none, as a connection's transaction sees it.
+
+        The one place that decides it, so a write that depends on a role can check it in its own transaction.
+
+        Raises:
+            sqlite3.Error: The database couldn't be read.
+        """
+        key = canonical_email(email)
+        if key in self._seeds:
+            return Role.ADMIN
+        row = connection.execute("SELECT role FROM account WHERE email = ?", (key,)).fetchone()
+        return None if row is None else Role(row[0])
+
     def account(self, email: str) -> Account:
-        """Return whether an email address is in the `admin` table, and when it last signed out, in one read.
+        """Return an account's role, and when it last signed out.
 
         Raises:
             sqlite3.Error: The database couldn't be read.
         """
         with self._connect("ro") as connection:
-            listed, signed_out_at = connection.execute(
-                "SELECT EXISTS (SELECT 1 FROM admin WHERE email = ?1),"
-                " (SELECT signed_out_at FROM sign_out WHERE email = ?1)",
-                (canonical_email(email),),
+            row = connection.execute(
+                "SELECT signed_out_at FROM sign_out WHERE email = ?", (canonical_email(email),)
             ).fetchone()
-        return Account(bool(listed), None if signed_out_at is None else datetime.fromisoformat(signed_out_at))
+            return Account(self.role_in(connection, email), None if row is None else datetime.fromisoformat(row[0]))
 
     def sign_out(self, email: str, at: datetime) -> None:
         """Record that an email address signed out, ending its sessions that started at or before then.
@@ -130,53 +202,113 @@ class AdminStore:
                 (canonical_email(email), at.isoformat()),
             )
 
-    def admins(self) -> list[Admin]:
-        """Return the admins in the `admin` table, by email address.
+    def listed(self) -> list[ListedAccount]:
+        """Return the accounts in the `account` table, by email address, leaving out seed admins'.
 
         Raises:
             sqlite3.Error: The database couldn't be read.
         """
         with self._connect("ro") as connection:
             rows = connection.execute(
-                "SELECT display_email, added_at, added_by FROM admin ORDER BY display_email"
+                "SELECT email, display_email, role, added_at, added_by FROM account ORDER BY display_email"
             ).fetchall()
-        return [Admin(*row) for row in rows]
+        return [ListedAccount(*row) for key, *row in rows if key not in self._seeds]
 
-    def add(self, email: str, by: str | None, at: datetime) -> bool:
-        """Add an email address to the `admin` table, returning whether it was added: False if it was there already.
+    def _table_key(self, email: str) -> str:
+        """Return an address's canonical form.
+
+        Raises:
+            SeedAdminError: It's a seed admin's, whose role the table doesn't give.
+        """
+        key = canonical_email(email)
+        if key in self._seeds:
+            raise SeedAdminError(self._seeds[key])
+        return key
+
+    def add(self, email: str, role: Role, by: str | None, at: datetime) -> None:
+        """Add an email address to the `account` table.
 
         Args:
             email: The address, lowercased; it's shown as given.
+            role: Its role.
             by: The address of the admin adding it; None if no one is signed in.
             at: When it's added.
 
         Raises:
+            SeedAdminError: It's a seed admin's.
+            AlreadyListedError: It's in the table already, whatever its role (`set_role` changes that).
             sqlite3.Error: The database couldn't be written.
         """
-        with self._connect("rw") as connection:
-            cursor = connection.execute(
-                "INSERT INTO admin (email, display_email, added_at, added_by) VALUES (?, ?, ?, ?)"
-                " ON CONFLICT (email) DO NOTHING",
-                (canonical_email(email), email, at.isoformat(), by),
+        key = self._table_key(email)
+        with self._transaction() as connection:
+            row = connection.execute("SELECT display_email FROM account WHERE email = ?", (key,)).fetchone()
+            if row is not None:
+                raise AlreadyListedError(row[0])
+            connection.execute(
+                "INSERT INTO account (email, display_email, role, added_at, added_by) VALUES (?, ?, ?, ?, ?)",
+                (key, email, role, at.isoformat(), by),
             )
+
+    def set_role(self, email: str, role: Role) -> bool:
+        """Change the role of an address in the `account` table, returning whether it was there.
+
+        Its tokens are brought in line with the role in the same transaction (`_settle_tokens`), so an admin made a user
+        and then an admin again doesn't regain their read/write tokens.
+
+        Raises:
+            SeedAdminError: It's a seed admin's.
+            sqlite3.Error: The database couldn't be written.
+        """
+        key = self._table_key(email)
+        with self._transaction() as connection:
+            cursor = connection.execute("UPDATE account SET role = ? WHERE email = ?", (role, key))
+            self._settle_tokens(connection, key)
         return cursor.rowcount == 1
 
     def remove(self, email: str) -> bool:
-        """Remove an email address from the `admin` table, and delete its API tokens, returning whether it was there.
+        """Remove an address from the `account` table, and delete its own API tokens, returning whether it was there.
 
         Both in one transaction, so a token can't outlive its owner's removal and work again if they're added back.
+        Service tokens have no owner, so those an admin issued stay.
+
+        Raises:
+            SeedAdminError: It's a seed admin's.
+            sqlite3.Error: The database couldn't be written.
+        """
+        key = self._table_key(email)
+        with self._transaction() as connection:
+            cursor = connection.execute("DELETE FROM account WHERE email = ?", (key,))
+            self._settle_tokens(connection, key)
+        return cursor.rowcount == 1
+
+    def settle_tokens(self) -> int:
+        """Bring every account's own API tokens in line with its role, returning how many were deleted or changed.
+
+        Changing a role or removing an account does it for that account's; this is for startup, for seed admins dropped
+        from `SEED_ADMINS`. Their tokens are limited on each request anyway, but this keeps the access they've lost from
+        coming back if the address is added again.
 
         Raises:
             sqlite3.Error: The database couldn't be written.
         """
-        key = canonical_email(email)
-        with self._connect("rw") as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            try:
-                cursor = connection.execute("DELETE FROM admin WHERE email = ?", (key,))
-                connection.execute("DELETE FROM api_token WHERE owner = ?", (key,))
-                connection.execute("COMMIT")
-            except BaseException:
-                connection.execute("ROLLBACK")
-                raise
-        return cursor.rowcount == 1
+        with self._transaction() as connection:
+            owners = connection.execute("SELECT DISTINCT owner FROM api_token WHERE owner IS NOT NULL").fetchall()
+            return sum(self._settle_tokens(connection, owner) for (owner,) in owners)
+
+    def _settle_tokens(self, connection: sqlite3.Connection, key: str) -> int:
+        """Bring an account's own tokens in line with its role, as the transaction sees it; return how many changed.
+
+        With no role, they're deleted; a user's become read-only; an admin's stay as they are. So only an admin ever has
+        a read/write token, as `browl.api_tokens.TokenStore` creates none for anyone else.
+        """
+        match self.role_in(connection, key):
+            case None:
+                cursor = connection.execute("DELETE FROM api_token WHERE owner = ?", (key,))
+            case Role.USER:
+                cursor = connection.execute(
+                    "UPDATE api_token SET type = ? WHERE owner = ? AND type != ?",
+                    (TokenType.READ_ONLY, key, TokenType.READ_ONLY),
+                )
+            case Role.ADMIN:
+                return 0
+        return cursor.rowcount

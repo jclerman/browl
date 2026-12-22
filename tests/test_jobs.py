@@ -20,7 +20,7 @@ import pytest
 from pydantic import ValidationError
 
 import browl.jobs
-from browl.admins import AdminStore
+from browl.admins import AccountStore
 from browl.enums import JobStage, Reasoner, SiteState
 from browl.job_view import job_elapsed
 from browl.jobs import (
@@ -73,7 +73,7 @@ def schema_version(path: Path) -> int:
 def test_store_migrates_new_database(data_dir: Path) -> None:
     """Check that a new database is created at the latest schema version, with no job."""
     store = JobStore(data_dir / "sub" / STATE_DB)
-    assert schema_version(store.path) == len(browl.jobs.MIGRATIONS) == 12
+    assert schema_version(store.path) == len(browl.jobs.MIGRATIONS) == 13
     assert store.read() == JobState()
 
 
@@ -388,20 +388,56 @@ def test_store_migrates_version_8(data_dir: Path) -> None:
     JobStore(path)
     assert schema_version(path) == len(browl.jobs.MIGRATIONS)
     with closing(sqlite3.connect(path)) as connection:
-        admins = connection.execute("SELECT * FROM admin WHERE email != 'junk@example.org' ORDER BY email").fetchall()
+        admins = connection.execute("SELECT * FROM account WHERE email != 'junk@example.org' ORDER BY email").fetchall()
         sign_outs = connection.execute("SELECT * FROM sign_out ORDER BY email").fetchall()
     assert admins == [
-        ("a.b@example.org", "a.b@example.org", "2026-01-03T00:00:00.000+00:00", None),
-        ("by-hand@example.org", "by-hand@example.org", "2026-01-05T10:00:00.000+00:00", None),
-        ("jdoe@gmail.com", "j.doe@gmail.com", "2026-01-01T00:00:00.000+00:00", None),
-        ("zone@example.org", "zone@example.org", "2026-01-04T00:00:00.000+00:00", None),
+        ("a.b@example.org", "a.b@example.org", "admin", "2026-01-03T00:00:00.000+00:00", None),
+        ("by-hand@example.org", "by-hand@example.org", "admin", "2026-01-05T10:00:00.000+00:00", None),
+        ("jdoe@gmail.com", "j.doe@gmail.com", "admin", "2026-01-01T00:00:00.000+00:00", None),
+        ("zone@example.org", "zone@example.org", "admin", "2026-01-04T00:00:00.000+00:00", None),
     ]
     assert sign_outs == [
         ("a.b@example.org", "2026-02-03T00:00:00+00:00"),
         ("jdoe@gmail.com", "2026-02-02T00:00:00+00:00"),
     ]
-    [junk] = [admin for admin in AdminStore(path).admins() if admin.email == "junk@example.org"]
+    [junk] = [admin for admin in AccountStore(path, []).listed() if admin.email == "junk@example.org"]
     assert before - timedelta(seconds=1) <= junk.added_at <= datetime.now(UTC)
+
+
+def test_store_migrates_version_12(data_dir: Path) -> None:
+    """Check that a version 12 database migrates its admins and API tokens (P-72).
+
+    Admins stay admins. Every token keeps its number, digest and times, and is read/write, with its owner as its
+    issuer; an owner's repeated labels are numbered, past labels already there, and a long one is cut to fit.
+    """
+    path = data_dir / STATE_DB
+    long = "x" * 100
+    labels = [("a", "ci"), ("a", "ci"), ("a", "ci (2)"), ("a", "ci"), ("b", "ci"), ("b", long), ("b", long)]
+    at, used = "2026-01-02T00:00:00+00:00", "2026-01-03T00:00:00+00:00"
+    with closing(sqlite3.connect(path)) as connection:
+        connection.executescript(f"BEGIN;\n{';'.join(browl.jobs.MIGRATIONS[:12])}\nPRAGMA user_version = 12;\nCOMMIT;")
+        connection.execute("INSERT INTO admin VALUES ('jdoe@gmail.com', 'j.doe@gmail.com', ?, 'a@example.org')", (at,))
+        connection.execute("INSERT INTO sign_out VALUES ('a@example.org', ?)", (at,))
+        connection.executemany(
+            "INSERT INTO api_token VALUES (?, ?, ?, ?, ?, ?)",
+            [(3 * i, f"d{i}", f"{owner}@example.org", label, at, used) for i, (owner, label) in enumerate(labels, 1)],
+        )
+        connection.commit()
+    JobStore(path)
+    assert schema_version(path) == len(browl.jobs.MIGRATIONS)
+    with closing(sqlite3.connect(path)) as connection:
+        assert connection.execute("SELECT * FROM account").fetchall() == [
+            ("jdoe@gmail.com", "j.doe@gmail.com", "admin", at, "a@example.org")
+        ]
+        assert connection.execute("SELECT * FROM sign_out").fetchall() == [("a@example.org", at)]
+        rows = connection.execute(
+            "SELECT id, digest, owner, issuer, type, label, created_at, last_used_at FROM api_token ORDER BY id"
+        ).fetchall()
+    new = ["ci", "ci (3)", "ci (2)", "ci (4)", "ci", long, "x" * 96 + " (2)"]
+    assert rows == [
+        (3 * i, f"d{i}", f"{owner}@example.org", f"{owner}@example.org", "read-write", label, at, used)
+        for i, ((owner, _), label) in enumerate(zip(labels, new, strict=True), 1)
+    ]
 
 
 @pytest.mark.parametrize(

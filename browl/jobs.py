@@ -24,11 +24,12 @@ from browl.jobtypes import ImportResult, StageError
 from browl.outbox import clear_outbox
 from browl.settings import Settings
 from browl.tasks import wait_to_end
+from browl.token_labels import number_repeated
 
 logger = logging.getLogger(__name__)
 
 STATE_DB = "state.sqlite3"
-"""The persistent database's file name in `DATA_DIR`: job state, the admins, and sign-outs (§2.11)."""
+"""The persistent database's file name in `DATA_DIR`: job state, and the accounts, sign-outs and API tokens (§2.11)."""
 
 JOB_LOCK = "job.lock"
 """The job lock's file name in `DATA_DIR` (`JobLock`)."""
@@ -170,6 +171,44 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE job ADD COLUMN sha256 TEXT NOT NULL DEFAULT '{}';
     ALTER TABLE job ADD COLUMN single_gzip_member INTEGER NOT NULL DEFAULT 0;
+    """,
+    # Version 13 (P-72): users who aren't admins, in one table with those who are, each with a role; and who issued each
+    # API token, and its type. Tokens from before stay read/write, as they were, and were each made by their owner;
+    # startup then corrects any whose owner is no longer an admin (`browl.admins.AccountStore.settle_tokens`). A service
+    # token has no owner, only an issuer, and is read-only. An owner's labels are now unique, and so are the service
+    # tokens' (an index of their own, as SQLite takes NULL owners as distinct), so an owner's repeated ones are numbered
+    # (`number_repeated`, which `JobStore` gives SQLite).
+    """
+    CREATE TABLE account (
+        email TEXT PRIMARY KEY CHECK (email = lower(email)),
+        display_email TEXT NOT NULL CHECK (display_email = lower(display_email)),
+        role TEXT NOT NULL CHECK (role IN ('user', 'admin')),
+        added_at TEXT NOT NULL,
+        added_by TEXT
+    );
+    INSERT INTO account (email, display_email, role, added_at, added_by)
+        SELECT email, display_email, 'admin', added_at, added_by FROM admin;
+    DROP TABLE admin;
+    CREATE TABLE api_token_new (
+        id INTEGER PRIMARY KEY,
+        digest TEXT NOT NULL UNIQUE,
+        owner TEXT CHECK (owner = lower(owner)),
+        issuer TEXT NOT NULL CHECK (issuer = lower(issuer)),
+        type TEXT NOT NULL CHECK (type IN ('read-only', 'read-write')),
+        label TEXT NOT NULL CHECK (label != ''),
+        created_at TEXT NOT NULL,
+        last_used_at TEXT,
+        CHECK (owner IS NOT NULL OR type = 'read-only')
+    );
+    INSERT INTO api_token_new (id, digest, owner, issuer, type, label, created_at, last_used_at)
+        SELECT old.id, digest, owner, owner, 'read-write', coalesce(renamed.value, label), created_at, last_used_at
+        FROM api_token AS old LEFT JOIN json_each(
+            (SELECT number_repeated(json_group_array(json_array(id, owner, label))) FROM api_token)
+        ) AS renamed ON CAST(renamed.key AS INTEGER) = old.id;
+    DROP TABLE api_token;
+    ALTER TABLE api_token_new RENAME TO api_token;
+    CREATE UNIQUE INDEX api_token_owner_label ON api_token (owner, label);
+    CREATE UNIQUE INDEX api_token_service_label ON api_token (label) WHERE owner IS NULL;
     """,
 ]
 """The persistent database's schema migrations: entry n migrates from version n to n + 1."""
@@ -335,6 +374,7 @@ class JobStore:
 
     def _migrate(self) -> None:
         with self._connect() as connection:
+            connection.create_function("number_repeated", 1, number_repeated)  # for version 13
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version > len(MIGRATIONS):
                 raise RuntimeError(
