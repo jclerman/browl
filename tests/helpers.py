@@ -63,6 +63,7 @@ from browl.annotations import AnnotationValue, LiteralValue
 from browl.api_tokens import ApiToken, TokenStore
 from browl.app import create_app
 from browl.derived import DerivedReader
+from browl.emails import canonical_email
 from browl.enums import EntityType, Reasoner
 from browl.fuseki import END_VARIABLE, NTRIPLES, SPARQL_QUERY, TSV, UNION_GRAPHS, FusekiClient, SelectResult
 from browl.imports import OWL_IMPORTS
@@ -260,10 +261,15 @@ def sign_in_as(client: TestClient, data_dir: Path, email: str) -> None:
     client.cookies.set(auth.SESSION_COOKIE, session_cookie(data_dir, email))
 
 
+def tokens_of(store: TokenStore, owner: str | None) -> list[ApiToken]:
+    """Return an owner's tokens, given in any form, or for None the service tokens, newest first."""
+    with store._connect("ro") as connection:
+        return store._tokens(connection, "owner IS ?", None if owner is None else canonical_email(owner))
+
+
 def service_tokens(store: TokenStore) -> list[ApiToken]:
     """Return the service tokens, whoever issued them, newest first."""
-    with store._connect("ro") as connection:
-        return store._tokens(connection, "owner IS NULL")
+    return tokens_of(store, None)
 
 
 def state_at_version(data_dir: Path, version: int, script: str = "") -> Path:

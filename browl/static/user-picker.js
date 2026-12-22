@@ -1,6 +1,6 @@
-// The API tokens page's choice of a user (A-16; DESIGN.md §2.11): its drop-down becomes a WAI-ARIA combobox, which
-// typing filters. The drop-down stays, hidden, as what the form sends, so only a user it lists can ever be chosen.
-// Without JS, the drop-down itself shows (U-17).
+// The API tokens page's choice of a user (A-16; DESIGN.md §2.11): its drop-down becomes a WAI-ARIA combobox
+// (`combobox.js`), which typing filters. The drop-down stays, hidden, as what the form sends, so only a user it lists
+// can ever be chosen. Without JS, the drop-down itself shows (U-17).
 (() => {
   "use strict";
   const select = document.getElementById("token-owner");
@@ -9,148 +9,108 @@
   }
   const form = select.form;
   const users = [...select.options].map((option) => option.value).filter(Boolean);
+  // What a part of an address starts after.
+  const SEPARATORS = [".", "-", "_", "+", "@"];
 
-  const box = document.createElement("input");
-  Object.assign(box, { type: "text", autocomplete: "off", spellcheck: false, placeholder: "Type to find a user" });
-  const list = document.createElement("ul");
-  Object.assign(list, { id: "token-owner-list", className: "search-list", hidden: true });
-  const status = document.createElement("span");
-  status.className = "visually-hidden";
-  const attributes = [
-    [box, { role: "combobox", "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": list.id }],
-    [list, { role: "listbox", "aria-label": "Users" }],
-    [status, { role: "status" }],
-  ];
-  for (const [element, values] of attributes) {
-    for (const [name, value] of Object.entries(values)) {
-      element.setAttribute(name, value);
+  function element(name, properties, attributes) {
+    const made = Object.assign(document.createElement(name), properties);
+    for (const [attribute, value] of Object.entries(attributes)) {
+      made.setAttribute(attribute, value);
+    }
+    return made;
+  }
+
+  const list = element(
+    "ul",
+    { id: "token-owner-list", className: "option-list", hidden: true },
+    { role: "listbox", "aria-label": "Users" },
+  );
+  const box = element(
+    "input",
+    { type: "text", autocomplete: "off", spellcheck: false, placeholder: "Type to find a user" },
+    { role: "combobox", "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": list.id },
+  );
+  const status = element("span", { className: "visually-hidden" }, { role: "status" });
+  // The box takes the drop-down's id, and so its label, and its link to an error message.
+  for (const name of ["id", "aria-describedby"]) {
+    if (select.hasAttribute(name)) {
+      box.setAttribute(name, select.getAttribute(name));
+      select.removeAttribute(name);
     }
   }
-  // The box takes the drop-down's id, and so its label.
-  box.id = select.id;
-  select.removeAttribute("id");
   select.hidden = true;
   select.after(box, list, status);
 
-  let active = null;
+  const picker = window.browl.combobox({
+    box,
+    list,
+    status,
+    noun: "user",
+    choose: (option) => choose(option.textContent),
+  });
+  const typed = () => box.value.trim().toLowerCase();
 
-  function setActive(option) {
-    active?.setAttribute("aria-selected", "false");
-    active = option ?? null;
-    if (active) {
-      active.setAttribute("aria-selected", "true");
-      box.setAttribute("aria-activedescendant", active.id);
-      active.scrollIntoView({ block: "nearest" });
-    } else {
-      box.removeAttribute("aria-activedescendant");
-    }
+  // How well an address matches a text, the best first: whole, at the start of it or of a part of it, or anywhere.
+  function rank(user, text) {
+    const address = user.toLowerCase();
+    const starts = address.startsWith(text) || SEPARATORS.some((separator) => address.includes(separator + text));
+    return [address === text, starts, address.includes(text)].indexOf(true);
   }
 
-  function close() {
-    setActive(null);
-    list.hidden = true;
-    box.setAttribute("aria-expanded", "false");
-  }
-
-  // Open the list, of the users whose address contains some text.
-  function open(text) {
-    setActive(null);
-    const matches = users.filter((user) => user.toLowerCase().includes(text));
-    list.replaceChildren(
-      ...matches.map((user, index) => {
-        const option = document.createElement("li");
-        Object.assign(option, { id: `token-owner-${index}`, textContent: user });
-        option.setAttribute("role", "option");
-        option.setAttribute("aria-selected", "false");
-        return option;
-      }),
+  // List the users whose address matches a text, the best matches first, and those alike by address, as in `users`.
+  function fill(text) {
+    const matches = users.filter((user) => rank(user, text) >= 0).sort((a, b) => rank(a, text) - rank(b, text));
+    const options = matches.map((user, index) =>
+      element(
+        "li",
+        { id: `token-owner-${index}`, textContent: user },
+        { role: "option", "aria-selected": "false" },
+      ),
     );
-    if (!matches.length) {
-      const none = document.createElement("li");
-      Object.assign(none, { className: "search-none", textContent: "No matching users" });
-      none.setAttribute("role", "option");
-      none.setAttribute("aria-disabled", "true");
-      list.append(none);
-    }
-    status.textContent = matches.length ? `${matches.length} ${matches.length === 1 ? "user" : "users"}` : "No matches";
-    list.hidden = false;
-    box.setAttribute("aria-expanded", "true");
+    const none = { className: "option-none", textContent: "No matching users" };
+    list.replaceChildren(
+      ...(options.length ? options : [element("li", none, { role: "option", "aria-disabled": "true" })]),
+    );
   }
 
-  // Choose a user, or none ("").
+  // Choose a user, or none (""); the list is then of them all, for the next time it's opened.
   function choose(user) {
     select.value = user;
     box.value = user;
     box.setCustomValidity("");
-    close();
+    picker.close();
+    fill("");
   }
 
-  const typed = () => box.value.trim().toLowerCase();
-  const enabled = (option) => (option?.getAttribute("aria-disabled") === "true" ? null : option);
+  // The user whose address is typed in full, if any: chosen without the list, on leaving the box or sending the form.
+  const whole = () => users.find((user) => user.toLowerCase() === typed());
 
   box.addEventListener("input", () => {
     select.value = ""; // until one is chosen again, so a user no longer shown is never sent
     box.setCustomValidity("");
-    open(typed());
+    fill(typed());
+    picker.refreshed();
     if (typed()) {
-      setActive(enabled(list.firstElementChild)); // so Enter chooses the first match
+      picker.activateFirst(); // so Enter chooses the best match
     }
   });
-
-  box.addEventListener("click", () => {
-    if (list.hidden) {
-      open(select.value ? "" : typed());
-    }
-  });
-
-  // An address typed in full is chosen; any other text isn't a user, so it's cleared.
+  box.addEventListener("click", picker.open);
   box.addEventListener("blur", () => {
     if (!select.value) {
-      choose(users.find((user) => user.toLowerCase() === typed()) ?? "");
+      choose(whole() ?? ""); // any other text is no user's
     }
-    close();
   });
-
-  function move(step) {
-    if (list.hidden) {
-      open(select.value ? "" : typed());
-    }
-    const options = [...list.children].filter(enabled);
-    const index = options.indexOf(active);
-    setActive(options[index === -1 ? (step > 0 ? 0 : options.length - 1) : index + step]);
-  }
-
   box.addEventListener("keydown", (event) => {
-    if (event.isComposing) {
-      return;
-    }
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      move(event.key === "ArrowDown" ? 1 : -1);
-    } else if (event.key === "Enter" && !list.hidden) {
-      event.preventDefault(); // chooses, rather than sending the form
-      if (active) {
-        choose(active.textContent);
-      }
-    } else if (event.key === "Escape" && !list.hidden) {
-      event.preventDefault();
-      close();
+    if (event.key === "Enter" && !list.hidden && !event.isComposing) {
+      event.preventDefault(); // with the list open, Enter is for choosing, not for sending the form
     }
   });
 
-  // A press on the list mustn't take the focus from the box, which would close the list under it.
-  list.addEventListener("mousedown", (event) => event.preventDefault());
-  list.addEventListener("click", (event) => {
-    const option = enabled(event.target.closest('[role="option"]'));
-    if (option) {
-      choose(option.textContent);
-    }
-  });
-
-  const needed = () => form.elements.choice.value === "user";
-  form.addEventListener("change", () => box.setCustomValidity("")); // a hidden box mustn't stop the form being sent
   form.addEventListener("submit", (event) => {
-    if (needed() && !select.value) {
+    if (!select.value && whole()) {
+      choose(whole());
+    }
+    if (form.elements.choice.value === "user" && !select.value) {
       event.preventDefault();
       box.setCustomValidity("Choose a user from the list.");
       box.reportValidity();

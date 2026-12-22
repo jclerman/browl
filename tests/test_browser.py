@@ -77,6 +77,7 @@ from tests.helpers import (
     no_value_annotations,
     service_tokens,
     session_cookie,
+    tokens_of,
 )
 from tests.stress import scaled
 from tests.test_frame import contrast
@@ -7847,6 +7848,23 @@ def test_search_no_matches(page: Page, searchable: LiveServer) -> None:
     expect(box).to_have_attribute("aria-activedescendant", "search-option-all")
 
 
+def test_search_answer_after_leaving(page: Page, searchable: LiveServer) -> None:
+    """Check that suggestions that come once the box has lost the focus are announced, but shown only on return."""
+    held: list[Route] = []
+    page.route(SUGGEST, lambda route: held.append(route))
+    box = typed(page, searchable, "myo")
+    listbox = page.get_by_role("listbox", name="Suggestions")
+    page_until(page, lambda: bool(held), "the request for myo")
+    box.press("ArrowDown")  # no options yet
+    expect(box).to_have_attribute("aria-expanded", "false")
+    box.blur()
+    held[0].continue_()
+    expect(page.locator("#site-search-status")).to_have_text("2 suggestions")
+    expect(listbox).to_be_hidden()
+    box.focus()
+    expect(listbox).to_be_visible()
+
+
 def test_search_page_side_by_side(page: Page, searchable: LiveServer) -> None:
     """Check that on a wide window the results scroll in a panel beside the filters, which stay in view."""
     page.set_viewport_size({"width": 1200, "height": 600})
@@ -8164,7 +8182,7 @@ def test_create_token_for_user(page: Page, live_server: Callable[[FastAPI], OwnS
     expect(theirs).to_have_count(1)
     expect(page.locator("tbody tr")).to_have_count(1)
     assert questions == ["Revoke user@example.org's token “laptop”? Programs using it lose access at once."]
-    assert tokens.tokens("user@example.org") == []
+    assert tokens_of(tokens, "user@example.org") == []
     assert violations(page) == []
 
 
@@ -8177,53 +8195,284 @@ def test_create_token_for_user_without_js(page: Page, live_server: Callable[[Fas
     expect(page.get_by_text("There are no tokens.")).to_be_visible()
 
 
+def open_picker(page: Page, server: LiveServer) -> tuple[Locator, Locator]:
+    """Open the API tokens page as an admin, choose a user's token, and return the box to choose whose, and its options.
+
+    The options are those of its list, shown or not.
+    """
+    sign_in(page, server)
+    page.goto(f"{server.url}/_browl/admin/tokens")
+    page.get_by_label("A user's, read-only").check()
+    box = page.get_by_role("combobox", name="Which user")
+    expect(box).to_be_visible()
+    return box, page.locator("#token-owner-list [role=option]")
+
+
+def press_create(page: Page) -> None:
+    """Press the API tokens page's Create button."""
+    page.get_by_role("button", name="Create", exact=True).click()
+
+
+def serve_users(
+    live_server: Callable[[FastAPI], OwnServer], names: Sequence[str] = ("ann", "bob", "bobby")
+) -> OwnServer:
+    """Return `serve_routing`'s live server, with users who aren't admins, by the names in their addresses."""
+    server = serve_routing(live_server)
+    for name in names:
+        server.app.state.accounts.add(f"{name}@example.org", Role.USER, SEED_ADMIN, datetime.now(UTC))
+    return server
+
+
+@pytest.fixture(scope="session")
+def with_users(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
+    """Return `serve_users`' live server, shared."""
+    return shared_server(serve_users)
+
+
 def test_user_picker(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
     """Check the choice of a token's user: only while it's needed, filtered by typing, and only ever a listed user."""
-    server = serve_routing(live_server)
-    accounts = server.app.state.accounts
-    for name in ("ann", "bob", "bobby"):
-        accounts.add(f"{name}@example.org", Role.USER, SEED_ADMIN, datetime.now(UTC))
-    accounts.add("boss@example.org", Role.ADMIN, SEED_ADMIN, datetime.now(UTC))
-    sign_in(page, server)
+    server = serve_users(live_server)
+    server.app.state.accounts.add("boss@example.org", Role.ADMIN, SEED_ADMIN, datetime.now(UTC))
     watch_policy(page)
-    page.goto(f"{server.url}/_browl/admin/tokens")
-    box, options = page.get_by_role("combobox", name="Which user"), page.locator("#token-owner-list [role=option]")
+    box, options = open_picker(page, server)
+    status = page.locator(".token-owner [role=status]")
     chosen, label = page.locator("select[name=owner]"), page.get_by_label("Label")
-    create = page.get_by_role("button", name="Create", exact=True)
+    page.get_by_label("Yours, read-only").check()
     expect(box).to_be_hidden()
     page.get_by_label("A user's, read-only").check()
+    label.fill("laptop")  # so nothing but the choice of a user stops the form being sent
     box.click()
     expect(options).to_have_text(["ann@example.org", "bob@example.org", "bobby@example.org"])  # no admins
+    expect(status).to_have_text("3 users")
     # Typing filters, and Enter chooses the active match without sending the form.
     box.fill("BOB")
     expect(options).to_have_text(["bob@example.org", "bobby@example.org"])
+    expect(status).to_have_text("2 users")
     box.press("ArrowDown")
-    expect(page.locator("[aria-selected=true]")).to_have_text("bobby@example.org")
     box.press("Enter")
     expect(box).to_have_value("bobby@example.org")
     expect(chosen).to_have_value("bobby@example.org")
     expect(options.first).to_be_hidden()
-    # Changing the text unchooses, and text that isn't a user's address isn't kept.
+    # Nor does Enter send it while the list is open, though a user is chosen and no option is active.
+    box.click()
+    box.press("Enter")
+    expect(options).to_have_count(3)
+    expect(options.first).to_be_visible()
+    # Changing the text unchooses, and text that isn't a user's address isn't kept, nor can the note be chosen.
     box.fill("boss@example.org")
     expect(options).to_have_text(["No matching users"])
+    expect(status).to_have_text("No matches")
     expect(chosen).to_have_value("")
-    label.fill("laptop")
+    options.click(force=True)
+    box.press("ArrowDown")
+    box.press("Enter")
+    expect(box).to_have_value("boss@example.org")
+    label.focus()
     expect(box).to_have_value("")
-    create.click()
+    press_create(page)
     assert box.evaluate("box => box.validationMessage") == "Choose a user from the list."
-    assert server.app.state.api_tokens.tokens("bobby@example.org") == []
     # An address typed in full is chosen on leaving the box.
     box.fill("Ann@example.org")
     label.click()
     expect(chosen).to_have_value("ann@example.org")
     # With another choice, the box is hidden and stops nothing.
     box.fill("")
-    create.click()
+    press_create(page)
     page.get_by_label("Yours, read-only").check()
     expect(box).to_be_hidden()
-    create.click()
+    assert [tokens_of(server.app.state.api_tokens, f"{name}@example.org") for name in ("ann", "bob", "bobby")] == [
+        []
+    ] * 3
+    press_create(page)
     expect(page.locator(".new-token")).to_contain_text("Your new token, “laptop”")
     assert violations(page) == []
+
+
+def test_user_picker_best_match(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
+    """Check that the best match is the first, which Enter chooses: the whole address, a part's start, then the rest."""
+    names = ("a.colin", "a.li", "ali", "b-lin", "c_lin", "d+lin", "li", "lin.z")
+    box, options = open_picker(page, serve_users(live_server, names))
+    chosen = page.locator("select[name=owner]")
+    for text, expected in {
+        "li@example.org": ["li", "a.li", "ali"],
+        "lin": ["b-lin", "c_lin", "d+lin", "lin.z", "a.colin"],
+        "Example": sorted(names),
+        ".li": ["a.li"],
+    }.items():
+        box.fill(text)
+        expect(options).to_have_text([f"{name}@example.org" for name in expected])
+        box.press("Enter")
+        expect(chosen).to_have_value(f"{expected[0]}@example.org")
+        expect(box).to_have_value(f"{expected[0]}@example.org")
+
+
+def test_user_picker_typed_in_full(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
+    """Check that an address typed in full is chosen when Enter sends the form, its list closed; a part of one isn't."""
+    box, options = open_picker(page, serve_users(live_server))
+    page.get_by_label("Label").fill("laptop")
+    box.fill("bob")
+    box.press("Escape")
+    expect(options.first).to_be_hidden()
+    box.press("Enter")
+    assert box.evaluate("box => box.validationMessage") == "Choose a user from the list."
+    expect(box).to_have_value("bob")
+    box.fill("bob@example.org")
+    box.press("Escape")
+    box.press("Enter")
+    expect(page.locator(".new-token")).to_contain_text("New token for bob@example.org")
+
+
+def test_user_picker_after_error(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
+    """Check that after an error the box shows the user still chosen, described by the message."""
+    server = serve_users(live_server)
+    server.app.state.api_tokens.create("bob@example.org", "laptop", TokenType.READ_ONLY, datetime.now(UTC))
+    box, _ = open_picker(page, server)
+    page.get_by_label("Label").fill("laptop")
+    box.fill("bob@")
+    box.press("Enter")
+    press_create(page)
+    expect(page.locator("#tokens-error")).to_contain_text("bob@example.org has a token labeled “laptop” already")
+    expect(box).to_have_value("bob@example.org")
+    expect(box).to_have_accessible_description(re.compile("^bob@example.org has a token labeled"))
+    page.get_by_label("Label").fill("desk")
+    press_create(page)
+    expect(page.locator(".new-token")).to_contain_text("New token for bob@example.org, “desk”")
+
+
+# What the search box and the choice of a token's user share (`static/combobox.js`)
+
+
+@dataclasses.dataclass(frozen=True)
+class Combobox:
+    """A combobox in an open page.
+
+    Attributes:
+        box: Its text box, empty.
+        listbox: Its list, closed.
+        text: A text that some options match.
+        active: The number of the option active once it's typed; None if none is.
+    """
+
+    box: Locator
+    listbox: Locator
+    text: str
+    active: int | None
+
+    def open(self) -> Locator:
+        """Type the text, and return the options, once they're listed."""
+        self.box.fill(self.text)
+        options = self.listbox.get_by_role("option")
+        expect(options.nth(1)).to_be_visible()
+        return options
+
+
+@pytest.fixture(params=["search", "picker"])
+def combobox(request: pytest.FixtureRequest, page: Page, searchable: LiveServer, with_users: LiveServer) -> Combobox:
+    """Return each combobox in turn, in a page that has it."""
+    if request.param == "search":
+        return Combobox(typed(page, searchable, ""), page.locator("#site-search-list"), "myo", None)
+    box, _ = open_picker(page, with_users)
+    return Combobox(box, page.locator("#token-owner-list"), "bob", 0)
+
+
+def expect_active(combobox: Combobox, number: int | None) -> None:
+    """Expect one option to be active, by its number, or none, in the box's ARIA and in the options'."""
+    options = combobox.listbox.get_by_role("option", include_hidden=True)
+    if number is None:
+        expect(combobox.listbox.locator("[aria-selected=true]")).to_have_count(0)
+        expect(combobox.box).not_to_have_attribute("aria-activedescendant", re.compile(".*"))
+    else:
+        expect(combobox.listbox.locator("[aria-selected=true]")).to_have_count(1)
+        expect(options.nth(number)).to_have_attribute("aria-selected", "true")
+        expect(combobox.box).to_have_attribute("aria-activedescendant", options.nth(number).get_attribute("id") or "")
+
+
+def test_combobox_keys(combobox: Combobox) -> None:
+    """Check the keys of the combobox pattern: Down and Up, past either end to none, Escape, Alt+Down and Tab."""
+    box, listbox = combobox.box, combobox.listbox
+    expect(box).to_have_attribute("aria-expanded", "false")
+    last = combobox.open().count() - 1
+    expect(box).to_have_attribute("aria-expanded", "true")
+    expect_active(combobox, combobox.active)
+    if combobox.active is None:
+        box.press("ArrowDown")
+    expect_active(combobox, 0)
+    box.press("ArrowDown")
+    expect_active(combobox, 1)
+    box.press("ArrowUp")
+    box.press("ArrowUp")
+    expect_active(combobox, None)
+    box.press("ArrowUp")
+    expect_active(combobox, last)
+    box.press("ArrowDown")
+    expect_active(combobox, None)
+    box.press("ArrowDown")
+    box.press("Escape")
+    expect(listbox).to_be_hidden()
+    expect(box).to_have_attribute("aria-expanded", "false")
+    expect(box).to_have_value(combobox.text)
+    expect_active(combobox, None)
+    box.press("Alt+ArrowDown")
+    expect(listbox).to_be_visible()
+    expect(box).to_have_attribute("aria-expanded", "true")
+    expect_active(combobox, None)
+    box.press("Escape")
+    box.press("ArrowUp")
+    expect(listbox).to_be_visible()
+    expect_active(combobox, last)
+    box.press("Tab")
+    expect(listbox).to_be_hidden()
+    expect(box).to_have_attribute("aria-expanded", "false")
+
+
+def test_combobox_composing(combobox: Combobox) -> None:
+    """Check that the keys do nothing while an input method composes text, which they're for then."""
+    combobox.open()
+    if combobox.active is None:
+        combobox.box.press("ArrowDown")
+    for key in ("ArrowDown", "ArrowUp", "Enter", "Escape"):
+        assert combobox.box.evaluate(
+            """(box, key) => box.dispatchEvent(
+                new KeyboardEvent("keydown", { key, isComposing: true, bubbles: true, cancelable: true }))""",
+            key,
+        ), f"{key} was handled"
+        expect(combobox.listbox).to_be_visible()
+        expect_active(combobox, 0)
+
+
+def test_combobox_press_on_list(page: Page, combobox: Combobox) -> None:
+    """Check that a press on the list, but on no option, leaves it open and the focus in the box."""
+    combobox.open()
+    combobox.listbox.click(position={"x": 20, "y": 2})  # its padding
+    expect(combobox.listbox).to_be_visible()
+    expect(combobox.box).to_be_focused()
+
+
+def test_combobox_scrolls_to_active(combobox: Combobox) -> None:
+    """Check that the keys scroll the active option into view."""
+    options = combobox.open()
+    combobox.listbox.evaluate("(list) => { list.style.maxHeight = '1.5rem'; }")
+    expect(options.last).not_to_be_in_viewport()
+    combobox.box.press("ArrowUp")
+    if combobox.active is not None:  # from the first, by way of none
+        combobox.box.press("ArrowUp")
+    expect(options.last).to_be_in_viewport(ratio=0.5)
+
+
+def test_combobox_pointer(page: Page, combobox: Combobox) -> None:
+    """Check that moving the pointer over an option marks it, but one the list opens under, at rest, doesn't."""
+    spot = combobox.open().nth(1).bounding_box()
+    assert spot is not None
+    combobox.box.fill("")
+    combobox.box.press("Escape")
+    expect(combobox.listbox).to_be_hidden()
+    x, y = spot["x"] + 20, spot["y"] + spot["height"] / 2
+    page.mouse.move(x, y)
+    combobox.open()
+    page.wait_for_timeout(300)  # for the browser to notice what's under the pointer now
+    expect_active(combobox, combobox.active)
+    page.mouse.move(x + 3, y)
+    expect_active(combobox, 1)
 
 
 def column(page: Page, number: int) -> list[str]:
@@ -8432,6 +8681,20 @@ def assert_fits_phone(page: Page, url: str, width: int, font: int) -> None:
     assert_fits(page)
     page.locator(".site-menu summary").click()
     assert_fits(page)
+
+
+@pytest.mark.parametrize("font", PHONE_FONTS)
+@pytest.mark.parametrize("width", PHONE_WIDTHS)
+def test_users_choice_fits_phone_width(font_page: Page, long_admin: LiveServer, width: int, font: int) -> None:
+    """Check that the open list of the users a token can be for, one with a long address, fits a phone's width."""
+    font_page.set_viewport_size({"width": width, "height": 700})
+    box, options = open_picker(font_page, long_admin)
+    box.click()
+    expect(options).to_have_count(1)
+    assert_fits(font_page)
+    left, right = options.evaluate("(each) => [each.getBoundingClientRect().left, each.getBoundingClientRect().right]")
+    assert left >= 0 and right <= width
+    assert options.evaluate("(each) => each.parentElement.scrollWidth <= each.parentElement.clientWidth")
 
 
 @pytest.mark.parametrize("font", PHONE_FONTS)
@@ -9014,6 +9277,22 @@ def open_tokens(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: 
     page.get_by_role("button", name="Create", exact=True).click()
     expect(page.locator(".new-token")).to_be_visible()
     expect(page.locator(".service-badge")).to_have_text("Service token")
+
+
+@scans("tokens, choosing a user")
+def open_users_choice(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the API tokens page as an admin, and type a part of some users' addresses, which lists them."""
+    box, options = open_picker(page, serve_users(serve))
+    box.fill("bob")
+    expect(options).to_have_count(2)
+
+
+@scans("tokens, no user matches")
+def open_no_users_choice(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the API tokens page as an admin, and type what no user's address has, which lists "No matching users"."""
+    box, options = open_picker(page, serve_users(serve))
+    box.fill("zzz")
+    expect(options).to_have_text("No matching users")
 
 
 @scans("tokens, not an admin")
