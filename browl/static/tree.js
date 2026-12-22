@@ -99,14 +99,20 @@
         const below = Math.max(scroller.clientHeight / 3, parseFloat(getComputedStyle(current).scrollMarginTop));
         scroller.scrollTop += at.top - shown.top - below;
       }
-      // Sideways, only as far as its name needs, clear of its counts, which stay at the right edge, so the levels above
-      // keep as much of theirs as they can.
-      const name = current.getBoundingClientRect();
-      const counts = current.parentElement.querySelector(":scope > .tree-counts");
-      const over = name.right - (counts?.getBoundingClientRect().left ?? shown.left + scroller.clientWidth);
-      if (over > 0) {
-        scroller.scrollLeft += Math.min(over, at.left - shown.left);
-      }
+      showSideways(scroller, current);
+    }
+  }
+
+  // Scroll a tree's box sideways only as far as its entity's name needs, clear of its counts, which stay at the right
+  // edge, if they're shown, so the levels above keep as much of theirs as they can.
+  function showSideways(scroller, current) {
+    scroller.scrollLeft = 0;
+    const left = scroller.getBoundingClientRect().left;
+    const counts = current.parentElement.querySelector(":scope > .tree-counts");
+    const shownCounts = counts?.getClientRects()[0]; // none if they're hidden
+    const over = current.getBoundingClientRect().right - (shownCounts?.left ?? left + scroller.clientWidth);
+    if (over > 0) {
+      scroller.scrollLeft = Math.min(over, current.previousElementSibling.getBoundingClientRect().left - left);
     }
   }
 
@@ -399,6 +405,14 @@
       showCurrent();
     }
   });
+
+  // The names have more room, or less, once the column's counts are hidden or shown (`static/tree-columns.js`),
+  // whether by its switch or from another tab. Down, the trees stay where they are.
+  new MutationObserver(() => {
+    for (const current of document.querySelectorAll(`.hierarchy-scroller ${ITEM}[aria-current="page"]`)) {
+      showSideways(current.closest(".hierarchy-scroller"), current);
+    }
+  }).observe(document.documentElement, { attributeFilter: ["data-hierarchy-counts"] });
 
   // The item focused, e.g. by a click, is the roving one. A toggle a click focuses passes the focus to its item, so
   // the keys work. A tree the page gained later, e.g. through the hash-IRI script, is set up once focus first enters

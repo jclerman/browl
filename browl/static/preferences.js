@@ -1,6 +1,6 @@
 // Preferences remembered in the browser, in localStorage, each under its `browl.…` key, for the scripts that apply
-// them (search.js keeps its settings, stored as JSON, itself). Loaded first, in <head>, not deferred, so they can be applied before the page is first drawn. The scripts' only
-// global is `browl`, which holds what they share.
+// them (search.js keeps its settings, stored as JSON, itself). Loaded first, in <head>, not deferred, so they can be
+// applied before the page is first drawn. The scripts' only global is `browl`, which holds what they share.
 window.browl = (() => {
   "use strict";
 

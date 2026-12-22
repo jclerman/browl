@@ -1,19 +1,16 @@
 {% extends "base.html" %}
+{% from "tree_controls.html" import bars_control %}
 {% from "tree_nodes.html" import tree_list %}
 {% block title %}{{ name }}{% endblock %}
 {% block content %}
 {# A hierarchy's tree page (`browl.trees`, DESIGN.md §2.13). The counts' columns have headings, for the eye alone, as
    each node's description says what it counts, and a divider that sets the names' width; the bars' scale can be chosen
-   (`static/tree-columns.js`). A tree whose nodes have no children has none of these. #}
+   (`tree_controls.html`). A tree whose nodes have no children has none of these. #}
 <div class="tree-page">
   <div class="tree-head">
     <h1 id="tree-name">{{ name }}</h1>
     {% if most %}
-    <label class="tree-scale" title="A log scale compares sizes across a wide range; a linear one shows true proportions">
-      Bars <select id="tree-scale" autocomplete="off">
-        <option value="log">Log scale</option>
-        <option value="linear">Linear scale</option>
-      </select></label>
+    {{ bars_control() }}
     {% endif %}
   </div>
   {% if tree.page.total %}

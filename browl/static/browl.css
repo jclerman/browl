@@ -1283,6 +1283,7 @@ code {
   min-height: 0;
   overflow-x: auto;
   padding-inline: var(--sp-3); /* so a tree scrolls sideways to the card's edges */
+  clip-path: inset(0 1px); /* inside the card's ring, which its rows would cover */
 }
 
 .hierarchy-section > .note {
@@ -1330,28 +1331,33 @@ code {
 /* A heading too long for the column, such as a punned IRI's "Local hierarchy: Named individual", puts its "Full tree"
    link on a line of its own, so the link always shows. Its foot, with the card's surface, covers its tree's box's top
    edge (DESIGN.md §2.9): it reaches below by padding, which its margin gives back. */
-.hierarchy-section > h2 {
+.hierarchy-head {
   --edge-cover: var(--hairline);
 
-  display: flex;
+  container-type: inline-size;
   position: relative;
   z-index: 1;
   flex-shrink: 0;
+  margin-bottom: calc(-1 * var(--edge-cover));
+  padding: 0 var(--sp-3) var(--edge-cover);
+}
+
+.hierarchy-head > h2 {
+  display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   column-gap: 0.5em;
   min-height: 1.75rem;
-  margin: 0 0 calc(-1 * var(--edge-cover));
-  padding: 0 var(--sp-3) var(--edge-cover);
+  margin: 0;
   font-size: var(--text-base);
   line-height: 1.75rem;
 }
 
-.hierarchy-section + .hierarchy-section > h2 {
+.hierarchy-section + .hierarchy-section > .hierarchy-head {
   margin-top: var(--sp-4);
 }
 
-.hierarchy-section > h2::after {
+.hierarchy-head::after {
   position: absolute;
   right: 1px; /* inside the card's ring */
   bottom: 0;
@@ -1360,6 +1366,47 @@ code {
   height: calc(2 * var(--edge-cover));
   background: var(--layer); /* a color, which forced colors keep */
   content: "";
+}
+
+/* The counts' controls (§2.9 "Counts"), on one line. In a narrow column the bars' name is left to screen readers, and
+   narrower still, the choice is cut short. */
+.hierarchy-controls {
+  display: flex;
+  gap: var(--sp-3);
+  align-items: center;
+  height: 1.5rem;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.hierarchy-controls .tree-scale {
+  min-width: 0;
+  font-size: inherit;
+}
+
+.hierarchy-controls select {
+  min-width: 0;
+}
+
+@container (width < 13.5rem) {
+  .hierarchy-controls {
+    gap: var(--sp-2);
+  }
+
+  .tree-scale-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@media print {
+  .hierarchy-controls {
+    display: none;
+  }
 }
 
 .hierarchy-full {
@@ -2426,6 +2473,11 @@ a.pager-arrow:focus-visible,
   --share: calc(var(--count) / var(--most));
 }
 
+/* No bars: the numbers stay as they are. */
+:root[data-tree-scale="none"] .tree-bar {
+  background-image: none;
+}
+
 .tree-descendants {
   --most: var(--descendants-most);
   --most-log: var(--descendants-most-log);
@@ -2645,7 +2697,7 @@ a.pager-arrow:focus-visible,
 }
 
 .hierarchy-column .tree-counts {
-  --over: calc(var(--sp-3) - 1px); /* over the scroller's padding too, where a name would show, to the card's ring */
+  --over: var(--sp-3); /* over the scroller's padding too, where a name would show */
 
   position: sticky;
   right: calc(-1 * var(--over));
@@ -2655,6 +2707,17 @@ a.pager-arrow:focus-visible,
   padding-right: var(--over);
   padding-left: var(--sp-5);
   background: linear-gradient(to right, transparent, var(--row-layer) 1.1rem);
+}
+
+/* The column's counts, hidden by its switch, whose state `static/tree-columns.js` sets on `<html>`; without it, the
+   checkbox itself says so. The names get their room. They're still their items' descriptions. */
+:root[data-hierarchy-counts="hidden"] .hierarchy-column .tree-counts,
+:root[data-hierarchy-counts="hidden"] .hierarchy-controls .tree-scale {
+  display: none;
+}
+
+.hierarchy-column:has(#tree-counts-shown:not(:checked)) .tree-counts {
+  display: none;
 }
 
 .hierarchy-column .tree-descendants {
@@ -2668,6 +2731,10 @@ a.pager-arrow:focus-visible,
 
 .hierarchy-column .tree-row > [role="treeitem"] {
   scroll-margin-right: 8rem; /* moved to by the keys, clear of its counts */
+}
+
+:root[data-hierarchy-counts="hidden"] .hierarchy-column .tree-row > [role="treeitem"] {
+  scroll-margin-right: 0;
 }
 
 .hierarchy-column .tree li:has(> [role="group"]:not([hidden])) > .tree-row {
@@ -2697,10 +2764,10 @@ a.pager-arrow:focus-visible,
 /* An open node's row sticks to the top while its children scroll past, below its parent's, so the path to what's in
    view stays in view (§2.9). Rows stack by depth (`--tree-depth`), up to the last place. A shallower row is drawn over
    a deeper one, so a row pushed out as its children end, an opened sibling's, slides under its parents' rather than
-   over them; the tree keeps these layers to itself. A stuck row is one line, its name cut short, never its counts. On a tree page they stick
-   below the navigation bar, whose height `static/tree.js` measures. When more would stick, the deeper rows roll up
-   under the marker's place by `--tree-rolled`, which `static/tree.js` sets (DESIGN.md §2.9 "Squashed levels");
-   without JS, they share the last place, each covering its parent's. */
+   over them; the tree keeps these layers to itself. A stuck row is one line, its name cut short, never its counts. On a
+   tree page they stick below the navigation bar, whose height `static/tree.js` measures. When more would stick, the
+   deeper rows roll up under the marker's place by `--tree-rolled`, which `static/tree.js` sets (DESIGN.md §2.9
+   "Squashed levels"); without JS, they share the last place, each covering its parent's. */
 
 .tree {
   --tree-stick: 0px;

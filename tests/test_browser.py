@@ -2777,7 +2777,7 @@ def test_sticky_on_card_surface(page: Page, trees: LiveServer, scheme: ColorSche
     cover = (
         """(each) => [getComputedStyle(each, "::after").content, getComputedStyle(each, "::after").backgroundColor]"""
     )
-    assert column.locator("h2").evaluate(cover) == ['""', surface]
+    assert column.locator(".hierarchy-head").evaluate(cover) == ['""', surface]
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
@@ -5210,7 +5210,7 @@ def test_column_tree(page: Page, trees: LiveServer) -> None:
     column = hierarchy_column(page)
     left = column.get_by_role("treeitem", name="Left", exact=True)
     expect(left).to_have_attribute("aria-current", "page")
-    column.get_by_role("link", name="Full tree").focus()
+    page.locator("#tree-scale").focus()  # the last stop before the tree
     page.keyboard.press("Tab")  # into the tree
     expect(left).to_be_focused()
     page.keyboard.press("ArrowDown")  # the Alias group, then Bottom
@@ -5614,7 +5614,7 @@ def test_column_rows_stick(page: Page, trees: LiveServer) -> None:
     assert abs(rows[1]["y"] - (rows[0]["y"] + rows[0]["height"])) < 2
 
 
-HEADING_PLACE = """(column) => [...column.querySelectorAll("h2")].map((heading) => {
+HEADING_PLACE = """(column) => [...column.querySelectorAll(".hierarchy-head")].map((heading) => {
     const scrolls = (each) => ["auto", "scroll"].includes(getComputedStyle(each).overflowY);
     const section = heading.parentElement;
     const box = heading.nextElementSibling;
@@ -5670,7 +5670,7 @@ EDGE_PLACE = """([offset, steps, aboveFoot, run]) => {
     column.style.marginTop = `calc(${column.dataset.margin} + ${fraction}px)`;
     const scroller = column.querySelector(".hierarchy-scroller");
     scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight - aboveFoot + fraction * run;
-    const heading = column.querySelector("h2").getBoundingClientRect();
+    const heading = column.querySelector(".hierarchy-head").getBoundingClientRect();
     const edges = scroller.getBoundingClientRect();
     return {top: heading.top, edge: edges.top, left: edges.left, right: edges.right};
 }"""
@@ -5914,6 +5914,8 @@ def test_column_leaf_below_stuck_rows(page: Page, live_server: Callable[[FastAPI
 def test_column_tab_order(page: Page, punned: LiveServer) -> None:
     """Check that Tab goes from each tree's heading's link to its entity, then to the next heading's link.
 
+    The counts' controls, which are for all the trees, are after the first link alone.
+
     The trees overflow their boxes, which Firefox would make Tab stops of their own, between the link and the tree.
     """
     page.set_viewport_size(WIDE)
@@ -5922,7 +5924,8 @@ def test_column_tab_order(page: Page, punned: LiveServer) -> None:
     assert all(each["overflows"] for each in column.evaluate(BOX_SIZES))
     links, current = column.get_by_role("link", name="Full tree"), column.locator('[aria-current="page"]')
     links.first.focus()
-    for each in (current.first, links.last, current.last):
+    controls = (page.locator("#tree-counts-shown"), page.locator("#tree-scale"))
+    for each in (*controls, current.first, links.last, current.last):
         page.keyboard.press(tab_key(page))
         expect(each).to_be_focused()
 
@@ -5932,7 +5935,7 @@ ROOMY_WIDE: ViewportSize = {"width": 1280, "height": 3000}
 
 COLUMN_PARTS = """(column) => [...column.querySelectorAll(".hierarchy-section > *")].map((part) => {
     const edges = part.getBoundingClientRect();
-    return {part: part.localName === "h2" ? "heading" : part.className, top: edges.top, bottom: edges.bottom};
+    return {part: part.className, top: edges.top, bottom: edges.bottom};
 })"""
 """Return a hierarchy column's sections' parts, in order, each with its top and foot: headings, trees' boxes and
 notes."""
@@ -5944,9 +5947,11 @@ def expect_parts_stacked(column: Locator) -> None:
     A heading's foot, its cover, overlaps its box's top edge by its bottom padding.
     """
     parts = column.evaluate(COLUMN_PARTS)
-    cover = float(column.locator("h2").first.evaluate("(each) => getComputedStyle(each).paddingBottom")[:-2])
+    cover = float(
+        column.locator(".hierarchy-head").first.evaluate("(each) => getComputedStyle(each).paddingBottom")[:-2]
+    )
     for above, below in itertools.pairwise(parts):
-        overlap = cover if above["part"] == "heading" else 0
+        overlap = cover if above["part"] == "hierarchy-head" else 0
         assert below["top"] >= above["bottom"] - overlap - 0.5, (above, below)
 
 
@@ -6053,7 +6058,7 @@ def test_column_root_ring_clears_heading(page: Page, trees: LiveServer) -> None:
     root = tree_item(page, "Top")
     expect(root).to_be_focused()
     expect(root).not_to_have_css("outline-style", "none")
-    heading = hierarchy_column(page).get_by_role("heading")
+    heading = hierarchy_column(page).locator(".hierarchy-head")
     assert root.evaluate(RING_TOP) >= box(heading)["y"] + box(heading)["height"]
 
 
@@ -7125,6 +7130,201 @@ def test_tree_counts_without_javascript(page: Page, trees: LiveServer) -> None:
     page.goto(f"{trees.url}{PROPERTY_TREE}")
     name = box(tree_item(page, f"{EX}/q"))
     assert 0 <= box(page.locator(".tree-headings .tree-counts"))["x"] - (name["x"] + name["width"]) < 2
+
+
+COUNTS_KEY = "browl.hierarchyCounts"
+"""Where `static/tree-columns.js` remembers whether the hierarchy column shows its counts."""
+
+
+def counts_switch(page: Page) -> Locator:
+    """Return the hierarchy column's switch that shows its counts."""
+    return page.get_by_role("switch", name="Counts", exact=True)
+
+
+def bars_choice(page: Page) -> Locator:
+    """Return the choice of the bars' scale."""
+    return page.get_by_role("combobox", name="Bars")
+
+
+@pytest.mark.parametrize("chosen_in", ["tree-page", "column"])
+@pytest.mark.parametrize("scale", ["linear", "none"])
+def test_tree_bars_shared(page: Page, trees: LiveServer, chosen_in: str, scale: str) -> None:
+    """Check that the bars' choice made on a tree page applies in the column, and the other way, and after a reload."""
+    page.set_viewport_size(WIDE)
+    urls = {"tree-page": f"{trees.url}/_browl/tree/classes?{TOP_OPEN}", "column": f"{trees.url}/Left"}
+    page.goto(urls.pop(chosen_in))
+    expect(bars_choice(page)).to_have_value("log")
+    bars_choice(page).select_option(scale)
+    for url in (None, *urls.values()):
+        if url:
+            page.goto(url)
+        else:
+            page.reload()
+        expect(bars_choice(page)).to_have_value(scale)
+        expect(page.locator("html")).to_have_attribute("data-tree-scale", scale)
+        bar = tree_row(tree_item(page, "Left")).locator(".tree-bar")
+        drawn = bar.evaluate("(each) => getComputedStyle(each).backgroundImage")
+        assert (drawn == "none") == (scale == "none")
+
+
+@pytest.mark.parametrize("forced", ["none", "active"])
+@pytest.mark.parametrize("path", [f"_browl/tree/classes?{TOP_OPEN}", "Left"], ids=["tree-page", "column"])
+def test_tree_bars_none(page: Page, trees: LiveServer, path: str, forced: Literal["none", "active"]) -> None:
+    """Check that, with no bars, the numbers stay as and where they were."""
+    page.emulate_media(forced_colors=forced)
+    page.set_viewport_size(WIDE)
+    page.goto(f"{trees.url}/{path}")
+    counts = page.locator(".tree-row .tree-counts > [title]")
+    look = (
+        "(each) => each.map((cell) =>"
+        " [cell.textContent, getComputedStyle(cell).color, cell.getBoundingClientRect().toJSON()])"
+    )
+    image = "(each) => getComputedStyle(each).backgroundImage"
+    before, bar = counts.evaluate_all(look), page.locator(".tree-bar").first
+    assert before and bar.evaluate(image) != "none"
+    bars_choice(page).select_option("none")
+    assert bar.evaluate(image) == "none"
+    assert counts.evaluate_all(look) == before
+
+
+def expect_name_shown(page: Page) -> None:
+    """Check that the column is scrolled sideways only as far as its entity's name needs, clear of any counts shown."""
+    current, scroller = hierarchy_column(page).locator('[aria-current="page"]'), column_scroller(page)
+    counts = counts_of(current)
+    name, edges = box(current), box(scroller)
+    edge = box(counts)["x"] if counts.is_visible() else edges["x"] + edges["width"]
+    assert name["x"] >= edges["x"]
+    spare = edge - (name["x"] + name["width"])
+    assert abs(spare) < 1 or (spare > 0 and scroller.evaluate("(each) => each.scrollLeft") == 0)
+
+
+@pytest.mark.parametrize("width", [180, 280])
+def test_column_counts_hidden(page: Page, deep: LiveServer, width: int) -> None:
+    """Check the switch that hides the column's counts, with the bars' choice: remembered, and the column's alone.
+
+    The names get the counts' room, the tree scrolled again to show its entity's. The counts are still its items'
+    descriptions. In the narrower column, it still scrolls without the counts; in the wider, it needn't.
+    """
+    page.add_init_script(f"localStorage.setItem('{WIDTH_KEY}', '{width}')")
+    page.set_viewport_size(WIDE)
+    page.goto(f"{deep.url}/{DEEP_NAMES[-1]}")
+    column, current = hierarchy_column(page), tree_item(page, DEEP_NAMES[-1])
+    counts = column.locator(".tree-counts")
+    expect(counts_switch(page)).to_be_checked()
+    expect_name_shown(page)
+    description = counts_of(current).locator(".visually-hidden").text_content()
+    scrolled = column_scroller(page).evaluate("(each) => [each.scrollLeft, each.scrollTop]")
+    counts_switch(page).click()
+    for reloaded in (False, True):
+        if reloaded:
+            page.reload()
+        expect(counts_switch(page)).not_to_be_checked()
+        expect(counts.filter(visible=True)).to_have_count(0)
+        expect(bars_choice(page)).to_be_hidden()
+        page_until(
+            page, lambda: column_scroller(page).evaluate("(e) => e.scrollLeft") < scrolled[0], "the tree to scroll"
+        )
+        expect_name_shown(page)
+        assert (column_scroller(page).evaluate("(each) => each.scrollLeft") > 0) == (width == 180)
+        expect(current).to_have_accessible_description(description or "")
+    page.goto(f"{deep.url}/_browl/tree/classes")
+    expect(page.locator(".tree-row .tree-counts").first).to_be_visible()
+    page.goto(f"{deep.url}/{DEEP_NAMES[-1]}")
+    counts_switch(page).click()
+    expect(counts_of(current)).to_be_visible()
+    expect(bars_choice(page)).to_be_visible()
+    page_until(
+        page,
+        lambda: column_scroller(page).evaluate("(each) => [each.scrollLeft, each.scrollTop]") == scrolled,
+        "the tree to scroll back",
+    )
+
+
+def test_column_counts_applied_before_drawn(page: Page, trees: LiveServer) -> None:
+    """Check that counts remembered as hidden, and the controls' states, are set as they're parsed, so none flash."""
+    page.add_init_script(
+        f"localStorage.setItem('{COUNTS_KEY}', 'false'); localStorage.setItem('{SCALE_KEY}', 'none');"
+        "window.states = []; const note = () => { const counts = document.getElementById('tree-counts-shown');"
+        " if (counts) { states.push([document.documentElement.dataset.hierarchyCounts, counts.checked,"
+        " document.getElementById('tree-scale')?.value]); } if (document.readyState === 'loading')"
+        " { requestAnimationFrame(note); } }; requestAnimationFrame(note);"
+        "document.addEventListener('readystatechange', note);"
+    )
+    page.goto(f"{trees.url}/Left")
+    states = page.evaluate("window.states")
+    assert states and all(each == ["hidden", False, "none"] for each in states)
+
+
+def test_column_counts_follow_other_tab(page: Page, trees: LiveServer) -> None:
+    """Check that counts hidden in one tab are hidden in another, whose switch shows it."""
+    page.goto(f"{trees.url}/Left")
+    other = page.context.new_page()
+    other.goto(f"{trees.url}/Left")
+    counts_switch(other).click()
+    expect(counts_switch(page)).not_to_be_checked()
+    expect(counts_of(tree_item(page, "Left"))).to_be_hidden()
+
+
+def test_hash_entity_column_controls(page: Page, deep: LiveServer) -> None:
+    """Check that a column that the hash-IRI script moves in has its remembered choices, and working controls."""
+    page.add_init_script(f"localStorage.setItem('{SCALE_KEY}', 'none')")
+    page.set_viewport_size(WIDE)
+    page.goto(f"{deep.url}/v#h")
+    expect(bars_choice(page)).to_have_value("none")
+    counts_switch(page).click()
+    expect(hierarchy_column(page).locator(".tree-counts").filter(visible=True)).to_have_count(0)
+
+
+@pytest.mark.parametrize(
+    "size", [WIDE, {"width": 640, "height": 700}, NARROW], ids=["wide", "narrowest-beside", "one-page"]
+)
+def test_column_controls_fit(page: Page, trees: LiveServer, size: ViewportSize) -> None:
+    """Check that the column's controls fit its default width on one line, under its heading.
+
+    The bars' choices show whole, but for the last few pixels of the longest beside the narrowest page's panels.
+    """
+    page.set_viewport_size(size)
+    page.goto(f"{trees.url}/Left")
+    column = box(hierarchy_column(page))
+    heading, tree_box = box(hierarchy_column(page).get_by_role("heading")), box(page.locator(".hierarchy-box"))
+    switch, choice = box(page.locator(".hierarchy-controls .switch")), box(bars_choice(page))
+    assert switch["x"] + switch["width"] < choice["x"]
+    assert choice["x"] + choice["width"] <= column["x"] + column["width"] - 8
+    for each in (switch, choice):
+        assert heading["y"] + heading["height"] <= each["y"] and each["y"] + each["height"] <= tree_box["y"]
+    natural = bars_choice(page).evaluate(
+        "(each) => { each.style.flex = 'none'; each.parentElement.style.flex = 'none';"
+        " return each.getBoundingClientRect().width; }"
+    )
+    assert choice["width"] >= natural - (8 if size["width"] == 640 else 0.5)
+    page.emulate_media(media="print")
+    expect(page.locator(".hierarchy-controls")).to_be_hidden()
+
+
+def test_column_controls_once(page: Page, punned: LiveServer) -> None:
+    """Check that a column of several trees has one set of controls, under its first heading, for them all."""
+    page.set_viewport_size(WIDE)
+    page.goto(f"{punned.url}/pun")
+    column = hierarchy_column(page)
+    expect(column.locator(".hierarchy-section")).to_have_count(2)
+    expect(column.locator(".hierarchy-section").first.locator(".hierarchy-controls")).to_be_visible()
+    expect(column.locator(".hierarchy-controls")).to_have_count(1)
+    counts = column.locator(".hierarchy-section").last.locator(".tree-counts").filter(visible=True)
+    expect(counts).not_to_have_count(0)
+    counts_switch(page).click()
+    expect(counts).to_have_count(0)
+
+
+@NO_JS
+def test_column_counts_without_javascript(page: Page, trees: LiveServer) -> None:
+    """Check that, without JavaScript, the counts' switch works, and the bars' choice, which wouldn't, is hidden."""
+    page.set_viewport_size(WIDE)
+    page.goto(f"{trees.url}/Left")
+    left = tree_item(page, "Left")
+    expect(page.locator("#tree-scale")).to_be_hidden()
+    expect(counts_of(left)).to_be_visible()
+    counts_switch(page).click()
+    expect(counts_of(left)).to_be_hidden()
 
 
 # The search box (P-20, U-10, U-17, DESIGN.md §2.9 "Search")

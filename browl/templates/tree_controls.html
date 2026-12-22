@@ -1,0 +1,11 @@
+{# How the bars behind the trees' descendant counts are drawn (DESIGN.md §2.9 "Counts"): a tree page's control, and the
+   hierarchy column's, one a page. `static/tree-columns.js` applies and remembers the choice, so without it, it's
+   hidden (`browl.css`). #}
+{% macro bars_control() -%}
+<label class="tree-scale" title="A log scale compares sizes across a wide range; a linear one shows true proportions">
+  <span class="tree-scale-name">Bars</span> <select id="tree-scale" autocomplete="off">
+    <option value="log">Log scale</option>
+    <option value="linear">Linear scale</option>
+    <option value="none">None</option>
+  </select></label>
+{%- endmacro %}

@@ -1,21 +1,32 @@
-// The columns of trees' counts (DESIGN.md §2.9 "Counts"): the bars' scale, log or linear, for tree pages and the
-// hierarchy column alike, and the names' width on tree pages. Both are remembered, and set on <html>, which the
-// stylesheet reads. Loaded in <head>, not deferred, so they're applied before the page is first drawn. Tree pages have
-// the controls, a select and a divider, which work once the page is parsed.
+// The columns of trees' counts (DESIGN.md §2.9 "Counts"): how the bars are drawn, for tree pages and the hierarchy
+// column alike; whether the hierarchy column shows the counts; and the names' width on tree pages. Each is remembered,
+// and set on <html>, which the stylesheet reads. Loaded in <head>, not deferred, so they're applied before the page is
+// first drawn; the page's controls show what's set there.
 (() => {
   "use strict";
   const SCALE_KEY = "browl.treeScale";
-  const LINEAR = "linear"; // the only scale stored: anything else is the default, log
+  const SCALES = ["log", "linear", "none"]; // the first is the default, for anything else stored too
+  const COUNTS_KEY = "browl.hierarchyCounts"; // only "false" hides them
   const WIDTH_KEY = "browl.treeNameWidth";
   const root = document.documentElement;
   const { remember, remembered, rememberedWidth, onStale } = window.browl; // `divider` is loaded later
 
-  // Apply the remembered scale, and show it in the select once that's parsed.
-  function showScale() {
-    root.dataset.treeScale = remembered(SCALE_KEY) === LINEAR ? LINEAR : "log";
-    const select = document.getElementById("tree-scale");
-    if (select) {
-      select.value = root.dataset.treeScale;
+  const setScale = (scale) => {
+    root.dataset.treeScale = SCALES.includes(scale) ? scale : SCALES[0];
+  };
+  const setCounts = (shown) => {
+    root.dataset.hierarchyCounts = shown ? "shown" : "hidden";
+  };
+
+  // Show what's set in the page's controls, if it has them. Only a change is written, as a list may be open.
+  function showChoices() {
+    const scale = document.getElementById("tree-scale");
+    if (scale && scale.value !== root.dataset.treeScale) {
+      scale.value = root.dataset.treeScale;
+    }
+    const counts = document.getElementById("tree-counts-shown");
+    if (counts) {
+      counts.checked = root.dataset.hierarchyCounts === "shown";
     }
   }
 
@@ -31,7 +42,9 @@
   }
 
   function restore() {
-    showScale();
+    setScale(remembered(SCALE_KEY));
+    setCounts(remembered(COUNTS_KEY) !== "false");
+    showChoices();
     setNameWidth(rememberedWidth(WIDTH_KEY));
   }
 
@@ -56,10 +69,12 @@
   }
 
   restore();
-  onStale([SCALE_KEY, WIDTH_KEY], restore);
+  onStale([SCALE_KEY, COUNTS_KEY, WIDTH_KEY], restore);
+
+  // The controls come later: parsed, or with an entity's page that the hash-IRI script moves in.
+  new MutationObserver(showChoices).observe(root, { childList: true, subtree: true });
 
   document.addEventListener("DOMContentLoaded", () => {
-    showScale();
     const handle = document.querySelector(".tree-divider");
     if (handle) {
       setUpDivider(handle);
@@ -68,8 +83,11 @@
 
   document.addEventListener("change", (event) => {
     if (event.target.id === "tree-scale") {
-      root.dataset.treeScale = event.target.value;
+      setScale(event.target.value);
       remember(SCALE_KEY, event.target.value);
+    } else if (event.target.id === "tree-counts-shown") {
+      setCounts(event.target.checked);
+      remember(COUNTS_KEY, String(event.target.checked));
     }
   });
 })();
