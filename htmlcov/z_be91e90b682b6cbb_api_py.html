@@ -70,7 +70,7 @@
             <a id="nextFileLink" class="nav" href="z_be91e90b682b6cbb_api_models_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.17.3">coverage.py v7.17.3</a>,
-            created at 2026-12-22 06:16 +0000
+            created at 2026-12-22 08:09 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -88,8 +88,8 @@
     <p class="pln"><span class="n"><a id="t1" href="#t1">1</a></span><span class="t"><span class="str">&quot;&quot;&quot;The JSON API (U-42; DESIGN.md &#167;2.13, JSON API): routes under `/{RESERVED_PREFIX}/api/v1/`.</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t2" href="#t2">2</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t3" href="#t3">3</a></span><span class="t"><span class="str">Each read-only route returns, as JSON, the data an HTML page shows, from the functions that page uses. `info`,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="pln"><span class="n"><a id="t4" href="#t4">4</a></span><span class="t"><span class="str">`ontology` and the docs are public; the rest need an API token or an admin&#x27;s session</span>&nbsp;</span><span class="r"></span></p>
-    <p class="pln"><span class="n"><a id="t5" href="#t5">5</a></span><span class="t"><span class="str">(`browl.api_tokens.require_api_access`). One admin route, `caches`, changes state (`require_admin_access`). An entity</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t4" href="#t4">4</a></span><span class="t"><span class="str">`ontology` and the docs are public; the rest need an API token, or the session of a user or admin</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t5" href="#t5">5</a></span><span class="t"><span class="str">(`browl.api_tokens.require_api_access`), and `caches` an admin&#x27;s (`require_admin_access`). An entity</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t6" href="#t6">6</a></span><span class="t"><span class="str">is named by its IRI in the query string. Errors are JSON, `{&quot;detail&quot;: &#8230;}`: an unknown IRI is 404, a bad parameter 400</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t7" href="#t7">7</a></span><span class="t"><span class="str">(`validation_error`), an unexpected error 500 (`server_error`). While no ontology is ready, the site gate answers</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t8" href="#t8">8</a></span><span class="t"><span class="str">every route but `info` and the docs with 503 (`browl.pages.unavailable_json`). Responses carry</span>&nbsp;</span><span class="r"></span></p>
@@ -244,7 +244,7 @@
     <p class="run"><span class="n"><a id="t157" href="#t157">157</a></span><span class="t"><span class="str">&quot;&quot;&quot;The routes anyone may use.&quot;&quot;&quot;</span>&nbsp;</span><span class="r"><label for="ctxs157" class="ctx">(empty)</label></span></p>
     <p class="pln"><span class="n"><a id="t158" href="#t158">158</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t159" href="#t159">159</a></span><span class="t"><span class="nam">router</span> <span class="op">=</span> <span class="nam">APIRouter</span><span class="op">(</span><span class="nam">prefix</span><span class="op">=</span><span class="fst">f&quot;</span><span class="fst">/</span><span class="op">{</span><span class="nam">VERSION_PATH</span><span class="op">}</span><span class="fst">&quot;</span><span class="op">,</span> <span class="nam">tags</span><span class="op">=</span><span class="op">[</span><span class="str">&quot;Ontology&quot;</span><span class="op">]</span><span class="op">,</span> <span class="nam">dependencies</span><span class="op">=</span><span class="op">[</span><span class="nam">Depends</span><span class="op">(</span><span class="nam">require_api_access</span><span class="op">)</span><span class="op">]</span><span class="op">)</span>&nbsp;</span><span class="r"><label for="ctxs159" class="ctx">(empty)</label></span></p>
-    <p class="run"><span class="n"><a id="t160" href="#t160">160</a></span><span class="t"><span class="str">&quot;&quot;&quot;The routes that need an API token, or an admin&#x27;s session.&quot;&quot;&quot;</span>&nbsp;</span><span class="r"><label for="ctxs160" class="ctx">(empty)</label></span></p>
+    <p class="run"><span class="n"><a id="t160" href="#t160">160</a></span><span class="t"><span class="str">&quot;&quot;&quot;The routes that need an API token, or the session of a user or admin.&quot;&quot;&quot;</span>&nbsp;</span><span class="r"><label for="ctxs160" class="ctx">(empty)</label></span></p>
     <p class="pln"><span class="n"><a id="t161" href="#t161">161</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t162" href="#t162">162</a></span><span class="t"><span class="com"># An `IRI`, so a malformed one is a bad parameter (400, `validation_error`), and the schema gives its pattern; one that</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t163" href="#t163">163</a></span><span class="t"><span class="com"># names no entity is a 404.</span>&nbsp;</span><span class="r"></span></p>
@@ -303,10 +303,10 @@
     <p class="run run2"><span class="n"><a id="t216" href="#t216">216</a></span><span class="t">                <span class="nam">get_openapi</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t217" href="#t217">217</a></span><span class="t">                    <span class="nam">title</span><span class="op">=</span><span class="nam">API_TITLE</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t218" href="#t218">218</a></span><span class="t">                    <span class="nam">version</span><span class="op">=</span><span class="nam">browl</span><span class="op">.</span><span class="nam">__version__</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t219" href="#t219">219</a></span><span class="t">                    <span class="nam">description</span><span class="op">=</span><span class="str">&quot;Read-only JSON of what browl&#x27;s pages show, one admin route that clears caches, and the&quot;</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t220" href="#t220">220</a></span><span class="t">                    <span class="str">&quot; public downloads of the ontology&#x27;s files and entities&#x27; RDF. Routes but the public ones need an&quot;</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t221" href="#t221">221</a></span><span class="t">                    <span class="str">&quot; API token, which an admin creates on the admin pages&#x27; API tokens page, sent as&quot;</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t222" href="#t222">222</a></span><span class="t">                    <span class="str">&quot; `Authorization: Bearer &#8230;`.&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t219" href="#t219">219</a></span><span class="t">                    <span class="nam">description</span><span class="op">=</span><span class="str">&quot;Read-only JSON of what browl&#x27;s pages show, admin routes that report and clear its&quot;</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t220" href="#t220">220</a></span><span class="t">                    <span class="str">&quot; caches, and the public downloads of the ontology&#x27;s files and entities&#x27; RDF. Routes but the&quot;</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t221" href="#t221">221</a></span><span class="t">                    <span class="str">&quot; public ones need an API token, which its owner, or an admin for a service, creates on the API&quot;</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t222" href="#t222">222</a></span><span class="t">                    <span class="str">&quot; tokens page, sent as `Authorization: Bearer &#8230;`; the admin routes, a read/write one.&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t223" href="#t223">223</a></span><span class="t">                    <span class="nam">routes</span><span class="op">=</span><span class="nam">routes</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t224" href="#t224">224</a></span><span class="t">                    <span class="nam">tags</span><span class="op">=</span><span class="op">[</span><span class="op">{</span><span class="str">&quot;name&quot;</span><span class="op">:</span> <span class="nam">name</span><span class="op">}</span> <span class="key">for</span> <span class="nam">name</span> <span class="key">in</span> <span class="nam">TAG_ORDER</span><span class="op">]</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t225" href="#t225">225</a></span><span class="t">                <span class="op">)</span>&nbsp;</span><span class="r"></span></p>
@@ -858,7 +858,7 @@
             <a class="nav" href="z_be91e90b682b6cbb_api_models_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.17.3">coverage.py v7.17.3</a>,
-            created at 2026-12-22 06:16 +0000
+            created at 2026-12-22 08:09 +0000
         </p>
     </div>
 </footer>
