@@ -9,7 +9,7 @@ import asyncio
 import logging
 import sqlite3
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated
@@ -72,7 +72,8 @@ class UserRow:
         role: Their role, as `ROLE_LABELS` names it.
         you: Whether they're the admin viewing the page.
         added_at: When they were added; None for a seed admin, who can't be changed or removed here.
-        added_by: Who added them; None for a seed admin, or one added with `AUTH_DISABLED`.
+        added_by: Who added them, by the address that person is listed by, if they still are; None for a seed admin, or
+            one added with `AUTH_DISABLED`.
         change: The change of role offered; None for a seed admin.
         remove_question: What removing them asks first; None for a seed admin.
     """
@@ -86,7 +87,9 @@ class UserRow:
     remove_question: str | None = None
 
 
-def _row(account: ListedAccount, viewer: str | None, issued_counts: Counter[str]) -> UserRow:
+def _row(
+    account: ListedAccount, viewer: str | None, issued_counts: Counter[str], addresses: Mapping[str, str]
+) -> UserRow:
     """Return the row of a user who isn't a seed admin.
 
     Args:
@@ -94,6 +97,7 @@ def _row(account: ListedAccount, viewer: str | None, issued_counts: Counter[str]
         viewer: The canonical address of the admin viewing the page; None if no one is signed in.
         issued_counts: How many tokens each admin has issued to others, by canonical address, which the questions say,
             as those outlive their access.
+        addresses: The address each account is listed by, by canonical address (`AccountStore.addresses`).
     """
     key = canonical_email(account.email)
     you, issued = key == viewer, issued_counts[key]
@@ -122,7 +126,8 @@ def _row(account: ListedAccount, viewer: str | None, issued_counts: Counter[str]
         )
     else:
         remove = f"Remove {account.email}? They'll lose access at once, and their API tokens will be deleted.{tokens}"
-    return UserRow(account.email, ROLE_LABELS[account.role], you, account.added_at, account.added_by, change, remove)
+    adder = account.added_by and addresses.get(canonical_email(account.added_by), account.added_by)
+    return UserRow(account.email, ROLE_LABELS[account.role], you, account.added_at, adder, change, remove)
 
 
 @dataclass(frozen=True)
@@ -152,7 +157,8 @@ async def _users_page(
         status_code = max(status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
     admin = ROLE_LABELS[Role.ADMIN]
     seeds = [UserRow(email, admin, canonical_email(email) == viewer) for email in settings.seed_admins]
-    added = [_row(account, viewer, issued) for account in listed]
+    addresses = accounts.addresses(listed)
+    added = [_row(account, viewer, issued, addresses) for account in listed]
     return templates.TemplateResponse(
         request,
         "admin/users.html",

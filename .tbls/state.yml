@@ -86,8 +86,8 @@ comments:
         or 'admin', everything.
       added_at: When the user was added, ISO 8601 with a time zone.
       added_by: >-
-        The email address of the admin who added them, as they signed in; NULL if added with AUTH_DISABLED, or before
-        P-23.
+        The email address of the admin who added them, as they signed in, or canonical if they used an API token; NULL
+        if added with AUTH_DISABLED, or before P-23.
   - table: sign_out
     tableComment: >-
       When each account last signed out (DESIGN.md 2.11), whatever its role: a session for that email that started at or

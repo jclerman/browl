@@ -27,7 +27,7 @@ CREATE TABLE account (
 | display_email | TEXT |         | false    |          |         | The user's email address as it was added, lowercased, to show.                                                                                                              |
 | role          | TEXT |         | false    |          |         | What the user may do (browl.enums.Role): 'user', use the API's read-only routes and hold read-only API tokens; or 'admin', everything.                                      |
 | added_at      | TEXT |         | false    |          |         | When the user was added, ISO 8601 with a time zone.                                                                                                                         |
-| added_by      | TEXT |         | true     |          |         | The email address of the admin who added them, as they signed in; NULL if added with AUTH_DISABLED, or before P-23.                                                         |
+| added_by      | TEXT |         | true     |          |         | The email address of the admin who added them, as they signed in, or canonical if they used an API token; NULL if added with AUTH_DISABLED, or before P-23.                 |
 
 ## Constraints
 

@@ -891,7 +891,7 @@ async def revoke_user_token(
     actor = acting_account(request)
     assert actor is not None  # as for `create_user_token`
     with _refusals():
-        revoked = await asyncio.to_thread(tokens.revoke_users, actor, token_id)
+        revoked = await asyncio.to_thread(tokens.revoke_users_token, actor, token_id)
     if revoked is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No user has a token with the number {token_id}.")
     logger.info("%s revoked by %s", revoked, requester(request))

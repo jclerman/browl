@@ -3,6 +3,7 @@
 `tests/test_auth.py` checks which routes those users may use, and `tests/test_users_page.py` how admins manage them.
 """
 
+import dataclasses
 import html
 import logging
 import re
@@ -33,7 +34,7 @@ from browl.api_tokens import (
 from browl.auth import SESSION_COOKIE
 from browl.enums import Role, TokenType
 from browl.jobs import STATE_DB
-from tests.helpers import AUTH_ON, TestClient, make_app, service_tokens, session_cookie, sign_in_as
+from tests.helpers import AUTH_ON, TestClient, make_app, service_tokens, session_cookie, sign_in_as, tokens_of
 from tests.test_auth import run_job
 
 SEED = "seed@example.org"
@@ -45,6 +46,8 @@ REVOKE = "/_browl/admin/tokens/revoke"
 SEARCH = "/_browl/api/v1/search"
 """An API route for reading: without its `q`, 400 for those who may use it."""
 CACHES = "/_browl/api/v1/caches"
+CHECKED = re.compile(r'name="choice"[^>]* checked')
+"""The create form's choice that's checked."""
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
 READ_ONLY, READ_WRITE = TokenType.READ_ONLY, TokenType.READ_WRITE
 
@@ -135,7 +138,7 @@ def test_user_refused_other_kinds(client: TestClient, data_dir: Path, store: Tok
     assert response.status_code == 403
     assert "may not create that kind of token" in response.text
     assert 'class="token"' not in response.text
-    assert store.tokens(USER) == service_tokens(store) == []
+    assert tokens_of(store, USER) == service_tokens(store) == []
 
 
 def test_revoke_refused_alike(client: TestClient, data_dir: Path, store: TokenStore) -> None:
@@ -161,7 +164,7 @@ def test_revoke_refused_alike(client: TestClient, data_dir: Path, store: TokenSt
             assert answer.text == answers[0].text
             headers = [{**each.headers, "set-cookie": None} for each in (answer, answers[0])]  # the session, re-signed
             assert headers[0] == headers[1]
-    assert len(service_tokens(store)) == len(store.tokens(SEED)) == 1
+    assert len(service_tokens(store)) == len(tokens_of(store, SEED)) == 1
 
 
 def test_numbers_not_reused(client: TestClient, data_dir: Path, store: TokenStore) -> None:
@@ -193,17 +196,24 @@ def test_role_checked_on_request(
     assert allowed(client, token) == (True, True)
     with closing(sqlite3.connect(data_dir / STATE_DB)) as connection, connection:
         connection.execute(change, (ADMIN,))
-    assert [each.type for each in store.tokens(ADMIN)] == [READ_WRITE]
+    assert [each.type for each in tokens_of(store, ADMIN)] == [READ_WRITE]
     assert allowed(client, token) == expected
 
 
 def test_admin_chooses_kind(client: TestClient, data_dir: Path, store: TokenStore) -> None:
-    """Check that an admin's token is their own and read-only unless they choose otherwise."""
+    """Check that an admin's token is their own and read-only unless they choose otherwise, and that they must choose.
+
+    A request with no choice can only be a form gone wrong, so it doesn't make a token whose owner they didn't mean.
+    """
     assert 'value="read-only" checked' in page(client, data_dir, ADMIN, TOKENS)
-    assert allowed(client, shown_token(post(client, data_dir, ADMIN, TOKENS, label="one"))) == (True, False)
+    response = post(client, data_dir, ADMIN, TOKENS, label="none")
+    assert response.status_code == 422 and "Choose whose token it is" in response.text
+    assert not CHECKED.search(response.text) and tokens_of(store, ADMIN) == []
+    token = shown_token(post(client, data_dir, ADMIN, TOKENS, label="one", choice="read-only"))
+    assert allowed(client, token) == (True, False)
     token = shown_token(post(client, data_dir, ADMIN, TOKENS, label="two", choice="read-write"))
     assert allowed(client, token) == (True, True)
-    assert [each.type for each in store.tokens(ADMIN)] == [READ_WRITE, READ_ONLY]
+    assert [each.type for each in tokens_of(store, ADMIN)] == [READ_WRITE, READ_ONLY]
     assert service_tokens(store) == []
     assert post(client, data_dir, ADMIN, TOKENS, label="three", choice="other").status_code == 422
     response = post(client, data_dir, ADMIN, TOKENS, label="two", choice="read-write")
@@ -302,7 +312,7 @@ def test_concurrent_labels(store: TokenStore) -> None:
 
     with ThreadPoolExecutor(8) as pool:
         assert sorted(pool.map(create, range(8))) == [False] * 7 + [True]
-    assert len(store.tokens(USER)) == 1
+    assert len(tokens_of(store, USER)) == 1
 
 
 def test_removed_user(client: TestClient, data_dir: Path, store: TokenStore) -> None:
@@ -329,7 +339,7 @@ def test_change_of_role_keeps_tokens(client: TestClient, data_dir: Path, store: 
     for role in (Role.USER, Role.ADMIN):
         assert post(client, data_dir, SEED, f"{USERS}/role", email=ADMIN, role=role).status_code == 303
         assert [allowed(client, token) for token in (*tokens, service)] == [(True, False)] * 3
-        assert {token.type for token in store.tokens(ADMIN)} == {READ_ONLY}
+        assert {token.type for token in tokens_of(store, ADMIN)} == {READ_ONLY}
 
 
 def test_demotion_undone_whole(client: TestClient, data_dir: Path, store: TokenStore) -> None:
@@ -353,7 +363,7 @@ def test_role_checked_when_created(store: TokenStore) -> None:
     store.accounts.remove(ADMIN, SEED)
     with pytest.raises(NotAllowedError):
         store.create(ADMIN, "late", READ_ONLY, NOW)
-    assert store.tokens(ADMIN) == service_tokens(store) == []
+    assert tokens_of(store, ADMIN) == service_tokens(store) == []
 
 
 def test_token_waits_for_demotion(store: TokenStore) -> None:
@@ -365,7 +375,7 @@ def test_token_waits_for_demotion(store: TokenStore) -> None:
             connection.execute("UPDATE account SET role = 'user' WHERE email = ?", (ADMIN,))
         with pytest.raises(NotAllowedError):
             creation.result()
-    assert store.tokens(ADMIN) == []
+    assert tokens_of(store, ADMIN) == []
 
 
 def test_demotion_waits_for_token(store: TokenStore, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -384,7 +394,7 @@ def test_demotion_waits_for_token(store: TokenStore, monkeypatch: pytest.MonkeyP
     with ThreadPoolExecutor() as pool:
         store.create(ADMIN, "laptop", READ_WRITE, NOW)
         assert demotions[0].result()
-    assert [token.type for token in store.tokens(ADMIN)] == [READ_ONLY]
+    assert [token.type for token in tokens_of(store, ADMIN)] == [READ_ONLY]
 
 
 def test_removal_undone_whole(client: TestClient, data_dir: Path, store: TokenStore) -> None:
@@ -432,14 +442,16 @@ def test_log_lines(client: TestClient, data_dir: Path, store: TokenStore, caplog
         own = shown_token(post(client, data_dir, USER, TOKENS, label="laptop"))
         assert allowed(client, service) == allowed(client, own) == (True, False)
         [row] = service_tokens(store)
-        [users] = store.tokens(USER)
+        [users] = tokens_of(store, USER)
         stored = (data_dir / STATE_DB).read_bytes().decode("latin-1")
         post(client, data_dir, SEED, REVOKE, id=str(row.id))
         post(client, data_dir, USER, REVOKE, id=str(users.id))
     names = [
-        f"API token {row.id} (“indexer”) for a service, issued by {ADMIN}",
-        f"API token {users.id} (“laptop”) of {USER}",
+        f"API token {row.id} ('indexer') for a service, issued by {ADMIN}",
+        f"API token {users.id} ('laptop') of {USER}",
     ]
+    sly = dataclasses.replace(users, label=f"x') of {ADMIN}, issued by “{SEED}” (\"y")
+    assert str(sly) == f"API token {users.id} ('x\\') of {ADMIN}, issued by “{SEED}” (\"y') of {USER}"
     assert [requester(Request({"type": "http", "state": {"api_token": each}})) for each in (row, users)] == names
     assert f"{names[0]} created by {ADMIN}: read-only" in caplog.text
     assert f"{names[1]} created by {USER}: read-only" in caplog.text
@@ -457,10 +469,10 @@ def test_auth_disabled(data_dir: Path) -> None:
             assert client.post(TOKENS, data={"label": "x", "choice": kind}).status_code == 409
             assert post(client, data_dir, SEED, TOKENS, label="x", choice=kind).status_code == 409
         assert "Create a token" not in client.get(TOKENS).text
-        assert service_tokens(store) == store.tokens(SEED) == []
+        assert service_tokens(store) == tokens_of(store, SEED) == []
         before = TokenStore(AccountStore(data_dir / STATE_DB, [SEED]))
         for _, row in (before.create(SEED, "own", READ_ONLY, NOW), before.issue(SEED, "service", NOW)):
             response = post(client, data_dir, SEED, REVOKE, id=str(row.id))
             assert response.status_code == 404 and "You have no such token." in response.text
-        assert len(store.tokens(SEED)) == len(service_tokens(store)) == 1
+        assert len(tokens_of(store, SEED)) == len(service_tokens(store)) == 1
         assert client.get(CACHES, headers={"Authorization": f"Bearer {new_token()}"}).status_code == 200

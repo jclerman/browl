@@ -24,9 +24,10 @@ from browl.api_tokens import ApiToken, TokenStore, new_token
 from browl.auth import SESSION_COOKIE
 from browl.enums import Role
 from browl.jobs import STATE_DB
-from tests.helpers import AUTH_ON, TestClient, make_app, service_tokens, session_cookie, sign_in_as
+from tests.helpers import AUTH_ON, TestClient, make_app, service_tokens, session_cookie, sign_in_as, tokens_of
 from tests.test_api_users import (
     ADMIN,
+    CHECKED,
     NOW,
     READ_ONLY,
     READ_WRITE,
@@ -114,7 +115,7 @@ def test_token_for_user(client: TestClient, data_dir: Path, store: TokenStore) -
     shown = " ".join(html.unescape(re.sub(r"<[^>]*>", "", response.text)).split())
     assert f"New token for {USER}, “laptop” (Read-only). Copy it now: it isn't shown again. Send it" in shown
     assert allowed(client, token) == (True, False)
-    [row] = store.tokens(USER)
+    [row] = tokens_of(store, USER)
     assert (row.owner, row.issuer, row.type) == (USER, ADMIN, READ_ONLY)
     text = page(client, data_dir, USER, TOKENS)
     assert f'<td>laptop <span class="note">issued by {ADMIN}</span></td>' in text and token not in text
@@ -148,7 +149,7 @@ def test_control_on_page(client: TestClient, data_dir: Path, store: TokenStore, 
     if owner is None:
         response = post(client, data_dir, actor, TOKENS, label="new", choice="service")
     elif owner == actor:
-        response = post(client, data_dir, actor, TOKENS, label="new")
+        response = post(client, data_dir, actor, TOKENS, label="new", choice="read-only")
     else:
         response = create_for(client, data_dir, actor, owner, "new")
     assert response.status_code == (200 if controlled else 403)
@@ -199,6 +200,9 @@ def test_users_offered(client: TestClient, data_dir: Path, store: TokenStore) ->
     text = page(client, data_dir, ADMIN, TOKENS)
     assert "There are no users who aren't admins." in text and 'value="user" disabled' in text
     assert "<select" not in text
+    # Refused for a user who was the last: with no choice checked, as a browser wouldn't send this one again.
+    lost = create_for(client, data_dir, ADMIN, USER)
+    assert lost.status_code == 404 and 'value="user" disabled' in lost.text and not CHECKED.search(lost.text)
 
 
 def test_user_learns_nothing(client: TestClient, data_dir: Path) -> None:
@@ -231,13 +235,28 @@ def test_users_labels_and_limit(
     shown_token(create_for(client, data_dir, ADMIN, OTHER))  # another user's label and count are apart
 
 
-def test_gmail_owner(client: TestClient, data_dir: Path, store: TokenStore) -> None:
-    """Check that a Gmail user's address is taken with any dots, and shown as the Users page lists it."""
+def test_gmail_addresses(client: TestClient, data_dir: Path, store: TokenStore) -> None:
+    """Check that a Gmail address is taken with any dots, and shown as the Users page lists it.
+
+    As a token's owner, its issuer, whoever is looking at the page, and who added a user.
+    """
     store.accounts.add("j.doe@gmail.com", Role.USER, SEED, NOW)
     response = create_for(client, data_dir, ADMIN, "JD.oe@gmail.com")
     shown_token(response)
     assert "New token for j.doe@gmail.com" in response.text and "<td>j.doe@gmail.com" in response.text
-    assert [token.issuer for token in store.tokens("j.doe@gmail.com")] == [ADMIN]
+    assert [token.issuer for token in tokens_of(store, "j.doe@gmail.com")] == [ADMIN]
+    [row] = tokens_of(store, "j.doe@gmail.com")
+    own = page(client, data_dir, "J.Doe@gmail.com", TOKENS)
+    assert "<td>ci <span" in own and f'name="id" value="{row.id}"' in own
+    # The same person as an admin: theirs is "You", and what they issue and add names them as they're listed.
+    store.accounts.set_role("j.doe@gmail.com", Role.ADMIN, SEED)
+    assert "<td>You <span" in page(client, data_dir, "jdo.e@gmail.com", TOKENS)
+    shown_token(create_for(client, data_dir, "jdo.e@gmail.com", USER))
+    assert f'<td>{USER} <span class="note">issued by j.doe@gmail.com<' in page(client, data_dir, ADMIN, TOKENS)
+    token, _ = store.create("j.doe@gmail.com", "script", READ_WRITE, NOW)
+    added = client.post(API_USERS, json={"email": VISITOR}, headers={"Authorization": f"Bearer {token}"})
+    assert added.status_code == 201
+    assert " by j.doe@gmail.com</td>" in page(client, data_dir, ADMIN, USERS)
 
 
 # The owner's and the admin's current roles.
@@ -254,23 +273,25 @@ def test_control_follows_role(client: TestClient, data_dir: Path, store: TokenSt
     assert api("DELETE", API_TOKENS, params={"id": row.id}).status_code == 404
     assert api("POST", API_TOKENS, json={"email": USER, "label": "late"}).status_code == 404
     assert offered not in page(client, data_dir, ADMIN, TOKENS)
-    assert store.tokens(USER) == [row]
+    assert tokens_of(store, USER) == [row]
     store.accounts.set_role(USER, Role.USER, SEED)
     assert offered in page(client, data_dir, ADMIN, TOKENS)
     assert post(client, data_dir, ADMIN, REVOKE, id=str(row.id)).status_code == 303
-    assert store.tokens(USER) == []
+    assert tokens_of(store, USER) == []
 
 
-CHANGES: dict[str, Callable[[TokenStore, int], object]] = {
+USER_CHANGES: dict[str, Callable[[TokenStore, int], object]] = {
     "create": lambda store, _: store.create_for(USER, ADMIN, "late", NOW),
     "revoke": lambda store, number: store.revoke(ADMIN, number),
-    "revoke by API": lambda store, number: store.revoke_users(ADMIN, number),
+    "revoke by API": lambda store, number: store.revoke_users_token(ADMIN, number),
     "remove by API": lambda store, _: store.accounts.remove_user(USER, ADMIN),
 }
 """What an admin may do to a user, but not to an admin."""
+CHANGES = USER_CHANGES | {"issue": lambda store, _: store.issue(ADMIN, "late", NOW)}
+"""What only an admin may do: `USER_CHANGES`, and issuing a service token."""
 
 
-@pytest.mark.parametrize("change", CHANGES)
+@pytest.mark.parametrize("change", USER_CHANGES)
 def test_waits_for_promotion(store: TokenStore, change: str) -> None:
     """Check that a change to a user asked for while they're being made an admin is refused, once that's done."""
     _, row = store.create(USER, "ci", READ_ONLY, NOW)
@@ -284,7 +305,7 @@ def test_waits_for_promotion(store: TokenStore, change: str) -> None:
         else:
             with pytest.raises(NotAUserError):
                 asked.result()
-    assert store.tokens(USER) == [row]
+    assert tokens_of(store, USER) == [row]
     assert store.accounts.account(USER).role is Role.ADMIN
 
 
@@ -302,35 +323,43 @@ def test_waits_for_demotion_of_actor(store: TokenStore, change: str) -> None:
         else:
             with pytest.raises(NotAllowedError):
                 asked.result()
-    assert store.tokens(USER) == [row]
+    assert everything(store) == [row]
     assert store.accounts.account(USER).role is Role.USER
 
 
+@pytest.mark.parametrize("removed", [False, True], ids=["made a user", "removed"])
 @pytest.mark.parametrize(
-    ("method", "path", "data", "status"),
+    ("path", "data"),
     [
-        ("POST", TOKENS, {"label": "late", "choice": "user", "owner": USER}, 403),
-        ("POST", REVOKE, {"id": "1"}, 404),
-        ("POST", API_USERS, {"email": VISITOR}, 403),
-        ("POST", API_TOKENS, {"email": USER, "label": "late"}, 403),
+        (TOKENS, {"label": "late", "choice": "user", "owner": USER}),
+        (REVOKE, {"id": "1"}),
+        (API_USERS, {"email": VISITOR}),
+        (API_TOKENS, {"email": USER, "label": "late"}),
     ],
 )
 def test_role_lost_during_request(
-    client: TestClient, data_dir: Path, store: TokenStore, method: str, path: str, data: dict[str, str], status: int
+    client: TestClient, data_dir: Path, store: TokenStore, path: str, data: dict[str, str], removed: bool
 ) -> None:
-    """Check that an admin made a user once their request has started can't finish it, nor see the admin's page."""
+    """Check that an admin made a user, or removed, once their request has started can't finish it.
+
+    Nor do they see the admin's page: a user gets their own, and someone removed the page that refuses them.
+    """
     _, row = store.create(OTHER, "someone's", READ_ONLY, NOW)
     assert row.id == 1
     is_api = path.startswith("/_browl/api/")
 
     def body() -> Iterator[bytes]:
-        store.accounts.set_role(ADMIN, Role.USER, SEED)
+        if removed:
+            store.accounts.remove(ADMIN, SEED)
+        else:
+            store.accounts.set_role(ADMIN, Role.USER, SEED)
         yield (httpx2.Request("POST", "http://x", json=data).content if is_api else urlencode(data).encode())
 
     sign_in_as(client, data_dir, ADMIN)
     kind = "application/json" if is_api else "application/x-www-form-urlencoded"
-    response = client.request(method, path, content=body(), headers=SAME_SITE | {"Content-Type": kind})
-    assert response.status_code == status
+    response = client.post(path, content=body(), headers=SAME_SITE | {"Content-Type": kind})
+    assert response.status_code == (404 if path == REVOKE and not removed else 403)
+    assert is_api or ("<h1>API tokens</h1>" in response.text) != removed
     assert everything(store) == [row]
     assert "someone&#39;s" not in response.text and "token-owner" not in response.text
     assert VISITOR not in [each.email for each in store.accounts.listed()]
@@ -352,7 +381,7 @@ def test_removals(client: TestClient, data_dir: Path, store: TokenStore, api: Se
     assert allowed(client, token) == (False, False)
     assert post(client, data_dir, SEED, f"{USERS}/remove", email=ADMIN).status_code == 303
     assert [allowed(client, each) for each in (*others, service)] == [(True, False)] * 3
-    assert store.tokens(ADMIN) == []
+    assert tokens_of(store, ADMIN) == []
 
 
 # The API.
@@ -395,7 +424,7 @@ def test_api_script(client: TestClient, store: TokenStore, api: Send) -> None:
 def test_api_control(store: TokenStore, api: Send) -> None:
     """Check that through the API an admin controls only users' tokens, not their own, other admins' or services'."""
     before = store.accounts.listed()
-    kept = [store.create(owner, "own", kind, NOW)[1] for owner in (ADMIN, SEED) for kind in [READ_ONLY]]
+    kept = [store.create(owner, "own", kind, NOW)[1] for owner, kind in ((ADMIN, READ_ONLY), (SEED, READ_WRITE))]
     kept.append(store.issue(ADMIN, "indexer", NOW)[1])
     _, users = store.create(USER, "ci", READ_ONLY, NOW)
     answers = [api("DELETE", API_TOKENS, params={"id": row.id}) for row in kept]
@@ -579,18 +608,18 @@ def test_logged(
     with caplog.at_level(logging.DEBUG):
         by_page = shown_token(create_for(client, data_dir, SEED, USER, "page"))
         by_api = api("POST", API_TOKENS, json={"email": USER, "label": "api"}).json()["token"]
-        numbers = {token.label: token.id for token in store.tokens(USER)}
+        numbers = {token.label: token.id for token in tokens_of(store, USER)}
         post(client, data_dir, SEED, REVOKE, id=str(numbers["page"]))
         api("DELETE", API_TOKENS, params={"id": numbers["api"]})
         api("POST", API_USERS, json={"email": VISITOR})
         api("DELETE", API_USERS, params={"email": VISITOR})
-    [script] = [str(token) for token in store.tokens(ADMIN)] or [ADMIN]  # the token used, or who's signed in
+    [script] = [str(token) for token in tokens_of(store, ADMIN)] or [ADMIN]  # the token used, or who's signed in
     lines = [record.getMessage() for record in caplog.records if record.name.startswith("browl.")]
     for line in (
-        f"API token {numbers['page']} (“page”) of {USER}, issued by {SEED} created by {SEED}: read-only",
-        f"API token {numbers['api']} (“api”) of {USER}, issued by {ADMIN} created by {script}: read-only",
-        f"API token {numbers['page']} (“page”) of {USER}, issued by {SEED} revoked by {SEED}",
-        f"API token {numbers['api']} (“api”) of {USER}, issued by {ADMIN} revoked by {script}",
+        f"API token {numbers['page']} ('page') of {USER}, issued by {SEED} created by {SEED}: read-only",
+        f"API token {numbers['api']} ('api') of {USER}, issued by {ADMIN} created by {script}: read-only",
+        f"API token {numbers['page']} ('page') of {USER}, issued by {SEED} revoked by {SEED}",
+        f"API token {numbers['api']} ('api') of {USER}, issued by {ADMIN} revoked by {script}",
         f"User added: {VISITOR}, as user, by {script}",
         f"User removed: {VISITOR}, by {script}",
     ):
@@ -611,7 +640,7 @@ def test_api_auth_disabled(data_dir: Path) -> None:
                 filled = {key: value.format(email=USER) for key, value in fields.items()}
                 response = ask(client, method, path, filled)
                 assert response.status_code == 409 and "Sign-in is off" in response.json()["detail"]
-        assert before.tokens(USER) == [row] and service_tokens(before) == []
+        assert tokens_of(before, USER) == [row] and service_tokens(before) == []
         assert post(client, data_dir, SEED, TOKENS, label="x", choice="user", owner=USER).status_code == 409
         assert client.request("DELETE", API_USERS, params={"email": USER}).status_code == 204
 
@@ -634,7 +663,8 @@ def test_store_refusals(store: TokenStore) -> None:
     for actor in (USER, VISITOR):
         for refused in (
             lambda actor=actor: store.create_for(OTHER, actor, "x", NOW),
-            lambda actor=actor: store.revoke_users(actor, 1),
+            lambda actor=actor: store.create_for(actor, actor, "x", NOW),
+            lambda actor=actor: store.revoke_users_token(actor, 1),
             lambda actor=actor: store.accounts.add_user("x@example.org", actor, NOW),
             lambda actor=actor: store.accounts.remove_user(OTHER, actor),
         ):
@@ -654,7 +684,7 @@ def test_seed_in_table(store: TokenStore, data_dir: Path, role: Role) -> None:
         store.create_for(SEED, ADMIN, "x", NOW)
     with pytest.raises(OwnerIsAdminError):
         store.revoke(ADMIN, row.id)
-    assert store.revoke_users(ADMIN, row.id) is None
+    assert store.revoke_users_token(ADMIN, row.id) is None
     with pytest.raises(OwnerIsAdminError):
         store.accounts.remove_user(SEED, ADMIN)
-    assert store.tokens(SEED) == [row]
+    assert tokens_of(store, SEED) == [row]

@@ -266,7 +266,7 @@
           "name": "added_by",
           "type": "TEXT",
           "nullable": true,
-          "comment": "The email address of the admin who added them, as they signed in; NULL if added with AUTH_DISABLED, or before P-23."
+          "comment": "The email address of the admin who added them, as they signed in, or canonical if they used an API token; NULL if added with AUTH_DISABLED, or before P-23."
         }
       ],
       "indexes": [

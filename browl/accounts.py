@@ -23,10 +23,10 @@ from browl.enums import Role, TokenType
 
 
 class _AddressError(Exception):
-    """An address can't be added or changed.
+    """What was asked can't be done to an address, or to its account or tokens.
 
     Attributes:
-        email: The address, as it's listed.
+        email: The address, as it's listed, or if it may not be, as it was given.
     """
 
     def __init__(self, email: str) -> None:
@@ -85,8 +85,8 @@ class ListedAccount:
         email: Their email address as it was added, lowercased.
         role: Their role.
         added_at: When they were added.
-        added_by: The address of the admin who added them, as they signed in; None if no one was signed in, with
-            `AUTH_DISABLED`.
+        added_by: The address of the admin who added them: as they signed in, or canonical, if with an API token. None
+            if no one was signed in, with `AUTH_DISABLED`.
     """
 
     email: str
@@ -200,13 +200,13 @@ class AccountStore(StateStore):
         """
         return [account for account in self.listed() if account.role is Role.USER]
 
-    def addresses(self) -> dict[str, str]:
+    def addresses(self, listed: Iterable[ListedAccount]) -> dict[str, str]:
         """Return the address each account with a role is listed by, by its canonical address.
 
-        Raises:
-            sqlite3.Error: The database couldn't be read.
+        Args:
+            listed: Those in the `account` table (`listed`), which the seed admins are added to.
         """
-        return {canonical_email(account.email): account.email for account in self.listed()} | self._seeds
+        return {canonical_email(account.email): account.email for account in listed} | self._seeds
 
     @contextmanager
     def _change(self, email: str, by: str | None) -> Iterator[tuple[sqlite3.Connection, str]]:

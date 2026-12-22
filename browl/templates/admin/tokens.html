@@ -76,8 +76,10 @@
   {% if is_admin %}
   <fieldset class="token-choices">
     <legend>Whose, and which type</legend>
+    {# One must be chosen. "A user's" is never checked while it's disabled: browsers would send no choice at all. #}
     {% for value, label in choices.items() %}
-    <label><input type="radio" name="choice" value="{{ value }}"{% if value == entered.choice %} checked{% endif %}{% if value == 'user' and not users %} disabled{% endif %}> {{ label }}</label>
+    {% set state = "disabled" if value == "user" and not users else ("checked" if value == entered.choice) %}
+    <label><input type="radio" name="choice" required value="{{ value }}" {{ state }}> {{ label }}</label>
     {% if value == "user" %}
     {# Shown only while the choice above it is chosen (the stylesheet), and ignored otherwise. #}
     <div class="token-owner">

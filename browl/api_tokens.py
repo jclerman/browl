@@ -112,11 +112,14 @@ class ApiToken:
     last_used_at: datetime | None
 
     def __str__(self) -> str:
-        """Name the token, for a log line, by its number and label, and whose it is."""
+        """Name the token, for a log line, by its number and label, and whose it is.
+
+        The label is quoted as Python writes it, any quotes in it escaped, so it can't pass for the rest of the line.
+        """
         whose = "for a service" if self.owner is None else f"of {self.owner}"
         if self.owner != self.issuer:
             whose += f", issued by {self.issuer}"
-        return f"API token {self.id} (“{self.label}”) {whose}"
+        return f"API token {self.id} ({self.label!r}) {whose}"
 
 
 def controls(actor: str, actor_role: Role | None, owner: str | None, owner_role: Role | None) -> bool:
@@ -271,7 +274,8 @@ class TokenStore(StateStore):
             sqlite3.Error: The database couldn't be written.
         """
         with self._transaction() as connection:
-            role = self._check_control(connection, issuer, owner)
+            self._check_control(connection, issuer, None)  # as for service tokens: only an admin
+            role = self.accounts.role_in(connection, owner)
             if role is Role.ADMIN:
                 raise OwnerIsAdminError(owner)
             if role is None:
@@ -355,15 +359,6 @@ class TokenStore(StateStore):
             ListedToken(row, controls(viewer, role, row.owner, owner_roles.get(row.owner or ""))) for row in rows
         ]
 
-    def tokens(self, owner: str) -> list[ApiToken]:
-        """Return an owner's tokens, newest first.
-
-        Raises:
-            sqlite3.Error: The database couldn't be read.
-        """
-        with self._connect("ro") as connection:
-            return self._tokens(connection, "owner = ?", canonical_email(owner))
-
     def users_tokens(self, user: str) -> list[ApiToken]:
         """Return a plain user's tokens, newest first: for the API, which doesn't list an admin's.
 
@@ -422,7 +417,7 @@ class TokenStore(StateStore):
             self._delete(connection, row)
         return row
 
-    def revoke_users(self, by: str, token_id: int) -> ApiToken | None:
+    def revoke_users_token(self, by: str, token_id: int) -> ApiToken | None:
         """Delete a plain user's token, for an admin, returning its row: for the API, which can't revoke any other.
 
         None if there's none with that number, or it's an admin's, `by`'s own included, or a service token.
@@ -434,12 +429,7 @@ class TokenStore(StateStore):
         with self._transaction() as connection:
             self._check_control(connection, by, None)  # as for service tokens: only an admin
             row = self._token(connection, "id = ?", token_id)
-            if row is None or row.owner is None:
-                return None
-            try:
-                if self._check_control(connection, by, row.owner) is not Role.USER:
-                    return None
-            except OwnerIsAdminError:
+            if row is None or row.owner is None or self.accounts.role_in(connection, row.owner) is not Role.USER:
                 return None
             self._delete(connection, row)
         return row
@@ -617,7 +607,7 @@ class _Form:
     """What the create form holds, kept when it's shown again with an error."""
 
     label: str = ""
-    choice: TokenChoice = TokenChoice.READ_ONLY
+    choice: TokenChoice | None = TokenChoice.READ_ONLY
     owner: str = ""
 
 
@@ -645,9 +635,10 @@ async def _tokens_page(
     if user is not None:
         try:
             request.state.role, rows = await asyncio.to_thread(store.visible_to, user)
-            addresses = await asyncio.to_thread(store.accounts.addresses)
+            listed = await asyncio.to_thread(store.accounts.listed)
+            addresses = store.accounts.addresses(listed)
             if request.state.role is Role.ADMIN:
-                users = [account.email for account in await asyncio.to_thread(store.accounts.users)]
+                users = [account.email for account in listed if account.role is Role.USER]
         except sqlite3.Error:
             logger.exception("Couldn't read the API tokens from %s", store.path)
             error = " ".join(filter(None, [error, "The tokens couldn't be read."]))
@@ -687,14 +678,15 @@ async def tokens_page(request: Request) -> HTMLResponse:
 async def create_token(
     request: Request,
     label: Annotated[str, Form()] = "",
-    choice: Annotated[TokenChoice, Form()] = TokenChoice.READ_ONLY,
+    choice: Annotated[TokenChoice | None, Form()] = None,
     owner: Annotated[str, Form()] = "",
 ) -> Response:
     """Create an API token for the user signed in, another user or a service, and show it, once, above the list.
 
-    The page isn't a redirect, as the token is shown only in this response. Only an admin may choose anything but
-    read-only (`TokenStore`). An `owner` counts only with the choice of a user's: with another, the page hides it. With
-    `AUTH_DISABLED`, none is made: the API needs none, and a token needs an issuer.
+    The page isn't a redirect, as the token is shown only in this response. An admin must choose what it is to be; only
+    they may choose anything but read-only (`TokenStore`), so anyone else's form has no choice. An `owner` counts only
+    with the choice of a user's: with another, the page hides it. With `AUTH_DISABLED`, none is made: the API needs
+    none, and a token needs an issuer.
     """
     settings: Settings = request.app.state.settings
     user: str | None = request.state.user
@@ -705,6 +697,10 @@ async def create_token(
     if settings.auth_disabled or user is None:
         message = "Sign-in is off (AUTH_DISABLED), so no token can be created; the API needs none."
         return await refuse(message, status.HTTP_409_CONFLICT)
+    if choice is None:
+        if request.state.role is Role.ADMIN:
+            return await refuse("Choose whose token it is, and which type.", status.HTTP_422_UNPROCESSABLE_CONTENT)
+        choice = TokenChoice.READ_ONLY
     try:
         text = parse_label(label)
     except ValueError:

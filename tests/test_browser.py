@@ -8339,6 +8339,33 @@ def test_user_picker_after_error(page: Page, live_server: Callable[[FastAPI], Ow
     expect(page.locator(".new-token")).to_contain_text("New token for bob@example.org, “desk”")
 
 
+@pytest.mark.parametrize("javascript", [True, pytest.param(False, marks=NO_JS)])
+def test_last_user_removed(page: Page, live_server: Callable[[FastAPI], OwnServer], javascript: bool) -> None:
+    """Check that if the last user is removed as an admin creates their token, the admin must choose afresh.
+
+    Creating again once made a token of the admin's own. The page then says there are no users, when next opened.
+    """
+    server = serve_users(live_server, ["ann"])
+    sign_in(page, server)
+    page.goto(f"{server.url}/_browl/admin/tokens")
+    page.get_by_label("A user's, read-only").check()
+    if javascript:
+        page.get_by_label("Which user").fill("ann@example.org")
+    else:
+        page.get_by_label("Which user").select_option("ann@example.org")
+    page.get_by_label("Label").fill("laptop")
+    server.app.state.accounts.remove("ann@example.org", SEED_ADMIN)
+    press_create(page)
+    expect(page.locator("#tokens-error")).to_contain_text("ann@example.org isn't a user")
+    expect(page.locator("[name=choice]:checked")).to_have_count(0)
+    press_create(page)
+    assert page.locator("[name=choice]").first.evaluate("(choice) => choice.validity.valueMissing")
+    assert tokens_of(server.app.state.api_tokens, SEED_ADMIN) == []
+    page.goto(f"{server.url}/_browl/admin/tokens")
+    expect(page.get_by_text("There are no users who aren't admins.")).to_be_visible()
+    expect(page.get_by_label("A user's, read-only")).to_be_disabled()
+
+
 # What the search box and the choice of a token's user share (`static/combobox.js`)
 
 
