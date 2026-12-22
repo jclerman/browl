@@ -8131,6 +8131,12 @@ def test_times_local(page: Page, live_server: Callable[[FastAPI], OwnServer]) ->
     assert column(page, 4) == ["2026-12-21 22:13 PST", "2026-12-21 04:00 PST", "2026-07-01 05:00 PDT"]
     expect(page.locator("tbody time").first).to_have_attribute("title", "2026-12-22 06:13 UTC")
     assert violations(page) == []
+    added_at = datetime(2026, 7, 2, 3, 0, tzinfo=UTC)
+    server.app.state.accounts.add("user@example.org", Role.USER, None, added_at)
+    page.goto(f"{server.url}/_browl/admin/users")
+    expect(page.locator("tbody time")).to_have_text("2026-07-01 20:00 PDT")
+    page.goto(f"{server.url}/example.org/onto")
+    expect(page.locator("main time")).to_have_text("2026-11-16 16:00 PST")  # `LOADED_AT`
 
 
 @NO_JS
@@ -8192,6 +8198,12 @@ def test_sort_tokens(page: Page, live_server: Callable[[FastAPI], OwnServer]) ->
         header.get_by_role("button").click()
         expect(header).to_have_attribute("aria-sort", second)
         assert column(page, 1)[-1] == labels[0] or name == "Owner", name
+    kind = page.get_by_role("columnheader", name="Type")
+    types = ["Read-only", "Read-only", "Read/write"]
+    for order, expected in (("ascending", types), ("descending", types[::-1])):
+        kind.get_by_role("button").click()
+        expect(kind).to_have_attribute("aria-sort", order)
+        assert column(page, 3) == expected
     expect(page.get_by_role("columnheader", name="Revoke").get_by_role("button")).to_have_count(0)
     assert violations(page) == []
 

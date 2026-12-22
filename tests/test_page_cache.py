@@ -1,6 +1,7 @@
 """Tests for the page cache (DESIGN.md §2.10): its key, what it keeps and doesn't, eviction, and clearing."""
 
 import dataclasses
+import re
 from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,7 +26,7 @@ from browl.pages import NO_LINK, PANEL_HEADERS, OntologyLink, PageFrame
 from browl.rdf import IRI
 from browl.render import NoWorkerError
 from browl.usage_tab import PageNotFoundError, UsageTab
-from tests.helpers import AUTH_ON, SEED_ADMIN, TestClient, make_app, session_cookie
+from tests.helpers import AUTH_ON, LOADED_AT, SEED_ADMIN, TestClient, make_app, session_cookie
 from tests.test_lookup import ENTITIES, iri_link, run
 
 pytestmark = pytest.mark.usefixtures("data_dir")
@@ -157,6 +158,15 @@ def test_roles(data_dir: Path) -> None:
         [True, False, False, True],
         [True, False, True, False],
     ]
+
+
+def test_times(client: TestClient) -> None:
+    """Check that a cached page holds its times in UTC, not in one visitor's time zone (P-72)."""
+    first = client.get("/onto")
+    again = client.get("/onto")
+    assert info(client).hits == 1
+    assert first.text == again.text
+    assert re.findall(r"<time [^>]*>([^<]*)</time>", again.text) == [f"{LOADED_AT:%Y-%m-%d %H:%M} UTC"]
 
 
 def test_generation(client: TestClient, app: FastAPI, overviews: list[str]) -> None:
