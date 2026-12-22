@@ -1,0 +1,100 @@
+// A divider that sets a width: the handle beside the hierarchy column (`entity-page.js`), and the one after a tree
+// page's names (`tree-columns.js`). Dragged, or moved by the left and right arrow keys; a double click goes back to the
+// default. The width is remembered across pages. Not deferred, as `entity-page.js` isn't.
+(() => {
+  "use strict";
+  const STEP = 16; // px, for an arrow key
+
+  // Give a divider, already marked up as a separator, its behavior, once.
+  //   key: Where the width is remembered.
+  //   width: Returns the width shown, in px; 0 if it isn't shown.
+  //   bounds: Returns the least and the most width allowed, in px.
+  //   apply: Sets a width, in px, or the default, if null.
+  //   resizing: The elements whose sizes change the width, or its bounds, without the divider.
+  function divider(handle, { key, width, bounds, apply, resizing }) {
+    if (handle.dataset.ready) {
+      return;
+    }
+    handle.dataset.ready = "true";
+    handle.tabIndex = 0;
+
+    // Give the divider a width as its value, within bounds, which it returns. A focusable separator is a control, so
+    // it always needs a value (P-55).
+    function describe(value) {
+      const [low, high] = bounds();
+      const bounded = Math.round(Math.min(Math.max(value, low), high));
+      handle.setAttribute("aria-valuenow", String(bounded));
+      handle.setAttribute("aria-valuemin", String(Math.round(low)));
+      handle.setAttribute("aria-valuemax", String(Math.round(high)));
+      return bounded;
+    }
+
+    // Set the width, kept within bounds.
+    function set(value, { save = false } = {}) {
+      const bounded = describe(value);
+      apply(bounded);
+      if (save) {
+        window.browl.remember(key, String(bounded));
+      }
+    }
+
+    // A remembered width is applied as it is, as the stylesheet bounds it to the window, so a narrow window doesn't
+    // cut it for a wider one later.
+    const stored = window.browl.rememberedWidth(key);
+    if (stored !== null) {
+      apply(stored);
+    }
+    describe(stored ?? width());
+    const resized = new ResizeObserver(() => {
+      const shown = width();
+      if (shown > 0) {
+        describe(shown);
+      }
+    });
+    for (const element of resizing) {
+      resized.observe(element);
+    }
+
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) {
+        return;
+      }
+      event.preventDefault();
+      handle.setPointerCapture(event.pointerId);
+      const start = event.clientX - width();
+      let moved = false;
+      const move = (to) => {
+        moved ||= to.clientX !== event.clientX; // a click alone sets nothing
+        if (moved) {
+          set(to.clientX - start);
+        }
+      };
+      handle.addEventListener("pointermove", move);
+      // The drag ends when the capture does: on pointerup, or a pointercancel, e.g. a touch the browser takes over.
+      handle.addEventListener(
+        "lostpointercapture",
+        () => {
+          handle.removeEventListener("pointermove", move);
+          if (moved) {
+            set(width(), { save: true });
+          }
+        },
+        { once: true },
+      );
+    });
+    handle.addEventListener("keydown", (event) => {
+      const step = { ArrowLeft: -STEP, ArrowRight: STEP }[event.key];
+      if (step) {
+        event.preventDefault();
+        set(width() + step, { save: true });
+      }
+    });
+    handle.addEventListener("dblclick", () => {
+      apply(null);
+      describe(width());
+      window.browl.remember(key, null);
+    });
+  }
+
+  Object.assign(window.browl, { divider });
+})();

@@ -1,7 +1,7 @@
 // What browl's WAI-ARIA comboboxes share (DESIGN.md §2.9, Search): the search box (`search.js`), and the choice of
 // a token's user (`user-picker.js`). Each fills its own list of options; this opens and closes it, and moves its active
-// option. Not deferred, as `search.js` isn't. The scripts' only global is `browl`, which holds what they share.
-window.browl = (() => {
+// option. Not deferred, as `search.js` isn't.
+(() => {
   "use strict";
   // The options that can be active: not "No matches".
   const ENABLED = '[role="option"]:not([aria-disabled="true"])';
@@ -133,5 +133,5 @@ window.browl = (() => {
     return { open, refreshed, close, activateFirst: () => setActive(options()[0]) };
   }
 
-  return { combobox };
+  Object.assign(window.browl, { combobox });
 })();
