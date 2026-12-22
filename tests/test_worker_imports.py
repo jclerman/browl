@@ -19,13 +19,13 @@ WORKER_MODULES = ("browl.render_worker", "browl.axioms", "browl.usage_axioms")
 ALLOWED_BROWL = frozenset(
     {
         "browl",
-        "browl.admins",  # by browl.settings
         "browl.annotation_properties",  # by browl.axioms (`fragment_predicates`; standard library and browl.rdf only)
         "browl.axioms",
         "browl.caches",  # by browl.documented (standard library only)
         "browl.derived",  # by browl.precache.core
         "browl.documented",  # by browl.owl
         "browl.durable",  # by browl.derived (standard library only)
+        "browl.emails",  # by browl.settings (standard library only)
         "browl.enums",  # by browl.owl, browl.axioms and browl.derived (standard library only)
         # By browl.axioms' fetching code (`fetch_fragment`) and browl.precache.core: a known gap, as a worker doesn't
         # fetch, which P-35's implementation may split out.

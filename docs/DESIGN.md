@@ -3255,7 +3255,7 @@ record, in case a page is ever cached in a bad state (2.13).
   else the one in the `account` table in a persistent SQLite file, if any. Seed admins can't be changed or removed in
   the UI. Whole-domain rules are not supported. _(Q16a; P-72)_
 - Email addresses are shown lowercased, as configured, added or signed in with, but compared in one canonical form
-  (`browl.admins.canonical_email`): lowercased, and for `gmail.com` without the dots in the local part, which Gmail
+  (`browl.emails.canonical_email`): lowercased, and for `gmail.com` without the dots in the local part, which Gmail
   ignores, so `J.Doe@gmail.com` and `jdoe@gmail.com` are one account. The `account` and `sign_out` tables are keyed
   by it; `account` also keeps the address as added, to show. Gmail's other equivalences (`+` tags, `googlemail.com`)
   aren't applied. _(P-23)_
@@ -3277,7 +3277,7 @@ record, in case a page is ever cached in a bad state (2.13).
 | Admin | A seed admin, or an account added as an admin, or made one | Everything, including the routes marked Admin and every other admin page |
 
 An account has one role by construction: the `account` table has a row for each, with a role column. One method,
-`browl.admins.AccountStore.role_in`, decides an account's role, seed admins' included, on the connection it's given, so
+`browl.accounts.AccountStore.role_in`, decides an account's role, seed admins' included, on the connection it's given, so
 a write that depends on a role checks it in its own transaction. Admin routes keep their guards (`require_admin`,
 `require_admin_access`); only the API routes and the tokens page admit users who aren't admins. A test goes through
 every route of the app, and fails for one that a user can reach and that isn't on its list of those they may.
@@ -3310,7 +3310,7 @@ How sign-in works (P-22, `browl.auth`):
   restore) fails startup with an error saying to delete it: anyone can sign a session with an empty key, and failing,
   rather than making a new key, brings the damaged file to the operator's notice, when other files may be damaged too.
 - **Each request** is marked by `RoleMark`: `request.state.user` is the signed-in email, and `request.state.role` its
-  role, None if it has none. Every request with a session reads the database once (`browl.admins.AccountStore`), seed
+  role, None if it has none. Every request with a session reads the database once (`browl.accounts.AccountStore`), seed
   admins' too, for the role and the account's sign-out time (below), so changing a role, removing an account or signing
   out elsewhere takes effect at once. Requests with no session cost no read. The database is opened read-only, so a
   missing file isn't created; if it can't be read, the error is logged and the user counts as signed in with no role,

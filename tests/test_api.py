@@ -30,7 +30,7 @@ import browl.hierarchy
 import browl.links
 import browl.overview
 from browl import enums, owl
-from browl.admins import AccountStore
+from browl.accounts import AccountStore
 from browl.annotations import IRIValue, LiteralValue
 from browl.api import MAX_PAGE
 from browl.api_models import (

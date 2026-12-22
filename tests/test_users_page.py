@@ -10,8 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from browl.admins import AccountStore, AlreadyListedError, ListedAccount, SeedAdminError, canonical_email, parse_email
+from browl.accounts import AccountStore, AlreadyListedError, ListedAccount, SeedAdminError
 from browl.auth import SESSION_COOKIE
+from browl.emails import canonical_email, parse_email
 from browl.enums import Role
 from browl.jobs import STATE_DB, JobStore
 from browl.users_page import MAX_FORM_BYTES

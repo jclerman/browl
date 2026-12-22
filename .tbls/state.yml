@@ -78,7 +78,7 @@ comments:
       unless it's in SEED_ADMINS, which makes it an admin's. It's managed on the users page.
     columnComments:
       email: >-
-        The user's email address in its canonical form, which sign-ins are matched by (browl.admins.canonical_email):
+        The user's email address in its canonical form, which sign-ins are matched by (browl.emails.canonical_email):
         lowercased, and for Gmail without the dots in its local part.
       display_email: The user's email address as it was added, lowercased, to show.
       role: >-
@@ -93,7 +93,7 @@ comments:
       When each account last signed out (DESIGN.md 2.11), whatever its role: a session for that email that started at or
       before then is refused, so signing out ends the account's sessions on every device.
     columnComments:
-      email: The account's email address in its canonical form (browl.admins.canonical_email).
+      email: The account's email address in its canonical form (browl.emails.canonical_email).
       signed_out_at: When it last signed out, ISO 8601 with a time zone.
   - table: api_token
     tableComment: >-
@@ -104,7 +104,7 @@ comments:
       id: The token's number, by which it's revoked.
       digest: The token's SHA-256 digest, in hex (browl.api_tokens.digest), which a request's token is looked up by.
       owner: >-
-        The email address of the user whose token it is, in its canonical form (browl.admins.canonical_email); NULL for
+        The email address of the user whose token it is, in its canonical form (browl.emails.canonical_email); NULL for
         a service token.
       issuer: >-
         The email address of who created it, in its canonical form: its owner, or for a service token, the admin who

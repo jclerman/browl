@@ -20,7 +20,7 @@ CREATE TABLE "sign_out" (
 
 | Name          | Type | Default | Nullable | Children | Parents | Comment                                                                           |
 | ------------- | ---- | ------- | -------- | -------- | ------- | --------------------------------------------------------------------------------- |
-| email         | TEXT |         | true     |          |         | The account's email address in its canonical form (browl.admins.canonical_email). |
+| email         | TEXT |         | true     |          |         | The account's email address in its canonical form (browl.emails.canonical_email). |
 | signed_out_at | TEXT |         | false    |          |         | When it last signed out, ISO 8601 with a time zone.                               |
 
 ## Constraints

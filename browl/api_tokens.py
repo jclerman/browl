@@ -3,11 +3,11 @@
 On the API tokens page, under `/{RESERVED_PREFIX}/admin`, a user creates and revokes their own tokens, and an admin also
 the service tokens, which have no owner. A token is shown once, when it's created; the persistent database's `api_token`
 table keeps only its SHA-256 digest, with its owner's and its issuer's canonical emails
-(`browl.admins.canonical_email`), its type, a label, and when it was created and last used. A request with a token has
+(`browl.emails.canonical_email`), its type, a label, and when it was created and last used. A request with a token has
 the lesser of what the token's type allows and its owner's current role (`token_role`), checked on each request.
 
 Only an admin ever has a read/write token: `TokenStore` creates none for anyone else, and changing an account's role, or
-removing it, changes its tokens to match in the same transaction (`browl.admins.AccountStore`).
+removing it, changes its tokens to match in the same transaction (`browl.accounts.AccountStore`).
 """
 
 import asyncio
@@ -26,8 +26,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic.dataclasses import dataclass as validated_dataclass
 
-from browl.admins import AccountStore, StateStore, canonical_email
+from browl.accounts import AccountStore, StateStore
 from browl.auth import require_role, sign_in_required
+from browl.emails import canonical_email
 from browl.enums import Role, TokenType
 from browl.pages import route_href, same_origin, templates
 from browl.settings import Settings
@@ -91,7 +92,7 @@ class ApiToken:
 
     Attributes:
         id: Its number, by which it's revoked.
-        owner: Its owner's email address, canonical (`browl.admins.canonical_email`); None for a service token.
+        owner: Its owner's email address, canonical (`browl.emails.canonical_email`); None for a service token.
         issuer: The canonical address of who created it: its owner, or the admin who issued it.
         type: Whether it's read-only or read/write.
         label: Its name, unique among its owner's, or among the service tokens.

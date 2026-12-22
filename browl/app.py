@@ -36,7 +36,7 @@ from browl import (
     trees,
     users_page,
 )
-from browl.admins import AccountStore
+from browl.accounts import AccountStore
 from browl.derived import DerivedReader, NotCurrentError
 from browl.enums import JobStage
 from browl.fuseki import FusekiClient, dataset_graphs, ping
@@ -134,7 +134,7 @@ def create_app(
     workers (`app.state.renderer`, a `browl.render.RenderPool`; DESIGN.md §2.1), and waits until they're ready; it
     opens its Fuseki client, the load job runner (`app.state.jobs`) and the derived database's reader
     (`app.state.derived`, read through `browl.pages.read_derived`), and deletes or limits the API tokens of owners
-    who have lost their role (`browl.admins.AccountStore.settle_tokens`). If the ready generation's derived database
+    who have lost their role (`browl.accounts.AccountStore.settle_tokens`). If the ready generation's derived database
     isn't current (`browl.precache.keys`), e.g. after an upgrade changed the code that builds it, it's rebuilt in the
     background (`JobRunner.rebuild`, §2.4). Its usage table (`app.state.usage_tables`) is built in the background once
     it's current, if it isn't already. On shutdown a running usage table build, load job or rebuild is cancelled, the

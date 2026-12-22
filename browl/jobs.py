@@ -113,7 +113,7 @@ MIGRATIONS: list[str] = [
     ALTER TABLE job ADD COLUMN detail_iri TEXT;
     """,
     # Version 9 (P-23): each admin's address as added, to show, and who added them; and both tables keyed by the
-    # canonical address (`browl.admins.canonical_email`, here in SQL, for stored addresses: lowercase, one `@`), so a
+    # canonical address (`browl.emails.canonical_email`, here in SQL, for stored addresses: lowercase, one `@`), so a
     # Gmail address with dots and one without match. Rows that then coincide are merged: the earliest addition, the
     # latest sign-out. An `added_at` SQLite can't read as a time, e.g. one typed in by hand, becomes the migration's.
     """
@@ -173,11 +173,10 @@ MIGRATIONS: list[str] = [
     ALTER TABLE job ADD COLUMN single_gzip_member INTEGER NOT NULL DEFAULT 0;
     """,
     # Version 13 (P-72): users who aren't admins, in one table with those who are, each with a role; and who issued each
-    # API token, and its type. Tokens from before stay read/write, as they were, and were each made by their owner;
-    # startup then corrects any whose owner is no longer an admin (`browl.admins.AccountStore.settle_tokens`). A service
-    # token has no owner, only an issuer, and is read-only. An owner's labels are now unique, and so are the service
-    # tokens' (an index of their own, as SQLite takes NULL owners as distinct), so an owner's repeated ones are numbered
-    # (`number_repeated`, which `JobStore` gives SQLite).
+    # API token, and its type. Tokens from before stay read/write, and were each made by their owner; startup corrects
+    # those whose owner isn't an admin (`browl.accounts.AccountStore.settle_tokens`). A service token has no owner.
+    # Labels are now unique, so repeated ones are numbered (`number_repeated`, which `JobStore` gives SQLite); the
+    # service tokens' need an index of their own, as SQLite takes NULL owners as distinct.
     """
     CREATE TABLE account (
         email TEXT PRIMARY KEY CHECK (email = lower(email)),

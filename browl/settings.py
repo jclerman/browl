@@ -8,7 +8,7 @@ import langcodes
 from pydantic import AliasGenerator, Field, HttpUrl, SecretStr, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from browl.admins import canonical_email, parse_email
+from browl.emails import canonical_email, parse_email
 from browl.rdf import IRI, IRI_SCHEME, CurieOrIRI, PrefixName
 from browl.routes import DEFAULT_RESERVED_PREFIX
 
@@ -113,7 +113,7 @@ class Settings(BaseSettings):
         oidc_client_id: Google OAuth client ID (O-6).
         oidc_client_secret: Google OAuth client secret (O-6).
         seed_admins: Admin email addresses, lowercased; they can't be removed in the UI (O-6).
-            `browl.admins.AccountStore` compares them.
+            `browl.accounts.AccountStore` compares them.
         auth_disabled: Turns authentication off, for development only (O-7).
     """
 

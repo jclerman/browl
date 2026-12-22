@@ -183,7 +183,7 @@
           "name": "email",
           "type": "TEXT",
           "nullable": true,
-          "comment": "The account's email address in its canonical form (browl.admins.canonical_email)."
+          "comment": "The account's email address in its canonical form (browl.emails.canonical_email)."
         },
         {
           "name": "signed_out_at",
@@ -242,7 +242,7 @@
           "name": "email",
           "type": "TEXT",
           "nullable": true,
-          "comment": "The user's email address in its canonical form, which sign-ins are matched by (browl.admins.canonical_email): lowercased, and for Gmail without the dots in its local part."
+          "comment": "The user's email address in its canonical form, which sign-ins are matched by (browl.emails.canonical_email): lowercased, and for Gmail without the dots in its local part."
         },
         {
           "name": "display_email",
@@ -350,7 +350,7 @@
           "name": "owner",
           "type": "TEXT",
           "nullable": true,
-          "comment": "The email address of the user whose token it is, in its canonical form (browl.admins.canonical_email); NULL for a service token."
+          "comment": "The email address of the user whose token it is, in its canonical form (browl.emails.canonical_email); NULL for a service token."
         },
         {
           "name": "issuer",

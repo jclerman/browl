@@ -23,7 +23,7 @@ CREATE TABLE account (
 
 | Name          | Type | Default | Nullable | Children | Parents | Comment                                                                                                                                                                     |
 | ------------- | ---- | ------- | -------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| email         | TEXT |         | true     |          |         | The user's email address in its canonical form, which sign-ins are matched by (browl.admins.canonical_email): lowercased, and for Gmail without the dots in its local part. |
+| email         | TEXT |         | true     |          |         | The user's email address in its canonical form, which sign-ins are matched by (browl.emails.canonical_email): lowercased, and for Gmail without the dots in its local part. |
 | display_email | TEXT |         | false    |          |         | The user's email address as it was added, lowercased, to show.                                                                                                              |
 | role          | TEXT |         | false    |          |         | What the user may do (browl.enums.Role): 'user', use the API's read-only routes and hold read-only API tokens; or 'admin', everything.                                      |
 | added_at      | TEXT |         | false    |          |         | When the user was added, ISO 8601 with a time zone.                                                                                                                         |

@@ -27,7 +27,7 @@ from pydantic import HttpUrl
 from starlette.applications import Starlette
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from browl.admins import AccountStore
+from browl.accounts import AccountStore
 from browl.enums import Role
 from browl.pages import (
     app_path,

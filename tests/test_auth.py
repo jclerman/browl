@@ -19,7 +19,7 @@ from joserfc import jwt
 from joserfc.jwk import RSAKey
 
 import browl.auth
-from browl.admins import AccountStore
+from browl.accounts import AccountStore
 from browl.api_tokens import TokenStore, new_token
 from browl.auth import (
     GOOGLE_METADATA_URL,

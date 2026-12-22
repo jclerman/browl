@@ -2,7 +2,7 @@
 
 Everyone listed may use the API and hold API tokens; an admin may do everything (`browl.enums.Role`). Seed admins, from
 `SEED_ADMINS`, are listed but can't be changed here. The others are in the persistent database's `account` table
-(`browl.admins.AccountStore`), read on every request, so a change takes effect at once.
+(`browl.accounts.AccountStore`), read on every request, so a change takes effect at once.
 """
 
 import asyncio
@@ -17,9 +17,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Form, Request, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from browl.admins import AccountStore, AlreadyListedError, ListedAccount, SeedAdminError, canonical_email, parse_email
+from browl.accounts import AccountStore, AlreadyListedError, ListedAccount, SeedAdminError
 from browl.api_tokens import TokenStore
 from browl.auth import require_admin
+from browl.emails import canonical_email, parse_email
 from browl.enums import Role
 from browl.pages import route_href, same_origin, templates
 from browl.settings import Settings

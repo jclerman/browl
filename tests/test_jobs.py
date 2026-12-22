@@ -20,7 +20,7 @@ import pytest
 from pydantic import ValidationError
 
 import browl.jobs
-from browl.admins import AccountStore
+from browl.accounts import AccountStore
 from browl.enums import JobStage, Reasoner, SiteState
 from browl.job_view import job_elapsed
 from browl.jobs import (
