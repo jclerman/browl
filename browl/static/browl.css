@@ -1681,6 +1681,12 @@ a.pager-arrow:focus-visible,
   text-decoration: none;
 }
 
+/* A label fetched later replaces its element, and a click whose pressed element has gone is lost. So the tab itself is
+   pressed (#352). */
+.tabs [role="tab"] > span {
+  pointer-events: none;
+}
+
 .tabs [role="tab"]:hover {
   color: var(--fg);
   border-bottom-color: var(--border);
