@@ -2845,9 +2845,11 @@ too (P-38), and the JSON API's (P-33).
     descendants than it does, so it's read from the roots alone (`browl.hierarchy.most_descendants`), with nothing
     stored for it. The tree's list gives it to the stylesheet (`--descendants-most`), and each count gives only its own
     value and its logarithm, so fragments' nodes, added to the list, are on its scale without knowing it.
-  - **Scale:** log, log(1 + n) / log(1 + most), by default, as it keeps small counts comparable; or linear, for true
-    proportions. "Bars", beside a tree page's title, chooses it; `static/tree-columns.js` remembers it in `localStorage`
-    (`browl.treeScale`) and sets it on `<html>` before the page is first drawn, for the hierarchy column too.
+  - **Scale:** log, log(1 + n) / log(1 + most), by default, as it keeps small counts comparable; linear, for true
+    proportions; or none, as bars can distract, which leaves the numbers as they are. "Bars", beside a tree page's
+    title and in the hierarchy column, chooses it, one choice for both, from one macro (`tree_controls.html`);
+    `static/tree-columns.js` remembers it in `localStorage` (`browl.treeScale`) and sets it on `<html>` before the page
+    is first drawn.
   - **The names' width**, on a tree page, fits the longest name shown, so the counts aren't far from the names, and long
     names wrap at the card's width. A divider sets it, by dragging or the arrow keys, from `8rem` to the room there is;
     it's remembered for every tree page (`browl.treeNameWidth`), until a double click. The divider is a hairline in the
@@ -2860,8 +2862,14 @@ too (P-38), and the JSON API's (P-33).
     beneath them. What sticks stays within its container, so every row there reaches left to the tree's edge
     (`--tree-shift`), whatever its indent. The descendants' cells are as wide as the most needs; the children's, only as
     wide as each needs, which leaves the names the rest. Printed, names wrap instead.
-  - **Without JS**, the columns and the log-scale bars show, and the names' column fits its names; there are no
-    controls.
+  - **The column's controls**, a "Counts" switch and "Bars", are on one line under its first heading, for all its trees;
+    where the column is narrow, the word "Bars" is left to screen readers. The switch hides the counts and their bars,
+    in the column only, so names get its full width; "Bars" goes with them. It's on by default and remembered
+    (`browl.hierarchyCounts`), and applied before the page is first drawn. As it's switched, each tree scrolls sideways
+    again to show its entity's name. It's only to save room, so hidden counts are still their nodes' descriptions for
+    screen readers. A heading and what's under it are one block, whose foot is the box's edge cover.
+  - **Without JS**, the columns and the log-scale bars show, and the names' column fits its names. The only control is
+    the "Counts" switch, a checkbox that the stylesheet reads through `:has`, not remembered.
   - **Forced colors** replace the bars with a line under each count, and the highlight with an outline.
 - **Order:** children and roots by display name, case-insensitively (ASCII), then IRI, so the order is total.
 - **Paging:** 500 children, or roots, at a time (`CHILD_PAGE`), as a node can have tens of thousands. Each read sorts
@@ -2937,14 +2945,14 @@ too (P-38), and the JSON API's (P-33).
     under `data-rolling`), which its row is drawn over, so a row covers its descendants' at any depth; without it,
     by `z-index`, the rows past the last place share its layer, so that the deepest covers the others there.
 - **Keyboard** (U-17): the WAI-ARIA tree pattern, with roving `tabindex`; a node's link is the `treeitem`, its
-  children's list its `group` (by `aria-owns`), and its counts its description. Departures from it: the toggles are
-  the mouse's alone (`tabindex="-1"`, `aria-hidden`; a click on one leaves the focus on its item), though its hidden
-  name, "Open" or "Close" and the node's name, still follows its node's state (#160), and the "previous"
-  and "Show more" links are tree items, so the keys reach them; after "Show more" the focus goes to the first node
-  added, and after the hierarchy column's "previous", to the last, just above where the link was. Enter follows an
-  item's link. Before a tree page's tree, Tab stops at the bars' scale and at the names' divider. Left to P-25:
-  type-ahead, `*`, and the pattern without JS, where the roles are there but the arrow keys aren't, and Tab reaches each
-  toggle and link.
+  children's list its `group` (by `aria-owns`), and its counts its description. Departures from it: the toggles are the
+  mouse's alone (`tabindex="-1"`, `aria-hidden`; a click on one leaves the focus on its item), though its hidden name,
+  "Open" or "Close" and the node's name, still follows its node's state (#160), and the "previous" and "Show more" links
+  are tree items, so the keys reach them; after "Show more" the focus goes to the first node added, and after the
+  hierarchy column's "previous", to the last, just above where the link was. Enter follows an item's link. Before a tree
+  page's tree, Tab stops at the bars' scale and at the names' divider; before the hierarchy column's first, at its
+  "Counts" switch and the bars' scale. Left to P-25: type-ahead, `*`, and the pattern without JS, where the roles are
+  there but the arrow keys aren't, and Tab reaches each toggle and link.
 
 **Search** (U-10, U-17, P-20): the navigation bar's search box and the full results page, `search` (2.13).
 

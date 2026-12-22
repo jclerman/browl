@@ -176,7 +176,8 @@ Every entity mentioned anywhere is a link to its page.
 Beside the tabs, the **hierarchy column** shows where the entity sits: its ancestors, merged into one tree, and its
 direct children, with each node's number of children and of all descendants. It can show the entity's siblings, be
 widened by dragging its edge, or folded away. An IRI that's in more than one hierarchy (say, both a class and an
-individual) gets a tree for each.
+individual) gets a tree for each. Turn off **Counts**, above the tree, to give the names the column's full width;
+**Bars** sets the bars behind the counts ([Hierarchy trees](#hierarchy-trees)). Your browser remembers both.
 
 **Scroll as one page**, a switch at the end of the line with the CURIE, puts the whole page in one scroll, with no
 panel scrolling on its own. It's used automatically on small screens and for printing, and your choice is remembered
@@ -199,8 +200,9 @@ classes appear as one node. Expand a node to load its children. The trees work f
 through them and open and close nodes.
 
 The bars behind the descendant counts compare them with the largest in the whole hierarchy. **Bars**, beside the
-page's title, sets their scale: **Log scale**, the default, keeps small counts comparable, and **Linear scale** shows
-true proportions. The entity pages' hierarchy column uses the same scale.
+page's title, sets their scale: **Log scale**, the default, keeps small counts comparable, **Linear scale** shows true
+proportions, and **None** leaves only the numbers. The entity pages' hierarchy column has the same choice, and a change
+in either applies to both.
 
 The names' column fits the longest name shown. To set its width, drag the line to the left of the "Children" heading,
 or focus it and press the left and right arrow keys; double-click it to fit the names again. Your browser remembers the
