@@ -75,6 +75,13 @@ BAD_PARAMETER = {
 }
 """The API's answer to a bad parameter, 400 (`browl.api.validation_error`), as its schema gives it."""
 
+BAD_PARAMETER_FIELDS = ("type", "loc", "msg")
+"""What that answer gives of each of FastAPI's validation errors.
+
+Not `input`, what the request gave, nor `ctx`, which may hold it: JSON can't always carry them back, e.g. a lone
+surrogate or `NaN`.
+"""
+
 
 def _email(text: str) -> str:
     try:
@@ -903,8 +910,11 @@ def bad_parameters_as_400(schema: dict[str, Any], api_root: str) -> dict[str, An
     """Return an OpenAPI schema whose API routes give a bad parameter as 400 (`BAD_PARAMETER`), as they answer it.
 
     FastAPI documents 422 for a parameter that fails validation, but the API answers it with 400, as it does one its
-    routes refuse themselves (`browl.api.validation_error`); routes outside `api_root` keep FastAPI's 422.
+    routes refuse themselves (`browl.api.validation_error`); routes outside `api_root` keep FastAPI's 422. An error has
+    only the fields the API gives (`BAD_PARAMETER_FIELDS`); the 422s share its schema, so don't mention their others.
     """
+    if (error := schema.get("components", {}).get("schemas", {}).get("ValidationError")) is not None:
+        error["properties"] = {name: error["properties"][name] for name in sorted(BAD_PARAMETER_FIELDS)}
     for path, operations in schema.get("paths", {}).items():
         if path != api_root and not path.startswith(f"{api_root}/"):
             continue

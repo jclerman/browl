@@ -18,7 +18,6 @@ from datetime import UTC, datetime
 from typing import Annotated, Any, Final, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
@@ -34,6 +33,7 @@ from browl.accounts import AccountStore, AlreadyListedError, NotAllowedError, No
 from browl.admin import with_root_server
 from browl.api_models import (
     API_TITLE,
+    BAD_PARAMETER_FIELDS,
     AnnotationsPanel,
     AxiomCountKind,
     CacheStats,
@@ -680,27 +680,30 @@ async def search(
     return SearchPage(page=page, page_size=page_size, total=count, total_exact=exact, items=items, common=common)
 
 
+def _no_store(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store"
+
+
 admin = APIRouter(
     prefix=f"/{VERSION_PATH}",
     tags=["Admin"],
-    dependencies=[Depends(require_admin_access)],
+    dependencies=[Depends(require_admin_access), Depends(_no_store)],
     max_body_size=MAX_BODY_BYTES,
 )
-"""The routes only admins may use: users, their tokens, and the caches (§2.13).
+"""The routes only admins may use: users, their tokens, and the caches (§2.13), whose answers aren't cached.
 
 FastAPI reads a body before the dependencies run, so the cap bounds what anyone can make it read: over it, 413.
 """
 
 
 @admin.get("/caches")
-async def cache_stats(request: Request, response: Response) -> list[CacheStats]:
+async def cache_stats(request: Request) -> list[CacheStats]:
     """Return the statistics of the app's in-process caches: the page cache, then cached functions by name. Admins only.
 
     Only the app process's caches are listed, not its render workers' (DESIGN.md §2.10). The page cache's statistics
     are reset when it's cleared, by a load or by `DELETE caches`, so a benchmark can start from zero. Each cache's
     `kind` says which statistics it has: a field its kind lacks is left out, and null means a limit isn't set.
     """
-    response.headers["Cache-Control"] = "no-store"
     page_cache: PageCache = request.app.state.page_cache
     stats = page_cache.cache_info()
     assert page_cache.maxentrybytes is not None  # set by `page_cache`
@@ -735,10 +738,6 @@ async def clear_caches(request: Request) -> None:
     renderer: Renderer = request.app.state.renderer
     renderer.failures.clear()
     logger.info("Cleared the page cache and the render failure record, for %s", requester(request))
-
-
-def _no_store(response: Response) -> None:
-    response.headers["Cache-Control"] = "no-store"
 
 
 def _needs_sign_in(request: Request) -> None:
@@ -795,7 +794,7 @@ _SIGN_IN_OFF = "Sign-in is off (`AUTH_DISABLED`), so there are no tokens"
 EmailParam = Annotated[EmailAddress, Query(description="The user's email address, with any `+` written `%2B`.")]
 
 
-@admin.get("/users", dependencies=[Depends(_no_store)], responses=_errors())
+@admin.get("/users", responses=_errors())
 async def users(request: Request) -> list[User]:
     """Return the users who aren't admins, by email address. Admins only.
 
@@ -809,7 +808,6 @@ async def users(request: Request) -> list[User]:
 @admin.post(
     "/users",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(_no_store)],
     responses=_errors({409: "The address has access already, as a user or an admin"}),
 )
 async def add_api_user(request: Request, new: NewUser) -> User:
@@ -828,7 +826,6 @@ async def add_api_user(request: Request, new: NewUser) -> User:
 @admin.delete(
     "/users",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(_no_store)],
     responses=_errors({404: _NOT_A_USER}),
 )
 async def remove_api_user(request: Request, email: EmailParam) -> None:
@@ -841,7 +838,7 @@ async def remove_api_user(request: Request, email: EmailParam) -> None:
 
 @admin.get(
     "/users/tokens",
-    dependencies=[Depends(_no_store), Depends(_needs_sign_in)],
+    dependencies=[Depends(_needs_sign_in)],
     responses=_errors({404: _NOT_A_USER, 409: _SIGN_IN_OFF}),
 )
 async def user_tokens(request: Request, email: EmailParam) -> list[UserToken]:
@@ -855,7 +852,7 @@ async def user_tokens(request: Request, email: EmailParam) -> list[UserToken]:
 @admin.post(
     "/users/tokens",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(_no_store), Depends(_needs_sign_in)],
+    dependencies=[Depends(_needs_sign_in)],
     responses=_errors(
         {
             404: _NOT_A_USER,
@@ -882,7 +879,7 @@ async def create_user_token(request: Request, new: NewToken) -> CreatedToken:
 @admin.delete(
     "/users/tokens",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(_no_store), Depends(_needs_sign_in)],
+    dependencies=[Depends(_needs_sign_in)],
     responses=_errors({404: "No user has a token with that number; an admin or a service may", 409: _SIGN_IN_OFF}),
 )
 async def revoke_user_token(
@@ -904,7 +901,8 @@ async def validation_error(request: Request, error: Exception) -> Response:
     """Answer a request with invalid parameters: the API's with 400 and the errors; others as FastAPI does."""
     assert isinstance(error, RequestValidationError)
     if is_api(request.scope):
-        return JSONResponse({"detail": jsonable_encoder(error.errors())}, status_code=status.HTTP_400_BAD_REQUEST)
+        errors = [{field: each[field] for field in BAD_PARAMETER_FIELDS} for each in error.errors()]
+        return JSONResponse({"detail": errors}, status_code=status.HTTP_400_BAD_REQUEST)
     return await request_validation_exception_handler(request, error)
 
 

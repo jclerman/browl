@@ -441,6 +441,28 @@ def test_api_bad_body(store: TokenStore, api: Send, path: str, body: dict[str, o
     assert state(store) == before
 
 
+@pytest.mark.parametrize(
+    "body",
+    ['{"email": "\\ud800"}', '{"email": NaN}', f'{{"email": {"[" * 900}{"]" * 900}}}', '{"email": {"a": 1e999}}'],
+)
+def test_api_unanswerable_body(client: TestClient, data_dir: Path, store: TokenStore, body: str) -> None:
+    """Check that a body that JSON can't carry back is refused as any bad one is, saying where, but not repeated."""
+    sign_in_as(client, data_dir, SEED)
+    response = client.post(API_USERS, content=body, headers=SAME_SITE | {"Content-Type": "application/json"})
+    [error] = response.json()["detail"]
+    assert (response.status_code, error.keys(), error["loc"]) == (400, {"type", "loc", "msg"}, ["body", "email"])
+
+
+def test_revoke_from_other_site(client: TestClient, data_dir: Path, store: TokenStore) -> None:
+    """Check that the page's Revoke is refused when another site's page sends it, with an admin's session."""
+    _, row = store.create(USER, "ci", READ_ONLY, NOW)
+    sign_in_as(client, data_dir, ADMIN)
+    for site in ("cross-site", "same-site"):
+        response = client.post(REVOKE, data={"id": str(row.id)}, headers={"Sec-Fetch-Site": site})
+        assert response.status_code == 403
+    assert everything(store) == [row]
+
+
 def test_api_addresses(client: TestClient, store: TokenStore, api: Send) -> None:
     """Check that addresses with a "+" or a "/" work, and that one whose "+" isn't escaped names no one else."""
     for email in ("a+b@example.org", "a/b@example.org", "j.doe@gmail.com"):
