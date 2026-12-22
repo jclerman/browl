@@ -96,7 +96,7 @@ Each run's JUnit report and the Playwright traces of its failed tests (`--tracin
 
 ## Limits
 
-- `LATENCY` and `NAV_DELAY` delay only the live server's responses (`LiveServer`), to every page of the browser, those
+- `LATENCY` and `NAV_DELAY` delay only the live servers' responses (`OwnServer`), to every page of the browser, those
   a test opens with `context.new_page()` included. Navigations a test answers itself, with `page.route`, aren't
   delayed, nor are pages from other servers, such as the `site` fixture's.
 - The abort check, `NAV_DELAY`'s turning off the cache, and `CPU_THROTTLE` apply to the `page` fixture's page only.

@@ -55,6 +55,8 @@ from rdflib.term import Identifier, Variable
 from starlette.applications import Starlette
 from starlette.datastructures import State
 from starlette.requests import Request
+from starlette.responses import PlainTextResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from browl import auth, derived, outbox, render_worker, search
 from browl.annotations import AnnotationValue, LiteralValue
@@ -150,7 +152,7 @@ class TestClient(testclient.TestClient):
         """Call a function with its arguments on the app's event loop, as the app's own code runs; return its result.
 
         It takes the function and its arguments, as anyio's `BlockingPortal.call` does, awaiting a coroutine function's
-        result; `LiveServer.call` takes a coroutine instead.
+        result; `OwnServer.call` takes a coroutine instead.
         """
         return self.started_portal().call(func, *args)
 
@@ -334,7 +336,39 @@ class _QuickServer(uvicorn.Server):
         await self.lifespan.shutdown()
 
 
+class ReadOnly:
+    """ASGI middleware that answers HTTP requests with 405 (Method Not Allowed), but for GET and HEAD."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        """Wrap an app."""
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Refuse the request, or pass it on to the app."""
+        if scope["type"] == "http" and scope["method"] not in ("GET", "HEAD"):
+            refusal = PlainTextResponse("This server is shared, so read-only.", 405, {"Allow": "GET, HEAD"})
+            await refusal(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
+
+
 class LiveServer:
+    """A live server's address and data directory: all that a test gets of a shared one (`shared_server`).
+
+    A test's own server is an `OwnServer`.
+
+    Attributes:
+        url: Its base URL, with no trailing slash.
+        data_dir: The app's `DATA_DIR`.
+    """
+
+    def __init__(self, url: str, data_dir: Path) -> None:
+        """Describe a server that's running."""
+        self.url = url
+        self.data_dir = data_dir
+
+
+class OwnServer(LiveServer):
     """An app served by Uvicorn on a free local port, in a thread with its own event loop, for browser tests.
 
     A browser can't reach the in-process `TestClient`. The server runs in this process, so tests can still reach into
@@ -342,13 +376,13 @@ class LiveServer:
     those to navigations (`tests/stress.py`).
 
     Attributes:
-        app: The app.
-        url: Its base URL, with no trailing slash.
+        app: The app, with its settings in `app.state.settings`, as `make_app`'s has.
     """
 
     def __init__(self, app: FastAPI) -> None:
         """Start serving the app, and return once it's ready."""
         self.app = app
+        data_dir = app.state.settings.data_dir  # before starting, so an app without settings leaves no server running
         served = stress.delayed(app, stress.LATENCY, stress.NAV_DELAY)
         config = uvicorn.Config(served, host="127.0.0.1", port=0, log_level="warning", timeout_graceful_shutdown=1)
         self._server = _QuickServer(config)
@@ -363,7 +397,7 @@ class LiveServer:
                 raise RuntimeError("the live server didn't start")
             time.sleep(0.01)
         port = self._server.servers[0].sockets[0].getsockname()[1]
-        self.url = f"http://127.0.0.1:{port}"
+        super().__init__(f"http://127.0.0.1:{port}", data_dir)
 
     def call[T](self, coroutine: Coroutine[Any, Any, T]) -> T:
         """Run a coroutine on the server's event loop, as the app's own code runs, and return its result.
@@ -371,6 +405,10 @@ class LiveServer:
         It takes a coroutine, not a function and its arguments as `TestClient.call` does.
         """
         return asyncio.run_coroutine_threadsafe(coroutine, self._loop).result(WAIT_S)
+
+    def wait_idle(self) -> None:
+        """Wait until the server has no requests running, failing after `WAIT_S`."""
+        until_sync(lambda: not self._server.server_state.tasks, f"the requests to {self.url} to finish")
 
     def close(self) -> None:
         """Stop serving, running the app's shutdown."""
