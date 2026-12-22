@@ -2,8 +2,8 @@
 # port of the same engine, where e.g. a click focuses a link (`clicks_focus` in tests/test_browser.py).
 #
 # Not required, and a workflow of its own (#347): GitHub sometimes has no macOS runner for the job and cancels it after
-# 15 minutes. Here that neither blocks a merge nor fails CI's run, and the job can be re-run separately. So a failure
-# only on macOS doesn't block a merge either: check this run's result by hand.
+# 15 minutes. Here that doesn't fail CI's run, and the job can be re-run separately. A real failure doesn't block a
+# merge either, so check the result by hand.
 name: WebKit on macOS
 
 on:

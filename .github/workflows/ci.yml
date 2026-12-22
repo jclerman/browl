@@ -32,8 +32,8 @@ jobs:
       browser: chromium
       upload-coverage: ${{ matrix.upload-coverage == true }}
 
-  # The browser tests in the other engines Playwright has (#263): engines differ in ways the tests catch. WebKit runs on
-  # Linux here, as macOS runners aren't always available; webkit-macos.yml runs it on macOS too, not required (#347).
+  # The browser tests in the other engines Playwright has (#263): engines differ in ways the tests catch.
+  # webkit-macos.yml runs WebKit on macOS too, not required.
   browser-engines:
     name: Browser tests (${{ matrix.browser }})
     strategy:
