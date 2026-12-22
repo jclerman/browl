@@ -1681,8 +1681,8 @@ a.pager-arrow:focus-visible,
   text-decoration: none;
 }
 
-/* A label fetched later replaces its element, and a click whose pressed element has gone is lost. So the tab itself is
-   pressed (#352). */
+/* The Usage tab's count replaces this element. If it were the element pressed, the browser would drop a click under way;
+   without pointer events, the press lands on the tab (#352). */
 .tabs [role="tab"] > span {
   pointer-events: none;
 }

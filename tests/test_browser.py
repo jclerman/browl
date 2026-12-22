@@ -1772,15 +1772,13 @@ def test_usage_label_fails(page: Page, server: LiveServer) -> None:
 def test_usage_click_while_label_fills_in(page: Page, server: LiveServer) -> None:
     """Check that a click on the Usage tab opens it, even if its count arrives between the press and the release.
 
-    The count replaces the label's element. Were that the element pressed, the browser would send the tab no click.
+    The count replaces the label's element; if the press had landed on that, the browser would drop the click.
     """
     held: list[Route] = []
     page.route(re.compile(r"/_browl/usage-count\?"), lambda route: held.append(route))
     page.goto(f"{server.url}/example.org/plain")
     page_until(page, lambda: bool(held), "the request for the Usage tab's label")
-    label = tab(page, "Usage").get_by_text("Usage", exact=True).bounding_box()
-    assert label
-    page.mouse.move(label["x"] + label["width"] / 2, label["y"] + label["height"] / 2)
+    tab(page, "Usage").hover()
     page.mouse.down()
     held[0].fulfill(body="Usage (7)", content_type="text/html")
     expect(tab(page, "Usage")).to_have_text("Usage (7)")
