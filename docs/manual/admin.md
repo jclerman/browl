@@ -210,16 +210,17 @@ tokens with one; once you revoke a token, its label is free again. A token is `b
 `browl_0b6c8f3e-6f1a-4c5d-9e2b-7a4d1c3e5f60`. It's shown once, then: copy it at once. browl keeps only a digest of it,
 so can't show it again; create another if you lose it.
 
-The page lists your tokens and the service tokens, with when each was created and last used; **Revoke** one to stop it
-working at once. You don't see other users' own tokens; to end those, remove the user ([above](#managing-users)). When
-the operator drops a seed admin from `SEED_ADMINS`, the next start treats their tokens in the same way: they're deleted,
-or if the Users page lists them as a user, made read-only.
+The page lists your tokens and the service tokens, with when each was created and last used, in your browser's time
+zone. Choose a column's header to sort by it, and again to reverse the order. **Revoke** a token to stop it working at
+once. You don't see other users' own tokens; to end those, remove the user ([above](#managing-users)). When the operator
+drops a seed admin from `SEED_ADMINS`, the next start treats their tokens in the same way: they're deleted, or if the
+Users page lists them as a user, made read-only.
 
 After upgrading from a version without types, the tokens there were are read/write, so scripts that use them keep
 working. If a script only reads, replace its token with a read-only one. Where you had given several tokens one label, all
 but one now have a number after it.
 
-![The API tokens page just after creating a token labelled notebook: the new token, browl_ and a UUID, in a box saying it's read-only and to copy it now as it isn't shown again, above the list of tokens and the form to create another](screenshots/admin-tokens-created.png)
+![The API tokens page just after creating a token labelled notebook: the new token, browl_ and a UUID, in a box with its label, saying it's read-only and to copy it now as it isn't shown again, above the list of tokens and the form to create another](screenshots/admin-tokens-created.png)
 
 ![The API tokens page listing three tokens, each with its owner and type, created today, never used, with a Revoke button: indexer, a service token issued by admin@example.org, read-only; ci, yours, read/write; and notebook, yours, read-only](screenshots/admin-tokens.png)
 

@@ -2609,6 +2609,9 @@ Every page has the same frame (U-27, U-28, U-29):
   restored from the back-forward cache. Without JS the switch is hidden, as it would do nothing, and the theme follows
   the browser. In forced-colors mode the chosen icon takes the system's selection colors, as the raised look is lost.
   Chosen over a single button cycling through the three, which hides the choice until pressed.
+- **Times** are served in UTC, to the minute, or for the load job to the second, and say so; `static/times.js` changes
+  them to the browser's time zone, named after each ("2026-12-21 22:13 PST"), with the UTC on hover. The HTML stays the
+  same for everyone, as the page cache needs. Every page's times come from one macro (`templates/times.html`). _(P-72)_
 - Under the sign-in or sign-out link, browl credits itself: "hosted with" and the wordmark, linking to the project's
   repository (`PROJECT_URL`) until browl has a documentation site. It is smaller and muted, so the ontology's name
   leads the bar. The wordmark comes in two variants, `static/browl-wordmark-light.svg` and `-dark.svg`, each with its
@@ -3356,7 +3359,8 @@ The **users page** (P-23, P-72; `browl.users_page`, `admin/users`) delivers A-7 
   a label, and when it was created and last used. Its last use is recorded to within a minute (`LAST_USED_STEP`), so a
   busy client writes the database at most once a minute. Revoking deletes its row. An account holds at most `MAX_TOKENS`
   (100).
-- **Each token has a type** (`browl.enums.TokenType`), shown wherever tokens are listed and when one is created.
+- **Each token has a type** (`browl.enums.TokenType`), shown wherever tokens are listed, and with its label when
+  one is created.
   **Read-only** tokens can use the API's read-only routes. **Read/write** ones can also use its admin routes, which today
   report and clear the caches ([2.13](#213-url-space-for-the-services-own-pages), JSON API). A new one is read-only
   unless an admin chooses read/write. The migration (version 13) made the tokens there were read/write, the access they
@@ -3385,7 +3389,9 @@ The **users page** (P-23, P-72; `browl.users_page`, `admin/users`) delivers A-7 
   table, whose Owner column says "You", or "Service token" and who issued it, and chooses which a new one is to be. An
   admin doesn't see other users' own tokens; removing the user ends them. The page's guard admits every user, so what
   only an admin may do there, creating a read/write or a service token, or revoking a service token, is checked in
-  `TokenStore`, in the write's transaction, and refused with 403.
+  `TokenStore`, in the write's transaction, and refused with 403. The table is served newest first; a click on a
+  column's header sorts it by that column, and another reverses it (`static/sort.js`), but not on a phone, where the
+  table has no headers.
 - **Labels.** Every token has a label, and no two tokens of one owner have the same one, nor do two service tokens,
   whoever issued them. Creating a duplicate is refused with a message (409); a revoked token's label can be used again.
   The table enforces it, with two unique indexes: on owner and label, and on label alone where there's no owner, as

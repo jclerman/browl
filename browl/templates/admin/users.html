@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "times.html" import time_element %}
 {# The users and their roles (A-7, A-14): seed admins, who can't be changed here, then those added here. Removing one, or
    taking the admin role away, asks first (`static/confirm.js`); without JS (U-17), the form posts at once. #}
 {% block head %}<script src="{{ static_url('confirm.js') }}" defer></script>{% endblock %}
@@ -25,7 +26,7 @@
       <td class="note">Seed admin, set in <code>SEED_ADMINS</code></td>
       <td></td>
       {% else %}
-      <td><time datetime="{{ row.added_at.isoformat() }}">{{ row.added_at.strftime("%Y-%m-%d") }}</time>
+      <td>{{ time_element(row.added_at) }}
         {%- if row.added_by %} by {{ row.added_by }}{% endif %}</td>
       <td class="row-actions">
         <form method="post" action="{{ url_for('change_role').path }}"{% if row.change.question %} data-confirm="{{ row.change.question }}"{% endif %}>

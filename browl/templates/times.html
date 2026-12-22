@@ -1,0 +1,7 @@
+{# A time, to the minute, or the second: in UTC, which `static/times.js` changes to the browser's time zone. Every page
+   shows its times with this, so each names its zone; the HTML is the same for everyone, as the page cache needs. The
+   times browl keeps are all in UTC. #}
+{% macro time_element(at, seconds=False) -%}
+<time datetime="{{ at.isoformat() }}" data-time="{{ 'seconds' if seconds else 'minutes' }}">
+  {{- at.strftime("%Y-%m-%d %H:%M:%S UTC" if seconds else "%Y-%m-%d %H:%M UTC") }}</time>
+{%- endmacro %}

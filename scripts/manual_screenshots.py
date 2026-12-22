@@ -98,7 +98,7 @@ def main() -> None:
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
-        page = browser.new_page(viewport=VIEWPORT, color_scheme="light")
+        page = browser.new_page(viewport=VIEWPORT, color_scheme="light", timezone_id="UTC")
         page.context.add_cookies([{"name": SESSION_COOKIE, "value": session_cookie(key, args.admin), "url": base}])
 
         page.goto(f"{base}/_browl/admin/upload")
@@ -115,7 +115,7 @@ def main() -> None:
         for label, choice in TOKENS:
             page.get_by_label(choice).check()
             page.get_by_label("Label").fill(label)
-            page.get_by_role("button", name="Create").click()
+            page.get_by_role("button", name="Create", exact=True).click()
             expect(page.locator(".new-token")).to_be_visible()
             if label == TOKENS[0][0]:
                 shoot(page, "admin-tokens-created")

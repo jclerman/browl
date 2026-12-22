@@ -309,8 +309,9 @@ Programs can read what the pages show as JSON. The API's docs, at `/_browl/api/v
    ```
 
 Your tokens are read-only: they can use every route but the ones that report and clear browl's caches, which are for
-admins. The page lists your tokens, with each one's type and when it was created and last used. **Revoke** one you no
-longer need, or that may have leaked; it stops working at once. Your tokens also stop working if an admin removes you.
+admins. The page lists your tokens, with each one's type and when it was created and last used, in your browser's time
+zone. **Revoke** one you no longer need, or that may have leaked; it stops working at once. Your tokens also stop
+working if an admin removes you.
 
 While you're signed in, the docs' **Try it out** works without a token.
 

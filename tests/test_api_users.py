@@ -168,8 +168,8 @@ def test_admin_table(client: TestClient, data_dir: Path, store: TokenStore) -> N
     text = page(client, data_dir, SEED, TOKENS)
     rows = [re.sub(r"<[^>]*>|\s+", " ", row).split() for row in text.split("</table>")[0].split("<tr>")[2:]]
     assert [" ".join(row) for row in rows] == [
-        f"indexer Service token issued by {ADMIN} Read-only 2026-12-01 Never Revoke",
-        "mine You Read/write 2026-12-01 Never Revoke",
+        f"indexer Service token issued by {ADMIN} Read-only 2026-12-01 00:00 UTC Never Revoke",
+        "mine You Read/write 2026-12-01 00:00 UTC Never Revoke",
     ]
     assert "another admin's" not in text and "a user's" not in text
 
@@ -177,13 +177,13 @@ def test_admin_table(client: TestClient, data_dir: Path, store: TokenStore) -> N
 @pytest.mark.parametrize(
     ("email", "choice", "text"),
     [
-        (USER, "read-only", "Your new token (Read-only)."),
-        (ADMIN, "read-write", "Your new token (Read/write)."),
-        (ADMIN, "service", "Your new service token (Read-only)."),
+        (USER, "read-only", "Your new token, “x” (Read-only)."),
+        (ADMIN, "read-write", "Your new token, “x” (Read/write)."),
+        (ADMIN, "service", "Your new service token, “x” (Read-only)."),
     ],
 )
-def test_new_token_type_shown(client: TestClient, data_dir: Path, email: str, choice: str, text: str) -> None:
-    """Check that a new token's type is shown with it, the one time it's shown (A-15)."""
+def test_new_token_described(client: TestClient, data_dir: Path, email: str, choice: str, text: str) -> None:
+    """Check that a new token's label and type are shown with it, the one time it's shown (A-15)."""
     response = post(client, data_dir, email, TOKENS, label="x", choice=choice)
     assert text in re.sub(r"<[^>]*>", "", response.text)
 

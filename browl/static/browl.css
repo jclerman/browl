@@ -3134,6 +3134,32 @@ a.pager-arrow:focus-visible,
   margin: 0;
 }
 
+/* A sortable column's header (`static/sort.js`): it looks like the others, with an arrow on the column sorted by. */
+.sort {
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+}
+
+.sort:hover {
+  text-decoration: underline;
+}
+
+[aria-sort] > .sort::after {
+  content: " ▲" / "";
+}
+
+[aria-sort="descending"] > .sort::after {
+  content: " ▼" / "";
+}
+
+.admins time {
+  white-space: nowrap;
+}
+
 /* A user's two buttons, side by side where they fit. */
 .row-actions form {
   display: inline-block;

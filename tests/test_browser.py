@@ -8105,6 +8105,97 @@ def test_remove_admin_says_tokens_issued(page: Page, live_server: Callable[[Fast
     assert len(server.app.state.api_tokens.service_tokens()) == 2
 
 
+def column(page: Page, number: int) -> list[str]:
+    """Return the text of a column of the page's table, numbered from 1."""
+    return page.locator(f"tbody td:nth-child({number})").all_inner_texts()
+
+
+def serve_tokens(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
+    """Return a live server with three tokens for the seed admin to see: created at known times, one of them used."""
+    server = serve_routing(live_server)
+    tokens = server.app.state.api_tokens
+    _, used = tokens.create(SEED_ADMIN, "token 10", TokenType.READ_WRITE, datetime(2026, 12, 22, 6, 13, tzinfo=UTC))
+    tokens.issue(SEED_ADMIN, "Token 9", datetime(2026, 7, 1, 12, 0, tzinfo=UTC))
+    tokens.create(SEED_ADMIN, "able", TokenType.READ_ONLY, datetime(2026, 12, 21, 12, 0, tzinfo=UTC))
+    tokens.used(used, datetime(2026, 12, 22, 9, 0, tzinfo=UTC))
+    return server
+
+
+@pytest.mark.browser_context_args(timezone_id="America/Los_Angeles", locale="en-US")
+def test_times_local(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
+    """Check that times show in the browser's zone, named, as it was on their date, with the UTC on hover."""
+    server = serve_tokens(live_server)
+    sign_in(page, server)
+    watch_policy(page)
+    page.goto(f"{server.url}/_browl/admin/tokens")
+    assert column(page, 4) == ["2026-12-21 22:13 PST", "2026-12-21 04:00 PST", "2026-07-01 05:00 PDT"]
+    expect(page.locator("tbody time").first).to_have_attribute("title", "2026-12-22 06:13 UTC")
+    assert violations(page) == []
+
+
+@NO_JS
+def test_times_without_js(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
+    """Check that without JS, times are in UTC, and say so, and the sortable headers are plain text (U-17)."""
+    server = serve_tokens(live_server)
+    sign_in(page, server)
+    page.goto(f"{server.url}/_browl/admin/tokens")
+    assert column(page, 4) == ["2026-12-22 06:13 UTC", "2026-12-21 12:00 UTC", "2026-07-01 12:00 UTC"]
+    expect(page.locator("thead button")).to_have_count(0)
+
+
+@pytest.mark.browser_context_args(timezone_id="Asia/Tokyo", locale="en-US")
+def test_times_local_when_polled(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
+    """Check that the job status's time, to the second, is never drawn in UTC once a poll has swapped it in."""
+    server = serve_routing(live_server)
+    start_endless_job(server)
+    sign_in(page, server)
+    page.goto(f"{server.url}{STATUS}")
+    shown = page.locator("#job-status time")
+    expect(shown).to_have_text(re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d (GMT\+9|JST)$"))
+    page.evaluate(
+        """() => {
+            window.drawn = [];
+            const old = document.querySelector("#job-status");
+            const look = () => {
+                window.swapped ||= document.querySelector("#job-status") !== old;
+                window.drawn.push(document.querySelector("#job-status time")?.textContent ?? "");
+                requestAnimationFrame(look);
+            };
+            look();
+        }"""
+    )
+    page_until(page, lambda: page.evaluate("Boolean(window.swapped) && window.drawn.length > 10"), "a poll's swap")
+    assert not [text for text in page.evaluate("window.drawn") if "UTC" in text]
+
+
+def test_sort_tokens(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
+    """Check that a click on a column's header sorts the tokens by it, and another reverses that."""
+    server = serve_tokens(live_server)
+    sign_in(page, server)
+    watch_policy(page)
+    page.goto(f"{server.url}/_browl/admin/tokens")
+    created = page.get_by_role("columnheader", name="Created")
+    expect(created).to_have_attribute("aria-sort", "descending")  # as served: newest first
+    assert column(page, 1) == ["token 10", "able", "Token 9"]
+    orders = {
+        "Label": (["able", "Token 9", "token 10"], "ascending", "descending"),
+        "Owner": (["Token 9", "token 10", "able"], "ascending", "descending"),
+        "Last used": (["token 10"], "descending", "ascending"),
+        "Created": (["token 10", "able", "Token 9"], "descending", "ascending"),
+    }
+    for name, (labels, first, second) in orders.items():
+        header = page.get_by_role("columnheader", name=name)
+        header.get_by_role("button").click()
+        expect(header).to_have_attribute("aria-sort", first)
+        expect(page.locator("th[aria-sort]")).to_have_count(1)
+        assert column(page, 1)[: len(labels)] == labels, name
+        header.get_by_role("button").click()
+        expect(header).to_have_attribute("aria-sort", second)
+        assert column(page, 1)[-1] == labels[0] or name == "Owner", name
+    expect(page.get_by_role("columnheader", name="Revoke").get_by_role("button")).to_have_count(0)
+    assert violations(page) == []
+
+
 PHONE_WIDTHS = [320, 390]
 """Phone screen widths to check pages at: a small phone's, and a common one's."""
 
@@ -8754,10 +8845,10 @@ def open_tokens(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: 
     sign_in(page, server)
     page.goto(f"{server.url}/_browl/admin/tokens")
     page.get_by_label("Label").fill("laptop")
-    page.get_by_role("button", name="Create").click()
+    page.get_by_role("button", name="Create", exact=True).click()
     page.get_by_label("Label").fill("indexer")
     page.get_by_label("A service token").check()
-    page.get_by_role("button", name="Create").click()
+    page.get_by_role("button", name="Create", exact=True).click()
     expect(page.locator(".new-token")).to_be_visible()
     expect(page.locator(".service-badge")).to_have_text("Service token")
 
