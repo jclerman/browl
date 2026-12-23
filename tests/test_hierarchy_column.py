@@ -711,7 +711,9 @@ def test_individual(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     with_types(monkeypatch, "Deep", "Right", "Nowhere")  # Nowhere is in no hierarchy
     with loaded(app, individual_stage()) as client:
         found = column(client, "/ind")
+        full = client.get(found.headings[0][1]).text
     assert found.headings == [("Local hierarchy", full_tree("Deep"))]  # its first type, by name
+    assert 'id="shown"' in full
     assert shown(found) == [
         (0, "Top"),
         (1, "Left"),

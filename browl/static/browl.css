@@ -2610,6 +2610,11 @@ a.pager-arrow:focus-visible,
   scroll-margin-top: calc(var(--tree-stick) + (var(--tree-slot, var(--tree-last-slot)) + 1) * var(--tree-row));
 }
 
+/* What a link to the entity a tree page shows scrolls to, in its item (`browl.trees.SHOWN_ID`) */
+#shown {
+  scroll-margin: inherit;
+}
+
 .tree-siblings {
   padding-left: var(--tree-indent);
 }

@@ -59,6 +59,7 @@ from browl.precache.usage_table import Progress
 from browl.rdf import IRI, RDFS, XSD
 from browl.rdf import RDF as RDF_NS
 from browl.search_page import PAGE_SIZE
+from browl.trees import MAX_OPEN
 from browl.upload import UploadError
 from browl.usage_tab import PageNotFoundError, UsageGroup, UsageTab
 from tests.conftest import DATA, Build
@@ -4330,7 +4331,6 @@ def test_tree_opens_in_place(page: Page, trees: LiveServer) -> None:
     expect(tree_item(page, "Left")).to_be_visible()
     assert len(requests) == 1
     assert marked(page)
-    expect(page).to_have_url(f"{trees.url}/_browl/tree/classes")
     assert violations(page) == []
 
 
@@ -4939,8 +4939,7 @@ def test_tree_show_more_modifier_click(page: Page, trees: LiveServer) -> None:
     opened.value.wait_for_load_state()
     assert query_of(opened.value.url) == {
         "open": [f"{EX}/Top", f"{EX}/Big"],
-        "children-of": [f"{EX}/Big"],
-        "offset": ["500"],
+        "place": ["t-1-0-500"],
     }
     expect(tree_item(page, "Kid 0500")).to_have_count(0)
 
@@ -4971,7 +4970,7 @@ def test_tree_show_more_failure_loads_page(page: Page, trees: LiveServer, failur
     page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
     page.get_by_role("treeitem", name="Show the next 500").click()
     expect(page.get_by_role("treeitem", name="Show the first 500")).to_be_visible()
-    assert query_of(page.url) == {"open": [f"{EX}/Top", f"{EX}/Big"], "children-of": [f"{EX}/Big"], "offset": ["500"]}
+    assert query_of(page.url) == {"open": [f"{EX}/Top", f"{EX}/Big"], "place": ["t-1-0-500"]}
 
 
 @NO_JS
@@ -6331,7 +6330,7 @@ def test_column_elided(page: Page, deep: LiveServer) -> None:
     assert requests == []
     row.click()
     expect(page).to_have_url(re.compile(r"/_browl/tree/classes\?"))
-    assert query_of(page.url) == {"open": [f"{EX}/{name}" for name in names[:-1]]}
+    assert query_of(page.url) == {"show": [f"{EX}/{names[-1]}"]}
     expect(tree_item(page, names[-1])).to_be_visible()
 
 
@@ -8125,6 +8124,402 @@ def test_column_not_widened(page: Page, deep: LiveServer) -> None:
     expect(counts_of(item).locator(".tree-dot")).to_be_visible()
     named, count = box(item), box(counts_of(item).locator(".tree-descendants"))
     assert 0 < count["x"] - (named["x"] + named["width"]) < 80
+
+
+# Keeping one's place between a tree page and an entity's (P-78, DESIGN.md §2.9)
+
+KINDS = {
+    "classes": EntityType.CLASS,
+    "object-properties": EntityType.OBJECT_PROPERTY,
+    "data-properties": EntityType.DATA_PROPERTY,
+    "annotation-properties": EntityType.ANNOTATION_PROPERTY,
+}
+"""Each tree page's kind of entity, by its slug."""
+
+LONG_NAME = "a-long-local-name-" * 5
+"""What the IRIs of `serve_places`' `n…` classes hold, so an address can't name 100 of them."""
+
+LONG_NODES = 110
+"""How many roots of `serve_places`' classes are named `n…`, each with a child."""
+
+
+def serve_places(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
+    """Return a live server with a tree of each kind, whose lists are longer than a page.
+
+    For each slug of `KINDS`, the root `{slug}-a` has the children `{slug}-k000` to `{slug}-k519`, the child
+    `{slug}-m` is under `{slug}-k505`, and also under another root, `{slug}-z`, and `{slug}-m` has the children
+    `{slug}-o000` to `{slug}-o519`. The classes have `LONG_NODES` more roots, `n000` and on, each with a child, `c000`
+    and on, and an individual, `ind`.
+    """
+    entities: list[tuple[str, EntityType]] = [(f"{EX}/ind", EntityType.NAMED_INDIVIDUAL)]
+    names: dict[str, tuple[str | None, str | None]] = {f"{EX}/ind": ("ind", None)}
+    edges: list[tuple[str, str, str]] = []
+
+    def add(name: str, kind: EntityType, *parents: str, iri: str | None = None) -> None:
+        iri = iri or f"{EX}/{name}"
+        entities.append((iri, kind))
+        names[iri] = (name, None)
+        relation = SUB_CLASS if kind == EntityType.CLASS else SUB_PROPERTY
+        edges.extend((iri, relation, parent) for parent in parents)
+
+    for slug, kind in KINDS.items():
+        base = f"{EX}/{slug}"
+        add(f"{slug}-a", kind)
+        add(f"{slug}-z", kind)
+        add(f"{slug}-m", kind, f"{base}-k505", f"{base}-z")
+        for n in range(520):
+            add(f"{slug}-k{n:03}", kind, f"{base}-a")
+            add(f"{slug}-o{n:03}", kind, f"{base}-m")
+    for n in range(LONG_NODES):
+        long = f"{EX}/{LONG_NAME}{n:03}"
+        add(f"n{n:03}", EntityType.CLASS, iri=long)
+        add(f"c{n:03}", EntityType.CLASS, long)
+    server = live_server(make_app())
+    server.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, names=names, edges=edges))
+    server.call(server.app.state.jobs.start())
+    server.call(server.app.state.jobs.wait())
+    return server
+
+
+@pytest.fixture(scope="session")
+def places(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
+    """Return `serve_places`' live server, shared."""
+    return shared_server(serve_places)
+
+
+class TreePlace(TypedDict):
+    """What a tree page shows of its tree, and where.
+
+    Attributes:
+        ids: The element ids of the items shown, but for paging links, in order.
+        top: The top of the item asked about, in the window, unstuck.
+        left: Its left.
+    """
+
+    ids: list[str]
+    top: float
+    left: float
+
+
+TREE_PLACE = """(id) => {
+    const items = [...document.querySelectorAll('.tree-page [role="treeitem"][id]')];
+    const {top, left} = document.getElementById(id).closest("li").getBoundingClientRect();
+    return {ids: items.filter((item) => !item.closest("[hidden]")).map((item) => item.id), top, left};
+}"""
+"""Return a tree page's `TreePlace`, given an item's id."""
+
+PLACE_KEPT = """() => {
+    const kept = history.state?.treePlace;
+    const li = kept && document.getElementById(kept.id)?.closest("li").getBoundingClientRect();
+    return Boolean(li) && Math.abs(li.top - kept.top) < 1 && Math.abs(li.left - kept.left) < 1;
+}"""
+"""Return whether the page's history entry has its place as it is now."""
+
+
+def tree_place(page: Page, item: str) -> TreePlace:
+    """Return where a tree page is, once it's still, given an item's id."""
+    page.wait_for_function(PLACE_KEPT)
+    found: TreePlace = page.evaluate(TREE_PLACE, item)
+    return found
+
+
+def expect_tree_place(page: Page, item: str, expected: TreePlace) -> None:
+    """Check that a tree page shows what it did, at the same place in the window."""
+    page.wait_for_load_state()
+    drawn(page)
+    found: TreePlace = page.evaluate(TREE_PLACE, item)
+    assert found["ids"] == expected["ids"]
+    assert (found["top"], found["left"]) == pytest.approx((expected["top"], expected["left"]), abs=1.5)
+
+
+def scroll_to(page: Page, item: Locator, top: int) -> None:
+    """Scroll the window so that an item is at a height in it."""
+    item.evaluate(
+        "(each, top) => window.scrollBy({top: each.getBoundingClientRect().top - top, behavior: 'instant'})", top
+    )
+
+
+def never_kept(page: Page) -> None:
+    """Have the browser load each page again on going back to it, rather than keep it."""
+    page.add_init_script("window.addEventListener('unload', () => {});")
+
+
+def expect_shown(page: Page, item: Locator) -> None:
+    """Check that an item is marked as the one shown, in the window, and not under anything."""
+    expect(item).to_have_attribute("aria-current", "location")
+    expect(item).to_have_class("tree-current")
+    page_until(page, lambda: bool(item.evaluate(HIT)), "the entity to show")
+
+
+@pytest.mark.parametrize("name", ["a", "k003", "k510", "m", "o515"])
+@pytest.mark.parametrize("slug", KINDS)
+def test_full_tree_shows_entity(page: Page, places: LiveServer, slug: str, name: str) -> None:
+    """Check that "Full tree" shows a page's entity, marked, clear of the rows stuck above it and the bars.
+
+    It's a root, a child, a child past the first page, a node with two parents, under its first, or one in a later page
+    under a node in a later page.
+    """
+    remember(page, {BARS_KEY: True})
+    page.goto(f"{places.url}/{slug}-{name}")
+    hierarchy_column(page).get_by_role("link", name="Full tree").click()
+    expect(page).to_have_url(re.compile(rf"/tree/{slug}\?show=[^&]*#shown$"))
+    item = page.locator(".tree-current")
+    expect(item).to_have_text(f"{slug}-{name}")
+    expect_shown(page, item)
+    row = box(item)
+    assert row["y"] < page.evaluate("innerHeight") * 0.6
+
+
+@NO_JS
+@pytest.mark.parametrize("name", ["a", "k510", "o515"])
+def test_full_tree_without_javascript(page: Page, places: LiveServer, name: str) -> None:
+    """Check that "Full tree" shows the entity without JavaScript, and that its ancestors' toggles close them."""
+    page.goto(f"{places.url}/classes-{name}")
+    hierarchy_column(page).get_by_role("link", name="Full tree").click()
+    item = page.locator(".tree-current")
+    expect(item).to_have_text(f"classes-{name}")
+    expect(item).to_be_in_viewport()
+    if name == "a":
+        return
+    if name == "o515":  # an ancestor in a later page closes, in that page
+        tree_toggle(page, "classes-k505").click()
+        expect(tree_item(page, "classes-k505")).to_have_attribute("aria-expanded", "false")
+        expect(tree_item(page, "classes-k505")).to_be_in_viewport()
+    tree_toggle(page, "classes-a").click()
+    expect(tree_item(page, "classes-a")).to_have_attribute("aria-expanded", "false")
+    expect(page.locator(".tree-current")).to_have_count(0)
+    tree_toggle(page, "classes-a").click()
+    expect(tree_item(page, "classes-a")).to_have_attribute("aria-expanded", "true")
+
+
+def test_full_tree_deep(page: Page, deep: LiveServer) -> None:
+    """Check that an entity 30 levels down, its levels squashed, is in view, sideways too, in a narrow window."""
+    page.set_viewport_size(NARROW)
+    page.goto(f"{deep.url}/{DEEP_NAMES[-1]}")
+    hierarchy_column(page).get_by_role("link", name="Full tree").click()
+    item = page.locator(".tree-current")
+    expect_shown(page, item)
+    at = box(item)
+    assert at["x"] >= 0 and at["x"] + at["width"] <= NARROW["width"]
+
+
+def test_full_tree_ancestor_closed(page: Page, places: LiveServer) -> None:
+    """Check that closing the shown entity's ancestors in place is kept by a reload, and the entity's mark too."""
+    page.goto(f"{places.url}/_browl/tree/classes?show={urllib.parse.quote(EX + '/classes-m')}")
+    tree_toggle(page, "classes-a").click()
+    expect(tree_item(page, "classes-a")).to_have_attribute("aria-expanded", "false")
+    page.reload()
+    expect(tree_item(page, "classes-a")).to_have_attribute("aria-expanded", "false")
+    expect(page.locator(".tree-current")).to_have_count(0)
+    tree_toggle(page, "classes-z").click()  # its other parent
+    expect(page.locator(".tree-current")).to_have_text("classes-m")
+
+
+def expect_open_in_address(page: Page, names: Sequence[str]) -> None:
+    """Check that a tree page's address names these nodes open, in order."""
+    opens = [f"{EX}/{name}" for name in names]
+    page_until(page, lambda: query_of(page.url).get("open", []) == opens, f"{names} in the address")
+
+
+def test_tree_address_names_open_nodes(page: Page, trees: LiveServer) -> None:
+    """Check that the address names the nodes shown open, in tree order, as they open and close, in one history entry.
+
+    What else is in the entry's state stays.
+    """
+    page.goto(f"{trees.url}/Free")
+    page.goto(f"{trees.url}/_browl/tree/classes")
+    page.evaluate("history.replaceState({other: 1}, '')")
+    entries = page.evaluate("history.length")
+    for name, opens in [
+        ("Top", ["Top"]),
+        ("Right", ["Top", "Right"]),
+        ("Left", ["Top", "Left", "Right"]),
+        ("Right", ["Top", "Left"]),
+        ("Top", []),
+        ("Top", ["Top", "Left"]),  # Left is still open in it
+    ]:
+        tree_toggle(page, name).click()
+        expect_open_in_address(page, opens)
+    assert page.evaluate("history.length") == entries
+    assert page.evaluate("history.state.other") == 1
+    shown = tree_place(page, "t-1")
+    page.reload()
+    expect_tree_place(page, "t-1", shown)
+    page.go_back()
+    expect(page).to_have_url(f"{trees.url}/Free")
+
+
+def test_sole_root_closed_in_address(page: Page, trees: LiveServer) -> None:
+    """Check that a lone root closed in place is named in the address's `closed=`, and once open, isn't."""
+    page.goto(f"{trees.url}{PROPERTY_TREE}")
+    root = tree_item(page, f"{EX}/p")
+    tree_toggle(page, f"{EX}/p").click()
+    expect(page).to_have_url(re.compile(r"\?closed=[^&]*$"))
+    page.reload()
+    expect(root).to_have_attribute("aria-expanded", "false")
+    tree_toggle(page, f"{EX}/p").click()
+    expect(page).to_have_url(f"{trees.url}{PROPERTY_TREE}")
+
+
+def test_tree_links_follow_other_nodes(page: Page, trees: LiveServer) -> None:
+    """Check that a toggle's and a paging link's links name the nodes opened in place since, once pointed at."""
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
+    toggle, more = tree_toggle(page, "Left"), page.get_by_role("treeitem", name="Show the next 500")
+    tree_toggle(page, "Right").click()
+    expect(tree_item(page, "Right")).to_have_attribute("aria-expanded", "true")
+    toggle.hover()
+    opens = {"open": [f"{EX}/{name}" for name in ("Top", "Big", "Left", "Right")]}
+    assert query_of(toggle.get_attribute("href") or "") == opens
+    more.hover()
+    assert query_of(more.get_attribute("href") or "") == {
+        "open": [f"{EX}/{name}" for name in ("Top", "Big", "Right")],
+        "place": ["t-1-0-500"],
+    }
+
+
+@pytest.mark.parametrize("again", [False, True], ids=["as-browser-does", "loaded-again"])
+def test_tree_place_after_back(page: Page, trees: LiveServer, again: bool) -> None:
+    """Check that going back to a tree page shows the same nodes at the same place, though it's loaded again."""
+    if again:
+        never_kept(page)
+    page.goto(f"{trees.url}/_browl/tree/classes")
+    for name in ("Top", "Right", "Big"):
+        tree_toggle(page, name).click()
+        expect(tree_item(page, name)).to_have_attribute("aria-expanded", "true")
+    item = tree_item(page, "Kid 0310")
+    scroll_to(page, item, 433)
+    shown = tree_place(page, "t-1-0-310")
+    entries = page.evaluate("history.length")
+    mark(page)
+    item.click()
+    expect(page).to_have_url(f"{trees.url}/kid310")
+    page.go_back()
+    expect(item).to_be_in_viewport()
+    assert not (again and marked(page))
+    expect_tree_place(page, "t-1-0-310", shown)
+    assert page.evaluate("history.length") == entries + 1
+
+
+@pytest.mark.parametrize("bars", [False, True], ids=["counts", "bars"])
+def test_tree_place_after_reload(page: Page, deep: LiveServer, bars: bool) -> None:
+    """Check that a reload keeps a deep tree's nodes open, and its place, both down and sideways."""
+    if bars:
+        remember(page, {BARS_KEY: True})
+    page.set_viewport_size({"width": 400, "height": 700})
+    page.goto(f"{deep.url}/_browl/tree/classes?{open_query(*DEEP_NAMES[:-1])}")
+    tree_item(page, DEEP_NAMES[-1]).focus()
+    page.keyboard.press("ArrowRight")
+    kid = tree_item(page, "k40")
+    expect(kid).to_be_visible()
+    scroll_to(page, kid, 500)
+    page.evaluate("window.scrollBy({left: 150, behavior: 'instant'})")
+    item = kid.get_attribute("id") or ""
+    shown = tree_place(page, item)
+    assert page.evaluate("scrollX") > 0
+    for _ in range(2):
+        page.reload()
+        expect_tree_place(page, item, shown)
+
+
+@pytest.mark.parametrize("how", ["back", "reload"])
+def test_tree_place_in_added_page(page: Page, trees: LiveServer, how: str) -> None:
+    """Check that a place in a page of children added in place is kept, though the pages before it aren't."""
+    never_kept(page)
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
+    page.get_by_role("treeitem", name="Show the next 500").click()
+    item = tree_item(page, "Kid 0700")
+    expect(item).to_be_visible()
+    scroll_to(page, item, 300)
+    shown = tree_place(page, "t-1-0-700")
+    if how == "back":
+        item.click()
+        expect(page).to_have_url(f"{trees.url}/kid700")
+        page.go_back()
+    else:
+        page.reload()
+    expect(item).to_be_in_viewport()
+    assert query_of(page.url)["place"][0].startswith("t-1-0-")
+    expect(tree_item(page, "Kid 0499")).to_have_count(0)
+    found = page.evaluate(TREE_PLACE, "t-1-0-700")
+    assert found["top"] == pytest.approx(shown["top"], abs=1.5)
+    # Back at the first page, the address no longer gives a place.
+    page.get_by_role("treeitem", name="Show the first 500").click()
+    expect(tree_item(page, "Kid 0499")).to_be_visible()
+    assert "place" not in query_of(page.url)
+
+
+def test_tree_place_in_nested_pages(page: Page, places: LiveServer) -> None:
+    """Check that a place in a later page of a list in a later page of another is kept by a reload."""
+    page.goto(f"{places.url}/_browl/tree/classes?{open_query('classes-a')}")
+    more = page.get_by_role("treeitem", name="Show the remaining 20")
+    more.click()
+    for name, child in [("classes-k505", "classes-m"), ("classes-m", "classes-o000")]:
+        tree_toggle(page, name).click()
+        expect(tree_item(page, child)).to_be_visible()
+    more.click()
+    item = tree_item(page, "classes-o510")
+    expect(item).to_be_visible()
+    scroll_to(page, item, 400)
+    at = item.get_attribute("id") or ""
+    shown = tree_place(page, at)
+    page.reload()
+    expect(item).to_be_in_viewport()
+    assert page.evaluate(TREE_PLACE, at)["top"] == pytest.approx(shown["top"], abs=1.5)
+
+
+def test_tree_place_not_on_new_visit(page: Page, trees: LiveServer) -> None:
+    """Check that a link to a tree page left at some place opens it afresh, at its top."""
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
+    scroll_to(page, tree_item(page, "Kid 0310"), 300)
+    tree_place(page, "t-1-0-310")
+    page.locator(".site-nav").get_by_role("link", name="Classes", exact=True).click()
+    expect(page).to_have_url(f"{trees.url}/_browl/tree/classes")
+    expect(tree_item(page, "Top")).to_have_attribute("aria-expanded", "false")
+    assert page.evaluate("scrollY") == 0
+
+
+def test_tree_address_bounded(page: Page, places: LiveServer) -> None:
+    """Check that an address is no longer than proxies take, and keeps the nodes at the place first, over the others."""
+    page.goto(f"{places.url}/_browl/tree/classes")
+    toggles = ".tree > li > .tree-row > .tree-toggle"
+    page.evaluate(f"""() => [...document.querySelectorAll('{toggles}')]
+        .filter((each) => each.textContent.includes(" n")).forEach((each) => each.click())""")
+    last = tree_item(page, f"c{LONG_NODES - 1:03}")
+    expect(page.locator('.tree [aria-expanded="true"]')).to_have_count(LONG_NODES)
+    scroll_to(page, last, 400)
+    at = last.get_attribute("id") or ""
+    shown = tree_place(page, at)
+    assert 7_000 < len(page.url) <= 7_500
+    assert query_of(page.url)["open"][-1].endswith(f"{LONG_NODES - 1:03}")
+    page.reload()
+    expect(last).to_be_in_viewport()
+    assert page.evaluate(TREE_PLACE, at)["top"] == pytest.approx(shown["top"], abs=1.5)
+    assert page.locator('.tree [aria-expanded="true"]').count() == len(query_of(page.url)["open"])
+
+
+@pytest.fixture(scope="session")
+def many_open(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
+    """Return a live server with `MAX_OPEN` + 5 root classes, each with a child."""
+    names = [f"{EX}/{letter}{n:03}" for n in range(MAX_OPEN + 5) for letter in "ab"]
+    edges = [(child, SUB_CLASS, parent) for parent, child in itertools.batched(names, 2)]
+
+    def serve(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
+        server = live_server(make_app())
+        stage = derived_stage([(name, EntityType.CLASS) for name in names], edges=edges)
+        server.app.state.jobs.register(JobStage.PRE_CACHING, stage)
+        server.call(server.app.state.jobs.start())
+        server.call(server.app.state.jobs.wait())
+        return server
+
+    return shared_server(serve)
+
+
+def test_tree_address_most_open(page: Page, many_open: LiveServer) -> None:
+    """Check that an address names at most `MAX_OPEN` nodes."""
+    page.goto(f"{many_open.url}/_browl/tree/classes")
+    page.evaluate("() => document.querySelectorAll('.tree-toggle').forEach((each) => each.click())")
+    expect(page.locator('.tree [aria-expanded="true"]')).to_have_count(MAX_OPEN + 5)
+    page_until(page, lambda: len(query_of(page.url)["open"]) == MAX_OPEN, "the address to name the most nodes")
 
 
 # The search box (P-20, U-10, U-17, DESIGN.md §2.9 "Search")
@@ -10493,6 +10888,14 @@ def open_lone_root_tree(page: Page, serve: Callable[[FastAPI], OwnServer], monke
     server = serve_trees(serve)
     page.goto(f"{server.url}{PROPERTY_TREE}")
     expect(tree_item(page, f"{EX}/q")).to_be_visible()
+
+
+@scans("tree, entity shown")
+def open_shown(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the classes' tree page as "Full tree" does, an entity marked in it."""
+    page.goto(f"{serve_trees(serve).url}/Bottom")
+    hierarchy_column(page).get_by_role("link", name="Full tree").click()
+    expect_shown(page, page.locator(".tree-current"))
 
 
 @scans("column, levels squashed")
