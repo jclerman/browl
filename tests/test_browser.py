@@ -8563,7 +8563,7 @@ def test_tree_address_most_open(page: Page, many_open: LiveServer) -> None:
     page.goto(f"{many_open.url}/_browl/tree/classes?{open_query(*(f'a{n:03}' for n in range(MAX_OPEN)))}")
     for n in range(MAX_OPEN, MAX_OPEN + 5):
         tree_toggle(page, f"{EX}/a{n:03}").click()
-    expect(page.locator('.tree [aria-expanded="true"]')).to_have_count(MAX_OPEN + 5)
+        expect(page.locator('.tree [aria-expanded="true"]')).to_have_count(n + 1)  # so the next is scrolled into view
     page_until(page, lambda: len(query_of(page.url)["open"]) == MAX_OPEN, "the address to name the most nodes")
     assert query_of(page.url)["open"][-1] == f"{EX}/a{MAX_OPEN + 4:03}"  # in the window, so kept over earlier ones
 
