@@ -141,8 +141,8 @@ class Column(html.parser.HTMLParser):
         parent = self._open[-1][1].get("class") if self._open else None
         if parent == "hierarchy-section":
             self.sections[-1].parts.append(at.get("class") or tag)
-        if (tag == "h2" and parent == "hierarchy-head") or (tag == "p" and parent == "hierarchy-section"):
-            self._text = []
+            if tag in ("h2", "p"):
+                self._text = []
         elif tag == "a" and self._open and self._open[-1][0] == "h2":
             self.sections[-1].href = at.get("href") or ""
             self.sections[-1].heading = "".join(self._text or [])
@@ -174,7 +174,7 @@ class Column(html.parser.HTMLParser):
             self._text.append(data)
 
 
-SECTION_PARTS = (["hierarchy-head", "hierarchy-box"], ["hierarchy-head", "hierarchy-box", "note"])
+SECTION_PARTS = (["h2", "hierarchy-box"], ["h2", "hierarchy-box", "note"])
 """A column's section's children: its heading, its tree's box, and its note, if it has one, below the box."""
 
 
@@ -353,14 +353,6 @@ def test_lone_root_no_default(client: TestClient) -> None:
     for text in (found.html, fragment.text):
         assert "data-default-open" not in text
         assert "closed=" not in text
-
-
-def test_counts_controls(client: TestClient) -> None:
-    """Check that the column has the counts' controls, unless its hierarchy has no counts, its nodes being all flat."""
-    for path, shown in (("/Left", True), ("/_browl/iri?iri=http%3A%2F%2Fexample.org%2Fnote3", False)):
-        html = column(client, path).html
-        for part in ('id="tree-counts-shown"', 'id="tree-scale"'):
-            assert html.count(part) == shown, (path, part)
 
 
 def test_punned(app: FastAPI) -> None:
@@ -839,7 +831,7 @@ def test_individual_self_typed(app: FastAPI, monkeypatch: pytest.MonkeyPatch) ->
     assert found.headings == [("Local hierarchy", "/_browl/tree/classes")]
     assert shown(found) == [(0, "Top"), (1, "Right"), (2, "ind"), (2, "Show its sibling (1)")]
     assert found.notes == [SELF_TYPED]
-    assert found.sections[0].parts == ["hierarchy-head", "hierarchy-box", "note"]  # below the tree's box, not in it
+    assert found.sections[0].parts == ["h2", "hierarchy-box", "note"]  # below the tree's box, not in it
 
 
 def test_individual_self_typed_other_hierarchy(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:

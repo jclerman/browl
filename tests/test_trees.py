@@ -123,7 +123,8 @@ class Tree(html.parser.HTMLParser):
         self._groups: list[bool] = []  # each open group: hidden?
         self._toggle: tuple[str, str | None] | None = None
         self._text: list[str] | None = None
-        self._counts: Item | None = None  # while in the counts' text for screen readers
+        self._counts: Item | None = None  # while in its counts in full, its description
+        self._counts_depth = 0  # the spans open in them
         self._counts_text: list[str] = []
         self.feed(page)
 
@@ -150,6 +151,8 @@ class Tree(html.parser.HTMLParser):
         elif tag == "span" and self.items and at.get("id") == f"{self.items[-1].id}-n":  # its item's description
             self._counts = self.items[-1]
             self._counts_text = []
+        if tag == "span" and self._counts is not None:
+            self._counts_depth += 1
 
     def handle_endtag(self, tag: str) -> None:
         """End an item, a group or counts."""
@@ -159,8 +162,10 @@ class Tree(html.parser.HTMLParser):
             self.items[-1].text = " ".join("".join(self._text).split())
             self._text = None
         elif tag == "span" and self._counts is not None:
-            self._counts.counts = " ".join("".join(self._counts_text).split())
-            self._counts = None
+            self._counts_depth -= 1
+            if not self._counts_depth:
+                self._counts.counts = " ".join("".join(self._counts_text).split())
+                self._counts = None
 
     def handle_data(self, data: str) -> None:
         """Collect an item's text, or its counts'."""
@@ -237,16 +242,14 @@ def test_roots(client: TestClient) -> None:
     assert query(top.load or "") == [("node", ex("Top")), ("at", "t-1")]  # no open nodes above it
 
 
-def test_counts_scaled_to_most(client: TestClient) -> None:
-    """Check that the tree alone gives the most descendants, which each count's bar follows from, fragments' too."""
+def test_bars_scaled_to_most(client: TestClient) -> None:
+    """Check that the tree alone gives the root of the most descendants, for the bars, and each count its own root."""
     page = client.get(TREE).text
-    assert "--descendants-most: 1257; --descendants-most-log: 7.137; --descendants-chars: 5" in page
-    assert 'title="3 children">3</span>' in page
-    assert re.search(r'title="1,257 descendants"\s+style="--count: 1257; --count-log: 7.137">1,257</span>', page)
+    assert 'style="--most-root: 35.45"' in page  # 1,257's
+    assert 'style="--count-root: 35.45"' in page
     fragment = fetch(client, [("node", ex("Bottom")), ("at", "t-1-1-1")]).text
-    assert "--descendants-most" not in fragment
-    item = tree(client, opened("Top", "Left")).item("Bottom")
-    assert item.counts == "1 child · 1 descendant"
+    assert "--most-root" not in fragment
+    assert tree(client, opened("Top", "Left")).item("Bottom").counts == "1 child · 1 descendant"
 
 
 def test_most_descendants(client: TestClient) -> None:
@@ -259,11 +262,11 @@ def test_most_descendants(client: TestClient) -> None:
         assert most_descendants(connection, EntityType.CLASS) == 1257
 
 
-def test_flat_tree_no_columns(client: TestClient) -> None:
-    """Check that a tree whose nodes have no children has no headings, scale or divider, having no counts."""
+def test_flat_tree_no_bars(client: TestClient) -> None:
+    """Check that a tree whose nodes have no children, and so no counts, has no bars' switch or handle."""
     for slug, shown in (("classes", True), ("annotation-properties", False), ("data-properties", False)):
         page = client.get(f"/_browl/tree/{slug}").text
-        for part in ("tree-headings", "tree-scale", "tree-divider"):
+        for part in ('id="tree-bars"', "tree-bars-handle"):
             assert (part in page) == shown, (slug, part)
 
 
@@ -653,7 +656,7 @@ def test_deprecated_struck_through(app: FastAPI) -> None:
     assert f"<bdi>A</bdi> ≡ {STRUCK.format('B')}</a>" in text
     assert re.search(rf'href="/c"[^>]*>{re.escape(STRUCK.format("C"))}</a>\s*<span class="tree-counts"', text)
     assert f'<span class="tree-toggle-verb">Close</span> {STRUCK.format("C")}</span>' in text  # the toggle
-    assert re.search(r'id="t-1-n">1 child ·\s+1 descendant</span>', text)
+    assert Tree(text).item("C (deprecated)").counts == "1 child · 1 descendant"
     assert re.search(r'href="/d"[^>]*><bdi>D</bdi></a>', text)
     assert text.count("(deprecated)") == 3
     assert [(root["iri"], root["deprecated"]) for root in roots] == [(ex("a"), False), (ex("c"), True)]

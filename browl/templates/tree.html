@@ -1,29 +1,30 @@
 {% extends "base.html" %}
-{% from "tree_controls.html" import bars_control %}
-{% from "tree_nodes.html" import tree_list %}
+{% from "tree_nodes.html" import tree_items %}
 {% block title %}{{ name }}{% endblock %}
+{% block scripts %}
+  <script src="{{ static_url('tree-bars.js') }}"></script>
+{% endblock %}
 {% block content %}
-{# A hierarchy's tree page (`browl.trees`, DESIGN.md §2.13). The counts' columns have headings, for the eye alone, as
-   each node's description says what it counts, and a divider that sets the names' width; the bars' scale can be chosen
-   (`tree_controls.html`). A tree whose nodes have no children has none of these. #}
+{# A hierarchy's tree page (`browl.trees`, DESIGN.md §2.13). Unless no node has children, so there are no counts, it has
+   a switch for the descendant counts' bars, and a handle that moves them, which `static/tree-bars.js` needs after the
+   tree (§2.9 "Bars"). #}
 <div class="tree-page">
   <div class="tree-head">
     <h1 id="tree-name">{{ name }}</h1>
     {% if most %}
-    {{ bars_control() }}
+    <label class="tree-bars-switch switch"><input type="checkbox" role="switch" id="tree-bars" autocomplete="off">
+      Bars</label>
     {% endif %}
   </div>
   {% if tree.page.total %}
-  <div class="tree-card">
-    <div class="tree-table{% if most %} tree-columns{% endif %}">
-      {% if most %}
-      <div class="tree-headings" aria-hidden="true"><span class="tree-counts"><span class="tree-children">Children</span>
-        {#- #}<span class="tree-descendants">Descendants</span></span></div>
-      <div class="tree-divider" role="separator" aria-orientation="vertical" aria-label="Names' width"
-        title="Drag to set the names' width; double-click to fit the names"></div>
-      {% endif %}
-      {{ tree_list(tree, "tree-name", most) }}
-    </div>
+  <div class="tree-area">
+    <ul class="tree" role="tree" aria-labelledby="tree-name" style="--most-root: {{ (most ** 0.5) | round(2) }}">
+      {{- tree_items(tree) }}
+    </ul>
+    {% if most %}
+    <div class="tree-bars-handle" role="separator" aria-orientation="vertical" aria-label="Bars' position"
+      title="Drag to move the bars; double-click to put them back"></div>
+    {% endif %}
   </div>
   {% else %}
   <p class="note">None.</p>

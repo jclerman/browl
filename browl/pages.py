@@ -7,7 +7,6 @@ Pages read whole-ontology data only from the derived database (N-4), through `re
 """
 
 import logging
-import math
 import re
 import sqlite3
 import urllib.parse
@@ -270,16 +269,6 @@ def isolate(text: str) -> str:
     return f"\u2068{text}\u2069"
 
 
-def log_weight(count: int) -> float:
-    """Return a count's weight on a log scale: 0 for 0, and defined for every count.
-
-    Examples:
-        >>> log_weight(0), log_weight(1), log_weight(24_664)
-        (0.0, 0.693, 10.113)
-    """
-    return round(math.log1p(count), 3)
-
-
 def join_link(root: str, path: str, fragment: str | None = None) -> str:
     """Return a root-relative link to a path from the app's root (`link_root`), with a fragment if given."""
     return f"{root}{path}" if fragment is None else f"{root}{path}#{fragment}"
@@ -447,7 +436,6 @@ templates = Jinja2Templates(
     context_processors=[frame_context],
 )
 templates.env.filters["isolate"] = isolate
-templates.env.filters["log_weight"] = log_weight
 templates.env.filters["cut_text"] = cut_text
 templates.env.filters["visible_iri"] = visible_iri
 templates.env.tests["linkable_web_iri"] = is_linkable_web_iri

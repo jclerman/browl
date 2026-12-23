@@ -2,30 +2,20 @@
    individual's types' tree, each in a section of its own: headed "Local hierarchy", then a link to its tree page, the
    tree in a box that scrolls it, so nothing scrolls under the heading, and the tree's note, if it has one, below the
    box. The box is sized from the entity's depth, and isn't a tab stop, which Firefox would make it, as the keys move
-   through the tree, scrolling it. The control on its left folds it (`browl.css`). Under the first heading, if any of
-   its hierarchies has counts, are the controls of them all: a switch that hides them, read by the stylesheet, so it
-   works without JS, and the bars' scale. #}
-{% from "tree_controls.html" import bars_control %}
-{% from "tree_nodes.html" import tree_list %}
+   through the tree, scrolling it. The control on its left folds it (`browl.css`). #}
+{% from "tree_nodes.html" import tree_items %}
 
 {% macro hierarchy_column(column) -%}
 <nav class="hierarchy-column" id="hierarchy-column" aria-label="Hierarchy">
   {%- for each in column %}
   <div class="hierarchy-section" style="--entity-depth: {{ each.depth }}">
-    <div class="hierarchy-head">
-      <h2><span id="{{ each.id }}-h">{{ each.heading }}</span><a class="hierarchy-full" href="{{ each.href }}">Full
-        tree</a></h2>
-      {%- if loop.first and column | map(attribute="most") | max %}
-      <div class="hierarchy-controls">
-        <label class="switch"><input type="checkbox" role="switch" id="tree-counts-shown" checked autocomplete="off">
-          Counts</label>
-        {{ bars_control() }}
-      </div>
-      {%- endif %}
-    </div>
+    <h2><span id="{{ each.id }}-h">{{ each.heading }}</span><a class="hierarchy-full" href="{{ each.href }}">Full
+      tree</a></h2>
     <div class="hierarchy-box">
       <div class="hierarchy-scroller" tabindex="-1">
-        {{ tree_list(each.roots, each.id ~ "-h", each.most) }}
+        <ul class="tree" role="tree" aria-labelledby="{{ each.id }}-h">
+          {{- tree_items(each.roots) }}
+        </ul>
       </div>
     </div>
     {%- if each.note is not none %}

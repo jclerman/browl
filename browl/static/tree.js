@@ -94,25 +94,17 @@
         continue;
       }
       const shown = scroller.getBoundingClientRect();
-      const at = current.previousElementSibling.getBoundingClientRect(); // its line's start: its toggle, or its room
+      const at = current.parentElement.getBoundingClientRect(); // its line, from its toggle
       if (at.bottom > shown.top + scroller.clientHeight) {
         const below = Math.max(scroller.clientHeight / 3, parseFloat(getComputedStyle(current).scrollMarginTop));
         scroller.scrollTop += at.top - shown.top - below;
       }
-      showSideways(scroller, current);
-    }
-  }
-
-  // Scroll a tree's box sideways only as far as its entity's name needs, clear of its counts, which stay at the right
-  // edge, if they're shown, so the levels above keep as much of theirs as they can.
-  function showSideways(scroller, current) {
-    scroller.scrollLeft = 0;
-    const left = scroller.getBoundingClientRect().left;
-    const counts = current.parentElement.querySelector(":scope > .tree-counts");
-    const shownCounts = counts?.getClientRects()[0]; // none if they're hidden
-    const over = current.getBoundingClientRect().right - (shownCounts?.left ?? left + scroller.clientWidth);
-    if (over > 0) {
-      scroller.scrollLeft = Math.min(over, current.previousElementSibling.getBoundingClientRect().left - left);
+      // Sideways, only as far as its name needs, so the levels above keep as much of theirs as they can.
+      const name = current.getBoundingClientRect();
+      const over = name.right - (shown.left + scroller.clientWidth);
+      if (over > 0) {
+        scroller.scrollLeft += Math.min(over, at.left - shown.left);
+      }
     }
   }
 
@@ -406,14 +398,6 @@
     }
   });
 
-  // The names have more room, or less, once the column's counts are hidden or shown (`static/tree-columns.js`),
-  // whether by its switch or from another tab. Down, the trees stay where they are.
-  new MutationObserver(() => {
-    for (const current of document.querySelectorAll(`.hierarchy-scroller ${ITEM}[aria-current="page"]`)) {
-      showSideways(current.closest(".hierarchy-scroller"), current);
-    }
-  }).observe(document.documentElement, { attributeFilter: ["data-hierarchy-counts"] });
-
   // The item focused, e.g. by a click, is the roving one. A toggle a click focuses passes the focus to its item, so
   // the keys work. A tree the page gained later, e.g. through the hash-IRI script, is set up once focus first enters
   // it, which may be on a toggle, before the first item.
@@ -480,6 +464,19 @@
     event.preventDefault();
     if (to) {
       focusItem(to);
+    }
+  });
+
+  // The full counts shown when a node's are pointed at end within its row, and in the hierarchy column, its tree's box:
+  // past them, they're moved left, over the name.
+  document.addEventListener("pointerover", (event) => {
+    const full = event.target.closest?.(".tree-counts")?.querySelector(".tree-full");
+    if (full) {
+      const scroller = full.closest(".hierarchy-scroller");
+      const edge = scroller ? scroller.getBoundingClientRect().left + scroller.clientWidth : Infinity;
+      const end = Math.min(edge, full.closest(".tree-row").getBoundingClientRect().right);
+      full.style.marginLeft = "";
+      full.style.marginLeft = `${Math.min(0, end - full.getBoundingClientRect().right)}px`;
     }
   });
 

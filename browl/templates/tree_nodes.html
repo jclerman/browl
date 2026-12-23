@@ -3,30 +3,25 @@
 
 {% from "links.html" import link_name, undeclared_badge %}
 
-{# A tree's list, given its roots (`ShownList`), the id of the element that names it, and the most descendants a node of
-   its hierarchy has, which each count's bar is drawn against. As the list alone gives it, the nodes that fragments add
-   later have bars on the same scale. #}
-{% macro tree_list(list, labelled_by, most) -%}
-<ul class="tree" role="tree" aria-labelledby="{{ labelled_by }}" style="--descendants-most: {{ most }};
-  {#- #} --descendants-most-log: {{ most | log_weight }}; --descendants-chars: {{ "{:,}".format(most) | length }}">
-  {{- tree_items(list) }}
-</ul>
-{%- endmacro %}
-
 {% macro counted(count, one, many) -%}
 {{ "{:,}".format(count) }} {{ one if count == 1 else many }}
 {%- endmacro %}
 
-{# A node's counts: in words, for screen readers, as its item's description, and in columns, whose tooltips say what
-   they count. A bar's length, on either scale, follows from its count (`browl.css`). #}
+{% macro counts_line(children, descendants) -%}
+<span class="tree-children">{{ children }}</span> <span class="tree-dot">·</span> <span class="tree-descendants">
+{{- descendants }}</span>
+{%- endmacro %}
+
+{# A node's counts (DESIGN.md §2.9 "Counts"): abbreviated, for the eye alone, and in full, its item's description,
+   which `browl.css` shows in their place when they're pointed at. A bar's length follows from the square root of its
+   count, and the tree's of the most (`tree.html`), so the nodes that fragments add are on its scale. #}
 {% macro counts(node, id) -%}
-<span class="tree-counts"><span class="visually-hidden" id="{{ id }}">
-  {{- counted(node.children, "child", "children") }} · {{ counted(node.descendants, "descendant", "descendants") -}}
-  </span><span class="tree-children" aria-hidden="true" title="{{ counted(node.children, 'child', 'children') }}">
-  {{- "{:,}".format(node.children) }}</span><span class="tree-descendants tree-bar" aria-hidden="true"
-  title="{{ counted(node.descendants, 'descendant', 'descendants') }}"
-  {#- #} style="--count: {{ node.descendants }}; --count-log: {{ node.descendants | log_weight }}">
-  {{- "{:,}".format(node.descendants) }}</span></span>
+<span class="tree-counts" style="--count-root: {{ (node.descendants ** 0.5) | round(2) }}">
+  {#- #}<span class="tree-short" aria-hidden="true">
+  {{- counts_line(counted(node.children, "ch", "ch"), counted(node.descendants, "desc", "desc")) }}</span>
+  {#- #}<span class="tree-full" id="{{ id }}">
+  {{- counts_line(counted(node.children, "child", "children"), counted(node.descendants, "descendant", "descendants")) -}}
+  </span></span>
 {%- endmacro %}
 
 {# A name in a node's label, struck through if it's deprecated (`link_name`, U-46), followed by its CURIE if the node
@@ -86,8 +81,7 @@
      {%- if node.children or is_open %} aria-expanded="{{ 'true' if is_open else 'false' }}" aria-owns="{{ shown.id }}-g"
      {%- endif %}
      {%- if node.children %} aria-describedby="{{ shown.id }}-n"{% endif %}>{{ node_label(node) }}</a>
-  {%- if node.children %}{{ counts(node, shown.id ~ "-n") }}
-  {%- endif -%}
+  {%- if node.children %}{{ counts(node, shown.id ~ "-n") }}{% endif -%}
   </span>
   {%- if node.children or is_open %}
   <ul role="group" id="{{ shown.id }}-g"{% if is_open %} data-loaded{% else %} hidden{% endif %}>

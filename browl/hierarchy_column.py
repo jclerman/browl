@@ -21,7 +21,6 @@ from browl.hierarchy import (
     TreeNode,
     child_index,
     count_roots,
-    most_descendants,
     node_ids,
     page_offset,
     read_ancestors,
@@ -93,7 +92,6 @@ class ColumnTree:
         href: The link to its tree page, after the heading.
         id: The prefix of the tree's element ids; its heading's id is `{id}-h`.
         roots: The tree's roots, as shown.
-        most: The most descendants a node of the hierarchy has, which the counts' bars are drawn against.
         depth: The level the entity's node is drawn at, from 0 at the roots, which sizes the tree's box (`browl.css`).
         note: Under an individual's tree, `NO_NAMED_TYPE`, or `MORE_TYPES` if some of its types are left out; under
             a class's tree, `SELF_TYPED` if the IRI is also an individual of that class alone; else None.
@@ -104,7 +102,6 @@ class ColumnTree:
     href: str
     id: str
     roots: ShownList
-    most: int
     depth: int
     note: str | None = None
 
@@ -177,7 +174,6 @@ def read_column(
             tree_href(request, tree),
             id_prefix,
             roots,
-            most_descendants(connection, tree.hierarchy),
             _current_depth(roots),
             note,
         )

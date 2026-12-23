@@ -1,11 +1,12 @@
-// A divider that sets a width: the handle beside the hierarchy column (`entity-page.js`), and the one after a tree
-// page's names (`tree-columns.js`). Dragged, or moved by the left and right arrow keys; a double click goes back to the
-// default. The width is remembered across pages. Not deferred, as `entity-page.js` isn't.
+// A divider that sets a width: the handle beside the hierarchy column (`entity-page.js`), and the one a tree page's
+// bars start after (`tree-bars.js`). Dragged, or moved by the left and right arrow keys; a double click goes back to
+// the default. The width is remembered across pages. Not deferred, as those scripts aren't.
 (() => {
   "use strict";
   const STEP = 16; // px, for an arrow key
 
-  // Give a divider, already marked up as a separator, its behavior, once.
+  // Give a divider, already marked up as a separator, its behavior, once. Returns a function that updates its value to
+  // the width shown, for a change made without it.
   //   key: Where the width is remembered.
   //   width: Returns the width shown, in px; 0 if it isn't shown.
   //   bounds: Returns the least and the most width allowed, in px.
@@ -13,7 +14,7 @@
   //   resizing: The elements whose sizes change the width, or its bounds, without the divider.
   function divider(handle, { key, width, bounds, apply, resizing }) {
     if (handle.dataset.ready) {
-      return;
+      return undefined;
     }
     handle.dataset.ready = "true";
     handle.tabIndex = 0;
@@ -45,12 +46,13 @@
       apply(stored);
     }
     describe(stored ?? width());
-    const resized = new ResizeObserver(() => {
+    const update = () => {
       const shown = width();
       if (shown > 0) {
         describe(shown);
       }
-    });
+    };
+    const resized = new ResizeObserver(update);
     for (const element of resizing) {
       resized.observe(element);
     }
@@ -94,6 +96,7 @@
       describe(width());
       window.browl.remember(key, null);
     });
+    return update;
   }
 
   Object.assign(window.browl, { divider });
