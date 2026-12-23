@@ -243,12 +243,12 @@ def test_roots(client: TestClient) -> None:
 
 
 def test_bars_scaled_to_most(client: TestClient) -> None:
-    """Check that the tree alone gives the root of the most descendants, for the bars, and each count its own root."""
+    """Check that the tree alone gives the most descendants, for the bars, and each node its own count."""
     page = client.get(TREE).text
-    assert 'style="--most-root: 35.45"' in page  # 1,257's
-    assert 'style="--count-root: 35.45"' in page
+    assert 'style="--most: 1257"' in page  # 1,257's
+    assert 'style="--count: 1257"' in page
     fragment = fetch(client, [("node", ex("Bottom")), ("at", "t-1-1-1")]).text
-    assert "--most-root" not in fragment
+    assert "--most" not in fragment
     assert tree(client, opened("Top", "Left")).item("Bottom").counts == "1 child · 1 descendant"
 
 

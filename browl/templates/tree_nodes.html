@@ -13,10 +13,10 @@
 {%- endmacro %}
 
 {# A node's counts (DESIGN.md §2.9 "Counts"): abbreviated, for the eye alone, and in full, its item's description,
-   which `browl.css` shows in their place when they're pointed at. A bar's length follows from the square root of its
-   count, and the tree's of the most (`tree.html`), so the nodes that fragments add are on its scale. #}
+   which `browl.css` shows in their place when they're pointed at. A bar's length follows from its count and the
+   tree's most (`tree.html`), so the nodes that fragments add are on its scale. #}
 {% macro counts(node, id) -%}
-<span class="tree-counts" style="--count-root: {{ (node.descendants ** 0.5) | round(2) }}">
+<span class="tree-counts" style="--count: {{ node.descendants }}">
   {#- #}<span class="tree-short" aria-hidden="true">
   {{- counts_line(counted(node.children, "ch", "ch"), counted(node.descendants, "desc", "desc")) }}</span>
   {#- #}<span class="tree-full" id="{{ id }}">

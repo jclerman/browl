@@ -6842,6 +6842,11 @@ def bars_switch(page: Page) -> Locator:
     return page.get_by_role("switch", name="Bars")
 
 
+def bars_scale(page: Page, name: str) -> Locator:
+    """Return an option of a tree page's bars' scale."""
+    return page.get_by_role("group", name="Bars' scale").get_by_role("radio", name=name)
+
+
 def bars_handle(page: Page) -> Locator:
     """Return the handle that moves a tree page's bars."""
     return page.get_by_role("separator", name="Bars' position")
@@ -6950,7 +6955,8 @@ def test_tree_stuck_counts_whole(page: Page, deep: LiveServer) -> None:
 def test_tree_bars(page: Page, trees: LiveServer, scheme: ColorScheme) -> None:
     """Check that the switch, off at first, moves each descendant count onto its bar, all from one place.
 
-    A bar's length follows the square root of its share of the most, at least 2px, and neither changes as nodes open.
+    A bar's length is its share of the most, or on the log scale, of its log, at least 2px, and neither changes as nodes
+    open.
     The count stays muted, at 4.5:1 or better, on the bar.
     """
     page.emulate_media(color_scheme=scheme)
@@ -6958,10 +6964,15 @@ def test_tree_bars(page: Page, trees: LiveServer, scheme: ColorScheme) -> None:
     page.goto(f"{trees.url}/_browl/tree/classes")
     expect(bars_switch(page)).not_to_be_checked()
     expect(bars_handle(page)).to_be_hidden()
+    expect(page.locator(".tree-bars-scale")).to_be_hidden()
     top = tree_item(page, "Top")
     expect(counts_of(top)).to_have_text("3 ch · 1,257 desc", use_inner_text=True)
     bars_switch(page).check()
     expect(bars_handle(page)).to_be_visible()
+    expect(bars_scale(page, "Linear")).to_be_checked()
+    head = [box(page.locator(f".tree-head {part}")) for part in ("h1", ".tree-bars-switch", ".tree-bars-scale")]
+    middles = [each["y"] + each["height"] / 2 for each in head]
+    assert max(middles) - min(middles) <= 1  # in line
     start = bars_start(page)
     named = box(counts_of(top).locator(".tree-children"))
     rows = box(page.locator(".tree"))["x"] + 16
@@ -6973,7 +6984,10 @@ def test_tree_bars(page: Page, trees: LiveServer, scheme: ColorScheme) -> None:
         item = tree_item(page, name).first
         bar = bar_of(item)
         assert abs(bar["left"] - start) < 0.5, name
-        assert abs(bar["right"] - bar["left"] - max(2, math.sqrt(count / 1257) * LONGEST_BAR)) < 0.5, name
+        for scale, share in (("Log", math.log1p(count) / math.log1p(1257)), ("Linear", count / 1257)):
+            bars_scale(page, scale).check(force=True)  # the radio is visually hidden, under its label
+            bar = bar_of(item)
+            assert abs(bar["right"] - bar["left"] - max(2, share * LONGEST_BAR)) < 0.5, (name, scale)
         descendants = counts_of(item).locator(".tree-descendants")
         at, children = box(descendants), box(counts_of(item).locator(".tree-children"))
         assert abs(at["x"] - (rows + start)) < 0.5
@@ -6996,19 +7010,24 @@ def test_tree_bars(page: Page, trees: LiveServer, scheme: ColorScheme) -> None:
 
 
 def test_tree_bars_remembered(page: Page, trees: LiveServer) -> None:
-    """Check that the bars and their place are remembered, set before the body is parsed, and follow another tab's."""
+    """Check that the bars, scale and place are remembered, set before the body is parsed, and follow another tab's."""
     page.set_viewport_size(WIDE)
     page.goto(f"{trees.url}/_browl/tree/classes")
     bars_switch(page).check()
+    bars_scale(page, "Linear").focus()
+    page.keyboard.press("ArrowRight")
+    expect(bars_scale(page, "Log")).to_be_checked()
     drag(page, bars_handle(page), 100)
     start = bars_start(page)
     page.add_init_script(
         "new MutationObserver((changes, observer) => { if (document.body) { const root = document.documentElement;"
-        " window.atBody = [root.hasAttribute('data-tree-bars'), root.style.getPropertyValue('--tree-bars-start')];"
+        " window.atBody = [root.hasAttribute('data-tree-bars'), root.dataset.treeBarsScale,"
+        " root.style.getPropertyValue('--tree-bars-start')];"
         " observer.disconnect(); } }).observe(document, { childList: true, subtree: true });"
     )
     page.goto(f"{trees.url}{PROPERTY_TREE}")
-    assert page.evaluate("window.atBody") == [True, f"{round(start)}px"]
+    assert page.evaluate("window.atBody") == [True, "log", f"{round(start)}px"]
+    expect(bars_scale(page, "Log")).to_be_checked()
     expect(bars_switch(page)).to_be_checked()
     page.goto(f"{trees.url}/_browl/tree/classes")
     assert abs(bars_start(page) - start) <= 1
@@ -7017,6 +7036,8 @@ def test_tree_bars_remembered(page: Page, trees: LiveServer) -> None:
     other.set_viewport_size(WIDE)
     bars_handle(other).press("ArrowRight")
     expect(bars_handle(page)).to_have_attribute("aria-valuenow", str(round(start) + 16))
+    bars_scale(other, "Linear").check(force=True)
+    expect(bars_scale(page, "Linear")).to_be_checked()
     bars_switch(other).uncheck()
     expect(bars_switch(page)).not_to_be_checked()
     expect(bars_handle(page)).to_be_hidden()
@@ -7038,22 +7059,24 @@ def test_tree_bars_placed_as_parsed(page: Page, trees: LiveServer) -> None:
 def test_tree_bars_handle(page: Page, trees: LiveServer) -> None:
     """Check that the handle moves the bars by mouse and keys, within bounds, until a double click puts them back.
 
-    It's drawn only when it's pointed at or focused.
+    Its line is faint until it's pointed at or focused, but always drawn, so it can be found.
     """
     page.set_viewport_size(WIDE)
     page.goto(f"{trees.url}/_browl/tree/classes")
     bars_switch(page).check()
     handle, default = bars_handle(page), bars_start(page)
-    expect(handle).to_have_css("background-image", "none")
+    faint, accent = (re.compile(re.escape(token_color(page, name))) for name in ("border", "accent"))
+    page.mouse.move(0, 0)
+    expect(handle).to_have_css("background-image", faint)
     expect(handle).to_have_attribute("aria-valuenow", str(round(default)))
     bars_switch(page).focus()
-    for _ in range(2):  # past the tree
+    for _ in range(3):  # past the scale and the tree
         page.keyboard.press(tab_key(page))
     expect(handle).to_be_focused()
-    expect(handle).to_have_css("background-image", re.compile("gradient"))
+    expect(handle).to_have_css("background-image", accent)
     drag(page, handle, 120)
     assert abs(bars_start(page) - (default + 120)) <= 1
-    expect(handle).to_have_css("background-image", re.compile("gradient"))
+    expect(handle).to_have_css("background-image", accent)
     page.mouse.move(0, 0)
     handle.press("ArrowLeft")
     assert abs(bars_start(page) - (default + 104)) <= 1
@@ -7205,10 +7228,11 @@ def test_tree_highlighted_stuck_row_opaque(page: Page, trees: LiveServer) -> Non
 
 @NO_JS
 def test_tree_counts_without_javascript(page: Page, trees: LiveServer) -> None:
-    """Check that, without JavaScript, the counts are beside the names, and the switch and handle aren't shown."""
+    """Check that, without JavaScript, the counts are beside the names, and the bars' controls aren't shown."""
     page.goto(f"{trees.url}/_browl/tree/classes?{TREE_OPEN}")
     expect(counts_of(tree_item(page, "Top"))).to_have_text("3 ch · 1,257 desc", use_inner_text=True)
     expect(page.locator(".tree-bars-switch")).to_be_hidden()
+    expect(page.locator(".tree-bars-scale")).to_be_hidden()
     expect(page.locator(".tree-bars-handle")).to_be_hidden()
 
 
@@ -7224,6 +7248,7 @@ def test_tree_bars_printed(page: Page, trees: LiveServer) -> None:
     named, counted = box(top), box(counts_of(top, "full").locator(".tree-descendants"))
     assert counted["x"] - (named["x"] + named["width"]) < 150
     expect(page.locator(".tree-bars-switch")).to_be_hidden()
+    expect(page.locator(".tree-bars-scale")).to_be_hidden()
     expect(page.locator(".tree-bars-handle")).to_be_hidden()
 
 

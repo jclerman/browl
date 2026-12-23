@@ -1,9 +1,10 @@
-// A tree page's bars (DESIGN.md §2.9 "Bars"): the switch that shows them, off by default, and where they start. Both
-// are remembered, and set on <html>, which the stylesheet reads. Loaded in <head>, not deferred, so they're applied
+// A tree page's bars (DESIGN.md §2.9 "Bars"): the switch that shows them, off by default, their scale, linear by
+// default, and where they start. All are remembered, and set on <html>, which the stylesheet reads. Loaded in <head>, not deferred, so they're applied
 // before the page is first drawn.
 (() => {
   "use strict";
   const BARS_KEY = "browl.treeBars"; // only "true" shows them
+  const SCALE_KEY = "browl.treeBarsScale"; // only "log" isn't linear
   const START_KEY = "browl.treeBarsStart";
   const DEFAULT_MOST = 25; // rem, the furthest they start by default
   const TOP_ROWS = ["", '> [role="group"]:not([hidden]) > li '] // the first two levels'
@@ -62,7 +63,18 @@
     updateHandle?.();
   }
 
-  const restore = () => setBars(remembered(BARS_KEY) === "true");
+  function setScale(scale) {
+    root.dataset.treeBarsScale = scale;
+    const control = document.querySelector(`[name="tree-bars-scale"][value="${scale}"]`);
+    if (control) {
+      control.checked = true;
+    }
+  }
+
+  function restore() {
+    setScale(remembered(SCALE_KEY) === "log" ? "log" : "linear");
+    setBars(remembered(BARS_KEY) === "true");
+  }
 
   function setUpHandle() {
     const area = handle.parentElement;
@@ -82,7 +94,7 @@
   }
 
   restore();
-  onStale([BARS_KEY, START_KEY], restore);
+  onStale([BARS_KEY, SCALE_KEY, START_KEY], restore);
 
   // The switch and the tree come later. They're set up as they're parsed, before they're drawn.
   const parsed = new MutationObserver(() => {
@@ -100,6 +112,9 @@
     if (event.target.id === "tree-bars") {
       remember(BARS_KEY, String(event.target.checked));
       setBars(event.target.checked);
+    } else if (event.target.name === "tree-bars-scale") {
+      remember(SCALE_KEY, event.target.value);
+      setScale(event.target.value);
     }
   });
 

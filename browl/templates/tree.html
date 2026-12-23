@@ -6,7 +6,7 @@
 {% endblock %}
 {% block content %}
 {# A hierarchy's tree page (`browl.trees`, DESIGN.md §2.13). Unless no node has children, so there are no counts, it has
-   a switch for the descendant counts' bars, and a handle that moves them, which `static/tree-bars.js` needs after the
+   a switch for the descendant counts' bars, their scale, and a handle that moves them, which `static/tree-bars.js` needs after the
    tree (§2.9 "Bars"). #}
 <div class="tree-page">
   <div class="tree-head">
@@ -14,11 +14,18 @@
     {% if most %}
     <label class="tree-bars-switch switch"><input type="checkbox" role="switch" id="tree-bars" autocomplete="off">
       Bars</label>
+    <fieldset class="segmented tree-bars-scale">
+      <legend class="visually-hidden">Bars' scale</legend>
+      <label title="Linear scale: bars in proportion to the counts"><input type="radio" name="tree-bars-scale"
+        value="linear" class="visually-hidden" autocomplete="off" checked>Linear</label>
+      <label title="Log scale: compares counts across a wide range"><input type="radio" name="tree-bars-scale"
+        value="log" class="visually-hidden" autocomplete="off">Log</label>
+    </fieldset>
     {% endif %}
   </div>
   {% if tree.page.total %}
   <div class="tree-area">
-    <ul class="tree" role="tree" aria-labelledby="tree-name" style="--most-root: {{ (most ** 0.5) | round(2) }}">
+    <ul class="tree" role="tree" aria-labelledby="tree-name" style="--most: {{ most }}">
       {{- tree_items(tree) }}
     </ul>
     {% if most %}

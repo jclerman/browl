@@ -199,11 +199,11 @@ both, but only once under an ancestor they share. Equivalent classes appear as o
 children. The trees work from the keyboard: arrow keys move through them and open and close nodes.
 
 To see at a glance where the ontology's weight is, turn on **Bars**, beside the page's title. Each descendant count then
-moves onto a bar, drawn against the largest in the whole hierarchy. Bar lengths follow the square root of the counts, so
-smaller ones stay visible: a bar half as long stands for a quarter as many. To move the bars closer to the names or
-further away, drag the line that appears just left of them, or focus it and press the left and right arrow keys;
-double-click it to put them back. A long name fades out as it nears its bar: point at it to see it whole. Your browser
-remembers the switch and the bars' place.
+moves onto a bar, drawn against the largest in the whole hierarchy. Beside the switch, choose their scale: **Linear**
+shows true proportions, so where most of the ontology is, and **Log** makes smaller counts easier to compare. To move
+the bars closer to the names or further away, drag the faint line just left of them, or focus it and press the left and
+right arrow keys; double-click it to put them back. A long name fades out as it nears its bar: point at it to see it
+whole. Your browser remembers the switch, the scale and the bars' place.
 
 ![The class tree, with living thing, animal, pet, vertebrate and mammal open, each node with its counts of children and descendants](screenshots/tree.png)
 
