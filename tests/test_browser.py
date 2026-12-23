@@ -6982,6 +6982,15 @@ def test_tree_bars(page: Page, trees: LiveServer, scheme: ColorScheme) -> None:
         assert abs(at["y"] + at["height"] / 2 - children["y"] - children["height"] / 2) < 1  # on its line
         expect(descendants).to_have_css("color", token_color(page, "muted"))
         expect(item).to_have_accessible_description(re.compile("^[0-9,]+ child(ren)? [0-9,]+ descendants?$"))
+        places = page.evaluate(PLACES)
+        point_at(page, descendants)
+        expect(counts_of(item, "full")).to_have_css("opacity", "1")
+        for part, short in ((".tree-descendants", at), (".tree-children", children)):  # spelled out in place
+            full = box(counts_of(item, "full").locator(part))
+            assert abs(full["x"] - short["x"]) < 1, (name, part)
+            assert abs(full["y"] - short["y"]) < 1, (name, part)
+        assert page.evaluate(PLACES) == places
+        page.mouse.move(0, 0)
     assert contrast(painted(page, token_color(page, "muted")), painted(page, token_color(page, "tree-bar"))) >= 4.5
     page.goto(f"{trees.url}/Left")
     expect(counts_of(tree_item(hierarchy_column(page), "Top"))).to_have_text("3 ch · 1,257 desc", use_inner_text=True)
@@ -7068,17 +7077,27 @@ def test_tree_bars_handle(page: Page, trees: LiveServer) -> None:
 def test_tree_covered_name(page: Page, trees: LiveServer, how: str) -> None:
     """Check that a name under its bar fades out there, and shows whole, without the bar, when pointed at or focused.
 
-    A name that doesn't reach its bar leaves it alone.
+    So does a number of children, even if it only reaches under the bar once it's spelled out. A name that doesn't
+    reach its bar leaves it alone.
     """
     page.set_viewport_size(WIDE)
-    page.add_init_script(f"localStorage.setItem('{BARS_KEY}', 'true'); localStorage.setItem('{BARS_START_KEY}', '96');")
     page.goto(f"{trees.url}/_browl/tree/classes?{TREE_OPEN}")
+    rows = box(page.locator(".tree"))["x"] + 16
+    start = 96.0
+    if how == "children":
+        abbreviated = box(counts_of(tree_item(page, "Bottom").first).locator(".tree-children"))
+        start = abbreviated["x"] + abbreviated["width"] - rows + 2
+    page.evaluate(
+        "([bars, at, start]) => { localStorage.setItem(bars, 'true'); localStorage.setItem(at, start); }",
+        [BARS_KEY, BARS_START_KEY, str(start)],
+    )
+    page.reload()
     page.get_by_role("heading", level=1).click()
     for name, covered in (("Bottom", True), ("Top", False)):
         item = tree_item(page, name).first
         children = counts_of(item).locator(".tree-children")
-        reach = box(children)["x"] + box(children)["width"] - box(page.locator(".tree"))["x"] - 16
-        assert (reach > 96) == covered
+        widest = box(counts_of(item, "full" if how == "children" else "short").locator(".tree-children"))
+        assert (widest["x"] + widest["width"] - rows > start) == covered
         assert bar_of(item)["shown"]
         if covered:  # what's drawn past the fade is the row's surface and the count alone
             at = box(children)

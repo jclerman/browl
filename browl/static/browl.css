@@ -2727,6 +2727,21 @@ a.pager-arrow:focus-visible,
     padding-left: var(--sp-3); /* past the fade */
   }
 
+  /* Spelled out, the counts keep their places: the full ones aren't positioned, so that their row still places the
+     descendant count, and they take no width, so they move nothing. */
+  [data-tree-bars] .tree-area .tree-counts > * {
+    grid-area: 1 / 1;
+  }
+
+  [data-tree-bars] .tree-area .tree-counts:hover > .tree-full {
+    position: static;
+    width: 0;
+  }
+
+  [data-tree-bars] .tree-area .tree-full > .tree-children {
+    background: var(--row-layer);
+  }
+
   /* A deep node's toggle may be past the bars' start: it stays over them, to be seen and clicked. */
   [data-tree-bars] .tree-area .tree-toggle {
     position: relative;

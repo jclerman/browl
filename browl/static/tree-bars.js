@@ -103,12 +103,15 @@
   });
 
   // Mark a row pointed at, or focused, whose name or number of children reaches under its bar, which then gives way.
+  // The number is spelled out while it's pointed at, so it's measured so.
   function markCovered(event) {
     const row = shown() && event.target.closest?.(".tree-area .tree-row");
     const children = row && childrenOf(row);
     if (children) {
       const bar = row.querySelector(".tree-descendants").getBoundingClientRect().left;
-      row.toggleAttribute("data-covered", Math.max(right(nameOf(row)), right(children)) > bar);
+      const pointed = event.target.closest(".tree-children");
+      const shownChildren = pointed ? row.querySelector(".tree-full > .tree-children") : children;
+      row.toggleAttribute("data-covered", Math.max(right(nameOf(row)), right(shownChildren)) > bar);
     }
   }
   document.addEventListener("pointerover", markCovered);
