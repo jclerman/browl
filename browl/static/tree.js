@@ -8,7 +8,7 @@
   // The item of the entity the page is about, or shows; not by its class, which htmx sets late on what it swaps in.
   const CURRENT = `${ITEM}[aria-current]`;
 
-  // A node's li holds its row (its toggle, item and counts) and its group; a paging link's, its item alone.
+  // A node's li holds its row (its toggle, item and counts) and its group; a paging control's, its item alone.
   const liOf = (item) => item.closest("li");
   const groupOf = (item) => liOf(item).querySelector(':scope > [role="group"]');
   const toggleOf = (item) => item.parentElement.querySelector(`:scope > ${TOGGLE}`);
@@ -134,13 +134,16 @@
     window.scrollBy(Math.min(before, Math.max(0, over)), 0);
   }
 
-  // A node's toggle's hidden name says what it does: "Close <name>" while it's open, "Open <name>" while it's closed.
+  // A node's toggle's hidden name says what it does: "Close <name>" while it's open, "Open <name>" while it's closed; and
+  // so does a tree page's, a button, as it's sent.
   function setOpen(item, open) {
     groupOf(item).hidden = !open;
     item.setAttribute("aria-expanded", open ? "true" : "false");
     const toggle = toggleOf(item);
     toggle.querySelector(".tree-toggle-verb").textContent = open ? "Close" : "Open";
-    relink(toggle);
+    if (toggle.form) {
+      toggle.name = open ? "closed" : "open";
+    }
     keepPlace();
   }
 
@@ -402,7 +405,6 @@
   const PLACE = "treePlace"; // its key in `history.state`, and in `sessionStorage` as the page is left
   const SETTLED_MS = 200; // after the last scroll, as browsers limit how often an entry may change
   const RETRY_MS = 1000;
-  const TREE_LINKS = `.tree-page :is(${TOGGLE}, .tree-paging > ${ITEM})`; // the links to the tree itself
   const setting = (name) => Number(pageTree.dataset[name]); // the server's limits (`browl.trees`)
   const encoded = (params) => new URLSearchParams(params).toString();
   const isShown = (item) => item && !item.closest("[hidden]");
@@ -412,14 +414,8 @@
   let settling = 0; // the timer until the place is kept
   let followed = null; // the item whose link was last followed, until the reader does something else
 
-  // A node as the server names it in links.
-  const nodeOf = (toggle) => new URL(toggle.getAttribute("hx-get"), location.href).searchParams.get("node");
-
-  // The nodes shown open, in tree order, each once, but for those open by default, and those of these closed; as they'd
-  // be once a toggle, if given, is used, which closes its node wherever it's shown.
-  function openNodes(flip) {
-    const opening = flip && !isOpen(itemOfToggle(flip));
-    const closing = flip && !opening ? nodeOf(flip) : null;
+  // The nodes shown open, by IRI, in tree order, each once, but for those open by default, and those of these closed.
+  function openNodes() {
     const open = new Set();
     const closed = new Set();
     const walk = (list) => {
@@ -428,11 +424,9 @@
         if (!toggle) {
           continue;
         }
-        const byDefault = toggle.hasAttribute("data-default-open");
-        const wasOpen = isOpen(itemOfToggle(toggle));
-        const isNow = toggle === flip ? opening : wasOpen && (closing === null || nodeOf(toggle) !== closing);
-        if (isNow !== byDefault) {
-          (isNow ? open : closed).add(nodeOf(toggle));
+        const isNow = isOpen(itemOfToggle(toggle));
+        if (isNow !== toggle.hasAttribute("data-default-open")) {
+          (isNow ? open : closed).add(toggle.value);
         }
         if (isNow) {
           walk(groupOf(itemOfToggle(toggle)));
@@ -461,20 +455,18 @@
   // The `place=` that shows an item: the one there is if it does, so the address changes only as it needs to; else the
   // item's id, if it's past a first page. On a page near the limits, it's always the item's, whose lists then have room
   // before others (`browl.trees.MAX_SHOWN`).
-  function placeOf(id, chars) {
-    const rows = pageTree.querySelectorAll(ITEM).length;
-    const crowded = rows >= setting("maxShown") || rows * chars >= setting("maxLinkChars");
+  function placeOf(id) {
+    const crowded = pageTree.querySelectorAll(ITEM).length >= setting("maxShown");
     if (!crowded && shows(placed, id)) {
       return placed;
     }
     return crowded || indicesOf(id).some(pageOf) ? id : null;
   }
 
-  // The query and `place=` for the page as it is, or once a toggle is used (`flip`), that keep an item, or a paging
-  // link's page, given its `place`. The nodes that don't fit, by number or length, are left out: those above the item
-  // are kept first, then those in the window, and then the rest in tree order.
-  function address(item, { flip, place } = {}) {
-    const { open, closed } = openNodes(flip);
+  // The query's parameters and `place=` for the page as it is, that keep an item. The nodes that don't fit, by number or
+  // length, are left out: those above the item are kept first, then those in the window, and then the rest in tree order.
+  function address(item) {
+    const { open, closed } = openNodes();
     const first = [];
     for (let li = liOf(item); li; li = parentLi(li)) {
       first.unshift(li);
@@ -485,10 +477,10 @@
     if (pageTree.dataset.show) {
       rest.push(["show", pageTree.dataset.show]);
     }
-    const spare = encoded([...rest, ["place", place ?? item.id]]).length + 2;
+    const spare = encoded([...rest, ["place", item.id]]).length + 2;
     let room = setting("maxAddress") - (location.origin + location.pathname + location.hash).length - spare;
     const kept = new Set();
-    for (const node of new Set([...toggles.map(nodeOf).filter((node) => open.has(node)), ...open])) {
+    for (const node of new Set([...toggles.map((toggle) => toggle.value).filter((node) => open.has(node)), ...open])) {
       room -= encoded([["open", node]]).length + 1;
       if (room < 0 || kept.size === setting("maxOpen")) {
         break;
@@ -496,35 +488,23 @@
       kept.add(node);
     }
     const params = [...[...open].filter((node) => kept.has(node)).map((node) => ["open", node]), ...rest];
-    const to = place === undefined ? placeOf(item.id, encoded(params).length) : place;
+    const to = placeOf(item.id);
     if (pageTree.dataset.show && !kept.size && !closed.size && !to) {
       params.unshift(["open", ""]); // none open: alone, `show=` would open the nodes above its own
     }
     if (to) {
       params.push(["place", to]);
     }
-    return { query: encoded(params), place: to };
+    return { params, place: to };
   }
 
-  // A link to the tree itself (for a modifier-click, or a failed fetch) opens the page as it is now, but for what the
-  // link does: a toggle's opens or closes its node, and a paging link's shows its page.
-  function relink(link) {
-    if (!link.matches(TREE_LINKS)) {
-      return; // the hierarchy column's are to the nodes' pages
-    }
-    const url = new URL(link.href);
-    const change = link.matches(TOGGLE) ? { flip: link } : { place: url.searchParams.get("place") };
-    url.search = address(link.matches(TOGGLE) ? itemOfToggle(link) : link, change).query;
-    link.setAttribute("href", url.pathname + url.search + url.hash);
-  }
-
-  for (const name of ["pointerover", "focusin"]) {
-    document.addEventListener(name, (event) => {
-      const link = event.target.closest?.(TREE_LINKS);
-      if (link) {
-        relink(link);
-      }
-    });
+  // The page's form (`browl.trees.TreeForm`), which its buttons submit without htmx, names what the address does, but for
+  // `closed=`, as with the lone root closed, the only button opens it.
+  function fillForm(params) {
+    const inputs = params
+      .filter(([name]) => name !== "closed")
+      .map(([name, value]) => Object.assign(document.createElement("input"), { type: "hidden", name, value }));
+    document.querySelector(".tree-page > form").replaceChildren(...inputs);
   }
 
   // The first node's item, down from a height in the window that depends on its level, as rows are stuck above it.
@@ -532,7 +512,7 @@
     const from = edge(depth);
     for (let li = list.children[firstBelow(list, from)]; li; li = li.nextElementSibling) {
       if (li.getBoundingClientRect().top >= from - 1 && itemOf(li).id) {
-        return itemOf(li); // a link to a page of nodes has no id
+        return itemOf(li); // a paging control has no id
       }
       const group = li.querySelector(OPEN);
       const found = group && itemFrom(group, edge, depth + 1);
@@ -561,7 +541,8 @@
     settling = 0;
     const middle = window.innerHeight / 2;
     const main = followed ?? itemFrom(pageTree, () => middle) ?? lastItem();
-    const { query, place } = address(main);
+    const { params, place } = address(main);
+    const query = encoded(params);
     let item = main;
     if (!followed) {
       const { placeTop } = measure(pageTree);
@@ -580,6 +561,7 @@
       if (query === written) {
         history.replaceState(state, "");
       } else {
+        fillForm(params);
         history.replaceState(state, "", location.pathname + (query && `?${query}`) + location.hash);
         written = query;
         placed = place;
@@ -647,7 +629,7 @@
       document.addEventListener(name, act, { capture: true, passive: true });
     }
     settle();
-    written = address(document.getElementById(placed ?? "") ?? firstItem(pageTree)).query;
+    written = encoded(address(document.getElementById(placed ?? "") ?? firstItem(pageTree)).params);
     if (!kept) {
       history.replaceState({ ...history.state, [PLACE]: { entry: Date.now() } }, ""); // its place comes with a scroll
     }
@@ -773,7 +755,7 @@
         }
         break;
       default:
-        return; // Enter follows the link: the entity's page, or the next page of nodes
+        return; // Enter clicks the item: the entity's page, or the next page of nodes
     }
     event.preventDefault();
     if (to) {
@@ -906,12 +888,14 @@
   }
 
   // Children that couldn't be fetched (e.g. the site is loading, or the network failed) are left to the page that
-  // shows them.
+  // shows them: a tree page's own, from its form, which names the nodes above the button first.
   for (const name of ["htmx:responseError", "htmx:sendError"]) {
     document.addEventListener(name, (event) => {
       const link = toggleOfRequest(event) ?? moreOfRequest(event) ?? siblingsOfRequest(event);
-      if (link) {
-        relink(link);
+      if (link?.form) {
+        fillForm(address(link.matches(TOGGLE) ? itemOfToggle(link) : link).params);
+        link.form.requestSubmit(link);
+      } else if (link) {
         location.assign(link.href);
       }
     });

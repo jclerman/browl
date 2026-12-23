@@ -4882,7 +4882,10 @@ def test_tree_without_javascript(page: Page, trees: LiveServer) -> None:
     assert query_of(page.url) == {"open": [f"{EX}/Top", f"{EX}/Right"]}
     tree_toggle(page, "Top").click()
     expect(tree_item(page, "Left")).to_have_count(0)
-    assert query_of(page.url) == {}  # Right, open only inside Top, is closed too
+    assert query_of(page.url) == {"open": [f"{EX}/Top", f"{EX}/Right"], "closed": [f"{EX}/Top"]}
+    tree_toggle(page, "Top").click()
+    expect(tree_item(page, "Left")).to_be_visible()
+    assert query_of(page.url) == {"open": [f"{EX}/Top"]}  # Right, open only inside Top, was closed too
 
 
 def test_tree_show_more_in_place(page: Page, trees: LiveServer) -> None:
@@ -4929,19 +4932,6 @@ def test_tree_show_more_by_keyboard(page: Page, trees: LiveServer) -> None:
         page.keyboard.press("Enter")
     expect(tree_item(page, "Kid 0500")).to_be_focused()
     expect(page).to_have_url(url)
-
-
-def test_tree_show_more_modifier_click(page: Page, trees: LiveServer) -> None:
-    """Check that "Show more" clicked with a modifier key opens its page in a new tab, and leaves this one."""
-    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
-    with page.context.expect_page() as opened:
-        page.get_by_role("treeitem", name="Show the next 500").click(modifiers=["ControlOrMeta"])
-    opened.value.wait_for_load_state()
-    assert query_of(opened.value.url) == {
-        "open": [f"{EX}/Top", f"{EX}/Big"],
-        "place": ["t-1-0-500"],
-    }
-    expect(tree_item(page, "Kid 0500")).to_have_count(0)
 
 
 def test_tree_roots_show_more_in_place(page: Page, trees: LiveServer) -> None:
@@ -4997,62 +4987,51 @@ def test_tree_fragment_failure_loads_page(page: Page, trees: LiveServer, failure
     assert query_of(page.url) == {"open": [f"{EX}/Top"]}
 
 
-def test_tree_toggle_link_follows_state(page: Page, trees: LiveServer) -> None:
-    """Check that a toggle's link follows its node opened and closed in place, so a modifier-click matches it (C6)."""
+def form_inputs(page: Page) -> dict[str, list[str]]:
+    """Return the parameters a tree page's form names, which its buttons send without htmx, as `query_of` does."""
+    pairs = page.locator(".tree-page > form").evaluate("(form) => [...new FormData(form)]")
+    return query_of(f"?{urllib.parse.urlencode([tuple(pair) for pair in pairs])}")
+
+
+def test_tree_form_follows_page(page: Page, trees: LiveServer) -> None:
+    """Check that a tree page's form names what the address does as nodes open and close, and toggles what they do."""
     page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
-    toggle = tree_toggle(page, "Left")
-    tree_toggle(page, "Left").click()
-    expect(tree_item(page, "Left")).to_have_attribute("aria-expanded", "true")
-    assert query_of(toggle.get_attribute("href") or "") == {"open": [f"{EX}/Top", f"{EX}/Big"]}
-    assert (toggle.get_attribute("href") or "").endswith("#t-1-1")
-    with page.context.expect_page() as opened:
-        toggle.click(modifiers=["ControlOrMeta"])
-    opened.value.wait_for_load_state()
-    expect(opened.value.get_by_role("treeitem", name="Left", exact=True)).to_have_attribute("aria-expanded", "false")
-    tree_toggle(page, "Left").click()
-    expect(tree_item(page, "Left")).to_have_attribute("aria-expanded", "false")
-    assert query_of(toggle.get_attribute("href") or "") == {"open": [f"{EX}/Top", f"{EX}/Big", f"{EX}/Left"]}
-    tree_toggle(page, "Big").click()  # opened by the URL: its link opens it again once closed
-    expect(tree_item(page, "Big")).to_have_attribute("aria-expanded", "false")
-    assert query_of(tree_toggle(page, "Big").get_attribute("href") or "") == {"open": [f"{EX}/Top", f"{EX}/Big"]}
+    for name, sends, opens in [
+        ("Right", "closed", ["Top", "Big", "Right"]),
+        ("Left", "closed", ["Top", "Big", "Left", "Right"]),
+        ("Big", "open", ["Top", "Left", "Right"]),
+        ("Top", "open", []),
+    ]:
+        toggle = tree_toggle(page, name)
+        toggle.click()
+        expect(toggle).to_have_attribute("name", sends)
+        expect(toggle).to_have_attribute("value", f"{EX}/{name}")
+        expect_open_in_address(page, opens)
+        assert form_inputs(page) == query_of(page.url)
 
 
 PROPERTY_TREE = "/_browl/tree/object-properties"
 """The tree of object properties `p` > `q`, whose only root, `p`, is open by default (P-68)."""
 
 
-def test_sole_root_toggle_link_follows_state(page: Page, trees: LiveServer) -> None:
-    """Check that the lone root's toggle link names it in `closed=` while it's open, and not once closed in place."""
-    page.goto(f"{trees.url}{PROPERTY_TREE}")
-    root, toggle = tree_item(page, f"{EX}/p"), tree_toggle(page, f"{EX}/p")
-    expect(tree_item(page, f"{EX}/q")).to_be_visible()
-    assert query_of(toggle.get_attribute("href") or "") == {"closed": [f"{EX}/p"]}
-    toggle.click()
-    expect(root).to_have_attribute("aria-expanded", "false")
-    assert query_of(toggle.get_attribute("href") or "") == {}
-    toggle.click()
-    expect(root).to_have_attribute("aria-expanded", "true")
-    assert query_of(toggle.get_attribute("href") or "") == {"closed": [f"{EX}/p"]}
+def test_sole_root_toggled_in_place(page: Page, trees: LiveServer) -> None:
+    """Check that the lone root, closed by the URL, opens in place, and its toggle's `closed=` isn't in the form.
 
-
-def test_sole_root_opened_from_closed(page: Page, trees: LiveServer) -> None:
-    """Check that the lone root, closed by the URL and opened by fetching its children, gets its `closed=` link."""
+    There it would win over the toggle's `open=`.
+    """
     page.goto(f"{trees.url}{PROPERTY_TREE}?{urllib.parse.urlencode([('closed', f'{EX}/p')])}")
     root, toggle = tree_item(page, f"{EX}/p"), tree_toggle(page, f"{EX}/p")
     expect(root).to_have_attribute("aria-expanded", "false")
-    assert query_of(toggle.get_attribute("href") or "") == {}
-    with page.expect_response(re.compile(r"/_browl/tree/object-properties\?node=")):
+    for is_open, sends in (("true", "closed"), ("false", "open")):
         toggle.click()
-    expect(tree_item(page, f"{EX}/q")).to_be_visible()
-    assert query_of(toggle.get_attribute("href") or "") == {"closed": [f"{EX}/p"]}
-    toggle.click()
-    expect(root).to_have_attribute("aria-expanded", "false")
-    assert query_of(toggle.get_attribute("href") or "") == {}
+        expect(root).to_have_attribute("aria-expanded", is_open)
+        expect(toggle).to_have_attribute("name", sends)
+        assert form_inputs(page) == {}
 
 
 @NO_JS
 def test_sole_root_without_javascript(page: Page, trees: LiveServer) -> None:
-    """Check that, without JavaScript, the lone root's toggle closes it by `closed=`, and opens it at the plain URL."""
+    """Check that, without JavaScript, the lone root's toggle closes it by `closed=`, and opens it again."""
     page.goto(f"{trees.url}{PROPERTY_TREE}")
     expect(tree_item(page, f"{EX}/q")).to_be_visible()
     tree_toggle(page, f"{EX}/p").click()
@@ -5060,17 +5039,19 @@ def test_sole_root_without_javascript(page: Page, trees: LiveServer) -> None:
     assert query_of(page.url) == {"closed": [f"{EX}/p"]}
     tree_toggle(page, f"{EX}/p").click()
     expect(tree_item(page, f"{EX}/q")).to_be_visible()
-    assert query_of(page.url) == {}
+    assert query_of(page.url) == {"open": [f"{EX}/p"]}
 
 
-def test_tree_modifier_click_left_to_browser(page: Page, trees: LiveServer) -> None:
-    """Check that a toggle clicked with a modifier key opens its page in a new browser tab, and leaves this one."""
-    page.goto(f"{trees.url}/_browl/tree/classes")
-    with page.context.expect_page() as opened:
-        tree_toggle(page, "Top").click(modifiers=["ControlOrMeta"])
-    opened.value.wait_for_load_state()
-    assert query_of(opened.value.url) == {"open": [f"{EX}/Top"]}
-    expect(tree_item(page, "Top")).to_have_attribute("aria-expanded", "false")
+def test_tree_modifier_click(page: Page, trees: LiveServer) -> None:
+    """Check that a toggle, or "Show the next 500", clicked with a modifier key still works in place, being a button."""
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
+    mark(page)
+    tree_toggle(page, "Left").click(modifiers=["Shift"])
+    expect(tree_item(page, "Left")).to_have_attribute("aria-expanded", "true")
+    page.get_by_role("treeitem", name="Show the next 500").click(modifiers=["Shift"])
+    expect(tree_item(page, "Kid 0500")).to_be_visible()
+    assert marked(page)
+    assert len(page.context.pages) == 1
 
 
 # The hierarchy column (P-38, U-45, DESIGN.md §2.9 "Hierarchy column")
@@ -8375,22 +8356,6 @@ def test_sole_root_closed_in_address(page: Page, trees: LiveServer) -> None:
     expect(page).to_have_url(f"{trees.url}{PROPERTY_TREE}")
 
 
-def test_tree_links_follow_other_nodes(page: Page, trees: LiveServer) -> None:
-    """Check that a toggle's and a paging link's links name the nodes opened in place since, once pointed at."""
-    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
-    toggle, more = tree_toggle(page, "Left"), page.get_by_role("treeitem", name="Show the next 500")
-    tree_toggle(page, "Right").click()
-    expect(tree_item(page, "Right")).to_have_attribute("aria-expanded", "true")
-    toggle.hover()
-    opens = {"open": [f"{EX}/{name}" for name in ("Top", "Big", "Left", "Right")]}
-    assert query_of(toggle.get_attribute("href") or "") == opens
-    more.hover()
-    assert query_of(more.get_attribute("href") or "") == {
-        "open": [f"{EX}/{name}" for name in ("Top", "Big", "Right")],
-        "place": ["t-1-0-500"],
-    }
-
-
 @pytest.mark.parametrize("again", [False, True], ids=["as-browser-does", "loaded-again"])
 def test_tree_place_after_back(page: Page, trees: LiveServer, again: bool) -> None:
     """Check that going back to a tree page shows the same nodes at the same place, though it's loaded again."""
@@ -8485,10 +8450,11 @@ def test_tree_place_in_added_page(page: Page, trees: LiveServer, how: str) -> No
     expect(tree_item(page, "Kid 0499")).to_have_count(0)
     found = page.evaluate(TREE_PLACE, "t-1-0-700")
     assert found["top"] == pytest.approx(shown["top"], abs=1.5)
-    # Back at the first page, the address no longer gives a place.
+    # Back at the first page, the address no longer needs a place.
     page.get_by_role("treeitem", name="Show the first 500").click()
     expect(tree_item(page, "Kid 0499")).to_be_visible()
-    assert "place" not in query_of(page.url)
+    tree_toggle(page, "Left").click()
+    page_until(page, lambda: "place" not in query_of(page.url), "an address without a place")
 
 
 def test_tree_place_in_nested_pages(page: Page, places: LiveServer) -> None:
@@ -8541,15 +8507,28 @@ def test_tree_address_bounded(page: Page, places: LiveServer) -> None:
     assert page.locator('.tree [aria-expanded="true"]').count() == len(query_of(page.url)["open"])
 
 
+OBO = "http://purl.obolibrary.org/obo/EX_"
+"""What the IRIs of `many_open`'s classes start with."""
+
+MANY_KIDS = 10
+"""How many children each of `many_open`'s roots has."""
+
+
 @pytest.fixture(scope="session")
 def many_open(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
-    """Return a live server with `MAX_OPEN` + 5 root classes, each with a child."""
-    names = [f"{EX}/{letter}{n:03}" for n in range(MAX_OPEN + 5) for letter in "ab"]
-    edges = [(child, SUB_CLASS, parent) for parent, child in itertools.batched(names, 2)]
+    """Return a live server with `MAX_OPEN` + 5 root classes, `a000` on, each with `MANY_KIDS` children, `a000-0` on.
+
+    Their IRIs are as long as OBO's.
+    """
+    names = {f"{OBO}{n:05}00": f"a{n:03}" for n in range(MAX_OPEN + 5)}
+    kids = {f"{root[:-2]}{k + 1:02}": (root, f"{name}-{k}") for root, name in names.items() for k in range(MANY_KIDS)}
+    edges = [(kid, SUB_CLASS, root) for kid, (root, _) in kids.items()]
+    names |= {kid: name for kid, (_, name) in kids.items()}
 
     def serve(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
         server = live_server(make_app())
-        stage = derived_stage([(name, EntityType.CLASS) for name in names], edges=edges)
+        entities = [(iri, EntityType.CLASS) for iri in names]
+        stage = derived_stage(entities, names={iri: (name, None) for iri, name in names.items()}, edges=edges)
         server.app.state.jobs.register(JobStage.PRE_CACHING, stage)
         server.call(server.app.state.jobs.start())
         server.call(server.app.state.jobs.wait())
@@ -8558,14 +8537,80 @@ def many_open(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
     return shared_server(serve)
 
 
+def many_open_url(server: LiveServer, count: int) -> str:
+    """Return the address of `many_open`'s tree page with this many roots open, from the first."""
+    opens = urllib.parse.urlencode([("open", f"{OBO}{n:05}00") for n in range(count)])
+    return f"{server.url}/_browl/tree/classes?{opens}"
+
+
 def test_tree_address_most_open(page: Page, many_open: LiveServer) -> None:
-    """Check that an address names at most `MAX_OPEN` nodes."""
-    page.goto(f"{many_open.url}/_browl/tree/classes?{open_query(*(f'a{n:03}' for n in range(MAX_OPEN)))}")
-    for n in range(MAX_OPEN, MAX_OPEN + 5):
-        tree_toggle(page, f"{EX}/a{n:03}").click()
-        expect(page.locator('.tree [aria-expanded="true"]')).to_have_count(n + 1)  # so the next is scrolled into view
+    """Check that an address names at most `MAX_OPEN` nodes, which a reload all shows open again (S1)."""
+    page.goto(many_open_url(many_open, MAX_OPEN - 3))
+    opened = page.locator('.tree [aria-expanded="true"]')
+    for n in range(MAX_OPEN - 3, MAX_OPEN + 5):
+        tree_toggle(page, f"a{n:03}").click()
+        expect(opened).to_have_count(n + 1)  # so the next is scrolled into view
+        if n == MAX_OPEN - 1:
+            shown = tree_place(page, "t-99-9")
+            page.reload()
+            expect_tree_place(page, "t-99-9", shown)
+            expect(opened).to_have_count(MAX_OPEN)
     page_until(page, lambda: len(query_of(page.url)["open"]) == MAX_OPEN, "the address to name the most nodes")
-    assert query_of(page.url)["open"][-1] == f"{EX}/a{MAX_OPEN + 4:03}"  # in the window, so kept over earlier ones
+    assert query_of(page.url)["open"][-1] == f"{OBO}{MAX_OPEN + 4:05}00"  # in the window, so kept over earlier ones
+
+
+@NO_JS
+@pytest.mark.parametrize("count", [60, MAX_OPEN])
+def test_tree_many_open_without_javascript(page: Page, many_open: LiveServer, count: int) -> None:
+    """Check that, without JavaScript, a toggle keeps the other nodes open; past `MAX_OPEN`, all but one."""
+    page.goto(many_open_url(many_open, count))
+    opened = page.locator('.tree [aria-expanded="true"]')
+    item, toggle = tree_item(page, "a102"), tree_toggle(page, "a102")
+    toggle.click()
+    expect(item).to_have_attribute("aria-expanded", "true")
+    expect(tree_item(page, "a102-0")).to_be_in_viewport()
+    expect(opened).to_have_count(min(count + 1, MAX_OPEN))
+    toggle.click()
+    expect(item).to_have_attribute("aria-expanded", "false")
+    expect(item).to_be_in_viewport()
+    expect(opened).to_have_count(min(count, MAX_OPEN - 1))
+
+
+def test_tree_fragment_failure_keeps_open_nodes(page: Page, many_open: LiveServer) -> None:
+    """Check that a node whose children can't be fetched loads the page with those opened in place since open too."""
+    page.goto(many_open_url(many_open, 60))
+    opened = page.locator('.tree [aria-expanded="true"]')
+    for name in ("a080", "a060"):
+        tree_toggle(page, name).click()
+        expect(tree_item(page, f"{name}-0")).to_be_visible()
+    tree_toggle(page, "a001").click()
+    expect(opened).to_have_count(61)
+    page.route(TREE_FRAGMENT, lambda route: route.abort())
+    tree_toggle(page, "a090").click()
+    expect(tree_item(page, "a090-0")).to_be_in_viewport()
+    expect(opened).to_have_count(62)
+    for name, is_open in [("a080", "true"), ("a060", "true"), ("a001", "false")]:
+        expect(tree_item(page, name)).to_have_attribute("aria-expanded", is_open)
+
+
+@NO_JS
+def test_tree_later_page_without_javascript(page: Page, places: LiveServer) -> None:
+    """Check that, without JavaScript, toggles keep the pages shown of several lists, and the entity's mark."""
+    page.goto(f"{places.url}/_browl/tree/classes?{urllib.parse.urlencode([('show', f'{EX}/classes-o515')])}")
+    entity = page.locator(".tree-current")
+    first = tree_item(page, "classes-k500")
+    for name in ("n000", "n100"):
+        toggle, item = tree_toggle(page, name), tree_item(page, name)
+        for is_open in ("true", "false", "true"):
+            toggle.click()
+            expect(item).to_have_attribute("aria-expanded", is_open)
+            expect(item).to_be_in_viewport()
+            expect(entity).to_have_text("classes-o515")
+            expect(first).to_be_visible()
+    page.get_by_role("treeitem", name="Show the first 500").last.click()  # the inner list's
+    expect(tree_item(page, "classes-o000")).to_be_visible()
+    expect(first).to_be_visible()
+    expect(tree_item(page, "c100")).to_be_visible()
 
 
 # The search box (P-20, U-10, U-17, DESIGN.md §2.9 "Search")

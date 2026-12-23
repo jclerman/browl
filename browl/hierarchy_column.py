@@ -216,9 +216,9 @@ def siblings_link(
     if count < 1:
         return None
     page_path = tree_path(request.app.state.settings.reserved_prefix, tree)
-    load = fragment_link(request, page_path, parent, parent_id, [], siblings_of=node.link.iri)
+    load = fragment_link(request, page_path, parent, parent_id, siblings_of=node.link.iri)
     if parent is not None:  # its page's column shows its children
-        return Siblings(count, parent.link.href or page_link(request, page_path, [], None), load)
+        return Siblings(count, parent.link.href or page_link(request, page_path), load)
     return Siblings(count, show_link(request, page_path, node.link.iri), load)
 
 
