@@ -6815,6 +6815,7 @@ TREE_OPEN = urllib.parse.urlencode([("open", f"{EX}/{name}") for name in ("Top",
 """The query that opens `Top`, its child `Left`, and its child `Bottom`."""
 
 LONGEST_BAR = 12 * 16
+BARS_FADE = 32  # px, how far before the bars text starts to fade
 """The longest bar in a wide window (`--tree-bar-most`), in px."""
 
 PLACES = """() => {
@@ -6967,7 +6968,7 @@ def test_tree_bars(page: Page, trees: LiveServer, scheme: ColorScheme) -> None:
     start = bars_start(page)
     named = box(counts_of(top).locator(".tree-children"))
     rows = box(page.locator(".tree"))["x"] + 16
-    assert abs(rows + start - (named["x"] + named["width"]) - 16) <= 1  # just past the longest
+    assert abs(rows + start - (named["x"] + named["width"]) - BARS_FADE) <= 1  # the longest doesn't fade
     for name in ("Top", "Left", "Bottom"):
         tree_toggle(page, name).click()
         expect(tree_item(page, name).first).to_have_attribute("aria-expanded", "true")
@@ -7071,6 +7072,36 @@ def test_tree_bars_handle(page: Page, trees: LiveServer) -> None:
     handle.dblclick()
     assert abs(bars_start(page) - default) <= 1
     assert page.evaluate(f"localStorage.getItem('{BARS_START_KEY}')") is None
+
+
+def test_tree_text_fades_before_bars(page: Page, trees: LiveServer) -> None:
+    """Check that text fades out gradually before the bars, wholly by their start, wherever the handle puts them.
+
+    Pointed at, text that reaches only the fade shows in full, and its bar stays.
+    """
+    page.set_viewport_size(WIDE)
+    page.goto(f"{trees.url}/_browl/tree/classes?{TREE_OPEN}")
+    bars_switch(page).check()
+    item = tree_item(page, "Top")
+    children = counts_of(item).locator(".tree-children")
+
+    def fade() -> list[object]:
+        """Return the fade's left and width up to its bar, and whether it shows."""
+        found: list[object] = tree_row(item).evaluate("""(row) => {
+            const style = getComputedStyle(row.querySelector(":scope > .tree-counts"), "::after");
+            const bar = parseFloat(getComputedStyle(row.querySelector(":scope > .tree-counts"), "::before").left);
+            return [bar - parseFloat(style.left), style.visibility, style.backgroundImage.includes("rgba(0, 0, 0, 0)")];
+        }""")
+        return found
+
+    assert fade() == [BARS_FADE, "visible", True]
+    rows = box(page.locator(".tree"))["x"] + 16
+    drag(page, bars_handle(page), box(children)["x"] + box(children)["width"] - rows + 8 - bars_start(page))
+    page.mouse.move(0, 0)
+    assert fade() == [BARS_FADE, "visible", True]
+    page.mouse.move(box(item)["x"] + 2, box(item)["y"] + 8)
+    assert fade() == [BARS_FADE, "hidden", True]
+    assert bar_of(item)["shown"]
 
 
 @pytest.mark.parametrize("how", ["name", "children", "focus"])

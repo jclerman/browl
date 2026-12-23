@@ -2629,6 +2629,7 @@ a.pager-arrow:focus-visible,
 .tree-area {
   --tree-bar-most: 12rem; /* the longest bar; this and the next are read by the script too, in rem */
   --tree-bars-least: 5rem; /* the nearest they start */
+  --tree-bars-fade: 2rem; /* what reaches this near them fades; by default, the first levels' names don't */
   /* Where they start, from the rows' left: as set, within the room this area has inside the tree's padding */
   --tree-bars-left: clamp(
     var(--tree-bars-least),
@@ -2709,17 +2710,15 @@ a.pager-arrow:focus-visible,
     background: var(--tree-bar);
   }
 
-  /* What the row's name fades out under, from its bar on. Where no name reaches, it's the row's own surface. */
+  /* What the row's name and number of children fade out under: gradually, and wholly by its bar's start, so that a
+     number cut short looks cut, not smaller. Where neither reaches, it's the row's own surface. */
   [data-tree-bars] .tree-area .tree-counts::after {
+    left: calc(var(--bar-left) - var(--tree-bars-fade));
     top: 0;
     right: 0;
     bottom: 0;
     z-index: 1;
-    background: linear-gradient(
-      to right,
-      color-mix(in srgb, var(--row-layer) 45%, transparent),
-      var(--row-layer) 0.5rem
-    );
+    background: linear-gradient(to right, transparent, var(--row-layer) var(--tree-bars-fade));
   }
 
   [data-tree-bars] .tree-area .tree-descendants {
@@ -2759,6 +2758,12 @@ a.pager-arrow:focus-visible,
     ),
   .tree-area:not(:has(> .tree-bars-handle[data-ready])) {
     --bar-visibility: hidden;
+  }
+
+  /* One that only reaches the fade has just that give way. */
+  .tree-row:has(> [role="treeitem"]:is(:hover, :focus-visible), > .tree-counts .tree-children:hover)
+    > .tree-counts::after {
+    visibility: hidden;
   }
 }
 

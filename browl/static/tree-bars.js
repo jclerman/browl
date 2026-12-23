@@ -5,7 +5,6 @@
   "use strict";
   const BARS_KEY = "browl.treeBars"; // only "true" shows them
   const START_KEY = "browl.treeBarsStart";
-  const GAP = 16; // px, between the longest name and the bars, by default
   const DEFAULT_MOST = 25; // rem, the furthest they start by default
   const TOP_ROWS = ["", '> [role="group"]:not([hidden]) > li '] // the first two levels'
     .map((level) => `:scope > li ${level}> .tree-row`)
@@ -27,13 +26,16 @@
     return tree.getBoundingClientRect().left + parseFloat(getComputedStyle(tree).paddingLeft);
   }
 
-  // Just past the longest name, with its number of children, in the first two levels, up to a limit. The rows are only
-  // read, so the page is laid out once.
+  // One of the stylesheet's lengths in rem, in px.
+  const length = (name) => parseFloat(getComputedStyle(handle.parentElement).getPropertyValue(name)) * rem();
+
+  // Just far enough past the longest name, with its number of children, in the first two levels, for neither to fade,
+  // up to a limit. The rows are only read, so the page is laid out once.
   function measureDefault() {
     const tree = handle.parentElement.querySelector(".tree");
     const ends = [...tree.querySelectorAll(TOP_ROWS)].map((row) => right(childrenOf(row) ?? nameOf(row)));
     const longest = ends.reduce((most, end) => Math.max(most, end), 0) - treeLeft(tree);
-    return Math.min(Math.ceil(longest) + GAP, DEFAULT_MOST * rem());
+    return Math.min(Math.ceil(longest) + length("--tree-bars-fade"), DEFAULT_MOST * rem());
   }
 
   // Start the bars at a place, in px, or if null, at the default, measured only once it's needed, and once a page, so
@@ -65,15 +67,14 @@
   function setUpHandle() {
     const area = handle.parentElement;
     const tree = area.querySelector(".tree");
-    const inRem = (name) => parseFloat(getComputedStyle(area).getPropertyValue(name)) * rem();
     updateHandle = divider(handle, {
       key: START_KEY,
       width: () => right(handle) - treeLeft(tree), // under 0 while it isn't shown
       bounds: () => {
         const style = getComputedStyle(tree);
         const room = tree.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-        const low = inRem("--tree-bars-least");
-        return [low, Math.max(low, room - inRem("--tree-bar-most"))];
+        const low = length("--tree-bars-least");
+        return [low, Math.max(low, room - length("--tree-bar-most"))];
       },
       apply: setStart,
       resizing: [area, handle],

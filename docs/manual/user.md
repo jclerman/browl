@@ -202,7 +202,7 @@ To see at a glance where the ontology's weight is, turn on **Bars**, beside the 
 moves onto a bar, drawn against the largest in the whole hierarchy. Bar lengths follow the square root of the counts, so
 smaller ones stay visible: a bar half as long stands for a quarter as many. To move the bars closer to the names or
 further away, drag the line that appears just left of them, or focus it and press the left and right arrow keys;
-double-click it to put them back. A long name fades out under its bar: point at it to see it whole. Your browser
+double-click it to put them back. A long name fades out as it nears its bar: point at it to see it whole. Your browser
 remembers the switch and the bars' place.
 
 ![The class tree, with living thing, animal, pet, vertebrate and mammal open, each node with its counts of children and descendants](screenshots/tree.png)

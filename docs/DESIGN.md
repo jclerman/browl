@@ -2851,15 +2851,17 @@ too (P-38), and the JSON API's (P-33).
     from the roots alone (`browl.hierarchy.most_descendants`), with nothing stored for it. The tree's list gives its
     root to the stylesheet (`--most-root`), and each node its own count's (`--count-root`), so the nodes that fragments
     add are on the same scale with no script.
-  - **Place:** all start at the same place, whatever their depth: `16px` past the longest name, with its number of
-    children, in the first two levels, but at most `25rem`. `static/tree-bars.js` measures it as the tree is parsed, or
-    when the bars are first shown, reading those rows once; opening nodes doesn't move it. A handle just left of the
-    bars, a `separator` drawn only when it's pointed at, dragged or focused, moves them, by dragging or the arrow keys,
-    from `5rem` to where the longest bar just fits, which the stylesheet keeps to as the window narrows. A double click
-    puts them back.
-  - **Overlap:** a name, or its number of children, that reaches under its bar fades out there, so it doesn't blur the
-    count: the row's own surface fades in over it, which shows nothing where no text reaches. While it's pointed at or
-    focused, the bar and count give way, and the name shows whole. A deep node's toggle stays above the bars.
+  - **Place:** all start at the same place, whatever their depth: just far enough past the longest name, with its number
+    of children, in the first two levels, for neither to fade (below), but at most `25rem`. `static/tree-bars.js`
+    measures it as the tree is parsed, or when the bars are first shown, reading those rows once; opening nodes doesn't
+    move it. A handle just left of the bars, a `separator` drawn only when it's pointed at, dragged or focused, moves
+    them, by dragging or the arrow keys, from `5rem` to where the longest bar just fits, which the stylesheet keeps to
+    as the window narrows. A double click puts them back.
+  - **Overlap:** a name, or its number of children, that reaches near its bar fades out gradually over the `2rem` before
+    it, and wholly by its start. So neither blurs the count, and a number that's cut short looks cut, rather than
+    smaller. The row's own surface fades in over them, which shows nothing where no text reaches, and moves with the
+    bars. While a name or number is pointed at, or the name focused, the fade gives way, and if it reaches the bar, so
+    do the bar and count, and it shows whole. A deep node's toggle stays above the bars.
   - **Color:** `--tree-bar`, pale in the light theme, deep and saturated in the dark one, so the count, still muted,
     meets WCAG AA on it.
   - The switch and the place are remembered (`browl.treeBars`, `browl.treeBarsStart`), and set on `<html>` before the
