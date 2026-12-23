@@ -2473,9 +2473,11 @@ a.pager-arrow:focus-visible,
   --share: calc(var(--count) / var(--most));
 }
 
-/* No bars: the numbers stay as they are. */
+/* No bars: the numbers stay where they are, muted as the children's are, so the names lead. Over a bar they aren't, as
+   --muted on it would be under 4.5:1. */
 :root[data-tree-scale="none"] .tree-bar {
   background-image: none;
+  color: var(--muted);
 }
 
 .tree-descendants {
@@ -2494,6 +2496,10 @@ a.pager-arrow:focus-visible,
     background-position: right bottom;
     background-size: max(2px, var(--share) * 100%) 2px;
     border-radius: 0;
+  }
+
+  :root[data-tree-scale="none"] .tree-bar {
+    color: CanvasText;
   }
 }
 
@@ -2626,18 +2632,16 @@ a.pager-arrow:focus-visible,
   color: var(--muted);
 }
 
-/* With a hairline where the divider is, so it can be found but doesn't distract. */
 .tree-headings .tree-counts {
   height: auto;
-  border-left: 1px solid var(--border);
 }
 
 /* The divider between the names and the counts, the tree's full height, over its rows: seen only pointed at, dragged
-   or focused, when it takes the accent color. */
+   or focused, as a line in the accent color. */
 .tree-divider {
   position: absolute;
   top: 0;
-  right: calc(var(--tree-counts-width) - 5px); /* its line on the hairline */
+  right: calc(var(--tree-counts-width) - 5px); /* its line where the counts start */
   bottom: 0;
   z-index: 2;
   width: 9px;

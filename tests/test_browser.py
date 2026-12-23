@@ -7003,16 +7003,15 @@ def test_tree_names_divider(page: Page, trees: LiveServer) -> None:
 
 @pytest.mark.parametrize("how", ["pointed at", "focused"])
 def test_tree_divider_look(page: Page, trees: LiveServer, how: str) -> None:
-    """Check that the divider is a hairline in the headings' row, and once pointed at or focused, an accent line."""
+    """Check that the divider is drawn only once pointed at or focused, as an accent line where the counts start."""
     page.goto(f"{trees.url}/_browl/tree/classes?{TOP_OPEN}")
     line = "(each) => getComputedStyle(each).backgroundImage"
     assert divider(page).evaluate(line) == "none"
-    hairline = page.locator(".tree-headings .tree-counts")
-    expect(hairline).to_have_css("border-left-width", "1px")
-    expect(hairline).to_have_css("border-left-color", token_color(page, "border"))
+    headings = page.locator(".tree-headings .tree-counts")
+    expect(headings).to_have_css("border-left-width", "0px")
     at = box(divider(page))
     assert (at["width"], at["height"]) == (9, box(page.locator(".tree-table"))["height"])
-    assert abs(at["x"] + 4 - box(hairline)["x"]) < 0.5
+    assert abs(at["x"] + 4 - box(headings)["x"]) < 0.5
     if how == "focused":
         divider(page).focus()
     else:
@@ -7170,21 +7169,25 @@ def test_tree_bars_shared(page: Page, trees: LiveServer, chosen_in: str, scale: 
 @pytest.mark.parametrize("forced", ["none", "active"])
 @pytest.mark.parametrize("path", [f"_browl/tree/classes?{TOP_OPEN}", "Left"], ids=["tree-page", "column"])
 def test_tree_bars_none(page: Page, trees: LiveServer, path: str, forced: Literal["none", "active"]) -> None:
-    """Check that, with no bars, the numbers stay as and where they were."""
+    """Check that, with no bars, the numbers stay where they were, all muted, but in forced colors."""
     page.emulate_media(forced_colors=forced)
     page.set_viewport_size(WIDE)
     page.goto(f"{trees.url}/{path}")
     counts = page.locator(".tree-row .tree-counts > [title]")
-    look = (
-        "(each) => each.map((cell) =>"
-        " [cell.textContent, getComputedStyle(cell).color, cell.getBoundingClientRect().toJSON()])"
-    )
+    look = "(each) => each.map((cell) => [cell.textContent, cell.getBoundingClientRect().toJSON()])"
+    colors = "(each) => each.map((cell) => getComputedStyle(cell).color)"
     image = "(each) => getComputedStyle(each).backgroundImage"
     before, bar = counts.evaluate_all(look), page.locator(".tree-bar").first
+    colored = counts.evaluate_all(colors)
     assert before and bar.evaluate(image) != "none"
     bars_choice(page).select_option("none")
     assert bar.evaluate(image) == "none"
     assert counts.evaluate_all(look) == before
+    if page.evaluate("matchMedia('(forced-colors: active)').matches"):
+        assert counts.evaluate_all(colors) == colored
+    else:
+        assert set(colored) == {token_color(page, "muted"), token_color(page, "fg")}
+        assert set(counts.evaluate_all(colors)) == {token_color(page, "muted")}
 
 
 def expect_name_shown(page: Page) -> None:

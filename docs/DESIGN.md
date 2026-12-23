@@ -2846,15 +2846,16 @@ too (P-38), and the JSON API's (P-33).
     stored for it. The tree's list gives it to the stylesheet (`--descendants-most`), and each count gives only its own
     value and its logarithm, so fragments' nodes, added to the list, are on its scale without knowing it.
   - **Scale:** log, log(1 + n) / log(1 + most), by default, as it keeps small counts comparable; linear, for true
-    proportions; or none, as bars can distract, which leaves the numbers as they are. "Bars", beside a tree page's
+    proportions; or none, as bars can distract, which leaves the numbers where they are and mutes the
+    descendants', as the children's are, so the names lead. "Bars", beside a tree page's
     title and in the hierarchy column, chooses it, one choice for both, from one macro (`tree_controls.html`);
     `static/tree-columns.js` remembers it in `localStorage` (`browl.treeScale`) and sets it on `<html>` before the page
     is first drawn.
   - **The names' width**, on a tree page, fits the longest name shown, so the counts aren't far from the names, and long
     names wrap at the card's width. A divider sets it, by dragging or the arrow keys, from `8rem` to the room there is;
-    it's remembered for every tree page (`browl.treeNameWidth`), until a double click. The divider is a hairline in the
-    headings' row, so it can be found but doesn't distract; pointed at, dragged or focused, it takes the accent color,
-    the tree's full height. It shares its behavior with the hierarchy column's handle (`static/divider.js`). A deep
+    it's remembered for every tree page (`browl.treeNameWidth`), until a double click. The divider isn't drawn
+    until it's pointed at, dragged or focused, so the headings stay clean; then it's a line in the accent color, the
+    tree's full height. It shares its behavior with the hierarchy column's handle (`static/divider.js`). A deep
     node's row keeps some room for its name, so in a narrow window the page may scroll sideways rather than cut counts.
   - **Row highlight:** a row pointed at is tinted from its toggle to its counts, to show which name they go with. The
     pointer stays an arrow except over the links, as the row itself takes no clicks.

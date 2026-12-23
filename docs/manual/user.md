@@ -204,9 +204,9 @@ page's title, sets their scale: **Log scale**, the default, keeps small counts c
 proportions, and **None** leaves only the numbers. The entity pages' hierarchy column has the same choice, and a change
 in either applies to both.
 
-The names' column fits the longest name shown. To set its width, drag the line to the left of the "Children" heading,
-or focus it and press the left and right arrow keys; double-click it to fit the names again. Your browser remembers the
-scale and the width.
+The names' column fits the longest name shown. To set its width, drag the edge just left of the "Children" heading,
+where a line appears, or focus it and press the left and right arrow keys; double-click it to fit the names again. Your
+browser remembers the scale and the width.
 
 ![The class tree, with living thing, animal, pet, vertebrate and mammal open, each node with its counts of children and descendants](screenshots/tree.png)
 
