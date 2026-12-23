@@ -8421,6 +8421,35 @@ def test_tree_place_after_reload(page: Page, deep: LiveServer, bars: bool) -> No
         expect_tree_place(page, item, shown)
 
 
+def test_tree_place_after_quick_reload(page: Page, trees: LiveServer) -> None:
+    """Check that a reload, or leaving and going back, just after a scroll keeps the place, not one kept before it."""
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
+    item = tree_item(page, "Kid 0310")
+    scroll_to(page, item, 200)
+    tree_place(page, "t-1-0-310")
+    for top, again in [(500, "reload"), (400, "back"), (300, "reload")]:
+        scroll_to(page, item, top)
+        shown = page.evaluate(TREE_PLACE, "t-1-0-310")
+        if again == "back":
+            page.goto(f"{trees.url}/Free")
+            page.go_back()
+        else:
+            page.reload()
+        expect_tree_place(page, "t-1-0-310", shown)
+
+
+def test_tree_place_after_fragment(page: Page, trees: LiveServer) -> None:
+    """Check that going back from a fragment of the same page goes back to the place, and the nodes stay as they are."""
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
+    scroll_to(page, tree_item(page, "Kid 0310"), 300)
+    shown = tree_place(page, "t-1-0-310")
+    page.evaluate("location.hash = 't-0'")
+    page_until(page, lambda: page.evaluate("scrollY") < 100, "the first root")
+    page.go_back()
+    expect(tree_item(page, "Kid 0310")).to_be_in_viewport()
+    expect_tree_place(page, "t-1-0-310", shown)
+
+
 @pytest.mark.parametrize("how", ["back", "reload"])
 def test_tree_place_in_added_page(page: Page, trees: LiveServer, how: str) -> None:
     """Check that a place in a page of children added in place is kept, though the pages before it aren't."""
@@ -8480,10 +8509,11 @@ def test_tree_place_not_on_new_visit(page: Page, trees: LiveServer) -> None:
 
 def test_tree_address_bounded(page: Page, places: LiveServer) -> None:
     """Check that an address is no longer than proxies take, and keeps the nodes at the place first, over the others."""
-    page.goto(f"{places.url}/_browl/tree/classes")
-    toggles = ".tree > li > .tree-row > .tree-toggle"
-    page.evaluate(f"""() => [...document.querySelectorAll('{toggles}')]
-        .filter((each) => each.textContent.includes(" n")).forEach((each) => each.click())""")
+    half = LONG_NODES // 2  # more in the address would pass the page's own limits
+    opens = open_query(*(f"{LONG_NAME}{n:03}" for n in range(half)))
+    page.goto(f"{places.url}/_browl/tree/classes?{opens}")
+    for n in range(half, LONG_NODES):
+        tree_toggle(page, f"n{n:03}").click()
     last = tree_item(page, f"c{LONG_NODES - 1:03}")
     expect(page.locator('.tree [aria-expanded="true"]')).to_have_count(LONG_NODES)
     scroll_to(page, last, 400)
@@ -8516,10 +8546,12 @@ def many_open(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
 
 def test_tree_address_most_open(page: Page, many_open: LiveServer) -> None:
     """Check that an address names at most `MAX_OPEN` nodes."""
-    page.goto(f"{many_open.url}/_browl/tree/classes")
-    page.evaluate("() => document.querySelectorAll('.tree-toggle').forEach((each) => each.click())")
+    page.goto(f"{many_open.url}/_browl/tree/classes?{open_query(*(f'a{n:03}' for n in range(MAX_OPEN)))}")
+    for n in range(MAX_OPEN, MAX_OPEN + 5):
+        tree_toggle(page, f"{EX}/a{n:03}").click()
     expect(page.locator('.tree [aria-expanded="true"]')).to_have_count(MAX_OPEN + 5)
     page_until(page, lambda: len(query_of(page.url)["open"]) == MAX_OPEN, "the address to name the most nodes")
+    assert query_of(page.url)["open"][-1] == f"{EX}/a{MAX_OPEN + 4:03}"  # in the window, so kept over earlier ones
 
 
 # The search box (P-20, U-10, U-17, DESIGN.md §2.9 "Search")

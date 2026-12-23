@@ -399,7 +399,7 @@
   // `history.state` keeps where an item is in the window, so that a reload, or going back to a page the browser hasn't
   // kept, shows the same nodes at the same place, even if rows above it are missing.
   const pageTree = document.querySelector(`.tree-page ${TREE}`);
-  const PLACE = "treePlace"; // its key in `history.state`
+  const PLACE = "treePlace"; // its key in `history.state`, and in `sessionStorage` as the page is left
   const SETTLED_MS = 200; // after the last scroll, as browsers limit how often an entry may change
   const RETRY_MS = 1000;
   const TREE_LINKS = `.tree-page :is(${TOGGLE}, .tree-paging > ${ITEM})`; // the links to the tree itself
@@ -574,7 +574,8 @@
       item ??= main;
     }
     const { left, top } = liOf(item).getBoundingClientRect(); // its row may be stuck
-    const state = { ...history.state, [PLACE]: { id: item.id, left, top } };
+    const entry = history.state?.[PLACE]?.entry ?? Date.now(); // tells the tab's entries apart
+    const state = { ...history.state, [PLACE]: { entry, id: item.id, left, top } };
     try {
       if (query === written) {
         history.replaceState(state, "");
@@ -586,6 +587,31 @@
     } catch {
       settling = setTimeout(keepPlace, RETRY_MS); // the browser's limit on changes was reached
     }
+  }
+
+  // As a page is left, its entry's state may no longer change (Chromium, Firefox), so what a scroll just before changed
+  // is kept in the tab's storage, for the entry.
+  function storePlace() {
+    if (settling) {
+      keepPlace();
+    }
+    try {
+      sessionStorage.setItem(PLACE, JSON.stringify(history.state?.[PLACE] ?? null));
+    } catch {
+      // Without storage, the place is the one last kept.
+    }
+  }
+
+  function takePlace() {
+    const kept = history.state?.[PLACE]; // only a page loaded again has one, as a new entry has no state
+    let stored = null;
+    try {
+      stored = JSON.parse(sessionStorage.getItem(PLACE));
+      sessionStorage.removeItem(PLACE);
+    } catch {
+      // As above
+    }
+    return kept && stored?.entry === kept.entry ? stored : kept;
   }
 
   // Put the item kept back where it was in the window, or if it's gone, the nearest node above it.
@@ -602,10 +628,10 @@
 
   if (pageTree) {
     history.scrollRestoration = "manual";
-    const kept = history.state?.[PLACE]; // only a page loaded again has one, as a new entry has no state
+    const kept = takePlace();
     const linked = document.getElementById(location.hash.slice(1))?.closest(CURRENT); // the entity a link shows
     const settle = () => {
-      if (kept) {
+      if (kept?.id) {
         restorePlace(kept);
       } else if (linked) {
         const by = liOf(linked).getBoundingClientRect().top - showAt(linked, window.innerHeight);
@@ -623,6 +649,9 @@
     }
     settle();
     written = address(document.getElementById(placed ?? "") ?? firstItem(pageTree)).query;
+    if (!kept) {
+      history.replaceState({ ...history.state, [PLACE]: { entry: Date.now() } }, ""); // its place comes with a scroll
+    }
     // Again once it's loaded, and then drawn, as the browser may scroll to the address's fragment until then (WebKit).
     const again = () => !acted && settle();
     window.addEventListener("load", () => {
@@ -651,7 +680,7 @@
       },
       true,
     );
-    window.addEventListener("pagehide", () => settling && keepPlace());
+    window.addEventListener("pagehide", storePlace);
     window.addEventListener("pageshow", (event) => {
       if (event.persisted) {
         followed = null;
@@ -660,7 +689,7 @@
     // Back from a fragment's entry on this page: the page is as it was, but the entry's address may not be.
     window.addEventListener("popstate", () => {
       written = null;
-      if (history.state?.[PLACE]) {
+      if (history.state?.[PLACE]?.id) {
         restorePlace(history.state[PLACE]);
       }
     });
