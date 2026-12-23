@@ -508,15 +508,14 @@
     document.querySelector(".tree-page > form").replaceChildren(...inputs);
   }
 
-  // The first node's item, down from a height in the window that depends on its level, as rows are stuck above it.
-  function itemFrom(list, edge, depth = 0) {
-    const from = edge(depth);
-    for (let li = list.children[firstBelow(list, from)]; li; li = li.nextElementSibling) {
-      if (li.getBoundingClientRect().top >= from - 1 && itemOf(li).id) {
+  // The first node's item whose li starts at a height in the window, or below it.
+  function itemFrom(list, height) {
+    for (let li = list.children[firstBelow(list, height)]; li; li = li.nextElementSibling) {
+      if (li.getBoundingClientRect().top >= height - 1 && itemOf(li).id) {
         return itemOf(li); // a paging control has no id
       }
       const group = li.querySelector(OPEN);
-      const found = group && itemFrom(group, edge, depth + 1);
+      const found = group && itemFrom(group, height);
       if (found) {
         return found;
       }
@@ -532,23 +531,11 @@
     return item;
   }
 
-  // The page's address (`address`), and the place of an item in the window: the one followed, else the first in view that
-  // the address's page shows, which is the page of the item in the window's middle.
+  // The page's address (`address`), and the place of an item in the window, which the address's page shows: the one
+  // followed, else the one in the window's middle.
   function placeNow() {
-    const middle = window.innerHeight / 2;
-    const main = followed ?? itemFrom(pageTree, () => middle) ?? lastItem();
-    const { params, place } = address(main);
-    let item = main;
-    if (!followed) {
-      const { placeTop } = measure(pageTree);
-      const places = slot(getComputedStyle(pageTree), "--tree-last-slot") + 1;
-      const under = (document.querySelector(".tree-head") ?? bar).getBoundingClientRect().bottom;
-      item = itemFrom(pageTree, (depth) => (placeTop ? placeTop(Math.min(depth, places)) : under));
-      while (item && item !== main && !(item.id && shows(place, item.id))) {
-        item = nextShown(item);
-      }
-      item ??= main;
-    }
+    const item = followed ?? itemFrom(pageTree, window.innerHeight / 2) ?? lastItem();
+    const { params, place } = address(item);
     const { left, top } = liOf(item).getBoundingClientRect(); // its row may be stuck
     return { params, place, at: { id: item.id, left, top } };
   }

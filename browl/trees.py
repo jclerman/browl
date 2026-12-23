@@ -421,7 +421,6 @@ class _Builder:
         marked: The element ids of the marked nodes shown so far, in order.
         target: The one of them the page scrolls to; None in a fragment.
         path: The pages of the lists down to the page's place, by their node's element id (`reserve`).
-        cut: Whether any of those is cut to the nodes around the place.
     """
 
     request: Request
@@ -444,7 +443,6 @@ class _Builder:
     marked: list[str] = field(default_factory=list)
     target: str | None = None
     path: dict[str, ChildPage] = field(default_factory=dict)
-    cut: bool = False
     _pages: dict[tuple[int | None, int], ChildPage] = field(default_factory=dict)
 
     def page(self, place: str | None) -> ShownList:
@@ -508,12 +506,9 @@ class _Builder:
             each_id: _around(page, index, width) if len(page.nodes) > width else page for each_id, page, index in found
         }
         self.shown = sum(len(page.nodes) for page in self.path.values())
-        self.cut = any(len(page.nodes) > width for _, page, _ in found)
-        self.place = self._needed(place)
-
-    def _needed(self, place: str) -> str | None:
-        """Return a place if the page needs it: a list down to it is past its first page, or the lists are cut."""
-        return place if self.cut or any(index >= CHILD_PAGE for index in _indices(place)) else None
+        cut = any(len(page.nodes) > width for _, page, _ in found)
+        # The page needs it if a list down to it is past its first page, or the lists are cut.
+        self.place = place if cut or any(index >= CHILD_PAGE for index in _indices(place)) else None
 
     def children(self, parent: TreeNode | None, offset: int) -> ChildPage:
         """Return a page of a node's children, or of the roots, read once per request."""

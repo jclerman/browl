@@ -2955,9 +2955,9 @@ too (P-38), and the JSON API's (P-33).
     then those in the window, then the rest. The form's inputs follow the page with it. If a node's children, or a page
     of them, can't be fetched, the form is submitted with that button, so the other nodes stay open.
   - **The place** is an item's position in the window, not the scroll offset, as rows above it may be missing. It's kept
-    in `history.state`: the item whose link was followed, else the first one in view. A later page of children added in
-    place isn't kept unless the place, or the middle of the window, is in it: then `place=` gives it, alone of its list.
-    Browsers limit how often an entry changes, so it's kept 0.2 s after the last scroll; as the page is left, it goes to
+    in `history.state`: the item whose link was followed, else the one in the middle of the window. A later page of
+    children added in place isn't kept unless that item is in it: then `place=` gives it, alone of its list. Browsers
+    limit how often an entry changes, so it's kept 0.2 s after the last scroll; as the page is left, it goes to
     `sessionStorage` instead, for its entry, as the entry's state may no longer change then, or be another entry's. The
     browser's own scroll restoration is off. A new visit starts at the top, or at the entity shown, so the navigation
     bar's links show a tree afresh.
