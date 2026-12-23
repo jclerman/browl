@@ -8476,15 +8476,51 @@ def test_tree_place_in_nested_pages(page: Page, places: LiveServer) -> None:
     assert page.evaluate(TREE_PLACE, at)["top"] == pytest.approx(shown["top"], abs=1.5)
 
 
-def test_tree_place_not_on_new_visit(page: Page, trees: LiveServer) -> None:
-    """Check that a link to a tree page left at some place opens it afresh, at its top."""
-    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
-    scroll_to(page, tree_item(page, "Kid 0310"), 300)
-    tree_place(page, "t-1-0-310")
-    page.locator(".site-nav").get_by_role("link", name="Classes", exact=True).click()
-    expect(page).to_have_url(f"{trees.url}/_browl/tree/classes")
-    expect(tree_item(page, "Top")).to_have_attribute("aria-expanded", "false")
+@pytest.mark.parametrize(
+    ("query", "toggled"),
+    [("", ()), ("", ("classes-a",)), (open_query("classes-a"), ()), (f"show={EX}/classes-o515", ())],
+    ids=["plain", "opened-in-place", "opened-by-address", "entity-shown"],
+)
+def test_navigation_link_shows_tree_afresh(page: Page, places: LiveServer, query: str, toggled: Sequence[str]) -> None:
+    """Check that the navigation bar's link to a tree page shows it as it first opens, from any state of it (S3).
+
+    Its roots are closed, it's at the top, and nothing is marked. Going back, if the state had an address of its own,
+    restores it.
+    """
+    plain = f"{places.url}/_browl/tree/classes"
+    page.goto(f"{plain}?{query}" if query else plain)
+    for name in toggled:
+        tree_toggle(page, name).click()
+        expect(tree_item(page, name)).to_have_attribute("aria-expanded", "true")
+    page.wait_for_load_state()
+    drawn(page)
+    page.evaluate("window.scrollBy({top: 700, behavior: 'instant'})")
+    left = page.evaluate("scrollY")
+    assert left > 500
+    page_until(page, lambda: page.evaluate(PLACE_KEPT), "the place to be kept")
+    own_address = page.url != plain
+    opened = page.locator('.tree [aria-expanded="true"]').count()
+    with page.expect_event("load"):
+        page.locator(".site-nav").get_by_role("link", name="Classes", exact=True).click()
+    drawn(page)
+    expect(page).to_have_url(plain)
     assert page.evaluate("scrollY") == 0
+    expect(page.locator('.tree [aria-expanded="true"], .tree [aria-current]')).to_have_count(0)
+    if own_address:
+        page.go_back()
+        expect(page.locator('.tree [aria-expanded="true"]')).to_have_count(opened)
+        page_until(page, lambda: abs(page.evaluate("scrollY") - left) < 2, "the place to be restored")
+
+
+def test_navigation_link_opens_lone_root(page: Page, trees: LiveServer) -> None:
+    """Check that the navigation bar's link opens a lone root closed in place, as by default (S3)."""
+    page.goto(f"{trees.url}{PROPERTY_TREE}")
+    root = tree_item(page, f"{EX}/p")
+    tree_toggle(page, f"{EX}/p").click()
+    expect(root).to_have_attribute("aria-expanded", "false")
+    page.locator(".site-nav").get_by_role("link", name="Object properties", exact=True).click()
+    expect(page).to_have_url(f"{trees.url}{PROPERTY_TREE}")
+    expect(root).to_have_attribute("aria-expanded", "true")
 
 
 def test_tree_address_bounded(page: Page, places: LiveServer) -> None:

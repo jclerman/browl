@@ -589,8 +589,11 @@
     }
   }
 
+  // The place kept for a page loaded again, by a reload or by going back. A link to the page's own address isn't, though
+  // the entry keeps its state (Chromium, WebKit): "Classes" in the navigation bar shows the tree afresh.
   function takePlace() {
-    const kept = history.state?.[PLACE]; // only a page loaded again has one, as a new entry has no state
+    const again = ["reload", "back_forward"].includes(performance.getEntriesByType("navigation")[0]?.type);
+    const kept = again ? history.state?.[PLACE] : null;
     let stored = null;
     try {
       stored = JSON.parse(sessionStorage.getItem(PLACE));
