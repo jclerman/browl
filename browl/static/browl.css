@@ -2533,6 +2533,7 @@ a.pager-arrow:focus-visible,
   background:
     linear-gradient(var(--row-tint), var(--row-tint)) right / calc(100% - var(--tree-reach)) no-repeat,
     var(--layer);
+  box-shadow: 0 1px var(--layer); /* over the gap that zooming to a fraction leaves below it; its lines cross it */
   line-height: var(--tree-row);
   white-space: nowrap;
 }
@@ -2555,7 +2556,7 @@ a.pager-arrow:focus-visible,
    units below its middle. */
 .tree li:has(> [role="group"]:not([hidden])) > .tree-row::after {
   top: calc(var(--tree-mid) + var(--tree-chevron) * 4.6 / 16 + var(--tree-line-gap));
-  bottom: 0;
+  bottom: -1px;
   left: calc(var(--tree-reach) + var(--tree-indent) / 2 - var(--tree-line-width) / 2);
   border-left-width: var(--tree-line-width);
 }
@@ -2573,7 +2574,7 @@ a.pager-arrow:focus-visible,
 /* On down past it, to the next, drawn by its toggle, which an open row always has */
 .tree [role="group"] > li:not(:last-child):has(> [role="group"]:not([hidden])) > .tree-row > .tree-toggle::before {
   top: calc(var(--tree-mid) + var(--tree-line-width) / 2);
-  bottom: 0;
+  bottom: -1px;
   left: 0;
   border-left-width: var(--tree-line-width);
 }
@@ -2720,6 +2721,7 @@ a.pager-arrow:focus-visible,
       margin-inline: calc(-1 * var(--sp-4)) calc(-1 * var(--sp-4) - 1px); /* the pixel as for the bar's, above */
       padding-inline: var(--sp-4);
       background: var(--bg);
+      box-shadow: 0 1px var(--bg); /* as an open row's */
     }
 
     .tree-page .tree {

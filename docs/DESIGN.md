@@ -3158,8 +3158,9 @@ too (P-38), and the JSON API's (P-33).
   borders, so nothing moves, children loaded later get theirs, and print and forced colors keep them. A stuck row
   covers the lines of what scrolls under it; an open row, which sticks, draws its own part instead of its item, so its
   tick and its parent's line stick with it (#331). Stuck rows stack a row's height apart, closing up the gap between
-  rows, so nothing shows through between them. Straight guides, the group's left border, were tried first; the ticks
-  tie each row to its line.
+  rows, so nothing shows through between them. Zoomed to a fraction, browsers may still leave a gap, which each covers
+  with a shadow a pixel deep. Straight guides, the group's left border, were tried first; the ticks tie each row to its
+  line.
 - **Cards**: structure comes from surfaces, type and spacing rather than nested borders. What's read sits on a card, a
   surface a little lighter than the page, with a faint edge drawn inside it (`--card-ring`, an inset outline that
   scrolling parents can't clip and that takes no room) and shadow (`--card-shadow`) but no border, radius `--radius-lg`;

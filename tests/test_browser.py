@@ -4425,7 +4425,7 @@ def check_lines(toggle: Locator) -> None:
     assert first["style"] == "solid"
     assert abs(first["x"]) < 0.5
     assert 0.07 * rem < first["gap"] < 0.13 * rem  # the stylesheet's 0.1rem
-    assert abs(first["end"]) < 0.5
+    assert abs(first["end"] - 1) < 0.5  # a pixel past its row, over the shadow below it
     assert children
     assert abs(children[0]["top"] - lines["bottom"]) < 0.5
     for line, after in itertools.pairwise(children):
@@ -5732,6 +5732,42 @@ def test_column_edge_covered(page: Page, deep: LiveServer, size: ViewportSize, r
             math.ceil((place["edge"] + 1) * ratio) - y * ratio,
         ]
         size_drawn, [found] = png_colors(page, png, [band])
+        assert size_drawn == [clip["width"] * ratio, clip["height"] * ratio]  # not scaled
+        if found["red_pixels"]:
+            leaked.append(offset)
+    assert not leaked
+
+
+STUCK_MARKED = """
+.tree-page .tree-row { background: red !important; }
+.tree-page li:has(> [role=group]:not([hidden])) > .tree-row { background: var(--layer) !important; }
+"""
+"""Rows that scroll red, but not open ones, which stick."""
+
+
+@pytest.mark.parametrize(
+    "ratio",
+    [pytest.param(each, marks=pytest.mark.browser_context_args(device_scale_factor=each)) for each in (1.25, 1.5)],
+)
+def test_stuck_tree_rows_leave_no_gap(page: Page, deep: LiveServer, ratio: float) -> None:
+    """Check that nothing scrolled under a tree page's stuck rows shows between them, or above, as zoomed to 125%.
+
+    Each row's edges can then fall within a device pixel, and the browser may leave a gap between two.
+    """
+    page.set_viewport_size({"width": 1000, "height": 800})
+    chain = urllib.parse.urlencode([("open", f"{EX}/{name}") for name in DEEP_NAMES])
+    page.goto(f"{deep.url}/_browl/tree/classes?{chain}")
+    page.add_style_tag(content=STUCK_MARKED)
+    last = tree_item(page, "k20")
+    leaked = []
+    for offset in range(8):
+        last.evaluate("(item, by) => window.scrollTo(0, item.getBoundingClientRect().top + scrollY - 200 + by)", offset)
+        page.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        head = box(page.locator(".tree-head"))
+        foot = box(tree_row(tree_item(page, DEEP_NAMES[-1])))
+        clip: FloatRect = {"x": 0, "y": 40, "width": 1000, "height": 400}
+        band = [0, (head["y"] + 4 - 40) * ratio, 1000 * ratio, (foot["y"] + foot["height"] - 2 - 40) * ratio]
+        size_drawn, [found] = png_colors(page, page.screenshot(clip=clip), [band])
         assert size_drawn == [clip["width"] * ratio, clip["height"] * ratio]  # not scaled
         if found["red_pixels"]:
             leaked.append(offset)
