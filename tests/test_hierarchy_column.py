@@ -462,6 +462,20 @@ def test_siblings(client: TestClient) -> None:
     assert re.search(r'id="hc-0-0-1" href="/Bottom" class="tree-current" aria-current="page"', fragment.text)
 
 
+def test_tree_page_links_nofollow(client: TestClient) -> None:
+    """Check that search engines are asked not to follow the column's links to tree pages, "Full tree" and others (S6).
+
+    There's one page or more for each entity.
+    """
+    links = [
+        link
+        for path in ("/Big", "/Top")  # "Full tree", the next page of children, and a root's siblings
+        for link in re.findall(r'<a [^>]*href="[^"]*/tree/[^>]*>', Column(client.get(path).text).html)
+    ]
+    assert len(links) == 2 + 1 + 1
+    assert [link for link in links if 'rel="nofollow"' not in link] == []
+
+
 def test_siblings_page_holds_entity(client: TestClient) -> None:
     """Check that the siblings' fragment shows the page of them that holds the entity, after a link to those before."""
     siblings = Tree(column(client, "/kid1249").trees[0]).item("Show its siblings (1,249)")

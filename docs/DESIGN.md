@@ -2769,7 +2769,8 @@ CSS nesting gets the one-page view, without the toggle. _(P-16d)_
     siblings, then a "Full tree" link to its tree page, on a line of its own if the heading doesn't fit the column, as a
     punned IRI's longer headings may not. The link shows the entity there (`show=`, Showing an entity, below), or for an
     individual, which isn't in the class tree, its first type by display name; with no named type in the hierarchy, it
-    opens the tree page as it is. _(P-78)_
+    opens the tree page as it is. As there's one or more for each entity, the column's links to tree
+    pages are `rel="nofollow"`. _(P-78)_
   - **Siblings:** after the entity's first parent's children shown (for a root, after the roots shown), "Show its
     siblings (12)" fetches that parent's children, or the roots, in their place: the page of them that holds the
     entity, which is shown open and marked, after a link to those before it (`siblings-of=` on the tree route's

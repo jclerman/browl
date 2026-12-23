@@ -9,8 +9,8 @@
 <nav class="hierarchy-column" id="hierarchy-column" aria-label="Hierarchy">
   {%- for each in column %}
   <div class="hierarchy-section" style="--entity-depth: {{ each.depth }}">
-    <h2><span id="{{ each.id }}-h">{{ each.heading }}</span><a class="hierarchy-full" href="{{ each.href }}">Full
-      tree</a></h2>
+    <h2><span id="{{ each.id }}-h">{{ each.heading }}</span><a class="hierarchy-full" href="{{ each.href }}"
+      rel="nofollow">Full tree</a></h2>
     <div class="hierarchy-box">
       <div class="hierarchy-scroller" tabindex="-1">
         <ul class="tree" role="tree" aria-labelledby="{{ each.id }}-h">
