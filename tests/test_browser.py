@@ -5769,7 +5769,7 @@ STUCK_MARKED = """
 """Rows that scroll red, but not open ones, which stick."""
 
 
-@at_ratios(1.25, 1.5)
+@at_ratios(1.1, 1.25, 1.5)
 def test_stuck_tree_rows_leave_no_gap(page: Page, deep: LiveServer, ratio: float) -> None:
     """Check that nothing scrolled under a tree page's stuck rows shows between them, or above, as zoomed to 125%.
 
@@ -5783,12 +5783,12 @@ def test_stuck_tree_rows_leave_no_gap(page: Page, deep: LiveServer, ratio: float
     for offset in range(8):
         last.evaluate("(item, by) => window.scrollTo(0, item.getBoundingClientRect().top + scrollY - 200 + by)", offset)
         drawn(page)
-        head = box(page.locator(".tree-head"))
+        bar = box(page.locator(".site-bar"))
         foot = box(tree_row(tree_item(page, DEEP_NAMES[-1])))
         clip: FloatRect = {"x": 0, "y": 40, "width": 1000, "height": 400}
-        band = [0, (head["y"] + 4 - 40) * ratio, 1000 * ratio, (foot["y"] + foot["height"] - 2 - 40) * ratio]
+        band = [0, (bar["y"] + bar["height"] - 40) * ratio, 1000 * ratio, (foot["y"] + foot["height"] - 2 - 40) * ratio]
         size_drawn, [found] = png_colors(page, page.screenshot(clip=clip), [band])
-        assert size_drawn == [clip["width"] * ratio, clip["height"] * ratio]  # not scaled
+        assert size_drawn == pytest.approx([clip["width"] * ratio, clip["height"] * ratio])  # not scaled
         if found["red_pixels"]:
             leaked.append(offset)
     assert not leaked
@@ -7183,6 +7183,19 @@ def test_tree_bars_follow_scrolling(page: Page, trees: LiveServer) -> None:
     assert bars_at(page, start + 50)
 
 
+def test_tree_bars_beside_deep_rows(page: Page, deep: LiveServer) -> None:
+    """Check that rows indented past a narrow window's right edge still have their bars, which stay in view."""
+    page.set_viewport_size({"width": 375, "height": 800})
+    remember(page, {BARS_KEY: True})
+    page.goto(f"{deep.url}/_browl/tree/classes?{open_query(*DEEP_NAMES)}")
+    row = tree_row(tree_item(page, "d20"))
+    row.evaluate("(each) => window.scrollTo(0, each.getBoundingClientRect().top + scrollY - 500)")
+    drawn(page)
+    assert box(row)["x"] > 375
+    shown = bars_in_view(page)
+    assert shown and None not in shown
+
+
 def test_tree_width_steady(page: Page, trees: LiveServer) -> None:
     """Check that how far the page scrolls sideways doesn't change as it scrolls down, and is right after a drag."""
     page.set_viewport_size({"width": 700, "height": 600})
@@ -7539,29 +7552,52 @@ def test_tree_toggle_under_bars(page: Page, deep: LiveServer, past: float, opens
     expect(pinned_count(item)).to_have_css("visibility", "hidden" if opens else "visible")
 
 
+@pytest.mark.parametrize("part", ["toggle", "name"])
 @pytest.mark.browser_context_args(has_touch=True)
-def test_tree_tap_on_hidden(page: Page, deep: LiveServer) -> None:
-    """Check that a tap on a toggle or name hidden under the bars only shows it, and that the next one acts."""
+def test_tree_tap_on_hidden(page: Page, deep: LiveServer, part: str) -> None:
+    """Check that a tap on a toggle or name hidden under the bars only shows it, and that the next one acts.
+
+    Not so if there was a tap elsewhere between them, which hides it again, and for which WebKit may send no click.
+    """
     page.set_viewport_size({"width": 700, "height": 1000})
     item, at = handle_over_toggle(page, deep, past=-130)  # so both are past the count's text
-    x, y = at["x"] + at["width"] / 2, at["y"] + at["height"] / 2
+    y = at["y"] + at["height"] / 2
+    x = at["x"] + at["width"] / 2 if part == "toggle" else box(item)["x"] + 5
     count = box(pinned_count(item))
     assert count["x"] + count["width"] < x
-    page.touchscreen.tap(x, y)
-    page.wait_for_timeout(200)
-    expect(item).to_have_attribute("aria-expanded", "false")
-    expect(pinned_count(item)).to_be_hidden()
-    page.touchscreen.tap(x, y)
-    expect(item).to_have_attribute("aria-expanded", "true")
-
-    page.touchscreen.tap(5, 900)  # elsewhere
     tree = page.url
-    name = box(item)
-    page.touchscreen.tap(name["x"] + 5, y)
-    page.wait_for_timeout(200)
+    page.touchscreen.tap(x, y)
+    expect(pinned_count(item)).to_be_hidden()
+    page.touchscreen.tap(5, 900)
+    page.touchscreen.tap(x, y)
+    page.wait_for_timeout(scaled(0.2) * 1000)
     assert page.url == tree
-    page.touchscreen.tap(name["x"] + 5, y)
+    expect(item).to_have_attribute("aria-expanded", "false")
+    page.touchscreen.tap(x, y)
+    if part == "toggle":
+        expect(item).to_have_attribute("aria-expanded", "true")
+    else:
+        page.wait_for_url(f"{deep.url}/d08")
+
+
+@pytest.mark.browser_context_args(has_touch=True)
+def test_tree_enter_after_tap(page: Page, deep: LiveServer) -> None:
+    """Check that Enter opens a name too long to clear the bars after a tap, as with a tablet's keyboard.
+
+    WebKit places Enter's click at the middle of the name, so under the bars.
+    """
+    page.set_viewport_size({"width": 700, "height": 1000})
+    item, _ = handle_over_toggle(page, deep, past=-130)
+    item = page.locator(f"#{item.get_attribute('id')}")  # by its id, as its name changes
+    rename(item, "d08, a name of a fair length " * 4)
+    page.touchscreen.tap(5, 900)
+    item.focus()
+    page.keyboard.press("Enter")
     page.wait_for_url(f"{deep.url}/d08")
+
+
+TALLER = "(item) => { item.closest('li').style.paddingBottom = '1000px'; }"
+"""Makes a tree tall enough to scroll, at one of its items."""
 
 
 def swipe(page: Page, x: float, y: float, by: tuple[float, float]) -> None:
@@ -7596,6 +7632,26 @@ def test_swipe_from_bars_handle_scrolls(page: Page, trees: LiveServer) -> None:
     assert bars_start(page) == default
     swipe(page, at["x"] + 4, 600, (-60, 0))
     page_until(page, lambda: bars_start(page) < default - 30, "the bars to move")
+
+
+@pytest.mark.chromium_only(reason="touches are sent through a CDP session")
+@pytest.mark.browser_context_args(has_touch=True)
+def test_tree_tap_after_swipe(page: Page, deep: LiveServer) -> None:
+    """Check that a swipe that starts on a toggle hidden under the bars doesn't count as the tap that shows it."""
+    page.set_viewport_size({"width": 700, "height": 600})
+    item, _ = handle_over_toggle(page, deep, past=-130)
+    item.evaluate(TALLER)
+    at = box(tree_toggle(page, "d08"))
+    requests = record_fragments(page)
+    before = page.evaluate("window.scrollY")
+    swipe(page, at["x"] + at["width"] / 2, at["y"] + at["height"] / 2, (0, -100))
+    page_until(page, lambda: page.evaluate("window.scrollY") > before + 50, "the page to scroll")
+    at = box(tree_toggle(page, "d08"))
+    page.touchscreen.tap(at["x"] + at["width"] / 2, at["y"] + at["height"] / 2)
+    expect(pinned_count(item)).to_be_hidden()
+    drawn(page)
+    expect(item).to_have_attribute("aria-expanded", "false")
+    assert not requests
 
 
 def test_tree_text_fades_before_bars(page: Page, trees: LiveServer) -> None:
@@ -7717,11 +7773,16 @@ def test_tree_highlighted_stuck_row_opaque(page: Page, trees: LiveServer) -> Non
 
 @NO_JS
 def test_tree_counts_without_javascript(page: Page, trees: LiveServer) -> None:
-    """Check that, without JavaScript, the counts are beside the names, and the bars' controls aren't shown."""
-    page.goto(f"{trees.url}/_browl/tree/classes?{TREE_OPEN}")
+    """Check that, without JavaScript, the counts are beside the names, and the bars' controls aren't shown.
+
+    So the title's line isn't pinned either.
+    """
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
     expect(counts_of(tree_item(page, "Top"))).to_have_text("3 ch · 1,257 desc", use_inner_text=True)
     for control in ("switch", "scale", "handle"):
         expect(page.locator(f".tree-bars-{control}")).to_be_hidden()
+    page.evaluate("window.scrollTo(0, 400)")
+    assert box(page.locator(".tree-head"))["y"] < 0
 
 
 def test_tree_bars_printed(page: Page, trees: LiveServer) -> None:
@@ -7934,10 +7995,6 @@ def test_wide_tree_rows_stick(page: Page, deep: LiveServer, bars: bool) -> None:
             at = box(pinned_count(item))
             assert on_top(page, at["x"] + at["width"] - 2, row["y"] + row["height"] / 2, ".tree-descendants > span")
     assert box(items[0])["x"] < 0  # slid with the tree
-
-
-TALLER = "(item) => { item.closest('li').style.paddingBottom = '1000px'; }"
-"""Makes a tree tall enough to scroll, at one of its items."""
 
 
 @pytest.mark.parametrize("width", [1000, 390])

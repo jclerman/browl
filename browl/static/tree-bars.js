@@ -66,7 +66,7 @@
         drag(dragged);
       }
     },
-    { rootMargin: "50% 0px" },
+    { rootMargin: "50% 100000px" }, // sideways, any row is near, however deep its indent
   );
 
   function watchRows(within) {
@@ -238,6 +238,7 @@
     true,
   );
   document.addEventListener("pointercancel", () => (tapped = null), true); // it scrolled instead
+  document.addEventListener("keydown", () => (touched = false), true); // WebKit places Enter's click on its link
   document.addEventListener(
     "click",
     (event) => {
