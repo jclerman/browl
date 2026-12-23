@@ -7553,7 +7553,24 @@ def test_tree_tap_on_hidden(page: Page, deep: LiveServer) -> None:
     page.wait_for_url(f"{deep.url}/d08")
 
 
-@pytest.mark.chromium_only(reason="touch gestures are sent through a CDP session")
+def swipe(page: Page, x: float, y: float, by: tuple[float, float]) -> None:
+    """Swipe from a point in the window, by `(right, down)`, stopping before the finger lifts, so nothing coasts.
+
+    Sent a touch at a time: `Input.synthesizeScrollGesture` scrolls nothing in Linux's headless Chromium.
+    """
+    touch = page.context.new_cdp_session(page)
+    touch.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+    steps = 10
+    for step in range(1, steps + 1):
+        point = {"x": x + by[0] * step / steps, "y": y + by[1] * step / steps}
+        touch.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [point]})
+        page.wait_for_timeout(20)
+    page.wait_for_timeout(150)
+    touch.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    touch.detach()
+
+
+@pytest.mark.chromium_only(reason="touches are sent through a CDP session")
 @pytest.mark.browser_context_args(has_touch=True)
 def test_swipe_from_bars_handle_scrolls(page: Page, trees: LiveServer) -> None:
     """Check that a swipe up from the bars' handle scrolls the page, and moves no bars; one sideways moves them."""
@@ -7562,13 +7579,11 @@ def test_swipe_from_bars_handle_scrolls(page: Page, trees: LiveServer) -> None:
     page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
     default = bars_start(page)
     at = box(bars_handle(page))
-    touch = page.context.new_cdp_session(page)
-    swipe = {"x": at["x"] + 4, "y": 600, "gestureSourceType": "touch", "speed": 2000, "preventFling": True}
-    touch.send("Input.synthesizeScrollGesture", {**swipe, "yDistance": -300})
+    swipe(page, at["x"] + 4, 600, (0, -300))
     page_until(page, lambda: page.evaluate("window.scrollY") > 200, "the page to scroll")
     assert page.evaluate(f"localStorage.getItem('{BARS_START_KEY}')") is None
     assert bars_start(page) == default
-    touch.send("Input.synthesizeScrollGesture", {**swipe, "xDistance": -60})
+    swipe(page, at["x"] + 4, 600, (-60, 0))
     page_until(page, lambda: bars_start(page) < default - 30, "the bars to move")
 
 
