@@ -7,9 +7,10 @@
 {{ "{:,}".format(count) }} {{ one if count == 1 else many }}
 {%- endmacro %}
 
+{# The inner span is what a tree page pins to the window, with its bar (`browl.css`). #}
 {% macro counts_line(children, descendants) -%}
 <span class="tree-children">{{ children }}</span> <span class="tree-dot">·</span> <span class="tree-descendants">
-{{- descendants }}</span>
+  {#- #}<span>{{ descendants }}</span></span>
 {%- endmacro %}
 
 {# A node's counts (DESIGN.md §2.9 "Counts"): abbreviated, for the eye alone, and in full, its item's description,
@@ -81,7 +82,8 @@
      {%- if node.children or is_open %} aria-expanded="{{ 'true' if is_open else 'false' }}" aria-owns="{{ shown.id }}-g"
      {%- endif %}
      {%- if node.children %} aria-describedby="{{ shown.id }}-n"{% endif %}>{{ node_label(node) }}</a>
-  {%- if node.children %}{{ counts(node, shown.id ~ "-n") }}{% endif -%}
+  {%- if node.children %}{{ counts(node, shown.id ~ "-n") }}
+  {%- else %}<span class="tree-descendants"><span></span></span>{% endif -%}{# with no count, its name still fades #}
   </span>
   {%- if node.children or is_open %}
   <ul role="group" id="{{ shown.id }}-g"{% if is_open %} data-loaded{% else %} hidden{% endif %}>

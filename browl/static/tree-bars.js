@@ -16,6 +16,7 @@
   const shown = () => root.hasAttribute("data-tree-bars");
   const right = (element) => element.getBoundingClientRect().right;
   const childrenOf = (row) => row.querySelector(":scope > .tree-counts .tree-children");
+  const areaOf = (element) => element.closest(".tree-area");
   const nameOf = (row) => row.querySelector(':scope > [role="treeitem"]');
 
   let handle = null; // once it's parsed, as the tree is by then
@@ -28,12 +29,12 @@
   }
 
   // One of the stylesheet's lengths in rem, in px.
-  const length = (name) => parseFloat(getComputedStyle(handle.parentElement).getPropertyValue(name)) * rem();
+  const length = (name) => parseFloat(getComputedStyle(areaOf(handle)).getPropertyValue(name)) * rem();
 
   // Just far enough past the longest name, with its number of children, in the first two levels, for neither to fade,
   // up to a limit. The rows are only read, so the page is laid out once.
   function measureDefault() {
-    const tree = handle.parentElement.querySelector(".tree");
+    const tree = areaOf(handle).querySelector(".tree");
     const ends = [...tree.querySelectorAll(TOP_ROWS)].map((row) => right(childrenOf(row) ?? nameOf(row)));
     const longest = ends.reduce((most, end) => Math.max(most, end), 0) - treeLeft(tree);
     return Math.min(Math.ceil(longest) + length("--tree-bars-fade"), DEFAULT_MOST * rem());
@@ -77,19 +78,19 @@
   }
 
   function setUpHandle() {
-    const area = handle.parentElement;
-    const tree = area.querySelector(".tree");
+    const tree = areaOf(handle).querySelector(".tree");
     updateHandle = divider(handle, {
       key: START_KEY,
-      width: () => right(handle) - treeLeft(tree), // under 0 while it isn't shown
+      // From where the rows start with the page not scrolled sideways, as the handle doesn't move; under 0 while it
+      // isn't shown
+      width: () => right(handle) - treeLeft(tree) - window.scrollX,
       bounds: () => {
-        const style = getComputedStyle(tree);
-        const room = tree.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        const room = root.clientWidth - 2 * (treeLeft(tree) + window.scrollX); // the window's, not the tree's
         const low = length("--tree-bars-least");
         return [low, Math.max(low, room - length("--tree-bar-most"))];
       },
       apply: setStart,
-      resizing: [area, handle],
+      resizing: [root, handle],
     });
   }
 
@@ -122,12 +123,11 @@
   // The number is spelled out while it's pointed at, so it's measured so.
   function markCovered(event) {
     const row = shown() && event.target.closest?.(".tree-area .tree-row");
-    const children = row && childrenOf(row);
-    if (children) {
-      const bar = row.querySelector(".tree-descendants").getBoundingClientRect().left;
+    if (row) {
+      const bar = row.querySelector(".tree-descendants > span").getBoundingClientRect().left;
       const pointed = event.target.closest(".tree-children");
-      const shownChildren = pointed ? row.querySelector(".tree-full > .tree-children") : children;
-      row.toggleAttribute("data-covered", Math.max(right(nameOf(row)), right(shownChildren)) > bar);
+      const last = (pointed ? row.querySelector(".tree-full > .tree-children") : childrenOf(row)) ?? nameOf(row);
+      row.toggleAttribute("data-covered", right(last) > bar);
     }
   }
   document.addEventListener("pointerover", markCovered);

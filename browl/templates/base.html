@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1{% block viewport %}{% endblock %}">
   {# htmx processes what the hash-IRI script moves in; the CSP blocks eval too, but this doesn't rely on it. #}
   <meta name="htmx-config" content='{"allowEval": false, "allowScriptTags": false}'>
   {% block head %}{% endblock %}

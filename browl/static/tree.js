@@ -115,9 +115,19 @@
     item.tabIndex = 0;
   }
 
-  function focusItem(item) {
+  function focusItem(item, options) {
     rove(item);
-    item.focus();
+    item.focus(options);
+  }
+
+  // Scroll a tree page sideways to show an item's name with its toggle, clear of the bars (its scroll margins), only as
+  // far as it needs, or if it doesn't fit, from its toggle. Browsers don't all do so when part of it is in view.
+  function showName(item) {
+    const { left, right } = item.getBoundingClientRect();
+    const { scrollMarginLeft, scrollMarginRight } = getComputedStyle(item);
+    const before = left - parseFloat(scrollMarginLeft);
+    const over = right - (document.documentElement.clientWidth - parseFloat(scrollMarginRight));
+    window.scrollBy(Math.min(before, Math.max(0, over)), 0);
   }
 
   // A node's toggle's hidden name says what it does: "Close <name>" while it's open, "Open <name>" while it's closed.
@@ -417,8 +427,11 @@
     } else if (item === target) {
       rove(item);
       reveal(item);
+      if (!scrollerOf(tree) && item.matches(":focus-visible")) {
+        showName(item);
+      }
     } else if (item) {
-      focusItem(item);
+      focusItem(item, { preventScroll: !scrollerOf(tree) }); // its toggle was clicked, so it's in view
     }
   });
 
@@ -467,12 +480,13 @@
     }
   });
 
-  // The full counts a tree page shows when a node's are pointed at end within its row: past it, they're moved left, over
-  // the name.
+  // The full counts a tree page shows when a node's are pointed at end within its row, and the window: past it, they're
+  // moved left, over the name.
   document.addEventListener("pointerover", (event) => {
     const full = event.target.closest?.(".tree-area .tree-counts")?.querySelector(".tree-full");
     if (full) {
-      const end = full.closest(".tree-row").getBoundingClientRect().right;
+      const row = full.closest(".tree-row").getBoundingClientRect();
+      const end = Math.min(row.right, document.documentElement.clientWidth);
       full.style.marginLeft = "";
       full.style.marginLeft = `${Math.min(0, end - full.getBoundingClientRect().right)}px`;
     }
