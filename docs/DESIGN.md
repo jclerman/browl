@@ -2885,8 +2885,14 @@ too (P-38), and the JSON API's (P-33).
   follows nodes opening and closing, rows loaded, and the handle.
   - It's CSS alone, `position: sticky`: the body is as wide as the tree, what's pinned is as wide as the root element
     (a size container, so `100cqw`, which leaves out the scrollbar), and each row's count sticks along a rail as wide as
-    the tree. Each such row costs WebKit about 0.03 ms a frame, measured, as it scrolls: 1,500 rows, with bars, about 55
-    ms; Chromium and Firefox keep to 60 frames a second.
+    the tree.
+  - Each count that sticks slows scrolling, WebKit's most, so `static/tree-bars.js` marks the rows more than half a
+    window out of view (`data-far`, from an `IntersectionObserver`), whose bars the stylesheet leaves out. Their rows'
+    sizes don't depend on them, so the page's don't change. After a jump further than that, the bars come a frame late.
+    At 1,600 rows, a frame of WebKit's went from about 60 ms to 17, or 32 when scrolled fast. `content-visibility: auto`
+    on the rails helped it far less, and on the rows, the page's width changes as they come into view.
+  - A drag of the handle moves the bars of the other rows alone. Set on `<html>`, as it is once they're let go, their
+    place restyles the whole tree. So the page's width, which follows from it, changes only then.
   - Moved to by the keys, an item is scrolled sideways only as far as its name and toggle need to be in view, clear of
     the bars, or if they don't fit, from its toggle (`static/tree.js`).
   - A phone would zoom out to fit a wide page, so tree pages set `minimum-scale=1`; one can still zoom in.

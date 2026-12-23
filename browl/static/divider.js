@@ -10,7 +10,7 @@
   //   key: Where the width is remembered.
   //   width: Returns the width shown, in px; 0 if it isn't shown.
   //   bounds: Returns the least and the most width allowed, in px.
-  //   apply: Sets a width, in px, or the default, if null.
+  //   apply: Sets a width, in px, or the default, if null; and whether it's being dragged, so that another follows.
   //   resizing: The elements whose sizes change the width, or its bounds, without the divider.
   function divider(handle, { key, width, bounds, apply, resizing }) {
     if (handle.dataset.ready) {
@@ -31,9 +31,9 @@
     }
 
     // Set the width, kept within bounds.
-    function set(value, { save = false } = {}) {
+    function set(value, { save = false, dragging = false } = {}) {
       const bounded = describe(value);
-      apply(bounded);
+      apply(bounded, dragging);
       if (save) {
         window.browl.remember(key, String(bounded));
       }
@@ -68,7 +68,7 @@
       const move = (to) => {
         moved ||= to.clientX !== event.clientX; // a click alone sets nothing
         if (moved) {
-          set(to.clientX - start);
+          set(to.clientX - start, { dragging: true });
         }
       };
       handle.addEventListener("pointermove", move);

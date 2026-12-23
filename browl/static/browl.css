@@ -2819,12 +2819,18 @@ a.pager-arrow:focus-visible,
       bottom: -2em;
       left: calc(-1 * var(--tree-bars-fade));
       z-index: -2;
-      width: var(--tree-bars-room);
+      width: 100cqw; /* past the window's right, wherever they start; the rail clips it */
       background: linear-gradient(to right, transparent, var(--row-layer) var(--tree-bars-fade));
       content: "";
       visibility: var(--fade-visibility, inherit);
       pointer-events: none;
     }
+  }
+
+  /* Far out of view (`static/tree-bars.js`), left out, as each slows scrolling. Its row's size doesn't depend on it. */
+  [data-tree-bars] .tree-area .tree-row[data-far] > .tree-descendants,
+  [data-tree-bars] .tree-area .tree-row[data-far] .tree-short > .tree-descendants {
+    display: none;
   }
 
   /* An open row starts further left (above). */

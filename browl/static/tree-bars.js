@@ -22,6 +22,7 @@
   let handle = null; // once it's parsed, as the tree is by then
   let updateHandle = null;
   let defaultStart = null; // px, once measured
+  let dragged = null; // px, where the bars are while they're dragged
 
   // Where the tree's rows start, in the window.
   function treeLeft(tree) {
@@ -40,11 +41,50 @@
     return Math.min(Math.ceil(longest) + length("--tree-bars-fade"), DEFAULT_MOST * rem());
   }
 
+  const pinned = (rows) => areaOf(handle).querySelectorAll(`${rows} .tree-descendants > span, .tree-bars-handle`);
+
+  // Show the bars at a place, in px, as they're dragged there, on the rows in view or near it alone: set on <html>, it
+  // would restyle the whole tree. The page's width follows once they're let go.
+  function drag(start) {
+    dragged = start;
+    for (const element of pinned(".tree-row:not([data-far])")) {
+      element.style.setProperty("--tree-bars-at", `calc(var(--tree-edge) + ${start}px)`);
+    }
+  }
+
+  // Mark the rows over half a window out of view, whose bars the stylesheet leaves out: each drawn slows
+  // scrolling, WebKit's most. A row is unmarked at first, and one in a closed node stays as it is.
+  const nearness = new IntersectionObserver(
+    (entries) => {
+      for (const { target, isIntersecting, boundingClientRect } of entries) {
+        if (boundingClientRect.height) {
+          target.toggleAttribute("data-far", !isIntersecting);
+        }
+      }
+      if (dragged !== null) {
+        drag(dragged);
+      }
+    },
+    { rootMargin: "50% 0px" },
+  );
+
+  function watchRows(within) {
+    for (const row of within.querySelectorAll(".tree-area .tree-row")) {
+      nearness.observe(row);
+    }
+  }
+
   // Start the bars at a place, in px, or if null, at the default, measured only once it's needed, and once a page, so
   // opening nodes doesn't move it.
   function setStart(start) {
     if (start === null && handle && shown()) {
       defaultStart ??= measureDefault();
+    }
+    if (dragged !== null) {
+      dragged = null;
+      for (const element of pinned("")) {
+        element.style.removeProperty("--tree-bars-at");
+      }
     }
     const to = start ?? defaultStart;
     if (to === null) {
@@ -62,6 +102,14 @@
     }
     setStart(rememberedWidth(START_KEY));
     updateHandle?.();
+    if (on && handle) {
+      watchRows(document);
+    } else {
+      nearness.disconnect();
+      for (const row of document.querySelectorAll("[data-far]")) {
+        row.removeAttribute("data-far");
+      }
+    }
   }
 
   function setScale(scale) {
@@ -125,7 +173,7 @@
         const low = length("--tree-bars-least");
         return [low, Math.max(low, room - length("--tree-bar-most"))];
       },
-      apply: setStart,
+      apply: (start, dragging) => (dragging ? drag(start) : setStart(start)),
       resizing: [root, handle],
     });
   }
@@ -145,6 +193,13 @@
   parsed.observe(root, { childList: true, subtree: true });
   document.addEventListener("DOMContentLoaded", () => parsed.disconnect()); // a tree with no counts has no handle
 
+  // Rows added
+  document.addEventListener("htmx:load", (event) => {
+    if (shown()) {
+      watchRows(event.detail.elt);
+    }
+  });
+
   document.addEventListener("change", (event) => {
     if (event.target.id === "tree-bars") {
       remember(BARS_KEY, String(event.target.checked));
@@ -160,6 +215,7 @@
   function markCovered(event) {
     const row = shown() && event.target.closest?.(".tree-area .tree-row");
     if (row) {
+      row.removeAttribute("data-far"); // focused before it's scrolled to, its bar is still to be measured
       const bar = row.querySelector(".tree-descendants > span").getBoundingClientRect().left;
       const pointed = event.target.closest(".tree-children");
       const last = (pointed ? row.querySelector(".tree-full > .tree-children") : childrenOf(row)) ?? nameOf(row);
