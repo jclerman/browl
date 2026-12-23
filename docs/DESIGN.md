@@ -2861,6 +2861,8 @@ too (P-38), and the JSON API's (P-33).
     move it. A handle just left of the bars, a `separator`, moves them, by dragging or the arrow keys, from `5rem` to
     where the longest bar just fits in the window, which the stylesheet keeps to as the window narrows. A double click
     puts them back. Its line is always drawn, so it can be found, but faint until it's pointed at, dragged or focused.
+    It gives way to a toggle it crosses, which takes its own clicks and taps, and a swipe up or down that starts on it
+    scrolls the page.
     The bars, their counts and the handle stay put as the page scrolls sideways (Wide trees, below).
   - **Overlap:** a name, or its number of children, that reaches near its bar fades out gradually over the `2rem` before
     it, and wholly by its start. So neither blurs the count, and a number that's cut short looks cut, rather than

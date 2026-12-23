@@ -2750,10 +2750,14 @@ a.pager-arrow:focus-visible,
     outline: none;
     background: linear-gradient(var(--handle-line), var(--handle-line)) 4px / 1px 100% no-repeat;
     cursor: col-resize;
-    touch-action: none;
+    touch-action: pan-y; /* a swipe up or down that starts on it still scrolls */
 
     --handle-line: var(--border);
   }
+  [data-tree-bars] .tree-bars-handle[data-yielding] {
+    pointer-events: none;
+  }
+
 
   [data-tree-bars] .tree-bars-handle:is(:hover, :active, :focus-visible) {
     --handle-line: var(--accent);

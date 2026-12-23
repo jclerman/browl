@@ -77,7 +77,43 @@
     setBars(remembered(BARS_KEY) === "true");
   }
 
+  // The toggle drawn just under the handle, if it's the handle that's pointed at.
+  function toggleUnder({ target, clientX, clientY }) {
+    const under = target === handle ? document.elementsFromPoint(clientX, clientY)[1] : null;
+    return under?.closest(".tree-toggle") ?? null;
+  }
+
+  // The handle is over the whole tree, so it gives way to a toggle it crosses: while the pointer is over one, it isn't
+  // hit (`data-yielding`). A touch comes with no such notice, so a tap is passed on, and drags nothing.
+  function yieldToToggles() {
+    document.addEventListener("pointermove", (event) => {
+      if (!handle.hasPointerCapture(event.pointerId)) {
+        const toggle = toggleUnder(event) ?? event.target.closest?.(".tree-toggle");
+        handle.toggleAttribute("data-yielding", Boolean(toggle));
+      }
+    });
+    let pressed = null;
+    handle.addEventListener("pointerdown", (event) => {
+      pressed = toggleUnder(event);
+      if (pressed) {
+        event.preventDefault(); // nor does the handle take the focus
+        event.stopImmediatePropagation();
+      }
+    });
+    handle.addEventListener("click", (event) => {
+      if (pressed && toggleUnder(event) === pressed) {
+        pressed.click();
+      }
+    });
+    handle.addEventListener("dblclick", (event) => {
+      if (pressed) {
+        event.stopImmediatePropagation();
+      }
+    });
+  }
+
   function setUpHandle() {
+    yieldToToggles(); // first, so that its listeners are called before the divider's
     const tree = areaOf(handle).querySelector(".tree");
     updateHandle = divider(handle, {
       key: START_KEY,
