@@ -6878,9 +6878,10 @@ def drag(page: Page, handle: Locator, by: float) -> None:
 @pytest.mark.parametrize("width", [1280, 390])
 @pytest.mark.parametrize("path", [f"/_browl/tree/classes?{TREE_OPEN}", "/Bottom"], ids=["tree-page", "column"])
 def test_tree_counts(page: Page, trees: LiveServer, path: str, width: int) -> None:
-    """Check that counts are beside the names, exact, abbreviated, and spelled out in place when pointed at.
+    """Check that counts are beside the names, exact, abbreviated, and on a tree page, spelled out when pointed at.
 
-    Whether their node is open or closed, and moving nothing else. Assistive technology gets the full wording alone.
+    That's in place, whether their node is open or closed, and moves nothing else. The hierarchy column's stay as they
+    are. Assistive technology gets the full wording alone.
     """
     page.set_viewport_size({"width": width, "height": 800})
     page.goto(f"{trees.url}{path}")
@@ -6901,8 +6902,10 @@ def test_tree_counts(page: Page, trees: LiveServer, path: str, width: int) -> No
         assert 4 < counted["x"] - (named["x"] + named["width"]) < 14
         before = page.evaluate(PLACES)
         point_at(page, counts_of(item))
-        expect(counts_of(item, "full")).to_have_css("opacity", "1")
-        expect(counts_of(item)).to_have_css("opacity", "0")
+        expect(tree_row(item).locator(".tree-counts:hover")).to_have_count(1)
+        spelled_out = "tree" in path
+        expect(counts_of(item, "full")).to_have_css("opacity", str(int(spelled_out)))
+        expect(counts_of(item)).to_have_css("opacity", str(int(not spelled_out)))
         expect(counts_of(item, "full")).to_have_text(full, use_inner_text=True)
         assert abs(box(counts_of(item, "full"))["x"] - counted["x"]) < 1
         assert page.evaluate(PLACES) == before
@@ -6910,18 +6913,12 @@ def test_tree_counts(page: Page, trees: LiveServer, path: str, width: int) -> No
     expect(tree_row(tree_item(within, "Deep").first).locator(".tree-counts")).to_have_count(0)  # a leaf
 
 
-@pytest.mark.parametrize("scope", ["tree-page", "column"])
-def test_tree_counts_spelled_out_at_edge(page: Page, deep: LiveServer, scope: str) -> None:
+def test_tree_counts_spelled_out_at_edge(page: Page, deep: LiveServer) -> None:
     """Check that counts near the edge are spelled out whole, moved left under the pointer, which keeps them shown."""
-    page.set_viewport_size({"width": 1280 if scope == "column" else 390, "height": 800})
-    if scope == "column":
-        page.add_init_script(f"localStorage.setItem('{WIDTH_KEY}', '165')")
-        page.goto(f"{deep.url}/a3")
-        item, edges = tree_item(hierarchy_column(page), "a2"), column_scroller(page)
-    else:
-        chain = [("open", f"{EX}/d{n:02}") for n in range(9)]
-        page.goto(f"{deep.url}/_browl/tree/classes?{urllib.parse.urlencode(chain)}")
-        item, edges = tree_item(page, "d08"), page.locator(".tree")
+    page.set_viewport_size({"width": 390, "height": 800})
+    chain = [("open", f"{EX}/d{n:02}") for n in range(9)]
+    page.goto(f"{deep.url}/_browl/tree/classes?{urllib.parse.urlencode(chain)}")
+    item, edges = tree_item(page, "d08"), page.locator(".tree")
     item.scroll_into_view_if_needed()
     short, full = counts_of(item), counts_of(item, "full")
     at, limit = box(short), box(edges)["x"] + box(edges)["width"]

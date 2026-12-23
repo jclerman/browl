@@ -2836,12 +2836,13 @@ too (P-38), and the JSON API's (P-33).
   shows under each, with its subtree. A deprecated entity's name is struck through, in a group each deprecated member's
   alone, and its counts are as ever (Deprecated entities, below).
 - **Counts** (#291): beside the name, small and muted, the words abbreviated: "5 ch · 47,947 desc". The numbers are
-  exact, never abbreviated, as they show where an ontology's weight is. Pointed at, the counts are spelled out in place,
-  "5 children · 47,947 descendants", over what's beside them, so nothing else moves; near the row's end, or the edge of
-  the hierarchy column's box, `static/tree.js` moves them left to fit. The spelled-out form is the node's description
-  for screen readers, from which the abbreviations are hidden. Printed, it's shown instead of them. First built as
-  columns at the row's right edge, headed and always with bars, the counts drew the eye away from the names, which
-  matter far more; beside the names, they can be ignored.
+  exact, never abbreviated, as they show where an ontology's weight is. Pointed at on a tree page, the counts are
+  spelled out in place, "5 children · 47,947 descendants", over what's beside them, so nothing else moves; near the
+  row's end, `static/tree.js` moves them left to fit. Not in the hierarchy column, where it would distract, for wording
+  the tree pages explain. The spelled-out form is the node's description for screen readers, from which the
+  abbreviations are hidden. Printed, it's shown instead of them. First built as columns at the row's right edge, headed
+  and always with bars, the counts drew the eye away from the names, which matter far more; beside the names, they can
+  be ignored.
 - **Bars** (#291), on tree pages only, as the hierarchy column is too narrow: a switch, "Bars", beside the title, off by
   default, moves each descendant count onto a bar, so it's plain what the bars show; the children's stays by the name.
   A tree with no counts, such as a flat list of annotation properties, has no switch.

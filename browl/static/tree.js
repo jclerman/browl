@@ -467,14 +467,12 @@
     }
   });
 
-  // The full counts shown when a node's are pointed at end within its row, and in the hierarchy column, its tree's box:
-  // past them, they're moved left, over the name.
+  // The full counts a tree page shows when a node's are pointed at end within its row: past it, they're moved left, over
+  // the name.
   document.addEventListener("pointerover", (event) => {
-    const full = event.target.closest?.(".tree-counts")?.querySelector(".tree-full");
+    const full = event.target.closest?.(".tree-area .tree-counts")?.querySelector(".tree-full");
     if (full) {
-      const scroller = full.closest(".hierarchy-scroller");
-      const edge = scroller ? scroller.getBoundingClientRect().left + scroller.clientWidth : Infinity;
-      const end = Math.min(edge, full.closest(".tree-row").getBoundingClientRect().right);
+      const end = full.closest(".tree-row").getBoundingClientRect().right;
       full.style.marginLeft = "";
       full.style.marginLeft = `${Math.min(0, end - full.getBoundingClientRect().right)}px`;
     }

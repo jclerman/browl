@@ -2376,9 +2376,9 @@ a.pager-arrow:focus-visible,
   font-size: var(--text-xs);
 }
 
-/* A node's counts (§2.9 "Counts"), abbreviated, and in full in the same place, shown instead when they're pointed at.
-   Those are over what's beside them, so showing them moves nothing; `static/tree.js` keeps them within their row and
-   its box. */
+/* A node's counts (§2.9 "Counts"), abbreviated, and in full in the same place, for screen readers, and on a tree page
+   shown instead when they're pointed at. Those are over what's beside them, so showing them moves nothing;
+   `static/tree.js` keeps them within their row. */
 .tree-counts {
   display: inline-grid;
   margin-left: 0.8em;
@@ -2399,11 +2399,11 @@ a.pager-arrow:focus-visible,
     pointer-events: none;
   }
 
-  .tree-counts:hover > .tree-short {
+  .tree-area .tree-counts:hover > .tree-short {
     opacity: 0;
   }
 
-  .tree-counts:hover > .tree-full {
+  .tree-area .tree-counts:hover > .tree-full {
     width: auto;
     overflow: visible;
     background: var(--row-layer);
