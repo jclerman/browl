@@ -7463,8 +7463,14 @@ def test_tree_toggle_under_handle(page: Page, deep: LiveServer, touch: bool) -> 
             page.mouse.up()
         expect(item).to_have_attribute("aria-expanded", state)
     assert page.evaluate(f"localStorage.getItem('{BARS_START_KEY}')") == stored
-    page.mouse.move(0, 0)
-    expect(bars_handle(page)).to_have_css("background-image", re.compile(re.escape(token_color(page, "border"))))
+    # After a tap, Chromium may only then have the handle pointed at, so one move away might be too early.
+    border = token_color(page, "border")
+
+    def faint() -> bool:
+        page.mouse.move(0, 0)
+        return border in str(bars_handle(page).evaluate("(handle) => getComputedStyle(handle).backgroundImage"))
+
+    page_until(page, faint, "the handle's line to be faint")
     page.evaluate("window.scrollTo(0, 0)")
     before = bars_start(page, "d00")
     drag(page, bars_handle(page), 40)
@@ -7482,6 +7488,31 @@ def test_tree_toggle_under_count(page: Page, deep: LiveServer) -> None:
     page.wait_for_timeout(200)
     expect(item).to_have_attribute("aria-expanded", "false")
     assert on_top(page, x, y, ".tree-descendants")
+
+
+@pytest.mark.browser_context_args(has_touch=True)
+def test_tree_tap_on_hidden(page: Page, deep: LiveServer) -> None:
+    """Check that a tap on a toggle or name hidden under the bars only shows it, and that the next one acts."""
+    page.set_viewport_size({"width": 700, "height": 1000})
+    item, at = handle_over_toggle(page, deep, past=-130)  # so both are past the count's text
+    x, y = at["x"] + at["width"] / 2, at["y"] + at["height"] / 2
+    count = box(pinned_count(item))
+    assert count["x"] + count["width"] < x
+    page.touchscreen.tap(x, y)
+    page.wait_for_timeout(200)
+    expect(item).to_have_attribute("aria-expanded", "false")
+    expect(pinned_count(item)).to_be_hidden()
+    page.touchscreen.tap(x, y)
+    expect(item).to_have_attribute("aria-expanded", "true")
+
+    page.touchscreen.tap(5, 900)  # elsewhere
+    tree = page.url
+    name = box(item)
+    page.touchscreen.tap(name["x"] + 5, y)
+    page.wait_for_timeout(200)
+    assert page.url == tree
+    page.touchscreen.tap(name["x"] + 5, y)
+    page.wait_for_url(f"{deep.url}/d08")
 
 
 @pytest.mark.chromium_only(reason="touch gestures are sent through a CDP session")

@@ -224,4 +224,27 @@
   }
   document.addEventListener("pointerover", markCovered);
   document.addEventListener("focusin", markCovered);
+
+  // A mouse shows what's hidden under the bars before it can click it, but a tap comes unseen: the first one there only
+  // shows the row's name, and the next acts.
+  let touched = false;
+  let tapped = null; // the row whose name or toggle was last tapped
+  document.addEventListener("pointerdown", (event) => (touched = event.pointerType === "touch"), true);
+  document.addEventListener(
+    "click",
+    (event) => {
+      const part = shown() && touched && event.target.closest?.('.tree-toggle, [role="treeitem"]');
+      const row = part && part.closest(".tree-area .tree-row");
+      const hidden =
+        row &&
+        row !== tapped &&
+        event.clientX > row.querySelector(".tree-descendants > span").getBoundingClientRect().left;
+      tapped = row;
+      if (hidden) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    },
+    true,
+  );
 })();

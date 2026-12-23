@@ -2870,7 +2870,7 @@ too (P-38), and the JSON API's (P-33).
     bars. While a name or number is pointed at, or the name focused, the fade gives way, and if it reaches the bar, so
     do the bar and count, and it shows whole. A deep node's toggle and lines go under the bars too, never over the
     counts, and a leaf's row, though it has no bar, fades at the same place, so the bars have a clear column of their
-    own.
+    own. A tap on a name or toggle hidden under the bars only shows it; the next one acts.
   - **Color:** `--tree-bar`, pale in the light theme, deep and saturated in the dark one, so the count, still muted,
     meets WCAG AA on it.
   - The switch, the scale and the place are remembered (`browl.treeBars`, `browl.treeBarsScale`, `browl.treeBarsStart`),
