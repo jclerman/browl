@@ -176,8 +176,7 @@ Every entity mentioned anywhere is a link to its page.
 Beside the tabs, the **hierarchy column** shows where the entity sits: its ancestors, merged into one tree, and its
 direct children, with each node's number of children and of all descendants. It can show the entity's siblings, be
 widened by dragging its edge, or folded away. An IRI that's in more than one hierarchy (say, both a class and an
-individual) gets a tree for each. Turn off **Counts**, above the tree, to give the names the column's full width;
-**Bars** sets the bars behind the counts ([Hierarchy trees](#hierarchy-trees)). Your browser remembers both.
+individual) gets a tree for each.
 
 **Scroll as one page**, a switch at the end of the line with the CURIE, puts the whole page in one scroll, with no
 panel scrolling on its own. It's used automatically on small screens and for printing, and your choice is remembered
@@ -194,19 +193,17 @@ Named individuals' pages show their types and property assertions, and where the
 
 ## Hierarchy trees
 
-The tree pages show each hierarchy from its roots. Beside each node's name are the numbers of its children and of all
-its descendants; a class with two parents counts under both, but only once under an ancestor they share. Equivalent
-classes appear as one node. Expand a node to load its children. The trees work from the keyboard: arrow keys move
-through them and open and close nodes.
+The tree pages show each hierarchy from its roots. Beside each node's name are the number of its children and of all its
+descendants, such as "5 ch · 47,947 desc"; point at them to see the words in full. A class with two parents counts under
+both, but only once under an ancestor they share. Equivalent classes appear as one node. Expand a node to load its
+children. The trees work from the keyboard: arrow keys move through them and open and close nodes.
 
-The bars behind the descendant counts compare them with the largest in the whole hierarchy. **Bars**, beside the
-page's title, sets their scale: **Log scale**, the default, keeps small counts comparable, **Linear scale** shows true
-proportions, and **None** leaves only the numbers. The entity pages' hierarchy column has the same choice, and a change
-in either applies to both.
-
-The names' column fits the longest name shown. To set its width, drag the edge just left of the "Children" heading,
-where a line appears, or focus it and press the left and right arrow keys; double-click it to fit the names again. Your
-browser remembers the scale and the width.
+To see at a glance where the ontology's weight is, turn on **Bars**, beside the page's title. Each descendant count then
+moves onto a bar, drawn against the largest in the whole hierarchy. Bar lengths follow the square root of the counts, so
+smaller ones stay visible: a bar half as long stands for a quarter as many. To move the bars closer to the names or
+further away, drag the line that appears just left of them, or focus it and press the left and right arrow keys;
+double-click it to put them back. A long name fades out under its bar: point at it to see it whole. Your browser
+remembers the switch and the bars' place.
 
 ![The class tree, with living thing, animal, pet, vertebrate and mammal open, each node with its counts of children and descendants](screenshots/tree.png)
 
