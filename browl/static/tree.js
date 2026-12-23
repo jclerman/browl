@@ -384,13 +384,24 @@
   showCurrent();
 
   // A tree page's open rows, and the individuals list's heading row in a short window, stick below the navigation
-  // bar, whose height varies as it wraps; so the rows squash afresh.
+  // bar, and the rows below the title's line too if it has the bars' controls. Their heights vary as they wrap, and the
+  // title's line isn't pinned in a short window; so the rows squash afresh.
   const bar = document.querySelector(".site-bar");
   if (bar && document.querySelector(".tree-page, .individuals-page")) {
-    new ResizeObserver(() => {
-      document.documentElement.style.setProperty("--site-bar-height", `${bar.offsetHeight}px`);
+    const head = document.querySelector(".tree-head:has(.tree-bars-switch)");
+    const place = () => {
+      const { style } = document.documentElement;
+      style.setProperty("--site-bar-height", `${bar.offsetHeight}px`);
+      if (head) {
+        style.setProperty("--tree-head-height", `${head.offsetHeight}px`);
+      }
       squash(document.querySelectorAll(TREE));
-    }).observe(bar);
+    };
+    const resizes = new ResizeObserver(place);
+    for (const pinned of [bar, head].filter(Boolean)) {
+      resizes.observe(pinned);
+    }
+    window.addEventListener("resize", () => schedule(document.querySelectorAll(TREE)));
   }
 
   const main = document.querySelector("main");

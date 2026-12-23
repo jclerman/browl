@@ -2878,11 +2878,12 @@ too (P-38), and the JSON API's (P-33).
     beside the names. Forced colors outline the bars.
 - **Wide trees** (#291): on a tree page, names never wrap or get cut short: the tree, and its card, are as wide as the
   longest row shown, and the page itself scrolls sideways, not a box around the tree, so the scrollbar is at the
-  window's foot, however long the tree. The navigation bar stays put both ways, and the title with its controls
-  sideways. With the bars, the page is wider by the room from where text starts to fade before them to the window's
-  right edge, so it scrolls just until the end of the longest row, with its number of children, is clear of them. If no
-  row reaches that far, it doesn't scroll. The page's width follows from the rows shown and the bars' place, so it
-  follows nodes opening and closing, rows loaded, and the handle.
+  window's foot, however long the tree. The navigation bar stays put both ways, and so does the title's line below it,
+  for its bars' controls, at the cost of little over a row's height; in a window under 30rem high, which needs that
+  room, or with no controls, it stays put only sideways. With the bars, the page is wider by the room from where text
+  starts to fade before them to the window's right edge, so it scrolls just until the end of the longest row, with its
+  number of children, is clear of them. If no row reaches that far, it doesn't scroll. The page's width follows from the
+  rows shown and the bars' place, so it follows nodes opening and closing, rows loaded, and the handle.
   - It's CSS alone, `position: sticky`: the body is as wide as the tree, what's pinned is as wide as the root element
     (a size container, so `100cqw`, which leaves out the scrollbar), and each row's count sticks along a rail as wide as
     the tree.
@@ -2942,9 +2943,10 @@ too (P-38), and the JSON API's (P-33).
   below its parent's, so the path to what's in view stays in view, as in some JSON viewers. Rows stack by depth, in
   eight places. A shallower row is drawn over a deeper one, so an open node's row, pushed out as its children end (say
   an opened sibling's, above the page's entity), slides under its parents' rows. A stuck row is one line.
-  On a tree page they stick below the navigation bar, whose height `static/tree.js` measures; in the hierarchy column,
-  at the top of the box that scrolls the tree, below its heading. Plain CSS (`position: sticky` and `z-index`, by a
-  row's `--tree-depth`, which the server sets), so it works without JS, under a bar of about one line.
+  On a tree page they stick below the navigation bar, and the title's line if that stays put too (Wide trees, above),
+  whose heights `static/tree.js` measures; in the hierarchy column, at the top of the box that scrolls the tree, below
+  its heading. Plain CSS (`position: sticky` and `z-index`, by a row's `--tree-depth`, which the server sets), so it
+  works without JS, under a bar of about one line.
 - **Squashed levels** (#294): when more rows would stick than there are places, the levels between the root's row and
   the six closest are squashed into one line, "… 4 levels", in the muted color: the root's row keeps the first place,
   the marker takes the second, and the six closest the rest. They roll away with the scroll rather than jump: as a

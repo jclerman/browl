@@ -6099,7 +6099,7 @@ WRAPPED_BAR: ViewportSize = {"width": 780, "height": 800}
 
 @pytest.mark.parametrize("size", [WIDE, WRAPPED_BAR], ids=["wide", "wrapped"])
 def test_tree_page_rows_stick(page: Page, trees: LiveServer, size: ViewportSize) -> None:
-    """Check that, on a tree page, open nodes' rows stick below the navigation bar as their children scroll past.
+    """Check that, on a tree page, open nodes' rows stick below the bar and the title's line as children scroll by.
 
     The bar's height is measured, so this holds where it wraps too.
     """
@@ -6112,7 +6112,9 @@ def test_tree_page_rows_stick(page: Page, trees: LiveServer, size: ViewportSize)
     assert wrapped == (size == WRAPPED_BAR), "the bar should wrap at WRAPPED_BAR alone; a font change may need it moved"
     assert (bar["height"] > 60) == wrapped
     top, big = (box(tree_row(tree_item(page, name))) for name in ("Top", "Big"))
-    assert abs(top["y"] - (bar["y"] + bar["height"])) < 2
+    head = box(page.locator(".tree-head"))
+    assert abs(head["y"] - (bar["y"] + bar["height"])) < 2
+    assert abs(top["y"] - (head["y"] + head["height"])) < 2
     assert abs(big["y"] - (top["y"] + top["height"])) < 2
 
 
@@ -7892,6 +7894,64 @@ def test_wide_tree_rows_stick(page: Page, deep: LiveServer, bars: bool) -> None:
             at = box(pinned_count(item))
             assert on_top(page, at["x"] + at["width"] - 2, row["y"] + row["height"] / 2, ".tree-descendants > span")
     assert box(items[0])["x"] < 0  # slid with the tree
+
+
+TALLER = "(item) => { item.closest('li').style.paddingBottom = '1000px'; }"
+"""Makes a tree tall enough to scroll, at one of its items."""
+
+
+@pytest.mark.parametrize("width", [1000, 390])
+def test_tree_bars_controls_stay(page: Page, deep: LiveServer, width: int) -> None:
+    """Check that the bars' controls stay in view, over the tree and its handle, and work, however the page is scrolled.
+
+    The open rows stick below them, and an item moved to by the keys is clear of both.
+    """
+    items = wide_tree(page, deep, {"width": width, "height": 500}, True)
+    items[-1].evaluate(TALLER)
+    head = page.locator(".tree-head")
+    page.evaluate("window.scrollTo(1e6, 120)")
+    bar, at = box(page.locator(".site-bar")), box(head)
+    assert abs(at["y"] - (bar["y"] + bar["height"])) < 1
+    assert (round(at["x"]), round(at["width"])) == (0, width)
+    middle = at["y"] + at["height"] / 2
+    handle = box(bars_handle(page))
+    for x in (2, handle["x"] + handle["width"] / 2, width - 2):
+        assert on_top(page, x, middle, ".tree-head")
+    assert abs(box(tree_row(items[0]))["y"] - (at["y"] + at["height"])) < 1.5
+
+    scrolled = page.evaluate("[scrollX, scrollY]")
+    page.locator(".tree-bars-scale").get_by_text("Log").click()
+    expect(page.locator("html")).to_have_attribute("data-tree-bars-scale", "log")
+    assert page.evaluate("[scrollX, scrollY]") == scrolled
+
+    items[-1].focus()
+    page.keyboard.press("Home")
+    expect(items[0]).to_be_focused()
+    assert box(items[0])["y"] >= at["y"] + at["height"] - 1
+
+
+def test_tree_bars_controls_in_short_window(page: Page, deep: LiveServer) -> None:
+    """Check that a short window keeps its room for the tree: the title's line scrolls away.
+
+    The rows squash afresh as the window's height changes which it is, without a scroll.
+    """
+    items = wide_tree(page, deep, {"width": 1000, "height": 500}, True)
+    items[-1].evaluate(TALLER)
+    page.evaluate("window.scrollTo(0, 120)")
+    root, bar, head = tree_row(items[0]), page.locator(".site-bar"), page.locator(".tree-head")
+    rolled = "(row) => row.style.getPropertyValue('--tree-rolled')"
+    page.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    tall = root.evaluate(rolled)
+    page.set_viewport_size({"width": 1000, "height": 400})
+    foot = box(bar)["height"]
+    assert box(head)["y"] < foot - 20
+    assert abs(box(root)["y"] - foot) < 1.5
+    page.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    short = root.evaluate(rolled)
+    assert short != tall
+    page.evaluate("document.dispatchEvent(new Event('scroll'))")
+    page.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    assert root.evaluate(rolled) == short
 
 
 def test_wide_tree_keyboard(page: Page, deep: LiveServer) -> None:

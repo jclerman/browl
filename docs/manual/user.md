@@ -203,9 +203,10 @@ To see at a glance where the ontology's weight is, turn on **Bars**, beside the 
 moves onto a bar, drawn against the largest in the whole hierarchy. Beside the switch, choose their scale: **Linear**
 shows true proportions, so where most of the ontology is, and **Log** makes smaller counts easier to compare. To move
 the bars closer to the names or further away, drag the faint line just left of them, or focus it and press the left and
-right arrow keys; double-click it to put them back. The bars stay in place as you
-scroll sideways, and the names slide under them. A long name fades out as it nears its bar: point at it, or scroll, to
-see it whole. Your browser remembers the switch, the scale and the bars' place.
+right arrow keys; double-click it to put them back. The switch and the scale stay in view as you scroll, except
+in a very short window. The bars stay in place as you scroll sideways, and the names slide under them. A long name fades
+out as it nears its bar: point at it, or scroll, to see it whole. Your browser remembers the switch, the scale and the
+bars' place.
 
 ![The class tree, with living thing, animal, pet, vertebrate and mammal open, each node with its counts of children and descendants](screenshots/tree.png)
 

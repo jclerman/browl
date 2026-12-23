@@ -2708,6 +2708,25 @@ a.pager-arrow:focus-visible,
     white-space: nowrap;
   }
 
+  /* The title's line, if it has the bars' controls, stays below the navigation bar as the tree scrolls under it, and the
+     open rows stick below it: `static/tree.js` measures both. Not in a short window, which needs the room. As wide as
+     the window, to cover the tree. */
+  @media (min-height: 30rem) {
+    [data-js] .tree-head:has(.tree-bars-switch) {
+      top: var(--site-bar-height, 3.25rem);
+      left: 0;
+      z-index: 2; /* over the tree and its bars' handle, under the navigation bar's menu and suggestions */
+      width: 100cqw;
+      margin-inline: calc(-1 * var(--sp-4)) calc(-1 * var(--sp-4) - 1px); /* the pixel as for the bar's, above */
+      padding-inline: var(--sp-4);
+      background: var(--bg);
+    }
+
+    .tree-page .tree {
+      --tree-stick: calc(var(--site-bar-height, 3.25rem) + var(--tree-head-height, 0px));
+    }
+  }
+
   /* Moved to by the keys, an item is scrolled into view with its toggle, and clear of the bars. */
   .tree-page .tree [role="treeitem"] {
     scroll-margin-right: max(var(--tree-edge), var(--tree-bars-room));
