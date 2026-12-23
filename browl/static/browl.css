@@ -611,8 +611,7 @@ code {
 :root:not([data-theme]) .segmented label:has([value="auto"]),
 :root[data-theme="light"] .segmented label:has([value="light"]),
 :root[data-theme="dark"] .segmented label:has([value="dark"]),
-:root:not([data-tree-bars-scale="log"]) .segmented label:has([value="linear"]),
-:root[data-tree-bars-scale="log"] .segmented label:has([value="log"]) {
+.segmented.tree-bars-scale label:has(:checked) {
   background: var(--surface);
   box-shadow: 0 0 0 1px var(--card-ring), var(--card-shadow);
   color: var(--accent);
@@ -628,8 +627,7 @@ code {
   :root:not([data-theme]) .segmented label:has([value="auto"]),
   :root[data-theme="light"] .segmented label:has([value="light"]),
   :root[data-theme="dark"] .segmented label:has([value="dark"]),
-  :root:not([data-tree-bars-scale="log"]) .segmented label:has([value="linear"]),
-  :root[data-tree-bars-scale="log"] .segmented label:has([value="log"]) {
+  .segmented.tree-bars-scale label:has(:checked) {
     background: Highlight;
     color: HighlightText;
     forced-color-adjust: none;
@@ -2408,9 +2406,9 @@ a.pager-arrow:focus-visible,
     opacity: 0;
   }
 
-    margin-left: var(--tree-nudge, 0px);
   .tree-area .tree-counts:hover > .tree-full {
     width: auto;
+    margin-left: var(--tree-nudge, 0px);
     overflow: visible;
     background: var(--row-layer);
     color: var(--fg);
@@ -2755,10 +2753,10 @@ a.pager-arrow:focus-visible,
 
     --handle-line: var(--border);
   }
+
   [data-tree-bars] .tree-bars-handle[data-yielding] {
     pointer-events: none;
   }
-
 
   [data-tree-bars] .tree-bars-handle:is(:hover, :active, :focus-visible) {
     --handle-line: var(--accent);

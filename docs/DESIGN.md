@@ -2639,13 +2639,14 @@ Every page has the same frame (U-27, U-28, U-29):
 **Security headers** (from P-13's and P-14a's reviews): browl's pages get a `Content-Security-Policy`
 (`browl.pages.CONTENT_SECURITY_POLICY`) that allows scripts, and everything else but inline styles, only from browl
 itself, and no framing. The hash-IRI script moves a fetched page's `<main>` into the live page, where inline event
-handlers would run, so the policy backs up autoescaping there; the script also moves only `text/html` responses.
-Inline styles are allowed because htmx adds a `<style>` element; a broken axiom's lines rely on it too, for their
-`--depth` (Axiom layout), as do the pager's page box, for its `--digits` (Pager), an annotations panel's property
-name, for the `--rows` it spans when it wraps (`.frame dt` in `browl.css`), a tree's rows, for the `--tree-depth` they
-stick by (Sticky rows), and the hierarchy column's sections, for the `--entity-depth` their boxes are sized by, so
-tightening `style-src` would need another way to set them. Swagger UI (`admin/docs`), which has an inline script, is
-exempt; every response, it included, gets `X-Frame-Options: DENY` and `X-Content-Type-Options: nosniff`.
+handlers would run, so the policy backs up autoescaping there; the script also moves only `text/html` responses. Inline
+styles are allowed because htmx adds a `<style>` element; a broken axiom's lines rely on it too, for their `--depth`
+(Axiom layout), as do the pager's page box, for its `--digits` (Pager), an annotations panel's property name, for the
+`--rows` it spans when it wraps (`.frame dt` in `browl.css`), a tree's rows, for the `--tree-depth` they stick by
+(Sticky rows), its list and its nodes' counts, for the `--most` and `--count` that size the bars (Bars), and the
+hierarchy column's sections, for the `--entity-depth` their boxes are sized by, so tightening `style-src` would need
+another way to set them. Swagger UI (`admin/docs`), which has an inline script, is exempt; every response, it included,
+gets `X-Frame-Options: DENY` and `X-Content-Type-Options: nosniff`.
 
 **Static files** (#192): pages link each static file by a URL versioned by its content,
 `static/browl.css?v=<version>`, through one template helper (`browl.static.static_url`); the version is the start of
@@ -2756,9 +2757,8 @@ CSS nesting gets the one-page view, without the toggle. _(P-16d)_
   - **Width:** `clamp(12rem, 22%, 20rem)` by default. With JS, the handle on the column's right (a `separator`) drags
     it, or the left and right arrow keys change it, from `10rem` to half the page (`static/divider.js`, which the tree
     pages' bars share); it's remembered (`browl.hierarchyWidth`), and a double click goes back to the default. A
-    remembered width is applied as it is,
-    which the stylesheet bounds to the window, so a narrow window doesn't cut it for a wider one later; one that isn't
-    a positive number is ignored. Without JS, the handle is only a line.
+    remembered width is applied as it is, which the stylesheet bounds to the window, so a narrow window doesn't cut it
+    for a wider one later; one that isn't a positive number is ignored. Without JS, the handle is only a line.
   - **Shape:** the entity's ancestors as one merged tree, each drawn once. A node with several parents goes under its
     first parent, by display name. Under each other parent it's a one-line reference to it, which links to its page:
     "organ (also above)", or "(also below)" where it's drawn further down. The entity is highlighted, in bold, with its

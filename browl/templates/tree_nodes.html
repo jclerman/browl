@@ -21,7 +21,9 @@
   {#- #}<span class="tree-short" aria-hidden="true">
   {{- counts_line(counted(node.children, "ch", "ch"), counted(node.descendants, "desc", "desc")) }}</span>
   {#- #}<span class="tree-full" id="{{ id }}">
-  {{- counts_line(counted(node.children, "child", "children"), counted(node.descendants, "descendant", "descendants")) -}}
+  {{- counts_line(
+        counted(node.children, "child", "children"), counted(node.descendants, "descendant", "descendants")
+      ) -}}
   </span></span>
 {%- endmacro %}
 

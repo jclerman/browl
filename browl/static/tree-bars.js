@@ -1,6 +1,6 @@
 // A tree page's bars (DESIGN.md §2.9 "Bars"): the switch that shows them, off by default, their scale, linear by
-// default, and where they start. All are remembered, and set on <html>, which the stylesheet reads. Loaded in <head>, not deferred, so they're applied
-// before the page is first drawn.
+// default, and where they start. All are remembered, and set on <html>, which the stylesheet reads. Loaded in <head>,
+// not deferred, so they're applied before the page is first drawn.
 (() => {
   "use strict";
   const BARS_KEY = "browl.treeBars"; // only "true" shows them
