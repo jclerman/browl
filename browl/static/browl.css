@@ -2819,6 +2819,7 @@ a.pager-arrow:focus-visible,
       width: var(--tree-bars-room);
       background: linear-gradient(to right, transparent, var(--row-layer) var(--tree-bars-fade));
       content: "";
+      visibility: var(--fade-visibility, inherit);
       pointer-events: none;
     }
   }
@@ -2835,9 +2836,9 @@ a.pager-arrow:focus-visible,
     --tree-bar-share: calc(var(--count) / var(--most));
   }
 
-  /* The row's tint ends where it does on its left. */
+  /* The row's tint ends where it does on its left. Clipped, as moving its foot would lay the tree out again. */
   [data-tree-bars] .tree-area .tree-row:hover .tree-descendants {
-    bottom: 0;
+    clip-path: inset(0 0 var(--hairline));
   }
 
   [data-tree-bars-scale="log"] .tree-area .tree-counts {
@@ -2860,20 +2861,19 @@ a.pager-arrow:focus-visible,
   }
 
   /* The bar, count and fade give way to a name that reaches under them while it, its toggle or its number of children
-     is pointed at, or it's focused. Nor do they show before the script has placed them. */
-  .tree-row[data-covered]:has(
-      > .tree-toggle:hover,
-      > [role="treeitem"]:is(:hover, :focus-visible),
-      > .tree-counts .tree-children:hover
-    ),
+     is pointed at, or it's focused. Nor do they show before the script has placed them. Rows are matched from what's
+     pointed at, as with `:has(… :hover)` on them, each move of the pointer would restyle the tree. */
+  [data-tree-bars] .tree-row[data-covered] > .tree-toggle:hover ~ :is(.tree-counts, .tree-descendants),
+  [data-tree-bars] .tree-row[data-covered] > [role="treeitem"]:is(:hover, :focus-visible) + *,
+  [data-tree-bars] .tree-row[data-covered] > .tree-counts:has(.tree-children:hover),
   .tree-area:not(:has(> .tree-bars-rail > .tree-bars-handle[data-ready])) {
     --bar-visibility: hidden;
   }
 
   /* One that only reaches the fade has just that give way. */
-  .tree-row:has(> [role="treeitem"]:is(:hover, :focus-visible), > .tree-counts .tree-children:hover)
-    .tree-descendants > span::after {
-    visibility: hidden;
+  [data-tree-bars] .tree-area [role="treeitem"]:is(:hover, :focus-visible) + *,
+  [data-tree-bars] .tree-area .tree-counts:has(.tree-children:hover) {
+    --fade-visibility: hidden;
   }
 }
 
@@ -2891,7 +2891,7 @@ a.pager-arrow:focus-visible,
 
   /* So the row's outline shows */
   [data-tree-bars] .tree-area .tree-row:hover .tree-descendants {
-    clip-path: inset(1px 0);
+    clip-path: inset(1px 0 calc(1px + var(--hairline)));
   }
 
   /* Outlined, as its color would go */
