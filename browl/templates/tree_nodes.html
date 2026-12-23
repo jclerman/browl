@@ -3,9 +3,28 @@
 
 {% from "links.html" import link_name, undeclared_badge %}
 
-{% macro counts(node) -%}
-{{ "{:,}".format(node.children) }} {{ "child" if node.children == 1 else "children" }} ·
-{{ "{:,}".format(node.descendants) }} {{ "descendant" if node.descendants == 1 else "descendants" }}
+{% macro counted(count, one, many) -%}
+{{ "{:,}".format(count) }} {{ one if count == 1 else many }}
+{%- endmacro %}
+
+{# The inner span is what a tree page pins to the window, with its bar (`browl.css`). #}
+{% macro counts_line(children, descendants) -%}
+<span class="tree-children">{{ children }}</span> <span class="tree-dot">·</span> <span class="tree-descendants">
+  {#- #}<span>{{ descendants }}</span></span>
+{%- endmacro %}
+
+{# A node's counts (DESIGN.md §2.9 "Counts"): abbreviated, for the eye alone, and in full, its item's description,
+   which `browl.css` shows in their place when they're pointed at. A bar's length follows from its count and the
+   tree's most (`tree.html`), so the nodes that fragments add are on its scale. #}
+{% macro counts(node, id) -%}
+<span class="tree-counts" style="--count: {{ node.descendants }}">
+  {#- #}<span class="tree-short" aria-hidden="true">
+  {{- counts_line(counted(node.children, "ch", "ch"), counted(node.descendants, "desc", "desc")) }}</span>
+  {#- #}<span class="tree-full" id="{{ id }}">
+  {{- counts_line(
+        counted(node.children, "child", "children"), counted(node.descendants, "descendant", "descendants")
+      ) -}}
+  </span></span>
 {%- endmacro %}
 
 {# A name in a node's label, struck through if it's deprecated (`link_name`, U-46), followed by its CURIE if the node
@@ -65,9 +84,8 @@
      {%- if node.children or is_open %} aria-expanded="{{ 'true' if is_open else 'false' }}" aria-owns="{{ shown.id }}-g"
      {%- endif %}
      {%- if node.children %} aria-describedby="{{ shown.id }}-n"{% endif %}>{{ node_label(node) }}</a>
-  {%- if node.children %}
-  <span class="tree-counts" id="{{ shown.id }}-n">{{ counts(node) }}</span>
-  {%- endif -%}
+  {%- if node.children %}{{ counts(node, shown.id ~ "-n") }}
+  {%- else %}<span class="tree-descendants"><span></span></span>{% endif -%}{# with no count, its name still fades #}
   </span>
   {%- if node.children or is_open %}
   <ul role="group" id="{{ shown.id }}-g"{% if is_open %} data-loaded{% else %} hidden{% endif %}>

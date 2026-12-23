@@ -183,6 +183,20 @@ def count_roots(connection: sqlite3.Connection, hierarchy: EntityType) -> int:
     return count
 
 
+def most_descendants(connection: sqlite3.Connection, hierarchy: EntityType) -> int:
+    """Return the most descendants a node of a hierarchy has; 0 if it has no nodes.
+
+    Read from the roots alone, as a node's parent has more than it does, so no other can have the most: all of
+    NCBITaxon's 2.7 M nodes would take 130 ms.
+    """
+    most: int = connection.execute(
+        "SELECT coalesce(max(c.descendants), 0) FROM root AS r"
+        " JOIN counts AS c ON c.hierarchy = r.hierarchy AND c.node = r.node WHERE r.hierarchy = ?",
+        (hierarchy,),
+    ).fetchone()[0]
+    return most
+
+
 def sole_root(connection: sqlite3.Connection, hierarchy: EntityType) -> int | None:
     """Return a hierarchy's root, by its representative's `entity.id`, if it has only one; else None."""
     rows = connection.execute("SELECT node FROM root WHERE hierarchy = ? LIMIT 2", (hierarchy,)).fetchall()

@@ -2639,13 +2639,14 @@ Every page has the same frame (U-27, U-28, U-29):
 **Security headers** (from P-13's and P-14a's reviews): browl's pages get a `Content-Security-Policy`
 (`browl.pages.CONTENT_SECURITY_POLICY`) that allows scripts, and everything else but inline styles, only from browl
 itself, and no framing. The hash-IRI script moves a fetched page's `<main>` into the live page, where inline event
-handlers would run, so the policy backs up autoescaping there; the script also moves only `text/html` responses.
-Inline styles are allowed because htmx adds a `<style>` element; a broken axiom's lines rely on it too, for their
-`--depth` (Axiom layout), as do the pager's page box, for its `--digits` (Pager), an annotations panel's property
-name, for the `--rows` it spans when it wraps (`.frame dt` in `browl.css`), a tree's rows, for the `--tree-depth` they
-stick by (Sticky rows), and the hierarchy column's sections, for the `--entity-depth` their boxes are sized by, so
-tightening `style-src` would need another way to set them. Swagger UI (`admin/docs`), which has an inline script, is
-exempt; every response, it included, gets `X-Frame-Options: DENY` and `X-Content-Type-Options: nosniff`.
+handlers would run, so the policy backs up autoescaping there; the script also moves only `text/html` responses. Inline
+styles are allowed because htmx adds a `<style>` element; a broken axiom's lines rely on it too, for their `--depth`
+(Axiom layout), as do the pager's page box, for its `--digits` (Pager), an annotations panel's property name, for the
+`--rows` it spans when it wraps (`.frame dt` in `browl.css`), a tree's rows, for the `--tree-depth` they stick by
+(Sticky rows), its list and its nodes' counts, for the `--most` and `--count` that size the bars (Bars), and the
+hierarchy column's sections, for the `--entity-depth` their boxes are sized by, so tightening `style-src` would need
+another way to set them. Swagger UI (`admin/docs`), which has an inline script, is exempt; every response, it included,
+gets `X-Frame-Options: DENY` and `X-Content-Type-Options: nosniff`.
 
 **Static files** (#192): pages link each static file by a URL versioned by its content,
 `static/browl.css?v=<version>`, through one template helper (`browl.static.static_url`); the version is the start of
@@ -2754,10 +2755,10 @@ CSS nesting gets the one-page view, without the toggle. _(P-16d)_
     (`browl.hierarchyShown`) for every page, as it does "Scroll as one page"; only a stored "false" folds it, so any
     other value leaves the default. A browser without `:has` always shows the column, without the control.
   - **Width:** `clamp(12rem, 22%, 20rem)` by default. With JS, the handle on the column's right (a `separator`) drags
-    it, or the left and right arrow keys change it, from `10rem` to half the page; `entity-page.js` remembers it
-    (`browl.hierarchyWidth`), and a double click goes back to the default. A remembered width is applied as it is,
-    which the stylesheet bounds to the window, so a narrow window doesn't cut it for a wider one later; one that isn't
-    a positive number is ignored. Without JS, the handle is only a line.
+    it, or the left and right arrow keys change it, from `10rem` to half the page (`static/divider.js`, which the tree
+    pages' bars share); it's remembered (`browl.hierarchyWidth`), and a double click goes back to the default. A
+    remembered width is applied as it is, which the stylesheet bounds to the window, so a narrow window doesn't cut it
+    for a wider one later; one that isn't a positive number is ignored. Without JS, the handle is only a line.
   - **Shape:** the entity's ancestors as one merged tree, each drawn once. A node with several parents goes under its
     first parent, by display name. Under each other parent it's a one-line reference to it, which links to its page:
     "organ (also above)", or "(also below)" where it's drawn further down. The entity is highlighted, in bold, with its
@@ -2829,11 +2830,75 @@ CSS nesting gets the one-page view, without the toggle. _(P-16d)_
 full width. The node component and the reads under it (`browl.hierarchy`, SQLite alone) are the hierarchy column's
 too (P-38), and the JSON API's (P-33).
 
-- **A node** is its name, linking to its page, then its counts, "12 children · 87 descendants", in muted text; a leaf
-  has none. An equivalence group is one node (U-9), named after its representative, then up to two other members, by
-  name, and how many more: "Heart ≡ cor ≡ … (+3)". The link goes to the representative's page, which links to the
-  others. A node with several parents shows under each, with its subtree. A deprecated entity's name is struck
-  through, in a group each deprecated member's alone, and its counts are as ever (Deprecated entities, below).
+- **A node** is its name, linking to its page, then its counts (Counts, below); a leaf has none. An equivalence group
+  is one node (U-9), named after its representative, then up to two other members, by name, and how many more: "Heart ≡
+  cor ≡ … (+3)". The link goes to the representative's page, which links to the others. A node with several parents
+  shows under each, with its subtree. A deprecated entity's name is struck through, in a group each deprecated member's
+  alone, and its counts are as ever (Deprecated entities, below).
+- **Counts** (#291): beside the name, small and muted, the words abbreviated: "5 ch · 47,947 desc". The numbers are
+  exact, never abbreviated, as they show where an ontology's weight is. Pointed at on a tree page, the counts are
+  spelled out in place, "5 children · 47,947 descendants", over what's beside them, so nothing else moves; near the
+  row's end, `static/tree.js` moves them left to fit. Not in the hierarchy column, where it would distract, for wording
+  the tree pages explain. The spelled-out form is the node's description for screen readers, from which the
+  abbreviations are hidden. Printed, it's shown instead of them. First built as columns at the row's right edge, headed
+  and always with bars, the counts drew the eye away from the names, which matter far more; beside the names, they can
+  be ignored.
+- **Bars** (#291), on tree pages only, as the hierarchy column is too narrow: a switch, "Bars", beside the title, off by
+  default, moves each descendant count onto a bar, so it's plain what the bars show; the children's stays by the name. A
+  tree with no counts, such as a flat list of annotation properties, has no switch.
+  - **Length:** the count's share of the most in the whole hierarchy, of `12rem` (in a narrow window, 30% of its width,
+    but at least `7rem`), and at least 2px. A choice beside the switch, shown with the bars, sets the scale: linear, the
+    default, shows true proportions, so where most of the ontology is; log, `log(count + 1)`'s share of the most's,
+    compares counts across a wide range, as nearly all but the largest are slivers on the linear one. A square root,
+    between them, was dropped: with both, there's no need for a compromise that's harder to read. The most is always a
+    root's, as a node's parent has more descendants than it does, so it's read from the roots alone
+    (`browl.hierarchy.most_descendants`), with nothing stored for it. The tree's list gives it to the stylesheet
+    (`--most`), and each node its own count (`--count`), so the nodes that fragments add are on the same scale with no
+    script.
+  - **Place:** all start at the same place, whatever their depth: just far enough past the longest name, with its number
+    of children, in the first two levels, for neither to fade (below), but at most `25rem`. `static/tree-bars.js`
+    measures it as the tree is parsed, or when the bars are first shown, reading those rows once; opening nodes doesn't
+    move it. A handle just left of the bars, a `separator`, moves them, by dragging or the arrow keys, from `5rem` to
+    where the longest bar just fits in the window, which the stylesheet keeps to as the window narrows. A double click
+    puts them back. Its line is always drawn, so it can be found, but faint until it's pointed at, dragged or focused.
+    It gives way to a toggle it crosses, which takes its own clicks and taps, and a swipe up or down that starts on it
+    scrolls the page. The bars, their counts and the handle stay put as the page scrolls sideways (Wide trees, below).
+  - **Overlap:** a name, or its number of children, that reaches near its bar fades out gradually over the `2rem` before
+    it, and wholly by its start. So neither blurs the count, and a number that's cut short looks cut, rather than
+    smaller. The row's own surface fades in over them, which shows nothing where no text reaches, and moves with the
+    bars. While a name or number is pointed at, or the name focused, the fade gives way, and if it reaches the bar, so
+    do the bar and count, and it shows whole. A deep node's toggle and lines go under the bars too, never over the
+    counts, and a leaf's row, though it has no bar, fades at the same place, so the bars have a clear column of their
+    own. A tap on a name or toggle hidden under the bars only shows it; the next one acts.
+  - **Color:** `--tree-bar`, pale in the light theme, deep and saturated in the dark one, so the count, still muted,
+    meets WCAG AA on it.
+  - The switch, the scale and the place are remembered (`browl.treeBars`, `browl.treeBarsScale`, `browl.treeBarsStart`),
+    and set on `<html>` before the page is first drawn. Printed, and without JS, there are no bars, and the counts are
+    beside the names. Forced colors outline the bars.
+- **Wide trees** (#291): on a tree page, names never wrap or get cut short: the tree, and its card, are as wide as the
+  longest row shown, and the page itself scrolls sideways, not a box around the tree, so the scrollbar is at the
+  window's foot, however long the tree. The navigation bar stays put both ways, and so does the title's line below it,
+  for its bars' controls, at the cost of little over a row's height; in a window under 30rem high, which needs that
+  room, or with no controls, it stays put only sideways. With the bars, the page is wider by the room from where text
+  starts to fade before them to the window's right edge, so it scrolls just until the end of the longest row, with its
+  number of children, is clear of them. If no row reaches that far, it doesn't scroll. The page's width follows from the
+  rows shown and the bars' place, so it follows nodes opening and closing, rows loaded, and the handle.
+  - It's CSS alone, `position: sticky`: the body is as wide as the tree, what's pinned is as wide as the root element
+    (a size container, so `100cqw`, which leaves out the scrollbar), and each row's count sticks along a rail as wide as
+    the tree.
+  - Each count that sticks slows scrolling, WebKit's most, so `static/tree-bars.js` marks the rows more than half a
+    window out of view (`data-far`, from an `IntersectionObserver`), whose bars the stylesheet leaves out. Their rows'
+    sizes don't depend on them, so the page's don't change. After a jump further than that, the bars come a frame late.
+    At 1,600 rows, a frame of WebKit's went from about 60 ms to 17, or 32 when scrolled fast. `content-visibility: auto`
+    on the rails helped it far less, and on the rows, the page's width changes as they come into view.
+  - A drag of the handle moves the bars of the other rows alone. Set on `<html>`, as it is once they're let go, their
+    place restyles the whole tree. So the page's width, which follows from it, changes only then.
+  - Moved to by the keys, an item is scrolled sideways only as far as its name and toggle need to be in view, clear of
+    the bars, or if they don't fit, from its toggle (`static/tree.js`).
+  - A phone would zoom out to fit a wide page, so tree pages set `minimum-scale=1`; one can still zoom in.
+  - Printed, names wrap within the paper. The hierarchy column scrolls in its own boxes, as it did.
+- **Row highlight:** a row pointed at is faintly tinted, in both places, which ties its name to its bar. The pointer
+  stays an arrow except over links, as the row itself takes no clicks.
 - **Order:** children and roots by display name, case-insensitively (ASCII), then IRI, so the order is total.
 - **Paging:** 500 children, or roots, at a time (`CHILD_PAGE`), as a node can have tens of thousands. Each read sorts
   all of a node's children (NCBITaxon's widest, 47,783: 80 ms for its first page, 230 ms for its last), inside N-3; if
@@ -2876,10 +2941,11 @@ too (P-38), and the JSON API's (P-33).
 - **Sticky rows:** an open node's row (its toggle, name and counts) sticks to the top while its children scroll past,
   below its parent's, so the path to what's in view stays in view, as in some JSON viewers. Rows stack by depth, in
   eight places. A shallower row is drawn over a deeper one, so an open node's row, pushed out as its children end (say
-  an opened sibling's, above the page's entity), slides under its parents' rows. A stuck row is one line, cut short.
-  On a tree page they stick below the navigation bar, whose height `static/tree.js` measures; in the hierarchy column,
-  at the top of the box that scrolls the tree, below its heading. Plain CSS (`position: sticky` and `z-index`, by a
-  row's `--tree-depth`, which the server sets), so it works without JS, under a bar of about one line.
+  an opened sibling's, above the page's entity), slides under its parents' rows. A stuck row is one line.
+  On a tree page they stick below the navigation bar, and the title's line if that stays put too (Wide trees, above),
+  whose heights `static/tree.js` measures; in the hierarchy column, at the top of the box that scrolls the tree, below
+  its heading. Plain CSS (`position: sticky` and `z-index`, by a row's `--tree-depth`, which the server sets), so it
+  works without JS, under a bar of about one line.
 - **Squashed levels** (#294): when more rows would stick than there are places, the levels between the root's row and
   the six closest are squashed into one line, "… 4 levels", in the muted color: the root's row keeps the first place,
   the marker takes the second, and the six closest the rest. They roll away with the scroll rather than jump: as a
@@ -2912,8 +2978,8 @@ too (P-38), and the JSON API's (P-33).
   name, "Open" or "Close" and the node's name, still follows its node's state (#160), and the "previous"
   and "Show more" links are tree items, so the keys reach them; after "Show more" the focus goes to the first node
   added, and after the hierarchy column's "previous", to the last, just above where the link was. Enter follows an
-  item's link. Left to P-25: type-ahead, `*`, and the pattern without JS, where the roles are there but the arrow keys
-  aren't, and Tab reaches each toggle and link.
+  item's link. After a tree page's tree, Tab stops at the bars' handle, if they're shown. Left to P-25: type-ahead, `*`,
+  and the pattern without JS, where the roles are there but the arrow keys aren't, and Tab reaches each toggle and link.
 
 **Search** (U-10, U-17, P-20): the navigation bar's search box and the full results page, `search` (2.13).
 
@@ -2932,7 +2998,9 @@ too (P-38), and the JSON API's (P-33).
   ([2.11](#211-authentication-and-admins)). Each script fills its own list, and adds what only it does. Moving the
   pointer over an option makes it active; a list that opens under a pointer at rest doesn't, or Enter would choose an
   option that no one pointed at. It's loaded just before `search.js`, neither deferred, so that the settings below
-  apply before the page is first drawn, and is the scripts' one global, `browl`: modules are always deferred.
+  apply before the page is first drawn. The scripts share one global, `browl`, as modules are always deferred:
+  `static/preferences.js`, loaded first, makes it, with what the scripts that remember a choice in `localStorage` share
+  (blocked storage leaves the default), and `combobox.js` and `divider.js` add to it.
 - **The `/` shortcut**: pressing `/` anywhere on the page focuses the box and selects its text, without typing
   the `/`; not while typing in an input, textarea, select or editable element (the box, or the search page's filters,
   included), and not with Ctrl, Meta or Alt, so the browser's and the system's shortcuts are left alone (Shift and
@@ -3089,8 +3157,9 @@ too (P-38), and the JSON API's (P-33).
   borders, so nothing moves, children loaded later get theirs, and print and forced colors keep them. A stuck row
   covers the lines of what scrolls under it; an open row, which sticks, draws its own part instead of its item, so its
   tick and its parent's line stick with it (#331). Stuck rows stack a row's height apart, closing up the gap between
-  rows, so nothing shows through between them. Straight guides, the group's left border, were tried first; the ticks
-  tie each row to its line.
+  rows, so nothing shows through between them. Zoomed to a fraction, browsers may still leave a gap, which each covers
+  with a shadow a pixel deep. Straight guides, the group's left border, were tried first; the ticks tie each row to its
+  line.
 - **Cards**: structure comes from surfaces, type and spacing rather than nested borders. What's read sits on a card, a
   surface a little lighter than the page, with a faint edge drawn inside it (`--card-ring`, an inset outline that
   scrolling parents can't clip and that takes no room) and shadow (`--card-shadow`) but no border, radius `--radius-lg`;

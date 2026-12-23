@@ -13,113 +13,31 @@
   };
 
   const WIDTH_KEY = "browl.hierarchyWidth";
-  const STEP = 16; // px, for an arrow key
-
-  function remember(key, value) {
-    try {
-      if (value === null) {
-        localStorage.removeItem(key);
-      } else {
-        localStorage.setItem(key, value);
-      }
-    } catch {
-      // not remembered
-    }
-  }
-
-  // A key's value: null if none is stored, undefined if storage fails.
-  function remembered(key) {
-    try {
-      return localStorage.getItem(key);
-    } catch {
-      return undefined;
-    }
-  }
+  const { remember, remembered, onStale, divider, rem } = window.browl; // `preferences.js`, `divider.js`
 
   // The width the stylesheet allows: from 10rem to half the page.
   function bounds(page) {
-    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-    const low = 10 * rem;
+    const low = 10 * rem();
     return [low, Math.max(low, page.clientWidth / 2)];
   }
 
-  // Give the handle a width as its value, within bounds, which it returns. A focusable separator is a control, so it
-  // always needs a value (P-55).
-  function describe(handle, width) {
-    const [low, high] = bounds(handle.closest(".entity-page"));
-    const bounded = Math.round(Math.min(Math.max(width, low), high));
-    handle.setAttribute("aria-valuenow", String(bounded));
-    handle.setAttribute("aria-valuemin", String(Math.round(low)));
-    handle.setAttribute("aria-valuemax", String(Math.round(high)));
-    return bounded;
-  }
-
-  // Set the column's width, kept within bounds, unless `free`: a remembered width is applied as it is, as the
-  // stylesheet bounds it to the window, so a narrow window doesn't cut it for a wider one later.
-  function setWidth(handle, width, { save = false, free = false } = {}) {
-    const bounded = describe(handle, width);
-    handle.closest(".entity-page").style.setProperty("--hierarchy-width", `${free ? width : bounded}px`);
-    if (save) {
-      remember(WIDTH_KEY, String(bounded));
-    }
-  }
-
-  // Once for each page's handle: the one served, or one the hash-IRI script moves in.
+  // The page's handle: the one served, or one the hash-IRI script moves in.
   function setUpHandle() {
     const handle = document.querySelector(".hierarchy-resize");
-    if (!handle || handle.dataset.ready) {
+    if (!handle) {
       return;
     }
-    handle.dataset.ready = "true";
-    handle.tabIndex = 0;
+    const page = handle.closest(".entity-page");
     const column = document.getElementById("hierarchy-column");
-    const width = () => column.getBoundingClientRect().width;
-    const stored = Number(remembered(WIDTH_KEY) ?? NaN); // NaN if none
-    if (Number.isFinite(stored) && stored > 0) {
-      setWidth(handle, stored, { free: true });
-    } else {
-      describe(handle, width());
-    }
     // The column's width, and its bounds, change without the handle too: as the window resizes, or the column unfolds,
     // having been folded at first, its width 0, which says nothing.
-    const resized = new ResizeObserver(() => {
-      const shown = width();
-      if (shown > 0) {
-        describe(handle, shown);
-      }
-    });
-    resized.observe(column);
-    resized.observe(handle.closest(".entity-page"));
-    handle.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0) {
-        return;
-      }
-      event.preventDefault();
-      handle.setPointerCapture(event.pointerId);
-      const start = event.clientX - width();
-      const move = (moved) => setWidth(handle, moved.clientX - start);
-      handle.addEventListener("pointermove", move);
-      // The drag ends when the capture does: on pointerup, or a pointercancel, e.g. a touch the browser takes over.
-      handle.addEventListener(
-        "lostpointercapture",
-        () => {
-          handle.removeEventListener("pointermove", move);
-          setWidth(handle, width(), { save: true });
-        },
-        { once: true },
-      );
-    });
-    handle.addEventListener("keydown", (event) => {
-      const step = { ArrowLeft: -STEP, ArrowRight: STEP }[event.key];
-      if (step) {
-        event.preventDefault();
-        setWidth(handle, width() + step, { save: true });
-      }
-    });
-    handle.addEventListener("dblclick", () => {
-      handle.closest(".entity-page").style.removeProperty("--hierarchy-width");
-      describe(handle, width());
-      remember(WIDTH_KEY, null);
+    divider(handle, {
+      key: WIDTH_KEY,
+      width: () => column.getBoundingClientRect().width,
+      bounds: () => bounds(page),
+      // "" removes it
+      apply: (width) => page.style.setProperty("--hierarchy-width", width === null ? "" : `${width}px`),
+      resizing: [column, page],
     });
   }
 
@@ -216,17 +134,10 @@
     }
   });
 
-  // A page from the back-forward cache, or another tab's change, may show a stale state.
-  window.addEventListener("pageshow", (event) => {
-    if (event.persisted) {
-      restore();
-    }
-  });
-  window.addEventListener("storage", (event) => {
-    if (Object.values(TOGGLES).some(({ key }) => key === event.key)) {
-      restore();
-    }
-  });
+  onStale(
+    Object.values(TOGGLES).map(({ key }) => key),
+    restore,
+  );
 
   restore();
   setUpHandle();

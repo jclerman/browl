@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1{% block viewport %}{% endblock %}">
   {# htmx processes what the hash-IRI script moves in; the CSP blocks eval too, but this doesn't rely on it. #}
   <meta name="htmx-config" content='{"allowEval": false, "allowScriptTags": false}'>
   {% block head %}{% endblock %}
@@ -13,8 +13,12 @@
   {% if noindex is defined and noindex %}<meta name="robots" content="noindex">{% endif %}
   <title>{% block title %}{% endblock %}{% block title_suffix %} · {{ frame.title_end }}{% endblock %}</title>
   <link rel="stylesheet" href="{{ static_url('browl.css') }}">
-  {# Not deferred, so a remembered theme is applied before the page is first drawn. #}
+  {# Not deferred, so a remembered theme, and a page's own scripts' settings, are applied before the page is first
+     drawn. #}
+  <script src="{{ static_url('preferences.js') }}"></script>
+  <script src="{{ static_url('divider.js') }}"></script>
   <script src="{{ static_url('theme.js') }}"></script>
+  {% block scripts %}{% endblock %}
   <link rel="icon" type="image/svg+xml" href="{{ static_url('browl-logo.svg') }}">
   <script src="{{ static_url('htmx.min.js') }}" defer></script>
   <script src="{{ static_url('links.js') }}" defer></script>

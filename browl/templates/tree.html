@@ -1,14 +1,40 @@
 {% extends "base.html" %}
 {% from "tree_nodes.html" import tree_items %}
 {% block title %}{{ name }}{% endblock %}
+{# So a phone doesn't zoom out to fit a wide tree, which would widen what's pinned to the window too. #}
+{% block viewport %}, minimum-scale=1{% endblock %}
+{% block scripts %}
+  <script src="{{ static_url('tree-bars.js') }}"></script>
+{% endblock %}
 {% block content %}
-{# A hierarchy's tree page (`browl.trees`, DESIGN.md §2.13). #}
+{# A hierarchy's tree page (`browl.trees`, DESIGN.md §2.13). Unless no node has children, so there are no counts, it has
+   a switch for the descendant counts' bars, their scale, and a handle that moves them, which `static/tree-bars.js`
+   needs after the tree (§2.9 "Bars"). #}
 <div class="tree-page">
-  <h1 id="tree-name">{{ name }}</h1>
+  <div class="tree-head">
+    <h1 id="tree-name">{{ name }}</h1>
+    {% if most %}
+    <label class="tree-bars-switch switch"><input type="checkbox" role="switch" id="tree-bars" autocomplete="off">
+      Bars</label>
+    <fieldset class="segmented tree-bars-scale">
+      <legend class="visually-hidden">Bars' scale</legend>
+      <label title="Linear scale: bars in proportion to the counts"><input type="radio" name="tree-bars-scale"
+        value="linear" class="visually-hidden" autocomplete="off" checked>Linear</label>
+      <label title="Log scale: compares counts across a wide range"><input type="radio" name="tree-bars-scale"
+        value="log" class="visually-hidden" autocomplete="off">Log</label>
+    </fieldset>
+    {% endif %}
+  </div>
   {% if tree.page.total %}
-  <ul class="tree" role="tree" aria-labelledby="tree-name">
-    {{- tree_items(tree) }}
-  </ul>
+  <div class="tree-area">
+    <ul class="tree" role="tree" aria-labelledby="tree-name" style="--most: {{ most }}">
+      {{- tree_items(tree) }}
+    </ul>
+    {% if most %}
+    <div class="tree-bars-rail"><div class="tree-bars-handle" role="separator" aria-orientation="vertical"
+      aria-label="Bars' position" title="Drag to move the bars; double-click to put them back"></div></div>
+    {% endif %}
+  </div>
   {% else %}
   <p class="note">None.</p>
   {% endif %}

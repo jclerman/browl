@@ -27,6 +27,8 @@
   --axiom-keyword: light-dark(#8a4a12, #e0a46a);
   /* An expression's constructor (some, and): 6.4 / 7.4:1 on --bg, 7.0 / 6.4:1 on --surface. */
   --constructor: light-dark(#7b3f98, #c39be0);
+  /* A tree page's bars: --muted 4.6 / 4.5:1 on them. Light, 16% of the accent; dark, a deeper, more saturated blue. */
+  --tree-bar: light-dark(#e0e7ed, #123450);
   /* A load stage's state (`_load_progress.html`): done, running, failed; not started uses --bar-bg and --muted. */
   --done-bg: light-dark(#e1f0e1, #1f3524);
   --done-fg: light-dark(#25622f, #93d19d); /* 6.2 / 7.4:1 on --done-bg */
@@ -52,6 +54,8 @@
   --sp-4: 1rem;
   --sp-5: 1.5rem;
   --sp-6: 2rem;
+  --site-bar-height: 3.25rem; /* these two until, or unless, `static/tree.js` measures them */
+  --tree-head-height: 0px;
   --hairline: 2px; /* between lines that belong together, as a credit under its link */
   /* Off the scale: em-relative gaps and paddings beside text, which scale with it, and pill and circle radii (999px,
      50%). */
@@ -105,6 +109,7 @@
     --annotation-border: #4f8f88;
     --axiom-keyword: #8a4a12;
     --constructor: #7b3f98;
+    --tree-bar: #e0e7ed;
     --done-bg: #e1f0e1;
     --done-fg: #25622f;
     --active-bg: #fbefb8;
@@ -572,7 +577,8 @@ code {
   align-items: center;
 }
 
-/* The theme switch: three small icons in a pill, the chosen one raised on the card's surface, as a segmented control.
+/* A segmented control: the theme switch, three small icons in a pill, the chosen one raised on the card's surface, and
+   a tree page's scale for its bars (below), whose options are words, chosen by their radios.
    Each is a radio, hidden but for its icon; its label takes the focus ring. Shown once `static/theme.js` has marked
    `<html>` (`data-js`), before the page is first drawn, so it doesn't shift the bar as it appears; its negative margin
    keeps it within the sign-in link's line, so the bar is as tall as without it. The chosen icon follows `data-theme`,
@@ -606,7 +612,8 @@ code {
 
 :root:not([data-theme]) .segmented label:has([value="auto"]),
 :root[data-theme="light"] .segmented label:has([value="light"]),
-:root[data-theme="dark"] .segmented label:has([value="dark"]) {
+:root[data-theme="dark"] .segmented label:has([value="dark"]),
+.segmented.tree-bars-scale label:has(:checked) {
   background: var(--surface);
   box-shadow: 0 0 0 1px var(--card-ring), var(--card-shadow);
   color: var(--accent);
@@ -621,7 +628,8 @@ code {
 @media (forced-colors: active) {
   :root:not([data-theme]) .segmented label:has([value="auto"]),
   :root[data-theme="light"] .segmented label:has([value="light"]),
-  :root[data-theme="dark"] .segmented label:has([value="dark"]) {
+  :root[data-theme="dark"] .segmented label:has([value="dark"]),
+  .segmented.tree-bars-scale label:has(:checked) {
     background: Highlight;
     color: HighlightText;
     forced-color-adjust: none;
@@ -2373,8 +2381,53 @@ a.pager-arrow:focus-visible,
   font-size: var(--text-xs);
 }
 
+/* A node's counts (§2.9 "Counts"), abbreviated, and in full in the same place, for screen readers, and on a tree page
+   shown instead when they're pointed at. Those are over what's beside them, so showing them moves nothing;
+   `static/tree.js` keeps them within their row. */
 .tree-counts {
-  margin-left: 0.5em;
+  display: inline-grid;
+  margin-left: 0.8em;
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading);
+  white-space: nowrap;
+}
+
+.tree-full {
+  opacity: 0; /* not `visibility`, so screen readers can still read them */
+}
+
+@media screen {
+  .tree-full {
+    position: absolute;
+    width: 1px; /* so that they don't widen the page */
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .tree-area .tree-counts:hover > .tree-short {
+    opacity: 0;
+  }
+
+  .tree-area .tree-counts:hover > .tree-full {
+    width: auto;
+    margin-left: var(--tree-nudge, 0px);
+    overflow: visible;
+    background: var(--row-layer);
+    color: var(--fg);
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+/* On paper there's no pointing. */
+@media print {
+  .tree-short {
+    display: none;
+  }
+
+  .tree-full {
+    opacity: 1;
+  }
 }
 
 /* A named individual beneath its types in its hierarchy column (P-47): a leading diamond marks it as no class. An
@@ -2395,17 +2448,45 @@ a.pager-arrow:focus-visible,
   color: var(--muted);
 }
 
+/* A node's row, tinted when pointed at, to tie its name to its counts and bar. Only its links take clicks, so the
+   pointer stays an arrow. `--row-layer` is its surface with the tint, for what covers part of it: muted text is 5.2 /
+   4.6:1 on it. A closed row's tint is see-through, as its item's lines are beneath it. */
 .tree-row {
+  --row-tint: transparent;
+  --row-layer: var(--layer);
+
   display: block;
+  position: relative;
+  isolation: isolate;
+  background: var(--row-tint);
+  cursor: default;
+}
+
+.tree-row:hover {
+  --row-tint: color-mix(in srgb, var(--accent) 8%, transparent);
+  --row-layer: color-mix(in srgb, var(--accent) 8%, var(--layer));
+}
+
+@media (forced-colors: active) {
+  .tree-row,
+  .tree-row:hover {
+    --row-tint: transparent;
+    --row-layer: Canvas;
+  }
+
+  .tree-row:hover {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
 }
 
 /* An open node's row sticks to the top while its children scroll past, below its parent's, so the path to what's in
    view stays in view (§2.9). Rows stack by depth (`--tree-depth`), up to the last place. A shallower row is drawn over
    a deeper one, so a row pushed out as its children end, an opened sibling's, slides under its parents' rather than
-   over them; the tree keeps these layers to itself. A stuck row is one line, cut short. On a tree page they stick
-   below the navigation bar, whose height `static/tree.js` measures. When more would stick, the deeper rows roll up
-   under the marker's place by `--tree-rolled`, which `static/tree.js` sets (DESIGN.md §2.9 "Squashed levels");
-   without JS, they share the last place, each covering its parent's. */
+   over them; the tree keeps these layers to itself. A stuck row is one line.
+   On a tree page they stick below the navigation bar, whose height `static/tree.js` measures. When more would stick,
+   the deeper rows roll up under the marker's place by `--tree-rolled`, which `static/tree.js` sets (DESIGN.md §2.9
+   "Squashed levels"); without JS, they share the last place, each covering its parent's. */
 
 .tree {
   --tree-stick: 0px;
@@ -2426,7 +2507,7 @@ a.pager-arrow:focus-visible,
 }
 
 .tree-page .tree {
-  --tree-stick: var(--site-bar-height, 3.25rem);
+  --tree-stick: var(--site-bar-height);
 }
 
 /* Its surface reaches left to its parent's line, as padding its content isn't moved by, covering the lines its item
@@ -2446,23 +2527,40 @@ a.pager-arrow:focus-visible,
     )
   );
   z-index: calc(var(--tree-last-slot) + 1 - var(--tree-slot));
+  display: flex;
+  align-items: baseline;
   height: var(--tree-row);
-  overflow: hidden;
   margin-left: calc(-1 * var(--tree-reach));
   padding-left: var(--tree-reach);
-  background: var(--layer);
+  background:
+    linear-gradient(var(--row-tint), var(--row-tint)) right / calc(100% - var(--tree-reach)) no-repeat,
+    var(--layer);
+  box-shadow: 0 1px var(--layer); /* over the gap that zooming to a fraction leaves below it; its lines cross it */
   line-height: var(--tree-row);
   white-space: nowrap;
-  text-overflow: ellipsis;
-}
 
-/* Its children's line starts just under its chevron, so it stays when the row sticks. An open chevron's tip is 4.6
-   units below its middle. */
-.tree li:has(> [role="group"]:not([hidden])) > .tree-row::after {
-  top: calc(var(--tree-mid) + var(--tree-chevron) * 4.6 / 16 + var(--tree-line-gap));
-  bottom: 0;
-  left: calc(var(--tree-reach) + var(--tree-indent) / 2 - var(--tree-line-width) / 2);
-  border-left-width: var(--tree-line-width);
+  & > * {
+    flex: none;
+  }
+
+  & > .tree-toggle {
+    align-self: stretch;
+  }
+
+  & > [role="treeitem"] {
+    flex: 0 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Its children's line starts just under its chevron, so it stays when the row sticks. An open chevron's tip is 4.6
+     units below its middle. */
+  &::after {
+    top: calc(var(--tree-mid) + var(--tree-chevron) * 4.6 / 16 + var(--tree-line-gap));
+    bottom: -1px;
+    left: calc(var(--tree-reach) + var(--tree-indent) / 2 - var(--tree-line-width) / 2);
+    border-left-width: var(--tree-line-width);
+  }
 }
 
 /* Its parent's line, as its item draws it beside it: from its top down to its tick, and the tick */
@@ -2478,7 +2576,7 @@ a.pager-arrow:focus-visible,
 /* On down past it, to the next, drawn by its toggle, which an open row always has */
 .tree [role="group"] > li:not(:last-child):has(> [role="group"]:not([hidden])) > .tree-row > .tree-toggle::before {
   top: calc(var(--tree-mid) + var(--tree-line-width) / 2);
-  bottom: 0;
+  bottom: -1px;
   left: 0;
   border-left-width: var(--tree-line-width);
 }
@@ -2489,8 +2587,9 @@ a.pager-arrow:focus-visible,
 .tree-squash {
   position: absolute;
   inset: 0 0 0 calc(var(--tree-reach) + var(--tree-tick-end));
+  z-index: 4; /* over the row's bar */
   padding-left: calc(var(--tree-indent) - var(--tree-tick-end));
-  background: var(--layer);
+  background: var(--row-layer);
   color: var(--muted);
   cursor: pointer;
 }
@@ -2518,6 +2617,318 @@ a.pager-arrow:focus-visible,
 /* The hierarchy column's row for the levels it leaves out ("… 26 levels hidden"), muted as a paging link is. */
 .tree-elided > .tree-row > [role="treeitem"] {
   color: var(--muted);
+}
+
+/* A tree page's bars (§2.9 "Bars"), if its switch is on (`static/tree-bars.js`): each descendant count moves onto a bar
+   of its own. They all start at one place, whatever their rows' depths. Printed, the counts stay beside the names. */
+.tree-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-4);
+  align-items: center;
+  margin-bottom: calc(0.67 * var(--text-xl)); /* the title's, by default, which would put it out of line */
+}
+
+.tree-head h1 {
+  margin-bottom: 0;
+}
+
+.tree-bars-switch,
+.tree-bars-handle,
+.segmented.tree-bars-scale {
+  display: none;
+}
+
+.tree-bars-scale label {
+  width: auto;
+  padding: 0 0.6em;
+  font-size: var(--text-xs);
+}
+
+/* Lengths, so that the script reads them in px */
+@property --tree-bar-most {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+@property --tree-bars-least {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+@property --tree-bars-fade {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+.tree-area {
+  --tree-bar-most: clamp(7rem, 30cqw, 12rem); /* the longest bar, a share of a narrow window */
+  --tree-bars-least: 5rem; /* the nearest they start */
+  --tree-bars-fade: 2rem; /* what reaches this near them fades; by default, the first levels' names don't */
+  --tree-edge: calc(2 * var(--sp-4)); /* from the window's edge to the rows: the page's padding and the tree's */
+  /* Where they start, from the rows' left: as set, within the room the window has */
+  --tree-bars-left: clamp(
+    var(--tree-bars-least),
+    var(--tree-bars-start),
+    100cqw - 2 * var(--tree-edge) - var(--tree-bar-most)
+  );
+  --tree-bars-at: calc(var(--tree-edge) + var(--tree-bars-left)); /* and from the window's left */
+  --tree-bars-room: 0px; /* from where text starts to fade before them, to the window's right */
+
+  position: relative;
+}
+
+/* A tree page is as wide as its tree's longest row, whose names don't wrap, and the page itself scrolls sideways, so
+   that its scrollbar is at the window's foot however long the tree is (§2.9 "Wide trees"). What isn't the tree is
+   pinned to the window, at its width: the root's, as `cqw`. */
+@media screen {
+  :root:has(.tree-page) {
+    container-type: inline-size;
+    background: var(--bg); /* a container's body's own doesn't reach past it */
+  }
+
+  body:has(.tree-page) {
+    width: max-content;
+    min-width: 100%;
+  }
+
+  body:has(.tree-page) > .site-bar {
+    left: 0;
+    width: 100cqw;
+    margin-right: -1px; /* so it's not held back by the page's width, a fraction of a pixel short of the scrolling */
+    box-shadow: 0 1px var(--bg); /* over the gap that zooming to a fraction leaves above the title's line */
+  }
+
+  .tree-page > :is(.tree-head, .note) {
+    position: sticky;
+    left: var(--sp-4);
+    width: calc(100cqw - 2 * var(--sp-4));
+  }
+
+  .tree-page .tree li {
+    white-space: nowrap;
+  }
+
+  /* The title's line, if it has the bars' controls, stays below the navigation bar as the tree scrolls under it, and the
+     open rows stick below it: `static/tree.js` measures both. Not in a short window, which needs the room. As wide as
+     the window, to cover the tree. */
+  @media (min-height: 30rem) {
+    [data-js] .tree-head:has(.tree-bars-switch) {
+      top: var(--site-bar-height);
+      left: 0;
+      z-index: 2; /* over the tree and its bars' handle, under the navigation bar's menu and suggestions */
+      width: 100cqw;
+      margin-inline: calc(-1 * var(--sp-4)) calc(-1 * var(--sp-4) - 1px); /* the pixel as for the bar's, above */
+      padding-inline: var(--sp-4);
+      background: var(--bg);
+      box-shadow: 0 1px var(--bg); /* as an open row's */
+    }
+
+    .tree-page .tree {
+      --tree-stick: calc(var(--site-bar-height) + var(--tree-head-height));
+    }
+  }
+
+  /* Moved to by the keys, an item is scrolled into view with its toggle, and clear of the bars. */
+  .tree-page .tree [role="treeitem"] {
+    scroll-margin-right: max(var(--tree-edge), var(--tree-bars-room));
+    scroll-margin-left: calc(var(--tree-edge) + var(--tree-indent));
+  }
+
+  [data-js] .tree-bars-switch {
+    display: inline-flex;
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+
+  [data-tree-bars] .segmented.tree-bars-scale {
+    display: inline-flex;
+  }
+
+  [data-tree-bars] .tree-area {
+    --tree-bars-room: calc(100cqw - var(--tree-bars-at) + var(--tree-bars-fade));
+  }
+
+  /* As wide as the tree, so that the handle in it stays put in the window as the tree slides under it. In a grid with
+     the tree instead, WebKit would take twice as long to scroll a long one. */
+  [data-tree-bars] .tree-bars-rail {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  /* Over the rows, its line a little left of the bars, faint until it's pointed at, dragged or focused */
+  [data-tree-bars] .tree-bars-handle {
+    display: block;
+    position: sticky;
+    left: calc(var(--tree-bars-at) - 9px);
+    width: 9px;
+    height: 100%;
+    pointer-events: auto;
+    outline: none;
+    background: linear-gradient(var(--handle-line), var(--handle-line)) 4px / 1px 100% no-repeat;
+    cursor: col-resize;
+    touch-action: pan-y; /* a swipe up or down that starts on it still scrolls */
+
+    --handle-line: var(--border);
+  }
+
+  [data-tree-bars] .tree-bars-handle[data-yielding] {
+    pointer-events: none;
+  }
+
+  [data-tree-bars] .tree-bars-handle:is(:hover, :active, :focus-visible) {
+    --handle-line: var(--accent);
+  }
+
+  [data-tree-bars] .tree-area .tree-dot {
+    display: none;
+  }
+
+  /* So that the page scrolls until the end of its longest row is clear of the bars and their fade */
+  [data-tree-bars] .tree-area .tree-row {
+    padding-right: calc(var(--tree-bars-room) - var(--tree-edge));
+  }
+
+  /* A row's descendant count is a rail, as wide as the tree, along which the count's text, with its bar and what the
+     rest of the row fades out under, stays put in the window as the row slides under it. A leaf's is empty. */
+  [data-tree-bars] .tree-area .tree-row > .tree-descendants,
+  [data-tree-bars] .tree-area .tree-short > .tree-descendants,
+  [data-tree-bars] .tree-area .tree-counts:hover > .tree-full > .tree-descendants {
+    --rail-left: calc(var(--tree-depth) * var(--tree-step)); /* from the row's left back to the rows' */
+
+    position: absolute;
+    inset: 0 0 calc(-1 * var(--hairline)) calc(-1 * var(--rail-left)); /* over the lines in the gap below, too */
+    z-index: 2;
+    overflow: clip;
+    font-size: var(--text-base); /* its name's, so that they share a baseline */
+    visibility: var(--bar-visibility, visible);
+    pointer-events: none;
+
+    & > span {
+      display: inline-block;
+      position: sticky;
+      left: var(--tree-bars-at);
+      isolation: isolate;
+      padding-left: var(--sp-3); /* off the bar's end */
+      font-size: var(--text-xs);
+      line-height: var(--leading);
+      pointer-events: auto;
+    }
+
+    /* The bar */
+    & > span:not(:empty)::before {
+      position: absolute;
+      top: calc((var(--leading) * 1em - 1.25em) / 2); /* centered on its line */
+      left: 0;
+      z-index: -1;
+      width: max(2px, var(--tree-bar-share) * var(--tree-bar-most));
+      height: 1.25em;
+      border-radius: var(--radius-sm);
+      background: var(--tree-bar);
+      content: "";
+      pointer-events: none;
+    }
+
+    /* What the row's name and number of children fade out under: gradually, and wholly by its bar's start, so that a
+       number cut short looks cut, not smaller. Where neither reaches, it's the row's own surface. */
+    & > span::after {
+      position: absolute;
+      top: -2em; /* the rail clips it */
+      bottom: -2em;
+      left: calc(-1 * var(--tree-bars-fade));
+      z-index: -2;
+      width: 100cqw; /* past the window's right, wherever they start; the rail clips it */
+      background: linear-gradient(to right, transparent, var(--row-layer) var(--tree-bars-fade));
+      content: "";
+      visibility: var(--fade-visibility, inherit);
+      pointer-events: none;
+    }
+  }
+
+  /* Far out of view (`static/tree-bars.js`), left out, as each slows scrolling. Its row's size doesn't depend on it. */
+  [data-tree-bars] .tree-area .tree-row[data-far] > .tree-descendants,
+  [data-tree-bars] .tree-area .tree-row[data-far] .tree-short > .tree-descendants {
+    display: none;
+  }
+
+  /* An open row starts further left (above). */
+  [data-tree-bars] .tree-area li:has(> [role="group"]:not([hidden])) > .tree-row .tree-descendants {
+    --rail-left: calc(var(--tree-depth) * var(--tree-step) - var(--tree-reach));
+
+    line-height: var(--tree-row);
+  }
+
+  /* A bar's length: its count's share of the most in the hierarchy, or of their logs, which start at 0 for none */
+  .tree-area .tree-counts {
+    --tree-bar-share: calc(var(--count) / var(--most));
+  }
+
+  [data-tree-bars-scale="log"] .tree-area .tree-counts {
+    --tree-bar-share: calc(log(var(--count) + 1) / log(var(--most) + 1));
+  }
+
+  /* The row's tint ends where it does on its left. Clipped, as moving its foot would lay the tree out again. */
+  [data-tree-bars] .tree-area .tree-row:hover .tree-descendants {
+    clip-path: inset(0 0 var(--hairline));
+  }
+
+  /* Spelled out, the counts keep their places: the full ones aren't positioned, so that their row still places the
+     descendant count, and they take no width, so they move nothing. */
+  [data-tree-bars] .tree-area .tree-counts > * {
+    grid-area: 1 / 1;
+  }
+
+  [data-tree-bars] .tree-area .tree-counts:hover > .tree-full {
+    position: static;
+    width: 0;
+  }
+
+  [data-tree-bars] .tree-area .tree-full > .tree-children {
+    background: var(--row-layer);
+  }
+
+  /* The bar, count and fade give way to a name that reaches under them while it, its toggle or its number of children
+     is pointed at, or it's focused. Nor do they show before the script has placed them. Rows are matched from what's
+     pointed at, as with `:has(… :hover)` on them, each move of the pointer would restyle the tree. */
+  [data-tree-bars] .tree-row[data-covered] > .tree-toggle:hover ~ :is(.tree-counts, .tree-descendants),
+  [data-tree-bars] .tree-row[data-covered] > [role="treeitem"]:is(:hover, :focus-visible) + *,
+  [data-tree-bars] .tree-row[data-covered] > .tree-counts:has(.tree-children:hover),
+  .tree-area:not(:has(> .tree-bars-rail > .tree-bars-handle[data-ready])) {
+    --bar-visibility: hidden;
+  }
+
+  /* One that only reaches the fade has just that give way. */
+  [data-tree-bars] .tree-area [role="treeitem"]:is(:hover, :focus-visible) + *,
+  [data-tree-bars] .tree-area .tree-counts:has(.tree-children:hover) {
+    --fade-visibility: hidden;
+  }
+}
+
+@media screen and (forced-colors: active) {
+  .tree-bars-handle:is(:hover, :active, :focus-visible) {
+    --accent: Highlight;
+
+    forced-color-adjust: none;
+  }
+
+  /* Its gradient would go, and what's under the bars show; `--row-layer` is a system color. */
+  [data-tree-bars] .tree-area .tree-descendants > span::after {
+    forced-color-adjust: none;
+  }
+
+  /* So the row's outline shows */
+  [data-tree-bars] .tree-area .tree-row:hover .tree-descendants {
+    clip-path: inset(1px 0 calc(1px + var(--hairline)));
+  }
+
+  /* Outlined, as its color would go */
+  [data-tree-bars] .tree-area .tree-descendants > span::before {
+    border: 1px solid;
+  }
 }
 
 /* The window-filling frame (DESIGN.md §2.9, U-30): on screen, an entity page fills the window, and the page itself
@@ -2721,7 +3132,7 @@ a.pager-arrow:focus-visible,
    row sticks under the navigation bar, whose height `static/tree.js` measures. */
 .list-head {
   position: sticky;
-  top: var(--site-bar-height, 3.25rem);
+  top: var(--site-bar-height);
   z-index: 1;
   display: flex;
   flex-wrap: wrap;

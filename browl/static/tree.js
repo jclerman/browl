@@ -115,9 +115,19 @@
     item.tabIndex = 0;
   }
 
-  function focusItem(item) {
+  function focusItem(item, options) {
     rove(item);
-    item.focus();
+    item.focus(options);
+  }
+
+  // Scroll a tree page sideways to show an item's name with its toggle, clear of the bars (its scroll margins), only as
+  // far as it needs, or if it doesn't fit, from its toggle. Browsers don't all do so when part of it is in view.
+  function showName(item) {
+    const { left, right } = item.getBoundingClientRect();
+    const { scrollMarginLeft, scrollMarginRight } = getComputedStyle(item);
+    const before = left - parseFloat(scrollMarginLeft);
+    const over = right - (document.documentElement.clientWidth - parseFloat(scrollMarginRight));
+    window.scrollBy(Math.min(before, Math.max(0, over)), 0);
   }
 
   // A node's toggle's hidden name says what it does: "Close <name>" while it's open, "Open <name>" while it's closed.
@@ -374,13 +384,24 @@
   showCurrent();
 
   // A tree page's open rows, and the individuals list's heading row in a short window, stick below the navigation
-  // bar, whose height varies as it wraps; so the rows squash afresh.
+  // bar, and the rows below the title's line too if it has the bars' controls. Their heights vary as they wrap, and the
+  // title's line isn't pinned in a short window; so the rows squash afresh.
   const bar = document.querySelector(".site-bar");
   if (bar && document.querySelector(".tree-page, .individuals-page")) {
-    new ResizeObserver(() => {
-      document.documentElement.style.setProperty("--site-bar-height", `${bar.offsetHeight}px`);
+    const head = document.querySelector(".tree-head:has(.tree-bars-switch)");
+    const place = () => {
+      const { style } = document.documentElement;
+      style.setProperty("--site-bar-height", `${bar.offsetHeight}px`);
+      if (head) {
+        style.setProperty("--tree-head-height", `${head.offsetHeight}px`);
+      }
       squash(document.querySelectorAll(TREE));
-    }).observe(bar);
+    };
+    const resizes = new ResizeObserver(place);
+    for (const pinned of [bar, head].filter(Boolean)) {
+      resizes.observe(pinned);
+    }
+    window.addEventListener("resize", () => schedule(document.querySelectorAll(TREE)));
   }
 
   const main = document.querySelector("main");
@@ -417,8 +438,11 @@
     } else if (item === target) {
       rove(item);
       reveal(item);
+      if (!scrollerOf(tree) && item.matches(":focus-visible")) {
+        showName(item);
+      }
     } else if (item) {
-      focusItem(item);
+      focusItem(item, { preventScroll: !scrollerOf(tree) }); // its toggle was clicked, so it's in view
     }
   });
 
@@ -464,6 +488,19 @@
     event.preventDefault();
     if (to) {
       focusItem(to);
+    }
+  });
+
+  // The full counts a tree page shows when a node's are pointed at end within its row, and the window: past it, they're
+  // moved left, over the name, by `--tree-nudge`, which the stylesheet applies on screen alone. A count on its bar
+  // keeps within its row by itself, as it's sticky.
+  document.addEventListener("pointerover", (event) => {
+    const full = event.target.closest?.(".tree-area .tree-counts")?.querySelector(".tree-full");
+    if (full) {
+      const row = full.closest(".tree-row").getBoundingClientRect();
+      const end = Math.min(row.right, document.documentElement.clientWidth);
+      full.style.removeProperty("--tree-nudge");
+      full.style.setProperty("--tree-nudge", `${Math.min(0, end - full.getBoundingClientRect().right)}px`);
     }
   });
 

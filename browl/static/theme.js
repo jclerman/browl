@@ -8,13 +8,7 @@
   const THEMES = new Set(["light", "dark"]);
   const root = document.documentElement;
 
-  function stored() {
-    try {
-      return localStorage.getItem(KEY);
-    } catch {
-      return null;
-    }
-  }
+  const { remember, remembered, onStale } = window.browl; // `preferences.js`
 
   // Apply a theme, "light", "dark" or anything else for automatic, and check its radio once the switch is parsed.
   function show(theme) {
@@ -31,38 +25,20 @@
   }
 
   root.dataset.js = "";
-  show(stored());
+  show(remembered(KEY));
 
   document.addEventListener("DOMContentLoaded", () => {
     const control = document.getElementById("theme-switch");
     if (!control) {
       return;
     }
-    show(stored());
+    show(remembered(KEY));
     control.addEventListener("change", (event) => {
       const theme = event.target.value;
       show(theme);
-      try {
-        if (THEMES.has(theme)) {
-          localStorage.setItem(KEY, theme);
-        } else {
-          localStorage.removeItem(KEY);
-        }
-      } catch {
-        // not remembered
-      }
+      remember(KEY, THEMES.has(theme) ? theme : null);
     });
   });
 
-  // Another tab's choice, or one made on another page before going back to this one.
-  window.addEventListener("storage", (event) => {
-    if (event.key === KEY) {
-      show(event.newValue);
-    }
-  });
-  window.addEventListener("pageshow", (event) => {
-    if (event.persisted) {
-      show(stored());
-    }
-  });
+  onStale([KEY], () => show(remembered(KEY)));
 })();

@@ -193,10 +193,20 @@ Named individuals' pages show their types and property assertions, and where the
 
 ## Hierarchy trees
 
-The tree pages show each hierarchy from its roots. Each node shows how many children it has and how many
-descendants in all; a class with two parents counts under both, but only once under an ancestor they share. Equivalent
-classes appear as one node. Expand a node to load its children. The trees work from the keyboard: arrow keys move
-through them and open and close nodes.
+The tree pages show each hierarchy from its roots. Beside each node's name are the number of its children and of all its
+descendants, such as "5 ch · 47,947 desc"; point at them to see the words in full. A class with two parents counts under
+both, but only once under an ancestor they share. Equivalent classes appear as one node. Expand a node to load its
+children. The trees work from the keyboard: arrow keys move through them and open and close nodes. If deep nodes don't
+fit in the window, scroll the page sideways; the navigation bar stays in place.
+
+To see at a glance where the ontology's weight is, turn on **Bars**, beside the page's title. Each descendant count then
+moves onto a bar, drawn against the largest in the whole hierarchy. Beside the switch, choose their scale: **Linear**
+shows true proportions, so where most of the ontology is, and **Log** makes smaller counts easier to compare. To move
+the bars closer to the names or further away, drag the faint line just left of them, or focus it and press the left and
+right arrow keys; double-click it to put them back. The switch and the scale stay in view as you scroll, except
+in a very short window. The bars stay in place as you scroll sideways, and the names slide under them. A long name fades
+out as it nears its bar: point at it, or scroll, to see it whole. Your browser remembers the switch, the scale and the
+bars' place.
 
 ![The class tree, with living thing, animal, pet, vertebrate and mammal open, each node with its counts of children and descendants](screenshots/tree.png)
 
