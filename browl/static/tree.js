@@ -635,8 +635,7 @@
         restorePlace(kept);
       } else if (linked) {
         const by = liOf(linked).getBoundingClientRect().top - showAt(linked, window.innerHeight);
-        window.scrollBy({ top: by, behavior: "instant" });
-        showName(linked);
+        window.scrollBy({ top: by, behavior: "instant" }); // sideways, the browser does, by its scroll margins
       }
     };
     let acted = false;
