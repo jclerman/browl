@@ -2767,18 +2767,20 @@ CSS nesting gets the one-page view, without the toggle. _(P-16d)_
     highlighted too, its name only and not bold, so each path down to it stands out; in forced colors, the highlights
     take the system's mark colors. Each tree is headed "Local hierarchy", as it shows the ancestors but not their
     siblings, then a "Full tree" link to its tree page, on a line of its own if the heading doesn't fit the column, as a
-    punned IRI's longer headings may not.
+    punned IRI's longer headings may not. The link shows the entity there (`show=`, Showing an entity, below), or for an
+    individual, which isn't in the class tree, its first type by display name; with no named type in the hierarchy, it
+    opens the tree page as it is. _(P-78)_
   - **Siblings:** after the entity's first parent's children shown (for a root, after the roots shown), "Show its
     siblings (12)" fetches that parent's children, or the roots, in their place: the page of them that holds the
     entity, which is shown open and marked, after a link to those before it (`siblings-of=` on the tree route's
     fragment). With htmx, that link adds the page before in place, before it (`before=`, which gives the offset of the
     page after the one shown, and leaves out the link to it). Without JS, "Show its siblings" loads the parent's page,
-    whose column shows its children, or the tree page at the roots' page that holds the entity, scrolled to it.
+    whose column shows its children, or for a root, the tree page, showing it (`show=`).
   - **Depth:** the column draws at most 15 levels down to the entity's, its own counted (`MAX_COLUMN_DEPTH`), so a
     deep chain stays readable and the template's nesting is bounded. When the entity is drawn deeper, the column keeps
     the top three levels and the eleven down to the entity's; between them, one row, itself a level, "… 26 levels
     hidden", stands for the levels left out. It's an open tree item, whose group holds the nodes below those levels,
-    and it links to the tree page with the entity's path open (along first parents). Levels count by where the merged
+    and it links to the tree page as "Full tree" does. Levels count by where the merged
     tree draws each node: under each node of the third level, the row holds the nodes and references drawn at the
     first level after those left out; anything else drawn at the levels left out, from another branch, is dropped.
     Another branch stops at the entity's level, or at the 15th if that's deeper: its nodes there are drawn closed,
@@ -2906,14 +2908,46 @@ too (P-38), and the JSON API's (P-33).
   reads a range of ranks. The link after a page says what it shows, "Show the next 500 (501–1,000 of 4,210)", or
   "Show the remaining 150 (501–650)"; the one before a later page, "Show the previous 500 (501–1,000 of 4,210)", or
   "Show the first 500 (1–500)". With htmx it adds the next page in place (the roots' too); without, it loads the
-  tree page showing that page (`children-of=…&offset=…`, or `offset=` alone for the roots), with a link back. Only
-  one node's children are shown from an offset at a time.
+  tree page showing that page (`place=`, Showing an entity, below), with a link back.
 - **Open nodes in the URL:** without JS, a node's toggle (a chevron) is a link to the tree page with that node opened or
   closed too, so a URL keeps its tree through reloads and new loads. `open=` names the nodes shown open, each once,
   by its representative's IRI, in tree order: an IRI no node has, or a node under a closed one, drops out, and
   closing a node drops those shown open only inside it. A node opens wherever it appears, under each parent. The
   link ends in the node's element id, so the page scrolls back to it. As the combinations are endless, toggles and
   paging links are `rel="nofollow"`, and a tree page with a query is marked `noindex`.
+- **Showing an entity** (P-78): `show=<IRI>` alone opens the ancestors of the entity's node, along first parents by
+  display name, as the hierarchy column draws it, and at each level shows the page of 500 that holds the path's node. A
+  link to it stays short, and an entity page needn't work out the path. The node is marked as in the column, but with
+  `aria-current="location"`, as it isn't the page's own; under several parents, wherever it's shown. The first on its
+  path holds an element with the id `shown`, which the links end in, so the page scrolls to it without JS. With JS, it's
+  put a third of the way down the window, or below the rows stuck above it, and sideways clear of the bars.
+  - With `open=`, `closed=` or `place=` too, those say what's open, and `show=` only marks its node. So a toggle on such
+    a page names the nodes left open, even one that closes the entity's ancestors; with none open, it has an empty `open=`.
+    An IRI no node has is ignored, as in `open=`, so a bookmark outlives the entity.
+  - **`place=<element id>`**, e.g. `t-0-750-3`, shows, in each list down to that element, the page of 500 that holds the
+    index the id gives, so several lists can be at later pages at once, and finding them takes no query. Links have it
+    only when they need it. From the first index past its list's end, e.g. after a new load, lists show their first
+    pages. `children-of=…&offset=…`, or `offset=` alone for the roots, gives one list's page, as before; only the
+    hierarchy column's paging links still use it, as they don't know a tree page's element ids.
+  - **Room:** the lists down to the place are read first, so the limits (below) can't leave it out. If they alone would
+    pass them, the longest are cut to the nodes around the place, to at least 10 (`MIN_PATH_ROWS`). A path is followed
+    for at most `MAX_OPEN` levels, and lists of `MAX_CHILDREN_READ` nodes in all. Measured, every sibling having
+    children: 40 levels of 10 siblings, 0.1 s and 2.3 MB of HTML; 40 levels of 500, 0.5 s and 4.9 MB; 100 levels of 500,
+    1.8 s and 15 MB.
+- **Keeping one's place** (P-78): going back to a tree page, or reloading it, shows the same nodes open, at the same
+  place in the window, even if the browser loads it again (`static/tree.js`).
+  - **The address** follows the page: as a node opens or closes in place, it's replaced, adding no history entry, with
+    one that names the nodes shown open, in tree order, so a reload, a bookmark or a shared link shows them. It names at
+    most `MAX_OPEN` nodes, in 7,500 characters in all (`MAX_ADDRESS_CHARS`), as proxies such as nginx refuse a request
+    line or header over 8 KB by default. The nodes left out show closed: those above the reader's place are named first,
+    then those in the window, then the rest. A toggle's and a paging link's own links follow from the same function, once
+    they're pointed at or focused, so opened in a new tab they show the page as it is.
+  - **The place** is an item's position in the window, not the scroll offset, as rows above it may be missing. It's kept
+    in `history.state`: the item whose link was followed, else the first one in view. A later page of children added in
+    place isn't kept unless the place, or the middle of the window, is in it: then `place=` gives it, alone of its list.
+    Browsers limit how often an entry changes, so it's kept 0.2 s after the last scroll; as the page is left, it also
+    goes to `sessionStorage`, as Chromium and Firefox don't keep a change to the entry then. The browser's own scroll
+    restoration is off. A new visit has no state, so it starts at the top, or at the entity shown.
 - **A lone root opens by default** (P-68): a hierarchy with only one root, such as RadLex's classes, shows it open,
   with its children, even at the plain URL, so a bookmark or a link shows them too. As the plain URL is taken, the
   root's link to close it names it in `closed=`; the tree page's links leave it out of `open=`, and drop `closed=`
@@ -2927,12 +2961,13 @@ too (P-38), and the JSON API's (P-33).
   about 100 ms.
 - **Errors:** an unknown node, a repeated parameter, `children-of` without `offset`, or an offset past the last
   (checked before anything is read) is a 404, so each page has one URL. So is an `at=` whose prefix is neither `t`
-  nor the hierarchy column's, and, for the column's `siblings-of=` and `before=`: either without a column's `at=`,
+  nor the hierarchy column's, a `place=` that isn't a tree page's element id, or is with `at=` or `offset=`, a `show=`
+  with `offset=` on a page, and, for the column's `siblings-of=` and `before=`: either without a column's `at=`,
   with `offset=` or with each other, a `siblings-of=` node that isn't one of `node`'s children (or a root), and a
   `before=` that isn't a positive multiple of `CHILD_PAGE` or is past the last.
 - **With htmx** the toggle fetches the node's children once (`?node=…&at=…`), and `static/tree.js` then opens and
   closes it in place. The fragment's URL names only the open nodes above it, enough for its links to work without
-  JS. Opening in place doesn't change the URL, but the toggle's link follows the node's state. A fragment that
+  JS. A fragment that
   can't be fetched loads the toggle's page instead, and a click with a modifier key is left to the browser.
 - **Element ids** follow each node's place: the roots `t-0`, `t-1`, …, a node's children its id and their index
   (`t-1-0`). A fragment's request names its node's id, or for the roots their prefix (`at=`), so its ids are unique
@@ -3598,7 +3633,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | Path | Purpose |
 | --- | --- |
 | `search` | The full results page, `q=`, `type=` and `property=` (repeated), `values=direct`, `page=`; with `suggest=1` (no `page=`), the autocomplete's fragment; both `noindex`. See [2.9](#29-page-layout), Search (P-20) |
-| `tree/{hierarchy}` | Tree page, `hierarchy` one of `classes`, `object-properties`, `data-properties` and `annotation-properties` (the navigation bar links them). `open=` and `closed=` (repeated), `children-of=`, `offset=`; a fragment: `node=`, `at=` (marked `noindex`), also for the hierarchy column, whose `at=` gets its links, `siblings-of=` its entity's siblings, and `before=` the page before a page of them. See [2.9](#29-page-layout), Tree pages (P-18) and Hierarchy column (P-38) |
+| `tree/{hierarchy}` | Tree page, `hierarchy` one of `classes`, `object-properties`, `data-properties` and `annotation-properties` (the navigation bar links them). `open=` and `closed=` (repeated), `show=` (an entity to show and mark) and `place=` (P-78), `children-of=`, `offset=`; a fragment: `node=`, `at=`, `show=` (marked `noindex`), also for the hierarchy column, whose `at=` gets its links, `siblings-of=` its entity's siblings, and `before=` the page before a page of them. See [2.9](#29-page-layout), Tree pages (P-18) and Hierarchy column (P-38) |
 | `individuals` | _(P-48)_ The list of named individuals (U-18), `page=` and `panel=1` as on the Usage tab; "None." if the ontology has none, as a tree page has. See [2.9](#29-page-layout), Navigation bar |
 | `iri?iri=…` | Fallback entity URLs (Q1b) |
 | `hash?path=…&fragment=…` | The page for a hash URL's path and fragment, for the hash-IRI script ([2.3](#23-iri--url-mapping), Lookup); marked `noindex`, as its pages are at their hash URLs |
@@ -3942,6 +3977,7 @@ go into this document.
 | P-18 | Hierarchy trees with lazy loading (htmx) and keyboard support | U-7, U-17 | P-12, P-14 | Done | [#31](https://github.com/jclerman/browl/issues/31) |
 | P-38 | Hierarchy column on entity pages: the entity's ancestors as one merged tree, each drawn once, and its direct children, from P-18's nodes (2.9) | U-45 | P-16, P-18 | Done | [#120](https://github.com/jclerman/browl/issues/120) |
 | P-39 | Deprecated entities struck through wherever pages name them, with a badge on their pages, and ranked after equal search matches (2.5, 2.6, 2.9) | U-46 | P-18 | Done | [#123](https://github.com/jclerman/browl/issues/123) |
+| P-78 | Keep one's place between an entity and the full tree: "Full tree" shows the entity, marked, its ancestors open; the tree page's address follows the nodes opened in place, and going back to it, or reloading, shows the same nodes at the same scroll position (2.9, 2.13) | U-7, U-17, U-45 | P-18, P-38 | Done | [#361](https://github.com/jclerman/browl/issues/361) |
 | P-40 | Tree URLs name open nodes by CURIE, else IRI, about 4× shorter; an index on `entity.curie` (2.9, 2.13) | U-17 | P-18 | To do | [#125](https://github.com/jclerman/browl/issues/125) |
 | P-27 | Usage tab on entity pages: the blank-node owner map, streaming up to 20 K usages per request, and the usage table built in the background after a load (2.5, 2.8) | U-26 | P-9, P-16, S-4, S-7 | Done | [#41](https://github.com/jclerman/browl/issues/41) (sub-issues [#108](https://github.com/jclerman/browl/issues/108), [#109](https://github.com/jclerman/browl/issues/109), [#110](https://github.com/jclerman/browl/issues/110)) |
 | P-45 | Shared results pager: one pager model and macro for the Usage tab and the search results page, htmx optional; on the results page at the top, with "Page n of N", a form to go to any page, and the number of results counted up to `MAX_OFFSET + PAGE_SIZE + 1` IRIs, not by the autocomplete; measure the count's cost on NCBITaxon (2.6, 2.9) | U-10, U-17, U-26 | P-20, P-27, P-41 | Done | [#139](https://github.com/jclerman/browl/issues/139) |

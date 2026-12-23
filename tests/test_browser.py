@@ -8278,7 +8278,7 @@ def test_full_tree_without_javascript(page: Page, places: LiveServer, name: str)
     hierarchy_column(page).get_by_role("link", name="Full tree").click()
     item = page.locator(".tree-current")
     expect(item).to_have_text(f"classes-{name}")
-    expect(item).to_be_in_viewport()
+    expect_shown(page, item)
     if name == "a":
         return
     if name == "o515":  # an ancestor in a later page closes, in that page
@@ -8292,15 +8292,19 @@ def test_full_tree_without_javascript(page: Page, places: LiveServer, name: str)
     expect(tree_item(page, "classes-a")).to_have_attribute("aria-expanded", "true")
 
 
-def test_full_tree_deep(page: Page, deep: LiveServer) -> None:
+@pytest.mark.parametrize("bars", [False, True], ids=["counts", "bars"])
+def test_full_tree_deep(page: Page, deep: LiveServer, bars: bool) -> None:
     """Check that an entity 30 levels down, its levels squashed, is in view, sideways too, in a narrow window."""
+    if bars:
+        remember(page, {BARS_KEY: True})
     page.set_viewport_size(NARROW)
     page.goto(f"{deep.url}/{DEEP_NAMES[-1]}")
     hierarchy_column(page).get_by_role("link", name="Full tree").click()
     item = page.locator(".tree-current")
     expect_shown(page, item)
     at = box(item)
-    assert at["x"] >= 0 and at["x"] + at["width"] <= NARROW["width"]
+    edge = box(page.locator(".tree-bars-handle"))["x"] if bars else NARROW["width"]
+    assert at["x"] >= 0 and at["x"] + at["width"] <= edge
 
 
 def test_full_tree_ancestor_closed(page: Page, places: LiveServer) -> None:
@@ -8319,6 +8323,16 @@ def expect_open_in_address(page: Page, names: Sequence[str]) -> None:
     """Check that a tree page's address names these nodes open, in order."""
     opens = [f"{EX}/{name}" for name in names]
     page_until(page, lambda: query_of(page.url).get("open", []) == opens, f"{names} in the address")
+
+
+def test_full_tree_all_closed(page: Page, trees: LiveServer) -> None:
+    """Check that once every node is closed, a reload keeps them so, though the address still has the entity."""
+    page.goto(f"{trees.url}/_browl/tree/classes?show={urllib.parse.quote(EX + '/Bottom')}")
+    tree_toggle(page, "Top").click()
+    expect(tree_item(page, "Top")).to_have_attribute("aria-expanded", "false")
+    page.reload()
+    expect(tree_item(page, "Top")).to_have_attribute("aria-expanded", "false")
+    assert "show" in query_of(page.url)
 
 
 def test_tree_address_names_open_nodes(page: Page, trees: LiveServer) -> None:

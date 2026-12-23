@@ -176,7 +176,8 @@ Every entity mentioned anywhere is a link to its page.
 Beside the tabs, the **hierarchy column** shows where the entity sits: its ancestors, merged into one tree, and its
 direct children, with each node's number of children and of all descendants. It can show the entity's siblings, be
 widened by dragging its edge, or folded away. An IRI that's in more than one hierarchy (say, both a class and an
-individual) gets a tree for each.
+individual) gets a tree for each. **Full tree**, beside its heading, opens the [tree page](#hierarchy-trees) at the
+entity, highlighted among its neighbors, with its ancestors open; for an individual, at its first type, by name.
 
 **Scroll as one page**, a switch at the end of the line with the CURIE, puts the whole page in one scroll, with no
 panel scrolling on its own. It's used automatically on small screens and for printing, and your choice is remembered
@@ -198,6 +199,11 @@ descendants, such as "5 ch · 47,947 desc"; point at them to see the words in fu
 both, but only once under an ancestor they share. Equivalent classes appear as one node. Expand a node to load its
 children. The trees work from the keyboard: arrow keys move through them and open and close nodes. If deep nodes don't
 fit in the window, scroll the page sideways; the navigation bar stays in place.
+
+The page's address names the nodes you have open, so you can bookmark or share the tree as you see it. If you follow a
+link and go back, or reload the page, the same nodes are open and you're at the same place. An address holds at most 100
+open nodes, fewer if their IRIs are long; any others show closed. Of the nodes added by "Show the next 500", only those
+around your place are shown again.
 
 To see at a glance where the ontology's weight is, turn on **Bars**, beside the page's title. Each descendant count then
 moves onto a bar, drawn against the largest in the whole hierarchy. Beside the switch, choose their scale: **Linear**
