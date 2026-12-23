@@ -19,10 +19,8 @@ from browl.hierarchy import (
     MAX_ANCESTORS,
     ChildPage,
     TreeNode,
-    child_index,
     count_roots,
     node_ids,
-    page_offset,
     read_ancestors,
     read_ancestors_of,
     read_nodes,
@@ -34,8 +32,6 @@ from browl.rdf import IRI
 from browl.trees import (
     COLUMN_IDS,
     INDIVIDUAL_COLUMN_ID,
-    MAX_OPEN,
-    ROOT_ID,
     Elided,
     ShownList,
     ShownNode,
@@ -43,6 +39,7 @@ from browl.trees import (
     column_node,
     fragment_link,
     page_link,
+    show_link,
     shown_children,
 )
 
@@ -89,7 +86,8 @@ class ColumnTree:
     Attributes:
         tree: The hierarchy's tree page.
         heading: The tree's heading (`HEADING`).
-        href: The link to its tree page, after the heading.
+        href: The link to its tree page, after the heading, which shows the entity there, or an individual's first type,
+            by display name, if it has one in the hierarchy.
         id: The prefix of the tree's element ids; its heading's id is `{id}-h`.
         roots: The tree's roots, as shown.
         depth: The level the entity's node is drawn at, from 0 at the roots, which sizes the tree's box (`browl.css`).
@@ -155,29 +153,32 @@ def read_column(
     individual = None if types is None else by_type[EntityType.NAMED_INDIVIDUAL]  # types without one: a caller's bug
     self_typed = types is not None and individual is not None and not types.more and types.iris == (individual.iri,)
     in_class_tree = False  # whether the class's tree has `SELF_TYPED`, standing for the individual's
-    found: list[tuple[TreePage, ShownList, str, str, str | None]] = []
+    found: list[tuple[TreePage, ShownList, str | None, str, str, str | None]] = []
     for tree in TREES:
         entity = by_type.get(tree.hierarchy)
         roots = None if entity is None else _merged_tree(request, connection, tree, entity.iri)
-        if roots is not None:
+        if entity is not None and roots is not None:
             note = None
             if self_typed and tree.hierarchy == EntityType.CLASS:
                 note, in_class_tree = SELF_TYPED, True
-            found.append((tree, roots, COLUMN_IDS[tree.hierarchy], tree.label, note))
+            found.append((tree, roots, entity.iri, COLUMN_IDS[tree.hierarchy], tree.label, note))
     if types is not None and individual is not None and not in_class_tree:
-        roots, note = _individual_tree(request, connection, individual, types)
-        found.append((_CLASSES, roots, INDIVIDUAL_COLUMN_ID, TYPE_LABELS[EntityType.NAMED_INDIVIDUAL], note))
+        roots, first_type, note = _individual_tree(request, connection, individual, types)
+        found.append(
+            (_CLASSES, roots, first_type, INDIVIDUAL_COLUMN_ID, TYPE_LABELS[EntityType.NAMED_INDIVIDUAL], note)
+        )
+    prefix: str = request.app.state.settings.reserved_prefix
     return [
         ColumnTree(
             tree,
             HEADING if len(found) == 1 else f"{HEADING}: {label}",
-            tree_href(request, tree),
+            tree_href(request, tree) if linked is None else show_link(request, tree_path(prefix, tree), linked),
             id_prefix,
             roots,
             _current_depth(roots),
             note,
         )
-        for tree, roots, id_prefix, label, note in found
+        for tree, roots, linked, id_prefix, label, note in found
     ]
 
 
@@ -217,9 +218,8 @@ def siblings_link(
     page_path = tree_path(request.app.state.settings.reserved_prefix, tree)
     load = fragment_link(request, page_path, parent, parent_id, [], siblings_of=node.link.iri)
     if parent is not None:  # its page's column shows its children
-        return Siblings(count, parent.link.href or page_link(request, page_path, [], None, None, 0), load)
-    index = child_index(connection, tree.hierarchy, None, node.id) or 0
-    return Siblings(count, page_link(request, page_path, [], f"{ROOT_ID}-{index}", None, page_offset(index)), load)
+        return Siblings(count, parent.link.href or page_link(request, page_path, [], None), load)
+    return Siblings(count, show_link(request, page_path, node.link.iri), load)
 
 
 def _merged_tree(request: Request, connection: sqlite3.Connection, tree: TreePage, iri: str) -> ShownList | None:
@@ -242,8 +242,8 @@ def _merged_tree(request: Request, connection: sqlite3.Connection, tree: TreePag
 
 def _individual_tree(
     request: Request, connection: sqlite3.Connection, individual: Entity, types: IndividualTypes
-) -> tuple[ShownList, str | None]:
-    """Return an individual's tree, and its note (`ColumnTree.note`).
+) -> tuple[ShownList, str | None, str | None]:
+    """Return an individual's tree, its first type's IRI, by display name, if any, and its note (`ColumnTree.note`).
 
     Its named types' ancestors in the class hierarchy, the types read first, so they count toward `MAX_ANCESTORS`; the
     individual is beneath its types, with no children or siblings, or alone if none is in the hierarchy.
@@ -265,7 +265,8 @@ def _individual_tree(
         note = MORE_TYPES
     elif not parents[node.id]:
         note = NO_NAMED_TYPE
-    return drawn, note
+    first_type = next((each.link.iri for each in nodes if each.id in parents[node.id]), None)
+    return drawn, first_type, note
 
 
 def _drawn(
@@ -300,6 +301,8 @@ def _drawn(
             under.setdefault(parent, []).append(node.id)
     roots = [node.id for node in nodes if not parents[node.id]]
     page_path = tree_path(prefix, tree)
+
+    linked = first.get(entity, entity) if by_id[entity].individual else entity  # the tree page has no individuals
 
     places: dict[int, tuple[int, ...]] = {}  # where each node is drawn, as its indices from the roots down
     for index, root in enumerate(roots):
@@ -369,11 +372,10 @@ def _drawn(
             (shown if places[child] == child_at else reference)(child, child_at, f"{row_id}-{index}")
             for index, (child, child_at) in enumerate(drawn)
         ]
-        opened = [each_iri for _, each_iri in chain(entity)[:-1]][:MAX_OPEN]
         row = Elided(
             row_id,
             band[1] - band[0],
-            page_link(request, page_path, opened, None, None, 0),
+            show_link(request, page_path, by_id[linked].link.iri),
             ShownList(ChildPage(nodes=[by_id[child] for child, _ in drawn], offset=0, total=len(held)), held),
         )
         children = ShownList(ChildPage(nodes=[], offset=0, total=1), [row])

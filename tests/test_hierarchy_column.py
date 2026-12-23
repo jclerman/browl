@@ -192,10 +192,15 @@ def shown(found: Column, index: int = 0) -> list[tuple[int, str]]:
     return Tree(found.trees[index]).shown()
 
 
+def full_tree(name: str, slug: str = "classes") -> str:
+    """Return the link to a tree page that shows a node, by name."""
+    return f"/_browl/tree/{slug}?show={urllib.parse.quote(ex(name), safe='')}#shown"
+
+
 def test_merged_tree(client: TestClient) -> None:
     """Check that a node with two parents is drawn under its first, by name, and is a reference under the other."""
     found = column(client, "/Deep")
-    assert found.headings == [("Local hierarchy", "/_browl/tree/classes")]
+    assert found.headings == [("Local hierarchy", full_tree("Deep"))]
     assert shown(found) == [
         (0, "Top"),
         (1, "Left"),
@@ -273,7 +278,7 @@ def test_root(client: TestClient) -> None:
     found = column(client, "/Top")
     assert shown(found) == [(0, "Top"), (1, "Big"), (1, "Left"), (1, "Right"), (0, "Show its sibling (1)")]
     siblings = Tree(found.trees[0]).items[-1]
-    assert siblings.href == "/_browl/tree/classes#t-1"  # without JS, the roots' first page, which holds Top
+    assert siblings.href == full_tree("Top")  # without JS, among the roots
     assert query(siblings.load or "") == [("at", "hc"), ("siblings-of", ex("Top"))]
     big = Tree(found.trees[0]).item("Big")
     assert big.expanded == "false"
@@ -339,7 +344,7 @@ def test_equivalence_group(client: TestClient) -> None:
 def test_property(client: TestClient) -> None:
     """Check that a property's column is its property hierarchy's."""
     found = column(client, "/q")
-    assert found.headings == [("Local hierarchy", "/_browl/tree/object-properties")]
+    assert found.headings == [("Local hierarchy", full_tree("q", "object-properties"))]
     assert shown(found) == [(0, ex("p")), (1, ex("q"))]  # unnamed, so shown by IRI
     assert Tree(found.trees[0]).items[0].id == "ho-0"
 
@@ -368,6 +373,9 @@ def test_punned(app: FastAPI) -> None:
         "Local hierarchy: Classes",
         "Local hierarchy: Object properties",
         "Local hierarchy: Annotation properties",
+    ]
+    assert [href for _, href in found.headings] == [
+        full_tree("pun", slug) for slug in ("classes", "object-properties", "annotation-properties")
     ]
     assert [shown(found, index) for index in (0, 1, 2)] == [
         [(0, "Top"), (1, "pun")],
@@ -510,7 +518,7 @@ def test_siblings_of_later_root(client: TestClient) -> None:
     path = "/_browl/iri?iri=http%3A%2F%2Fexample.org%2Fnote510"
     siblings = Tree(column(client, path).trees[0]).items[-1]
     assert siblings.text == "Show its siblings (519)"
-    assert siblings.href == f"/_browl/tree/annotation-properties?offset={CHILD_PAGE}#t-510"
+    assert siblings.href == full_tree("note510", "annotation-properties")
     assert query(siblings.load or "") == [("at", "ha"), ("siblings-of", ex("note510"))]
     fragment = client.get(siblings.load or "").text
     items = Tree(fragment).items
@@ -568,7 +576,7 @@ def test_deep_chain_elided(app: FastAPI) -> None:
     assert len(names[-bottom:]) + 4 == MAX_COLUMN_DEPTH
     row = found.item(f"… {hidden} levels hidden")
     assert (row.id, row.expanded) == ("hc-0-0-0-0", "true")
-    assert query(row.href) == opened(*names[:-1])
+    assert row.href == full_tree(names[-1])
     assert row.toggle == row.href
     assert found.items[4].id == "hc-0-0-0-0-0"
     assert re.search(
@@ -703,7 +711,7 @@ def test_individual(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     with_types(monkeypatch, "Deep", "Right", "Nowhere")  # Nowhere is in no hierarchy
     with loaded(app, individual_stage()) as client:
         found = column(client, "/ind")
-    assert found.headings == [("Local hierarchy", "/_browl/tree/classes")]
+    assert found.headings == [("Local hierarchy", full_tree("Deep"))]  # its first type, by name
     assert shown(found) == [
         (0, "Top"),
         (1, "Left"),
@@ -755,6 +763,7 @@ def test_individual_no_named_type(app: FastAPI, monkeypatch: pytest.MonkeyPatch,
     with loaded(app, individual_stage()) as client:
         found = column(client, "/ind")
     assert shown(found) == [(0, IND)]
+    assert found.headings == [("Local hierarchy", "/_browl/tree/classes")]  # no type to show
     assert found.notes == [NO_NAMED_TYPE]
     assert "Show its sibling" not in found.html
 
@@ -810,8 +819,8 @@ def test_individual_punned(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> Non
     with loaded(app, individual_stage(EntityType.CLASS)) as client:
         found = column(client, "/ind")
     assert found.headings == [
-        ("Local hierarchy: Classes", "/_browl/tree/classes"),
-        ("Local hierarchy: Named individual", "/_browl/tree/classes"),
+        ("Local hierarchy: Classes", full_tree("ind")),
+        ("Local hierarchy: Named individual", full_tree("Left")),
     ]
     assert [shown(found, index) for index in (0, 1)] == [
         [(0, "Top"), (1, "Right"), (2, "ind"), (2, "Show its sibling (1)")],
@@ -828,7 +837,7 @@ def test_individual_self_typed(app: FastAPI, monkeypatch: pytest.MonkeyPatch) ->
     with_types(monkeypatch, "ind")
     with loaded(app, individual_stage(EntityType.CLASS)) as client:
         found = column(client, "/ind")
-    assert found.headings == [("Local hierarchy", "/_browl/tree/classes")]
+    assert found.headings == [("Local hierarchy", full_tree("ind"))]
     assert shown(found) == [(0, "Top"), (1, "Right"), (2, "ind"), (2, "Show its sibling (1)")]
     assert found.notes == [SELF_TYPED]
     assert found.sections[0].parts == ["h2", "hierarchy-box", "note"]  # below the tree's box, not in it
@@ -917,7 +926,7 @@ def test_individual_types_fail(app: FastAPI, monkeypatch: pytest.MonkeyPatch, ca
     monkeypatch.setattr(browl.lookup, "fetch_types", failed)
     with loaded(app, individual_stage(EntityType.CLASS)) as client, caplog.at_level(logging.ERROR, "browl.lookup"):
         found = column(client, "/ind")
-    assert found.headings == [("Local hierarchy", "/_browl/tree/classes")]  # the class's, alone
+    assert found.headings == [("Local hierarchy", full_tree("ind"))]  # the class's, alone
     [record] = [record for record in caplog.records if record.name == "browl.lookup"]
     assert record.getMessage() == f"Couldn't read the types of {ex('ind')} for its hierarchy column"
     assert record.exc_info is not None

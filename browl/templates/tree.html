@@ -27,7 +27,8 @@
   </div>
   {% if tree.page.total %}
   <div class="tree-area">
-    <ul class="tree" role="tree" aria-labelledby="tree-name" style="--most: {{ most }}">
+    <ul class="tree" role="tree" aria-labelledby="tree-name" style="--most: {{ most }}"
+      {%- for name, value in script_data.items() if value is not none %} data-{{ name }}="{{ value }}"{% endfor %}>
       {{- tree_items(tree) }}
     </ul>
     {% if most %}
