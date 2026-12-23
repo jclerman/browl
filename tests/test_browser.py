@@ -8400,20 +8400,20 @@ def test_tree_place_after_reload(page: Page, deep: LiveServer, bars: bool) -> No
         expect_tree_place(page, item, shown)
 
 
-def test_tree_place_after_quick_reload(page: Page, trees: LiveServer) -> None:
-    """Check that a reload, or leaving and going back, just after a scroll keeps the place, not one kept before it."""
+@pytest.mark.parametrize("leave", ["location.reload()", "location.assign('/Free')"], ids=["reload", "back"])
+def test_tree_place_after_quick_leave(page: Page, trees: LiveServer, leave: str) -> None:
+    """Check that a reload, or leaving and going back, right after a scroll keeps the place, not one before it (S2)."""
+    never_kept(page)
     page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
     item = tree_item(page, "Kid 0310")
     scroll_to(page, item, 200)
-    tree_place(page, "t-1-0-310")
-    for top, again in [(500, "reload"), (400, "back"), (300, "reload")]:
-        scroll_to(page, item, top)
-        shown = page.evaluate(TREE_PLACE, "t-1-0-310")
-        if again == "back":
-            page.goto(f"{trees.url}/Free")
+    shown = tree_place(page, "t-1-0-310")
+    for _ in range(3):  # each 100px further
+        shown["top"] -= 100
+        with page.expect_event("load"):
+            page.evaluate(f"window.scrollBy({{top: 100, behavior: 'instant'}}); {leave}")
+        if "assign" in leave:
             page.go_back()
-        else:
-            page.reload()
         expect_tree_place(page, "t-1-0-310", shown)
 
 

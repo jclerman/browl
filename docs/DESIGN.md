@@ -2956,9 +2956,9 @@ too (P-38), and the JSON API's (P-33).
   - **The place** is an item's position in the window, not the scroll offset, as rows above it may be missing. It's kept
     in `history.state`: the item whose link was followed, else the first one in view. A later page of children added in
     place isn't kept unless the place, or the middle of the window, is in it: then `place=` gives it, alone of its list.
-    Browsers limit how often an entry changes, so it's kept 0.2 s after the last scroll; as the page is left, it also
-    goes to `sessionStorage`, as Chromium and Firefox don't keep a change to the entry then. The browser's own scroll
-    restoration is off. A new visit has no state, so it starts at the top, or at the entity shown.
+    Browsers limit how often an entry changes, so it's kept 0.2 s after the last scroll; as the page is left, it goes to
+    `sessionStorage` instead, for its entry, as the entry's state may no longer change then, or be another entry's. The
+    browser's own scroll restoration is off. A new visit has no state, so it starts at the top, or at the entity shown.
 - **A lone root opens by default** (P-68): a hierarchy with only one root, such as RadLex's classes, shows it open,
   with its children, even at the plain URL, so a bookmark or a link shows them too. As the plain URL is taken, `closed=`
   closes it; a page's form and address leave it out of `open=`. Closed, it's all the page shows, so the form needs no

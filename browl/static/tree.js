@@ -412,6 +412,7 @@
   let placed = pageTree?.dataset.place ?? null; // the address's `place=`, or what the server shows for the address
   let written = null; // the query for the page as it was when its address was last set; null if unknown
   let settling = 0; // the timer until the place is kept
+  let entry = null; // the history entry's, which tells the tab's entries apart
   let followed = null; // the item whose link was last followed, until the reader does something else
 
   // The nodes shown open, by IRI, in tree order, each once, but for those open by default, and those of these closed.
@@ -531,18 +532,12 @@
     return item;
   }
 
-  // Keep the page's address, and the place of an item in the window: the one followed, else the first in view that
+  // The page's address (`address`), and the place of an item in the window: the one followed, else the first in view that
   // the address's page shows, which is the page of the item in the window's middle.
-  function keepPlace() {
-    if (!pageTree) {
-      return;
-    }
-    clearTimeout(settling);
-    settling = 0;
+  function placeNow() {
     const middle = window.innerHeight / 2;
     const main = followed ?? itemFrom(pageTree, () => middle) ?? lastItem();
     const { params, place } = address(main);
-    const query = encoded(params);
     let item = main;
     if (!followed) {
       const { placeTop } = measure(pageTree);
@@ -555,8 +550,20 @@
       item ??= main;
     }
     const { left, top } = liOf(item).getBoundingClientRect(); // its row may be stuck
-    const entry = history.state?.[PLACE]?.entry ?? Date.now(); // tells the tab's entries apart
-    const state = { ...history.state, [PLACE]: { entry, id: item.id, left, top } };
+    return { params, place, at: { id: item.id, left, top } };
+  }
+
+  // Keep the page's address and place.
+  function keepPlace() {
+    if (!pageTree) {
+      return;
+    }
+    clearTimeout(settling);
+    settling = 0;
+    const { params, place, at } = placeNow();
+    const query = encoded(params);
+    entry = history.state?.[PLACE]?.entry ?? Date.now();
+    const state = { ...history.state, [PLACE]: { entry, ...at } };
     try {
       if (query === written) {
         history.replaceState(state, "");
@@ -571,14 +578,12 @@
     }
   }
 
-  // As a page is left, its entry's state may no longer change (Chromium, Firefox), so what a scroll just before changed
-  // is kept in the tab's storage, for the entry.
+  // As a page is left, its place goes in the tab's storage, for its entry, whether or not it's known to have scrolled, as
+  // the event may come too late (WebKit). Not in the entry's state, which may no longer change (Chromium, Firefox), or
+  // may be that of the entry gone back to already (WebKit).
   function storePlace() {
-    if (settling) {
-      keepPlace();
-    }
     try {
-      sessionStorage.setItem(PLACE, JSON.stringify(history.state?.[PLACE] ?? null));
+      sessionStorage.setItem(PLACE, JSON.stringify({ entry, ...placeNow().at }));
     } catch {
       // Without storage, the place is the one last kept.
     }
@@ -630,8 +635,9 @@
     }
     settle();
     written = encoded(address(document.getElementById(placed ?? "") ?? firstItem(pageTree)).params);
+    entry = kept?.entry ?? Date.now();
     if (!kept) {
-      history.replaceState({ ...history.state, [PLACE]: { entry: Date.now() } }, ""); // its place comes with a scroll
+      history.replaceState({ ...history.state, [PLACE]: { entry } }, ""); // its place comes with a scroll
     }
     // Again once it's loaded, and then drawn, as the browser may scroll to the address's fragment until then (WebKit).
     const again = () => !acted && settle();
