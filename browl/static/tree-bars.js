@@ -226,20 +226,30 @@
   document.addEventListener("focusin", markCovered);
 
   // A mouse shows what's hidden under the bars before it can click it, but a tap comes unseen: the first one there only
-  // shows the row's name, and the next acts.
+  // shows the row's name, and the next acts. Taps are told by their presses, as a tap on no control may send no click.
   let touched = false;
-  let tapped = null; // the row whose name or toggle was last tapped
-  document.addEventListener("pointerdown", (event) => (touched = event.pointerType === "touch"), true);
+  let tapped = null; // the row whose name or toggle was last pressed by touch
+  let tappedBefore = null; // and by the touch before
+  const rowTapped = (event) =>
+    event.target.closest?.('.tree-toggle, [role="treeitem"]')?.closest(".tree-area .tree-row") ?? null;
+  document.addEventListener(
+    "pointerdown",
+    (event) => {
+      touched = event.pointerType === "touch";
+      tappedBefore = tapped;
+      tapped = touched ? rowTapped(event) : null;
+    },
+    true,
+  );
+  document.addEventListener("pointercancel", () => (tapped = null), true); // it scrolled instead
   document.addEventListener(
     "click",
     (event) => {
-      const part = shown() && touched && event.target.closest?.('.tree-toggle, [role="treeitem"]');
-      const row = part && part.closest(".tree-area .tree-row");
+      const row = shown() && touched && rowTapped(event);
       const hidden =
         row &&
-        row !== tapped &&
+        row !== tappedBefore &&
         event.clientX > row.querySelector(".tree-descendants > span").getBoundingClientRect().left;
-      tapped = row;
       if (hidden) {
         event.preventDefault();
         event.stopPropagation();
