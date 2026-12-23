@@ -28,8 +28,8 @@
     return tree.getBoundingClientRect().left + parseFloat(getComputedStyle(tree).paddingLeft);
   }
 
-  // One of the stylesheet's lengths in rem, in px.
-  const length = (name) => parseFloat(getComputedStyle(areaOf(handle)).getPropertyValue(name)) * rem();
+  // One of the stylesheet's lengths, registered as such, in px.
+  const length = (name) => parseFloat(getComputedStyle(areaOf(handle)).getPropertyValue(name));
 
   // Just far enough past the longest name, with its number of children, in the first two levels, for neither to fade,
   // up to a limit. The rows are only read, so the page is laid out once.

@@ -2846,14 +2846,15 @@ too (P-38), and the JSON API's (P-33).
 - **Bars** (#291), on tree pages only, as the hierarchy column is too narrow: a switch, "Bars", beside the title, off by
   default, moves each descendant count onto a bar, so it's plain what the bars show; the children's stays by the name. A
   tree with no counts, such as a flat list of annotation properties, has no switch.
-  - **Length:** the count's share of the most in the whole hierarchy, of `12rem` (`7rem` in a narrow window), and at
-    least 2px. A choice beside the switch, shown with the bars, sets the scale: linear, the default, shows true
-    proportions, so where most of the ontology is; log, `log(count + 1)`'s share of the most's, compares counts across a
-    wide range, as nearly all but the largest are slivers on the linear one. A square root, between them, was dropped:
-    with both, there's no need for a compromise that's harder to read. The most is always a root's, as a node's parent
-    has more descendants than it does, so it's read from the roots alone (`browl.hierarchy.most_descendants`), with
-    nothing stored for it. The tree's list gives it to the stylesheet (`--most`), and each node its own count
-    (`--count`), so the nodes that fragments add are on the same scale with no script.
+  - **Length:** the count's share of the most in the whole hierarchy, of `12rem` (in a narrow window, 30% of its width,
+    but at least `7rem`), and at least 2px. A choice beside the switch, shown with the bars, sets the scale: linear, the
+    default, shows true proportions, so where most of the ontology is; log, `log(count + 1)`'s share of the most's,
+    compares counts across a wide range, as nearly all but the largest are slivers on the linear one. A square root,
+    between them, was dropped: with both, there's no need for a compromise that's harder to read. The most is always a
+    root's, as a node's parent has more descendants than it does, so it's read from the roots alone
+    (`browl.hierarchy.most_descendants`), with nothing stored for it. The tree's list gives it to the stylesheet
+    (`--most`), and each node its own count (`--count`), so the nodes that fragments add are on the same scale with no
+    script.
   - **Place:** all start at the same place, whatever their depth: just far enough past the longest name, with its number
     of children, in the first two levels, for neither to fade (below), but at most `25rem`. `static/tree-bars.js`
     measures it as the tree is parsed, or when the bars are first shown, reading those rows once; opening nodes doesn't

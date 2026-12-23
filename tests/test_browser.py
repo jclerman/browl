@@ -7275,6 +7275,25 @@ def test_tree_bars_narrow(page: Page, trees: LiveServer) -> None:
     assert counted["x"] + counted["width"] <= 390 - rows
 
 
+def test_tree_bars_shrink_smoothly(page: Page, trees: LiveServer) -> None:
+    """Check that the longest bar shrinks gradually with a narrow window, from 12rem to 7rem, and the handle's limit."""
+    page.goto(f"{trees.url}/_browl/tree/classes")
+    page.set_viewport_size({"width": 700, "height": 800})
+    bars_switch(page).check()
+    lengths = []
+    for width in range(700, 340, -10):
+        page.set_viewport_size({"width": width, "height": 800})
+        bar = bar_of(tree_item(page, "Top"))
+        lengths.append(bar["right"] - bar["left"])
+        most = width - 2 * 32 - lengths[-1]
+        expect(bars_handle(page)).to_have_attribute(
+            "aria-valuemax", re.compile(f"^({math.floor(most)}|{math.ceil(most)})$")
+        )
+    assert abs(lengths[0] - LONGEST_BAR) < 0.5
+    assert abs(lengths[-1] - 7 * 16) < 0.5
+    assert all(0 <= wider - narrower <= 3.5 for wider, narrower in itertools.pairwise(lengths))
+
+
 # Trees wider than the window (#291, DESIGN.md §2.9 "Wide trees")
 
 SIDEWAYS_MOST = "document.documentElement.scrollWidth - document.documentElement.clientWidth"

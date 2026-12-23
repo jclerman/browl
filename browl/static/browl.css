@@ -2643,8 +2643,27 @@ a.pager-arrow:focus-visible,
   font-size: var(--text-xs);
 }
 
+/* Lengths, so that the script reads them in px */
+@property --tree-bar-most {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+@property --tree-bars-least {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+@property --tree-bars-fade {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
 .tree-area {
-  --tree-bar-most: 12rem; /* the longest bar; this and the next are read by the script too, in rem */
+  --tree-bar-most: clamp(7rem, 30cqw, 12rem); /* the longest bar, a share of a narrow window */
   --tree-bars-least: 5rem; /* the nearest they start */
   --tree-bars-fade: 2rem; /* what reaches this near them fades; by default, the first levels' names don't */
   --tree-edge: calc(2 * var(--sp-4)); /* from the window's edge to the rows: the page's padding and the tree's */
@@ -2658,12 +2677,6 @@ a.pager-arrow:focus-visible,
   --tree-bars-room: 0px; /* from where text starts to fade before them, to the window's right */
 
   position: relative;
-}
-
-@media (width <= 40rem) {
-  .tree-area {
-    --tree-bar-most: 7rem;
-  }
 }
 
 /* A tree page is as wide as its tree's longest row, whose names don't wrap, and the page itself scrolls sideways, so
