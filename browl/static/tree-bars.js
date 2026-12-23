@@ -18,6 +18,7 @@
   const childrenOf = (row) => row.querySelector(":scope > .tree-counts .tree-children");
   const areaOf = (element) => element.closest(".tree-area");
   const nameOf = (row) => row.querySelector(':scope > [role="treeitem"]');
+  const barLeft = (row) => row.querySelector(".tree-descendants > span").getBoundingClientRect().left;
 
   let handle = null; // once it's parsed, as the tree is by then
   let updateHandle = null;
@@ -87,11 +88,7 @@
       }
     }
     const to = start ?? defaultStart;
-    if (to === null) {
-      root.style.removeProperty("--tree-bars-start");
-    } else {
-      root.style.setProperty("--tree-bars-start", `${to}px`);
-    }
+    root.style.setProperty("--tree-bars-start", to === null ? "" : `${to}px`); // "" removes it
   }
 
   function setBars(on) {
@@ -216,10 +213,9 @@
     const row = shown() && event.target.closest?.(".tree-area .tree-row");
     if (row) {
       row.removeAttribute("data-far"); // focused before it's scrolled to, its bar is still to be measured
-      const bar = row.querySelector(".tree-descendants > span").getBoundingClientRect().left;
       const pointed = event.target.closest(".tree-children");
       const last = (pointed ? row.querySelector(".tree-full > .tree-children") : childrenOf(row)) ?? nameOf(row);
-      row.toggleAttribute("data-covered", right(last) > bar);
+      row.toggleAttribute("data-covered", right(last) > barLeft(row));
     }
   }
   document.addEventListener("pointerover", markCovered);
@@ -246,11 +242,7 @@
     "click",
     (event) => {
       const row = shown() && touched && rowTapped(event);
-      const hidden =
-        row &&
-        row !== tappedBefore &&
-        event.clientX > row.querySelector(".tree-descendants > span").getBoundingClientRect().left;
-      if (hidden) {
+      if (row && row !== tappedBefore && event.clientX > barLeft(row)) {
         event.preventDefault();
         event.stopPropagation();
       }

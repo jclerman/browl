@@ -35,13 +35,8 @@
       key: WIDTH_KEY,
       width: () => column.getBoundingClientRect().width,
       bounds: () => bounds(page),
-      apply: (width) => {
-        if (width === null) {
-          page.style.removeProperty("--hierarchy-width");
-        } else {
-          page.style.setProperty("--hierarchy-width", `${width}px`);
-        }
-      },
+      // "" removes it
+      apply: (width) => page.style.setProperty("--hierarchy-width", width === null ? "" : `${width}px`),
       resizing: [column, page],
     });
   }
