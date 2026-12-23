@@ -2937,8 +2937,9 @@ too (P-38), and the JSON API's (P-33).
   - **`place=<element id>`**, e.g. `t-0-750-3`, shows, in each list down to that element, the page of 500 that holds the
     index the id gives, so several lists can be at later pages at once, and finding them takes no query. A page's form
     and address have it only when they need it. From the first index past its list's end, e.g. after a new load, lists
-    show their first pages. `children-of=…&offset=…`, or `offset=` alone for the roots, gives one list's page, as
-    before; only the hierarchy column's paging links still use it, as they don't know a tree page's element ids.
+    show their first pages. The hierarchy
+    column's paging links have it too, with the nodes above along first parents open, or if they're too deep for that,
+    `show=` alone.
   - **Room:** the lists down to the place are read first, so the limits (below) can't leave it out. If they alone would
     pass them, the longest are cut to the nodes around the place, to at least 10 (`MIN_PATH_ROWS`). A path is followed
     for at most `MAX_OPEN` levels, and lists of `MAX_CHILDREN_READ` nodes in all. Measured, every sibling having
@@ -2967,12 +2968,12 @@ too (P-38), and the JSON API's (P-33).
   (`MAX_CHILDREN_READ`), twice that if the tree is laid out again (Without JS, above). Past these, the open nodes left
   are shown closed. A URL's first 10 `closed=` count (`MAX_CLOSED`). A page renders in the thread pool: one of 5,000
   nodes takes about 100 ms.
-- **Errors:** an unknown node, a repeated parameter (but for `open=`, `closed=` and `place=`), `children-of` without
-  `offset`, or an offset past the last (checked before anything is read) is a 404, so each page has one URL. So is an
-  `at=` whose prefix is neither `t` nor the hierarchy column's, a `place=` that isn't a tree page's element id, or is
-  with `at=` or `offset=`, a `show=` with `offset=` on a page, and, for the column's `siblings-of=` and `before=`:
-  either without a column's `at=`, with `offset=` or with each other, a `siblings-of=` node that isn't one of `node`'s
-  children (or a root), and a `before=` that isn't a positive multiple of `CHILD_PAGE` or is past the last.
+- **Errors:** an unknown node, a repeated parameter (but for `open=`, `closed=` and `place=`), or an offset past the
+  last (checked before anything is read) is a 404, so each page has one URL. So is `offset=` on a page, an `at=` whose
+  prefix is neither `t` nor the hierarchy column's, a `place=` that isn't a tree page's element id, or is with `at=`,
+  and, for the column's `siblings-of=` and `before=`: either without a column's `at=`, with `offset=` or with each
+  other, a `siblings-of=` node that isn't one of `node`'s children (or a root), and a `before=` that isn't a positive
+  multiple of `CHILD_PAGE` or is past the last.
 - **With htmx** the toggle fetches the node's children once (`?node=…&at=…`), and `static/tree.js` then opens and
   closes it in place. If a fragment can't be fetched, a tree page submits its form, and the hierarchy column follows the
   toggle's link; there, a click with a modifier key is left to the browser.
@@ -3640,7 +3641,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | Path | Purpose |
 | --- | --- |
 | `search` | The full results page, `q=`, `type=` and `property=` (repeated), `values=direct`, `page=`; with `suggest=1` (no `page=`), the autocomplete's fragment; both `noindex`. See [2.9](#29-page-layout), Search (P-20) |
-| `tree/{hierarchy}` | Tree page, `hierarchy` one of `classes`, `object-properties`, `data-properties` and `annotation-properties` (the navigation bar links them). `open=` and `closed=` (repeated), `show=` (an entity to show and mark) and `place=` (P-78), `children-of=`, `offset=`; a fragment: `node=`, `at=`, `show=` (marked `noindex`), also for the hierarchy column, whose `at=` gets its links, `siblings-of=` its entity's siblings, and `before=` the page before a page of them. See [2.9](#29-page-layout), Tree pages (P-18) and Hierarchy column (P-38) |
+| `tree/{hierarchy}` | Tree page, `hierarchy` one of `classes`, `object-properties`, `data-properties` and `annotation-properties` (the navigation bar links them). `open=` and `closed=` (repeated), `show=` (an entity to show and mark) and `place=` (P-78); a fragment: `node=`, `at=`, `offset=`, `show=` (marked `noindex`), also for the hierarchy column, whose `at=` gets its links, `siblings-of=` its entity's siblings, and `before=` the page before a page of them. See [2.9](#29-page-layout), Tree pages (P-18) and Hierarchy column (P-38) |
 | `individuals` | _(P-48)_ The list of named individuals (U-18), `page=` and `panel=1` as on the Usage tab; "None." if the ontology has none, as a tree page has. See [2.9](#29-page-layout), Navigation bar |
 | `iri?iri=…` | Fallback entity URLs (Q1b) |
 | `hash?path=…&fragment=…` | The page for a hash URL's path and fragment, for the hash-IRI script ([2.3](#23-iri--url-mapping), Lookup); marked `noindex`, as its pages are at their hash URLs |

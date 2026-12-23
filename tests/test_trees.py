@@ -308,7 +308,7 @@ def test_crawlers_kept_out(client: TestClient) -> None:
     """Check that a tree page links no other, as its toggles are buttons, and with a query, is marked noindex (S3)."""
     plain = client.get(TREE)
     assert "X-Robots-Tag" not in plain.headers
-    response = client.get(TREE, params=[*opened("Top", "Big"), ("children-of", ex("Big")), ("offset", "500")])
+    response = client.get(TREE, params=[*opened("Top", "Big"), ("place", "t-1-0-500")])
     assert response.headers["X-Robots-Tag"] == "noindex"
     links = re.findall(r'<a [^>]*href="[^"]*/tree/classes[^"]*"', response.text)
     assert len(links) == 1  # the navigation bar's
@@ -422,7 +422,6 @@ def test_fragment_opens_open_children(client: TestClient) -> None:
         [("node", ex("Top"))],  # no `at`
         [("at", "t-1")],  # the roots' ids' prefix, without `node`, is a bare prefix
         [("at", "T")],
-        [("at", "t"), ("children-of", ex("Top")), ("offset", "1")],
         [("at", "t"), ("offset", "2")],  # past the two roots
         [("node", ex("Top")), ("at", "x")],
         [("node", ex("Top")), ("at", "t-1"), ("at", "t-2")],
@@ -430,22 +429,17 @@ def test_fragment_opens_open_children(client: TestClient) -> None:
         [("node", ex("Nope")), ("at", "t-1")],
         [("node", THING), ("at", "t-1")],  # in no hierarchy
         [("node", ex("p")), ("at", "t-1")],  # in another hierarchy
-        [("node", ex("Top")), ("at", "t-1"), ("children-of", ex("Top"))],
-        [("offset", "0")],
-        [("offset", "01")],
-        [("offset", "-1")],
-        [("offset", "2")],  # past the two roots
-        [("offset", "1"), ("offset", "1")],
-        [("offset", "1000000000")],  # over 9 digits
+        [("offset", "1")],  # a fragment's alone
+        [("at", "t"), ("offset", "0")],
+        [("at", "t"), ("offset", "01")],
+        [("at", "t"), ("offset", "-1")],
+        [("at", "t"), ("offset", "1"), ("offset", "1")],
+        [("at", "t"), ("offset", "1000000000")],  # over 9 digits
         [("node", ex("Top")), ("at", "t-1000000000")],  # a segment over 9 digits
-        [("children-of", ex("Big")), *opened("Top", "Big")],  # no `offset`: the plain URL's page
-        [("children-of", ex("Nope")), ("offset", "500")],
-        [("children-of", ex("Big")), ("offset", "1250"), *opened("Top", "Big")],
         [("node", ex("Big")), ("at", "t-1-0"), ("offset", "1500")],
         [("node", ex("Top")), ("at", "zz-0")],  # neither a tree page's id nor the hierarchy column's
         [("at", "zz")],
         [("show", ex("Top")), ("show", ex("Top"))],
-        [("show", ex("Top")), ("offset", "1")],
         [("node", ex("Top")), ("at", "hc-0"), ("show", ex("Top"))],  # the hierarchy column's
         [("place", "t")],
         [("place", "")],
@@ -616,12 +610,13 @@ def test_sole_root_paged(wide: TestClient) -> None:
 def test_sole_root_closed_by_other_member(wide: TestClient) -> None:
     """Check that `closed=` naming a member of the lone root's group other than its representative closes it.
 
-    A window on its children is then ignored, as it's not shown open.
+    A place among its children is then ignored, as it's not shown open, but kept.
     """
-    params = [("closed", ex("Root2")), ("children-of", ex("Root")), ("offset", str(CHILD_PAGE))]
+    params = [("closed", ex("Root2")), ("place", f"t-0-{CHILD_PAGE}")]
     found = tree(wide, params)
     assert found.shown() == [(0, "Root ≡ Root2")]
-    assert query(found.items[0].toggle or "") == [("open", ex("Root"))]
+    again = tree(wide, query(found.items[0].toggle or ""))
+    assert again.item(kid(CHILD_PAGE)).id == f"t-0-{CHILD_PAGE}"  # opened again, at its place
     assert query(tree(wide).items[0].toggle or "") == [closed("Root")]  # named by its representative
 
 
@@ -709,8 +704,8 @@ def test_children_paged(client: TestClient) -> None:
 
 
 def test_children_page_without_js(client: TestClient) -> None:
-    """Check that `children-of=` and `offset=` show a later page of a node's children, with links either side."""
-    params = [*opened("Top", "Big"), ("children-of", ex("Big")), ("offset", "1000")]
+    """Check that `place=` shows a later page of a node's children, with buttons either side."""
+    params = [*opened("Top", "Big"), ("place", "t-1-0-1000")]
     found = tree(client, params)
     kids = [item for item in found.items if item.depth == 2]
     previous, *shown = kids
@@ -722,16 +717,6 @@ def test_children_page_without_js(client: TestClient) -> None:
     # A toggle keeps the page shown, so opening another node doesn't lose it.
     after = tree(client, query(found.item("Left").toggle or ""))
     assert after.inputs == [*opened("Top", "Big", "Left"), ("place", "t-1-0-1000")]
-
-
-def test_children_page_first_previous(client: TestClient) -> None:
-    """Check that the way back to the first page says so, from an offset of less than a page."""
-    params = [*opened("Top", "Big"), ("children-of", ex("Big")), ("offset", "200")]
-    found = tree(client, params)
-    previous = next(item for item in found.items if item.text.startswith("Show the "))
-    assert previous.text == "Show the first 200 (1–200)"
-    assert query(previous.href) == [*found.inputs, ("place", "t-1-0-0")]
-    assert previous.href.endswith("#t-1-0")
 
 
 def test_fragment_paged(client: TestClient) -> None:
@@ -752,9 +737,9 @@ def test_fragment_second_page(client: TestClient) -> None:
     assert query(more.href) == [("place", "t-1-0-1000")]  # after what the page's form names
 
 
-def test_window_on_closed_node_ignored(client: TestClient) -> None:
-    """Check that a window on a node that isn't shown open is ignored: the page shows its first page, if any."""
-    found = tree(client, [*opened("Top"), ("children-of", ex("Big")), ("offset", "500")])
+def test_place_in_closed_node_ignored(client: TestClient) -> None:
+    """Check that a place in a node that isn't shown open is ignored."""
+    found = tree(client, [*opened("Top"), ("place", "t-1-0-500")])
     assert found.shown() == [(0, "Free"), (0, "Top"), (1, "Big"), (1, "Left"), (1, "Right")]
     assert found.item("Big").expanded == "false"
 
@@ -769,11 +754,9 @@ def test_roots_paged(client: TestClient) -> None:
     assert query(more.load or "") == [("at", "t"), ("offset", "500")]
     assert query(more.href) == [("place", "t-500")]
     assert more.href.endswith("#t-500")
-    for params in ([("offset", "500")], [("place", "t-500")]):
-        second = tree(client, params, path).items
-        assert query(second[0].href)[-1] == ("place", "t-0")
-        assert [item.text for item in second[1:]] == [f"note {n:03}" for n in range(500, NOTES)]
-    assert client.get(path, params=[("offset", "520")]).status_code == 404
+    second = tree(client, query(more.href), path).items
+    assert query(second[0].href)[-1] == ("place", "t-0")
+    assert [item.text for item in second[1:]] == [f"note {n:03}" for n in range(500, NOTES)]
 
 
 def test_roots_fragment(client: TestClient) -> None:
@@ -811,9 +794,7 @@ def test_most_shown(client: TestClient, monkeypatch: pytest.MonkeyPatch, limit: 
 @pytest.mark.parametrize(
     "params",
     [
-        [*opened("Top", "Big"), ("children-of", ex("Big")), ("offset", "1250")],
         [("node", ex("Big")), ("at", "t-1-0"), ("offset", "1250")],
-        [("offset", "2")],
         [("at", "t"), ("offset", "2")],
     ],
 )
@@ -1032,6 +1013,16 @@ def test_show_past_first_pages(nested: TestClient) -> None:
     previous = next(item for item in found.items if item.text.startswith("Show the first") and item.depth == 2)
     assert query(previous.href)[-1] == ("place", "t-510-505-0")
     assert tree(nested, query(previous.href)).item("m000").id == "t-510-505-0"
+
+
+def test_roots_page_kept(nested: TestClient) -> None:
+    """Check that a toggle on a later page of roots keeps that page (S4)."""
+    more = tree(nested).items[-1]
+    found = tree(nested, query(more.href))
+    for expanded in ("true", "false"):
+        found = tree(nested, query(found.item("r510").toggle or ""))
+        assert found.item("r510").expanded == expanded
+        assert next(item.text for item in found.items if item.id is not None) == "r500"
 
 
 def test_page_size_grows_with_rows(app: FastAPI) -> None:

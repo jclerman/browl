@@ -26,7 +26,7 @@ from browl.hierarchy import (
     read_nodes,
 )
 from browl.links import read_entity_links
-from browl.pages import TREES, TreePage, link_root, tree_href, tree_path
+from browl.pages import TREES, TreePage, href, link_root, tree_href, tree_path
 from browl.precache.core import PREFIXES, sparql_file
 from browl.rdf import IRI
 from browl.trees import (
@@ -38,7 +38,6 @@ from browl.trees import (
     Siblings,
     column_node,
     fragment_link,
-    page_link,
     show_link,
     shown_children,
 )
@@ -218,7 +217,7 @@ def siblings_link(
     page_path = tree_path(request.app.state.settings.reserved_prefix, tree)
     load = fragment_link(request, page_path, parent, parent_id, siblings_of=node.link.iri)
     if parent is not None:  # its page's column shows its children
-        return Siblings(count, parent.link.href or page_link(request, page_path), load)
+        return Siblings(count, parent.link.href or href(request, page_path), load)
     return Siblings(count, show_link(request, page_path, node.link.iri), load)
 
 
@@ -312,13 +311,6 @@ def _drawn(
             places[placed] = at
             stack += [(child, (*at, i)) for i, child in enumerate(under.get(placed, [])) if first[child] == placed]
 
-    def chain(node: int) -> list[tuple[int, str]]:
-        """Return the nodes from a root down to a node, along first parents, by id and IRI."""
-        found = [node]
-        while found[-1] in first:
-            found.append(first[found[-1]])
-        return [(each, by_id[each].link.iri) for each in reversed(found)]
-
     depth = len(places[entity]) - 1
     last = max(depth, MAX_COLUMN_DEPTH - 1)  # the deepest level drawn
     band = None if depth < MAX_COLUMN_DEPTH else (TOP_LEVELS, depth - (MAX_COLUMN_DEPTH - TOP_LEVELS - 1) + 1)
@@ -342,7 +334,7 @@ def _drawn(
         if node == entity:
             if not item.children:
                 return ShownNode(item, element_id, None, None, current=True)
-            children = shown_children(request, connection, tree, item, element_id, chain(node))
+            children = shown_children(request, connection, tree, item, element_id)
             return column_node(request, page_path, item, element_id, children, current=True)
         level = len(at) - 1
         if level == last:

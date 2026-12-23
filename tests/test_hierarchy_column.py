@@ -19,6 +19,7 @@ from fastapi import FastAPI, Request
 import browl.hierarchy
 import browl.hierarchy_column
 import browl.lookup
+import browl.trees
 from browl.enums import EntityType
 from browl.fuseki import UNION_GRAPHS, FusekiClient, SparqlError, SparqlTimeoutError
 from browl.hierarchy import CHILD_PAGE
@@ -54,6 +55,7 @@ from tests.test_trees import (
     Tree,
     ex,
     fetch,
+    kid,
     loaded,
     opened,
     query,
@@ -391,15 +393,25 @@ def test_children_paged(client: TestClient) -> None:
     assert len(items) == 2 + CHILD_PAGE + 2  # Top, Big, its first page, "Show the next 500" and its siblings' link
     more = items[-2]
     assert more.text == f"Show the next {CHILD_PAGE} (501–1,000 of 1,250)"
-    assert query(more.href) == [*opened("Top", "Big"), ("children-of", ex("Big")), ("offset", str(CHILD_PAGE))]
+    assert query(more.href) == [*opened("Top", "Big"), ("place", "t-1-0-500")]
     assert query(more.load or "") == [("node", ex("Big")), ("at", "hc-0-0"), ("offset", str(CHILD_PAGE))]
     fragment = client.get(more.load or "")
     assert fragment.status_code == 200
     items = Tree(fragment.text).items
     assert items[0].id == f"hc-0-0-{CHILD_PAGE}"
-    # Without JS, the tree page, with the nodes above them open, at the next page.
-    assert query(items[-1].href) == [*opened("Top", "Big"), ("children-of", ex("Big")), ("offset", str(2 * CHILD_PAGE))]
+    # Without JS, the tree page, with the nodes above them open, at the next page, scrolled to it.
+    assert more.href.endswith("#t-1-0-500")
+    assert Tree(client.get(more.href).text).item(kid(CHILD_PAGE)).id == "t-1-0-500"
+    assert query(items[-1].href) == [*opened("Top", "Big"), ("place", "t-1-0-1000")]
     assert query(items[-1].load or "") == [("node", ex("Big")), ("at", "hc-0-0"), ("offset", str(2 * CHILD_PAGE))]
+
+
+@pytest.mark.parametrize(("limit", "value"), [("MAX_OPEN", 1), ("MAX_CHILDREN_READ", 1)])
+def test_children_paged_too_deep(client: TestClient, monkeypatch: pytest.MonkeyPatch, limit: str, value: int) -> None:
+    """Check that the next page of a node too deep for the tree page to open links to as far as that shows."""
+    monkeypatch.setattr(browl.trees, limit, value)
+    more = Tree(column(client, "/Big").trees[0]).items[-2]
+    assert more.href == full_tree("Big")
 
 
 def test_child_fragment(client: TestClient) -> None:
@@ -458,7 +470,7 @@ def test_siblings_page_holds_entity(client: TestClient) -> None:
     previous = items[0]
     assert previous.text == f"Show the previous {CHILD_PAGE} (501–1,000 of 1,250)"
     # Without JS, the tree page with the nodes above them open, at that page; with htmx, it goes before this one.
-    assert query(previous.href) == [*opened("Top", "Big"), ("children-of", ex("Big")), ("offset", str(CHILD_PAGE))]
+    assert query(previous.href) == [*opened("Top", "Big"), ("place", "t-1-0-500")]
     assert query(previous.load or "") == [("node", ex("Big")), ("at", "hc-0-0"), ("before", "1000")]
     assert [item.id for item in items[1:3]] == ["hc-0-0-1000", "hc-0-0-1001"]
     assert len(items) == 1 + 250
@@ -481,7 +493,7 @@ def test_siblings_first_page(client: TestClient) -> None:
     assert items[0].expanded is None and items[0].text == "Kid 0000"
     more = items[-1]
     assert (more.id, more.text) == (None, f"Show the next {CHILD_PAGE} (501–1,000 of 1,250)")
-    assert query(more.href) == [*opened("Top", "Big"), ("children-of", ex("Big")), ("offset", str(CHILD_PAGE))]
+    assert query(more.href) == [*opened("Top", "Big"), ("place", "t-1-0-500")]
     assert query(more.load or "") == [("node", ex("Big")), ("at", "hc-0-0"), ("offset", str(CHILD_PAGE))]
     assert len(items) == CHILD_PAGE + 1
 
@@ -491,10 +503,10 @@ def test_siblings_middle_page(client: TestClient) -> None:
     items = siblings_page(client, "/kid600").items
     previous, more = items[0], items[-1]
     assert previous.text == f"Show the first {CHILD_PAGE} (1–500)"
-    assert query(previous.href) == opened("Top", "Big")  # the first page, which needs no offset
+    assert query(previous.href) == [*opened("Top", "Big"), ("place", "t-1-0-0")]
     assert query(previous.load or "") == [("node", ex("Big")), ("at", "hc-0-0"), ("before", str(CHILD_PAGE))]
     assert more.text == "Show the remaining 250 (1,001–1,250)"
-    assert query(more.href) == [*opened("Top", "Big"), ("children-of", ex("Big")), ("offset", "1000")]
+    assert query(more.href) == [*opened("Top", "Big"), ("place", "t-1-0-1000")]
     assert query(more.load or "") == [("node", ex("Big")), ("at", "hc-0-0"), ("offset", "1000")]
     assert [item.id for item in items[1:3]] == ["hc-0-0-500", "hc-0-0-501"]
     assert items[101].text == "Kid 0600" and items[101].id == "hc-0-0-600"
@@ -525,7 +537,7 @@ def test_siblings_of_later_root(client: TestClient) -> None:
     previous = items[0]
     assert (previous.text, previous.href) == (
         f"Show the first {CHILD_PAGE} (1–500)",
-        "/_browl/tree/annotation-properties",
+        "/_browl/tree/annotation-properties?place=t-0#t-0",
     )
     assert query(previous.load or "") == [("at", "ha"), ("before", str(CHILD_PAGE))]
     assert [item.id for item in (items[1], items[-1])] == ["ha-500", "ha-519"]
@@ -663,7 +675,6 @@ def test_siblings_of_root(client: TestClient) -> None:
         [("node", ex("Left")), ("at", "hc-0-0"), ("siblings-of", ex("Bottom")), ("offset", "500")],
         [("node", ex("Left")), ("siblings-of", ex("Bottom"))],  # no `at`
         [("at", "hc"), ("siblings-of", ex("Left"))],  # not a root
-        [("node", ex("Left")), ("at", "hc-0-0"), ("siblings-of", ex("Bottom")), ("children-of", ex("Left"))],
         [("node", ex("Left")), ("at", "hc-0-0"), ("siblings-of", ex("Bottom")), ("siblings-of", ex("Bottom"))],
         [("node", ex("Left")), ("at", "x-0"), ("siblings-of", ex("Bottom"))],  # neither prefix
         [("node", ex("Big")), ("at", "hc-0-0"), ("before", "1000"), ("siblings-of", ex("kid0"))],
