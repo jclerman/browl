@@ -2799,8 +2799,8 @@ a.pager-arrow:focus-visible,
        number cut short looks cut, not smaller. Where neither reaches, it's the row's own surface. */
     & > span::after {
       position: absolute;
-      top: -1em; /* the rail clips it */
-      bottom: -1em;
+      top: -2em; /* the rail clips it */
+      bottom: -2em;
       left: calc(-1 * var(--tree-bars-fade));
       z-index: -2;
       width: var(--tree-bars-room);

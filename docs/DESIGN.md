@@ -2858,18 +2858,36 @@ too (P-38), and the JSON API's (P-33).
     of children, in the first two levels, for neither to fade (below), but at most `25rem`. `static/tree-bars.js`
     measures it as the tree is parsed, or when the bars are first shown, reading those rows once; opening nodes doesn't
     move it. A handle just left of the bars, a `separator`, moves them, by dragging or the arrow keys, from `5rem` to
-    where the longest bar just fits, which the stylesheet keeps to as the window narrows. A double click puts them back.
-    Its line is always drawn, so it can be found, but faint until it's pointed at, dragged or focused.
+    where the longest bar just fits in the window, which the stylesheet keeps to as the window narrows. A double click
+    puts them back. Its line is always drawn, so it can be found, but faint until it's pointed at, dragged or focused.
+    The bars, their counts and the handle stay put as the page scrolls sideways (Wide trees, below).
   - **Overlap:** a name, or its number of children, that reaches near its bar fades out gradually over the `2rem` before
     it, and wholly by its start. So neither blurs the count, and a number that's cut short looks cut, rather than
     smaller. The row's own surface fades in over them, which shows nothing where no text reaches, and moves with the
     bars. While a name or number is pointed at, or the name focused, the fade gives way, and if it reaches the bar, so
-    do the bar and count, and it shows whole. A deep node's toggle stays above the bars.
+    do the bar and count, and it shows whole. A deep node's toggle and lines go under the bars too, never over the
+    counts, and a leaf's row, though it has no bar, fades at the same place, so the bars have a clear column of their
+    own.
   - **Color:** `--tree-bar`, pale in the light theme, deep and saturated in the dark one, so the count, still muted,
     meets WCAG AA on it.
   - The switch, the scale and the place are remembered (`browl.treeBars`, `browl.treeBarsScale`, `browl.treeBarsStart`),
     and set on `<html>` before the page is first drawn. Printed, and without JS, there are no bars, and the counts are
     beside the names. Forced colors outline the bars.
+- **Wide trees** (#291): on a tree page, names never wrap or get cut short: the tree, and its card, are as wide as the
+  longest row shown, and the page itself scrolls sideways, not a box around the tree, so the scrollbar is at the
+  window's foot, however long the tree. The navigation bar stays put both ways, and the title with its controls
+  sideways. With the bars, the page is wider by the room from where text starts to fade before them to the window's
+  right edge, so it scrolls just until the end of the longest row, with its number of children, is clear of them. If no
+  row reaches that far, it doesn't scroll. The page's width follows from the rows shown and the bars' place, so it
+  follows nodes opening and closing, rows loaded, and the handle.
+  - It's CSS alone, `position: sticky`: the body is as wide as the tree, what's pinned is as wide as the root element
+    (a size container, so `100cqw`, which leaves out the scrollbar), and each row's count sticks along a rail as wide as
+    the tree. Each such row costs WebKit about 0.03 ms a frame, measured, as it scrolls: 1,500 rows, with bars, about 55
+    ms; Chromium and Firefox keep to 60 frames a second.
+  - Moved to by the keys, an item is scrolled sideways only as far as its name and toggle need to be in view, clear of
+    the bars, or if they don't fit, from its toggle (`static/tree.js`).
+  - A phone would zoom out to fit a wide page, so tree pages set `minimum-scale=1`; one can still zoom in.
+  - Printed, names wrap within the paper. The hierarchy column scrolls in its own boxes, as it did.
 - **Row highlight:** a row pointed at is faintly tinted, in both places, which ties its name to its bar. The pointer
   stays an arrow except over links, as the row itself takes no clicks.
 - **Order:** children and roots by display name, case-insensitively (ASCII), then IRI, so the order is total.
@@ -2914,8 +2932,7 @@ too (P-38), and the JSON API's (P-33).
 - **Sticky rows:** an open node's row (its toggle, name and counts) sticks to the top while its children scroll past,
   below its parent's, so the path to what's in view stays in view, as in some JSON viewers. Rows stack by depth, in
   eight places. A shallower row is drawn over a deeper one, so an open node's row, pushed out as its children end (say
-  an opened sibling's, above the page's entity), slides under its parents' rows. A stuck row is one line; its name is
-  cut short, not its counts.
+  an opened sibling's, above the page's entity), slides under its parents' rows. A stuck row is one line.
   On a tree page they stick below the navigation bar, whose height `static/tree.js` measures; in the hierarchy column,
   at the top of the box that scrolls the tree, below its heading. Plain CSS (`position: sticky` and `z-index`, by a
   row's `--tree-depth`, which the server sets), so it works without JS, under a bar of about one line.
