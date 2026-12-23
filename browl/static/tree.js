@@ -481,14 +481,15 @@
   });
 
   // The full counts a tree page shows when a node's are pointed at end within its row, and the window: past it, they're
-  // moved left, over the name.
+  // moved left, over the name, by `--tree-nudge`, which the stylesheet applies on screen alone. A count on its bar
+  // keeps within its row by itself, as it's sticky.
   document.addEventListener("pointerover", (event) => {
     const full = event.target.closest?.(".tree-area .tree-counts")?.querySelector(".tree-full");
     if (full) {
       const row = full.closest(".tree-row").getBoundingClientRect();
       const end = Math.min(row.right, document.documentElement.clientWidth);
-      full.style.marginLeft = "";
-      full.style.marginLeft = `${Math.min(0, end - full.getBoundingClientRect().right)}px`;
+      full.style.removeProperty("--tree-nudge");
+      full.style.setProperty("--tree-nudge", `${Math.min(0, end - full.getBoundingClientRect().right)}px`);
     }
   });
 

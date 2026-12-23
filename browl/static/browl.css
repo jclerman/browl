@@ -2408,6 +2408,7 @@ a.pager-arrow:focus-visible,
     opacity: 0;
   }
 
+    margin-left: var(--tree-nudge, 0px);
   .tree-area .tree-counts:hover > .tree-full {
     width: auto;
     overflow: visible;
