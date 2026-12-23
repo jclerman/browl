@@ -5605,6 +5605,24 @@ def test_column_rows_stick(page: Page, trees: LiveServer) -> None:
     assert abs(rows[1]["y"] - (rows[0]["y"] + rows[0]["height"])) < 2
 
 
+def test_column_stuck_counts_whole(page: Page, trees: LiveServer) -> None:
+    """Check that the column's stuck rows show their counts whole."""
+    page.add_init_script(f"localStorage.setItem('{WIDTH_KEY}', '400')")
+    page.set_viewport_size(WIDE)
+    page.goto(f"{trees.url}/Big")
+    column = hierarchy_column(page)
+    column_scroller(page).evaluate("(each) => { each.scrollTop = each.scrollHeight; }")
+    for name, short in (("Top", "3 ch · 1,257 desc"), ("Big", "1,250 ch · 1,250 desc")):
+        item = tree_item(column, name)
+        assert item.evaluate("(each) => each.closest('li').getBoundingClientRect().top") < box(item)["y"] - 5  # stuck
+        counts = counts_of(item)
+        expect(counts).to_have_text(short, use_inner_text=True)
+        at, named = box(counts), box(item)
+        assert at["x"] > named["x"] + named["width"]
+        for x in (at["x"] + 1, at["x"] + at["width"] - 2):
+            assert on_top(page, x, at["y"] + at["height"] / 2, ".tree-counts")
+
+
 HEADING_PLACE = """(column) => [...column.querySelectorAll("h2")].map((heading) => {
     const scrolls = (each) => ["auto", "scroll"].includes(getComputedStyle(each).overflowY);
     const section = heading.parentElement;
@@ -6815,8 +6833,13 @@ TREE_OPEN = urllib.parse.urlencode([("open", f"{EX}/{name}") for name in ("Top",
 """The query that opens `Top`, its child `Left`, and its child `Bottom`."""
 
 LONGEST_BAR = 12 * 16
-BARS_FADE = 32  # px, how far before the bars text starts to fade
 """The longest bar in a wide window (`--tree-bar-most`), in px."""
+
+BARS_FADE = 32
+"""How far before the bars text starts to fade (`--tree-bars-fade`), in px."""
+
+BARS_FURTHEST = 25 * 16
+"""The furthest the bars start by default (`static/tree-bars.js`), in px."""
 
 PLACES = """() => {
     const root = document.documentElement;
@@ -6852,6 +6875,19 @@ def bars_handle(page: Page) -> Locator:
     return page.get_by_role("separator", name="Bars' position")
 
 
+def rows_left(page: Page) -> float:
+    """Return where a tree page's rows start in the window: its tree's left, past its padding."""
+    left: float = page.locator(".tree").evaluate(
+        "(tree) => tree.getBoundingClientRect().left + parseFloat(getComputedStyle(tree).paddingLeft)"
+    )
+    return left
+
+
+def rename(item: Locator, name: str) -> None:
+    """Give a tree item another name, on the page alone."""
+    item.locator("bdi").first.evaluate("(each, name) => { each.textContent = name; }", name)
+
+
 def bar_of(item: Locator) -> dict[str, float]:
     """Return a tree item's bar's left and right, from its rows' left unscrolled, and whether it shows, as 1 or 0."""
     found: dict[str, float] = tree_row(item).evaluate("""(row) => {
@@ -6870,9 +6906,9 @@ def pinned_count(item: Locator) -> Locator:
     return counts_of(item).locator(".tree-descendants > span")
 
 
-def bars_start(page: Page) -> float:
-    """Return where a tree page's bars start, from its rows' left."""
-    return bar_of(tree_item(page, "Top"))["left"]
+def bars_start(page: Page, root: str = "Top") -> float:
+    """Return where a tree page's bars start, from its rows' left, read from a root's."""
+    return bar_of(tree_item(page, root))["left"]
 
 
 def drag(page: Page, handle: Locator, by: float) -> None:
@@ -6943,6 +6979,65 @@ def test_tree_counts_spelled_out_at_edge(page: Page, deep: LiveServer) -> None:
     assert page.evaluate("document.documentElement.scrollWidth") <= page.evaluate("innerWidth")
 
 
+def test_tree_counts_spelled_out_on_bar(page: Page, trees: LiveServer) -> None:
+    """Check that on a phone a long count, spelled out on its bar, keeps within its row and the window."""
+    page.add_init_script(
+        f"localStorage.setItem('{BARS_KEY}', 'true'); localStorage.setItem('{BARS_START_KEY}', '999');"
+    )
+    page.set_viewport_size({"width": 375, "height": 800})
+    page.goto(f"{trees.url}/_browl/tree/classes")
+    top = tree_item(page, "Top")
+    for form, text in (("short", "47,947 desc"), ("full", "1,247,947 descendants")):
+        counts_of(top, form).locator(".tree-descendants > span").evaluate(
+            "(each, text) => { each.textContent = text; }", text
+        )
+    point_at(page, pinned_count(top))
+    full = counts_of(top, "full")
+    expect(full).to_have_css("opacity", "1")
+    row, count = box(tree_row(top)), box(full.locator(".tree-descendants > span"))
+    assert count["width"] > LONGEST_BAR * 7 / 12  # than the room the bars leave it
+    assert count["x"] + count["width"] <= row["x"] + row["width"] + 0.5 <= 375
+
+
+def test_tree_counts_printed_after_pointing(page: Page, deep: LiveServer) -> None:
+    """Check that counts moved left to fit when they were pointed at are printed in their place, past their name."""
+    page.set_viewport_size({"width": 390, "height": 800})
+    chain = [("open", f"{EX}/d{n:02}") for n in range(9)]
+    page.goto(f"{deep.url}/_browl/tree/classes?{urllib.parse.urlencode(chain)}")
+    item = tree_item(page, "d08")
+    item.scroll_into_view_if_needed()
+    counts, full = box(counts_of(item)), counts_of(item, "full")
+    page.mouse.move(counts["x"] + 2, counts["y"] + counts["height"] / 2)
+    expect(full).to_have_css("opacity", "1")
+    assert box(full)["x"] < counts["x"] - 1  # moved
+    page.emulate_media(media="print")
+    named = box(item)
+    assert box(full)["x"] > named["x"] + named["width"]
+
+
+@pytest.mark.chromium_only(reason="traces are Chromium's")
+@pytest.mark.parametrize("bars", [False, True], ids=["plain", "bars"])
+def test_tree_hover_restyles_row_alone(page: Page, trees: LiveServer, bars: bool) -> None:
+    """Check that pointing at another row restyles a few elements, not the whole tree's."""
+    page.set_viewport_size(WIDE)
+    page.add_init_script(f"localStorage.setItem('{BARS_KEY}', '{str(bars).lower()}')")
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
+    assert page.locator(".tree-row").count() > CHILD_PAGE
+    rows = [box(tree_item(page, kid(n))) for n in range(4)]
+    page.mouse.move(rows[0]["x"] + 3, rows[0]["y"] + 8)
+    settled = "() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))"
+    page.evaluate(settled)
+    browser = page.context.browser
+    assert browser is not None
+    browser.start_tracing(page=page, categories=["devtools.timeline"])
+    for at in rows[1:]:
+        page.mouse.move(at["x"] + 3, at["y"] + 8)
+        page.evaluate(settled)
+    events = json.loads(browser.stop_tracing())["traceEvents"]
+    restyled = [each["args"]["elementCount"] for each in events if "elementCount" in each.get("args", {})]
+    assert 0 < max(restyled) < 100
+
+
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_tree_bars(page: Page, trees: LiveServer, scheme: ColorScheme) -> None:
     """Check that the switch, off at first, moves each descendant count onto its bar, all from one place.
@@ -6967,7 +7062,7 @@ def test_tree_bars(page: Page, trees: LiveServer, scheme: ColorScheme) -> None:
     assert max(middles) - min(middles) <= 1  # in line
     start = bars_start(page)
     named = box(counts_of(top).locator(".tree-children"))
-    rows = box(page.locator(".tree"))["x"] + 16
+    rows = rows_left(page)
     assert abs(rows + start - (named["x"] + named["width"]) - BARS_FADE) <= 1  # the longest doesn't fade
     for name in ("Top", "Left", "Bottom"):
         tree_toggle(page, name).click()
@@ -7001,6 +7096,100 @@ def test_tree_bars(page: Page, trees: LiveServer, scheme: ColorScheme) -> None:
     expect(bars_switch(page)).to_have_count(0)
 
 
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_tree_bars_drawn(page: Page, trees: LiveServer, scheme: ColorScheme) -> None:
+    """Check in a screenshot that a bar has its color, under its count, and that a covered name fades out before it.
+
+    The names and counts are red, to tell them apart.
+    """
+    page.emulate_media(color_scheme=scheme)
+    page.set_viewport_size(WIDE)
+    page.add_init_script(
+        f"localStorage.setItem('{BARS_KEY}', 'true'); localStorage.setItem('{BARS_START_KEY}', '160');"
+    )
+    page.goto(f"{trees.url}/_browl/tree/classes?{TREE_OPEN}")
+    page.add_style_tag(content=".tree [role=treeitem], .tree-descendants { color: #f00 !important; }")
+    start = round(rows_left(page) + bars_start(page))
+    ids = tree_item_ids(page, ["Left", "Bottom", "Deep"])  # open, open, and a leaf
+    covered = [page.locator(f"#{each}") for each in ids]
+    for item in covered:
+        rename(item, "a name that reaches far under the bars " * 2)
+    page.mouse.move(0, 0)
+    count = box(pinned_count(tree_item(page, "Top")))
+    top, foot = math.ceil(count["y"]), math.floor(count["y"] + count["height"])
+    text_end = math.ceil(count["x"] + count["width"])
+    places = [[text_end + 4, top + 3, start + LONGEST_BAR - 4, foot - 3], [start + 4, top, text_end, foot]]
+    for item in covered:
+        at = box(item)
+        high, low = math.ceil(at["y"]), math.floor(at["y"] + at["height"])
+        # Before the fade, its first half, its last eighth, and past the bar, which is 2px long, up to its count
+        spans = ((-BARS_FADE - 20, -BARS_FADE), (-BARS_FADE, -BARS_FADE // 2), (-BARS_FADE // 8, 0), (3, 10))
+        places += [[start + left, high, start + right, low] for left, right in spans]
+    _, (bar, counted, *fades) = png_colors(page, page.screenshot(), places)
+    surface, color = token_color(page, "surface"), token_color(page, "tree-bar")
+    assert painted(page, surface, color) != painted(page, surface)
+    assert bytes(bar["darkest"]).hex() == painted(page, surface, color)[1:]
+    assert counted["red_pixels"] > 20
+    for before, fading, faded, past in itertools.batched(fades, 4):
+        assert before["red_pixels"] > 0 and fading["red_pixels"] > 0
+        assert faded["red_pixels"] == past["red_pixels"] == 0
+        assert bytes(past["darkest"]).hex() == painted(page, surface)[1:]
+
+
+def test_tree_bars_default_place(page: Page, trees: LiveServer) -> None:
+    """Check that by default the bars start past the longest name in the first two levels, but at most 25rem along.
+
+    Deeper names don't count, nor do names shown once they're placed, even if they're turned off and on.
+    """
+    page.set_viewport_size(WIDE)
+    path = f"{trees.url}/_browl/tree/classes"
+    page.goto(f"{path}?{TREE_OPEN}")
+    rename(tree_item(page, "Left").first, "a second-level name")
+    rename(tree_item(page, "Bottom").first, "a third-level name, longer than any above it")
+    second = box(counts_of(tree_item(page, "a second-level name")).locator(".tree-children"))
+    bars_switch(page).check()
+    assert abs(rows_left(page) + bars_start(page) - (second["x"] + second["width"]) - BARS_FADE) <= 1
+
+    page.goto(path)
+    bars_switch(page).check()
+    placed = bars_start(page)
+    tree_toggle(page, "Top").click()
+    expect(tree_item(page, "Left")).to_be_visible()
+    rename(tree_item(page, "Left"), "a second-level name, longer than any above it")
+    bars_switch(page).uncheck()
+    bars_switch(page).check()
+    assert bars_start(page) == placed
+
+    page.evaluate("localStorage.clear()")
+    page.goto(f"{path}?{TREE_OPEN}")
+    rename(tree_item(page, "Left").first, "a very long name " * 9)
+    bars_switch(page).check()
+    assert abs(bars_start(page) - BARS_FURTHEST) <= 1
+
+
+@STORAGE_FAILS
+def test_tree_bars_storage_fails(page: Page, trees: LiveServer, storage: str, script: str) -> None:
+    """Check that the bars' switch, scale and handle work, without script errors, when `localStorage` fails."""
+    errors: list[PlaywrightError] = []
+    page.on("pageerror", lambda error: errors.append(error))
+    page.add_init_script(script)
+    page.set_viewport_size(WIDE)
+    page.goto(f"{trees.url}/_browl/tree/classes")
+    expect(bars_switch(page)).not_to_be_checked()
+    bars_switch(page).check()
+    default = bars_start(page)
+    bars_scale(page, "Log").check(force=True)
+    bar = bar_of(tree_item(page, "Top"))
+    assert abs(bar["right"] - bar["left"] - LONGEST_BAR) < 0.5
+    drag(page, bars_handle(page), 60)
+    assert abs(bars_start(page) - (default + 60)) <= 1
+    bars_handle(page).dblclick()
+    assert abs(bars_start(page) - default) <= 1
+    page.reload()  # not remembered
+    expect(bars_switch(page)).not_to_be_checked()
+    assert errors == []
+
+
 def test_tree_bars_remembered(page: Page, trees: LiveServer) -> None:
     """Check that the bars, scale and place are remembered, set before the body is parsed, and follow another tab's."""
     page.set_viewport_size(WIDE)
@@ -7009,6 +7198,8 @@ def test_tree_bars_remembered(page: Page, trees: LiveServer) -> None:
     bars_scale(page, "Linear").focus()
     page.keyboard.press("ArrowRight")
     expect(bars_scale(page, "Log")).to_be_checked()
+    for name, color in (("Log", "accent"), ("Linear", "muted")):  # the one chosen stands out
+        expect(page.locator(".tree-bars-scale label", has_text=name)).to_have_css("color", token_color(page, color))
     drag(page, bars_handle(page), 100)
     start = bars_start(page)
     page.add_init_script(
@@ -7086,6 +7277,101 @@ def test_tree_bars_handle(page: Page, trees: LiveServer) -> None:
     assert page.evaluate(f"localStorage.getItem('{BARS_START_KEY}')") is None
 
 
+@pytest.mark.parametrize("path", ["/_browl/tree/classes", "/Bottom"], ids=["bars", "column"])
+def test_divider_click_sets_nothing(page: Page, trees: LiveServer, path: str) -> None:
+    """Check that pressing and releasing a divider without moving it stores nothing: its width stays the default."""
+    page.add_init_script(f"localStorage.getItem('{BARS_KEY}') ?? localStorage.setItem('{BARS_KEY}', 'true')")
+    page.set_viewport_size(WIDE)
+    page.goto(f"{trees.url}{path}")
+    divider, key = (bars_handle(page), BARS_START_KEY) if "tree" in path else (handle(page), WIDTH_KEY)
+    before = box(divider)
+    drag(page, divider, 0)
+    assert page.evaluate(f"localStorage.getItem('{key}')") is None
+    assert box(divider) == before
+    drag(page, divider, 20)  # and is one that's moved
+    assert page.evaluate(f"localStorage.getItem('{key}')") is not None
+
+
+def handle_over_toggle(page: Page, deep: LiveServer, past: float) -> tuple[Locator, FloatRect]:
+    """Load the tree page with `deep`'s chain open, its bars starting so far past the middle of `d08`'s toggle.
+
+    Returns:
+        The item, closed, and its toggle's box.
+    """
+    page.add_init_script(f"localStorage.setItem('{BARS_KEY}', 'true')")
+    chain = [("open", f"{EX}/d{n:02}") for n in range(8)]
+    url = f"{deep.url}/_browl/tree/classes?{urllib.parse.urlencode(chain)}"
+    page.goto(url)
+    at = box(tree_toggle(page, "d08"))
+    start = at["x"] + at["width"] / 2 - rows_left(page) + past
+    page.evaluate(f"localStorage.setItem('{BARS_START_KEY}', '{start}')")
+    page.reload()
+    toggle = tree_toggle(page, "d08")
+    toggle.scroll_into_view_if_needed()
+    return tree_item(page, "d08"), box(toggle)
+
+
+@pytest.mark.parametrize("touch", [False, pytest.param(True, marks=pytest.mark.browser_context_args(has_touch=True))])
+def test_tree_toggle_under_handle(page: Page, deep: LiveServer, touch: bool) -> None:
+    """Check that a toggle the bars' handle crosses takes clicks and taps, and that pressing it moves no bars.
+
+    Elsewhere the handle can still be dragged, and it's drawn all along.
+    """
+    page.set_viewport_size({"width": 700, "height": 1000})
+    item, at = handle_over_toggle(page, deep, past=5)  # the handle's middle
+    x, y = at["x"] + at["width"] / 2, at["y"] + at["height"] / 2
+    assert box(bars_handle(page))["x"] < x < box(bars_handle(page))["x"] + 9
+    stored = page.evaluate(f"localStorage.getItem('{BARS_START_KEY}')")
+    for state in ("true", "false"):
+        if touch:
+            page.touchscreen.tap(x, y)
+        else:
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x + 1, y)
+            page.mouse.up()
+        expect(item).to_have_attribute("aria-expanded", state)
+    assert page.evaluate(f"localStorage.getItem('{BARS_START_KEY}')") == stored
+    page.mouse.move(0, 0)
+    expect(bars_handle(page)).to_have_css("background-image", re.compile(re.escape(token_color(page, "border"))))
+    page.evaluate("window.scrollTo(0, 0)")
+    before = bars_start(page, "d00")
+    drag(page, bars_handle(page), 40)
+    assert abs(bars_start(page, "d00") - (before + 40)) <= 1
+
+
+def test_tree_toggle_under_count(page: Page, deep: LiveServer) -> None:
+    """Check that a toggle hidden under a count on its bar takes no clicks through it."""
+    page.set_viewport_size({"width": 700, "height": 1000})
+    item, at = handle_over_toggle(page, deep, past=-20)  # so the count's digits are over it
+    x, y = at["x"] + at["width"] / 2, at["y"] + at["height"] / 2
+    count = box(pinned_count(item))
+    assert count["x"] < x < count["x"] + count["width"]
+    page.mouse.click(x, y)
+    page.wait_for_timeout(200)
+    expect(item).to_have_attribute("aria-expanded", "false")
+    assert on_top(page, x, y, ".tree-descendants")
+
+
+@pytest.mark.chromium_only(reason="touch gestures are sent through a CDP session")
+@pytest.mark.browser_context_args(has_touch=True)
+def test_swipe_from_bars_handle_scrolls(page: Page, trees: LiveServer) -> None:
+    """Check that a swipe up from the bars' handle scrolls the page, and moves no bars; one sideways moves them."""
+    page.add_init_script(f"localStorage.setItem('{BARS_KEY}', 'true')")
+    page.set_viewport_size({"width": 390, "height": 700})
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
+    default = bars_start(page)
+    at = box(bars_handle(page))
+    touch = page.context.new_cdp_session(page)
+    swipe = {"x": at["x"] + 4, "y": 600, "gestureSourceType": "touch", "speed": 2000, "preventFling": True}
+    touch.send("Input.synthesizeScrollGesture", {**swipe, "yDistance": -300})
+    page_until(page, lambda: page.evaluate("window.scrollY") > 200, "the page to scroll")
+    assert page.evaluate(f"localStorage.getItem('{BARS_START_KEY}')") is None
+    assert bars_start(page) == default
+    touch.send("Input.synthesizeScrollGesture", {**swipe, "xDistance": -60})
+    page_until(page, lambda: bars_start(page) < default - 30, "the bars to move")
+
+
 def test_tree_text_fades_before_bars(page: Page, trees: LiveServer) -> None:
     """Check that text fades out gradually before the bars, wholly by their start, wherever the handle puts them.
 
@@ -7108,7 +7394,7 @@ def test_tree_text_fades_before_bars(page: Page, trees: LiveServer) -> None:
         return found
 
     assert fade() == [BARS_FADE, "visible", True]
-    rows = box(page.locator(".tree"))["x"] + 16
+    rows = rows_left(page)
     drag(page, bars_handle(page), box(children)["x"] + box(children)["width"] - rows + 8 - bars_start(page))
     page.mouse.move(0, 0)
     assert fade() == [BARS_FADE, "visible", True]
@@ -7126,7 +7412,7 @@ def test_tree_covered_name(page: Page, trees: LiveServer, how: str) -> None:
     """
     page.set_viewport_size(WIDE)
     page.goto(f"{trees.url}/_browl/tree/classes?{TREE_OPEN}")
-    rows = box(page.locator(".tree"))["x"] + 16
+    rows = rows_left(page)
     start = 96.0
     if how == "children":
         abbreviated = box(counts_of(tree_item(page, "Bottom").first).locator(".tree-children"))
@@ -7183,10 +7469,10 @@ def test_tree_row_highlighted(page: Page, trees: LiveServer, scheme: ColorScheme
     page.set_viewport_size(WIDE)
     page.add_init_script(f"localStorage.setItem('{BARS_KEY}', '{str(bars).lower()}')")
     page.add_init_script(f"localStorage.setItem('{WIDTH_KEY}', '400')")  # so the column's rows fit
-    page.goto(f"{trees.url}/_browl/tree/classes?{TREE_OPEN}" if scope == "tree-page" else f"{trees.url}/Left")
+    page.goto(f"{trees.url}/_browl/tree/classes?{TREE_OPEN}" if scope == "tree-page" else f"{trees.url}/Bottom")
     within = page.locator(".tree-page") if scope == "tree-page" else hierarchy_column(page)
     surface = token_color(page, "surface")
-    names = ("Top", "Left", "Deep", "Big") if scope == "tree-page" else ("Top", "Left", "Bottom")
+    names = ("Top", "Left", "Deep", "Big") if scope == "tree-page" else ("Top", "Left", "Bottom", "Deep")
     for name in names:
         row = tree_row(tree_item(within, name).first)
         at = box(row)
@@ -7269,10 +7555,11 @@ def test_tree_bars_narrow(page: Page, trees: LiveServer) -> None:
     page.goto(f"{trees.url}/_browl/tree/classes?{TREE_OPEN}")
     bars_switch(page).check()
     bar = bar_of(tree_item(page, "Top"))
-    rows = box(page.locator(".tree"))["x"] + 16
+    rows = rows_left(page)
     assert rows + bar["right"] <= 390 - rows + 0.5
     counted = box(pinned_count(tree_item(page, "Top")))
     assert counted["x"] + counted["width"] <= 390 - rows
+    assert abs(bar["right"] - bar["left"] - 0.3 * 390) < 0.5
 
 
 def test_tree_bars_shrink_smoothly(page: Page, trees: LiveServer) -> None:
