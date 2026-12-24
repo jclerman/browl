@@ -2893,6 +2893,12 @@ too (P-38), and the JSON API's (P-33).
     the "Bars" box, in the title's line, so it's in view wherever the page is scrolled when the chip is turned on, or
     below the tree's box in the hierarchy column; or if the build or the read failed, "Usage counts can't be shown just
     now." The link is a reload, which keeps one's place, unlike a link to the same address; nothing polls.
+  - **Failed reads:** a ready table that can't be read is recorded as failed (`UsageTables.set_unreadable`), and logged
+    once. Pages still try to read it, and the first that can marks it ready again, so it needs no restart, e.g. after a
+    passing disk error. A damaged file stays failed until the next load; a restart builds it again only if it can't be
+    opened, or its `meta` read. A read that takes over a second isn't recorded, as it passes, but until it ends no page
+    starts another (`UsageTables.in_time`), so only the pages already waiting wait, and it's logged once, in a line.
+    Usage tabs' reads run on the same thread, so a slow one holds up the counts the same way, until it ends.
 - **Bars** (#291, P-74), on tree pages only, as the hierarchy column is too narrow: a box beside the title, "Bars" set
   into its border, has a chip for each statistic, **Descendants** and **Usages**, off by default, each of which moves
   its counts onto bars, so it's plain what the bars show; the children's stays by the name. With Descendants off, its
@@ -3417,7 +3423,7 @@ page from the cache or renders and keeps it:
   which marks the page being rendered, through a context variable that its tasks and threads share. That's a panel whose
   query or render failed, timed out or found no worker free, axioms or usages shown without their annotations because
   those failed, a failed usage count, a Usage tab preparing or whose table's build failed, a property's page whose usage
-  counts couldn't be read, or whose usage table's state isn't the key's, as it changed meanwhile, an individual whose
+  counts' state isn't the key's, as they took too long to read, or the state changed meanwhile, an individual whose
   types couldn't be read for its column, and a poll's page past the last, or a hash-IRI page's Individuals page past the
   last, which show the first, as the key has the page asked for. A page that's too large to show (`MAX_AXIOMS` and the
   like) is kept: it stays so until the next load.

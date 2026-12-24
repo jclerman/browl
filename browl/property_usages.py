@@ -5,7 +5,7 @@ never from Fuseki. Nothing else a page shows depends on them: `read_property_usa
 nor raises, but says why there are none, which the page notes.
 """
 
-import asyncio
+import functools
 import json
 import logging
 import sqlite3
@@ -18,12 +18,13 @@ from browl.derived import ready_generation
 from browl.enums import EntityType
 from browl.jobs import JobState
 from browl.pages import read_derived
-from browl.usage_tables import TableNotReadyError, TableState, UsageTables
+from browl.usage_tables import TableNotReadyError, TableState, TableStuckError, UsageTables
 
 logger = logging.getLogger(__name__)
 
 READ_TIMEOUT_S = 1.0
-"""The longest a page waits for its counts, which take milliseconds; past it, e.g. if the disk is stuck, it has none."""
+"""The longest a page waits for its counts, which take milliseconds; past it, e.g. if the disk is stuck, it has none,
+and other pages don't wait until that read ends."""
 
 _KEYS = (
     "WITH node (id) AS MATERIALIZED (SELECT value FROM json_each(?)),"
@@ -81,7 +82,8 @@ async def read_property_usages(
 ) -> PropertyUsages:
     """Return some property nodes' usage counts, from the usage table of the job state's ready generation.
 
-    Any failure but a table that isn't ready is logged.
+    A failure is logged, but not a table that isn't ready, nor what the log says already: that the table can't be read
+    (`UsageTables.set_unreadable`), or that a read is stuck, for which no other waits (`UsageTables.in_time`).
 
     Args:
         request: The request.
@@ -89,28 +91,40 @@ async def read_property_usages(
         nodes: The nodes, by their representatives' `entity.id`s, of any property hierarchies.
         most_in: The property hierarchy whose largest count to return too (`PropertyUsages.most`); None for none.
     """
-    wanted = json.dumps(list(nodes))
-    known: TableState = "failed"
     try:
-        known = table_state(request, state)  # before the read, as the build can end meanwhile
-        async with asyncio.timeout(READ_TIMEOUT_S):
-            members = await read_derived(request, lambda connection: _read_members(connection, wanted), state)
-            tables: UsageTables = request.app.state.usage_tables
-            generation = ready_generation(state)
-
-            def read(connection: sqlite3.Connection) -> tuple[dict[int, NodeUsages], int]:
-                most = 0 if most_in is None else tables.most_usages(generation, most_in)
-                return _read_nodes(connection, members), most
-
-            found, most = await tables.read(generation, read)
-    except TableNotReadyError:
-        if known != "ready":
-            return PropertyUsages(known)
-        logger.warning("The usage table, which was ready, isn't any more", exc_info=True)  # and isn't being built
+        tables: UsageTables = request.app.state.usage_tables
+        read = functools.partial(_read, request, state, json.dumps(list(nodes)), most_in)
+        return await tables.in_time(ready_generation(state), read, READ_TIMEOUT_S)
+    except TableStuckError:
         return PropertyUsages("failed")
     except Exception:  # whatever it is, the page shows all but the counts
         logger.exception("Couldn't read the property trees' usage counts")
         return PropertyUsages("failed")
+
+
+async def _read(request: Request, state: JobState, nodes: str, most_in: EntityType | None) -> PropertyUsages:
+    """Return some property nodes' usage counts, given as a JSON list, and record whether the table could be read."""
+    tables: UsageTables = request.app.state.usage_tables
+    generation = ready_generation(state)
+    members = await read_derived(request, lambda connection: _read_members(connection, nodes), state)
+
+    def read(connection: sqlite3.Connection) -> tuple[dict[int, NodeUsages], int]:
+        most = 0 if most_in is None else tables.most_usages(generation, most_in)
+        return _read_nodes(connection, members), most
+
+    known = tables.state(generation)  # before the read, as the build can end meanwhile
+    try:
+        found, most = await tables.read(generation, read)
+    except TableNotReadyError as error:
+        if known != "ready":
+            return PropertyUsages(known)
+        tables.set_unreadable(generation, error)
+        return PropertyUsages("failed")
+    except (sqlite3.Error, OSError) as error:
+        tables.set_unreadable(generation, error)
+        return PropertyUsages("failed")
+    if members:  # else it read nothing of the table
+        await tables.set_readable(generation)
     return PropertyUsages("ready", found, most)
 
 

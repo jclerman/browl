@@ -13,12 +13,12 @@ import functools
 import logging
 import sqlite3
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Coroutine, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from browl import derived
 from browl.caches import lru_cache
@@ -79,9 +79,14 @@ class TableNotReadyError(Exception):
     """A generation's usage table is missing, unreadable, or was built for another generation or key."""
 
 
+class TableStuckError(Exception):
+    """A read of a usage table took too long, or an earlier one that did is still running (`UsageTables.in_time`)."""
+
+
 type TableState = Literal["ready", "preparing", "failed"]
 """Whether a generation's usage table is ready, as this process knows it (`UsageTables.state`): `preparing` if it isn't
-known to be, as it's being built, or about to be, or another process has built it; `failed` if its build failed.
+known to be, as it's being built, or about to be, or another process has built it; `failed` if its build failed, or if
+it was ready but then couldn't be read.
 
 Not an enum, which would be in `browl.enums`, as other modules use it: a change there makes every derived database out
 of date."""
@@ -296,7 +301,9 @@ class UsageTables:
         self.key = usage_table_key(derived_keys)
         self._sparql = sparql
         self._build: _Build | None = None
-        self._ended: dict[int, Literal["ready", "failed"]] = {}  # how each generation's table ended up, once it has
+        # What became of each generation's table, once its build has ended; `failed` is the build's failure
+        self._ended: dict[int, Literal["ready", "failed", "unreadable"]] = {}
+        self._late: dict[asyncio.Task[Any], int] = {}  # the reads still running past their time, and their generations
         self._starting = asyncio.Lock()  # so a start or cancel sees no other's half done
         self._closing = False
         self._reader: _Reader | None = None  # the newest generation read
@@ -364,12 +371,15 @@ class UsageTables:
         return None if build is None else build.progress
 
     def failed(self, generation: int) -> bool:
-        """Return whether a generation's build failed in this process."""
-        return self.state(generation) == "failed"
+        """Return whether a generation's build failed in this process, not whether its table became unreadable."""
+        return self._ended.get(generation) == "failed"
 
     def state(self, generation: int) -> TableState:
         """Return whether a generation's table is ready, as this process knows it, without reading the file."""
-        return self._ended.get(generation, "preparing")
+        ended = self._ended.get(generation)
+        if ended is None:
+            return "preparing"
+        return "ready" if ended == "ready" else "failed"
 
     def remaining_s(self, generation: int, now: float | None = None) -> float | None:
         """Return about how long a generation's build has left, in seconds; None if it isn't building or can't tell.
@@ -408,6 +418,65 @@ class UsageTables:
         """Record that a generation's table is ready, once what pages need of the whole of it is cached."""
         await to_thread_shielded(self._warm_up, generation)
         self._ended[generation] = "ready"
+
+    def set_unreadable(self, generation: int, error: Exception) -> None:
+        """Record that a generation's table, which was ready, can't be read, and log the error a read of it raised.
+
+        It's logged once, not for each read, until `set_readable`.
+        """
+        ended = self._ended.get(generation)
+        if ended in ("failed", "unreadable"):
+            return
+        logger.warning("The usage table of generation %d can't be read", generation, exc_info=error)
+        if ended == "ready":  # else a build may be about to replace it
+            self._ended[generation] = "unreadable"
+
+    async def set_readable(self, generation: int) -> None:
+        """Record that a generation's table was read, so it's ready, if it couldn't be before, or its build failed.
+
+        E.g. the disk's fault has passed, or another process has built it.
+        """
+        ended = self._ended.get(generation)
+        if ended in ("failed", "unreadable"):
+            await to_thread_shielded(self._warm_up, generation)
+            if self._ended.get(generation) == ended:  # not being built again meanwhile
+                self._ended[generation] = "ready"
+                logger.info("The usage table of generation %d can be read again", generation)
+
+    async def in_time[T](self, generation: int, read: Callable[[], Coroutine[Any, Any, T]], timeout_s: float) -> T:
+        """Return what a read of a generation's table gives, unless it takes too long.
+
+        A read that does is left to run, and until it ends, none of the generation's others is started, so nothing
+        waits again for what holds it up, e.g. a stuck disk, or a slow read before it on the reader's thread (`read`).
+        Only the first is logged.
+
+        Raises:
+            TableStuckError: It took longer than `timeout_s`, or an earlier read that did is still running.
+        """
+        if generation in self._late.values():
+            raise TableStuckError
+        task = asyncio.create_task(read())
+        try:
+            await asyncio.wait({task}, timeout=timeout_s)
+        except asyncio.CancelledError:
+            task.cancel()
+            raise
+        if task.done():
+            return task.result()
+        if generation not in self._late.values():  # else another that began before it was late has logged it
+            logger.warning(
+                "Reading the usage table of generation %d took over %g s; pages go without its counts until it ends",
+                generation,
+                timeout_s,
+            )
+        self._late[task] = generation
+        task.add_done_callback(self._end_late)
+        raise TableStuckError
+
+    def _end_late(self, task: asyncio.Task[Any]) -> None:
+        del self._late[task]
+        if not task.cancelled():
+            task.exception()  # retrieved, or asyncio logs it; if it lasts, the next read has it too
 
     def _warm_up(self, generation: int) -> None:
         """Work out each property hierarchy's `most_usages`; a failure is only logged."""

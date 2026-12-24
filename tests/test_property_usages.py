@@ -4,7 +4,9 @@ import asyncio
 import logging
 import re
 import sqlite3
+import threading
 from collections.abc import Callable, Iterator
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
@@ -21,7 +23,7 @@ from browl.precache.core import DerivedWriter
 from browl.precache.usage_table import DERIVED
 from browl.property_usages import NodeUsages, PropertyUsages
 from browl.usage_tables import TableState, most_usages, table_path
-from tests.helpers import TestClient, derived_stage, make_app, write_usage_counts
+from tests.helpers import WAIT_S, TestClient, app_request, derived_stage, make_app, until_sync, write_usage_counts
 from tests.test_hierarchy_column import Column
 from tests.test_trees import SUB_CLASS, SUB_PROPERTY, ex, fetch, loaded
 
@@ -435,29 +437,153 @@ def test_build_not_awaited(client: TestClient, monkeypatch: pytest.MonkeyPatch) 
 
 def test_build_failed(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that if the table's build failed, a note says the counts can't be shown, with no link."""
-
-    async def fail(*args: object) -> None:
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr(browl.usage_tables, "fill_usage_table", fail)
-    start(client)
+    fail_build(client, monkeypatch)
     expect_as_before(client, FAILED)
     assert "data-reload" not in client.get(OBJECTS).text
 
 
-@pytest.mark.parametrize("break_", [corrupt, drop_counts, hang, crash])
+def state_of(client: TestClient) -> TableState:
+    """Return the state of the usage table of the client's app's generation."""
+    state: TableState = client.app.state.usage_tables.state(client.app.state.jobs.state.ready_generation)
+    return state
+
+
+def logged(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    """Return the warnings and errors logged about usages."""
+    return [each for each in caplog.records if each.levelno >= logging.WARNING and "usage" in each.getMessage()]
+
+
+@pytest.mark.parametrize("break_", [corrupt, drop_counts])
 def test_unreadable(
     counted: TestClient,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     break_: Callable[[TestClient, pytest.MonkeyPatch], None],
 ) -> None:
-    """Check that pages show all but the counts if they can't be read, which is logged, and that none is cached."""
+    """Check that if a ready table can't be read, pages show all but the counts, and are cached, and it's logged once.
+
+    Its build isn't said to have failed.
+    """
     break_(counted, monkeypatch)
-    with caplog.at_level(logging.WARNING):
-        expect_as_before(counted, FAILED)
-    assert "usage" in caplog.text
+    expect_as_before(counted, FAILED)
+    assert state_of(counted) == "failed"
+    assert not counted.app.state.usage_tables.failed(counted.app.state.jobs.state.ready_generation)
+    [record] = logged(caplog)
+    assert record.exc_info is not None
+    assert counted.app.state.page_cache.cache_info().currsize == 1
+
+
+@pytest.mark.parametrize("break_", [hang, crash])
+def test_unreadable_unrecorded(
+    counted: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    break_: Callable[[TestClient, pytest.MonkeyPatch], None],
+) -> None:
+    """Check that if a read takes too long, or fails unforeseen, the table stays ready, and no page is cached."""
+    break_(counted, monkeypatch)
+    expect_as_before(counted, FAILED)
+    assert state_of(counted) == "ready"
+    assert logged(caplog)
     assert counted.app.state.page_cache.cache_info().currsize == 0
+
+
+def break_ready(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Have the ready table turn out unreadable."""
+    write_usage_counts(client.app, {})
+    start(client)
+    corrupt(client, monkeypatch)
+
+
+def fail_build(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Have the table's build fail."""
+
+    async def fail(*args: object) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(browl.usage_tables, "fill_usage_table", fail)
+    start(client)
+
+
+@pytest.mark.parametrize("break_", [break_ready, fail_build])
+def test_readable_again(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, break_: Callable[[TestClient, pytest.MonkeyPatch], None]
+) -> None:
+    """Check that once a table can be read, a read marks it ready, once warmed up, and pages cached without counts go.
+
+    A read of none of its rows doesn't.
+    """
+    break_(client, monkeypatch)
+    assert [notes(client.get("/leaf").text) for _ in range(2)] == [[FAILED]] * 2
+    assert state_of(client) == "failed"
+    write_usage_counts(client.app, {ex("leaf"): (9, 0)})  # e.g. by another process
+    states = []
+    connect = DatabaseFile.connect
+
+    def recorded(file: DatabaseFile) -> sqlite3.Connection:
+        states.append(state_of(client))
+        return connect(file)
+
+    monkeypatch.setattr(DatabaseFile, "connect", recorded)
+    request = app_request(**client.app.state._state)
+    found = client.call(browl.property_usages.read_property_usages, request, client.app.state.jobs.state, [])
+    assert found.state == "ready" and state_of(client) == "failed"
+    client.get(f"{OBJECTS}?node={ex('part')}&at=t-0")
+    assert state_of(client) == "ready"
+    assert states == ["failed"] * 3
+    page = Column(client.get("/leaf").text).html
+    assert notes(page) == []
+    assert usages(page)["leaf"] == ("9 uses", "9 usages")
+
+
+@pytest.mark.parametrize("stuck", ["the counts' own read", "a read of a Usage tab"])
+def test_stuck_read(
+    counted: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, stuck: str
+) -> None:
+    """Check that after a read takes too long, no page starts another until it ends, and then the counts show again.
+
+    So it is too if what it waits for is a slow read of a Usage tab, on the same thread. It's logged once, in a line.
+    """
+    tables, generation = counted.app.state.usage_tables, counted.app.state.jobs.state.ready_generation
+    gate, holding = threading.Event(), threading.Event()
+    reads = []
+    nodes, read = browl.property_usages._read_nodes, browl.property_usages._read
+
+    def hold(connection: sqlite3.Connection) -> None:
+        holding.set()
+        gate.wait(WAIT_S)
+
+    def held(connection: sqlite3.Connection, members: dict[int, list[int]]) -> dict[int, NodeUsages]:
+        hold(connection)
+        return nodes(connection, members)
+
+    async def recorded(*args: Any) -> PropertyUsages:
+        reads.append(args)
+        return await read(*args)
+
+    monkeypatch.setattr(browl.property_usages, "_read", recorded)
+    monkeypatch.setattr(browl.property_usages, "READ_TIMEOUT_S", 0.01)
+    if stuck == "the counts' own read":
+        monkeypatch.setattr(browl.property_usages, "_read_nodes", held)
+    else:
+        counted.start_task_soon(tables.read, generation, hold)
+        assert holding.wait(WAIT_S)
+    try:
+        expect_as_before(counted, FAILED)
+        assert len(reads) == 1
+        assert state_of(counted) == "ready"
+        assert counted.app.state.page_cache.cache_info().currsize == 0
+        [record] = logged(caplog)
+        assert record.exc_info is None and "\n" not in record.getMessage()
+    finally:
+        gate.set()
+    until_sync(lambda: not tables._late, "the late read to end")
+    monkeypatch.setattr(browl.property_usages, "READ_TIMEOUT_S", WAIT_S)
+    for path in (OBJECTS, "/leaf"):
+        page = counted.get(path).text
+        assert notes(page) == []
+        assert usages(page)["leaf"] == SHOWN["leaf"]
+    assert len(logged(caplog)) == 1
 
 
 def test_cached_by_state(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

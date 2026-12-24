@@ -1,6 +1,8 @@
 """Tests for the usage table (P-27c): its build, its rows against the streamed usages, and its background lifecycle."""
 
 import asyncio
+import functools
+import gc
 import itertools
 import os
 import sqlite3
@@ -31,6 +33,7 @@ from browl.settings import Settings
 from browl.usage_tab import PageNotFoundError, UsageGroup, UsageTab, read_usage_tab, sorted_usages
 from browl.usage_tables import (
     TableNotReadyError,
+    TableStuckError,
     UsageTables,
     build_file,
     connect,
@@ -859,6 +862,53 @@ async def test_reads_queued_before_newer(tables: UsageTables, tmp_path: Path) ->
     gate.set()
     assert await asyncio.gather(*queued, newer) == [1] * 20 + [2]
     await tables.close()
+
+
+async def test_in_time(tables: UsageTables, caplog: pytest.LogCaptureFixture) -> None:
+    """Check that reads under way when one is late may be late too, logged once, and that others wait for them all.
+
+    Another generation's don't, and one that fails once late says nothing.
+    """
+    gates = [asyncio.Event(), asyncio.Event()]
+
+    async def late(gate: asyncio.Event) -> None:
+        await gate.wait()
+        raise OSError("disk gone")
+
+    async def quick() -> int:
+        return 1
+
+    reads = [tables.in_time(1, functools.partial(late, gate), 0.01) for gate in gates]
+    assert [type(each) for each in await asyncio.gather(*reads, return_exceptions=True)] == [TableStuckError] * 2
+    assert len(caplog.records) == 1
+    for gate in gates:
+        with pytest.raises(TableStuckError):
+            await tables.in_time(1, quick, WAIT_S)
+        assert await tables.in_time(2, quick, WAIT_S) == 1
+        gate.set()
+        for _ in range(5):  # passes of the event loop, for the read to end
+            await asyncio.sleep(0)
+    assert await tables.in_time(1, quick, WAIT_S) == 1
+    gc.collect()  # which has asyncio log an exception never retrieved
+    assert len(caplog.records) == 1
+
+
+async def test_in_time_cancelled(tables: UsageTables) -> None:
+    """Check that a read whose request is cancelled is cancelled, and holds up no other."""
+    started, ended = asyncio.Event(), asyncio.Event()
+
+    async def endless() -> None:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ended.set()
+
+    reading = asyncio.create_task(tables.in_time(1, endless, WAIT_S))
+    await started.wait()
+    reading.cancel()
+    await until(ended.is_set, "the read to be cancelled")
+    assert not tables._late
 
 
 async def test_built_elsewhere_meanwhile(tables: UsageTables, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
