@@ -41,6 +41,8 @@ LOAD_TIMEOUT_MS = 180_000
 HOME = "/example.org/pets"
 TREE_OPEN = ("LivingThing", "Animal", "Pet", "Vertebrate", "Mammal")
 """The classes open in the tree's screenshot: pet shows the class the reasoner placed under it."""
+PROPERTY_TREE_OPEN = "relatedTo"
+"""The object property open in the property tree's screenshot."""
 API_ENTITY = "/_browl/api/v1/entity"
 """The operation open in the API docs' screenshot."""
 API_DOCS_VIEWPORT: ViewportSize = {"width": 1280, "height": 1170}
@@ -77,6 +79,23 @@ def wait_until_served(page: Page, url: str) -> None:
             return
         page.wait_for_timeout(100)
     raise TimeoutError(f"{url} wasn't served again within {LOAD_TIMEOUT_MS} ms of the upload")
+
+
+def shoot_property_tree(page: Page, base: str) -> None:
+    """Save the object property tree with both kinds of bars, once the usage counts are ready, then turn them off."""
+    page.goto(f"{base}/_browl/tree/object-properties?open=" + quote(NAMESPACE + PROPERTY_TREE_OPEN, safe=""))
+    deadline = time.monotonic() + LOAD_TIMEOUT_MS / 1000
+    while page.locator(".tree-usages-note").count():  # there, though hidden, until they're ready
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"The usage counts weren't ready within {LOAD_TIMEOUT_MS} ms")
+        page.wait_for_timeout(500)
+        page.reload()
+    chips = [page.get_by_role("checkbox", name=name, exact=True) for name in ("Descendants", "Usages")]
+    for chip in chips:
+        chip.check(force=True)  # visually hidden, under its label
+    shoot(page, "tree-properties")
+    for chip in chips:
+        chip.uncheck(force=True)
 
 
 def entity_path(local_name: str) -> str:
@@ -158,6 +177,7 @@ def main() -> None:
         opened = "&".join("open=" + quote(NAMESPACE + name, safe="") for name in TREE_OPEN)
         page.goto(f"{base}/_browl/tree/classes?{opened}")
         shoot(page, "tree")
+        shoot_property_tree(page, base)
 
         page.goto(base + entity_path("Cat"))
         box = page.locator("#site-search-box")
