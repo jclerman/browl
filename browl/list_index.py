@@ -1,9 +1,9 @@
 """The entity lists' index (P-60, DESIGN.md §2.5, Entity lists): what `list_index` holds, and the queries that match it.
 
 `list_index` is an FTS5 table with a row per listed IRI, whose rowid is the IRI's place in name order
-(`list_item.position`). FTS5 keeps each term's rows in rowid order, and seeks in them, so a page of any filter's matches
-starts wherever the last one ended, for the same cost. The code that fills it (`browl.precache.lists`) and the code that
-reads it (`browl.entity_lists`) share this module, so they can't disagree.
+(`list_item.position`). FTS5 keeps each term's rows in rowid order, so any filter's matches come in name order without a
+sort, and skipping or counting them reads the index alone. The code that fills it (`browl.precache.lists`) and the code
+that reads it (`browl.entity_lists`) share this module, so they can't disagree.
 """
 
 from collections.abc import Collection, Iterable

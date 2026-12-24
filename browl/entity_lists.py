@@ -1,14 +1,10 @@
 """Lists of the ontology's entities by type (P-60, DESIGN.md §2.13, Entity lists), as the JSON API pages through them.
 
-Every list is a query of `list_index` (`browl.list_index`), whose rows are the listed IRIs in name order, from where the
-last page ended, so a page costs the same however deep it is. A cursor says where that was, and in which list.
+Every list is a query of `list_index` (`browl.list_index`), whose rows are the listed IRIs in name order. A page is a
+range of its rows, and its total, always exact, is their count.
 """
 
-import base64
-import hashlib
-import json
 import sqlite3
-import struct
 from dataclasses import dataclass
 from itertools import groupby
 from operator import attrgetter
@@ -18,19 +14,16 @@ from pydantic import Field
 from pydantic.dataclasses import dataclass as validated_dataclass
 
 from browl.enums import EntityKind, EntityType
-from browl.individuals import FirstTypes, read_first_types
+from browl.individuals import FirstTypes, PageNotFoundError, read_first_types
 from browl.links import EntityLink, read_entity_links
 from browl.list_index import match
+from browl.pager import page_count
 from browl.pages import cut_name
 from browl.rdf import IRI
 
-_CURSOR = struct.Struct(">I8s8s")
-"""A cursor's bytes: the place of its page's last IRI (`list_item.position`), which build of the derived database
-numbers it (`_build_digest`), and which list it's of (`EntityList.digest`)."""
-
 _PAGE = """
 WITH page AS MATERIALIZED (
-    SELECT rowid AS position FROM list_index WHERE list_index MATCH ? AND rowid > ? ORDER BY rowid LIMIT ?
+    SELECT rowid AS position FROM list_index WHERE list_index MATCH ? ORDER BY rowid LIMIT ? OFFSET ?
 )
 SELECT position, e.type, e.id, e.iri, e.display_name, e.curie, e.deprecated, e.undeclared
 FROM page CROSS JOIN list_item USING (position) CROSS JOIN entity AS first ON first.id = list_item.entity
@@ -62,14 +55,6 @@ class _Row(NamedTuple):
         return EntityKind.DATATYPE if self.type is None else EntityKind[EntityType(self.type).name]
 
 
-class BadCursorError(ValueError):
-    """A cursor that isn't one browl gave for this list."""
-
-
-class StaleCursorError(ValueError):
-    """A cursor from another build of the derived database, such as an earlier load's, whose places may differ."""
-
-
 @validated_dataclass(frozen=True)
 class EntityList:
     """Which entities a list has.
@@ -84,9 +69,10 @@ class EntityList:
     text: Annotated[str, Field(min_length=1)] | None = None
     deprecated: bool | None = None
 
-    def digest(self) -> bytes:
-        """Return what tells the list from others in a cursor."""
-        return _digest([sorted(self.kinds), self.text, self.deprecated])
+    @property
+    def query(self) -> str:
+        """Return the `list_index` query that matches its entities."""
+        return match(self.kinds, self.deprecated, self.text)
 
 
 @dataclass(frozen=True)
@@ -130,39 +116,35 @@ class ListPage:
     Attributes:
         entities: Its entities, by name, case-folded, then IRI.
         links: How pages show each IRI it mentions, the classes of its individuals included.
-        cursor: The cursor of the page after it; None if it's the last.
-        total: How many entities the list has; None for a list with text, as counting them would read them all.
+        total: How many entities the whole list has.
     """
 
     entities: list[EntityRow]
     links: dict[IRI, EntityLink]
-    cursor: str | None
-    total: int | None
+    total: int
 
 
 def read_list_page(
-    connection: sqlite3.Connection, listed: EntityList, cursor: str | None, page_size: int, prefix: str, root: str
+    connection: sqlite3.Connection, listed: EntityList, page: int, page_size: int, prefix: str, root: str
 ) -> ListPage:
-    """Return a page of a list: the first, or the one a cursor is for.
+    """Return a page of a list, with the list's total.
 
     Args:
         connection: The derived database.
         listed: The list.
-        cursor: The cursor an earlier page of the list gave (`ListPage.cursor`); None for the first page.
+        page: The page's number, from 1.
         page_size: The most entities it holds.
         prefix: The reserved prefix, for links.
         root: The app's root path, for links (`browl.pages.link_root`).
 
     Raises:
-        BadCursorError: The cursor is malformed, or of another list.
-        StaleCursorError: The cursor is of another build of the derived database.
+        PageNotFoundError: The page is past the last; the first never is.
     """
-    build = _build_digest(connection)
-    after = 0 if cursor is None else _place(cursor, build, listed)
-    query = match(listed.kinds, listed.deprecated, listed.text)
-    found = map(_Row._make, connection.execute(_PAGE, (query, after, page_size + 1)))  # one more, to tell if there are
-    groups = [list(rows) for _, rows in groupby(found, key=attrgetter("position"))]
-    shown = groups[:page_size]
+    total = list_total(connection, listed)
+    if page > page_count(total, page_size):
+        raise PageNotFoundError(page)
+    found = map(_Row._make, connection.execute(_PAGE, (listed.query, page_size, (page - 1) * page_size)))
+    shown = [list(rows) for _, rows in groupby(found, key=attrgetter("position"))]
     individuals = {row.iri: row.id for rows in shown for row in rows if row.type == EntityType.NAMED_INDIVIDUAL}
     types = read_first_types(connection, list(individuals.values()))
     mentioned = [rows[0].iri for rows in shown] + [iri for first in types.values() for iri in first.iris]
@@ -182,55 +164,17 @@ def read_list_page(
         if iri in individuals:
             entity = IndividualRow(**vars(entity), class_types=types[individuals[iri]])
         entities.append(entity)
-    following = None
-    if len(groups) > page_size:
-        following = _encoded(_CURSOR.pack(shown[-1][0].position, build, listed.digest()))
-    return ListPage(entities, links, following, _total(connection, listed))
+    return ListPage(entities, links, total)
 
 
-def _total(connection: sqlite3.Connection, listed: EntityList) -> int | None:
-    """Return how many entities a list has, from `list_count`; None for a list with text."""
+def list_total(connection: sqlite3.Connection, listed: EntityList) -> int:
+    """Return how many entities a list has: from `list_count`, or with text, by counting its query's matches."""
     if listed.text is not None:
-        return None
+        matches = "SELECT count(*) FROM list_index WHERE list_index MATCH ?"
+        (count,) = connection.execute(matches, (listed.query,)).fetchone()
+        return int(count)
     return sum(
         count
         for kinds, deprecated, count in connection.execute("SELECT kinds, deprecated, count FROM list_count")
         if listed.deprecated in (None, bool(deprecated)) and not listed.kinds.isdisjoint(kinds.split(" "))
     )
-
-
-def _place(cursor: str, build: bytes, listed: EntityList) -> int:
-    """Return the place a cursor's page starts after.
-
-    Raises:
-        BadCursorError: The cursor is malformed, or of another list.
-        StaleCursorError: It's of another build.
-    """
-    try:
-        position, cursor_build, digest = _CURSOR.unpack(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
-    except (ValueError, struct.error) as error:
-        raise BadCursorError("malformed") from error
-    if _encoded(_CURSOR.pack(position, cursor_build, digest)) != cursor:  # decoding skips characters it doesn't know
-        raise BadCursorError("malformed")
-    if cursor_build != build:
-        raise StaleCursorError("of another build")
-    if digest != listed.digest():
-        raise BadCursorError("of another list")
-    return int(position)
-
-
-def _encoded(cursor: bytes) -> str:
-    return base64.urlsafe_b64encode(cursor).decode().rstrip("=")
-
-
-def _build_digest(connection: sqlite3.Connection) -> bytes:
-    """Return what tells a build of the derived database from others in a cursor: its generation and build keys."""
-    generation = connection.execute("SELECT generation FROM meta").fetchone()
-    return _digest(
-        [generation, connection.execute("SELECT component, key FROM build_key ORDER BY component").fetchall()]
-    )
-
-
-def _digest(value: object) -> bytes:
-    """Return a short hash of a JSON value."""
-    return hashlib.blake2b(json.dumps(value).encode(), digest_size=8).digest()

@@ -807,26 +807,6 @@ type AnyListedEntity = ListedIndividual | ListedEntity
 """An entity in a list, as its own model: only a named individual has class types."""
 
 
-class EntityListPage[T: ListedEntity](Documented, BaseModel):
-    """One page of a list of the ontology's entities, by name, case ignored, then by IRI.
-
-    Attributes:
-        page_size: The most items a page holds.
-        total: The number of entities in the whole list; None with `q`, as counting would take reading them all.
-        total_exact: Whether `total` is given, and then it's the true number.
-        next_cursor: What to pass as `after`, with the same other parameters, for the next page; None on the last page.
-        items: The entities on this page.
-    """
-
-    model_config = ConfigDict(frozen=True)
-
-    page_size: PositiveInt
-    total: NonNegativeInt | None
-    total_exact: bool
-    next_cursor: str | None
-    items: list[T]
-
-
 class PropertyRef(Documented, BaseModel):
     """A property a search matched through.
 
@@ -976,15 +956,10 @@ def _listed_entity(entity: browl.entity_lists.EntityRow, links: Mapping[IRI, Ent
     return ListedEntity(**fields)
 
 
-def entity_list_page(page: browl.entity_lists.ListPage, page_size: int) -> EntityListPage[AnyListedEntity]:
-    """Return a page of an entity list as the API gives it."""
-    return EntityListPage[AnyListedEntity](
-        page_size=page_size,
-        total=page.total,
-        total_exact=page.total is not None,
-        next_cursor=page.cursor,
-        items=[_listed_entity(entity, page.links) for entity in page.entities],
-    )
+def entity_list_page(found: browl.entity_lists.ListPage, page: int, page_size: int) -> Page[AnyListedEntity]:
+    """Return a page of an entity list, by its number and size, as the API gives it."""
+    items = [_listed_entity(entity, found.links) for entity in found.entities]
+    return Page[AnyListedEntity](page=page, page_size=page_size, total=found.total, items=items)
 
 
 def linked(iris: Iterable[IRI], links: Mapping[IRI, EntityLink]) -> list[EntityLink]:

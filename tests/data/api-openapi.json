@@ -1996,122 +1996,6 @@
         "title": "EntityLink",
         "type": "object"
       },
-      "EntityListPage_AnyListedEntity_": {
-        "description": "One page of a list of the ontology's entities, by name, case ignored, then by IRI.",
-        "properties": {
-          "items": {
-            "description": "The entities on this page.",
-            "items": {
-              "$ref": "#/components/schemas/AnyListedEntity"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "What to pass as `after`, with the same other parameters, for the next page; None on the last page.",
-            "title": "Next Cursor"
-          },
-          "page_size": {
-            "description": "The most items a page holds.",
-            "exclusiveMinimum": 0.0,
-            "title": "Page Size",
-            "type": "integer"
-          },
-          "total": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The number of entities in the whole list; None with `q`, as counting would take reading them all.",
-            "title": "Total"
-          },
-          "total_exact": {
-            "description": "Whether `total` is given, and then it's the true number.",
-            "title": "Total Exact",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "page_size",
-          "total",
-          "total_exact",
-          "next_cursor",
-          "items"
-        ],
-        "title": "EntityListPage[AnyListedEntity]",
-        "type": "object"
-      },
-      "EntityListPage_ListedIndividual_": {
-        "description": "One page of a list of the ontology's entities, by name, case ignored, then by IRI.",
-        "properties": {
-          "items": {
-            "description": "The entities on this page.",
-            "items": {
-              "$ref": "#/components/schemas/ListedIndividual"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "What to pass as `after`, with the same other parameters, for the next page; None on the last page.",
-            "title": "Next Cursor"
-          },
-          "page_size": {
-            "description": "The most items a page holds.",
-            "exclusiveMinimum": 0.0,
-            "title": "Page Size",
-            "type": "integer"
-          },
-          "total": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The number of entities in the whole list; None with `q`, as counting would take reading them all.",
-            "title": "Total"
-          },
-          "total_exact": {
-            "description": "Whether `total` is given, and then it's the true number.",
-            "title": "Total Exact",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "page_size",
-          "total",
-          "total_exact",
-          "next_cursor",
-          "items"
-        ],
-        "title": "EntityListPage[ListedIndividual]",
-        "type": "object"
-      },
       "EntityRef": {
         "description": "How the API names an IRI that an object mentions, and where its page is: a value of an `entities` map.",
         "properties": {
@@ -4541,6 +4425,51 @@
         "title": "PageCacheStats",
         "type": "object"
       },
+      "Page_AnyListedEntity_": {
+        "description": "One page of a paged route's items.",
+        "properties": {
+          "items": {
+            "description": "The items on this page.",
+            "items": {
+              "$ref": "#/components/schemas/AnyListedEntity"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "description": "The page's number, starting at 1.",
+            "exclusiveMinimum": 0.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "description": "The most items a page holds. Every page has this many items except the last, which may have fewer.",
+            "exclusiveMinimum": 0.0,
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "description": "The number of items across all pages. If `total_exact` is false, the true number may be higher.",
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          },
+          "total_exact": {
+            "default": true,
+            "description": "Whether `total` is the true number of items. It's false only when counting stopped early, as search's does for very many results.",
+            "title": "Total Exact",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "page",
+          "page_size",
+          "total",
+          "items"
+        ],
+        "title": "Page[AnyListedEntity]",
+        "type": "object"
+      },
       "Page_HierarchyNode_": {
         "description": "One page of a paged route's items.",
         "properties": {
@@ -4629,6 +4558,51 @@
           "items"
         ],
         "title": "Page[Individual]",
+        "type": "object"
+      },
+      "Page_ListedIndividual_": {
+        "description": "One page of a paged route's items.",
+        "properties": {
+          "items": {
+            "description": "The items on this page.",
+            "items": {
+              "$ref": "#/components/schemas/ListedIndividual"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "description": "The page's number, starting at 1.",
+            "exclusiveMinimum": 0.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "description": "The most items a page holds. Every page has this many items except the last, which may have fewer.",
+            "exclusiveMinimum": 0.0,
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "description": "The number of items across all pages. If `total_exact` is false, the true number may be higher.",
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          },
+          "total_exact": {
+            "default": true,
+            "description": "Whether `total` is the true number of items. It's false only when counting stopped early, as search's does for very many results.",
+            "title": "Total Exact",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "page",
+          "page_size",
+          "total",
+          "items"
+        ],
+        "title": "Page[ListedIndividual]",
         "type": "object"
       },
       "Parents": {
@@ -5617,7 +5591,7 @@
   "paths": {
     "/_browl/api/v1/annotation-properties": {
       "get": {
-        "description": "Return a page of the ontology's annotation properties, by name: the same as `entities` with `type=annotation-property`. Those it uses but doesn't declare are listed too, marked `undeclared`.\n\nTo read the whole list, pass each page's `next_cursor` as the next request's `after`, with the other parameters unchanged, until it's null.",
+        "description": "Return a page of the ontology's annotation properties, by name: the same as `entities` with `type=annotation-property`. Those it uses but doesn't declare are listed and counted too. All but OWL's built-in ones, such as `rdfs:label`, are marked `undeclared`, and `ontology` leaves them out of its `entity_counts`.\n\n`total` is the exact number in the whole list, with or without `q` and `deprecated`. A page past the last is a 404.",
         "operationId": "annotation_properties__browl_api_v1_annotation_properties_get",
         "parameters": [
           {
@@ -5658,21 +5632,17 @@
             }
           },
           {
-            "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
+            "description": "The page's number, from 1.",
             "in": "query",
-            "name": "after",
+            "name": "page",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
-              "title": "After"
+              "default": 1,
+              "description": "The page's number, from 1.",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
             }
           },
           {
@@ -5695,7 +5665,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntityListPage_AnyListedEntity_"
+                  "$ref": "#/components/schemas/Page_AnyListedEntity_"
                 }
               }
             },
@@ -5725,16 +5695,6 @@
               }
             },
             "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
-          },
-          "410": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorMessage"
-                }
-              }
-            },
-            "description": "The cursor in `after` is from before the ontology was last loaded"
           }
         },
         "security": [
@@ -5893,7 +5853,7 @@
     },
     "/_browl/api/v1/classes": {
       "get": {
-        "description": "Return a page of the ontology's classes, by name: the same as `entities` with `type=class`.\n\nTo read the whole list, pass each page's `next_cursor` as the next request's `after`, with the other parameters unchanged, until it's null.",
+        "description": "Return a page of the ontology's classes, by name: the same as `entities` with `type=class`.\n\n`total` is the exact number in the whole list, with or without `q` and `deprecated`. A page past the last is a 404.",
         "operationId": "classes__browl_api_v1_classes_get",
         "parameters": [
           {
@@ -5934,21 +5894,17 @@
             }
           },
           {
-            "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
+            "description": "The page's number, from 1.",
             "in": "query",
-            "name": "after",
+            "name": "page",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
-              "title": "After"
+              "default": 1,
+              "description": "The page's number, from 1.",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
             }
           },
           {
@@ -5971,7 +5927,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntityListPage_AnyListedEntity_"
+                  "$ref": "#/components/schemas/Page_AnyListedEntity_"
                 }
               }
             },
@@ -6001,16 +5957,6 @@
               }
             },
             "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
-          },
-          "410": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorMessage"
-                }
-              }
-            },
-            "description": "The cursor in `after` is from before the ontology was last loaded"
           }
         },
         "security": [
@@ -6026,7 +5972,7 @@
     },
     "/_browl/api/v1/data-properties": {
       "get": {
-        "description": "Return a page of the ontology's data properties, by name: the same as `entities` with `type=data-property`.\n\nTo read the whole list, pass each page's `next_cursor` as the next request's `after`, with the other parameters unchanged, until it's null.",
+        "description": "Return a page of the ontology's data properties, by name: the same as `entities` with `type=data-property`.\n\n`total` is the exact number in the whole list, with or without `q` and `deprecated`. A page past the last is a 404.",
         "operationId": "data_properties__browl_api_v1_data_properties_get",
         "parameters": [
           {
@@ -6067,21 +6013,17 @@
             }
           },
           {
-            "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
+            "description": "The page's number, from 1.",
             "in": "query",
-            "name": "after",
+            "name": "page",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
-              "title": "After"
+              "default": 1,
+              "description": "The page's number, from 1.",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
             }
           },
           {
@@ -6104,7 +6046,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntityListPage_AnyListedEntity_"
+                  "$ref": "#/components/schemas/Page_AnyListedEntity_"
                 }
               }
             },
@@ -6134,16 +6076,6 @@
               }
             },
             "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
-          },
-          "410": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorMessage"
-                }
-              }
-            },
-            "description": "The cursor in `after` is from before the ontology was last loaded"
           }
         },
         "security": [
@@ -6159,7 +6091,7 @@
     },
     "/_browl/api/v1/datatypes": {
       "get": {
-        "description": "Return a page of the ontology's declared datatypes, by name: the same as `entities` with `type=datatype`. A datatype has no page, so its `href` is null.\n\nTo read the whole list, pass each page's `next_cursor` as the next request's `after`, with the other parameters unchanged, until it's null.",
+        "description": "Return a page of the ontology's declared datatypes, by name: the same as `entities` with `type=datatype`. A datatype has no page, so its `href` is null.\n\n`total` is the exact number in the whole list, with or without `q` and `deprecated`. A page past the last is a 404.",
         "operationId": "datatypes__browl_api_v1_datatypes_get",
         "parameters": [
           {
@@ -6200,21 +6132,17 @@
             }
           },
           {
-            "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
+            "description": "The page's number, from 1.",
             "in": "query",
-            "name": "after",
+            "name": "page",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
-              "title": "After"
+              "default": 1,
+              "description": "The page's number, from 1.",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
             }
           },
           {
@@ -6237,7 +6165,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntityListPage_AnyListedEntity_"
+                  "$ref": "#/components/schemas/Page_AnyListedEntity_"
                 }
               }
             },
@@ -6267,16 +6195,6 @@
               }
             },
             "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
-          },
-          "410": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorMessage"
-                }
-              }
-            },
-            "description": "The cursor in `after` is from before the ontology was last loaded"
           }
         },
         "security": [
@@ -6292,7 +6210,7 @@
     },
     "/_browl/api/v1/entities": {
       "get": {
-        "description": "Return a page of the ontology's entities of any type, or of the types given, by name.\n\nTo read a whole list, pass each page's `next_cursor` as the next request's `after`, with the other parameters\nunchanged, until it's null. A deep page takes no longer than the first. Each type has a route of its own too:\n`classes`, `object-properties`, `data-properties`, `annotation-properties`, `datatypes` and `individuals`.\n\nListed are the declared entities, and the annotation properties used without a declaration. For the best matches of\nsome text, in any annotation, use `search`.",
+        "description": "Return a page of the ontology's entities of any type, or of the types given, by name.\n\n`total` is the exact number of entities in the whole list, with or without `q` and `deprecated`. A page past the\nlast is a 404. Each type has a route of its own too: `classes`, `object-properties`, `data-properties`,\n`annotation-properties`, `datatypes` and `individuals`.\n\nListed are the declared entities, and the annotation properties used without a declaration. An entity of several\ntypes is listed, and counted, once. For the best matches of some text, in any annotation, use `search`.",
         "operationId": "entities__browl_api_v1_entities_get",
         "parameters": [
           {
@@ -6333,21 +6251,17 @@
             }
           },
           {
-            "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
+            "description": "The page's number, from 1.",
             "in": "query",
-            "name": "after",
+            "name": "page",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
-              "title": "After"
+              "default": 1,
+              "description": "The page's number, from 1.",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
             }
           },
           {
@@ -6391,7 +6305,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntityListPage_AnyListedEntity_"
+                  "$ref": "#/components/schemas/Page_AnyListedEntity_"
                 }
               }
             },
@@ -6421,16 +6335,6 @@
               }
             },
             "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
-          },
-          "410": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorMessage"
-                }
-              }
-            },
-            "description": "The cursor in `after` is from before the ontology was last loaded"
           }
         },
         "security": [
@@ -7000,7 +6904,7 @@
     },
     "/_browl/api/v1/individuals": {
       "get": {
-        "description": "Return a page of the ontology's named individuals, by name: the same as `entities` with `type=named-individual`. Each has the first few classes it's an instance of in `class_types`; `individual/types` gives them all.\n\nTo read the whole list, pass each page's `next_cursor` as the next request's `after`, with the other parameters unchanged, until it's null.",
+        "description": "Return a page of the ontology's named individuals, by name: the same as `entities` with `type=named-individual`. Each has the first few classes it's an instance of in `class_types`; `individual/types` gives them all.\n\n`total` is the exact number in the whole list, with or without `q` and `deprecated`. A page past the last is a 404.",
         "operationId": "individuals__browl_api_v1_individuals_get",
         "parameters": [
           {
@@ -7041,21 +6945,17 @@
             }
           },
           {
-            "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
+            "description": "The page's number, from 1.",
             "in": "query",
-            "name": "after",
+            "name": "page",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
-              "title": "After"
+              "default": 1,
+              "description": "The page's number, from 1.",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
             }
           },
           {
@@ -7078,7 +6978,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntityListPage_ListedIndividual_"
+                  "$ref": "#/components/schemas/Page_ListedIndividual_"
                 }
               }
             },
@@ -7108,16 +7008,6 @@
               }
             },
             "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
-          },
-          "410": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorMessage"
-                }
-              }
-            },
-            "description": "The cursor in `after` is from before the ontology was last loaded"
           }
         },
         "security": [
@@ -7155,7 +7045,7 @@
     },
     "/_browl/api/v1/object-properties": {
       "get": {
-        "description": "Return a page of the ontology's object properties, by name: the same as `entities` with `type=object-property`.\n\nTo read the whole list, pass each page's `next_cursor` as the next request's `after`, with the other parameters unchanged, until it's null.",
+        "description": "Return a page of the ontology's object properties, by name: the same as `entities` with `type=object-property`.\n\n`total` is the exact number in the whole list, with or without `q` and `deprecated`. A page past the last is a 404.",
         "operationId": "object_properties__browl_api_v1_object_properties_get",
         "parameters": [
           {
@@ -7196,21 +7086,17 @@
             }
           },
           {
-            "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
+            "description": "The page's number, from 1.",
             "in": "query",
-            "name": "after",
+            "name": "page",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
-              "title": "After"
+              "default": 1,
+              "description": "The page's number, from 1.",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
             }
           },
           {
@@ -7233,7 +7119,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntityListPage_AnyListedEntity_"
+                  "$ref": "#/components/schemas/Page_AnyListedEntity_"
                 }
               }
             },
@@ -7263,16 +7149,6 @@
               }
             },
             "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
-          },
-          "410": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorMessage"
-                }
-              }
-            },
-            "description": "The cursor in `after` is from before the ontology was last loaded"
           }
         },
         "security": [

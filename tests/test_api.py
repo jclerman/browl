@@ -5,6 +5,7 @@ import dataclasses
 import html
 import json
 import logging
+import math
 import os
 import re
 import sqlite3
@@ -32,7 +33,7 @@ import browl.overview
 from browl import enums, owl
 from browl.accounts import AccountStore
 from browl.annotations import IRIValue, LiteralValue
-from browl.api import MAX_PAGE
+from browl.api import LIST_PAGE, MAX_LIST_PAGE, MAX_PAGE
 from browl.api_models import (
     BAD_PARAMETER,
     NAMED_UNIONS,
@@ -1364,6 +1365,7 @@ def test_page_upper_bound(client: TestClient) -> None:
     """Check that a page past `MAX_PAGE` is refused, on every paged route."""
     paged: list[tuple[str, dict[str, str]]] = [
         ("entity/children", {"iri": ex("Top")}), ("tree/classes/roots", {}),
+        *[(route, {}) for route in ("entities", *LISTS)],
         ("class/individuals", {"iri": ex("Top")}), ("entity/usage", {"iri": HASH}), ("search", {"q": "x"}),
     ]  # fmt: skip
     for route, params in paged:
@@ -1509,6 +1511,7 @@ def test_entities_of_every_type(lists: TestClient) -> None:
     iris = [item["iri"] for item in page["items"]]
     assert sorted(iris) == sorted({iri for iri, _ in ENTITIES} | {AGE})
     assert page["items"] == sorted(page["items"], key=lambda item: (item["name"].casefold(), item["iri"]))
+    assert (page["page"], page["page_size"]) == (1, LIST_PAGE)
     assert (page["total"], page["total_exact"]) == (len(iris), True)
     several = get(lists, "entities", type=["datatype", "data-property"])
     assert names(several["items"]) == ["Age", ex("d"), ex("d2")]
@@ -1560,6 +1563,60 @@ def test_list_query(lists: TestClient) -> None:
     assert get(lists, "entities", q="eart")["items"] == []
 
 
+@pytest.mark.parametrize("q", [None, "h", "heart", "wall", "zzz"])
+@pytest.mark.parametrize("deprecated", [None, True, False])
+@pytest.mark.parametrize("types", [[], ["class"], ["named-individual"], ["class", "named-individual"], ["datatype"]])
+def test_list_totals(lists: TestClient, types: list[str], deprecated: bool | None, q: str | None) -> None:
+    """Check each combination of filters: the whole list's entities that pass them all, and exactly their number."""
+    wanted = [
+        item["iri"]
+        for item in get(lists, "entities")["items"]
+        if (not types or set(types) & set(item["types"]))
+        and deprecated in (None, item["deprecated"])
+        and (q is None or f" {q}" in f" {item['name'].casefold()}")
+    ]
+    params = {"type": types, "deprecated": deprecated, "q": q}
+    page = get(lists, "entities", **{name: value for name, value in params.items() if value is not None})
+    assert [item["iri"] for item in page["items"]] == wanted
+    assert (page["total"], page["total_exact"]) == (len(wanted), True)
+
+
+@pytest.mark.parametrize("page_size", [1, 2, 5])
+@pytest.mark.parametrize(
+    ("params", "punned"),
+    [
+        ({}, {PUN, ex("rex")}),
+        ({"type": ["class", "object-property", "named-individual"]}, {PUN, ex("rex")}),
+        ({"type": "class", "deprecated": "false"}, {PUN, ex("rex")}),
+        ({"q": "h"}, set()),
+    ],
+)
+def test_list_paging(lists: TestClient, params: dict[str, Any], punned: set[str], page_size: int) -> None:
+    """Check that paging to the end gives each entity once, a punned one too, in order, then a 404."""
+    whole = get(lists, "entities", **params)
+    count = math.ceil(whole["total"] / page_size)
+    assert count > 1
+    pages = [get(lists, "entities", **params, page=n + 1, page_size=page_size) for n in range(count)]
+    items = [item for page in pages for item in page["items"]]
+    iris = [item["iri"] for item in items]
+    assert items == whole["items"]
+    assert len(set(iris)) == len(iris) == whole["total"]
+    assert punned <= set(iris)
+    assert all(len(page["items"]) == page_size for page in pages[:-1])
+    assert [(page["page"], page["page_size"], page["total"]) for page in pages] == [
+        (n + 1, page_size, whole["total"]) for n in range(count)
+    ]
+    detail = error(lists, "entities", 404, **params, page=count + 1, page_size=page_size)
+    assert detail == f"Page {count + 1} is past the last."
+
+
+def test_empty_list(lists: TestClient) -> None:
+    """Check that a list of nothing has an empty first page, and no other."""
+    page = get(lists, "classes", q="zzz", page=1)
+    assert page == {"page": 1, "page_size": LIST_PAGE, "total": 0, "total_exact": True, "items": []}
+    assert "past the last" in error(lists, "classes", 404, q="zzz", page=2)
+
+
 @pytest.mark.parametrize(
     ("params", "field"),
     [
@@ -1568,7 +1625,12 @@ def test_list_query(lists: TestClient) -> None:
         ({"q": "x" * 201}, "q"),
         ({"type": "ontology"}, "type"),  # no OWL entity
         ({"deprecated": "maybe"}, "deprecated"),
-        ({"page_size": 1001}, "page_size"),
+        ({"page": 0}, "page"),
+        ({"page": -1}, "page"),
+        ({"page": "two"}, "page"),
+        ({"page": 1.5}, "page"),
+        ({"page_size": 0}, "page_size"),
+        ({"page_size": MAX_LIST_PAGE + 1}, "page_size"),
         ({"hierarchy": "classes"}, "hierarchy"),  # no parameter of these routes
     ],
 )
