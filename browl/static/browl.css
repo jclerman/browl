@@ -27,8 +27,14 @@
   --axiom-keyword: light-dark(#8a4a12, #e0a46a);
   /* An expression's constructor (some, and): 6.4 / 7.4:1 on --bg, 7.0 / 6.4:1 on --surface. */
   --constructor: light-dark(#7b3f98, #c39be0);
-  /* A tree page's bars: --muted 4.6 / 4.5:1 on them. Light, 16% of the accent; dark, a deeper, more saturated blue. */
-  --tree-bar: light-dark(#e0e7ed, #123450);
+  /* A tree page's bars, its descendants' blue and its usages' amber: --tree-bar-count, the counts' on them, is 4.9 /
+     4.5:1 on the blue, 5.1 / 4.6:1 on the amber, and --fg 10.0 / 7.9:1 and 10.4 / 8.0:1. */
+  --tree-descendants-bar: light-dark(#cbdbe7, #1b405c);
+  --tree-usages-bar: light-dark(#f2dab5, #523710);
+  --tree-bar-count: light-dark(#5a5a55, #a8a8a0);
+  /* The edges of their chips, in the "Bars" box */
+  --tree-descendants-edge: light-dark(#7f9db3, #4f86b3);
+  --tree-usages-edge: light-dark(#c39a5e, #b0813a);
   /* A load stage's state (`_load_progress.html`): done, running, failed; not started uses --bar-bg and --muted. */
   --done-bg: light-dark(#e1f0e1, #1f3524);
   --done-fg: light-dark(#25622f, #93d19d); /* 6.2 / 7.4:1 on --done-bg */
@@ -109,7 +115,11 @@
     --annotation-border: #4f8f88;
     --axiom-keyword: #8a4a12;
     --constructor: #7b3f98;
-    --tree-bar: #e0e7ed;
+    --tree-descendants-bar: #cbdbe7;
+    --tree-usages-bar: #f2dab5;
+    --tree-bar-count: #5a5a55;
+    --tree-descendants-edge: #7f9db3;
+    --tree-usages-edge: #c39a5e;
     --done-bg: #e1f0e1;
     --done-fg: #25622f;
     --active-bg: #fbefb8;
@@ -2461,17 +2471,22 @@ a.pager-arrow:focus-visible,
   margin-left: 0.3em; /* a word space, before its dot */
 }
 
-/* Off, by default (`static/tree-usages.js`). The cell itself isn't hidden, as it's its item's description: a hidden
-   description is still read, but not what's hidden in one that isn't. */
-:root:not([data-tree-usages]) {
+/* Off, by default (`static/tree-usages.js`), or on a tree page that was loaded before the counts were ready, whose nodes
+   added since may have them. The cell itself isn't hidden, as it's its item's description: a hidden description is still
+   read, but not what's hidden in one that isn't. */
+:is(:root:not([data-tree-usages]), :root:not([data-tree-columns~="usages"]) .tree-area) {
   .tree-row > .tree-usages {
     display: inline;
     margin-left: 0;
   }
 
-  :is(.tree-usages > *, .tree-usages-note) {
+  .tree-usages > * {
     display: none;
   }
+}
+
+:root:not([data-tree-usages]) .tree-usages-note {
+  display: none;
 }
 
 /* A named individual beneath its types in its hierarchy column (P-47): a leading diamond marks it as no class. An
@@ -2668,13 +2683,17 @@ a.pager-arrow:focus-visible,
   color: var(--muted);
 }
 
-/* A tree page's bars (§2.9 "Bars"), if its switch is on (`static/tree-bars.js`): each descendant count moves onto a bar
-   of its own. They all start at one place, whatever their rows' depths. Printed, the counts stay beside the names. */
+/* A tree page's bars (§2.9 "Bars"), in a column for each statistic whose chip is on (`data-tree-columns`, which
+   `static/tree-bars.js` sets on `<html>`): each count moves onto a bar of its own. A column's bars all start at one
+   place, whatever their rows' depths. Printed, the counts stay beside the names. */
 .tree-head {
+  --chip-height: 1.375rem;
+  --legend-height: 0.8125rem; /* the "Bars" box's title's */
+
   display: flex;
   flex-wrap: wrap;
-  gap: 0 var(--sp-4);
-  align-items: center;
+  gap: var(--sp-1) var(--sp-4);
+  align-items: flex-start; /* so that the note under the box doesn't move the title */
   margin-bottom: calc(0.67 * var(--text-xl)); /* the title's, by default, which would put it out of line */
 }
 
@@ -2682,10 +2701,104 @@ a.pager-arrow:focus-visible,
   margin-bottom: 0;
 }
 
-.tree-bars-switch,
+/* In line with the chips */
+[data-js] .tree-head:has(.tree-bars-box) h1 {
+  margin-top: calc(var(--legend-height) + (var(--chip-height) - var(--text-xl) * var(--title-leading)) / 2);
+}
+
+/* The "Bars" box: its title set into its border, the chips, and once one is on, their scale */
+.tree-bars-controls,
 .tree-bars-handle,
 .segmented.tree-bars-scale {
   display: none;
+}
+
+.tree-bars-box {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+  margin: 0;
+  padding: 0 var(--sp-2) 0.375rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  min-inline-size: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.tree-bars-box > legend {
+  margin-left: 0.15rem;
+  padding: 0 0.3rem;
+  font-size: var(--text-xs);
+  line-height: var(--legend-height);
+}
+
+/* A chip. On, it's filled with its bars' color, and its square, their key, gives way to a check mark as wide, so
+   nothing moves. */
+.tree-bars-chip {
+  display: inline-flex;
+  gap: 0.35em;
+  align-items: center;
+  box-sizing: border-box;
+  height: var(--chip-height);
+  padding: 0 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.tree-bars-chip:hover {
+  color: var(--fg);
+}
+
+.tree-bars-chip:has(:checked) {
+  border-color: var(--chip-edge);
+  background: var(--chip-bar);
+  color: var(--fg);
+}
+
+.tree-bars-chip:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.tree-bars-descendants {
+  --chip-bar: var(--tree-descendants-bar);
+  --chip-edge: var(--tree-descendants-edge);
+}
+
+.tree-bars-usages {
+  --chip-bar: var(--tree-usages-bar);
+  --chip-edge: var(--tree-usages-edge);
+}
+
+.tree-bars-key {
+  box-sizing: border-box;
+  position: relative;
+  width: 0.8em;
+  height: 0.8em;
+  border: 1px solid var(--chip-edge); /* forced colors keep it */
+  border-radius: 2px;
+  background: var(--chip-bar);
+}
+
+:checked + .tree-bars-key {
+  border-color: transparent;
+  background: none;
+  forced-color-adjust: none; /* else its edge would show around the check mark */
+}
+
+:checked + .tree-bars-key::after {
+  position: absolute;
+  top: -0.12em;
+  left: 0.2em;
+  width: 0.28em;
+  height: 0.6em;
+  border: solid currentcolor;
+  border-width: 0 1.5px 1.5px 0;
+  rotate: 45deg;
+  content: "";
 }
 
 .tree-bars-scale label {
@@ -2694,8 +2807,19 @@ a.pager-arrow:focus-visible,
   font-size: var(--text-xs);
 }
 
+#tree-bars-note > .note {
+  margin: var(--hairline) 0 0;
+  font-size: var(--text-sm);
+}
+
 /* Lengths, so that the script reads them in px */
 @property --tree-bar-most {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+@property --tree-bars-width {
   syntax: "<length>";
   inherits: true;
   initial-value: 0px;
@@ -2715,6 +2839,8 @@ a.pager-arrow:focus-visible,
 
 .tree-area {
   --tree-bar-most: clamp(7rem, 30cqw, 12rem); /* the longest bar, a share of a narrow window */
+  --tree-bars-width: var(--tree-bar-most); /* the columns' */
+  --tree-count-inset: var(--sp-3); /* from a bar's start to its count */
   --tree-bars-least: 5rem; /* the nearest they start */
   --tree-bars-fade: 2rem; /* what reaches this near them fades; by default, the first levels' names don't */
   --tree-edge: calc(2 * var(--sp-4)); /* from the window's edge to the rows: the page's padding and the tree's */
@@ -2722,12 +2848,20 @@ a.pager-arrow:focus-visible,
   --tree-bars-left: clamp(
     var(--tree-bars-least),
     var(--tree-bars-start),
-    100cqw - 2 * var(--tree-edge) - var(--tree-bar-most)
+    100cqw - 2 * var(--tree-edge) - var(--tree-bars-width)
   );
   --tree-bars-at: calc(var(--tree-edge) + var(--tree-bars-left)); /* and from the window's left */
   --tree-bars-room: 0px; /* from where text starts to fade before them, to the window's right */
 
   position: relative;
+}
+
+/* Both columns, narrower, the usages' after the descendants' */
+[data-tree-columns="descendants usages"] .tree-area {
+  --tree-bar-most: clamp(5rem, 20cqw, 9rem);
+  --tree-column-step: calc(var(--tree-bar-most) + var(--sp-3)); /* from one's start to the next's */
+  --tree-bars-width: calc(var(--tree-column-step) + var(--tree-bar-most));
+  --tree-count-inset: var(--sp-2); /* so that a count of five figures fits the narrowest */
 }
 
 /* A tree page is as wide as its tree's longest row, whose names don't wrap, and the page itself scrolls sideways, so
@@ -2765,13 +2899,14 @@ a.pager-arrow:focus-visible,
      open rows stick below it: `static/tree.js` measures both. Not in a short window, which needs the room. As wide as
      the window, to cover the tree. */
   @media (min-height: 30rem) {
-    [data-js] .tree-head:has(.tree-bars-switch) {
+    [data-js] .tree-head:has(.tree-bars-box) {
       top: var(--site-bar-height);
       left: 0;
       z-index: 2; /* over the tree and its bars' handle, under the navigation bar's menu and suggestions */
       width: 100cqw;
       margin-inline: calc(-1 * var(--sp-4)) calc(-1 * var(--sp-4) - 1px); /* the pixel as for the bar's, above */
       padding-inline: var(--sp-4);
+      padding-bottom: var(--hairline); /* so the rows don't touch the box */
       background: var(--bg);
       box-shadow: 0 1px var(--bg); /* as an open row's */
     }
@@ -2787,30 +2922,29 @@ a.pager-arrow:focus-visible,
     scroll-margin-left: calc(var(--tree-edge) + var(--tree-indent));
   }
 
-  [data-js] .tree-bars-switch {
-    display: inline-flex;
-    color: var(--muted);
-    font-size: var(--text-sm);
+  [data-js] .tree-bars-controls {
+    display: block;
+    min-width: 0;
   }
 
-  [data-tree-bars] .segmented.tree-bars-scale {
+  .tree-bars-box:has(.tree-bars-chip :checked) > .segmented.tree-bars-scale {
     display: inline-flex;
   }
 
-  [data-tree-bars] .tree-area {
+  [data-tree-columns] .tree-area {
     --tree-bars-room: calc(100cqw - var(--tree-bars-at) + var(--tree-bars-fade));
   }
 
   /* As wide as the tree, so that the handle in it stays put in the window as the tree slides under it. In a grid with
      the tree instead, WebKit would take twice as long to scroll a long one. */
-  [data-tree-bars] .tree-bars-rail {
+  [data-tree-columns] .tree-bars-rail {
     position: absolute;
     inset: 0;
     pointer-events: none;
   }
 
   /* Over the rows, its line a little left of the bars, faint until it's pointed at, dragged or focused */
-  [data-tree-bars] .tree-bars-handle {
+  [data-tree-columns] .tree-bars-handle {
     display: block;
     position: sticky;
     left: calc(var(--tree-bars-at) - 9px);
@@ -2825,33 +2959,60 @@ a.pager-arrow:focus-visible,
     --handle-line: var(--border);
   }
 
-  [data-tree-bars] .tree-bars-handle[data-yielding] {
+  [data-tree-columns] .tree-bars-handle[data-yielding] {
     pointer-events: none;
   }
 
-  [data-tree-bars] .tree-bars-handle:is(:hover, :active, :focus-visible) {
+  [data-tree-columns] .tree-bars-handle:is(:hover, :active, :focus-visible) {
     --handle-line: var(--accent);
   }
 
-  [data-tree-bars] .tree-area .tree-dot {
+  /* Before a count on its bar */
+  [data-tree-columns~="descendants"] .tree-counts:not(.tree-usages) .tree-dot,
+  [data-tree-columns~="usages"] .tree-usages .tree-dot {
     display: none;
   }
 
   /* So that the page scrolls until the end of its longest row is clear of the bars and their fade */
-  [data-tree-bars] .tree-area .tree-row {
+  [data-tree-columns] .tree-area .tree-row {
     padding-right: calc(var(--tree-bars-room) - var(--tree-edge));
   }
 
-  /* A row's descendant count is a rail, as wide as the tree, along which the count's text, with its bar and what the
-     rest of the row fades out under, stays put in the window as the row slides under it. A leaf's is empty. */
-  [data-tree-bars] .tree-area .tree-row > .tree-descendants,
-  [data-tree-bars] .tree-area .tree-short > .tree-descendants,
-  [data-tree-bars] .tree-area .tree-counts:hover > .tree-full > .tree-descendants {
+  /* What tells the columns apart: the bars' color, their place after the first's, and what a count's cover, below,
+     reaches: its own column alone if it's the first of two, and with no fade before it if it's the second. Each is over
+     those after it, so a count too long for its column isn't cut. */
+  .tree-descendants {
+    --rail-bar: var(--tree-descendants-bar);
+    --rail-layer: 3;
+  }
+
+  .tree-used {
+    --rail-bar: var(--tree-usages-bar);
+  }
+
+  [data-tree-columns="descendants usages"] .tree-descendants {
+    --rail-cover: calc(var(--tree-bars-fade) + var(--tree-column-step) + 1px); /* a pixel under the next's */
+  }
+
+  [data-tree-columns="descendants usages"] .tree-used {
+    --rail-start: var(--tree-column-step);
+    --rail-fade: 0px;
+  }
+
+  /* A row's count is on a rail, as wide as the tree, along which the count's text, with its bar and what the rest of the
+     row fades out under, stays put in the window as the row slides under it. That of a row with no such count is
+     empty. */
+  :is([data-tree-columns~="descendants"] .tree-descendants, [data-tree-columns~="usages"] .tree-used):is(
+      .tree-row > *,
+      .tree-usages > *,
+      .tree-short > *,
+      .tree-counts:hover > .tree-full > *
+    ) {
     --rail-left: calc(var(--tree-depth) * var(--tree-step)); /* from the row's left back to the rows' */
 
     position: absolute;
     inset: 0 0 calc(-1 * var(--hairline)) calc(-1 * var(--rail-left)); /* over the lines in the gap below, too */
-    z-index: 2;
+    z-index: var(--rail-layer, 2);
     overflow: clip;
     font-size: var(--text-base); /* its name's, so that they share a baseline */
     visibility: var(--bar-visibility, visible);
@@ -2860,9 +3021,9 @@ a.pager-arrow:focus-visible,
     & > span {
       display: inline-block;
       position: sticky;
-      left: var(--tree-bars-at);
+      left: calc(var(--tree-bars-at) + var(--rail-start, 0px));
       isolation: isolate;
-      padding-left: var(--sp-3); /* off the bar's end */
+      padding-left: var(--tree-count-inset); /* off the bar's end */
       font-size: var(--text-xs);
       line-height: var(--leading);
       pointer-events: auto;
@@ -2877,35 +3038,42 @@ a.pager-arrow:focus-visible,
       width: max(2px, var(--tree-bar-share) * var(--tree-bar-most));
       height: 1.25em;
       border-radius: var(--radius-sm);
-      background: var(--tree-bar);
+      background: var(--rail-bar);
       content: "";
       pointer-events: none;
     }
 
-    /* What the row's name and number of children fade out under: gradually, and wholly by its bar's start, so that a
-       number cut short looks cut, not smaller. Where neither reaches, it's the row's own surface. */
+    /* What the row's name and the counts beside it fade out under: gradually, and wholly by the first bar's start, so
+       that a number cut short looks cut, not smaller. Where neither reaches, it's the row's own surface. */
     & > span::after {
+      --fade: var(--rail-fade, var(--tree-bars-fade));
+
       position: absolute;
       top: -2em; /* the rail clips it */
       bottom: -2em;
-      left: calc(-1 * var(--tree-bars-fade));
+      left: calc(-1 * var(--fade));
       z-index: -2;
-      width: 100cqw; /* past the window's right, wherever they start; the rail clips it */
-      background: linear-gradient(to right, transparent, var(--row-layer) var(--tree-bars-fade));
+      width: var(--rail-cover, 100cqw); /* past the window's right, wherever they start; the rail clips it */
+      background: linear-gradient(to right, transparent, var(--row-layer) var(--fade));
       content: "";
       visibility: var(--fade-visibility, inherit);
       pointer-events: none;
     }
   }
 
+  [data-tree-columns~="descendants"] .tree-area .tree-short > .tree-descendants,
+  [data-tree-columns~="usages"] .tree-area .tree-short > .tree-used {
+    color: var(--tree-bar-count);
+  }
+
   /* Far out of view (`static/tree-bars.js`), left out, as each slows scrolling. Its row's size doesn't depend on it. */
-  [data-tree-bars] .tree-area .tree-row[data-far] > .tree-descendants,
-  [data-tree-bars] .tree-area .tree-row[data-far] .tree-short > .tree-descendants {
+  [data-tree-columns~="descendants"] .tree-area .tree-row[data-far] .tree-descendants,
+  [data-tree-columns~="usages"] .tree-area .tree-row[data-far] .tree-used {
     display: none;
   }
 
   /* An open row starts further left (above). */
-  [data-tree-bars] .tree-area li:has(> [role="group"]:not([hidden])) > .tree-row .tree-descendants {
+  [data-tree-columns] .tree-area li:has(> [role="group"]:not([hidden])) > .tree-row .tree-rail {
     --rail-left: calc(var(--tree-depth) * var(--tree-step) - var(--tree-reach));
 
     line-height: var(--tree-row);
@@ -2920,39 +3088,58 @@ a.pager-arrow:focus-visible,
     --tree-bar-share: calc(log(var(--count) + 1) / log(var(--most) + 1));
   }
 
+  .tree-area .tree-usages {
+    --most: var(--most-usages);
+  }
+
   /* The row's tint ends where it does on its left. Clipped, as moving its foot would lay the tree out again. */
-  [data-tree-bars] .tree-area .tree-row:hover .tree-descendants {
+  [data-tree-columns] .tree-area .tree-row:hover .tree-rail {
     clip-path: inset(0 0 var(--hairline));
   }
 
-  /* Spelled out, the counts keep their places: the full ones aren't positioned, so that their row still places the
-     descendant count, and they take no width, so they move nothing. */
-  [data-tree-bars] .tree-area .tree-counts > * {
-    grid-area: 1 / 1;
+  /* Spelled out, the counts on bars keep their places: the full ones aren't positioned, so that their row still places
+     them, and they take no width, so they move nothing. They're over the next column, if they reach it. */
+  [data-tree-columns~="descendants"] .tree-area .tree-counts:not(.tree-usages),
+  [data-tree-columns~="usages"] .tree-area .tree-usages {
+    & > * {
+      grid-area: 1 / 1;
+    }
+
+    &:hover > .tree-full {
+      --rail-layer: 3;
+
+      position: static;
+      width: 0;
+    }
+
+    & > .tree-full > .tree-children,
+    & > .tree-full > .tree-rail > span {
+      background: var(--row-layer);
+    }
   }
 
-  [data-tree-bars] .tree-area .tree-counts:hover > .tree-full {
-    position: static;
-    width: 0;
+  /* Its count on its bar, a usage cell takes no room beside the name. */
+  [data-tree-columns~="usages"] .tree-row > .tree-usages {
+    margin-left: 0;
   }
 
-  [data-tree-bars] .tree-area .tree-full > .tree-children {
-    background: var(--row-layer);
-  }
-
-  /* The bar, count and fade give way to a name that reaches under them while it, its toggle or its number of children
-     is pointed at, or it's focused. Nor do they show before the script has placed them. Rows are matched from what's
-     pointed at, as with `:has(… :hover)` on them, each move of the pointer would restyle the tree. */
-  [data-tree-bars] .tree-row[data-covered] > .tree-toggle:hover ~ :is(.tree-counts, .tree-descendants),
-  [data-tree-bars] .tree-row[data-covered] > [role="treeitem"]:is(:hover, :focus-visible) + *,
-  [data-tree-bars] .tree-row[data-covered] > .tree-counts:has(.tree-children:hover),
+  /* The bars, counts and fade give way to a name that reaches under them, or the counts beside it, while they, or its
+     toggle, are pointed at, or it's focused. Nor do they show before the script has placed them. Rows are matched from
+     what's pointed at, as with `:has(… :hover)` on them, each move of the pointer would restyle the tree. */
+  [data-tree-columns] .tree-row[data-covered] > .tree-toggle:hover ~ *,
+  [data-tree-columns] .tree-row[data-covered] > [role="treeitem"]:is(:hover, :focus-visible) ~ *,
+  [data-tree-columns~="descendants"] .tree-row[data-covered] > .tree-counts:has(.tree-children:hover),
+  [data-tree-columns~="descendants"] .tree-row[data-covered] > .tree-counts:has(.tree-children:hover) + *,
+  [data-tree-columns="usages"] .tree-row[data-covered] > .tree-counts:not(.tree-usages):hover + *,
   .tree-area:not(:has(> .tree-bars-rail > .tree-bars-handle[data-ready])) {
     --bar-visibility: hidden;
   }
 
   /* One that only reaches the fade has just that give way. */
-  [data-tree-bars] .tree-area [role="treeitem"]:is(:hover, :focus-visible) + *,
-  [data-tree-bars] .tree-area .tree-counts:has(.tree-children:hover) {
+  [data-tree-columns] .tree-area [role="treeitem"]:is(:hover, :focus-visible) ~ *,
+  [data-tree-columns~="descendants"] .tree-area .tree-counts:has(.tree-children:hover),
+  [data-tree-columns~="descendants"] .tree-area .tree-counts:has(.tree-children:hover) + *,
+  [data-tree-columns="usages"] .tree-area .tree-counts:not(.tree-usages):hover + * {
     --fade-visibility: hidden;
   }
 }
@@ -2965,17 +3152,17 @@ a.pager-arrow:focus-visible,
   }
 
   /* Its gradient would go, and what's under the bars show; `--row-layer` is a system color. */
-  [data-tree-bars] .tree-area .tree-descendants > span::after {
+  [data-tree-columns] .tree-area .tree-rail > span::after {
     forced-color-adjust: none;
   }
 
   /* So the row's outline shows */
-  [data-tree-bars] .tree-area .tree-row:hover .tree-descendants {
+  [data-tree-columns] .tree-area .tree-row:hover .tree-rail {
     clip-path: inset(1px 0 calc(1px + var(--hairline)));
   }
 
   /* Outlined, as its color would go */
-  [data-tree-bars] .tree-area .tree-descendants > span::before {
+  [data-tree-columns] .tree-area .tree-rail > span::before {
     border: 1px solid;
   }
 }

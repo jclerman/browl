@@ -4,32 +4,45 @@
 {# So a phone doesn't zoom out to fit a wide tree, which would widen what's pinned to the window too. #}
 {% block viewport %}, minimum-scale=1{% endblock %}
 {% block scripts %}
-  <script src="{{ static_url('tree-bars.js') }}"></script>
+  <script src="{{ static_url('tree-bars.js') }}" data-columns="{{ columns | join(' ') }}"></script>
 {% endblock %}
 {% block content %}
-{# A hierarchy's tree page (`browl.trees`, DESIGN.md §2.13). Unless no node has children, so there are no counts, it has
-   a switch for the descendant counts' bars, their scale, and a handle that moves them, which `static/tree-bars.js`
-   needs after the tree (§2.9 "Bars"). Its form (`browl.trees.TreeForm`) is before the tree, so that a button's own
+{# A chip that shows a statistic's bars: a checkbox, filled with their color, and its square a check mark, when it's on. #}
+{% macro chip(name, label, described_by=none) %}
+<label class="tree-bars-chip tree-bars-{{ name }}"><input type="checkbox" id="tree-bars-{{ name }}" class="visually-hidden"
+  autocomplete="off"{% if described_by %} aria-describedby="{{ described_by }}"{% endif %}>
+  {#- #}<span class="tree-bars-key" aria-hidden="true"></span>{{ label }}</label>
+{% endmacro %}
+{# A hierarchy's tree page (`browl.trees`, DESIGN.md §2.13). Its "Bars" box (§2.9 "Bars") has a chip for its descendant
+   counts, unless no node has children, and for a property tree's usage counts, even if they aren't ready, as the note
+   that says so shows only while it's on; and the bars' scale. A tree with neither has no box. With a statistic to show
+   (`columns`), it has a handle that moves the bars, which `static/tree-bars.js` needs after the tree. Its form (`browl.trees.TreeForm`) is before the tree, so that a button's own
    parameter comes last. Its inputs aren't restored on a reload (Firefox), as `static/tree.js` changes them. htmx mustn't
    add a button's parameter to a fragment's URL. A property tree's `usages` (`browl.property_usages.PropertyUsages`)
    are its nodes' usage counts and, as `--most-usages`, the hierarchy's most, or why there are none, which a note says. #}
 <div class="tree-page">
   <div class="tree-head">
     <h1 id="tree-name">{{ name }}</h1>
-    {% if most %}
-    <label class="tree-bars-switch switch"><input type="checkbox" role="switch" id="tree-bars" autocomplete="off">
-      Bars</label>
-    <fieldset class="segmented tree-bars-scale">
-      <legend class="visually-hidden">Bars' scale</legend>
-      <label title="Linear scale: bars in proportion to the counts"><input type="radio" name="tree-bars-scale"
-        value="linear" class="visually-hidden" autocomplete="off" checked>Linear</label>
-      <label title="Log scale: compares counts across a wide range"><input type="radio" name="tree-bars-scale"
-        value="log" class="visually-hidden" autocomplete="off">Log</label>
-    </fieldset>
+    {% if tree.page.total and (most or usages) %}
+    <div class="tree-bars-controls">
+      <fieldset class="tree-bars-box">
+        <legend>Bars</legend>
+        {% if most %}{{ chip("descendants", "Descendants") }}{% endif %}
+        {% if usages %}{{ chip("usages", "Usages", described_by="tree-bars-note") }}{% endif %}
+        <fieldset class="segmented tree-bars-scale">
+          <legend class="visually-hidden">Bars' scale</legend>
+          <label title="Linear scale: bars in proportion to the counts"><input type="radio" name="tree-bars-scale"
+            value="linear" class="visually-hidden" autocomplete="off" checked>Linear</label>
+          <label title="Log scale: compares counts across a wide range"><input type="radio" name="tree-bars-scale"
+            value="log" class="visually-hidden" autocomplete="off">Log</label>
+        </fieldset>
+      </fieldset>
+      {# Always there, so that the note is read out as it shows #}
+      <div id="tree-bars-note" role="status">{{ usages_note(usages) }}</div>
+    </div>
     {% endif %}
   </div>
   {% if tree.page.total %}
-  {{ usages_note(usages) }}
   <form id="{{ tree_form_id }}" action="{{ form.action }}" autocomplete="off">
     {%- for name, value in form.inputs %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor -%}
   </form>
@@ -38,7 +51,7 @@
       {%- for name, value in script_data.items() if value is not none %} data-{{ name }}="{{ value }}"{% endfor %}>
       {{- tree_items(tree, usages) }}
     </ul>
-    {% if most %}
+    {% if columns %}
     <div class="tree-bars-rail"><div class="tree-bars-handle" role="separator" aria-orientation="vertical"
       aria-label="Bars' position" title="Drag to move the bars; double-click to put them back"></div></div>
     {% endif %}

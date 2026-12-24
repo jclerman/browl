@@ -987,12 +987,22 @@ async def tree_page(request: Request, slug: str) -> Response:
             templates.TemplateResponse, request, "tree_fragment.html", context, headers=PANEL_HEADERS
         )
     headers = PANEL_HEADERS if request.url.query else None  # the tree as it opens is at the plain URL
+    # The statistics whose bars it has a column for, in order (§2.9 "Bars")
+    columns = [
+        name
+        for name, has in (
+            ("descendants", most > 0),
+            ("usages", usages is not None and usages.state == "ready" and shown.page.total > 0),
+        )
+        if has
+    ]
     context = {
         "name": tree.label,
         "tree": shown,
         "form": builder.form(),
         "most": most,
         "usages": usages,
+        "columns": columns,
         "script_data": _script_data(builder),
     }
     return await asyncio.to_thread(templates.TemplateResponse, request, "tree.html", context, headers=headers)

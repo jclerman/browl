@@ -298,7 +298,7 @@ def test_flat_tree_no_bars(client: TestClient) -> None:
     """Check that a tree whose nodes have no children, and so no counts, has no bars' switch or handle."""
     for slug, shown in (("classes", True), ("annotation-properties", False), ("data-properties", False)):
         page = client.get(f"/_browl/tree/{slug}").text
-        for part in ('id="tree-bars"', "tree-bars-handle"):
+        for part in ('id="tree-bars-descendants"', "tree-bars-handle"):
             assert (part in page) == shown, (slug, part)
 
 

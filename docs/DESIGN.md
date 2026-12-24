@@ -2861,53 +2861,66 @@ too (P-38), and the JSON API's (P-33).
   - **Groups:** a node of equivalent properties, which today only a cycle of sub-properties makes (2.5), shows its
     members' sum, spelled out as "13 usages across 2 equivalent properties". A punned IRI's count is the IRI's, as its
     Usage tab's is.
-  - **Off by default:** they're always in the page, but the stylesheet hides them, unless `browl.treeUsages` is "true",
-    which `static/tree-usages.js` sets on `<html>` (`data-tree-usages`) before the page is first drawn, on every page,
-    as the hash-IRI script moves entity pages into others. A node's item is described by its usage cell, which isn't
-    itself hidden, only what's in it: an element that's hidden itself is still read where another names it as its
-    description.
+  - **Off by default:** a tree page's "Usages" chip turns them on, there on their bars (Bars, below), and in the
+    hierarchy column, which has no control of its own, as text. They're always in the page, but the stylesheet hides
+    them, unless `browl.treeUsages` is "true", which `static/tree-usages.js` sets on `<html>` (`data-tree-usages`)
+    before the page is first drawn, on every page, as the hash-IRI script moves entity pages into others. A node's item
+    is described by its usage cell, which isn't itself hidden, only what's in it: an element that's hidden itself is
+    still read where another names it as its description.
   - **Data** (`browl.property_usages`): one read of the usage table for all of a page's or fragment's nodes, once
     they're chosen, by their members' first `entity.id`s, read from the derived database. A tree page reads the whole
-    hierarchy's, so it has the most of any node (`--most-usages`), which the bars will need. On a stand-in with 500,000
+    hierarchy's, so it has the most of any node (`--most-usages`), which the bars need. On a stand-in with 500,000
     entities, the two reads took 0.5 ms for 300 properties (Uberon has 292 object properties), 6 ms for 3,000, and 94 ms
     for 50,000. The JSON API doesn't have the counts.
   - **Not ready:** nothing else waits for them, or fails with them. Without the usage table, or if it can't be read for
     any reason, or within a second, the page is as it would be without them, and they're never counted in Fuseki
-    instead. While they're turned on, a note says "Usage counts are being prepared. Reload to see them.", above the
-    tree, or below its box in the hierarchy column; or if the build or the read failed, "Usage counts can't be shown
-    just now." The link is a reload, which keeps one's place, unlike a link to the same address; nothing polls.
-- **Bars** (#291), on tree pages only, as the hierarchy column is too narrow: a switch, "Bars", beside the title, off by
-  default, moves each descendant count onto a bar, so it's plain what the bars show; the children's stays by the name. A
-  tree with no counts, such as a flat list of annotation properties, has no switch.
+    instead. While they're turned on, a note says "Usage counts are being prepared. Reload to see them.", directly under
+    the "Bars" box, in the title's line, so it's in view wherever the page is scrolled when the chip is turned on, or
+    below the tree's box in the hierarchy column; or if the build or the read failed, "Usage counts can't be shown just
+    now." The link is a reload, which keeps one's place, unlike a link to the same address; nothing polls.
+- **Bars** (#291, P-74), on tree pages only, as the hierarchy column is too narrow: a box beside the title, "Bars" set
+  into its border, has a chip for each statistic, **Descendants** and **Usages**, off by default, each of which moves
+  its counts onto bars, so it's plain what the bars show; the children's stays by the name. With Descendants off, its
+  counts are beside the names too; with Usages off, its counts aren't shown.
+  - **Chips:** checkboxes. One that's on is filled with its bars' color, and has a check mark; off, it has a small
+    square of the color instead, as wide, so nothing moves, and the state doesn't depend on color. A class tree has only
+    Descendants, a flat list of properties only Usages, and a tree with neither, such as a flat list of classes, no box.
+    Usages is there, and works, while the counts aren't ready, as its note shows only while it's on, and describes it;
+    the tree then has no column for them, and stays as it was.
+  - **Columns:** each statistic has its own, the descendants' first, each on its own scale. Both on, they're narrower,
+    at most `9rem` each (20% of a narrow window, but at least `5rem`), `0.75rem` apart. The page's script element names
+    the statistics it has columns for (`browl.trees`), of which `static/tree-bars.js` sets those that are on on `<html>`
+    (`data-tree-columns`). The columns share their rules and script; only their color, place and scale differ.
   - **Length:** the count's share of the most in the whole hierarchy, of `12rem` (in a narrow window, 30% of its width,
-    but at least `7rem`), and at least 2px. A choice beside the switch, shown with the bars, sets the scale: linear, the
-    default, shows true proportions, so where most of the ontology is; log, `log(count + 1)`'s share of the most's,
-    compares counts across a wide range, as nearly all but the largest are slivers on the linear one. A square root,
-    between them, was dropped: with both, there's no need for a compromise that's harder to read. The most is always a
-    root's, as a node's parent has more descendants than it does, so it's read from the roots alone
-    (`browl.hierarchy.most_descendants`), with nothing stored for it. The tree's list gives it to the stylesheet
-    (`--most`), and each node its own count (`--count`), so the nodes that fragments add are on the same scale with no
-    script.
-  - **Place:** all start at the same place, whatever their depth: just far enough past the longest name, with its number
-    of children, in the first two levels, for neither to fade (below), but at most `25rem`. `static/tree-bars.js`
-    measures it as the tree is parsed, or when the bars are first shown, reading those rows once; opening nodes doesn't
-    move it. A handle just left of the bars, a `separator`, moves them, by dragging or the arrow keys, from `5rem` to
-    where the longest bar just fits in the window, which the stylesheet keeps to as the window narrows. A double click
-    puts them back. Its line is always drawn, so it can be found, but faint until it's pointed at, dragged or focused.
-    It gives way to a toggle it crosses, which takes its own clicks and taps, and a swipe up or down that starts on it
-    scrolls the page. The bars, their counts and the handle stay put as the page scrolls sideways (Wide trees, below).
-  - **Overlap:** a name, or its number of children, that reaches near its bar fades out gradually over the `2rem` before
-    it, and wholly by its start. So neither blurs the count, and a number that's cut short looks cut, rather than
+    but at least `7rem`), and at least 2px. A choice in the box, shown while a chip is on, sets both columns' scale:
+    linear, the default, shows true proportions, so where most of the ontology is; log, `log(count + 1)`'s share of the
+    most's, compares counts across a wide range, as nearly all but the largest are slivers on the linear one. A square
+    root, between them, was dropped: with both, there's no need for a compromise that's harder to read. The most is
+    always a root's, as a node's parent has more descendants than it does, so it's read from the roots alone
+    (`browl.hierarchy.most_descendants`), with nothing stored for it; usage counts have no such order, so all are read
+    (above). The tree's list gives them to the stylesheet (`--most`, `--most-usages`), and each node its own counts
+    (`--count`, on each), so the nodes that fragments add are on the same scale with no script.
+  - **Place:** all start at the same place, whatever their depth: just far enough past the longest name, with the counts
+    beside it, in the first two levels, for neither to fade (below), but at most `25rem`. `static/tree-bars.js` measures
+    it as the tree is parsed, or when the bars are first shown, reading those rows once; opening nodes doesn't move it.
+    A handle just left of the bars, a `separator`, moves both columns together, by dragging or the arrow keys, from
+    `5rem` to where the longest bars just fit in the window, which the stylesheet keeps to as the window narrows. A
+    double click puts them back. Its line is always drawn, so it can be found, but faint until it's pointed at, dragged
+    or focused. It gives way to a toggle it crosses, which takes its own clicks and taps, and a swipe up or down that
+    starts on it scrolls the page. The bars, their counts and the handle stay put as the page scrolls sideways (Wide
+    trees, below).
+  - **Overlap:** a name, or a count beside it, that reaches near its row's first bar fades out gradually over the `2rem`
+    before it, and wholly by its start. So neither blurs the count, and a number that's cut short looks cut, rather than
     smaller. The row's own surface fades in over them, which shows nothing where no text reaches, and moves with the
     bars. While a name or number is pointed at, or the name focused, the fade gives way, and if it reaches the bar, so
-    do the bar and count, and it shows whole. A deep node's toggle and lines go under the bars too, never over the
-    counts, and a leaf's row, though it has no bar, fades at the same place, so the bars have a clear column of their
-    own. A tap on a name or toggle hidden under the bars only shows it; the next one acts.
-  - **Color:** `--tree-bar`, pale in the light theme, deep and saturated in the dark one, so the count, still muted,
-    meets WCAG AA on it.
-  - The switch, the scale and the place are remembered (`browl.treeBars`, `browl.treeBarsScale`, `browl.treeBarsStart`),
-    and set on `<html>` before the page is first drawn. Printed, and without JS, there are no bars, and the counts are
-    beside the names. Forced colors outline the bars.
+    do the row's bars and their counts, and it shows whole. A deep node's toggle and lines go under the bars too, never
+    over the counts, and a leaf's row, though it has no bar, fades at the same place, so the bars have a clear column of
+    their own. A tap on a name or toggle hidden under the bars only shows it; the next one acts.
+  - **Color:** blue for descendants and amber for usages, pale in the light theme and deep in the dark one, so that the
+    counts on them, a gray a little stronger than the muted one beside names (`--tree-bar-count`), meet WCAG AA.
+  - The chips, the scale and the place are remembered (`browl.treeBars`, `browl.treeUsages`, `browl.treeBarsScale`,
+    `browl.treeBarsStart`), and set on `<html>` before the page is first drawn. Printed, and without JS, there are no
+    bars, and the counts are beside the names. Forced colors outline the bars.
 - **Wide trees** (#291): on a tree page, names never wrap or get cut short: the tree, and its card, are as wide as the
   longest row shown, and the page itself scrolls sideways, not a box around the tree, so the scrollbar is at the
   window's foot, however long the tree. The navigation bar stays put both ways, and so does the title's line below it,
@@ -2916,9 +2929,9 @@ too (P-38), and the JSON API's (P-33).
   starts to fade before them to the window's right edge, so it scrolls just until the end of the longest row, with its
   number of children, is clear of them. If no row reaches that far, it doesn't scroll. The page's width follows from the
   rows shown and the bars' place, so it follows nodes opening and closing, rows loaded, and the handle.
-  - It's CSS alone, `position: sticky`: the body is as wide as the tree, what's pinned is as wide as the root element
-    (a size container, so `100cqw`, which leaves out the scrollbar), and each row's count sticks along a rail as wide as
-    the tree.
+  - It's CSS alone, `position: sticky`: the body is as wide as the tree, what's pinned is as wide as the root element (a
+    size container, so `100cqw`, which leaves out the scrollbar), and each row's count on a bar sticks along a rail as
+    wide as the tree.
   - Each count that sticks slows scrolling, WebKit's most, so `static/tree-bars.js` marks the rows more than half a
     window out of view (`data-far`, from an `IntersectionObserver`), whose bars the stylesheet leaves out. Their rows'
     sizes don't depend on them, so the page's don't change. After a jump further than that, the bars come a frame late.

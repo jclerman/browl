@@ -7,9 +7,9 @@
 {{ "{:,}".format(count) }} {{ one if count == 1 else many }}
 {%- endmacro %}
 
-{# The inner span is what a tree page pins to the window, with its bar (`browl.css`). #}
+{# The inner span is what a tree page pins to the window, with its bar (`browl.css`), along the outer one, its rail. #}
 {% macro counts_line(children, descendants) -%}
-<span class="tree-children">{{ children }}</span> <span class="tree-dot">·</span> <span class="tree-descendants">
+<span class="tree-children">{{ children }}</span> <span class="tree-dot">·</span> <span class="tree-rail tree-descendants">
   {#- #}<span>{{ descendants }}</span></span>
 {%- endmacro %}
 
@@ -27,21 +27,22 @@
   </span></span>
 {%- endmacro %}
 
-{# A property node's usages (DESIGN.md §2.9 "Usage counts"), as its counts are, abbreviated and in full; an empty cell if
-   it has none. `browl.css` hides what's in the cell unless they're turned on, but not the cell, which describes the
+{# A property node's usages (DESIGN.md §2.9 "Usage counts"), as its counts are, abbreviated and in full, each on a rail;
+   an empty cell, but for an empty rail, if it has none. `browl.css` hides what's in the cell unless they're turned on, but not the cell, which describes the
    node's item: hidden itself, it would be read all the same. #}
 {% macro usage_count(node, usages, id) -%}
 {%- set found = usages.nodes.get(node.id) -%}
 {%- if found -%}
 {%- set dot %}{% if node.children %}<span class="tree-dot">· </span>{% endif %}{% endset -%}
-<span class="tree-counts tree-usages" id="{{ id }}">
-  {#- #}<span class="tree-short" aria-hidden="true">{{ dot }}{{ counted(found.count, "use", "uses") }}</span>
-  {#- #}<span class="tree-full">{{ dot }}{{ counted(found.count, "usage", "usages") }}
+<span class="tree-counts tree-usages" id="{{ id }}" style="--count: {{ found.count }}">
+  {#- #}<span class="tree-short" aria-hidden="true">{{ dot }}<span class="tree-rail tree-used">
+  {#- #}<span>{{ counted(found.count, "use", "uses") }}</span></span></span>
+  {#- #}<span class="tree-full">{{ dot }}<span class="tree-rail tree-used"><span>{{ counted(found.count, "usage", "usages") }}
   {%- if found.properties > 1 %} across {{ "{:,}".format(found.properties) }} equivalent properties{% endif %}
   {%- if found.property_axioms %} (not counting {{ counted(found.property_axioms, "property axiom", "property axioms") }})
-  {%- endif %}</span></span>
+  {%- endif %}</span></span></span></span>
 {%- else -%}
-<span class="tree-counts tree-usages"></span>
+<span class="tree-counts tree-usages"><span class="tree-rail tree-used"><span></span></span></span>
 {%- endif -%}
 {%- endmacro %}
 
@@ -128,7 +129,7 @@
      {%- if has_usages %}{{ " " if node.children }}{{ shown.id }}-u{% endif %}"{% endif %}>
   {%- if shown.target %}<span id="{{ shown_id }}">{{ node_label(node) }}</span>{% else %}{{ node_label(node) }}{% endif %}</a>
   {%- if node.children %}{{ counts(node, shown.id ~ "-n") }}
-  {%- else %}<span class="tree-descendants"><span></span></span>{% endif -%}{# with no count, its name still fades #}
+  {%- else %}<span class="tree-rail tree-descendants"><span></span></span>{% endif -%}{# with no count, its name still fades #}
   {%- if usages and usages.state == "ready" %}{{ usage_count(node, usages, shown.id ~ "-u") }}{% endif %}
   </span>
   {%- if node.children or is_open %}
