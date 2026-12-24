@@ -2716,10 +2716,10 @@ a.pager-arrow:focus-visible,
 .tree-bars-box {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
+  gap: var(--sp-1);
   align-items: center;
   margin: 0;
-  padding: 0 var(--sp-2) 0.375rem;
+  padding: 0 var(--sp-2) var(--sp-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   min-inline-size: 0;
@@ -2729,7 +2729,7 @@ a.pager-arrow:focus-visible,
 
 .tree-bars-box > legend {
   margin-left: 0.15rem;
-  padding: 0 0.3rem;
+  padding: 0 var(--sp-1);
   font-size: var(--text-xs);
   line-height: var(--legend-height);
 }
@@ -2742,7 +2742,7 @@ a.pager-arrow:focus-visible,
   align-items: center;
   box-sizing: border-box;
   height: var(--chip-height);
-  padding: 0 0.55rem;
+  padding: 0 var(--sp-2);
   border: 1px solid var(--border);
   border-radius: 999px;
   cursor: pointer;
