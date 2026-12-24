@@ -786,7 +786,8 @@ def test_roots_fragment(client: TestClient) -> None:
 def test_most_shown(client: TestClient, monkeypatch: pytest.MonkeyPatch, limit: str) -> None:
     """Check that past `MAX_SHOWN` or `MAX_CHILDREN_READ`, open nodes show closed (S1, C3), but for a node opened.
 
-    It has room before the others, so its toggle works. With no room left, the form keeps the page's place.
+    It has twice the room, so its toggle works, and the others stay as they are (F2). With no room left, the form keeps
+    the page's place.
     """
     params = [*opened("Top", "Left", "Right"), ("place", "t-0")]
     monkeypatch.setattr(browl.trees, limit, 5)  # the roots and Top's children make 5, read from 5
@@ -797,8 +798,23 @@ def test_most_shown(client: TestClient, monkeypatch: pytest.MonkeyPatch, limit: 
     found = tree(client, params)
     assert found.inputs == [*opened("Top", "Left"), ("place", "t-0")]
     after = tree(client, query(found.item("Right").toggle or ""))
-    assert after.inputs == opened("Top", "Right")
-    assert after.item("Bottom").id == "t-1-2-0"
+    assert after.inputs == [*opened("Top", "Left", "Right"), ("place", "t-0")]
+    assert open_ids(after) == ["t-1", "t-1-1", "t-1-2"]
+
+
+def test_open_past_most_shown(nested: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that, without JS, opening a node with no room keeps the shown entity, its mark and its place (F2)."""
+    monkeypatch.setattr(browl.trees, "MAX_SHOWN", 61)  # the lists down to the entity's: 21 roots, and 20 in each other
+    found = tree(nested, show("m515"))
+    page = nested.get(found.item("z").toggle or "").text
+    assert MARKED.findall(page) == ["t-510-505-515", "t-520-0"]  # `z` has it too
+    assert re.findall(r'id="([^"]+)"[^>]*><span id="shown">', page) == ["t-510-505-515"]
+    after = Tree(page)
+    assert after.item("z").expanded == "true"
+    others = [(item.id, item.text) for item in after.items if not (item.id or "").startswith("t-520-")]
+    assert others == [(item.id, item.text) for item in found.items]
+    monkeypatch.setattr(browl.trees, "MAX_SHOWN", 30)  # twice as many are fewer than are shown
+    assert tree(nested, query(found.item("z").toggle or "")).item("z").expanded == "false"
 
 
 @pytest.mark.parametrize(
@@ -1204,10 +1220,7 @@ def test_place_near_most_shown(app: FastAPI) -> None:
     """Check that near `MAX_SHOWN`, a place costs no open nodes, and the form keeps it (F1)."""
     names = WIDE_ROOTS[: 3 * (FULL_OPEN + 1) : 3]  # one too many
     with loaded(app, full_stage()) as client:
-        found = tree(client, opened(*names))
-        assert len(open_ids(found)) == FULL_OPEN
-        last = f"{WIDE_ROOTS.index(names[-1])}"
-        for place in ("t-120-30", f"t-{last}-30"):
+        for place in ("t-0", "t-120-30", f"t-{WIDE_ROOTS.index(names[-1])}-30"):
             at = tree(client, [*opened(*names), ("place", place)])
             assert len(open_ids(at)) == FULL_OPEN
             assert len(level(at, 0)) == len(WIDE_ROOTS)

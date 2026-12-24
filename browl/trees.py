@@ -467,11 +467,10 @@ class _Builder:
         page_path: The tree page's path, from the app's root.
         query: What the URL asks for.
         open_ids: The nodes the URL opens, by id.
-        opening: The node a button opens, by id, which has room before others (`page`); None for none.
+        opening: The node a button opens, and those above it, by id, which have twice the room of others; none if none.
         shown: How many nodes have been shown so far.
         read: How many children, or roots, the reads so far have sorted (`MAX_CHILDREN_READ`).
         opened: The IRIs of the nodes shown open, by id, in tree order.
-        refused: The element id of the node a button opens, where it was first shown closed, for want of room.
         column: Whether the nodes are the hierarchy column's (`is_column_id`), whose links name no open nodes.
         current: In the hierarchy column, the node of the page's entity, shown open and marked.
         defaults: The nodes open by default (`open_by_default`), which the page's form doesn't name.
@@ -491,11 +490,10 @@ class _Builder:
     page_path: str
     query: _Query
     open_ids: set[int]
-    opening: int | None = None
+    opening: frozenset[int] = frozenset()
     shown: int = 0
     read: int = 0
     opened: dict[int, str] = field(default_factory=dict)
-    refused: str | None = None
     column: bool = False
     current: int | None = None
     defaults: frozenset[int] = frozenset()
@@ -509,24 +507,14 @@ class _Builder:
     _pages: dict[tuple[int | None, int, int], ChildPage] = field(default_factory=dict)
 
     def page(self, places: Sequence[str]) -> ShownList:
-        """Return the roots as shown, the open nodes among them opened, with some places among them, the last first.
-
-        If the node a button opens has no room (`_has_room`), they're laid out again, around it instead.
-        """
+        """Return the roots as shown, the open nodes among them opened, with some places among them, the last first."""
         followed = [self.follow(place) for place in reversed(places)]
         if self.entity is not None:
             self.follow(self.entity)
         shown = self.build(None, ROOT_ID)
-        if self.refused is None or self.opening in self.opened:
-            # With no room left, a place is kept too, so that its lists go on having room before others.
-            self.places = [place for place, needed in reversed(followed) if needed or not self._has_room()]
-            return shown
-        at = f"{self.refused}-0"
-        self.shown, self.read, self.refused = 0, 0, None
-        self.path, self.opened, self._pages = {}, {}, {}  # read again, to count what this layout reads alone
-        self.marked, self.target = [], None
-        self.follow(at)
-        return self.build(None, ROOT_ID)
+        # With no room left, a place is kept too, so that its lists go on having room before others.
+        self.places = [place for place, needed in reversed(followed) if needed or not self._has_room()]
+        return shown
 
     def build(self, parent: TreeNode | None, parent_id: str, part: tuple[int, int] | None = None) -> ShownList:
         """Return some of a node's children, or of the roots, as shown, with the open nodes among them opened.
@@ -661,18 +649,19 @@ class _Builder:
             if marked:
                 self.marked.append(element_id)
             children = None
-            if node.children and node.id in self.open_ids:
-                if element_id in self.path or self._has_room():
-                    self.opened.setdefault(node.id, node.link.iri)
-                    children = self._lay_out(node, element_id)
-                elif node.id == self.opening and self.refused is None:
-                    self.refused = element_id
+            is_open = node.children > 0 and node.id in self.open_ids
+            if is_open and (element_id in self.path or self._has_room(2 if node.id in self.opening else 1)):
+                self.opened.setdefault(node.id, node.link.iri)
+                children = self._lay_out(node, element_id)
             nodes.append(ShownNode(node, element_id, None, None, children, marked=marked))
         return ShownList(page, nodes, step=self.step(parent_id))
 
-    def _has_room(self) -> bool:
-        """Return whether the page has room for another open node's children (`MAX_SHOWN`, `MAX_CHILDREN_READ`)."""
-        return self.shown < MAX_SHOWN and self.read < MAX_CHILDREN_READ
+    def _has_room(self, times: int = 1) -> bool:
+        """Return whether the page has room for another open node's children, given how many times the limits it has.
+
+        The limits are `MAX_SHOWN` and `MAX_CHILDREN_READ`.
+        """
+        return self.shown < times * MAX_SHOWN and self.read < times * MAX_CHILDREN_READ
 
     def _linked(self, shown: ShownList, parent: TreeNode | None, parent_id: str) -> ShownList:
         """Return a page of nodes laid out, with their links and buttons, and those to the pages before and after it.
@@ -954,9 +943,9 @@ async def tree_page(request: Request, slug: str) -> Response:
                 return None
         named = list(dict.fromkeys(ids[iri] for iri in query.open if iri in ids))
         opening = None if query.opening is None else ids.get(query.opening)
+        leading = frozenset() if opening is None else frozenset(read_ancestors(connection, hierarchy, opening))
         if opening is not None and len(named) > MAX_OPEN:  # in place of the last that isn't above it, if there's one
-            above_it = read_ancestors(connection, hierarchy, opening)
-            named.remove(next((node for node in reversed(named) if node not in above_it), opening))
+            named.remove(next((node for node in reversed(named) if node not in leading), opening))
         show = None if query.show is None else ids.get(query.show)
         show_iri = None if show is None else query.show
         column = query.at is not None and is_column_id(query.at)
@@ -973,7 +962,7 @@ async def tree_page(request: Request, slug: str) -> Response:
             page_path,
             query,
             opens,
-            opening,
+            leading,
             column=column,
             current=current,
             defaults=defaults,
