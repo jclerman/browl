@@ -97,7 +97,7 @@ User's. Each one is marked **v1** or **Later**.
 | **U-39** · Where a reasoner ran, inferred parents and axioms are marked as inferred, on entity pages, in the Usage tab and in the trees. | Later |
 | **U-40** · An inferred parent or axiom has a "Why?" link that shows its explanation: the asserted axioms that entail it, in Manchester syntax. | Later |
 | **U-41** · Each class page can list similar classes, ranked by similarity computed from the ontology's structure (graph embeddings of its axioms and hierarchies), at least as an option alongside any similarity from label text. | Later |
-| **U-42** · The main content of the pages is also available as JSON from a read-only API: an entity's header, annotations, logical axioms, direct parents and children, and Usage, plus search and the ontology's metadata. It returns the same data the pages show, from the same functions (see [2.13](#213-url-space-for-the-services-own-pages)). It also lists every entity, or those of one or more types, by name, to the end, optionally only those whose name has a word that starts with some text, or by deprecation, with the exact number in the list; no page shows these lists. _(P-60)_ | v1 |
+| **U-42** · The main content of the pages is also available as JSON from a read-only API: an entity's header, annotations, logical axioms, direct parents and children, and Usage, plus search and the ontology's metadata. It returns the same data the pages show, from the same functions (see [2.13](#213-url-space-for-the-services-own-pages)). It also lists every entity, or those of one or more types, by name, to the end, optionally only those whose name has a word that starts with some text, or by deprecation, with the exact number in the list; no page shows these lists. _(P-60)_ It lists the properties search covers too. _(P-82)_ | v1 |
 | **U-59** · An API user can call every read-only route of the API (U-42), but no admin route. They sign in with Google, and create and revoke their own API tokens, which are read-only. _(P-72)_ | v1 |
 | **U-56** · The hierarchy trees and the hierarchy column can hide deprecated entities (U-46), at a visitor's choice. _(P-39 left it Later)_ | Later |
 | **U-57** · Search can be filtered by deprecation (U-46): only current entities, or only deprecated ones. The search index holds the flag in its keys (2.6, rule 8), so the filter needs no join. _(P-39's review)_ | Later |
@@ -3856,6 +3856,7 @@ such as relation trees (U-38) changing what parents and children mean.
 | `api/v1/entities` | One page of the list of every entity, or with `type=`, `q=` and `deprecated=`, of some of them (P-60), below | API |
 | `api/v1/classes`, `api/v1/object-properties`, `api/v1/data-properties`, `api/v1/annotation-properties`, `api/v1/datatypes`, `api/v1/individuals` | The same as `api/v1/entities`, with the type fixed (P-60) | API |
 | `api/v1/search?q=…` | One page of search results (U-10), below | API |
+| `api/v1/search/properties` | The properties `property=` accepts in the served ontology (P-82), below | API |
 | `GET api/v1/users` | The users who aren't admins, by email address (P-73) | Admin |
 | `POST api/v1/users` | The user added (201), from the body's `email` | Admin |
 | `DELETE api/v1/users?email=…` | Nothing (204): removes the user, and deletes their tokens | Admin |
@@ -3924,6 +3925,12 @@ Settled in P-33:
   entity, the value matched, the property it matched through (IRI and display name, e.g. `rdfs:label`, exact synonym;
   none for a CURIE or IRI), what it matched by (`matched_by`: `value`, `curie` or `iri`) and whether the match is
   exact. No autocomplete route.
+- **Searchable properties** _(P-82)_. `search/properties` lists the properties `property=` accepts: those the Advanced
+  search page offers, in its order, from the same function (`browl.search_page.property_choices`), which `search` checks
+  `property=` against. Each has its IRI, its name as in search's results, whether it's searched by default, and its
+  own and its sub-properties' value counts. A property searched by default but without values, its own or its
+  sub-properties', isn't listed, and nor is a prose one, until P-46. It's a plain list, as an ontology has few. They
+  depend on the ontology, so they're data, and stay out of `openapi.json`, which is the same for every ontology.
 - **Access.** The routes marked API require an API token (`Authorization: Bearer …`) or the session cookie of
   a user, admin or not (for Swagger UI's "Try it out" on the same site); a token is valid while it's unrevoked and its
   owner, unless it's a service token, has a role ([2.11](#211-authentication-and-admins)). Without either, 401 with a
@@ -4190,6 +4197,7 @@ go into this document.
 | P-52 | Search by CURIE or IRI: an exact one finds its entity first, a partial CURIE completes; submitting one that names one entity opens its page; an index on `entity.curie` (shared with P-40), measured on NCBITaxon against N-2 (2.6; [P-52 findings](../research/P-52/README.md)) | U-21 | P-11, P-19, P-20 | Done | [#244](https://github.com/jclerman/browl/issues/244) |
 | P-33 | JSON API over the pages' data: routes under `api/v1/` returning the models the pages render, and API tokens (2.8, 2.11, 2.13) | U-42 | P-16, P-17, P-18, P-19, P-27, P-38, P-47, P-48, P-49 | Done | [#76](https://github.com/jclerman/browl/issues/76) |
 | P-60 | List entities through the JSON API, all or by type, by name to the end, with an optional text that a word of the name starts with, a deprecation filter and exact totals; a route for each OWL entity type, declared datatypes among them; an FTS5 index of the entities in name order (2.5, 2.13) | U-42 | P-33, P-39, P-41, P-48, P-51 | Done | [#287](https://github.com/jclerman/browl/issues/287) |
+| P-82 | An API route that lists the properties search covers in the served ontology, with their value counts and which are searched by default (2.13) | U-42 | P-33, P-42 | Done | [#372](https://github.com/jclerman/browl/issues/372) |
 | P-21 | Page cache keyed by generation | O-10, N-3 | P-16 | Done | [#40](https://github.com/jclerman/browl/issues/40) |
 | P-22 | Google sign-in, admin-route protection, dev no-auth mode (cancelling a job: P-36) | A-1, O-6, O-7 | P-6 | Done | [#17](https://github.com/jclerman/browl/issues/17) |
 | P-23 | Admin list management page and persistence | A-7 | P-22 | Done | [#19](https://github.com/jclerman/browl/issues/19) |

@@ -4950,6 +4950,48 @@
         "title": "SearchResult",
         "type": "object"
       },
+      "SearchableProperty": {
+        "description": "A property whose values `search` can search.",
+        "properties": {
+          "by_default": {
+            "description": "Whether `search` searches it when no `property=` is given.",
+            "title": "By Default",
+            "type": "boolean"
+          },
+          "iri": {
+            "description": "Its IRI, which `search` takes as `property=`.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "title": "Iri",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its label, as `search` names it in its results.",
+            "title": "Name",
+            "type": "string"
+          },
+          "sub_values": {
+            "description": "How many values its sub-properties have, at any depth. Searching it searches those too, unless `values=direct`.",
+            "minimum": 0.0,
+            "title": "Sub Values",
+            "type": "integer"
+          },
+          "values": {
+            "description": "How many values it has itself.",
+            "minimum": 0.0,
+            "title": "Values",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "iri",
+          "name",
+          "by_default",
+          "values",
+          "sub_values"
+        ],
+        "title": "SearchableProperty",
+        "type": "object"
+      },
       "Section": {
         "description": "A section of an entity's frame, as the API spells it.",
         "enum": [
@@ -7250,7 +7292,7 @@
             }
           },
           {
-            "description": "The properties to search, by IRI; those the web search does if none.",
+            "description": "The properties to search, by IRI, from those that `search/properties` lists. If none is given, those it marks `by_default` are searched.",
             "in": "query",
             "name": "property",
             "required": false,
@@ -7267,7 +7309,7 @@
                   "type": "null"
                 }
               ],
-              "description": "The properties to search, by IRI; those the web search does if none.",
+              "description": "The properties to search, by IRI, from those that `search/properties` lists. If none is given, those it marks `by_default` are searched.",
               "title": "Property"
             }
           },
@@ -7359,6 +7401,37 @@
           }
         ],
         "summary": "Search",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    },
+    "/_browl/api/v1/search/properties": {
+      "get": {
+        "description": "Return the properties that `search` can search in this ontology: the only ones its `property=` accepts.\n\nThey're the annotation properties with short values, such as names, synonyms and IDs, in the order the Advanced\nsearch page lists them. Those with long text, such as definitions and comments, can't be searched, so they aren't\nlisted. Neither are those with no values, unless their sub-properties have some.",
+        "operationId": "searchable_properties__browl_api_v1_search_properties_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SearchableProperty"
+                  },
+                  "title": "Response Searchable Properties  Browl Api V1 Search Properties Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Searchable Properties",
         "tags": [
           "Ontology"
         ]

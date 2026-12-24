@@ -62,6 +62,7 @@ from browl.api_models import (
     PageCacheStats,
     Parents,
     PropertyRef,
+    SearchableProperty,
     SearchPage,
     SearchResult,
     UsageGroup,
@@ -129,7 +130,7 @@ from browl.render import Renderer
 from browl.routes import router_path
 from browl.search import MAX_COUNT, MAX_LIMIT, MAX_OFFSET, SearchBackend, SearchQuery, encodable
 from browl.search_page import PAGE_SIZE as SEARCH_PAGE
-from browl.search_page import property_choices
+from browl.search_page import PropertyChoice, property_choices
 from browl.settings import Settings
 from browl.swagger_ui import swagger_ui_html
 from browl.usage_tab import PAGE_USAGES, POLL_S, read_usage_tab
@@ -732,6 +733,13 @@ async def individual_types(request: Request, iri: IRIParam) -> IndividualTypes:
     return IndividualTypes(iri=iri, types=linked(types.iris, links), more=types.more)
 
 
+async def _searchable(request: Request, generation: int) -> list[PropertyChoice]:
+    """Return the properties `search` accepts, as the web search offers them, and in its order."""
+    names = name_properties(request.app.state.settings)
+    backend: SearchBackend = request.app.state.search
+    return property_choices(await backend.properties(generation, list(names)), names, ())
+
+
 @router.get("/search")
 async def search(
     request: Request,
@@ -750,7 +758,8 @@ async def search(
     property: Annotated[
         list[str] | None,
         Query(
-            description="The properties to search, by IRI; those the web search does if none.",
+            description="The properties to search, by IRI, from those that `search/properties` lists. If none is given,"
+            " those it marks `by_default` are searched.",
             max_length=MAX_SEARCH_PROPERTIES,
         ),
     ] = None,
@@ -790,8 +799,7 @@ async def search(
     state = await request.app.state.jobs.current()
     generation = ready_generation(state)
     backend: SearchBackend = request.app.state.search
-    choices = property_choices(await backend.properties(generation, list(names)), names, property or ())
-    labels = {choice.iri: choice.label for choice in choices}
+    labels = {choice.iri: choice.label for choice in await _searchable(request, generation)}
     if unknown := sorted(set(property or ()) - set(labels)):
         raise _bad(f"Search has no such property: {', '.join(unknown)}.")
     results = await backend.search(generation, query)
@@ -831,6 +839,27 @@ async def search(
         for found in results.common
     ]
     return SearchPage(page=page, page_size=page_size, total=count, total_exact=exact, items=items, common=common)
+
+
+@router.get("/search/properties")
+async def searchable_properties(request: Request) -> list[SearchableProperty]:
+    """Return the properties that `search` can search in this ontology: the only ones its `property=` accepts.
+
+    They're the annotation properties with short values, such as names, synonyms and IDs, in the order the Advanced
+    search page lists them. Those with long text, such as definitions and comments, can't be searched, so they aren't
+    listed. Neither are those with no values, unless their sub-properties have some.
+    """
+    generation = ready_generation(await request.app.state.jobs.current())
+    return [
+        SearchableProperty(
+            iri=choice.iri,
+            name=choice.label,
+            by_default=choice.by_default,
+            values=choice.values,
+            sub_values=choice.sub_values,
+        )
+        for choice in await _searchable(request, generation)
+    ]
 
 
 def _no_store(response: Response) -> None:

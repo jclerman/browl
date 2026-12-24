@@ -59,6 +59,7 @@ from browl.overview import ReadAxioms
 from browl.page_cache import MAX_CACHED_PAGE_BYTES
 from browl.pager import PageNotFoundError
 from browl.pages import CONTENT_SECURITY_POLICY, MAX_NAME_CHARS, RETRY_AFTER_S, TREES, cut_name
+from browl.precache.values import IAO, OBO_IN_OWL
 from browl.rdf import IRI, RDFS
 from browl.render import FailureKey
 from browl.search import MAX_OFFSET, CommonValue, SearchQuery, SearchResults
@@ -313,6 +314,7 @@ def test_openapi(client: TestClient) -> None:
                     "individuals",
                     "individual/types",
                     "search",
+                    "search/properties",
                     "caches",
                     "users",
                     "users/tokens",
@@ -515,7 +517,7 @@ def test_json_has_no_policy(client: TestClient) -> None:
 # Availability.
 
 
-@pytest.mark.parametrize("route", ["ontology", "entity?iri=x", "search?q=x", "nowhere"])
+@pytest.mark.parametrize("route", ["ontology", "entity?iri=x", "search?q=x", "search/properties", "nowhere"])
 def test_not_available(app: FastAPI, route: str) -> None:
     """Check that with no ontology loaded, the API answers 503 in JSON, without `Retry-After`."""
     with TestClient(app) as client:
@@ -1880,6 +1882,52 @@ def test_search_filters(client: TestClient) -> None:
     assert error(client, "search", 400, q="heart", type="object_property")[0]["loc"] == ["query", "type", 0]
     assert get(client, "search", q="heart", property=LABEL)["total"] == 1
     assert "no such property" in error(client, "search", 400, q="heart", property=ex("nope"))
+
+
+def test_search_properties(client: TestClient) -> None:
+    """Check that the route gives the searchable properties, name properties first, named as `search` names them."""
+    assert get(client, "search/properties") == [
+        {"iri": LABEL, "name": "rdfs:label", "by_default": True, "values": 3, "sub_values": 1},
+        {"iri": ex("short"), "name": ex("short"), "by_default": True, "values": 1, "sub_values": 0},
+    ]
+
+
+def test_search_properties_access(secured: TestClient, data_dir: Path) -> None:
+    """Check that the route needs the same access as `search`."""
+    assert secured.get(f"{API}/search/properties").status_code == 401
+    sign_in_as(secured, data_dir, SEED)
+    token = create(secured)
+    assert with_token(secured, token, "search/properties") == 200
+
+
+def test_search_accepts_properties_listed(client: TestClient, app: FastAPI) -> None:
+    """Check that `search` accepts exactly the properties listed, and by default searches those marked so.
+
+    The next ontology loaded has other properties, and the route gives those at once, but the schema stays the same.
+    """
+    schema = get(client, "openapi.json")
+    assert [each["iri"] for each in get(client, "search/properties")] == [LABEL, ex("short")]  # kept for this load
+    synonym, definition = IRI(f"{OBO_IN_OWL}hasExactSynonym"), IRI(f"{IAO}0000115")
+    source, empty = ex("source"), ex("empty")
+    values = [
+        (ex("Top"), synonym, "cor", None),
+        (ex("Top"), definition, "A hollow organ", None),  # prose
+        *[(ex(name), source, "atlas", None) for name in ("Top", "Left", "Right")],  # repeated, so not by default
+    ]
+    entities = [*ENTITIES, (source, ANNOTATION_PROPERTY), (empty, ANNOTATION_PROPERTY)]
+    stage = derived_stage(entities, ex("onto"), "Onto", names=NAMES, annotation_values=values)
+    app.state.jobs.register(JobStage.PRE_CACHING, stage)
+    client.call(app.state.jobs.start)
+    client.call(app.state.jobs.wait)
+
+    listed = {each["iri"]: each["by_default"] for each in get(client, "search/properties")}
+    assert listed == {synonym: True, source: False}  # not `LABEL`: searched by default, but it has no values
+    for iri, text in ((synonym, "cor"), (source, "atlas")):
+        assert get(client, "search", q=text, property=iri)["total"] > 0
+        assert (get(client, "search", q=text)["total"] > 0) == listed[iri]
+    for iri in (LABEL, definition, empty, ex("short")):
+        assert "no such property" in error(client, "search", 400, q="cor", property=iri)
+    assert get(client, "openapi.json") == schema
 
 
 def test_search_values_direct(client: TestClient) -> None:

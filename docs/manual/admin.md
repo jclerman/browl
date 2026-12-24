@@ -167,6 +167,11 @@ subject's axioms that use the entity, with how many usages it has. Search (`/_br
 matches unless asked for `match=all`, and says which property each result matched through, or that it matched by its
 CURIE or IRI (`matched_by`).
 
+To search only some properties, give each one's IRI as `property=`. `/_browl/api/v1/search/properties` lists those you
+can use with the ontology being served: the same ones as the Advanced search page offers, with how many values each has
+(`values`), and how many its sub-properties have (`sub_values`). Those marked `by_default` are the ones searched if you
+don't give any.
+
 To list entities rather than search for the best matches, use `/_browl/api/v1/entities`, or the route for one type:
 `classes`, `object-properties`, `data-properties`, `annotation-properties`, `datatypes` or `individuals`. They're in
 name order, up to 1,000 to a page (`page_size`, 100 if left out), and `total` is always the exact number in the whole

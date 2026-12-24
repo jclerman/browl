@@ -829,6 +829,23 @@ class PropertyRef(Documented, BaseModel):
     name: str
 
 
+class SearchableProperty(PropertyRef):
+    """A property whose values `search` can search.
+
+    Attributes:
+        iri: Its IRI, which `search` takes as `property=`.
+        name: Its label, as `search` names it in its results.
+        by_default: Whether `search` searches it when no `property=` is given.
+        values: How many values it has itself.
+        sub_values: How many values its sub-properties have, at any depth. Searching it searches those too, unless
+            `values=direct`.
+    """
+
+    by_default: bool
+    values: NonNegativeInt
+    sub_values: NonNegativeInt
+
+
 class SearchResult(LinkedEntity):
     """An entity a search found, with its best-matching value, or the CURIE or IRI it matched by.
 
