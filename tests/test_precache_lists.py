@@ -1,4 +1,4 @@
-"""Tests for the entity lists' pre-caching hook (P-60) and the declared datatypes it lists, from a real Fuseki."""
+"""Tests for the entity lists (P-60) that the app's hooks fill, and the datatypes in them, from a real Fuseki."""
 
 from contextlib import closing
 from pathlib import Path
@@ -6,21 +6,16 @@ from pathlib import Path
 import httpx2
 import pytest
 
+from browl.entity_lists import EntityList, read_list_page
 from browl.enums import Reasoner
 from browl.jobs import JobContext
 from browl.loading import dataset_name
-from browl.precache.core import Hook
-from browl.precache.deprecated import deprecated
-from browl.precache.entities import entities
-from browl.precache.lists import lists
-from browl.precache.names import names
 from browl.precache.stage import pre_cache
 from tests.helpers import connect, make_settings, new_dataset
 
 pytestmark = pytest.mark.anyio
 
 EX = "http://example.org/l#"
-HOOKS_USED: tuple[Hook, ...] = (entities, deprecated, names, lists)
 ONTOLOGY = f"""@prefix : <{EX}> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
@@ -38,7 +33,11 @@ and deprecated; and an anonymous data range."""
 
 
 async def test_lists_on_real_fuseki(fuseki_url: str, data_dir: Path) -> None:
-    """Check the declared datatypes' rows, and each listed IRI's place, kinds and count; the ontology isn't listed."""
+    """Check the declared datatypes' rows, and each listed IRI's place, kinds and count; the ontology isn't listed.
+
+    The hooks are the app's own (`browl.precache.stage.HOOKS`), so this also checks that `lists` is among them, after
+    those that name and mark entities.
+    """
     settings = make_settings({"LANGUAGE_RANKING": ["en", "fr"], "EXTRA_PREFIXES": {"l": EX}})
     async with httpx2.AsyncClient(base_url=fuseki_url, timeout=60) as http:
         generation = await new_dataset(http)
@@ -46,10 +45,10 @@ async def test_lists_on_real_fuseki(fuseki_url: str, data_dir: Path) -> None:
         try:
             headers = {"Content-Type": "text/turtle"}
             (await http.post(f"/{name}/data", content=ONTOLOGY.encode(), headers=headers)).raise_for_status()
-            await pre_cache(JobContext(generation, settings, Reasoner.NONE), http, HOOKS_USED)
+            await pre_cache(JobContext(generation, settings, Reasoner.NONE), http)
         finally:
             await http.delete(f"/$/datasets/{name}")
-    with closing(connect(settings, generation, HOOKS_USED)) as connection:
+    with closing(connect(settings, generation)) as connection:
         query = "SELECT iri, display_name, curie, deprecated FROM datatype ORDER BY iri"
         assert connection.execute(query).fetchall() == [
             (f"{EX}age", "age in years", "l:age", 1),
@@ -79,3 +78,5 @@ async def test_lists_on_real_fuseki(fuseki_url: str, data_dir: Path) -> None:
         ]
         assert connection.execute("SELECT * FROM list_field").fetchall() == [("name", 3)]  # "age in years"
         assert connection.execute("SELECT count(*) FROM entity WHERE type = 'datatype'").fetchone() == (0,)
+        found = read_list_page(connection, EntityList(text="years"), 1, 10, settings.reserved_prefix, "")
+        assert ([row.name for row in found.entities], found.total) == (["age in years"], 1)
