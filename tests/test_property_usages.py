@@ -477,7 +477,7 @@ def test_cached_by_state(client: TestClient, monkeypatch: pytest.MonkeyPatch) ->
     start(client)
     assert [hits(path) for path in ("/leaf", "/leaf", "/Top")] == [0, 1, 1]
     assert usages(Column(client.get("/leaf").text).html)["leaf"] == ("9 uses", "9 usages")
-    monkeypatch.setattr(client.app.state.usage_tables, "failed", lambda generation: True)
+    monkeypatch.setattr(client.app.state.usage_tables, "state", lambda generation: "failed")
     assert hits("/leaf") == 0
 
 

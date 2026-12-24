@@ -296,8 +296,7 @@ class UsageTables:
         self.key = usage_table_key(derived_keys)
         self._sparql = sparql
         self._build: _Build | None = None
-        self._ready: set[int] = set()
-        self._failed: set[int] = set()
+        self._ended: dict[int, Literal["ready", "failed"]] = {}  # how each generation's table ended up, once it has
         self._starting = asyncio.Lock()  # so a start or cancel sees no other's half done
         self._closing = False
         self._reader: _Reader | None = None  # the newest generation read
@@ -315,8 +314,7 @@ class UsageTables:
             if self._closing or self.building(generation) or (self._build and self._build.generation > generation):
                 return
             await self._cancel()
-            self._ready.discard(generation)
-            self._failed.discard(generation)
+            self._ended.pop(generation, None)
             if await asyncio.to_thread(is_current, self.data_dir, generation, self.key):
                 await self._set_ready(generation)
                 return
@@ -367,13 +365,11 @@ class UsageTables:
 
     def failed(self, generation: int) -> bool:
         """Return whether a generation's build failed in this process."""
-        return generation in self._failed
+        return self.state(generation) == "failed"
 
     def state(self, generation: int) -> TableState:
         """Return whether a generation's table is ready, as this process knows it, without reading the file."""
-        if self.failed(generation):
-            return "failed"
-        return "ready" if generation in self._ready else "preparing"
+        return self._ended.get(generation, "preparing")
 
     def remaining_s(self, generation: int, now: float | None = None) -> float | None:
         """Return about how long a generation's build has left, in seconds; None if it isn't building or can't tell.
@@ -411,7 +407,7 @@ class UsageTables:
     async def _set_ready(self, generation: int) -> None:
         """Record that a generation's table is ready, once what pages need of the whole of it is cached."""
         await to_thread_shielded(self._warm_up, generation)
-        self._ready.add(generation)
+        self._ended[generation] = "ready"
 
     def _warm_up(self, generation: int) -> None:
         """Work out each property hierarchy's `most_usages`; a failure is only logged."""
@@ -471,4 +467,4 @@ class UsageTables:
             raise
         except Exception:
             logger.exception("The usage table build of generation %d failed", generation)
-            self._failed.add(generation)
+            self._ended[generation] = "failed"
