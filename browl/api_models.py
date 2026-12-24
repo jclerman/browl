@@ -949,20 +949,30 @@ def hierarchy_node(node: TreeNode) -> HierarchyNode:
 
 def _listed_entity(entity: browl.entity_lists.EntityRow, links: Mapping[IRI, EntityLink]) -> AnyListedEntity:
     """Return a listed entity as the API gives it: a `ListedIndividual` if it's a named individual."""
-    fields: dict[str, Any] = {
-        "iri": entity.iri,
-        "name": entity.name,
-        "name_truncated": entity.name_truncated,
-        "href": entity.href,
-        "deprecated": entity.deprecated,
-        "curie": entity.curie,
-        "types": [api_value(OWLEntityType, kind) for kind in entity.kinds],
-        "undeclared": entity.undeclared,
-    }
+    types = [api_value(OWLEntityType, kind) for kind in entity.kinds]
     if isinstance(entity, browl.entity_lists.IndividualRow):
-        types = entity.class_types
-        return ListedIndividual(**fields, class_types=linked(types.iris, links), more_class_types=types.more)
-    return ListedEntity(**fields)
+        return ListedIndividual(
+            iri=entity.iri,
+            name=entity.name,
+            name_truncated=entity.name_truncated,
+            href=entity.href,
+            deprecated=entity.deprecated,
+            curie=entity.curie,
+            types=types,
+            undeclared=entity.undeclared,
+            class_types=linked(entity.class_types.iris, links),
+            more_class_types=entity.class_types.more,
+        )
+    return ListedEntity(
+        iri=entity.iri,
+        name=entity.name,
+        name_truncated=entity.name_truncated,
+        href=entity.href,
+        deprecated=entity.deprecated,
+        curie=entity.curie,
+        types=types,
+        undeclared=entity.undeclared,
+    )
 
 
 def entity_list_page(found: browl.entity_lists.ListPage, page: int, page_size: int) -> Page[AnyListedEntity]:

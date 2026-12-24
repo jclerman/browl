@@ -162,19 +162,35 @@ def read_list_page(
     links = read_entity_links(connection, map(IRI.trusted, mentioned), prefix, root)
     entities = []
     for rows in shown:
-        iri = IRI.trusted(rows[0].iri)
-        entity = EntityRow(
-            iri=iri,
-            name=shown_name(rows[0].display_name, iri),
-            name_truncated=len(rows[0].display_name or iri) > MAX_NAME_CHARS,
-            href=links[iri].href,
-            curie=rows[0].curie,
-            kinds=tuple(kind for kind in EntityKind if any(row.kind == kind for row in rows)),
-            deprecated=bool(rows[0].deprecated),
-            undeclared=any(row.undeclared for row in rows),
-        )
+        first = rows[0]
+        iri = IRI.trusted(first.iri)
+        name = shown_name(first.display_name, iri)
+        name_truncated = len(first.display_name or iri) > MAX_NAME_CHARS
+        kinds = tuple(kind for kind in EntityKind if any(row.kind == kind for row in rows))
+        undeclared = any(row.undeclared for row in rows)
         if iri in individuals:
-            entity = IndividualRow(**vars(entity), class_types=types[individuals[iri]])
+            entity: EntityRow = IndividualRow(
+                iri=iri,
+                name=name,
+                name_truncated=name_truncated,
+                href=links[iri].href,
+                curie=first.curie,
+                kinds=kinds,
+                deprecated=bool(first.deprecated),
+                undeclared=undeclared,
+                class_types=types[individuals[iri]],
+            )
+        else:
+            entity = EntityRow(
+                iri=iri,
+                name=name,
+                name_truncated=name_truncated,
+                href=links[iri].href,
+                curie=first.curie,
+                kinds=kinds,
+                deprecated=bool(first.deprecated),
+                undeclared=undeclared,
+            )
         entities.append(entity)
     return ListPage(entities, links, total)
 
