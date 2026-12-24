@@ -40,6 +40,7 @@ def match(kinds: Collection[EntityKind], deprecated: bool | None, text: str | No
 
     With `text`, normalized, it finds those whose name, or a later word in it, starts with it. As text that starts where
     a word does splits into terms where the name does (`_terms`), that's its terms in a row, the last only a prefix.
+    Every kind, deprecated or not, needs no filter, so with text the query has none, which takes half as long.
 
     Args:
         kinds: The kinds.
@@ -47,11 +48,12 @@ def match(kinds: Collection[EntityKind], deprecated: bool | None, text: str | No
         text: The text, normalized (`browl.names.normalize`) and not empty; None for any name.
     """
     wanted = [_FACETS[kind, each] for kind in kinds for each in (False, True) if deprecated in (None, each)]
-    query = f"facet : ({' OR '.join(wanted)})"
+    facet = f"facet : ({' OR '.join(wanted)})"
     if text is None:
-        return query
+        return facet
     phrase = " + ".join('"' + term.replace('"', '""') + '"' for term in _terms(text))
-    return f"{query} AND name : {phrase} *"
+    name = f"name : {phrase} *"
+    return name if set(wanted) == set(_FACETS.values()) else f"{facet} AND {name}"
 
 
 def _terms(normalized: str) -> list[str]:

@@ -67,6 +67,17 @@ def test_match_facets(index: sqlite3.Connection) -> None:
     assert found([EntityKind.CLASS], True, "heart") == [n for n in found([EntityKind.CLASS], None, "heart") if n % 2]
 
 
+def test_match_everything(index: sqlite3.Connection) -> None:
+    """Check that text searched for in every entity's name isn't filtered too, and only then."""
+    everything = list(EntityKind)
+    query = match(everything, None, "heart")
+    assert "facet" not in query
+    found = index.execute("SELECT rowid FROM list_index WHERE list_index MATCH ?", (query,)).fetchall()
+    assert [NAMES[n] for (n,) in found] == ["Heart", "heart wall", "Left heart  valve", "heart-valve", "heart"]
+    for filtered in (match(everything[1:], None, "a"), match(everything, False, "a"), match(everything, None, None)):
+        assert "facet" in filtered
+
+
 def test_every_character_is_kept(index: sqlite3.Connection) -> None:
     """Check that FTS5 splits a name nowhere but where browl does: every character is part of a term."""
     characters = [chr(code) for code in range(1, 0x110000) if not 0xD800 <= code < 0xE000 and chr(code) != "X"]
