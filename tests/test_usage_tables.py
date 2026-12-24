@@ -24,7 +24,7 @@ from browl.jobs import JobLock, JobState
 from browl.precache.core import DerivedWriter
 from browl.precache.keys import build_keys
 from browl.precache.stage import HOOKS, on_thread
-from browl.precache.usage_table import Progress, UsageKind, fill_usage_table
+from browl.precache.usage_table import KINDS, PROPERTY_AXIOM_KINDS, Progress, UsageKind, fill_usage_table
 from browl.rdf import IRI, OWL, RDF, RDFS, Literal
 from browl.settings import Settings
 from browl.usage_tab import PageNotFoundError, UsageGroup, UsageTab, read_usage_tab, sorted_usages
@@ -367,6 +367,101 @@ async def test_kinds(store: UsageStore) -> None:
     assert ("Cat", UsageTableSource.PREDICATE, UsageKind.ASSERTION, f"{NS}remark") in await rows("remark")
     kinds = await tables.read(store.generation, lambda c: {kind for (kind,) in c.execute("SELECT kind FROM usage")})
     assert kinds >= {UsageKind.RANGE, UsageKind.EQUIVALENT_CLASS}
+
+
+async def property_axiom_counts(store: UsageStore) -> dict[str, tuple[int, int, int]]:
+    """Return each entity's listed usages, count and property axioms, by its local name, from the usage table."""
+    assert store.tables is not None
+    names = await store.derived.read(store.generation, lambda c: dict(c.execute("SELECT id, iri FROM entity")))
+    rows = await store.tables.read(
+        store.generation,
+        lambda c: c.execute("SELECT entity, listed, count, property_axioms FROM usage_count").fetchall(),
+    )
+    return {names[entity].removeprefix(NS): (listed, count, axioms) for entity, listed, count, axioms in rows}
+
+
+PROPERTY_AXIOM_PREDICATES = {
+    f"{RDFS}subPropertyOf",
+    f"{RDFS}domain",
+    f"{RDFS}range",
+    f"{OWL}equivalentProperty",
+    f"{OWL}propertyDisjointWith",
+    f"{OWL}inverseOf",
+    f"{OWL}propertyChainAxiom",
+}
+"""The main predicates of property axioms, written out to check `PROPERTY_AXIOM_KINDS` against."""
+
+
+@pytest.mark.parametrize("predicate", sorted(KINDS))
+async def test_property_axioms_by_kind(fuseki_url: str, settings: Settings, predicate: str) -> None:
+    """Check that of a property's two usages, an axiom of each kind and an annotation, only a property axiom counts.
+
+    The entity is always a property, so the axiom's kind decides, not what it's about. A chain is a list.
+    """
+    p, note = f"<{NS}p>", f"<{NS}note>"
+    chain = predicate == f"{OWL}propertyChainAxiom"
+    triples = (
+        f"{p} {RDF_TYPE} <{OWL}ObjectProperty> .\n{note} {RDF_TYPE} <{OWL}AnnotationProperty> .\n"
+        f"<{NS}q> {note} {p} .\n<{NS}q> <{predicate}> {'_:l' if chain else p} .\n"
+    )
+    if chain:
+        triples += f"_:l <{RDF}first> {p} .\n_:l <{RDF}rest> <{RDF}nil> .\n"
+    async with (
+        loaded(fuseki_url, settings, {None: triples.encode()}, ()) as found,
+        with_table(found, settings) as tabled,
+    ):
+        counts = await property_axiom_counts(tabled)
+    is_property_axiom = predicate in PROPERTY_AXIOM_PREDICATES
+    assert (KINDS[predicate] in PROPERTY_AXIOM_KINDS) == is_property_axiom
+    assert counts == {"p": (2, 2, int(is_property_axiom)), "note": (1, 1, 0)}
+
+
+async def test_property_axioms(fuseki_url: str, settings: Settings) -> None:
+    """Check the property axioms counted among entities' usages: all, some or none of them, and unlisted usages.
+
+    An `AllDisjointProperties` axiom is its members' own, so it's no usage of theirs, but it is of a property that
+    annotates it. An unlisted usage is counted, but isn't a property axiom.
+    """
+    sub_property, note = f"<{RDFS}subPropertyOf>", f"<{NS}note>"
+    names = ("only", "mixed", "member1", "member2", "unlisted", "inverted", "super")
+    members = "".join(
+        f"_:l{i} <{RDF}first> <{NS}member{i}> .\n_:l{i} <{RDF}rest> {rest} .\n"
+        for i, rest in ((1, "_:l2"), (2, f"<{RDF}nil>"))
+    )
+    triples = (
+        f"{''.join(f'<{NS}{name}> {RDF_TYPE} <{OWL}ObjectProperty> .\n' for name in names)}"
+        f"{note} {RDF_TYPE} <{OWL}AnnotationProperty> .\n<{NS}C> {RDF_TYPE} {OWL_CLASS} .\n"
+        # Only property axioms.
+        f"<{NS}x> {sub_property} <{NS}only> .\n<{NS}y> {sub_property} <{NS}only> .\n"
+        # A property axiom, an annotation on a property, an assertion, and a class axiom's restriction.
+        f"<{NS}x> {sub_property} <{NS}mixed> .\n<{NS}x> {note} <{NS}mixed> .\n<{NS}a> <{NS}mixed> <{NS}b> .\n"
+        f"<{NS}C> <{RDFS}subClassOf> _:r .\n_:r {RDF_TYPE} <{OWL}Restriction> .\n"
+        f"_:r <{OWL}onProperty> <{NS}mixed> .\n_:r <{OWL}someValuesFrom> <{NS}C> .\n"
+        # An annotation on a property axiom: it's the annotation that uses the property, not the axiom.
+        f"_:a {RDF_TYPE} <{OWL}Axiom> .\n_:a <{OWL}annotatedSource> <{NS}x> .\n"
+        f"_:a <{OWL}annotatedProperty> {sub_property} .\n_:a <{OWL}annotatedTarget> <{NS}only> .\n"
+        f"_:a {note} <{NS}mixed> .\n"
+        # An n-ary disjointness, annotated.
+        f'_:d {RDF_TYPE} <{OWL}AllDisjointProperties> .\n_:d <{OWL}members> _:l1 .\n_:d {note} "n" .\n{members}'
+        # A listed property axiom, and an anonymous individual with annotations alone, which the owner map lacks.
+        f"<{NS}x> {sub_property} <{NS}unlisted> .\n_:v {note} <{NS}unlisted> .\n"
+        # A property axiom whose subject is an inverse property: a root with no owner, and no kind of its own.
+        f"_:i <{OWL}inverseOf> <{NS}inverted> .\n_:i {sub_property} <{NS}super> .\n"
+    )
+    async with (
+        loaded(fuseki_url, settings, {None: triples.encode()}, ()) as found,
+        with_table(found, settings) as tabled,
+    ):
+        counts = await property_axiom_counts(tabled)
+        await assert_table_matches(tabled, [f"{NS}{name}" for name in (*names, "note")])
+    assert counts == {
+        "only": (2, 2, 2),
+        "mixed": (5, 5, 1),
+        "unlisted": (1, 2, 1),
+        "inverted": (1, 1, 0),
+        "super": (1, 1, 0),
+        "note": (3, 4, 0),  # on x, an axiom and the disjointness; and on the anonymous individual, unlisted
+    }  # nor either member
 
 
 # The files and the background builds, without Fuseki.

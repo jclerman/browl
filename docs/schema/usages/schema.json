@@ -279,6 +279,12 @@
           "comment": "How many usages it has, as browl.usages.count_usages counts them: the listed ones, and those in triples with a blank subject the owner map lacks, such as anonymous individuals'."
         },
         {
+          "name": "property_axioms",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "How many of its count are property axioms, by their kind (browl.precache.usage_table.PROPERTY_AXIOM_KINDS): sub-property (chains included), equivalent, disjoint and inverse property axioms, domains and ranges. All are listed ones."
+        },
+        {
           "name": "subjects",
           "type": "INTEGER",
           "nullable": false,
@@ -296,7 +302,7 @@
           ]
         }
       ],
-      "def": "CREATE TABLE usage_count (\n    entity INTEGER PRIMARY KEY,\n    listed INTEGER NOT NULL,\n    count INTEGER NOT NULL,\n    subjects INTEGER NOT NULL\n)"
+      "def": "CREATE TABLE usage_count (\n    entity INTEGER PRIMARY KEY,\n    listed INTEGER NOT NULL,\n    count INTEGER NOT NULL,\n    property_axioms INTEGER NOT NULL,\n    subjects INTEGER NOT NULL\n)"
     }
   ],
   "relations": [

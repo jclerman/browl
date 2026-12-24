@@ -67,6 +67,7 @@ CREATE TABLE usage_count (
     entity INTEGER PRIMARY KEY,
     listed INTEGER NOT NULL,
     count INTEGER NOT NULL,
+    property_axioms INTEGER NOT NULL,
     subjects INTEGER NOT NULL
 );
 """
@@ -102,6 +103,20 @@ class UsageKind(IntEnum):
     NO_SUBJECT = 17
     """A root with no owner, such as a general class axiom; it has no predicate."""
 
+
+PROPERTY_AXIOM_KINDS = frozenset(
+    {
+        UsageKind.SUB_PROPERTY_OF,
+        UsageKind.EQUIVALENT_PROPERTY,
+        UsageKind.DISJOINT_PROPERTY,
+        UsageKind.INVERSE_OF,
+        UsageKind.PROPERTY_CHAIN,
+        UsageKind.DOMAIN,
+        UsageKind.RANGE,
+    }
+)
+"""The kinds of the property axioms, which `usage_count.property_axioms` counts, and the property trees' counts leave
+out (P-74)."""
 
 KINDS = {
     f"{RDF}type": UsageKind.TYPE,
@@ -171,10 +186,14 @@ _STAGE_ROW = "INSERT INTO scratch.stage VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
 # A subject's usages are one run in the tab's order, as it sorts by subject first, and the usages with none are one run.
 # So an entity's subjects are its usages less those whose subject is the previous one's: one lookup by key per usage,
 # with no sort (5 s on NCBITaxon's 21.9 M, where grouping them all by subject took 40 s).
-_COUNTS = """
-INSERT INTO usage_count (entity, listed, count, subjects)
-SELECT u.entity, u.listed, u.listed, u.listed - coalesce(r.repeats, 0)
-FROM (SELECT entity, count(*) AS listed FROM usage GROUP BY entity) AS u
+_COUNTS = f"""
+INSERT INTO usage_count (entity, listed, count, property_axioms, subjects)
+SELECT u.entity, u.listed, u.listed, u.property_axioms, u.listed - coalesce(r.repeats, 0)
+FROM (
+    SELECT entity, count(*) AS listed,
+        sum(kind IN ({", ".join(str(int(kind)) for kind in sorted(PROPERTY_AXIOM_KINDS))})) AS property_axioms
+    FROM usage GROUP BY entity
+) AS u
 LEFT JOIN (
     SELECT a.entity, count(*) AS repeats FROM usage AS a
     JOIN usage AS b ON b.entity = a.entity AND b.position = a.position + 1
@@ -391,8 +410,10 @@ def _finish(connection: sqlite3.Connection, scan: _Scan) -> None:
     # The count is Fuseki's (`browl.usages.count_usages`): triples with a blank subject the owner map lacks count too.
     held = dict(connection.execute(f"SELECT entity, object + predicate FROM {DERIVED}.usage_blank"))
     unlisted = [(entity, count - held.get(entity, 0)) for entity, count in scan.blank.items()]
+    # None of those is a property axiom: in OWL's RDF mapping, one's subject is an IRI, or an inverse property, a blank
+    # node the owner map always holds (`owner-map.rq` finds it by its `owl:inverseOf`).
     connection.executemany(
-        "INSERT INTO usage_count (entity, listed, count, subjects) VALUES (?, 0, ?, 0)"
+        "INSERT INTO usage_count (entity, listed, count, property_axioms, subjects) VALUES (?, 0, ?, 0, 0)"
         " ON CONFLICT (entity) DO UPDATE SET count = count + excluded.count",
         [row for row in unlisted if row[1]],
     )

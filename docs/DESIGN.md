@@ -1241,7 +1241,12 @@ by value. Fuseki can (`?s ?p <entity>`), so P-27 keeps two things instead ([S-7 
        of NCBITaxon's 21.9 M usages.
     6. Each entity's count is the listed usages plus the triples with a blank subject the owner map lacks, as Fuseki's
        count has them (`browl.usages.count_usages`), so the label doesn't change when the table is ready; its row also
-       holds how many subjects it has.
+       holds how many subjects it has, and how many of its usages are property axioms, by their kind
+       (`PROPERTY_AXIOM_KINDS`): sub-property (chains included), equivalent, disjoint and inverse property axioms,
+       domains and ranges _(P-74)_. The triples the owner map lacks add none, as a property axiom's subject is an IRI
+       or an inverse property, which the owner map holds. An axiom whose subject is an inverse property, such as
+       `SubObjectPropertyOf(ObjectInverseOf(:p) :q)`, is a root with no owner, so its kind is "no subject", and it
+       isn't counted as a property axiom.
   - **Each row** stores the usage's source, subject (`entity.id`, else a term), the axiom's kind
     (`UsageKind`: from its main predicate, an assertion for any predicate not among OWL's, RDF's and RDFS's axioms',
     an axiom annotation, or no subject) and main predicate (for an assertion, its property), for U-34's filters, and

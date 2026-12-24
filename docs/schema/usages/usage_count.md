@@ -12,6 +12,7 @@ CREATE TABLE usage_count (
     entity INTEGER PRIMARY KEY,
     listed INTEGER NOT NULL,
     count INTEGER NOT NULL,
+    property_axioms INTEGER NOT NULL,
     subjects INTEGER NOT NULL
 )
 ```
@@ -20,12 +21,13 @@ CREATE TABLE usage_count (
 
 ## Columns
 
-| Name     | Type    | Default | Nullable | Children | Parents | Comment                                                                                                                                                                           |
-| -------- | ------- | ------- | -------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| entity   | INTEGER |         | true     |          |         | The entity, by the derived database's entity.id.                                                                                                                                  |
-| listed   | INTEGER |         | false    |          |         | How many usages it has in the usage table.                                                                                                                                        |
-| count    | INTEGER |         | false    |          |         | How many usages it has, as browl.usages.count_usages counts them: the listed ones, and those in triples with a blank subject the owner map lacks, such as anonymous individuals'. |
-| subjects | INTEGER |         | false    |          |         | How many subjects its listed usages have, those with none counting as one: its rows in usage_subject if it has fewer than listed, else none.                                      |
+| Name            | Type    | Default | Nullable | Children | Parents | Comment                                                                                                                                                                                                                                |
+| --------------- | ------- | ------- | -------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| entity          | INTEGER |         | true     |          |         | The entity, by the derived database's entity.id.                                                                                                                                                                                       |
+| listed          | INTEGER |         | false    |          |         | How many usages it has in the usage table.                                                                                                                                                                                             |
+| count           | INTEGER |         | false    |          |         | How many usages it has, as browl.usages.count_usages counts them: the listed ones, and those in triples with a blank subject the owner map lacks, such as anonymous individuals'.                                                      |
+| property_axioms | INTEGER |         | false    |          |         | How many of its count are property axioms, by their kind (browl.precache.usage_table.PROPERTY_AXIOM_KINDS): sub-property (chains included), equivalent, disjoint and inverse property axioms, domains and ranges. All are listed ones. |
+| subjects        | INTEGER |         | false    |          |         | How many subjects its listed usages have, those with none counting as one: its rows in usage_subject if it has fewer than listed, else none.                                                                                           |
 
 ## Constraints
 
@@ -43,6 +45,7 @@ erDiagram
   INTEGER entity
   INTEGER listed
   INTEGER count
+  INTEGER property_axioms
   INTEGER subjects
 }
 ```
