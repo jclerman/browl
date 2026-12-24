@@ -9,7 +9,9 @@
 {% block content %}
 {# A hierarchy's tree page (`browl.trees`, DESIGN.md §2.13). Unless no node has children, so there are no counts, it has
    a switch for the descendant counts' bars, their scale, and a handle that moves them, which `static/tree-bars.js`
-   needs after the tree (§2.9 "Bars"). #}
+   needs after the tree (§2.9 "Bars"). Its form (`browl.trees.TreeForm`) is before the tree, so that a button's own
+   parameter comes last. Its inputs aren't restored on a reload (Firefox), as `static/tree.js` changes them. htmx mustn't
+   add a button's parameter to a fragment's URL. #}
 <div class="tree-page">
   <div class="tree-head">
     <h1 id="tree-name">{{ name }}</h1>
@@ -26,8 +28,12 @@
     {% endif %}
   </div>
   {% if tree.page.total %}
+  <form id="{{ tree_form_id }}" action="{{ form.action }}" autocomplete="off">
+    {%- for name, value in form.inputs %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor -%}
+  </form>
   <div class="tree-area">
-    <ul class="tree" role="tree" aria-labelledby="tree-name" style="--most: {{ most }}">
+    <ul class="tree" role="tree" aria-labelledby="tree-name" hx-params="none" style="--most: {{ most }}"
+      {%- for name, value in script_data.items() if value is not none %} data-{{ name }}="{{ value }}"{% endfor %}>
       {{- tree_items(tree) }}
     </ul>
     {% if most %}

@@ -75,7 +75,9 @@ class TreeNode(BaseModel):
 
 
 class ChildPage(BaseModel):
-    """A page of a node's children, or of a hierarchy's roots, by display name.
+    """A page of a node's children, or of a hierarchy's roots, by display name, or part of one.
+
+    Pages start at multiples of `CHILD_PAGE`.
 
     Attributes:
         nodes: The page's nodes.
@@ -93,16 +95,6 @@ class ChildPage(BaseModel):
     def end(self) -> int:
         """Return how many come before the next page."""
         return self.offset + len(self.nodes)
-
-    @property
-    def previous_count(self) -> int:
-        """Return how many before it the page before it shows: up to `CHILD_PAGE`."""
-        return min(self.offset, CHILD_PAGE)
-
-    @property
-    def next_count(self) -> int:
-        """Return how many the page after it shows: up to `CHILD_PAGE`."""
-        return min(self.total - self.end, CHILD_PAGE)
 
 
 def node_ids(connection: sqlite3.Connection, hierarchy: EntityType, iris: Iterable[str]) -> dict[str, int]:
@@ -181,6 +173,15 @@ def count_roots(connection: sqlite3.Connection, hierarchy: EntityType) -> int:
     """Return how many roots a hierarchy has."""
     count: int = connection.execute("SELECT count(*) FROM root WHERE hierarchy = ?", (hierarchy,)).fetchone()[0]
     return count
+
+
+def count_children(connection: sqlite3.Connection, hierarchy: EntityType, nodes: Iterable[int]) -> dict[int, int]:
+    """Return how many children each of some nodes has, by node."""
+    rows = connection.execute(
+        "SELECT node, children FROM counts WHERE hierarchy = ? AND node IN (SELECT value FROM json_each(?))",
+        (hierarchy, json.dumps(list(nodes))),
+    )
+    return dict(rows)
 
 
 def most_descendants(connection: sqlite3.Connection, hierarchy: EntityType) -> int:
@@ -346,6 +347,25 @@ def page_offset(index: int) -> int:
         (0, 0, 1000)
     """
     return index - index % CHILD_PAGE
+
+
+def first_path(connection: sqlite3.Connection, hierarchy: EntityType, node: int) -> list[int]:
+    """Return the nodes from a root down to a node, along first parents by display name, the node last.
+
+    The hierarchy column draws a node under its first parent (`browl.hierarchy_column`). Past `MAX_ANCESTORS`, the
+    nodes above are left out, so the path starts below its root.
+    """
+    path = [node]
+    while len(path) <= MAX_ANCESTORS:
+        row = connection.execute(
+            "SELECT r.parent FROM edge AS r JOIN entity AS e ON e.id = r.parent"
+            f" WHERE r.hierarchy = ? AND r.child = ? ORDER BY {_ORDER} LIMIT 1",
+            (hierarchy, path[-1]),
+        ).fetchone()
+        if row is None:
+            break
+        path.append(row[0])
+    return path[::-1]
 
 
 def read_ancestors(connection: sqlite3.Connection, hierarchy: EntityType, node: int) -> dict[int, list[int]]:

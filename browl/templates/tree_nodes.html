@@ -54,6 +54,15 @@
   {#- #}<path d="M4.9 3.2v9.6a.9.9 0 0 0 1.47.7l5.9-4.8a.9.9 0 0 0 0-1.4l-5.9-4.8a.9.9 0 0 0-1.47.7Z"/></svg>
 {%- endmacro %}
 
+{# The start of a control's tag, and its end, that shows another page of the tree without JS, or another node open or
+   closed: a link, or on a tree page, a button of its form (`browl.trees.TreeButton`). #}
+{% macro control(to) -%}
+{%- if to is string %}<a href="{{ to }}" rel="nofollow"
+{%- else %}<button form="{{ tree_form_id }}" formaction="{{ to.action }}" name="{{ to.name }}" value="{{ to.value }}"{% endif %}
+{%- endmacro %}
+
+{% macro control_end(to) %}</{{ "a" if to is string else "button" }}>{% endmacro %}
+
 {# The start of a toggle's hidden name: what it does, which `static/tree.js` keeps in step with its node's state. #}
 {% macro toggle_verb(is_open) -%}
 <span class="tree-toggle-verb">{{ "Close" if is_open else "Open" }}</span>
@@ -62,8 +71,9 @@
 {# A node, or in the hierarchy column, a reference to one drawn elsewhere in it, which links to its page; marked if it's
    to the page's entity, whose own node is marked as the page's. A node's line is a row, which sticks to the top,
    stacked by its depth (`--tree-depth`), while its children scroll past (`browl.css`). An individual's type is open
-   above it even if it has no subclasses (`browl.hierarchy_column`). A node open by default has its toggle marked
-   (`browl.trees.CLOSED_PARAM`). #}
+   above it even if it has no subclasses (`browl.hierarchy_column`). The node a tree page shows is marked as a location,
+   and has the element the page's link scrolls to (`browl.trees.SHOWN_ID`). A node open by default has its toggle marked
+   (`browl.trees.open_by_default`). #}
 {% macro tree_node(shown) -%}
 {%- set node = shown.node -%}
 {%- set is_open = shown.children is not none -%}
@@ -75,15 +85,17 @@
 {%- else -%}
 <li role="none"><span class="tree-row" style="--tree-depth: {{ shown.depth }}">
   {%- if shown.toggle is not none -%}
-  <a class="tree-toggle" href="{{ shown.toggle }}" rel="nofollow" hx-get="{{ shown.load }}" hx-target="next ul" hx-swap="innerHTML"
+  {{ control(shown.toggle) }} class="tree-toggle" hx-get="{{ shown.load }}" hx-target="next ul" hx-swap="innerHTML"
      hx-sync="this:drop"{% if shown.default_open %} data-default-open{% endif %}>{{ chevron() }}<span class="visually-hidden">
-     {{- toggle_verb(is_open) }} {{ node_name(node, node.link) }}</span></a>
+     {{- toggle_verb(is_open) }} {{ node_name(node, node.link) }}</span>{{ control_end(shown.toggle) }}
   {%- else %}<span class="tree-leaf"></span>{% endif -%}
   <a role="treeitem" id="{{ shown.id }}" href="{{ node.link.href }}"
-     {%- if shown.current %} class="tree-current" aria-current="page"{% endif %}
+     {%- if shown.current %} class="tree-current" aria-current="page"
+     {%- elif shown.marked %} class="tree-current" aria-current="location"{% endif %}
      {%- if node.children or is_open %} aria-expanded="{{ 'true' if is_open else 'false' }}" aria-owns="{{ shown.id }}-g"
      {%- endif %}
-     {%- if node.children %} aria-describedby="{{ shown.id }}-n"{% endif %}>{{ node_label(node) }}</a>
+     {%- if node.children %} aria-describedby="{{ shown.id }}-n"{% endif %}>
+  {%- if shown.target %}<span id="{{ shown_id }}">{{ node_label(node) }}</span>{% else %}{{ node_label(node) }}{% endif %}</a>
   {%- if node.children %}{{ counts(node, shown.id ~ "-n") }}
   {%- else %}<span class="tree-descendants"><span></span></span>{% endif -%}{# with no count, its name still fades #}
   </span>
@@ -112,7 +124,7 @@
   </ul></li>
 {%- endmacro %}
 
-{# A paging link's label: what it shows, the nodes from `start` (counted from 0), `count` of them, and of how many,
+{# A paging control's label: what it shows, the nodes from `start` (counted from 0), `count` of them, and of how many,
    unless they reach the end, `first` or `last`. #}
 {% macro paging_label(word, end_word, start, count, total, at_end) -%}
 Show the {{ end_word if at_end else word }} {{ "{:,}".format(count) }}
@@ -120,26 +132,24 @@ Show the {{ end_word if at_end else word }} {{ "{:,}".format(count) }}
   {%- if not at_end %} of {{ "{:,}".format(total) }}{% endif %})</small>
 {%- endmacro %}
 
-{# A page of nodes, with links to the pages before and after it, also tree items, so the keyboard reaches them. With
-   htmx, the link to the next page adds it in place, and in the hierarchy column, the link to the one before. There,
-   the page's entity's first parent's children end with a link that shows its siblings, with htmx in their place. #}
+{# A page of nodes, with controls for the pages before and after it, also tree items, so the keyboard reaches them.
+   With htmx, they add their pages in place. In the hierarchy column, the page's entity's first parent's children end
+   with a link that shows its siblings, with htmx in their place. #}
 {% macro tree_items(list) -%}
 {%- set page = list.page -%}
 {%- if list.previous is not none %}
-{%- set start = page.offset - page.previous_count %}
-<li role="none" class="tree-paging"><a role="treeitem" href="{{ list.previous }}" rel="nofollow"
-  {%- if list.previous_load is not none %} hx-get="{{ list.previous_load }}" hx-target="closest li" hx-swap="outerHTML"
-  hx-sync="this:drop"{% endif %}>
-  {{- paging_label("previous", "first", start, page.previous_count, page.total, start == 0) }}</a></li>
+{%- set start = page.offset - list.previous_count %}
+<li role="none" class="tree-paging">{{ control(list.previous) }} role="treeitem"
+  hx-get="{{ list.previous_load }}" hx-target="closest li" hx-swap="outerHTML" hx-sync="this:drop">
+  {{- paging_label("previous", "first", start, list.previous_count, page.total, start == 0) }}{{ control_end(list.previous) }}</li>
 {%- endif %}
 {%- for shown in list.nodes %}
 {{ elided_row(shown) if shown.levels is defined else tree_node(shown) }}
 {%- endfor %}
 {%- if list.more is not none %}
-<li role="none" class="tree-paging"><a role="treeitem" href="{{ list.more }}" rel="nofollow"
-  {%- if list.more_load is not none %} hx-get="{{ list.more_load }}" hx-target="closest li" hx-swap="outerHTML"
-  hx-sync="this:drop"{% endif %}>
-  {{- paging_label("next", "remaining", page.end, page.next_count, page.total, page.end + page.next_count == page.total) }}</a></li>
+<li role="none" class="tree-paging">{{ control(list.more) }} role="treeitem"
+  hx-get="{{ list.more_load }}" hx-target="closest li" hx-swap="outerHTML" hx-sync="this:drop">
+  {{- paging_label("next", "remaining", page.end, list.next_count, page.total, page.end + list.next_count == page.total) }}{{ control_end(list.more) }}</li>
 {%- endif %}
 {%- if list.siblings is not none %}
 <li role="none" class="tree-siblings"><a role="treeitem" href="{{ list.siblings.href }}" rel="nofollow"

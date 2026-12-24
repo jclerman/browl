@@ -1,7 +1,9 @@
 """Tests for the tree pages (P-18, U-7–U-9, U-17, DESIGN.md §2.13) and the hierarchy reads under them."""
 
 import asyncio
+import html
 import html.parser
+import itertools
 import re
 import urllib.parse
 from collections.abc import Iterator, Sequence
@@ -15,7 +17,16 @@ from fastapi import FastAPI
 
 import browl.trees
 from browl.enums import EntityType, JobStage
-from browl.hierarchy import CHILD_PAGE, child_index, most_descendants, node_ids, read_children, read_node
+from browl.hierarchy import (
+    CHILD_PAGE,
+    ChildPage,
+    child_index,
+    first_path,
+    most_descendants,
+    node_ids,
+    read_children,
+    read_node,
+)
 from browl.pages import TREES
 from browl.rdf import IRI
 from tests.helpers import TestClient, connect, derived_stage, make_app, make_settings
@@ -33,6 +44,10 @@ NOTES = CHILD_PAGE + 20
 """How many annotation properties there are, all roots: more than a page, 520."""
 
 TREE = "/_browl/tree/classes"
+
+
+GROUP = "Alias ≡ Alias2 ≡ Alias3 ≡ … (+1)"
+"""The text of the node of `Alias` and its equivalents."""
 
 
 def ex(name: str) -> IRI:
@@ -87,14 +102,14 @@ class Item:
     """A tree item as a page shows it.
 
     Attributes:
-        id: Its element id; None for a paging link.
+        id: Its element id; None for a paging item.
         text: Its text, whitespace collapsed.
-        href: Its link.
+        href: Its link; a paging button's, the page it loads without JS.
         depth: How deep it is: 0 for the roots.
         expanded: Its `aria-expanded`; None for a leaf.
         hidden: Whether it's in a closed group.
-        toggle: Its toggle's link, if it has one.
-        load: Its toggle's htmx URL, or a paging link's.
+        toggle: Its toggle's link, if it has one; a button's, the page it loads without JS.
+        load: Its toggle's htmx URL, or a paging item's.
         counts: Its counts' text, if it has children.
     """
 
@@ -114,12 +129,14 @@ class Tree(html.parser.HTMLParser):
 
     Attributes:
         items: The items.
+        inputs: The page's form's parameters, which its buttons send before their own; none in a fragment.
     """
 
     def __init__(self, page: str) -> None:
         """Parse a page, or a fragment."""
         super().__init__()
         self.items: list[Item] = []
+        self.inputs: list[tuple[str, str]] = []
         self._groups: list[bool] = []  # each open group: hidden?
         self._toggle: tuple[str, str | None] | None = None
         self._text: list[str] | None = None
@@ -128,18 +145,28 @@ class Tree(html.parser.HTMLParser):
         self._counts_text: list[str] = []
         self.feed(page)
 
+    def _loads(self, at: dict[str, str | None]) -> str:
+        """Return the page a link or a button of the page's form loads without JS, given its attributes."""
+        if at.get("form") != browl.trees.FORM_ID:
+            return at.get("href") or ""
+        page, _, anchor = (at["formaction"] or "").partition("#")
+        sent = urllib.parse.urlencode([*self.inputs, (at["name"] or "", at["value"] or "")])
+        return f"{page}?{sent}{'#' if anchor else ''}{anchor}"
+
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        """Start an item, a toggle, a group or counts."""
+        """Start an item, a toggle, a group or counts, or note an input of the form."""
         at = dict(attrs)
+        if tag == "input" and at.get("type") == "hidden":
+            self.inputs.append((at["name"] or "", at["value"] or ""))
         if tag == "ul" and at.get("role") == "group":
             self._groups.append("hidden" in at)
-        elif tag == "a" and at.get("class") == "tree-toggle":
-            self._toggle = (at["href"] or "", at.get("hx-get"))
+        elif at.get("class") == "tree-toggle":
+            self._toggle = (self._loads(at), at.get("hx-get"))
         elif at.get("role") == "treeitem":
             toggle, self._toggle = self._toggle, None
             item = Item(
                 at.get("id"),
-                href=at.get("href") or "",
+                href=self._loads(at),
                 depth=len(self._groups),
                 expanded=at.get("aria-expanded"),
                 hidden=any(self._groups),
@@ -158,7 +185,7 @@ class Tree(html.parser.HTMLParser):
         """End an item, a group or counts."""
         if tag == "ul" and self._groups:
             self._groups.pop()
-        elif tag == "a" and self._text is not None:
+        elif tag in ("a", "button") and self._text is not None:
             self.items[-1].text = " ".join("".join(self._text).split())
             self._text = None
         elif tag == "span" and self._counts is not None:
@@ -185,12 +212,17 @@ class Tree(html.parser.HTMLParser):
 
 def query(url: str) -> list[tuple[str, str]]:
     """Return a URL's query parameters, in order."""
-    return urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query)
+    return urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query, keep_blank_values=True)
 
 
 def opened(*names: str) -> list[tuple[str, str]]:
     """Return the query parameters that open these nodes, by name."""
     return [("open", ex(name)) for name in names]
+
+
+def closed(name: str) -> tuple[str, str]:
+    """Return the query parameter that closes a node, by name."""
+    return ("closed", ex(name))
 
 
 @pytest.fixture
@@ -218,7 +250,7 @@ def client(app: FastAPI) -> Iterator[TestClient]:
 
 def fetch(client: TestClient, params: Sequence[tuple[str, str]], path: str = TREE) -> httpx2.Response:
     """Get a tree page, or a fragment of one, with these query parameters, in order and repeated as given."""
-    return client.get(path, params=tuple(params))
+    return client.get(f"{path}?{urllib.parse.urlencode(params)}")  # `params=` would group those repeated
 
 
 def tree(client: TestClient, params: Sequence[tuple[str, str]] = (), path: str = TREE) -> Tree:
@@ -283,16 +315,14 @@ def test_navigation_marks_tree(client: TestClient, slug: str) -> None:
 
 
 def test_crawlers_kept_out(client: TestClient) -> None:
-    """Check that toggles and paging links are `nofollow`, and a tree page with a query is marked noindex (S3)."""
+    """Check that a tree page links no other, as its toggles are buttons, and with a query, is marked noindex (S3)."""
     plain = client.get(TREE)
     assert "X-Robots-Tag" not in plain.headers
-    response = client.get(TREE, params=[*opened("Top", "Big"), ("children-of", ex("Big")), ("offset", "500")])
+    response = client.get(TREE, params=[*opened("Top", "Big"), ("place", "t-1-0-500")])
     assert response.headers["X-Robots-Tag"] == "noindex"
-    links = re.findall(
-        r'<a (?:class="tree-toggle"|role="treeitem") href="[^"]*/tree/classes[^"]*"[^>]*>', response.text
-    )
-    assert len(links) > 4  # the toggles, "previous" and "more"
-    assert all('rel="nofollow"' in link for link in links), links
+    links = re.findall(r'<a [^>]*href="[^"]*/tree/classes[^"]*"', response.text)
+    assert len(links) == 1  # the navigation bar's
+    assert len(re.findall(r'<button form="tree-form"', response.text)) > 4  # the toggles, "previous" and "more"
 
 
 def test_open_nodes(client: TestClient) -> None:
@@ -303,39 +333,42 @@ def test_open_nodes(client: TestClient) -> None:
         (0, "Top"),
         (1, "Big"),
         (1, "Left"),
-        (2, "Alias ≡ Alias2 ≡ Alias3 ≡ … (+1)"),
+        (2, GROUP),
         (2, "Bottom"),
         (1, "Right"),
         (2, "Bottom"),
     ]
     left = found.item("Left")
     assert (left.id, left.expanded, left.counts) == ("t-1-1", "true", "2 children · 4 descendants")
-    assert query(left.toggle or "") == opened("Top", "Right")  # closes it
+    assert query(left.toggle or "") == [*opened("Top", "Left", "Right"), closed("Left")]
     assert [item.id for item in found.items if item.text == "Bottom"] == ["t-1-1-1", "t-1-2-0"]
 
 
-def test_links_name_nodes_shown_open(client: TestClient) -> None:
-    """Check that links name the nodes shown open, each once, by its representative, in tree order (M1).
+def test_form_names_nodes_shown_open(client: TestClient) -> None:
+    """Check that the form names the nodes shown open, each once, by its representative, in tree order (M1).
 
-    IRIs no node has, and open nodes under a closed one, are left out.
+    IRIs no node has, and open nodes under a closed one, are left out. A toggle names its own node alone.
     """
     response = fetch(client, opened("Same", "Nope", "Alias", "Left", "Right", "Deep", "Top"))
     for name in ("Same", "Nope", "Deep"):
-        assert urllib.parse.quote(ex(name), safe="") not in response.text
+        assert ex(name) not in response.text
     found = Tree(response.text)
-    assert query(found.item("Big").toggle or "") == opened("Top", "Left", "Alias", "Right", "Big")
-    assert query(found.item("Bottom").load or "") == [("node", ex("Bottom")), ("at", "t-1-1-1"), *opened("Top", "Left")]
+    assert found.inputs == opened("Top", "Left", "Alias", "Right")
+    assert query(found.item("Big").toggle or "") == [*found.inputs, ("open", ex("Big"))]
+    assert query(found.item("Bottom").load or "") == [("node", ex("Bottom")), ("at", "t-1-1-1")]
 
 
 def test_close_drops_nodes_open_inside(client: TestClient) -> None:
-    """Check that a node's close link leaves out the nodes shown open only inside it."""
+    """Check that closing a node closes it wherever it's shown, and the nodes shown open only inside it."""
     found = tree(client, opened("Top", "Left", "Right", "Bottom", "Alias"))
     assert [item.id for item in found.items if item.text == "Deep"] == ["t-1-1-1-0", "t-1-2-0-0"]
-    assert query(found.item("Left").toggle or "") == opened("Top", "Bottom", "Right")  # Bottom's open under Right too
-    assert query(found.item("Right").toggle or "") == opened("Top", "Left", "Alias", "Bottom")
-    assert query(found.item("Top").toggle or "") == []
-    stale = tree(client, opened("Left"))  # Left is under a closed node
-    assert query(stale.item("Top").toggle or "") == opened("Top")
+    for name, left in [
+        ("Left", ["Top", "Right", "Bottom"]),  # Bottom's open under Right too
+        ("Right", ["Top", "Left", "Alias", "Bottom"]),
+        ("Bottom", ["Top", "Left", "Alias", "Right"]),
+        ("Top", []),
+    ]:
+        assert tree(client, query(found.item(name).toggle or "")).inputs == opened(*left), name
 
 
 def test_open_needs_parents_open(client: TestClient) -> None:
@@ -346,7 +379,7 @@ def test_open_needs_parents_open(client: TestClient) -> None:
 def test_equivalence_group_one_node(client: TestClient) -> None:
     """Check that an equivalence group is one node, linking to its representative, and counted once (U-9)."""
     found = tree(client, opened("Top", "Left"))
-    group = found.item("Alias ≡ Alias2 ≡ Alias3 ≡ … (+1)")
+    group = found.item(GROUP)
     assert (group.href, group.expanded) == ("/Alias", "false")
     with closing(connect(make_settings(), 1)) as connection:
         [node] = node_ids(connection, EntityType.CLASS, [ex("Same")]).values()
@@ -359,11 +392,12 @@ def test_equivalence_group_one_node(client: TestClient) -> None:
 def test_open_by_other_member(client: TestClient) -> None:
     """Check that naming any member of a group opens it, and a fragment for any member is the group's."""
     found = tree(client, opened("Top", "Left", "Same"))
-    group = found.item("Alias ≡ Alias2 ≡ Alias3 ≡ … (+1)")
+    group = found.item(GROUP)
     assert (group.expanded, group.counts) == ("true", "1 child · 1 descendant")
     assert found.item("Sub").id == "t-1-1-0-0"
-    assert query(group.toggle or "") == opened("Top", "Left")
-    assert query(found.item("Big").toggle or "") == opened("Top", "Left", "Alias", "Big")  # by its representative
+    assert found.inputs == opened("Top", "Left", "Alias")  # by its representative
+    assert query(group.toggle or "")[-1] == closed("Alias")
+    assert tree(client, [*found.inputs, closed("Same")]).inputs == opened("Top", "Left")  # by any
     by_member = Tree(client.get(TREE, params=[("node", ex("Same")), ("at", "t-1-1-0"), *opened("Top", "Left")]).text)
     sub = by_member.item("Sub")
     assert (sub.id, sub.expanded) == ("t-1-1-0-0", None)
@@ -371,7 +405,7 @@ def test_open_by_other_member(client: TestClient) -> None:
 
 def test_fragment(client: TestClient) -> None:
     """Check that `node=` serves the node's children alone, their ids following from `at=`, marked noindex."""
-    response = client.get(TREE, params=[("node", ex("Top")), ("at", "t-1"), *opened("Top")])
+    response = client.get(TREE, params=[("node", ex("Top")), ("at", "t-1")])
     assert response.status_code == 200
     assert response.headers["X-Robots-Tag"] == "noindex"
     assert "<html" not in response.text and "<li" in response.text
@@ -382,8 +416,8 @@ def test_fragment(client: TestClient) -> None:
         ("t-1-2", "Right"),
     ]
     left = found.item("Left")
-    assert query(left.toggle or "") == opened("Top", "Left")
-    assert query(left.load or "") == [("node", ex("Left")), ("at", "t-1-1"), *opened("Top")]
+    assert query(left.toggle or "") == opened("Left")  # after what the page's form names
+    assert query(left.load or "") == [("node", ex("Left")), ("at", "t-1-1")]
 
 
 def test_fragment_opens_open_children(client: TestClient) -> None:
@@ -398,7 +432,6 @@ def test_fragment_opens_open_children(client: TestClient) -> None:
         [("node", ex("Top"))],  # no `at`
         [("at", "t-1")],  # the roots' ids' prefix, without `node`, is a bare prefix
         [("at", "T")],
-        [("at", "t"), ("children-of", ex("Top")), ("offset", "1")],
         [("at", "t"), ("offset", "2")],  # past the two roots
         [("node", ex("Top")), ("at", "x")],
         [("node", ex("Top")), ("at", "t-1"), ("at", "t-2")],
@@ -406,20 +439,26 @@ def test_fragment_opens_open_children(client: TestClient) -> None:
         [("node", ex("Nope")), ("at", "t-1")],
         [("node", THING), ("at", "t-1")],  # in no hierarchy
         [("node", ex("p")), ("at", "t-1")],  # in another hierarchy
-        [("node", ex("Top")), ("at", "t-1"), ("children-of", ex("Top"))],
-        [("offset", "0")],
-        [("offset", "01")],
-        [("offset", "-1")],
-        [("offset", "2")],  # past the two roots
-        [("offset", "1"), ("offset", "1")],
-        [("offset", "1000000000")],  # over 9 digits
+        [("offset", "1")],  # a fragment's alone
+        [("at", "t"), ("offset", "0")],
+        [("at", "t"), ("offset", "01")],
+        [("at", "t"), ("offset", "-1")],
+        [("at", "t"), ("offset", "1"), ("offset", "1")],
+        [("at", "t"), ("offset", "1000000000")],  # over 9 digits
         [("node", ex("Top")), ("at", "t-1000000000")],  # a segment over 9 digits
-        [("children-of", ex("Big")), *opened("Top", "Big")],  # no `offset`: the plain URL's page
-        [("children-of", ex("Nope")), ("offset", "500")],
-        [("children-of", ex("Big")), ("offset", "1250"), *opened("Top", "Big")],
         [("node", ex("Big")), ("at", "t-1-0"), ("offset", "1500")],
         [("node", ex("Top")), ("at", "zz-0")],  # neither a tree page's id nor the hierarchy column's
         [("at", "zz")],
+        [("show", ex("Top")), ("show", ex("Top"))],
+        [("node", ex("Top")), ("at", "hc-0"), ("show", ex("Top"))],  # the hierarchy column's
+        [("place", "t")],
+        [("place", "")],
+        [("place", "hc-0")],
+        [("place", "t-x")],
+        [("place", "t-1000000000")],
+        [("place", "t" + "-1" * 550)],  # one past `MAX_PLACE_CHARS`
+        [("place", "t-1"), ("offset", "1")],
+        [("node", ex("Top")), ("at", "t-1"), ("place", "t-1")],
     ],
 )
 def test_not_found(client: TestClient, params: list[tuple[str, str]]) -> None:
@@ -507,15 +546,18 @@ def test_sole_root_open(chain: TestClient) -> None:
     root, child = found.items[:2]
     assert root.expanded == "true"
     assert query(root.toggle or "") == [("closed", ex("d"))]
-    assert query(child.toggle or "") == [("open", ex("e"))]  # the root open by default, so not named
+    assert found.inputs == []  # the root open by default, so not named
+    assert query(child.toggle or "") == [("open", ex("e"))]
 
 
-def test_sole_root_links_leave_it_out(chain: TestClient) -> None:
-    """Check that links from a page with nodes open under the lone root don't name it in `open=`."""
+def test_sole_root_form_leaves_it_out(chain: TestClient) -> None:
+    """Check that a page with nodes open under the lone root doesn't name it in its form."""
     found = tree(chain, [("open", ex("e"))], DATA_TREE)
     assert found.shown() == [(0, ex("d")), (1, ex("e")), (2, ex("f"))]
-    assert query(found.item(ex("e")).toggle or "") == []  # back to the plain URL
-    assert query(found.item(ex("d")).toggle or "") == [("closed", ex("d"))]  # e is shown open only inside it
+    assert found.inputs == [("open", ex("e"))]
+    for name in ("e", "d"):  # e is shown open only inside d
+        after = tree(chain, query(found.item(ex(name)).toggle or ""), DATA_TREE)
+        assert (after.item(ex(name)).expanded, after.inputs) == ("false", [])
     assert tree(chain, [("open", ex("d")), ("open", ex("e"))], DATA_TREE).shown() == found.shown()
 
 
@@ -526,28 +568,18 @@ def test_sole_root_closed(chain: TestClient, params: list[tuple[str, str]]) -> N
     assert found.shown() == [(0, ex("d"))]
     root = found.items[0]
     assert root.expanded == "false"
-    assert query(root.toggle or "") == []
+    assert found.inputs == []  # nor `closed=`, which would win over the toggle's `open=`
+    assert query(root.toggle or "") == [("open", ex("d"))]
+    assert tree(chain, query(root.toggle or ""), DATA_TREE).shown() == [(0, ex("d")), (1, ex("e"))]
     assert query(root.load or "") == [("node", ex("d")), ("at", "t-0")]
     assert fetch(chain, params, DATA_TREE).headers["X-Robots-Tag"] == "noindex"
 
 
-def test_sole_root_fragments_leave_it_out(chain: TestClient) -> None:
-    """Check that the fragments under the lone root, as htmx fetches them, don't name it in their links either."""
-    closed_root = tree(chain, [("closed", ex("d"))], DATA_TREE).items[0]
-    response = fetch(chain, query(closed_root.load or ""), DATA_TREE)
-    assert "data-default-open" not in response.text
-    child = Tree(response.text).items[0]
-    assert query(child.toggle or "") == [("open", ex("e"))]
-    response = fetch(chain, query(child.load or ""), DATA_TREE)  # names the root in `open=`, as the nodes above
-    grandchild = Tree(response.text).items[0]
-    assert query(grandchild.toggle or "") == [("open", ex("e")), ("open", ex("f"))]
-
-
-@pytest.mark.parametrize("closed", [ex("e"), ex("Nope")])
-def test_closed_other_node_ignored(chain: TestClient, closed: str) -> None:
-    """Check that `closed=` naming a node that isn't open by default, or no node, is ignored."""
-    found = tree(chain, [("open", ex("e")), ("closed", closed)], DATA_TREE)
-    assert found.shown() == [(0, ex("d")), (1, ex("e")), (2, ex("f"))]
+def test_closed_other_node(chain: TestClient) -> None:
+    """Check that `closed=` closes any node, even if `open=` names it, and one naming no node is ignored."""
+    opens = [("open", ex("e")), ("open", ex("f"))]
+    assert tree(chain, [*opens, closed("e")], DATA_TREE).shown() == [(0, ex("d")), (1, ex("e"))]
+    assert tree(chain, [*opens, closed("Nope")], DATA_TREE).inputs == opens
 
 
 WIDE = CHILD_PAGE + 5
@@ -568,40 +600,33 @@ def wide(app: FastAPI) -> Iterator[TestClient]:
 
 
 def test_sole_root_paged(wide: TestClient) -> None:
-    """Check that the links to the lone root's pages of children don't name it, and show it open."""
+    """Check that the lone root's pages of children show it open, without naming it."""
     found = tree(wide)
     assert found.shown()[:2] == [(0, "Root ≡ Root2"), (1, kid(0))]
     more = found.items[-1]
-    assert (more.id, query(more.href)) == (None, [("children-of", ex("Root")), ("offset", str(CHILD_PAGE))])
+    assert (more.id, query(more.href)) == (None, [("place", f"t-0-{CHILD_PAGE}")])
     later = tree(wide, query(more.href))
     assert later.shown()[:3] == [
         (0, "Root ≡ Root2"),
         (1, f"Show the first {CHILD_PAGE:,} (1–{CHILD_PAGE:,})"),
         (1, kid(CHILD_PAGE)),
     ]
-    assert query(later.items[1].href) == []  # the first page is the plain URL's
-    assert query(later.item("Root ≡ Root2").toggle or "") == [
-        ("closed", ex("Root")),
-        ("children-of", ex("Root")),
-        ("offset", str(CHILD_PAGE)),
-    ]
+    assert later.inputs == [("place", f"t-0-{CHILD_PAGE}")]
+    assert query(later.items[1].href) == [*later.inputs, ("place", "t-0-0")]  # the last counts
+    first = tree(wide, query(later.items[1].href))
+    assert (first.shown(), first.inputs) == (found.shown(), [])
 
 
 def test_sole_root_closed_by_other_member(wide: TestClient) -> None:
     """Check that `closed=` naming a member of the lone root's group other than its representative closes it.
 
-    A window on its children is then ignored, as it's not shown open.
+    A place among its children is then ignored, as it's not shown open, and dropped.
     """
-    params = [("closed", ex("Root2")), ("children-of", ex("Root")), ("offset", str(CHILD_PAGE))]
+    params = [("closed", ex("Root2")), ("place", f"t-0-{CHILD_PAGE}")]
     found = tree(wide, params)
     assert found.shown() == [(0, "Root ≡ Root2")]
-    assert query(found.items[0].toggle or "") == [("children-of", ex("Root")), ("offset", str(CHILD_PAGE))]
-    assert query(tree(wide).items[0].toggle or "") == [("closed", ex("Root"))]  # named by its representative
-
-
-def test_several_roots_closed(client: TestClient) -> None:
-    """Check that `closed=` doesn't apply to a hierarchy with several roots, whose roots are closed by default."""
-    assert tree(client, [*opened("Top"), ("closed", ex("Top"))]).shown()[:3] == [(0, "Free"), (0, "Top"), (1, "Big")]
+    assert tree(wide, query(found.items[0].toggle or "")).shown() == tree(wide).shown()  # opened again
+    assert query(tree(wide).items[0].toggle or "") == [closed("Root")]  # named by its representative
 
 
 def test_undeclared_marked(app: FastAPI) -> None:
@@ -682,32 +707,25 @@ def test_children_paged(client: TestClient) -> None:
     more = kids[-1]
     assert more.id is None
     assert more.text == "Show the next 500 (501–1,000 of 1,250)"
-    assert query(more.href) == [*opened("Top", "Big"), ("children-of", ex("Big")), ("offset", "500")]
+    assert query(more.href) == [*opened("Top", "Big"), ("place", "t-1-0-500")]
     assert more.href.endswith("#t-1-0-500")
-    assert query(more.load or "") == [("node", ex("Big")), ("at", "t-1-0"), *opened("Top"), ("offset", "500")]
+    assert query(more.load or "") == [("node", ex("Big")), ("at", "t-1-0"), ("offset", "500")]
 
 
 def test_children_page_without_js(client: TestClient) -> None:
-    """Check that `children-of=` and `offset=` show a later page of a node's children, with links either side."""
-    params = [*opened("Top", "Big"), ("children-of", ex("Big")), ("offset", "1000")]
+    """Check that `place=` shows a later page of a node's children, with buttons either side."""
+    params = [*opened("Top", "Big"), ("place", "t-1-0-1000")]
     found = tree(client, params)
     kids = [item for item in found.items if item.depth == 2]
     previous, *shown = kids
     assert previous.text == "Show the previous 500 (501–1,000 of 1,250)"
-    assert query(previous.href) == [*opened("Top", "Big"), ("children-of", ex("Big")), ("offset", "500")]
+    assert found.inputs == [*opened("Top", "Big"), ("place", "t-1-0-1000")]
+    assert query(previous.href) == [*found.inputs, ("place", "t-1-0-500")]
     assert [item.text for item in shown] == [kid(n) for n in range(1000, KIDS)]  # the last page: no "more"
     assert shown[0].id == "t-1-0-1000"
     # A toggle keeps the page shown, so opening another node doesn't lose it.
-    assert query(found.item("Left").toggle or "") == [*opened("Top", "Big", "Left"), *params[2:]]
-
-
-def test_children_page_first_previous(client: TestClient) -> None:
-    """Check that the link back to the first page has no offset, and says so, from an offset of less than a page."""
-    params = [*opened("Top", "Big"), ("children-of", ex("Big")), ("offset", "200")]
-    previous = next(item for item in tree(client, params).items if item.text.startswith("Show the "))
-    assert previous.text == "Show the first 200 (1–200)"
-    assert query(previous.href) == opened("Top", "Big")
-    assert previous.href.endswith("#t-1-0")
+    after = tree(client, query(found.item("Left").toggle or ""))
+    assert after.inputs == [*opened("Top", "Big", "Left"), ("place", "t-1-0-1000")]
 
 
 def test_fragment_paged(client: TestClient) -> None:
@@ -720,17 +738,17 @@ def test_fragment_paged(client: TestClient) -> None:
 
 def test_fragment_second_page(client: TestClient) -> None:
     """Check that a fragment from an offset links to the page after it, in place and without JS."""
-    params = [("node", ex("Big")), ("at", "t-1-0"), *opened("Top"), ("offset", "500")]
+    params = [("node", ex("Big")), ("at", "t-1-0"), ("offset", "500")]
     found = Tree(fetch(client, params).text)
     more = found.items[-1]
     assert more.text == "Show the remaining 250 (1,001–1,250)"
-    assert query(more.load or "") == [("node", ex("Big")), ("at", "t-1-0"), *opened("Top"), ("offset", "1000")]
-    assert query(more.href) == [*opened("Top", "Big"), ("children-of", ex("Big")), ("offset", "1000")]
+    assert query(more.load or "") == [("node", ex("Big")), ("at", "t-1-0"), ("offset", "1000")]
+    assert query(more.href) == [("place", "t-1-0-1000")]  # after what the page's form names
 
 
-def test_window_on_closed_node_ignored(client: TestClient) -> None:
-    """Check that a window on a node that isn't shown open is ignored: the page shows its first page, if any."""
-    found = tree(client, [*opened("Top"), ("children-of", ex("Big")), ("offset", "500")])
+def test_place_in_closed_node_ignored(client: TestClient) -> None:
+    """Check that a place in a node that isn't shown open is ignored."""
+    found = tree(client, [*opened("Top"), ("place", "t-1-0-500")])
     assert found.shown() == [(0, "Free"), (0, "Top"), (1, "Big"), (1, "Left"), (1, "Right")]
     assert found.item("Big").expanded == "false"
 
@@ -743,12 +761,11 @@ def test_roots_paged(client: TestClient) -> None:
     more = first[-1]
     assert more.text == "Show the remaining 20 (501–520)"
     assert query(more.load or "") == [("at", "t"), ("offset", "500")]
-    assert query(more.href) == [("offset", "500")]
+    assert query(more.href) == [("place", "t-500")]
     assert more.href.endswith("#t-500")
-    second = tree(client, [("offset", "500")], path).items
-    assert query(second[0].href) == []
+    second = tree(client, query(more.href), path).items
+    assert query(second[0].href)[-1] == ("place", "t-0")
     assert [item.text for item in second[1:]] == [f"note {n:03}" for n in range(500, NOTES)]
-    assert client.get(path, params=[("offset", "520")]).status_code == 404
 
 
 def test_roots_fragment(client: TestClient) -> None:
@@ -764,28 +781,45 @@ def test_roots_fragment(client: TestClient) -> None:
     assert query(first[-1].load or "") == [("at", "t"), ("offset", "500")]
 
 
-@pytest.mark.parametrize(("limit", "value"), [("MAX_SHOWN", 3), ("MAX_LINK_CHARS", 400), ("MAX_CHILDREN_READ", 5)])
-def test_most_shown(client: TestClient, monkeypatch: pytest.MonkeyPatch, limit: str, value: int) -> None:
-    """Check that past `MAX_SHOWN`, `MAX_LINK_CHARS` or `MAX_CHILDREN_READ`, open nodes show closed (S1, C3).
+@pytest.mark.parametrize("limit", ["MAX_SHOWN", "MAX_CHILDREN_READ"])
+def test_most_shown(client: TestClient, monkeypatch: pytest.MonkeyPatch, limit: str) -> None:
+    """Check that past `MAX_SHOWN` or `MAX_CHILDREN_READ`, open nodes show closed (S1, C3), but for a node opened.
 
-    Their toggles open only them and the nodes above them, so they fit.
+    It has twice the room, so its toggle works, and the others stay as they are (F2). With no room left, the form keeps
+    the page's place.
     """
-    monkeypatch.setattr(browl.trees, limit, value)
-    found = tree(client, opened("Top", "Left", "Right"))
-    # The roots and Top's children make 5, read from 5, and the open nodes' IRIs take 111 characters in each link.
+    params = [*opened("Top", "Left", "Right"), ("place", "t-0")]
+    monkeypatch.setattr(browl.trees, limit, 5)  # the roots and Top's children make 5, read from 5
+    found = tree(client, params)
     assert found.shown() == [(0, "Free"), (0, "Top"), (1, "Big"), (1, "Left"), (1, "Right")]
-    left = found.item("Left")
-    assert left.expanded == "false"
-    assert query(left.toggle or "") == opened("Top", "Left")
-    assert query(found.item("Top").toggle or "") == []  # closes it
+    assert (found.item("Left").expanded, found.inputs) == ("false", [*opened("Top"), ("place", "t-0")])
+    monkeypatch.setattr(browl.trees, limit, 6)
+    found = tree(client, params)
+    assert found.inputs == [*opened("Top", "Left"), ("place", "t-0")]
+    after = tree(client, query(found.item("Right").toggle or ""))
+    assert after.inputs == [*opened("Top", "Left", "Right"), ("place", "t-0")]
+    assert open_ids(after) == ["t-1", "t-1-1", "t-1-2"]
+
+
+def test_open_past_most_shown(nested: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that, without JS, opening a node with no room keeps the shown entity, its mark and its place (F2)."""
+    monkeypatch.setattr(browl.trees, "MAX_SHOWN", 61)  # the lists down to the entity's: 21 roots, and 20 in each other
+    found = tree(nested, show("m515"))
+    page = nested.get(found.item("z").toggle or "").text
+    assert MARKED.findall(page) == ["t-510-505-515", "t-520-0"]  # `z` has it too
+    assert re.findall(r'id="([^"]+)"[^>]*><span id="shown">', page) == ["t-510-505-515"]
+    after = Tree(page)
+    assert after.item("z").expanded == "true"
+    others = [(item.id, item.text) for item in after.items if not (item.id or "").startswith("t-520-")]
+    assert others == [(item.id, item.text) for item in found.items]
+    monkeypatch.setattr(browl.trees, "MAX_SHOWN", 30)  # twice as many are fewer than are shown
+    assert tree(nested, query(found.item("z").toggle or "")).item("z").expanded == "false"
 
 
 @pytest.mark.parametrize(
     "params",
     [
-        [*opened("Top", "Big"), ("children-of", ex("Big")), ("offset", "1250")],
         [("node", ex("Big")), ("at", "t-1-0"), ("offset", "1250")],
-        [("offset", "2")],
         [("at", "t"), ("offset", "2")],
     ],
 )
@@ -807,7 +841,8 @@ def test_most_shown_boundary(
 ) -> None:
     """Check that a node opens while fewer than `MAX_SHOWN` nodes are shown before it, and not once as many are."""
     monkeypatch.setattr(browl.trees, "MAX_SHOWN", most)
-    found = tree(client, opened("Top", "Left", "Right"))  # 2 roots and 3 under Top, then 2 under Left, 1 under Right
+    params = [*opened("Top", "Left", "Right"), ("place", "t-0")]  # so that Right isn't one a button opens
+    found = tree(client, params)  # 2 roots and 3 under Top, then 2 under Left, 1 under Right
     assert (found.item("Left").expanded, found.item("Right").expanded) == (left, right)
 
 
@@ -819,7 +854,7 @@ def test_most_shown_in_fragment(client: TestClient, monkeypatch: pytest.MonkeyPa
     assert found.shown() == [
         (0, "Big"),
         (0, "Left"),
-        (1, "Alias ≡ Alias2 ≡ Alias3 ≡ … (+1)"),
+        (1, GROUP),
         (1, "Bottom"),
         (0, "Right"),
     ]
@@ -827,13 +862,20 @@ def test_most_shown_in_fragment(client: TestClient, monkeypatch: pytest.MonkeyPa
 
 
 def test_most_open(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check that only the first `MAX_OPEN` open nodes are taken, each once."""
+    """Check that only the first `MAX_OPEN` open nodes are taken, each once, but for one opened in another's place.
+
+    That's the last that isn't above it, so that it shows.
+    """
     monkeypatch.setattr(browl.trees, "MAX_OPEN", 2)
-    found = tree(client, opened("Top", "Top", "Left", "Right"))
-    assert (found.item("Left").expanded, found.item("Right").expanded) == ("true", "false")
-    # A third would pass it, so Right's toggle opens only it and the node above it.
-    assert query(found.item("Right").toggle or "") == opened("Top", "Right")
-    assert query(found.item("Big").toggle or "") == opened("Top", "Big")
+    found = tree(client, [*opened("Top", "Top", "Left", "Right"), ("place", "t-0")])
+    assert found.inputs == opened("Top", "Left")
+    right = tree(client, query(found.item("Right").toggle or ""))
+    assert right.inputs == opened("Top", "Right")
+    bottom = tree(client, query(right.item("Bottom").toggle or ""))
+    assert bottom.inputs == right.inputs  # as deep as nodes can be open
+    monkeypatch.setattr(browl.trees, "MAX_OPEN", 3)
+    found = tree(client, opened("Left", "Top", "Right"))
+    assert tree(client, query(found.item(GROUP).toggle or "")).inputs == opened("Top", "Left", "Alias")
 
 
 def test_read_children_order(client: TestClient) -> None:
@@ -889,3 +931,522 @@ def test_child_index_ties(app: FastAPI) -> None:
         ]
         indices = [child_index(connection, EntityType.CLASS, ids[ex("P")], ids[iri]) for iri in order]
         assert indices == list(range(len(names)))
+
+
+NESTED = CHILD_PAGE + 20
+"""How many nodes each wide list of `nested_stage` has, 520: more than a page."""
+
+
+def nested_stage() -> object:
+    """Return a stage with three wide lists of classes, `NESTED` each, one in another, named by IRI.
+
+    The roots `r000` to `r519`, `k000` to `k519` under `r510`, and `m000` to `m519` under `k505`. `m515` is also under
+    `r001` and `z`, so its first parent, by name, is `k505`; `z` is a root after the others.
+    """
+    lists = {letter: [f"{letter}{n:03}" for n in range(NESTED)] for letter in "rkm"}
+    names = [*itertools.chain(*lists.values()), "z"]
+    edges = [(ex(name), SUB_CLASS, ex("r510")) for name in lists["k"]]
+    edges += [(ex(name), SUB_CLASS, ex("k505")) for name in lists["m"]]
+    edges += [(ex("m515"), SUB_CLASS, ex(parent)) for parent in ("r001", "z")]
+    entities = [(ex(name), EntityType.CLASS) for name in names]
+    return derived_stage(entities, names={ex(name): (name, None) for name in names}, edges=edges)
+
+
+@pytest.fixture
+def nested(app: FastAPI) -> Iterator[TestClient]:
+    """Yield a test client for the app with `nested_stage`'s classes."""
+    with loaded(app, nested_stage()) as test_client:
+        yield test_client
+
+
+MARKED = re.compile(r'id="([^"]+)" href="[^"]*" class="tree-current" aria-current="location"')
+
+
+def show(name: str) -> list[tuple[str, str]]:
+    """Return the query parameter that shows a node, by name."""
+    return [("show", ex(name))]
+
+
+@pytest.mark.parametrize(
+    ("name", "opens", "ids"),
+    [
+        ("Free", (), ["t-0"]),
+        ("Top", (), ["t-1"]),
+        ("Bottom", ("Top", "Left"), ["t-1-1-1"]),  # under its first parent, not Right
+        ("Deep", ("Top", "Left", "Bottom"), ["t-1-1-1-0"]),
+        ("Alias3", ("Top", "Left"), ["t-1-1-0"]),  # a member of a group: its node
+    ],
+)
+def test_show(client: TestClient, name: str, opens: tuple[str, ...], ids: list[str]) -> None:
+    """Check that `show=` alone opens a node's ancestors, along first parents, and marks it, where the page scrolls."""
+    response = fetch(client, show(name))
+    assert response.headers["X-Robots-Tag"] == "noindex"
+    found = Tree(response.text)
+    assert found.shown() == tree(client, opened(*opens)).shown()
+    assert MARKED.findall(response.text) == ids
+    assert re.search(rf'id="{ids[0]}"[^>]*><span id="shown">', response.text)
+    assert response.text.count('id="shown"') == 1
+    if opens:  # a toggle says what's open, so an ancestor can be closed
+        assert found.inputs == [*opened(*opens), *show(name)]
+        top = tree(client, query(found.item("Top").toggle or ""))
+        assert (top.item("Top").expanded, top.inputs) == ("false", show(name))
+        assert tree(client, query(top.item("Top").toggle or "")).inputs == [*opened("Top"), *show(name)]
+        right = tree(client, query(found.item("Right").toggle or ""))
+        assert (right.item("Right").expanded, right.item(found.item("Left").text).expanded) == (
+            "true",
+            found.item("Left").expanded,
+        )
+
+
+def test_show_unknown(client: TestClient) -> None:
+    """Check that `show=` naming no node, e.g. after a new load, shows the tree as it opens."""
+    found = tree(client, show("Nope"))
+    assert found.shown() == [(0, "Free"), (0, "Top")]
+    assert query(found.item("Top").toggle or "") == opened("Top")
+
+
+def test_show_with_open(client: TestClient) -> None:
+    """Check that with `open=`, `closed=` or `place=`, `show=` only marks the node, under each parent shown open."""
+    page = fetch(client, [*opened("Top", "Left", "Right"), *show("Bottom")]).text
+    assert MARKED.findall(page) == ["t-1-1-1", "t-1-2-0"]
+    assert page.count('id="shown"') == 1
+    for params in ([("open", "")], [("place", "t-1")], [("closed", ex("Top"))]):
+        assert tree(client, [*params, *show("Bottom")]).shown() == [(0, "Free"), (0, "Top")]
+
+
+def test_show_in_fragment(client: TestClient) -> None:
+    """Check that a fragment of a page with `show=` marks the node too, with no second element of the page's id."""
+    top = tree(client, [("open", ""), *show("Left")]).item("Top")
+    page = client.get(top.load or "").text
+    assert MARKED.findall(page) == ["t-1-1"]
+    assert 'id="shown"' not in page
+    assert ("show", ex("Left")) in query(Tree(page).item("Right").load or "")
+
+
+def test_show_in_added_page(nested: TestClient) -> None:
+    """Check that "Show the remaining 20" marks the node in what it adds, or without JS, in the page it loads (S9)."""
+    found = tree(nested, [*opened("r510"), ("place", "t-510-0"), *show("k505")])
+    more = next(item for item in found.items if item.text.startswith("Show the remaining") and item.depth == 1)
+    assert MARKED.findall(nested.get(more.load or "").text) == ["t-510-505"]
+    assert MARKED.findall(fetch(nested, query(more.href)).text) == ["t-510-505"]
+
+
+def test_show_under_several_parents(app: FastAPI) -> None:
+    """Check that of a node's copies shown, the page scrolls to the one under its first parents, not the first shown.
+
+    `m` is under `z`, and first by name, under `p`, which is under `z` after it.
+    """
+    edges = [(ex(child), SUB_CLASS, ex(parent)) for child, parent in (("m", "z"), ("p", "z"), ("m", "p"))]
+    stage = derived_stage(
+        [(ex(name), EntityType.CLASS) for name in "mpz"], names={ex(name): (name, None) for name in "mpz"}, edges=edges
+    )
+    with loaded(app, stage) as client:
+        page = fetch(client, show("m")).text
+    assert MARKED.findall(page) == ["t-0-0", "t-0-1-0"]
+    assert re.findall(r'id="([^"]+)"[^>]*><span id="shown">', page) == ["t-0-1-0"]
+
+
+def test_show_past_most_ancestors(nested: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that `show=` for a node too deep for its path to reach a root (`MAX_ANCESTORS`) shows the tree's start."""
+    monkeypatch.setattr(browl.hierarchy, "MAX_ANCESTORS", 1)
+    found = tree(nested, show("m515"))
+    assert found.items[0].text == "r000"
+    assert found.inputs == show("m515")
+    assert "true" not in {item.expanded for item in found.items}
+
+
+def test_show_past_first_pages(nested: TestClient) -> None:
+    """Check that each list down to the node shows the page that holds the node on its path, here all three's second."""
+    page = fetch(nested, show("m515")).text
+    found = Tree(page)
+    assert MARKED.findall(page) == ["t-510-505-515"]
+    assert next(item.id for item in found.items if item.id is not None) == "t-500"
+    names = [item.text for item in found.items if item.id is not None]
+    assert names[:12] == [*(f"r{n}" for n in range(500, 511)), "k500"]
+    assert found.inputs == [*opened("r510", "k505"), *show("m515")]
+    after = tree(nested, query(found.item("k505").toggle or ""))
+    assert (after.item("k505").expanded, after.item("k505").id) == ("false", "t-510-505")
+    # Other pages keep the pages of the lists above.
+    previous = next(item for item in found.items if item.text.startswith("Show the first") and item.depth == 2)
+    assert query(previous.href)[-1] == ("place", "t-510-505-0")
+    assert tree(nested, query(previous.href)).item("m000").id == "t-510-505-0"
+
+
+def test_roots_page_kept(nested: TestClient) -> None:
+    """Check that a toggle on a later page of roots keeps that page (S4)."""
+    more = tree(nested).items[-1]
+    found = tree(nested, query(more.href))
+    for expanded in ("true", "false"):
+        found = tree(nested, query(found.item("r510").toggle or ""))
+        assert found.item("r510").expanded == expanded
+        assert next(item.text for item in found.items if item.id is not None) == "r500"
+
+
+def test_page_size_grows_with_rows(app: FastAPI) -> None:
+    """Check that a page names each open node a few times, however many rows and open nodes it has, however deep (S1).
+
+    `d` has a chain below it, and the roots `r…` a child each.
+    """
+    count = 60
+    edges = [(f"d{n:03}", SUB_CLASS, f"d{n - 1:03}") for n in range(1, count + 1)]
+    edges += [(f"c{n:03}", SUB_CLASS, f"r{n:03}") for n in range(count)]
+    names = sorted({name for child, _, parent in edges for name in (child, parent)})
+    stage = derived_stage(
+        [(ex(name), EntityType.CLASS) for name in names],
+        names={ex(name): (f"node {name}", None) for name in names},
+        edges=[(ex(child), relation, ex(parent)) for child, relation, parent in edges],
+    )
+    with loaded(app, stage) as client:
+        for letter, others in (("d", "r"), ("r", "d")):
+            params = [*opened(*(f"{letter}{n:03}" for n in range(count))), ("place", "t-0")]
+            page = fetch(client, params).text
+            assert page.count('aria-expanded="true"') == count, others
+            for _, iri in params[:-1]:
+                assert page.count(iri) + page.count(urllib.parse.quote(iri, safe="")) <= 3, letter
+
+
+def test_place_no_longer_there(nested: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a place whose indices don't fit, e.g. after a new load, gives first pages from there on."""
+    opens = opened("r510", "k505")
+    found = tree(nested, [*opens, ("place", "t-510-9999-3")])
+    assert (found.items[1].text, found.item("k000").id) == ("r500", "t-510-0")
+    assert tree(nested, [*opens, ("place", "t-9999")]).items[0].text == "r000"
+    assert tree(nested, [*opens, ("place", "t-510-3-3")]).item("k003").id == "t-510-3"  # a leaf
+    monkeypatch.setattr(browl.trees, "MAX_SHOWN", 1)  # so that the form keeps what's there of the places
+    for place in ("t-9999", "t-510-4"):
+        found = tree(nested, [("place", "t-510-3"), ("place", place)])
+        assert found.inputs == [("place", "t-510")]  # closed
+        assert tree(nested, found.inputs).shown() == found.shown()
+
+
+def test_place_has_room_first(nested: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that the lists down to a place, or a shown entity, have room before others, which have what they leave."""
+    opens, place = opened("z", "r510", "k505"), ("place", "t-510-505-515")
+    for most, is_open in ((61, "false"), (62, "true")):  # 21 roots from r500, and 20 each from k500 and m500
+        monkeypatch.setattr(browl.trees, "MAX_SHOWN", most)
+        for each in ([*opens, place], [*show("m515"), *opens], [*show("m515"), *opens, place]):
+            found = tree(nested, each)
+            assert (found.item("m515").id, found.item("z").expanded) == ("t-510-505-515", is_open)
+
+
+def classes_stage(names: Sequence[str], edges: Sequence[tuple[str, str]]) -> object:
+    """Return a stage with these classes, named by IRI, and these edges, each a child and its parent."""
+    return derived_stage(
+        [(ex(name), EntityType.CLASS) for name in names],
+        names={ex(name): (name, None) for name in names},
+        edges=[(ex(child), SUB_CLASS, ex(parent)) for child, parent in edges],
+    )
+
+
+def broad_stage() -> object:
+    """Return a stage with two wide lists of classes, named by IRI, and in the middle of each, a node with children.
+
+    `a` has the children `c000` to `c299`, `c150` has `e0` to `e2`, `b` has `d0000` to `d1249`, and `d0700` has `f`.
+    """
+    edges = [(f"c{n:03}", "a") for n in range(300)] + [(f"d{n:04}", "b") for n in range(1_250)]
+    edges += [*((f"e{n}", "c150") for n in range(3)), ("f", "d0700")]
+    return classes_stage(["a", "b", *(child for child, _ in edges)], edges)
+
+
+@pytest.fixture
+def broad(app: FastAPI) -> Iterator[TestClient]:
+    """Yield a test client for the app with `broad_stage`'s classes."""
+    with loaded(app, broad_stage()) as test_client:
+        yield test_client
+
+
+WIDE_ROOTS = [f"r{n:03}" for n in range(300)]
+"""The roots of `wide_roots_stage` and `full_stage`: more than a cut list shows, and fewer than a page."""
+
+
+def wide_roots_stage() -> object:
+    """Return a stage with the roots `WIDE_ROOTS`, three of them with children.
+
+    `r010` has `a0` to `a2`, `r100` has `d0000` to `d1249`, and `r290` has `z0`, `z1` and `a1`.
+    """
+    edges = [*((f"a{n}", "r010") for n in range(3)), *((f"d{n:04}", "r100") for n in range(1_250))]
+    edges += [(child, "r290") for child in ("a1", "z0", "z1")]
+    return classes_stage([*WIDE_ROOTS, *dict.fromkeys(child for child, _ in edges)], edges)
+
+
+@pytest.fixture
+def wide_roots(app: FastAPI) -> Iterator[TestClient]:
+    """Yield a test client for the app with `wide_roots_stage`'s classes."""
+    with loaded(app, wide_roots_stage()) as test_client:
+        yield test_client
+
+
+FULL_KIDS = 60
+"""How many children each of `full_stage`'s roots has, the same."""
+
+FULL_OPEN = 79
+"""How many of its roots open before a page shows `MAX_SHOWN` nodes: 78 make 4,980."""
+
+
+def full_stage() -> object:
+    """Return a stage with the roots `WIDE_ROOTS`, each with the same `FULL_KIDS` children, `k00` and on."""
+    kids = [f"k{n:02}" for n in range(FULL_KIDS)]
+    return classes_stage([*WIDE_ROOTS, *kids], [(each, root) for root in WIDE_ROOTS for each in kids])
+
+
+def open_ids(found: Tree) -> list[str | None]:
+    """Return the element ids of the nodes shown open, in order."""
+    return [item.id for item in found.items if item.expanded == "true" and not item.hidden]
+
+
+@pytest.mark.parametrize(
+    ("extra", "names", "roots"),
+    [
+        ([], ("r010", "r100", "r290"), WIDE_ROOTS),
+        (show("r005"), ("r010", "r100", "r290"), WIDE_ROOTS),
+        ([*show("a1"), ("place", "t-100-0")], ("r010", "r100"), WIDE_ROOTS[:150]),  # 50, and 100 added
+    ],
+    ids=["none", "root", "child"],
+)
+def test_place_cuts_nothing(
+    wide_roots: TestClient, extra: list[tuple[str, str]], names: Sequence[str], roots: Sequence[str]
+) -> None:
+    """Check that, without JS, "Show the next 500" keeps the nodes open, and the entity, whose own list isn't cut (F1).
+
+    Only the lists of the entity's ancestors are: here, for `a1`, its first parent `r010`'s, the roots.
+    """
+    found = tree(wide_roots, [*opened(*names), *extra])
+    more = next(item for item in level(found, 1) if item.id is None)
+    assert more.text == "Show the next 500 (501–1,000 of 1,250)"
+    after = tree(wide_roots, query(more.href))
+    assert after.item("d0500").id == "t-100-500"
+    for each in (found, after, tree(wide_roots, after.inputs)):
+        assert open_ids(each) == [f"t-{int(name[1:])}" for name in names]
+        assert [item.text for item in level(each, 0) if item.id] == roots
+
+
+def test_place_near_most_shown(app: FastAPI) -> None:
+    """Check that near `MAX_SHOWN`, a place costs no open nodes, and the form keeps it (F1)."""
+    names = WIDE_ROOTS[: 3 * (FULL_OPEN + 1) : 3]  # one too many
+    with loaded(app, full_stage()) as client:
+        for place in ("t-0", "t-120-30", f"t-{WIDE_ROOTS.index(names[-1])}-30"):
+            at = tree(client, [*opened(*names), ("place", place)])
+            assert len(open_ids(at)) == FULL_OPEN
+            assert len(level(at, 0)) == len(WIDE_ROOTS)
+            assert place in {item.id for item in at.items}
+            assert tree(client, at.inputs).shown() == at.shown()
+
+
+def level(found: Tree, depth: int) -> list[Item]:
+    """Return the items at a depth, in order."""
+    return [item for item in found.items if item.depth == depth]
+
+
+@pytest.mark.parametrize(
+    ("name", "first", "last", "labels"),
+    [
+        ("e1", "c125", "c174", ["Show the previous 50 (76–125 of 300)", "Show the next 50 (176–225 of 300)"]),
+        ("f", "d0675", "d0724", ["Show the previous 50 (626–675 of 1,250)", "Show the next 50 (726–775 of 1,250)"]),
+    ],
+)
+def test_ancestors_siblings_cut(broad: TestClient, name: str, first: str, last: str, labels: list[str]) -> None:
+    """Check that a list above a shown entity's shows 50 nodes around the path, and its controls say what's left out."""
+    found = tree(broad, show(name))
+    previous, *shown, more = level(found, 1)
+    assert (shown[0].text, shown[-1].text, len(shown)) == (first, last, browl.trees.MAX_PATH_SIBLINGS)
+    assert [previous.text, more.text] == labels
+    # The page is the same loaded again by its form's address, and as another node opens.
+    assert tree(broad, found.inputs).shown() == found.shown()
+    [other] = [item for item in level(found, 0) if item.expanded == "false"]
+    after = tree(broad, query(other.toggle or ""))
+    assert after.item(other.text).expanded == "true"
+    others = f"{other.id}-"
+    assert [item.id for item in after.items if item.id and not item.id.startswith(others)] == [
+        item.id for item in found.items if item.id
+    ]
+
+
+def test_own_list_not_cut(broad: TestClient) -> None:
+    """Check that a shown entity's own list shows its whole page, and so do lists opened with no place."""
+    names = [f"c{n:03}" for n in range(300)]
+    assert [item.text for item in level(tree(broad, show("c150")), 1)] == names
+    found = tree(broad, opened("a", "c150"))
+    assert ([item.text for item in level(found, 1)], found.inputs) == (names, opened("a", "c150"))
+
+
+def claimed(control: Item) -> list[str]:
+    """Return the names, in `broad_stage`'s `b`, of the nodes a paging control's label says it shows."""
+    found = re.search(r"([\d,]+) \(([\d,]+)–([\d,]+)", control.text)
+    assert found is not None
+    count, first, last = (int(number.replace(",", "")) for number in found.groups())
+    assert count == last - first + 1
+    return [f"d{n:04}" for n in range(first - 1, last)]
+
+
+def controls(items: Sequence[Item]) -> tuple[Item | None, Item | None]:
+    """Return the paging controls before and after a list's items; None for one it lacks."""
+    return items[0] if items[0].id is None else None, items[-1] if items[-1].id is None else None
+
+
+@pytest.mark.parametrize(
+    ("after", "steps", "labels"),
+    [
+        (False, 14, ["Show the previous 50 (626–675 of 1,250)", "Show the first 25 (1–25)"]),
+        (True, 11, ["Show the next 50 (726–775 of 1,250)", "Show the remaining 25 (1,226–1,250)"]),
+    ],
+    ids=["previous", "next"],
+)
+def test_cut_list_fragments(broad: TestClient, after: bool, steps: int, labels: list[str]) -> None:
+    """Check that a cut list's controls, and those of the fragments they add, add 50 nodes each, up to its end."""
+    control = controls(level(tree(broad, show("f")), 1))[after]
+    texts = []
+    while control is not None:
+        texts.append(control.text)
+        items = Tree(fetch(broad, query(control.load or "")).text).items
+        assert [item.text for item in items if item.id] == claimed(control)
+        assert controls(items)[not after] is None
+        control = controls(items)[after]
+    assert (len(texts), texts[0], texts[-1]) == (steps, *labels)
+
+
+@pytest.mark.parametrize("width", [50, 12], ids=["wide", "narrow"])  # narrow, as on a deep path
+def test_cut_list_without_js(broad: TestClient, monkeypatch: pytest.MonkeyPatch, width: int) -> None:
+    """Check that, without JS, a cut list's controls show what they say, 50 nodes at a time, to each end and back.
+
+    The path to the entity stays shown until they're over a page's nodes away, and the list stays cut.
+    """
+    monkeypatch.setattr(browl.trees, "MAX_PATH_SIBLINGS", width)
+    found = tree(broad, show("f"))
+    is_open = True  # the node above the entity, which a page that doesn't show it leaves out of its form
+    for after, last in ((True, "d1249"), (False, "d0000"), (True, "d1249")):
+        while (control := controls(level(found, 1))[after]) is not None:
+            names = claimed(control)
+            assert len(names) == browl.trees.CUT_PAGE or names[-1 if after else 0] == last
+            found = tree(broad, query(control.href))
+            shown = [item.text for item in level(found, 1) if item.id]
+            assert set(names) <= set(shown)
+            assert len(shown) <= CHILD_PAGE
+            is_open = is_open and "d0700" in shown
+            assert [item.text for item in level(found, 2)] == (["f"] if is_open else [])
+            assert tree(broad, found.inputs).shown() == found.shown()  # loaded again
+        assert [item.text for item in level(found, 1) if item.id][-1 if after else 0] == last
+
+
+@pytest.mark.parametrize(
+    ("place", "first", "last"),
+    [
+        ("t-1-760", 675, 775),
+        ("t-1-590", 575, 725),
+        ("t-1-1174", 675, 1175),  # as many as a page shows
+        ("t-1-1175", 725, 1225),  # too far to show the entity too
+    ],
+)
+def test_cut_list_extended_to_place(broad: TestClient, place: str, first: int, last: int) -> None:
+    """Check that a list cut around the path to an entity is extended to a second place, and stays cut."""
+    params = [*opened("b", "d0700"), *show("f"), ("place", place)]
+    found = tree(broad, params)
+    items = level(found, 1)
+    assert [item.text for item in items if item.id] == [f"d{n:04}" for n in range(first, last)]
+    assert [len(claimed(control)) for control in controls(items) if control] == [50, min(50, 1_250 - last)]
+    assert found.inputs[-1] == params[-1]
+
+
+@pytest.mark.parametrize(("place", "after"), [("t-1-200", True), ("t-1-1200", False)], ids=["next", "previous"])
+def test_cut_list_without_js_across_path(
+    broad: TestClient, monkeypatch: pytest.MonkeyPatch, place: str, after: bool
+) -> None:
+    """Check that, without JS, a control shows what it says where that's the path's part, of under 50, and beyond it."""
+    monkeypatch.setattr(browl.trees, "MAX_PATH_SIBLINGS", 12)
+    found = tree(broad, [*opened("b"), *show("f"), ("place", place)])
+    control = controls(level(found, 1))[after]
+    assert control is not None
+    names = claimed(control)
+    assert "d0700" in names
+    assert set(names) <= {item.text for item in tree(broad, query(control.href)).items}
+
+
+def test_cut_list_extended_whole(wide_roots: TestClient) -> None:
+    """Check that a cut list extended to all its nodes stays so as others open, though the entity's hidden (F3)."""
+    found = tree(wide_roots, show("a1"))
+    found = tree(wide_roots, query(found.item("r010").toggle or ""))
+    while (control := controls(level(found, 0))[1]) is not None:
+        assert len(level(found, 0)) % browl.trees.CUT_PAGE == 1  # with the control
+        found = tree(wide_roots, query(control.href))
+    for name in ("r290", "r100"):
+        found = tree(wide_roots, query(found.item(name).toggle or ""))
+        assert found.item(name).expanded == "true"
+        assert [item.text for item in level(found, 0)] == WIDE_ROOTS
+
+
+def test_shown_list_same_in_fragment(broad: TestClient) -> None:
+    """Check that opening a shown entity's ancestor in place shows the part of its list that a page would (F1)."""
+    found = tree(broad, [("open", ""), *show("f")])
+    items = Tree(fetch(broad, query(found.item("b").load or "")).text).items
+    whole = tree(broad, query(found.item("b").toggle or ""))
+    assert [(item.id, item.text) for item in items] == [(item.id, item.text) for item in level(whole, 1)]
+    assert controls(items)[0] is not None and controls(items)[1] is not None
+
+
+def test_uncut_list_adds_pages(broad: TestClient) -> None:
+    """Check that the controls of a list that isn't cut, and its fragments', show 500 nodes, beside one that is."""
+    found = tree(broad, [*opened("a", "b", "c150"), *show("e1")])
+    assert controls(level(found, 1))[0] is not None  # the cut list's
+    more = level(found, 1)[-1]
+    assert more.text == "Show the next 500 (501–1,000 of 1,250)"
+    items = Tree(fetch(broad, query(more.load or "")).text).items
+    assert [item.text for item in items if item.id] == claimed(more)
+    assert items[-1].text == "Show the remaining 250 (1,001–1,250)"
+
+
+def test_path_rows_bounded(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a deep path's lists show at most `MAX_PATH_ROWS` in all, and that only the nodes shown are read."""
+    levels, wide = 30, 60
+    names = [f"n{level:02}{n:02}" for level in range(levels) for n in range(wide)]
+    middle = [f"n{level:02}30" for level in range(levels)]
+    edges = [(name, middle[int(name[1:3]) - 1]) for name in names if not name.startswith("n00")]
+    stage = derived_stage(
+        [(ex(name), EntityType.CLASS) for name in names],
+        names={ex(name): (name, None) for name in names},
+        edges=[(ex(child), SUB_CLASS, ex(parent)) for child, parent in edges],
+    )
+    read: list[str] = []
+
+    def recorded(*args: Any) -> ChildPage:
+        page = read_children(*args)
+        read.extend(node.link.iri for node in page.nodes)
+        return page
+
+    monkeypatch.setattr(browl.trees, "read_children", recorded)
+    with loaded(app, stage) as client:
+        for rows, each in ((1_000, 17), (500, 10)):  # 500 / 29, and the fewest
+            monkeypatch.setattr(browl.trees, "MAX_PATH_ROWS", rows)
+            read.clear()
+            found = tree(client, show(middle[-1]))
+            shown = [item for item in found.items if item.id is not None]
+            assert [sum(item.depth == depth for item in shown) for depth in range(levels)] == [each] * 29 + [wide]
+            assert sorted(read) == sorted(ex(item.text) for item in shown)
+        # With no entity, no list is cut, so `MAX_SHOWN` bounds the lists down to a place.
+        monkeypatch.setattr(browl.trees, "MAX_SHOWN", 5 * wide)
+        found = tree(client, [*opened(*middle[:-1]), ("place", "t" + "-30" * levels)])
+        assert [len(level(found, depth)) for depth in range(6)] == [wide] * 5 + [0]
+
+
+def test_place_read_bounded(nested: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that the lists down to a `place=` are followed only until `MAX_CHILDREN_READ`, whatever `open=` names."""
+    monkeypatch.setattr(browl.trees, "MAX_CHILDREN_READ", 2 * NESTED + 1)  # the roots and k000 on
+    found = tree(nested, [*opened("r510", "k505"), ("place", "t-510-505-515")])
+    assert found.inputs[:-1] == opened("r510")
+    assert (found.item("k505").id, found.item("k505").expanded) == ("t-510-505", "false")
+
+
+def test_show_bounded(nested: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a path past `MAX_OPEN` or `MAX_CHILDREN_READ` is shown as far as it goes."""
+    for limit, value in (("MAX_OPEN", 1), ("MAX_CHILDREN_READ", 2 * NESTED + 1)):
+        with monkeypatch.context() as patch:
+            patch.setattr(browl.trees, limit, value)
+            found = tree(nested, show("m515"))
+            assert (found.item("k505").id, found.item("k505").expanded) == ("t-510-505", "false")
+
+
+def test_first_path(client: TestClient) -> None:
+    """Check that a node's path goes up its first parents, by name, to a root."""
+    with closing(connect(make_settings(), 1)) as connection:
+        names = ("Top", "Left", "Bottom", "Deep")
+        ids = node_ids(connection, EntityType.CLASS, [ex(name) for name in names])
+        path = first_path(connection, EntityType.CLASS, ids[ex("Deep")])
+    assert path == [ids[ex(name)] for name in names]

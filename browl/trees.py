@@ -1,11 +1,12 @@
 """The tree pages, `tree/{hierarchy}`, and their htmx fragments (U-7–U-9, U-17; DESIGN.md §2.9 "Tree pages")."""
 
 import asyncio
+import json
 import re
 import sqlite3
-import urllib.parse
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
@@ -16,7 +17,9 @@ from browl.hierarchy import (
     ChildPage,
     TreeNode,
     child_index,
+    count_children,
     count_roots,
+    first_path,
     most_descendants,
     node_ids,
     node_iris,
@@ -24,7 +27,6 @@ from browl.hierarchy import (
     read_ancestors,
     read_children,
     read_node,
-    read_nodes,
     sole_root,
 )
 from browl.pages import (
@@ -46,14 +48,16 @@ TREE_PAGES = {tree.slug: tree for tree in TREES}
 """Each tree page, by its path segment under `tree/`."""
 
 OPEN_PARAM = "open"
-"""The query parameter, repeated, that names each node a tree page shows open, by IRI."""
+"""The query parameter, repeated, that names each node a tree page shows open, by IRI. If it's the URL's last, it's the
+node a button of the page's form opens (`TreeForm`), which is shown open before the others."""
 
 CLOSED_PARAM = "closed"
-"""The query parameter, repeated, that names each node open by default that a tree page shows closed, by IRI: a
-hierarchy's root, if it has only one (`open_by_default`). It wins over `open=`, and names no other node."""
+"""The query parameter, repeated, that names each node a tree page shows closed, by IRI, even if `open=` names it, or
+it's open by default: a hierarchy's root, if it has only one (`open_by_default`)."""
 
 MAX_CLOSED = 10
-"""The most `closed=` IRIs a page takes from its URL, as at most one node is open by default; the rest are ignored."""
+"""The most `closed=` IRIs a page takes from its URL, which needs only one for a node open by default, and one for the
+node a button closes; the rest are ignored."""
 
 NODE_PARAM = "node"
 """The query parameter that asks for a node's children alone, as an htmx fragment, by its IRI."""
@@ -61,31 +65,59 @@ NODE_PARAM = "node"
 AT_PARAM = "at"
 """The query parameter that gives the fragment's node's element id, from which its children's ids follow."""
 
-CHILDREN_OF_PARAM = "children-of"
-"""The query parameter that names the node, by IRI, whose children a tree page shows from `offset`; else the roots."""
-
 OFFSET_PARAM = "offset"
-"""The query parameter that says how many children, or roots, come before those shown; absent for none."""
+"""The query parameter that says how many children, or roots, come before those a fragment shows; absent for none."""
 
 SIBLINGS_PARAM = "siblings-of"
 """The query parameter that asks the hierarchy column's fragment for the page of `node`'s children, or of the roots,
 that holds this node, by IRI: the page's entity, which is shown open and marked."""
 
 BEFORE_PARAM = "before"
-"""The query parameter that asks the hierarchy column's fragment for the page of `node`'s children, or of the roots,
-before the one at this offset, which it goes before."""
+"""The query parameter that asks a fragment for the page of `node`'s children, or of the roots, before the one at this
+offset, which it goes before."""
+
+SHOW_PARAM = "show"
+"""The query parameter that names the node a tree page shows and marks, by IRI. Alone, it opens the node's ancestors,
+along first parents; with any of `open=`, `closed=` or `place=`, those say what's open. The lists of those ancestors,
+alone, are cut around the path to it (`_Builder.part`), so a fragment has it too."""
+
+SHOWN_ID = "shown"
+"""The element id in the node `show=` names, once a page, which links to it end in, so the page scrolls to it."""
+
+PLACE_PARAM = "place"
+"""The query parameter that gives the element id of a node a tree page shows: each list down to it shows the page of
+nodes that holds the next on the way, before other lists have room (`_Builder.follow`). The last counts most, as a
+paging button's comes after its form's (`TreeForm`); the one before it shows too where it can. Others are ignored."""
 
 MAX_OPEN = 100
-"""The most open nodes a page takes from its URL; the rest are ignored."""
+"""The most open nodes a page takes from its URL; the rest are ignored, but a node a button opens takes the place of
+another."""
+
+MAX_ADDRESS_CHARS = 7_500
+"""The longest address `static/tree.js` gives a tree page, so that a request line or header with it fits in the 8 KB
+proxies such as nginx allow; the open nodes that don't fit are left out."""
 
 MAX_SHOWN = 5_000
 """About the most nodes a page or fragment shows; past it, the open nodes left are shown closed (§2.9, Limits)."""
 
-MAX_LINK_CHARS = 2_000_000
-"""About the most characters naming open nodes a page's, or fragment's, links hold in all, as each toggle names them."""
-
 MAX_CHILDREN_READ = 100_000
 """About the most children, or roots, a page's or fragment's reads sort in all, as each sorts all of its node's."""
+
+MAX_PATH_ROWS = 1_000
+"""About the most nodes the lists down to the entity `show=` names show in all: its own list's page, and the lists of
+its ancestors, cut to what's left, but to at least `MIN_PATH_ROWS` each."""
+
+MAX_PATH_SIBLINGS = 50
+"""The most nodes each list of a shown entity's ancestors has, around the path; more of their siblings say little."""
+
+CUT_PAGE = 50
+"""How many nodes a control of a list cut around the path to an entity adds, in place of a `CHILD_PAGE`."""
+
+MIN_PATH_ROWS = 10
+"""The fewest nodes each list of a shown entity's ancestors is cut to, so some neighbors show however deep it is."""
+
+FORM_ID = "tree-form"
+"""The element id of a tree page's form, by which its buttons, outside it, belong to it."""
 
 ROOT_ID = "t"
 """The element id the roots' ids follow from: `t-0`, `t-1`, …; a node's children's from its own, `t-0-0`, …."""
@@ -106,6 +138,9 @@ hierarchy (`browl.hierarchy_column`), so a class punned as an individual can sho
 MAX_AT_CHARS = 256
 """The longest element id `at=…` may give, as each child's ids and links repeat it."""
 
+MAX_PLACE_CHARS = 1_100
+"""The longest element id `place=…` may give: more than any on a page has, at `MAX_OPEN` levels of up to 10 each."""
+
 _ELEMENT_ID = re.compile(r"[a-z]+(?:-[0-9]{1,9})+")
 """An element id `at=…` may give, as `ShownNode.id` makes them, its prefix one of `_ID_PREFIXES`."""
 
@@ -121,10 +156,43 @@ _ID_PREFIXES = {ROOT_ID, *_COLUMN_PREFIXES}
 router = APIRouter()
 """The tree routes, under the reserved prefix."""
 
+templates.env.globals |= {"shown_id": SHOWN_ID, "tree_form_id": FORM_ID}
+
 
 def _depth(element_id: str) -> int:
     """Return the level of a node drawn with an element id, from 0 at the roots: its id's indices from the roots."""
     return element_id.count("-") - 1
+
+
+@dataclass(frozen=True)
+class TreeForm:
+    """A tree page's form, which names what the page shows, once, for all its buttons.
+
+    Without JS, a button loads the page with one change: its own parameter, which comes last, as the form is before the
+    tree. The form has no `closed=`: with the node open by default closed, the page's only button opens it.
+
+    Attributes:
+        action: The tree page.
+        inputs: Its parameters: the nodes shown open, but for those open by default, the node marked, and the place.
+    """
+
+    action: str
+    inputs: list[tuple[str, str]]
+
+
+@dataclass(frozen=True)
+class TreeButton:
+    """A button of a tree page's form (`TreeForm`).
+
+    Attributes:
+        name: Its parameter.
+        value: Its parameter's value.
+        action: The tree page, at the element to scroll to.
+    """
+
+    name: str
+    value: str
+    action: str
 
 
 @dataclass(frozen=True)
@@ -134,25 +202,30 @@ class ShownNode:
     Attributes:
         node: The node.
         id: Its element id, unique on the page; its children's follow from it.
-        toggle: The link that opens or closes it without JS; None for a leaf.
+        toggle: What opens or closes it without JS: in the hierarchy column, a link, and on a tree page, a button; None
+            for a leaf.
         load: The URL of its children's fragment, for htmx; None for a leaf.
         children: Its children shown, if it's open; else None.
         current: Whether it's the node of the page's entity, in the hierarchy column.
         drawn: For a reference in the hierarchy column to a node drawn elsewhere in it, where: "above" or "below";
             else None.
         refers_to_current: Whether it's such a reference to the node of the page's entity.
-        default_open: Whether it's open by default (`open_by_default`), so its link to close it names it in `closed=`.
+        default_open: Whether it's open by default (`open_by_default`), so an address names it only while it's closed.
+        marked: Whether it's the node a tree page's `show=` names; a node under several parents is marked under each.
+        target: Whether it's the one of those that the page scrolls to (`SHOWN_ID`).
     """
 
     node: TreeNode
     id: str
-    toggle: str | None
+    toggle: str | TreeButton | None
     load: str | None
     children: "ShownList | None" = None
     current: bool = False
     drawn: str | None = None
     refers_to_current: bool = False
     default_open: bool = False
+    marked: bool = False
+    target: bool = False
 
     @property
     def depth(self) -> int:
@@ -167,22 +240,36 @@ class ShownList:
     Attributes:
         page: The page.
         nodes: Its nodes.
-        previous: The link to the page before it, without JS; None for the first, and in a fragment, which goes
-            after the page before it, except in the hierarchy column's siblings' and `before=` fragments.
-        more: The link to the page after it, without JS; None for the last, and in a `before=` fragment.
+        previous: What loads the page before it, without JS, a link or button as `ShownNode.toggle` is; None for the
+            first, and in a fragment, which goes after the page before it, except in `before=` fragments, and the
+            hierarchy column's siblings'.
+        more: What loads the page after it, without JS; None for the last, and in a `before=` fragment.
         more_load: The URL of the next page's fragment, for htmx, which adds it in place; None if `more` is.
         siblings: In the hierarchy column, after the page's entity's first parent's children: its siblings' link.
-        previous_load: In the hierarchy column, the URL of the page before's fragment (`BEFORE_PARAM`), which htmx
-            adds in place; None if `previous` is.
+        previous_load: The URL of the page before's fragment (`BEFORE_PARAM`), which htmx adds in place; None if
+            `previous` is.
+        step: How many nodes each of its controls shows, if there are as many: `CUT_PAGE` in a list cut around
+            the path to an entity.
     """
 
     page: ChildPage
     nodes: "Sequence[ShownNode | Elided]"
-    previous: str | None = None
-    more: str | None = None
+    previous: str | TreeButton | None = None
+    more: str | TreeButton | None = None
     more_load: str | None = None
     siblings: "Siblings | None" = None
     previous_load: str | None = None
+    step: int = CHILD_PAGE
+
+    @property
+    def previous_count(self) -> int:
+        """Return how many nodes before it the control before it shows."""
+        return min(self.page.offset, self.step)
+
+    @property
+    def next_count(self) -> int:
+        """Return how many nodes after it the control after it shows."""
+        return min(self.page.total - self.page.end, self.step)
 
 
 @dataclass(frozen=True)
@@ -227,61 +314,151 @@ class _Query:
     """What a tree page's URL asks for.
 
     Attributes:
-        open: The open nodes' IRIs, in order, each once, at most `MAX_OPEN`.
-        closed: The IRIs of the nodes open by default that are shown closed, each once, at most `MAX_CLOSED`.
-        children_of: The IRI of the node whose children are shown from `offset`; None for the roots.
-        offset: How many of its children, or of the roots, come before those shown.
+        open: The open nodes' IRIs, in order, each once, at most `MAX_OPEN`, and then `opening`.
+        opening: The IRI of the node a button of the page opens, which `open=` names last; None for none.
+        closed: The IRIs of the nodes shown closed, each once, at most `MAX_CLOSED`.
+        offset: For a fragment, how many children, or roots, come before those shown.
         node: The IRI of the node whose children alone are asked for, as a fragment; None for the page, or the roots.
         at: For a fragment, its node's element id, or for the roots, their ids' prefix; None for the page.
         siblings_of: For the hierarchy column's fragment, the IRI of the node whose page of siblings it shows.
-        before: For the hierarchy column's fragment, the offset of the page after the one it shows; else 0.
+        before: For a fragment that goes before a page, the page's offset; else 0.
+        show: The IRI of the node to mark, and for a page with no `explicit` state, to show; None for none.
+        places: The element ids of the nodes the page shows, the last two the URL gives, each once; none for the first
+            pages.
+        explicit: Whether the URL says what's open, by `open=`, even empty, `closed=` or `place=`.
     """
 
     open: list[str]
+    opening: str | None = None
     closed: list[str] = field(default_factory=list)
-    children_of: str | None = None
     offset: int = 0
     node: str | None = None
     at: str | None = None
     siblings_of: str | None = None
     before: int = 0
+    show: str | None = None
+    places: list[str] = field(default_factory=list)
+    explicit: bool = False
 
 
 def _read_query(request: Request) -> _Query | None:
     """Return what a tree page's URL asks for; None if it repeats a parameter, or gives one that isn't valid."""
-    names = (CHILDREN_OF_PARAM, OFFSET_PARAM, NODE_PARAM, AT_PARAM, SIBLINGS_PARAM, BEFORE_PARAM)
+    names = (
+        OFFSET_PARAM,
+        NODE_PARAM,
+        AT_PARAM,
+        SIBLINGS_PARAM,
+        BEFORE_PARAM,
+        SHOW_PARAM,
+    )
     single = single_params(request, names)
     if single is None:
         return None
-    children_of, offset = single[CHILDREN_OF_PARAM], single[OFFSET_PARAM]
+    offset = single[OFFSET_PARAM]
     node, at, siblings_of = single[NODE_PARAM], single[AT_PARAM], single[SIBLINGS_PARAM]
+    show, places = single[SHOW_PARAM], request.query_params.getlist(PLACE_PARAM)
+    places = list(dict.fromkeys(places[-2:]))
     number, before = read_offset(offset), read_offset(single[BEFORE_PARAM])
-    if number is None or before is None or before % CHILD_PAGE:
+    if number is None or before is None:
         return None
     if siblings_of is not None and before:
         return None
-    if (siblings_of is not None or before) and (at is None or not is_column_id(at) or offset is not None):
-        return None  # the column's, which give the page by these, not by its offset
+    if (siblings_of is not None or before) and (at is None or offset is not None):
+        return None  # a fragment's, which give the page by these, not by its offset
+    if siblings_of is not None and at is not None and not is_column_id(at):
+        return None
+    if places and (at is not None or not all(map(_is_place, places))):
+        return None
+    if show is not None and at is not None and is_column_id(at):
+        return None
     if at is None:  # the page
-        if node is not None or (children_of is not None and offset is None):
+        if node is not None or offset is not None:
             return None
     elif (
-        children_of is not None
-        or len(at) > MAX_AT_CHARS
+        len(at) > MAX_AT_CHARS
         or not (_ROOTS_ID if node is None else _ELEMENT_ID).fullmatch(at)
         or at.partition("-")[0] not in _ID_PREFIXES
     ):
         return None
-    opened = list(dict.fromkeys(request.query_params.getlist(OPEN_PARAM)))[:MAX_OPEN]
+    name, value = request.query_params.multi_items()[-1] if request.query_params else ("", "")
+    opening = value if name == OPEN_PARAM and at is None else None
+    others = dict.fromkeys(iri for iri in request.query_params.getlist(OPEN_PARAM) if iri != opening)
+    opened = [*list(others)[:MAX_OPEN], *([] if opening is None else [opening])]
     closed = list(dict.fromkeys(request.query_params.getlist(CLOSED_PARAM)))[:MAX_CLOSED]
-    return _Query(opened, closed, children_of, number, node, at, siblings_of, before)
+    explicit = bool(places) or any(name in request.query_params for name in (OPEN_PARAM, CLOSED_PARAM))
+    return _Query(opened, opening, closed, number, node, at, siblings_of, before, show, places, explicit)
+
+
+def _is_place(element_id: str) -> bool:
+    """Return whether `place=` may give an element id: a tree page's, not too long."""
+    return (
+        len(element_id) <= MAX_PLACE_CHARS
+        and _ELEMENT_ID.fullmatch(element_id) is not None
+        and element_id.partition("-")[0] == ROOT_ID
+    )
+
+
+def _indices(element_id: str) -> list[int]:
+    """Return a node's index in each list down to it, from the roots', which its element id gives."""
+    return [int(index) for index in element_id.split("-")[1:]]
+
+
+def _path_width(levels: int) -> int:
+    """Return the most nodes each list of an entity's ancestors may show, given how many lists lead to the entity.
+
+    Those lists include its own, which has room for a whole page (`MAX_PATH_ROWS`).
+
+    Examples:
+        >>> _path_width(3), _path_width(26), _path_width(100)
+        (50, 20, 10)
+    """
+    share = (MAX_PATH_ROWS - CHILD_PAGE) // max(levels - 1, 1)
+    return max(MIN_PATH_ROWS, min(MAX_PATH_SIBLINGS, share))
+
+
+def _around(index: int, total: int, width: int) -> tuple[int, int]:
+    """Return the offset and length of the part, at most `width` nodes, of a list's page around the node at an index.
+
+    Examples:
+        >>> _around(300, 520, 50), _around(3, 520, 50), _around(510, 520, 50), _around(300, 520, 500)
+        ((275, 50), (0, 50), (500, 20), (0, 500))
+    """
+    start = page_offset(index)
+    size = min(CHILD_PAGE, total - start)
+    length = min(size, width)
+    return start + max(0, min(index - start - length // 2, size - length)), length
+
+
+def _extended(start: int, end: int, index: int, total: int) -> tuple[int, int]:
+    """Return the offset and length of a cut list's part, from `start` to `end`, extended to show the node at an index.
+
+    It grows by `CUT_PAGE` nodes at a time, as its controls add them. Past `CHILD_PAGE` nodes in all, it loses the part,
+    and then the first nodes added.
+
+    Examples:
+        >>> _extended(675, 725, 700, 1250), _extended(675, 725, 725, 1250), _extended(675, 725, 600, 1250)
+        ((675, 50), (675, 100), (575, 150))
+        >>> _extended(675, 725, 1249, 1250), _extended(675, 725, 0, 1250)
+        ((775, 475), (0, 475))
+    """
+    if index >= end:
+        steps = (index - end) // CUT_PAGE + 1
+        last = min(total, end + steps * CUT_PAGE)
+        first = start if last - start <= CHILD_PAGE else end + steps * CUT_PAGE - CHILD_PAGE
+    elif index < start:
+        steps = (start - index - 1) // CUT_PAGE + 1
+        first = max(0, start - steps * CUT_PAGE)
+        last = end if end - first <= CHILD_PAGE else start - steps * CUT_PAGE + CHILD_PAGE
+    else:
+        first, last = start, end
+    return first, last - first
 
 
 @dataclass
 class _Builder:
     """Builds a tree page's, or a fragment's, nodes, reading each page of children once.
 
-    It lays the nodes out first, and then gives them their links, which name the nodes shown open.
+    It lays the nodes out first, and then gives them their links and buttons.
 
     Attributes:
         request: The request.
@@ -290,19 +467,21 @@ class _Builder:
         page_path: The tree page's path, from the app's root.
         query: What the URL asks for.
         open_ids: The nodes the URL opens, by id.
-        window: The node whose children the page shows from the query's offset, by id; None for the roots. For a
-            fragment, its node.
-        open_chars: About how many characters naming the open nodes takes in a link.
+        opening: The node a button opens, and those above it, by id, which have twice the room of others; none if none.
         shown: How many nodes have been shown so far.
         read: How many children, or roots, the reads so far have sorted (`MAX_CHILDREN_READ`).
-        opened: The open nodes the links name, by id and IRI: the nodes shown open, in tree order, after a fragment's
-            node and the nodes open above it.
+        opened: The IRIs of the nodes shown open, by id, in tree order.
         column: Whether the nodes are the hierarchy column's (`is_column_id`), whose links name no open nodes.
         current: In the hierarchy column, the node of the page's entity, shown open and marked.
-        column_above: In the hierarchy column, the IRIs of the nodes above `window`, from a root down along first
-            parents, which its links without JS to pages of children open; read when first needed if None.
-        defaults: The nodes open by default (`open_by_default`), by id and IRI, which links name only in
-            `closed=`, while closed.
+        defaults: The nodes open by default (`open_by_default`), which the page's form doesn't name.
+        show: The node to mark, by id; None for none. `show_iri` is its IRI, as the URL gives it, which the form
+            repeats.
+        entity: That node's element id, below its first parents (`_path_to`), or that of the last node on the way that a
+            page can show; None for none. The lists of its ancestors, alone, are cut (`part`).
+        places: The places the form gives (`PLACE_PARAM`), once the page is built.
+        marked: The element ids of the marked nodes shown so far, in order.
+        target: The one of them the page scrolls to; None in a fragment.
+        path: The parts shown of the lists down to the page's places and entity, by their node's element id (`follow`).
     """
 
     request: Request
@@ -311,208 +490,266 @@ class _Builder:
     page_path: str
     query: _Query
     open_ids: set[int]
-    window: int | None
-    open_chars: int
+    opening: frozenset[int] = frozenset()
     shown: int = 0
     read: int = 0
-    opened: list[tuple[int, str]] = field(default_factory=list)
+    opened: dict[int, str] = field(default_factory=dict)
     column: bool = False
     current: int | None = None
-    column_above: list[str] | None = None
-    defaults: dict[int, str] = field(default_factory=dict)
-    _open_at: dict[int, list[str]] = field(default_factory=dict)  # each node shown open: its element ids
-    _closing: dict[int, list[str]] = field(default_factory=dict)  # each node shown open: the links' IRIs once closed
-    _pages: dict[tuple[int | None, int], ChildPage] = field(default_factory=dict)
+    defaults: frozenset[int] = frozenset()
+    show: int | None = None
+    show_iri: str | None = None
+    entity: str | None = None
+    places: list[str] = field(default_factory=list)
+    marked: list[str] = field(default_factory=list)
+    target: str | None = None
+    path: dict[str, ChildPage] = field(default_factory=dict)
+    _pages: dict[tuple[int | None, int, int], ChildPage] = field(default_factory=dict)
 
-    def build(
-        self, parent: TreeNode | None, parent_id: str, offset: int, above: Sequence[tuple[int, str]]
-    ) -> ShownList:
-        """Return a page of a node's children, or of the roots, as shown, with the open nodes among them opened.
+    def page(self, places: Sequence[str]) -> ShownList:
+        """Return the roots as shown, the open nodes among them opened, with some places among them, the last first."""
+        followed = [self.follow(place) for place in reversed(places)]
+        if self.entity is not None:
+            self.follow(self.entity)
+        shown = self.build(None, ROOT_ID)
+        # With no room left, a place is kept too, so that its lists go on having room before others.
+        reached = [place for place, needed in reversed(followed) if needed or not self._has_room()]
+        self.places = [place for place in dict.fromkeys(reached) if place != ROOT_ID]
+        return shown
+
+    def build(self, parent: TreeNode | None, parent_id: str, part: tuple[int, int] | None = None) -> ShownList:
+        """Return some of a node's children, or of the roots, as shown, with the open nodes among them opened.
 
         Args:
             parent: The node; None for the roots.
             parent_id: Its element id, from which its children's follow.
-            offset: How many children come before the page.
-            above: For a fragment, the open nodes above its node, and the node, by id and IRI; else empty.
+            part: The offset and length of the part of the list to show; None for what a page shows (`part`).
         """
-        self.opened = list(above)
-        shown = self._lay_out(parent, parent_id, offset)
-        return self._linked(shown, parent, parent_id, [iri for _, iri in above])
+        shown = self._lay_out(parent, parent_id, part)
+        if self.query.at is None and self.marked:
+            self.target = self.entity if self.entity in self.marked else self.marked[0]
+        return self._linked(shown, parent, parent_id)
 
-    def children(self, parent: TreeNode | None, offset: int) -> ChildPage:
-        """Return a page of a node's children, or of the roots, read once per request."""
-        key = (None if parent is None else parent.id, offset)
+    def fragment(self, parent: TreeNode | None, parent_id: str, index: int | None = None) -> ShownList:
+        """Return the part of a node's children, or of the roots, that a fragment's URL asks for, as shown.
+
+        Args:
+            parent: The node; None for the roots.
+            parent_id: Its element id.
+            index: In the hierarchy column, the index of the page's entity among them, to show its page.
+        """
+        total, step = self.total(parent), self.step(parent_id)
+        if self.query.before:
+            start = max(0, self.query.before - step)
+            part = start, self.query.before - start
+        elif self.query.offset:
+            part = self.query.offset, min(step, total - self.query.offset)
+        else:
+            part = self.part(parent_id, total, index)
+        return self.build(parent, parent_id, part)
+
+    def form(self) -> TreeForm:
+        """Return the page's form, once it's built."""
+        inputs = [(OPEN_PARAM, iri) for node, iri in self.opened.items() if node not in self.defaults]
+        if self.show_iri is not None:
+            inputs.append((SHOW_PARAM, self.show_iri))
+        inputs += [(PLACE_PARAM, place) for place in self.places]
+        return TreeForm(href(self.request, self.page_path), inputs)
+
+    def total(self, parent: TreeNode | None) -> int:
+        """Return how many children a node has, or how many roots there are."""
+        return count_roots(self.connection, self.hierarchy) if parent is None else parent.children
+
+    def _toward_entity(self, parent_id: str) -> tuple[int | None, bool]:
+        """Return the index of the node on the way to the entity in a node's list, and whether the list is cut.
+
+        It's cut if that node is an ancestor of the entity. The index is None if the entity isn't below the list's node.
+        """
+        if self.entity is None or not self.entity.startswith(f"{parent_id}-"):
+            return None, False
+        index, _, below = self.entity.removeprefix(f"{parent_id}-").partition("-")
+        return int(index), below != ""
+
+    def step(self, parent_id: str) -> int:
+        """Return how many nodes a control of a node's list, or of the roots, adds."""
+        return CUT_PAGE if self._toward_entity(parent_id)[1] else CHILD_PAGE
+
+    def part(self, parent_id: str, total: int, index: int | None = None) -> tuple[int, int]:
+        """Return the offset and length of the part a page shows of a node's list, or of the roots.
+
+        It's the page that holds the node at an index, by default the entity, if it's in the list, or the first node.
+        But a list of the entity's ancestors' is cut around the path (`_path_width`), and extended to the index
+        (`_extended`), so it shows both if they're near enough.
+
+        Args:
+            parent_id: The list's node's element id.
+            total: How many nodes the list has.
+            index: The index; None for the default.
+        """
+        toward, is_cut = self._toward_entity(parent_id)
+        if toward is not None and toward >= total:  # a fragment's `at=` that isn't its node's
+            toward, is_cut = None, False
+        if is_cut and toward is not None and self.entity is not None:
+            start, length = _around(toward, total, _path_width(len(_indices(self.entity))))
+            return (start, length) if index is None else _extended(start, start + length, index, total)
+        return _around(index if index is not None else toward or 0, total, CHILD_PAGE)
+
+    def follow(self, element_id: str) -> tuple[str, bool]:
+        """Read the lists down to a node, while those above it are open, before any others, so they have room.
+
+        A list that another node was followed through before stays as it is, so this one isn't reached if it isn't in
+        it. Nor is it past `MAX_SHOWN` nodes in all, but for the lists down to the entity, which are few enough by
+        themselves. From an index past its list's end, e.g. after a new load, lists show what they do by default.
+
+        Args:
+            element_id: The node's element id.
+
+        Returns:
+            The element id of the last node reached on the way, and whether a list shows it only as it was followed.
+        """
+        parent, parent_id, needed = None, ROOT_ID, False
+        for index in _indices(element_id):
+            total = self.total(parent)
+            if index >= total:
+                break
+            page = self.path.get(parent_id)
+            if page is None:
+                if self.shown >= MAX_SHOWN and self._toward_entity(parent_id)[0] is None:
+                    break
+                part = self.part(parent_id, total, index)
+                needed = needed or part != self.part(parent_id, total)
+                page = self.path[parent_id] = self.children(parent, *part)
+                self.shown += len(page.nodes)
+            elif not page.offset <= index < page.end:
+                break
+            parent, parent_id = page.nodes[index - page.offset], f"{parent_id}-{index}"
+            if not parent.children or parent.id not in self.open_ids or self.read >= MAX_CHILDREN_READ:
+                break
+        return parent_id, needed
+
+    def children(self, parent: TreeNode | None, offset: int, limit: int) -> ChildPage:
+        """Return some of a node's children, or of the roots; read once each."""
+        key = (None if parent is None else parent.id, offset, limit)
         if key not in self._pages:
             prefix: str = self.request.app.state.settings.reserved_prefix
             root = link_root(self.request.scope)
-            self._pages[key] = read_children(self.connection, self.hierarchy, parent, prefix, root, offset)
+            self._pages[key] = read_children(self.connection, self.hierarchy, parent, prefix, root, offset, limit)
             self.read += self._pages[key].total
         return self._pages[key]
 
-    def _lay_out(self, parent: TreeNode | None, parent_id: str, offset: int) -> ShownList:
-        """Return a page of a node's children, or of the roots, with the open nodes among them opened, without links."""
-        page = self.children(parent, offset)
-        self.shown += len(page.nodes)
+    def _lay_out(self, parent: TreeNode | None, parent_id: str, part: tuple[int, int] | None = None) -> ShownList:
+        """Return some of a node's children, or of the roots, with the open nodes among them opened, without links."""
+        page = self.path.get(parent_id)
+        if page is None:
+            page = self.children(parent, *(part or self.part(parent_id, self.total(parent))))
+            self.shown += len(page.nodes)
         nodes = []
         for index, node in enumerate(page.nodes, start=page.offset):
             element_id = f"{parent_id}-{index}"
+            marked = node.id == self.show
+            if marked:
+                self.marked.append(element_id)
             children = None
-            if node.children and node.id in self.open_ids and self._has_room():
-                if node.id not in self._open_at:
-                    self.opened.append((node.id, node.link.iri))
-                self._open_at.setdefault(node.id, []).append(element_id)
-                start = self.query.offset if node.id == self.window else 0
-                children = self._lay_out(node, element_id, start)
-            nodes.append(ShownNode(node, element_id, None, None, children))
-        return ShownList(page, nodes)
+            is_open = node.children > 0 and node.id in self.open_ids
+            if is_open and (element_id in self.path or self._has_room(2 if node.id in self.opening else 1)):
+                self.opened.setdefault(node.id, node.link.iri)
+                children = self._lay_out(node, element_id)
+            nodes.append(ShownNode(node, element_id, None, None, children, marked=marked))
+        return ShownList(page, nodes, step=self.step(parent_id))
 
-    def _has_room(self) -> bool:
-        """Return whether the page has room for another open node's children.
+    def _has_room(self, times: int = 1) -> bool:
+        """Return whether the page has room for another open node's children, given how many times the limits it has.
 
-        See `MAX_SHOWN`, `MAX_LINK_CHARS` and `MAX_CHILDREN_READ`.
+        The limits are `MAX_SHOWN` and `MAX_CHILDREN_READ`.
         """
-        return (
-            self.shown < MAX_SHOWN and self.shown * self.open_chars < MAX_LINK_CHARS and self.read < MAX_CHILDREN_READ
-        )
+        return self.shown < times * MAX_SHOWN and self.read < times * MAX_CHILDREN_READ
 
-    def _linked(self, shown: ShownList, parent: TreeNode | None, parent_id: str, path: list[str]) -> ShownList:
-        """Return a page of nodes laid out, with their links, and those to the pages before and after it.
+    def _linked(self, shown: ShownList, parent: TreeNode | None, parent_id: str) -> ShownList:
+        """Return a page of nodes laid out, with their links and buttons, and those to the pages before and after it.
 
         Args:
             shown: The page.
             parent: Its node; None for the roots.
             parent_id: Its node's element id.
-            path: The IRIs of the open nodes above the page's nodes, its own node last.
         """
         nodes: list[ShownNode | Elided] = []
         for item in shown.nodes:
             assert isinstance(item, ShownNode)  # only the hierarchy column's merged tree elides levels
+            if item.id == self.target:
+                item = replace(item, target=True)
             node = item.node
             current = node.id == self.current
             if not node.children:
                 nodes.append(replace(item, current=True) if current else item)
                 continue
-            if self.column:
-                children = None
-                if item.children is not None:
-                    children = self._linked(item.children, node, item.id, [*path, node.link.iri])
-                nodes.append(column_node(self.request, self.page_path, node, item.id, children, current))
-                continue
             children = None
             if item.children is not None:
-                toggle = self._toggle_link(self._closed(node.id), item.id)
-                children = self._linked(item.children, node, item.id, [*path, node.link.iri])
-            elif node.id not in self.open_ids and len(self.opened) < MAX_OPEN:
-                toggle = self._toggle_link([*(iri for _, iri in self.opened), node.link.iri], item.id)
-            else:  # it, or the page, has no room: only it and the nodes above it open, so it fits
-                toggle = self._toggle_link([*path, node.link.iri], item.id)
-            load = fragment_link(self.request, self.page_path, node, item.id, path)
+                children = self._linked(item.children, node, item.id)
+            if self.column:
+                nodes.append(column_node(self.request, self.page_path, node, item.id, children, current))
+                continue
+            toggle = self._button(OPEN_PARAM if children is None else CLOSED_PARAM, node.link.iri, item.id)
+            load = fragment_link(self.request, self.page_path, node, item.id, show=self.show_iri)
             default = node.id in self.defaults
-            nodes.append(ShownNode(node, item.id, toggle, load, children, default_open=default))
-        page = shown.page
-        if self.column:
-            return self._column_paged(ShownList(page, nodes), parent, parent_id, path)
-        parent_iri = None if parent is None else parent.link.iri
-        opened = [iri for _, iri in self.opened]
-        previous = more = more_load = None
-        if page.offset and self.query.at is None:  # a fragment's page goes after the page before it
-            anchor = None if parent is None else parent_id
-            start = page.offset - page.previous_count
-            previous = self._page_link(opened, anchor, parent_iri, start)
-        if page.next_count:
-            more = self._page_link(opened, f"{parent_id}-{page.end}", parent_iri, page.end)
-            more_load = fragment_link(self.request, self.page_path, parent, parent_id, path[:-1], page.end)
-        return ShownList(page, nodes, previous, more, more_load)
-
-    def _column_paged(self, shown: ShownList, parent: TreeNode | None, parent_id: str, path: list[str]) -> ShownList:
-        """Return a page of the hierarchy column's nodes with the links to the pages before and after it.
-
-        With htmx they add the page in place, after it or before it; without, they load the tree page showing it, the
-        nodes above it open.
-
-        Args:
-            shown: The page, its nodes linked.
-            parent: Its node; None for the roots.
-            parent_id: Its node's element id.
-            path: The IRIs of the nodes above the page's nodes in the fragment, its own node last.
-        """
-        page = shown.page
+            nodes.append(replace(item, toggle=toggle, load=load, children=children, default_open=default))
+        page, linked = shown.page, replace(shown, nodes=nodes)
+        fragment = partial(fragment_link, self.request, self.page_path, parent, parent_id, show=self.show_iri)
         previous = previous_load = more = more_load = None
-        # A fragment's page goes after the page before it, but for one that shows the entity's siblings or goes before.
-        if page.offset and (self.current is not None or self.query.before):
-            previous = self._column_page(parent, path, page.offset - page.previous_count)
-            previous_load = fragment_link(self.request, self.page_path, parent, parent_id, [], before=page.offset)
-        if page.next_count and not self.query.before:  # one that goes before a page has it after
-            more = self._column_page(parent, path, page.end)
-            more_load = fragment_link(self.request, self.page_path, parent, parent_id, [], page.end)
-        return replace(shown, previous=previous, more=more, more_load=more_load, previous_load=previous_load)
+        has_previous, has_more = self._has_pages(page)
+        if has_previous:
+            start = page.offset - linked.previous_count
+            previous = self._page_control(parent, parent_id, start, None if parent is None else parent_id)
+            previous_load = fragment(before=page.offset)
+        if has_more:
+            # A cut list is extended as far as its place, so that's the last node the control shows.
+            index = page.end + linked.next_count - 1 if linked.step == CUT_PAGE else page.end
+            more = self._page_control(parent, parent_id, index, f"{parent_id}-{page.end}")
+            more_load = fragment(page.end)
+        return replace(linked, previous=previous, more=more, more_load=more_load, previous_load=previous_load)
 
-    def _column_page(self, parent: TreeNode | None, path: list[str], offset: int) -> str:
-        """Return a link to the tree page showing a page of a node's children, or of the roots, the nodes above open."""
-        if parent is None:
-            return page_link(self.request, self.page_path, [], None, None, offset)
-        if self.column_above is None:
-            prefix: str = self.request.app.state.settings.reserved_prefix
-            root = link_root(self.request.scope)
-            above = (
-                [] if self.window is None else first_path(self.connection, self.hierarchy, self.window, prefix, root)
-            )
-            self.column_above = above[:-1]
-        opened = [*self.column_above, *path][:MAX_OPEN]
-        return page_link(self.request, self.page_path, opened, None, parent.link.iri, offset)
+    def _page_control(
+        self, parent: TreeNode | None, parent_id: str, index: int, anchor: str | None
+    ) -> str | TreeButton:
+        """Return what loads, without JS, the tree page showing one of a node's children, or of the roots, by index.
 
-    def _closed(self, node: int) -> list[str]:
-        """Return the IRIs of the open nodes once a node shown open closes: less it, and those shown open only in it."""
-        if node not in self._closing:
-            inside = tuple(f"{at}-" for at in self._open_at[node])
-            self._closing[node] = [
-                iri
-                for other, iri in self.opened
-                if other != node and not all(at.startswith(inside) for at in self._open_at.get(other, [""]))
-            ]
-        return self._closing[node]
+        It's a link in the hierarchy column (`_column_page`), and on a tree page, a button that scrolls to the anchor.
+        """
+        if self.column:
+            return self._column_page(parent, index)
+        return self._button(PLACE_PARAM, f"{parent_id}-{index}", anchor)
 
-    def _toggle_link(self, opened: list[str], anchor: str) -> str:
-        """Return a toggle's link: to the tree page with these nodes open, showing the page's own window, if any."""
-        if self.query.at is not None:  # a fragment's links have none
-            return self._page_link(opened, anchor, None, 0)
-        return self._page_link(opened, anchor, self.query.children_of, self.query.offset)
+    def _has_pages(self, page: ChildPage) -> tuple[bool, bool]:
+        """Return whether a page shows controls for the page before it, and the one after.
 
-    def _page_link(self, opened: list[str], anchor: str | None, children_of: str | None, offset: int) -> str:
-        """Return a link to the tree page with these nodes open, and the rest closed (`page_link`)."""
-        defaults = self.defaults.values()
-        return page_link(self.request, self.page_path, opened, anchor, children_of, offset, default_iris=defaults)
+        A fragment that adds a page goes after the page before it (`offset=`), or before the one after it (`before=`).
+        """
+        return page.offset > 0 and not self.query.offset, page.end < page.total and not self.query.before
+
+    def _button(self, name: str, value: str, anchor: str | None) -> TreeButton:
+        """Return a button that loads the page with one parameter more, scrolled to an element; None for the top."""
+        return TreeButton(name, value, href(self.request, self.page_path, anchor))
+
+    def _column_page(self, parent: TreeNode | None, offset: int) -> str:
+        """Return a link to the tree page at a page of a node's children, or of the roots, the nodes above them open.
+
+        If they're too deep for the tree page to show (`_path_to`), it's to as far as it shows.
+        """
+        path: list[int] = []
+        element_id = ROOT_ID
+        if parent is not None:
+            path, found = _path_to(self.connection, self.hierarchy, parent.id)
+            if found is None or path[-1] != parent.id or len(path) > MAX_OPEN:
+                return show_link(self.request, self.page_path, parent.link.iri)
+            element_id = found
+        iris = node_iris(self.connection, path)
+        place = f"{element_id}-{offset}"
+        params = [*((OPEN_PARAM, iris[node]) for node in path), (PLACE_PARAM, place)]
+        return href(self.request, with_query(self.page_path, params), place)
 
 
-def page_link(
-    request: Request,
-    page_path: str,
-    opened: list[str],
-    anchor: str | None,
-    children_of: str | None,
-    offset: int,
-    *,
-    default_iris: Collection[str] = (),
-) -> str:
-    """Return a link to the tree page with these nodes open, at an element, showing a page of a node's children.
-
-    Args:
-        request: The request.
-        page_path: The tree page's path, from the app's root.
-        opened: The open nodes' IRIs.
-        anchor: The element id to scroll to; None for the top.
-        children_of: The IRI of the node whose children it shows from `offset`; None for the roots.
-        offset: How many of its children, or of the roots, come before those shown.
-        default_iris: The IRIs of the nodes open by default (`open_by_default`): left out of `open=`, and named in
-            `closed=` if `opened` leaves them out.
-    """
-    params = [(OPEN_PARAM, iri) for iri in opened if iri not in default_iris]
-    params += [(CLOSED_PARAM, iri) for iri in default_iris if iri not in opened]
-    if offset and children_of is not None:
-        params.append((CHILDREN_OF_PARAM, children_of))
-    if offset:
-        params.append((OFFSET_PARAM, str(offset)))
-    return href(request, with_query(page_path, params), anchor)
+def show_link(request: Request, page_path: str, iri: str) -> str:
+    """Return a link to the tree page that shows a node, its ancestors open along first parents, scrolled to it."""
+    return href(request, with_query(page_path, [(SHOW_PARAM, iri)]), SHOWN_ID)
 
 
 def fragment_link(
@@ -520,42 +757,43 @@ def fragment_link(
     page_path: str,
     node: TreeNode | None,
     element_id: str,
-    above: list[str],
     offset: int = 0,
     *,
     before: int = 0,
     siblings_of: str | None = None,
+    show: str | None = None,
 ) -> str:
-    """Return the URL of a node's children's fragment, or the roots', from an offset, given the open nodes above.
+    """Return the URL of a node's children's fragment, or the roots', from an offset.
 
     Args:
         request: The request.
         page_path: The tree page's path, from the app's root.
         node: The node; None for the roots.
         element_id: Its element id, or for the roots, their ids' prefix.
-        above: The open nodes above it, by IRI.
         offset: How many of its children, or of the roots, come before those shown.
-        before: In the hierarchy column, the offset of the page after the one shown, instead (`BEFORE_PARAM`).
+        before: The offset of the page after the one shown, instead (`BEFORE_PARAM`).
         siblings_of: In the hierarchy column, the IRI of the node whose page of siblings it shows (`SIBLINGS_PARAM`).
+        show: On a tree page, the IRI of the node to mark (`SHOW_PARAM`).
     """
     params = [*([(NODE_PARAM, node.link.iri)] if node is not None else []), (AT_PARAM, element_id)]
-    params += [(OPEN_PARAM, iri) for iri in above]
     if offset:
         params.append((OFFSET_PARAM, str(offset)))
     if before:
         params.append((BEFORE_PARAM, str(before)))
     if siblings_of is not None:
         params.append((SIBLINGS_PARAM, siblings_of))
+    if show is not None:
+        params.append((SHOW_PARAM, show))
     return href(request, with_query(page_path, params))
 
 
-def open_by_default(connection: sqlite3.Connection, hierarchy: EntityType) -> dict[int, str]:
-    """Return the nodes a tree page shows open unless `closed=` names them, by id and IRI: its root, if it has only one.
+def open_by_default(connection: sqlite3.Connection, hierarchy: EntityType) -> frozenset[int]:
+    """Return the nodes a tree page shows open unless `closed=` names them: its root, if it has only one.
 
     A lone root's children are what a reader wants to see first, e.g. RadLex's.
     """
     root = sole_root(connection, hierarchy)
-    return {} if root is None else dict(node_iris(connection, [root]))
+    return frozenset() if root is None else frozenset({root})
 
 
 def is_column_id(element_id: str) -> bool:
@@ -563,19 +801,26 @@ def is_column_id(element_id: str) -> bool:
     return element_id.partition("-")[0] in _COLUMN_PREFIXES
 
 
-def first_path(connection: sqlite3.Connection, hierarchy: EntityType, node: int, prefix: str, root: str) -> list[str]:
-    """Return the IRIs of the nodes from a root down to a node, along first parents by display name, the node last.
+def _path_to(connection: sqlite3.Connection, hierarchy: EntityType, node: int) -> tuple[list[int], str | None]:
+    """Return the nodes down to a node, along first parents, and its element id with those above it open.
 
-    The hierarchy column draws a node under its first parent (`browl.hierarchy_column`).
+    At most `MAX_OPEN` nodes above it, in lists of at most about `MAX_CHILDREN_READ` in all: past either, the path ends
+    at the last node they show on the way, whose id it is. There's none if the node's path has no root (`first_path`).
     """
-    parents = read_ancestors(connection, hierarchy, node)
-    nodes = read_nodes(connection, hierarchy, parents, prefix, root)
-    rank = {each.id: index for index, each in enumerate(nodes)}
-    iris = {each.id: each.link.iri for each in nodes}
-    path = [node]
-    while parents[path[-1]]:
-        path.append(min(parents[path[-1]], key=rank.__getitem__))
-    return [iris[each] for each in reversed(path)]
+    whole = first_path(connection, hierarchy, node)
+    sizes = count_children(connection, hierarchy, whole)
+    path: list[int] = []
+    element_id, read = ROOT_ID, count_roots(connection, hierarchy)
+    for each in whole:
+        index = child_index(connection, hierarchy, path[-1] if path else None, each)
+        if index is None:
+            return [], None
+        element_id = f"{element_id}-{index}"
+        path.append(each)
+        read += sizes[each]
+        if len(path) > MAX_OPEN or read > MAX_CHILDREN_READ:
+            break
+    return path, element_id
 
 
 def column_node(
@@ -588,9 +833,7 @@ def column_node(
 ) -> ShownNode:
     """Return a node with children as the hierarchy column shows it.
 
-    Its links name no open nodes, which a deep node's would repeat for each of its children: NCBITaxon's are about 40
-    deep. Without JS, its toggle loads its page, whose column shows its children; its fragment's URL gives no open nodes
-    above it, as its children's links name none either.
+    Without JS, its toggle loads its page, whose column shows its children.
 
     Args:
         request: The request.
@@ -600,7 +843,7 @@ def column_node(
         children: Its children shown, if it's open.
         current: Whether it's the node of the page's entity.
     """
-    load = fragment_link(request, page_path, node, element_id, [])
+    load = fragment_link(request, page_path, node, element_id)
     return ShownNode(node, element_id, node.link.href or href(request, page_path), load, children, current)
 
 
@@ -610,7 +853,6 @@ def shown_children(
     tree: TreePage,
     parent: TreeNode,
     parent_id: str,
-    above: list[tuple[int, str]],
 ) -> ShownList:
     """Return the first page of a node's children, closed, as the hierarchy column shows them.
 
@@ -620,12 +862,9 @@ def shown_children(
         tree: The node's tree page.
         parent: The node.
         parent_id: Its element id, from which its children's follow.
-        above: The nodes above it, along its first parents, and the node, by id and IRI. Without JS, the link after
-            the page loads the tree page with them open, showing the next page.
     """
     page_path = tree_path(request.app.state.settings.reserved_prefix, tree)
     query = _Query([], node=parent.link.iri, at=parent_id)
-    column_above = [iri for _, iri in above[:-1]]
     builder = _Builder(
         request,
         connection,
@@ -633,17 +872,20 @@ def shown_children(
         page_path,
         query,
         set(),
-        parent.id,
-        0,
         column=True,
-        column_above=column_above,
     )
-    return builder.build(parent, parent_id, 0, [(parent.id, parent.link.iri)])
+    return builder.build(parent, parent_id)
 
 
-def _link_chars(iris: Iterable[str]) -> int:
-    """Return about how many characters naming these open nodes takes in a link."""
-    return sum(len(OPEN_PARAM) + 2 + len(urllib.parse.quote(iri, safe="")) for iri in iris)
+def _script_data(builder: _Builder) -> dict[str, str | int | None]:
+    """Return what `static/tree.js` needs to give a tree page its address, by the tree's `data-` attributes."""
+    return {
+        "show": builder.show_iri,
+        "places": json.dumps(builder.places),
+        "max-open": MAX_OPEN,
+        "max-shown": MAX_SHOWN,
+        "max-address": MAX_ADDRESS_CHARS,
+    }
 
 
 @router.api_route("/tree/{slug}", methods=["GET", "HEAD"], include_in_schema=False)
@@ -658,34 +900,38 @@ async def tree_page(request: Request, slug: str) -> Response:
     prefix: str = request.app.state.settings.reserved_prefix
     page_path = tree_path(prefix, tree)
 
-    def build(connection: sqlite3.Connection) -> tuple[ShownList, int] | None:
-        target = query.children_of if query.at is None else query.node
+    def build(connection: sqlite3.Connection) -> tuple[ShownList, _Builder, int] | None:
         wanted = [
             *query.open,
             *query.closed,
-            *([] if target is None else [target]),
+            *([] if query.node is None else [query.node]),
             *([] if query.siblings_of is None else [query.siblings_of]),
+            *([] if query.show is None else [query.show]),
         ]
         ids = node_ids(connection, hierarchy, wanted)
-        if target is not None and target not in ids:
+        if query.node is not None and query.node not in ids:
             return None
-        window = None if target is None else ids[target]
-        offset, current = query.offset or max(query.before - CHILD_PAGE, 0), None
+        node = None if query.node is None else ids[query.node]
+        current = index = None
         if query.siblings_of is not None:
             current = ids.get(query.siblings_of)
-            index = None if current is None else child_index(connection, hierarchy, window, current)
+            index = None if current is None else child_index(connection, hierarchy, node, current)
             if current is None or index is None:
                 return None
-            offset = page_offset(index)
-        known: dict[int, str] = {}  # the open nodes the URL names, each once, an IRI of each
-        for iri in query.open:
-            if iri in ids:
-                known.setdefault(ids[iri], iri)
-        chars = _link_chars([*known.values(), *([] if query.node is None else [query.node])])
+        named = list(dict.fromkeys(ids[iri] for iri in query.open if iri in ids))
+        opening = None if query.opening is None else ids.get(query.opening)
+        leading = frozenset() if opening is None else frozenset(read_ancestors(connection, hierarchy, opening))
+        if opening is not None and len(named) > MAX_OPEN:  # in place of the last that isn't above it, if there's one
+            named.remove(next((node for node in reversed(named) if node not in leading), opening))
+        show = None if query.show is None else ids.get(query.show)
+        show_iri = None if show is None else query.show
         column = query.at is not None and is_column_id(query.at)
-        defaults = {} if column else open_by_default(connection, hierarchy)  # the column opens its own
-        closed = {ids[iri] for iri in query.closed if ids.get(iri) in defaults}
-        opens = (set(known) | set(defaults)) - closed | ({current} if current is not None else set())
+        path, entity = ([], None) if show is None or column else _path_to(connection, hierarchy, show)
+        if show is not None and not query.explicit and query.at is None:
+            named = path[:-1]  # those above it
+        defaults = frozenset() if column else open_by_default(connection, hierarchy)  # the column opens its own
+        closed = {ids[iri] for iri in query.closed if iri in ids}
+        opens = (set(named) | defaults) - closed | ({current} if current is not None else set())
         builder = _Builder(
             request,
             connection,
@@ -693,37 +939,39 @@ async def tree_page(request: Request, slug: str) -> Response:
             page_path,
             query,
             opens,
-            window,
-            chars,
+            leading,
             column=column,
             current=current,
             defaults=defaults,
+            show=show,
+            show_iri=show_iri,
+            entity=entity,
         )
-        parent = None if window is None else read_node(connection, hierarchy, window, prefix, link_root(request.scope))
+        if query.at is None:
+            # The most is the page's alone: a fragment's nodes go in its tree.
+            return builder.page(query.places), builder, most_descendants(connection, hierarchy)
+        parent = None if node is None else read_node(connection, hierarchy, node, prefix, link_root(request.scope))
         if query.offset or query.before:  # checked before any page is read
-            total = count_roots(connection, hierarchy) if parent is None else parent.children
+            total = builder.total(parent)
             if query.offset >= total or query.before > total:
                 return None
-        most = 0
-        if query.at is not None:
-            iris = node_iris(connection, (node for node in known if parent is None or node != parent.id))
-            above = [*iris.items(), *([] if parent is None else [(parent.id, parent.link.iri)])]
-            shown = builder.build(parent, query.at, offset, above)
-        else:
-            # A window on a node that isn't shown open is ignored, e.g. once a link has closed it or its parent.
-            shown = builder.build(None, ROOT_ID, 0 if window is not None else query.offset, [])
-            most = most_descendants(connection, hierarchy)  # the page's alone: a fragment's nodes go in its tree
-        return shown, most
+        return builder.fragment(parent, query.at, index), builder, 0
 
     built = await read_derived(request, build)
     if built is None:
         return not_found(request)
-    shown, most = built
+    shown, builder, most = built
     # Rendered in the thread pool, as a page of `MAX_SHOWN` nodes takes about 100 ms.
     if query.at is not None:
         return await asyncio.to_thread(
             templates.TemplateResponse, request, "tree_fragment.html", {"list": shown}, headers=PANEL_HEADERS
         )
     headers = PANEL_HEADERS if request.url.query else None  # the tree as it opens is at the plain URL
-    context = {"name": tree.label, "tree": shown, "most": most}
+    context = {
+        "name": tree.label,
+        "tree": shown,
+        "form": builder.form(),
+        "most": most,
+        "script_data": _script_data(builder),
+    }
     return await asyncio.to_thread(templates.TemplateResponse, request, "tree.html", context, headers=headers)

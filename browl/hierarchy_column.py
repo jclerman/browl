@@ -19,30 +19,26 @@ from browl.hierarchy import (
     MAX_ANCESTORS,
     ChildPage,
     TreeNode,
-    child_index,
     count_roots,
     node_ids,
-    page_offset,
     read_ancestors,
     read_ancestors_of,
     read_nodes,
 )
 from browl.links import read_entity_links
-from browl.pages import TREES, TreePage, link_root, tree_href, tree_path
+from browl.pages import TREES, TreePage, href, link_root, tree_href, tree_path
 from browl.precache.core import PREFIXES, sparql_file
 from browl.rdf import IRI
 from browl.trees import (
     COLUMN_IDS,
     INDIVIDUAL_COLUMN_ID,
-    MAX_OPEN,
-    ROOT_ID,
     Elided,
     ShownList,
     ShownNode,
     Siblings,
     column_node,
     fragment_link,
-    page_link,
+    show_link,
     shown_children,
 )
 
@@ -89,7 +85,8 @@ class ColumnTree:
     Attributes:
         tree: The hierarchy's tree page.
         heading: The tree's heading (`HEADING`).
-        href: The link to its tree page, after the heading.
+        href: The link to its tree page, after the heading, which shows the entity there, or an individual's first type,
+            by display name, if it has one in the hierarchy.
         id: The prefix of the tree's element ids; its heading's id is `{id}-h`.
         roots: The tree's roots, as shown.
         depth: The level the entity's node is drawn at, from 0 at the roots, which sizes the tree's box (`browl.css`).
@@ -155,29 +152,33 @@ def read_column(
     individual = None if types is None else by_type[EntityType.NAMED_INDIVIDUAL]  # types without one: a caller's bug
     self_typed = types is not None and individual is not None and not types.more and types.iris == (individual.iri,)
     in_class_tree = False  # whether the class's tree has `SELF_TYPED`, standing for the individual's
-    found: list[tuple[TreePage, ShownList, str, str, str | None]] = []
+    found: list[tuple[TreePage, ShownList, str, str, str, str | None]] = []
+    prefix: str = request.app.state.settings.reserved_prefix
     for tree in TREES:
         entity = by_type.get(tree.hierarchy)
-        roots = None if entity is None else _merged_tree(request, connection, tree, entity.iri)
+        if entity is None:
+            continue
+        full = show_link(request, tree_path(prefix, tree), entity.iri)
+        roots = _merged_tree(request, connection, tree, entity.iri, full)
         if roots is not None:
             note = None
             if self_typed and tree.hierarchy == EntityType.CLASS:
                 note, in_class_tree = SELF_TYPED, True
-            found.append((tree, roots, COLUMN_IDS[tree.hierarchy], tree.label, note))
+            found.append((tree, roots, full, COLUMN_IDS[tree.hierarchy], tree.label, note))
     if types is not None and individual is not None and not in_class_tree:
-        roots, note = _individual_tree(request, connection, individual, types)
-        found.append((_CLASSES, roots, INDIVIDUAL_COLUMN_ID, TYPE_LABELS[EntityType.NAMED_INDIVIDUAL], note))
+        roots, full, note = _individual_tree(request, connection, individual, types)
+        found.append((_CLASSES, roots, full, INDIVIDUAL_COLUMN_ID, TYPE_LABELS[EntityType.NAMED_INDIVIDUAL], note))
     return [
         ColumnTree(
             tree,
             HEADING if len(found) == 1 else f"{HEADING}: {label}",
-            tree_href(request, tree),
+            full,
             id_prefix,
             roots,
             _current_depth(roots),
             note,
         )
-        for tree, roots, id_prefix, label, note in found
+        for tree, roots, full, id_prefix, label, note in found
     ]
 
 
@@ -215,14 +216,15 @@ def siblings_link(
     if count < 1:
         return None
     page_path = tree_path(request.app.state.settings.reserved_prefix, tree)
-    load = fragment_link(request, page_path, parent, parent_id, [], siblings_of=node.link.iri)
+    load = fragment_link(request, page_path, parent, parent_id, siblings_of=node.link.iri)
     if parent is not None:  # its page's column shows its children
-        return Siblings(count, parent.link.href or page_link(request, page_path, [], None, None, 0), load)
-    index = child_index(connection, tree.hierarchy, None, node.id) or 0
-    return Siblings(count, page_link(request, page_path, [], f"{ROOT_ID}-{index}", None, page_offset(index)), load)
+        return Siblings(count, parent.link.href or href(request, page_path), load)
+    return Siblings(count, show_link(request, page_path, node.link.iri), load)
 
 
-def _merged_tree(request: Request, connection: sqlite3.Connection, tree: TreePage, iri: str) -> ShownList | None:
+def _merged_tree(
+    request: Request, connection: sqlite3.Connection, tree: TreePage, iri: str, full: str
+) -> ShownList | None:
     """Return the roots of an entity's merged tree, as shown; None if it isn't a node of the tree's hierarchy.
 
     It draws `MAX_COLUMN_DEPTH` levels at most. When the entity is deeper, a row under each node of the last of the top
@@ -237,13 +239,13 @@ def _merged_tree(request: Request, connection: sqlite3.Connection, tree: TreePag
     parents = read_ancestors(connection, hierarchy, entity)
     prefix: str = request.app.state.settings.reserved_prefix
     nodes = read_nodes(connection, hierarchy, parents, prefix, link_root(request.scope))
-    return _drawn(request, connection, tree, entity, parents, nodes, COLUMN_IDS[hierarchy])
+    return _drawn(request, connection, tree, entity, parents, nodes, COLUMN_IDS[hierarchy], full)
 
 
 def _individual_tree(
     request: Request, connection: sqlite3.Connection, individual: Entity, types: IndividualTypes
-) -> tuple[ShownList, str | None]:
-    """Return an individual's tree, and its note (`ColumnTree.note`).
+) -> tuple[ShownList, str, str | None]:
+    """Return an individual's tree, its link to the tree page (`ColumnTree.href`), and its note (`ColumnTree.note`).
 
     Its named types' ancestors in the class hierarchy, the types read first, so they count toward `MAX_ANCESTORS`; the
     individual is beneath its types, with no children or siblings, or alone if none is in the hierarchy.
@@ -257,15 +259,21 @@ def _individual_tree(
     link = read_entity_links(connection, [individual.iri], prefix, root)[individual.iri]
     node = TreeNode(id=individual.id, link=link, children=0, descendants=0, individual=True)  # no class's id
     parents[node.id] = [seed for seed in seeds if seed in parents]
+    first_type = next((each.link.iri for each in nodes if each.id in parents[node.id]), None)
+    full = (
+        tree_href(request, _CLASSES)
+        if first_type is None
+        else show_link(request, tree_path(prefix, _CLASSES), first_type)
+    )
     drawn = _drawn(
-        request, connection, _CLASSES, node.id, parents, [*nodes, node], INDIVIDUAL_COLUMN_ID, with_siblings=False
+        request, connection, _CLASSES, node.id, parents, [*nodes, node], INDIVIDUAL_COLUMN_ID, full, with_siblings=False
     )
     note = None
     if types.more:  # first, as one left out may be in the hierarchy
         note = MORE_TYPES
     elif not parents[node.id]:
         note = NO_NAMED_TYPE
-    return drawn, note
+    return drawn, full, note
 
 
 def _drawn(
@@ -276,6 +284,7 @@ def _drawn(
     parents: dict[int, list[int]],
     nodes: list[TreeNode],
     id_prefix: str,
+    full: str,
     with_siblings: bool = True,
 ) -> ShownList:
     """Return the roots of an entity's merged tree, as shown (`_merged_tree`), given its nodes and their parents.
@@ -288,6 +297,7 @@ def _drawn(
         parents: Each node's parents, by node (`browl.hierarchy.read_ancestors`).
         nodes: The nodes, in a node's children's order.
         id_prefix: The prefix of the tree's element ids.
+        full: The link to its tree page (`ColumnTree.href`), which the row for the levels left out has too.
         with_siblings: Whether the entity's siblings are linked; not an individual's, which has none.
     """
     prefix: str = request.app.state.settings.reserved_prefix
@@ -308,13 +318,6 @@ def _drawn(
             placed, at = stack.pop()
             places[placed] = at
             stack += [(child, (*at, i)) for i, child in enumerate(under.get(placed, [])) if first[child] == placed]
-
-    def chain(node: int) -> list[tuple[int, str]]:
-        """Return the nodes from a root down to a node, along first parents, by id and IRI."""
-        found = [node]
-        while found[-1] in first:
-            found.append(first[found[-1]])
-        return [(each, by_id[each].link.iri) for each in reversed(found)]
 
     depth = len(places[entity]) - 1
     last = max(depth, MAX_COLUMN_DEPTH - 1)  # the deepest level drawn
@@ -339,7 +342,7 @@ def _drawn(
         if node == entity:
             if not item.children:
                 return ShownNode(item, element_id, None, None, current=True)
-            children = shown_children(request, connection, tree, item, element_id, chain(node))
+            children = shown_children(request, connection, tree, item, element_id)
             return column_node(request, page_path, item, element_id, children, current=True)
         level = len(at) - 1
         if level == last:
@@ -369,11 +372,10 @@ def _drawn(
             (shown if places[child] == child_at else reference)(child, child_at, f"{row_id}-{index}")
             for index, (child, child_at) in enumerate(drawn)
         ]
-        opened = [each_iri for _, each_iri in chain(entity)[:-1]][:MAX_OPEN]
         row = Elided(
             row_id,
             band[1] - band[0],
-            page_link(request, page_path, opened, None, None, 0),
+            full,
             ShownList(ChildPage(nodes=[by_id[child] for child, _ in drawn], offset=0, total=len(held)), held),
         )
         children = ShownList(ChildPage(nodes=[], offset=0, total=1), [row])

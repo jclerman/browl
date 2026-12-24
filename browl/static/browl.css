@@ -174,7 +174,6 @@ a:focus-visible {
 
 .site-nav a,
 .tree [role="treeitem"],
-.tree-paging a,
 .frame dt a,
 .annotation-property a {
   text-decoration-line: none;
@@ -185,7 +184,6 @@ a:focus-visible {
 .sign-out button:hover,
 .sign-out button:focus-visible,
 .tree [role="treeitem"]:hover,
-.tree-paging a:hover,
 .frame dt a:hover,
 .frame dt a:focus-visible,
 .annotation-property a:hover,
@@ -2336,6 +2334,34 @@ a.pager-arrow:focus-visible,
   bottom: 0;
 }
 
+/* A tree page's toggles and paging items, buttons of its form, look as the hierarchy column's, links, do. As specific
+   as the rules for elements, so that those for their classes win. */
+:where(.tree) button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+.tree-paging button {
+  line-height: normal; /* so its focus ring is as high as a link's */
+}
+
+@media (forced-colors: active) {
+  .tree button,
+  .tree button:hover,
+  .tree button small {
+    background: none;
+    color: LinkText;
+  }
+}
+
 .tree-toggle,
 .tree-leaf {
   display: inline-block;
@@ -2608,6 +2634,11 @@ a.pager-arrow:focus-visible,
    its ancestors': a row past its own place, as many as stick when rolled up too. */
 .tree [role="treeitem"] {
   scroll-margin-top: calc(var(--tree-stick) + (var(--tree-slot, var(--tree-last-slot)) + 1) * var(--tree-row));
+}
+
+/* What a link to the entity a tree page shows scrolls to, in its item (`browl.trees.SHOWN_ID`) */
+#shown {
+  scroll-margin: inherit;
 }
 
 .tree-siblings {

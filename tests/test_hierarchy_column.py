@@ -19,6 +19,7 @@ from fastapi import FastAPI, Request
 import browl.hierarchy
 import browl.hierarchy_column
 import browl.lookup
+import browl.trees
 from browl.enums import EntityType
 from browl.fuseki import UNION_GRAPHS, FusekiClient, SparqlError, SparqlTimeoutError
 from browl.hierarchy import CHILD_PAGE
@@ -54,6 +55,7 @@ from tests.test_trees import (
     Tree,
     ex,
     fetch,
+    kid,
     loaded,
     opened,
     query,
@@ -192,10 +194,15 @@ def shown(found: Column, index: int = 0) -> list[tuple[int, str]]:
     return Tree(found.trees[index]).shown()
 
 
+def full_tree(name: str, slug: str = "classes") -> str:
+    """Return the link to a tree page that shows a node, by name."""
+    return f"/_browl/tree/{slug}?show={urllib.parse.quote(ex(name), safe='')}#shown"
+
+
 def test_merged_tree(client: TestClient) -> None:
     """Check that a node with two parents is drawn under its first, by name, and is a reference under the other."""
     found = column(client, "/Deep")
-    assert found.headings == [("Local hierarchy", "/_browl/tree/classes")]
+    assert found.headings == [("Local hierarchy", full_tree("Deep"))]
     assert shown(found) == [
         (0, "Top"),
         (1, "Left"),
@@ -273,7 +280,7 @@ def test_root(client: TestClient) -> None:
     found = column(client, "/Top")
     assert shown(found) == [(0, "Top"), (1, "Big"), (1, "Left"), (1, "Right"), (0, "Show its sibling (1)")]
     siblings = Tree(found.trees[0]).items[-1]
-    assert siblings.href == "/_browl/tree/classes#t-1"  # without JS, the roots' first page, which holds Top
+    assert siblings.href == full_tree("Top")  # without JS, among the roots
     assert query(siblings.load or "") == [("at", "hc"), ("siblings-of", ex("Top"))]
     big = Tree(found.trees[0]).item("Big")
     assert big.expanded == "false"
@@ -339,7 +346,7 @@ def test_equivalence_group(client: TestClient) -> None:
 def test_property(client: TestClient) -> None:
     """Check that a property's column is its property hierarchy's."""
     found = column(client, "/q")
-    assert found.headings == [("Local hierarchy", "/_browl/tree/object-properties")]
+    assert found.headings == [("Local hierarchy", full_tree("q", "object-properties"))]
     assert shown(found) == [(0, ex("p")), (1, ex("q"))]  # unnamed, so shown by IRI
     assert Tree(found.trees[0]).items[0].id == "ho-0"
 
@@ -369,6 +376,9 @@ def test_punned(app: FastAPI) -> None:
         "Local hierarchy: Object properties",
         "Local hierarchy: Annotation properties",
     ]
+    assert [href for _, href in found.headings] == [
+        full_tree("pun", slug) for slug in ("classes", "object-properties", "annotation-properties")
+    ]
     assert [shown(found, index) for index in (0, 1, 2)] == [
         [(0, "Top"), (1, "pun")],
         [(0, "p"), (1, "pun")],
@@ -383,15 +393,25 @@ def test_children_paged(client: TestClient) -> None:
     assert len(items) == 2 + CHILD_PAGE + 2  # Top, Big, its first page, "Show the next 500" and its siblings' link
     more = items[-2]
     assert more.text == f"Show the next {CHILD_PAGE} (501–1,000 of 1,250)"
-    assert query(more.href) == [*opened("Top", "Big"), ("children-of", ex("Big")), ("offset", str(CHILD_PAGE))]
+    assert query(more.href) == [*opened("Top", "Big"), ("place", "t-1-0-500")]
     assert query(more.load or "") == [("node", ex("Big")), ("at", "hc-0-0"), ("offset", str(CHILD_PAGE))]
     fragment = client.get(more.load or "")
     assert fragment.status_code == 200
     items = Tree(fragment.text).items
     assert items[0].id == f"hc-0-0-{CHILD_PAGE}"
-    # Without JS, the tree page, with the nodes above them open, at the next page.
-    assert query(items[-1].href) == [*opened("Top", "Big"), ("children-of", ex("Big")), ("offset", str(2 * CHILD_PAGE))]
+    # Without JS, the tree page, with the nodes above them open, at the next page, scrolled to it.
+    assert more.href.endswith("#t-1-0-500")
+    assert Tree(client.get(more.href).text).item(kid(CHILD_PAGE)).id == "t-1-0-500"
+    assert query(items[-1].href) == [*opened("Top", "Big"), ("place", "t-1-0-1000")]
     assert query(items[-1].load or "") == [("node", ex("Big")), ("at", "hc-0-0"), ("offset", str(2 * CHILD_PAGE))]
+
+
+@pytest.mark.parametrize(("limit", "value"), [("MAX_OPEN", 1), ("MAX_CHILDREN_READ", 1)])
+def test_children_paged_too_deep(client: TestClient, monkeypatch: pytest.MonkeyPatch, limit: str, value: int) -> None:
+    """Check that the next page of a node too deep for the tree page to open links to as far as that shows."""
+    monkeypatch.setattr(browl.trees, limit, value)
+    more = Tree(column(client, "/Big").trees[0]).items[-2]
+    assert more.href == full_tree("Big")
 
 
 def test_child_fragment(client: TestClient) -> None:
@@ -442,6 +462,20 @@ def test_siblings(client: TestClient) -> None:
     assert re.search(r'id="hc-0-0-1" href="/Bottom" class="tree-current" aria-current="page"', fragment.text)
 
 
+def test_tree_page_links_nofollow(client: TestClient) -> None:
+    """Check that search engines are asked not to follow the column's links to tree pages, "Full tree" and others (S6).
+
+    There's one page or more for each entity.
+    """
+    links = [
+        link
+        for path in ("/Big", "/Top")  # "Full tree", the next page of children, and a root's siblings
+        for link in re.findall(r'<a [^>]*href="[^"]*/tree/[^>]*>', Column(client.get(path).text).html)
+    ]
+    assert len(links) == 2 + 1 + 1
+    assert [link for link in links if 'rel="nofollow"' not in link] == []
+
+
 def test_siblings_page_holds_entity(client: TestClient) -> None:
     """Check that the siblings' fragment shows the page of them that holds the entity, after a link to those before."""
     siblings = Tree(column(client, "/kid1249").trees[0]).item("Show its siblings (1,249)")
@@ -450,7 +484,7 @@ def test_siblings_page_holds_entity(client: TestClient) -> None:
     previous = items[0]
     assert previous.text == f"Show the previous {CHILD_PAGE} (501–1,000 of 1,250)"
     # Without JS, the tree page with the nodes above them open, at that page; with htmx, it goes before this one.
-    assert query(previous.href) == [*opened("Top", "Big"), ("children-of", ex("Big")), ("offset", str(CHILD_PAGE))]
+    assert query(previous.href) == [*opened("Top", "Big"), ("place", "t-1-0-500")]
     assert query(previous.load or "") == [("node", ex("Big")), ("at", "hc-0-0"), ("before", "1000")]
     assert [item.id for item in items[1:3]] == ["hc-0-0-1000", "hc-0-0-1001"]
     assert len(items) == 1 + 250
@@ -473,7 +507,7 @@ def test_siblings_first_page(client: TestClient) -> None:
     assert items[0].expanded is None and items[0].text == "Kid 0000"
     more = items[-1]
     assert (more.id, more.text) == (None, f"Show the next {CHILD_PAGE} (501–1,000 of 1,250)")
-    assert query(more.href) == [*opened("Top", "Big"), ("children-of", ex("Big")), ("offset", str(CHILD_PAGE))]
+    assert query(more.href) == [*opened("Top", "Big"), ("place", "t-1-0-500")]
     assert query(more.load or "") == [("node", ex("Big")), ("at", "hc-0-0"), ("offset", str(CHILD_PAGE))]
     assert len(items) == CHILD_PAGE + 1
 
@@ -483,10 +517,10 @@ def test_siblings_middle_page(client: TestClient) -> None:
     items = siblings_page(client, "/kid600").items
     previous, more = items[0], items[-1]
     assert previous.text == f"Show the first {CHILD_PAGE} (1–500)"
-    assert query(previous.href) == opened("Top", "Big")  # the first page, which needs no offset
+    assert query(previous.href) == [*opened("Top", "Big"), ("place", "t-1-0-0")]
     assert query(previous.load or "") == [("node", ex("Big")), ("at", "hc-0-0"), ("before", str(CHILD_PAGE))]
     assert more.text == "Show the remaining 250 (1,001–1,250)"
-    assert query(more.href) == [*opened("Top", "Big"), ("children-of", ex("Big")), ("offset", "1000")]
+    assert query(more.href) == [*opened("Top", "Big"), ("place", "t-1-0-1000")]
     assert query(more.load or "") == [("node", ex("Big")), ("at", "hc-0-0"), ("offset", "1000")]
     assert [item.id for item in items[1:3]] == ["hc-0-0-500", "hc-0-0-501"]
     assert items[101].text == "Kid 0600" and items[101].id == "hc-0-0-600"
@@ -510,14 +544,14 @@ def test_siblings_of_later_root(client: TestClient) -> None:
     path = "/_browl/iri?iri=http%3A%2F%2Fexample.org%2Fnote510"
     siblings = Tree(column(client, path).trees[0]).items[-1]
     assert siblings.text == "Show its siblings (519)"
-    assert siblings.href == f"/_browl/tree/annotation-properties?offset={CHILD_PAGE}#t-510"
+    assert siblings.href == full_tree("note510", "annotation-properties")
     assert query(siblings.load or "") == [("at", "ha"), ("siblings-of", ex("note510"))]
     fragment = client.get(siblings.load or "").text
     items = Tree(fragment).items
     previous = items[0]
     assert (previous.text, previous.href) == (
         f"Show the first {CHILD_PAGE} (1–500)",
-        "/_browl/tree/annotation-properties",
+        "/_browl/tree/annotation-properties?place=t-0#t-0",
     )
     assert query(previous.load or "") == [("at", "ha"), ("before", str(CHILD_PAGE))]
     assert [item.id for item in (items[1], items[-1])] == ["ha-500", "ha-519"]
@@ -542,10 +576,14 @@ def test_siblings_in_property_hierarchy(app: FastAPI) -> None:
     assert [(item.id, item.text) for item in items] == [("ho-0-0", ex("q")), ("ho-0-1", ex("r"))]
 
 
-def chain(length: int) -> tuple[list[str], object]:
-    """Return the names of a chain of classes, each the last's subclass, and a stage that loads them."""
+def chain(length: int, *individuals: str) -> tuple[list[str], object]:
+    """Return the names of a chain of classes, each the last's subclass, and a stage that loads them.
+
+    The stage has any individuals named too.
+    """
     names = [f"c{index:03}" for index in range(length)]
     entities = [(ex(name), EntityType.CLASS) for name in names]
+    entities += [(ex(name), EntityType.NAMED_INDIVIDUAL) for name in individuals]
     edges = [(ex(child), SUB_CLASS, ex(parent)) for parent, child in itertools.pairwise(names)]
     return names, derived_stage(entities, names={ex(name): (name, None) for name in names}, edges=edges)
 
@@ -568,7 +606,7 @@ def test_deep_chain_elided(app: FastAPI) -> None:
     assert len(names[-bottom:]) + 4 == MAX_COLUMN_DEPTH
     row = found.item(f"… {hidden} levels hidden")
     assert (row.id, row.expanded) == ("hc-0-0-0-0", "true")
-    assert query(row.href) == opened(*names[:-1])
+    assert row.href == full_tree(names[-1])
     assert row.toggle == row.href
     assert found.items[4].id == "hc-0-0-0-0-0"
     assert re.search(
@@ -655,15 +693,13 @@ def test_siblings_of_root(client: TestClient) -> None:
         [("node", ex("Left")), ("at", "hc-0-0"), ("siblings-of", ex("Bottom")), ("offset", "500")],
         [("node", ex("Left")), ("siblings-of", ex("Bottom"))],  # no `at`
         [("at", "hc"), ("siblings-of", ex("Left"))],  # not a root
-        [("node", ex("Left")), ("at", "hc-0-0"), ("siblings-of", ex("Bottom")), ("children-of", ex("Left"))],
         [("node", ex("Left")), ("at", "hc-0-0"), ("siblings-of", ex("Bottom")), ("siblings-of", ex("Bottom"))],
         [("node", ex("Left")), ("at", "x-0"), ("siblings-of", ex("Bottom"))],  # neither prefix
         [("node", ex("Big")), ("at", "hc-0-0"), ("before", "1000"), ("siblings-of", ex("kid0"))],
         [("node", ex("Big")), ("at", "hc-0-0"), ("before", "1000"), ("offset", "500")],
-        [("node", ex("Big")), ("at", "hc-0-0"), ("before", "600")],  # not where a page starts
         [("node", ex("Big")), ("at", "hc-0-0"), ("before", "1500")],  # past the last
         [("node", ex("Big")), ("at", "hc-0-0"), ("before", "0")],
-        [("node", ex("Big")), ("at", "t-0-0"), ("before", "500")],  # a tree page's
+        [("node", ex("Big")), ("at", "t-0-0"), ("before", "1500")],  # on a tree page too
         [("node", ex("Big")), ("before", "500")],  # no `at`
     ],
 )
@@ -703,7 +739,9 @@ def test_individual(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     with_types(monkeypatch, "Deep", "Right", "Nowhere")  # Nowhere is in no hierarchy
     with loaded(app, individual_stage()) as client:
         found = column(client, "/ind")
-    assert found.headings == [("Local hierarchy", "/_browl/tree/classes")]
+        full = client.get(found.headings[0][1]).text
+    assert found.headings == [("Local hierarchy", full_tree("Deep"))]  # its first type, by name
+    assert 'id="shown"' in full
     assert shown(found) == [
         (0, "Top"),
         (1, "Left"),
@@ -720,6 +758,16 @@ def test_individual(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     assert (ind.href, ind.toggle, ind.expanded) == ("/ind", None, None)  # no children
     assert "Show its sibling" not in found.html  # nor siblings
     assert found.notes == []
+
+
+def test_individual_elided(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that the row for the levels an individual's tree leaves out links to its first type, not to it (S9)."""
+    names, stage = chain(40, "ind")
+    with_types(monkeypatch, names[-1])
+    with loaded(app, stage) as client:
+        found = column(client, "/ind")
+    [row] = [item for item in Tree(found.trees[0]).items if "levels hidden" in item.text]
+    assert (row.href, row.toggle) == (full_tree(names[-1]), full_tree(names[-1]))
 
 
 def test_individual_open_leaf_type(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -755,6 +803,7 @@ def test_individual_no_named_type(app: FastAPI, monkeypatch: pytest.MonkeyPatch,
     with loaded(app, individual_stage()) as client:
         found = column(client, "/ind")
     assert shown(found) == [(0, IND)]
+    assert found.headings == [("Local hierarchy", "/_browl/tree/classes")]  # no type to show
     assert found.notes == [NO_NAMED_TYPE]
     assert "Show its sibling" not in found.html
 
@@ -810,8 +859,8 @@ def test_individual_punned(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> Non
     with loaded(app, individual_stage(EntityType.CLASS)) as client:
         found = column(client, "/ind")
     assert found.headings == [
-        ("Local hierarchy: Classes", "/_browl/tree/classes"),
-        ("Local hierarchy: Named individual", "/_browl/tree/classes"),
+        ("Local hierarchy: Classes", full_tree("ind")),
+        ("Local hierarchy: Named individual", full_tree("Left")),
     ]
     assert [shown(found, index) for index in (0, 1)] == [
         [(0, "Top"), (1, "Right"), (2, "ind"), (2, "Show its sibling (1)")],
@@ -828,7 +877,7 @@ def test_individual_self_typed(app: FastAPI, monkeypatch: pytest.MonkeyPatch) ->
     with_types(monkeypatch, "ind")
     with loaded(app, individual_stage(EntityType.CLASS)) as client:
         found = column(client, "/ind")
-    assert found.headings == [("Local hierarchy", "/_browl/tree/classes")]
+    assert found.headings == [("Local hierarchy", full_tree("ind"))]
     assert shown(found) == [(0, "Top"), (1, "Right"), (2, "ind"), (2, "Show its sibling (1)")]
     assert found.notes == [SELF_TYPED]
     assert found.sections[0].parts == ["h2", "hierarchy-box", "note"]  # below the tree's box, not in it
@@ -917,7 +966,7 @@ def test_individual_types_fail(app: FastAPI, monkeypatch: pytest.MonkeyPatch, ca
     monkeypatch.setattr(browl.lookup, "fetch_types", failed)
     with loaded(app, individual_stage(EntityType.CLASS)) as client, caplog.at_level(logging.ERROR, "browl.lookup"):
         found = column(client, "/ind")
-    assert found.headings == [("Local hierarchy", "/_browl/tree/classes")]  # the class's, alone
+    assert found.headings == [("Local hierarchy", full_tree("ind"))]  # the class's, alone
     [record] = [record for record in caplog.records if record.name == "browl.lookup"]
     assert record.getMessage() == f"Couldn't read the types of {ex('ind')} for its hierarchy column"
     assert record.exc_info is not None
