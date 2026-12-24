@@ -96,11 +96,6 @@ class ChildPage(BaseModel):
         """Return how many come before the next page."""
         return self.offset + len(self.nodes)
 
-    @property
-    def is_first(self) -> bool:
-        """Return whether it's the whole first page, which a list shows unless it's asked for another."""
-        return not self.offset and len(self.nodes) == min(self.total, CHILD_PAGE)
-
 
 def node_ids(connection: sqlite3.Connection, hierarchy: EntityType, iris: Iterable[str]) -> dict[str, int]:
     """Return the node each IRI is in, by IRI: its group's representative's `entity.id`, or its own.

@@ -412,10 +412,10 @@
   const encoded = (params) => new URLSearchParams(params).toString();
   const isShown = (item) => item && !item.closest("[hidden]");
 
-  // What the server shows for the address: its `place=`s, and by their nodes' ids, the lists that show other than their
-  // first page, by the index of the first node shown, and of the one after the last (`browl.trees._script_data`).
+  // The address's `place=`s that the page needs, as it was loaded, and what marks the lis added by paging controls since,
+  // which it wouldn't show if it were loaded again. A list opened since is as it would be then.
   const loadedPlaces = JSON.parse(pageTree?.dataset.places ?? "[]");
-  const loadedLists = JSON.parse(pageTree?.dataset.lists ?? "{}");
+  const ADDED = "data-added";
   let written = null; // the query for the page as it was when its address was last set; null if unknown
   let settling = 0; // the timer until the place is kept
   let entry = null; // the history entry's, which tells the tab's entries apart
@@ -444,26 +444,15 @@
     return { open, closed };
   }
 
-  // Whether the page as it was loaded shows an item, given its id, if the nodes above it are open.
-  function isLoaded(id) {
-    const [root, ...indices] = id.split("-");
-    let list = root; // its node's id
-    return indices.every((index) => {
-      const [start, end] = loadedLists[list] ?? [0, setting("childPage")];
-      list += `-${index}`;
-      return start <= index && index < end;
-    });
-  }
-
   // The `place=`s that show an item: those there are if they do, so the address changes only as it needs to; else the
   // last of them, and the item's id, which counts most. On a page near the limits, it's always so, as the item's lists
   // then have room before others (`browl.trees.MAX_SHOWN`).
-  function placesOf(id) {
+  function placesOf(item) {
     const crowded = pageTree.querySelectorAll(ITEM).length >= setting("maxShown");
-    if (!crowded && isLoaded(id)) {
+    if (!crowded && !item.closest(`[${ADDED}]`)) {
       return loadedPlaces;
     }
-    return [...new Set([...loadedPlaces.slice(-1), id])].filter(Boolean); // a paging control has no id
+    return [...new Set([...loadedPlaces.slice(-1), item.id])].filter(Boolean); // a paging control has no id
   }
 
   // The query's parameters for the page as it is, that keep an item. The nodes that don't fit, by number or
@@ -480,7 +469,7 @@
     if (pageTree.dataset.show) {
       rest.push(["show", pageTree.dataset.show]);
     }
-    const places = placesOf(item.id).map((id) => ["place", id]);
+    const places = placesOf(item).map((id) => ["place", id]);
     const spare = encoded([...rest, ...places]).length + 2;
     let room = setting("maxAddress") - (location.origin + location.pathname + location.hash).length - spare;
     const kept = new Set();
@@ -839,6 +828,9 @@
     }
     const { list, before, after, top, focused } = shownMore;
     shownMore = null;
+    for (let li = before?.nextElementSibling ?? list.firstElementChild; li !== after; li = li.nextElementSibling) {
+      li.setAttribute(ADDED, "");
+    }
     const isPrevious = !before && after !== null;
     if (isPrevious) {
       scrollTree(list.closest(TREE), after.getBoundingClientRect().top - top);

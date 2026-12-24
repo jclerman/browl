@@ -4,7 +4,6 @@ import asyncio
 import html
 import html.parser
 import itertools
-import json
 import re
 import urllib.parse
 from collections.abc import Iterator, Sequence
@@ -1387,18 +1386,6 @@ def test_uncut_list_adds_pages(broad: TestClient) -> None:
     items = Tree(fetch(broad, query(more.load or "")).text).items
     assert [item.text for item in items if item.id] == claimed(more)
     assert items[-1].text == "Show the remaining 250 (1,001–1,250)"
-
-
-def test_lists_for_script(broad: TestClient) -> None:
-    """Check that a page tells the script which lists show other than their first page, and which it can't tell of."""
-    for params, lists in (
-        (show("f"), {"t-1": [675, 725]}),
-        ([*opened("b"), ("place", "t-1-700-0")], {"t-1": [500, 1000]}),  # closed on the way
-        (show("c150"), {}),
-        (opened("a"), {}),
-    ):
-        [found] = re.findall(r'data-lists="([^"]*)"', fetch(broad, params).text)
-        assert json.loads(html.unescape(found)) == lists
 
 
 def test_path_rows_bounded(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:

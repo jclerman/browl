@@ -878,17 +878,10 @@ def shown_children(
 
 
 def _script_data(builder: _Builder) -> dict[str, str | int | None]:
-    """Return what `static/tree.js` needs to give a tree page its address, by the tree's `data-` attributes.
-
-    `lists` gives the part shown of each list down to the places and the entity that shows other than its first page, by
-    its node's element id: the index of its first node, and of the one after its last.
-    """
-    lists = {each: (page.offset, page.end) for each, page in builder.path.items() if not page.is_first}
+    """Return what `static/tree.js` needs to give a tree page its address, by the tree's `data-` attributes."""
     return {
         "show": builder.show_iri,
         "places": json.dumps(builder.places),
-        "lists": json.dumps(lists),
-        "child-page": CHILD_PAGE,
         "max-open": MAX_OPEN,
         "max-shown": MAX_SHOWN,
         "max-address": MAX_ADDRESS_CHARS,
