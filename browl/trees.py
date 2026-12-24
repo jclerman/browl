@@ -6,6 +6,7 @@ import re
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
@@ -691,26 +692,31 @@ class _Builder:
             load = fragment_link(self.request, self.page_path, node, item.id, show=self.show_iri)
             default = node.id in self.defaults
             nodes.append(replace(item, toggle=toggle, load=load, children=children, default_open=default))
-        page = shown.page
-        if self.column:
-            return self._column_paged(ShownList(page, nodes), parent, parent_id)
-        linked = replace(shown, nodes=nodes)
+        page, linked = shown.page, replace(shown, nodes=nodes)
+        fragment = partial(fragment_link, self.request, self.page_path, parent, parent_id, show=self.show_iri)
         previous = previous_load = more = more_load = None
         has_previous, has_more = self._has_pages(page)
         if has_previous:
-            before = f"{parent_id}-{page.offset - linked.previous_count}"
-            previous = self._button(PLACE_PARAM, before, None if parent is None else parent_id)
-            previous_load = fragment_link(
-                self.request, self.page_path, parent, parent_id, before=page.offset, show=self.show_iri
-            )
+            start = page.offset - linked.previous_count
+            previous = self._page_control(parent, parent_id, start, None if parent is None else parent_id)
+            previous_load = fragment(before=page.offset)
         if has_more:
-            following = f"{parent_id}-{page.end}"
             # A cut list is extended as far as its place, so that's the last node the control shows.
-            is_cut = linked.step == CUT_PAGE
-            place = f"{parent_id}-{page.end + linked.next_count - 1}" if is_cut else following
-            more = self._button(PLACE_PARAM, place, following)
-            more_load = fragment_link(self.request, self.page_path, parent, parent_id, page.end, show=self.show_iri)
+            index = page.end + linked.next_count - 1 if linked.step == CUT_PAGE else page.end
+            more = self._page_control(parent, parent_id, index, f"{parent_id}-{page.end}")
+            more_load = fragment(page.end)
         return replace(linked, previous=previous, more=more, more_load=more_load, previous_load=previous_load)
+
+    def _page_control(
+        self, parent: TreeNode | None, parent_id: str, index: int, anchor: str | None
+    ) -> str | TreeButton:
+        """Return what loads, without JS, the tree page showing one of a node's children, or of the roots, by index.
+
+        It's a link in the hierarchy column (`_column_page`), and on a tree page, a button that scrolls to the anchor.
+        """
+        if self.column:
+            return self._column_page(parent, index)
+        return self._button(PLACE_PARAM, f"{parent_id}-{index}", anchor)
 
     def _has_pages(self, page: ChildPage) -> tuple[bool, bool]:
         """Return whether a page shows controls for the page before it, and the one after.
@@ -722,28 +728,6 @@ class _Builder:
     def _button(self, name: str, value: str, anchor: str | None) -> TreeButton:
         """Return a button that loads the page with one parameter more, scrolled to an element; None for the top."""
         return TreeButton(name, value, href(self.request, self.page_path, anchor))
-
-    def _column_paged(self, shown: ShownList, parent: TreeNode | None, parent_id: str) -> ShownList:
-        """Return a page of the hierarchy column's nodes with the links to the pages before and after it.
-
-        With htmx they add the page in place, after it or before it; without, they load the tree page showing it, the
-        nodes above it open.
-
-        Args:
-            shown: The page, its nodes linked.
-            parent: Its node; None for the roots.
-            parent_id: Its node's element id.
-        """
-        page = shown.page
-        previous = previous_load = more = more_load = None
-        has_previous, has_more = self._has_pages(page)
-        if has_previous:
-            previous = self._column_page(parent, page.offset - shown.previous_count)
-            previous_load = fragment_link(self.request, self.page_path, parent, parent_id, before=page.offset)
-        if has_more:
-            more = self._column_page(parent, page.end)
-            more_load = fragment_link(self.request, self.page_path, parent, parent_id, page.end)
-        return replace(shown, previous=previous, more=more, more_load=more_load, previous_load=previous_load)
 
     def _column_page(self, parent: TreeNode | None, offset: int) -> str:
         """Return a link to the tree page at a page of a node's children, or of the roots, the nodes above them open.
