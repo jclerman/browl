@@ -178,7 +178,7 @@ direct children, with each node's number of children and of all descendants. It 
 widened by dragging its edge, or folded away. An IRI that's in more than one hierarchy (say, both a class and an
 individual) gets a tree for each. **Full tree**, beside its heading, opens the [tree page](#hierarchy-trees) at the
 entity, highlighted among its neighbors, with its ancestors open; for an individual, at its first type, by name. Beside
-each ancestor, it shows at most 50 of its siblings; "Show the previous …" and "Show the next …" add others.
+each ancestor, it shows at most 50 of its siblings; "Show the previous …" and "Show the next …" add 50 more at a time.
 
 **Scroll as one page**, a switch at the end of the line with the CURIE, puts the whole page in one scroll, with no
 panel scrolling on its own. It's used automatically on small screens and for printing, and your choice is remembered

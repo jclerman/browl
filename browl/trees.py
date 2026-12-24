@@ -75,6 +75,10 @@ BEFORE_PARAM = "before"
 """The query parameter that asks a fragment for the page of `node`'s children, or of the roots, before the one at this
 offset, which it goes before: the page's part before it, if the offset isn't where a page starts."""
 
+CUT_PARAM = "cut"
+"""The query parameter, `1`, that asks a tree page's `offset=` or `before=` fragment for `CUT_PAGE` nodes, as its list
+was cut around the path to a place, and to go on so."""
+
 SHOW_PARAM = "show"
 """The query parameter that names the node a tree page shows and marks, by IRI. Alone, it opens the node's ancestors,
 along first parents; with any of `open=`, `closed=` or `place=`, those say what's open."""
@@ -107,6 +111,9 @@ the lists above it, cut to what's left, but to at least `MIN_PATH_ROWS` each."""
 
 MAX_PATH_SIBLINGS = 50
 """The most nodes each list above a place's own shows, around the path; more siblings of its ancestors say little."""
+
+CUT_PAGE = 50
+"""How many nodes a control of a list cut around the path to a place adds, in place of the rest of a `CHILD_PAGE`."""
 
 MIN_PATH_ROWS = 10
 """The fewest nodes each list above a place's own is cut to, so some neighbors show however deep it is."""
@@ -243,6 +250,7 @@ class ShownList:
         siblings: In the hierarchy column, after the page's entity's first parent's children: its siblings' link.
         previous_load: The URL of the page before's fragment (`BEFORE_PARAM`), which htmx adds in place; None if
             `previous` is.
+        cut: Whether the list was cut around the path to a place, so that its controls show `CUT_PAGE` nodes each.
     """
 
     page: ChildPage
@@ -252,6 +260,17 @@ class ShownList:
     more_load: str | None = None
     siblings: "Siblings | None" = None
     previous_load: str | None = None
+    cut: bool = False
+
+    @property
+    def previous_count(self) -> int:
+        """Return how many nodes before it the control before it shows."""
+        return min(self.page.offset, CUT_PAGE) if self.cut else self.page.previous_count
+
+    @property
+    def next_count(self) -> int:
+        """Return how many nodes after it the control after it shows."""
+        return min(self.page.total - self.page.end, CUT_PAGE) if self.cut else self.page.next_count
 
 
 @dataclass(frozen=True)
@@ -304,6 +323,7 @@ class _Query:
         at: For a fragment, its node's element id, or for the roots, their ids' prefix; None for the page.
         siblings_of: For the hierarchy column's fragment, the IRI of the node whose page of siblings it shows.
         before: For a fragment that goes before a page, the page's offset; else 0.
+        cut: Whether it's for a fragment of a list that was cut (`CUT_PARAM`).
         show: The IRI of the node to mark, and for a page with no `explicit` state, to show; None for none.
         places: The element ids of the nodes whose surroundings the page shows, the first and the last the URL gives,
             each once; none for the first pages.
@@ -321,6 +341,7 @@ class _Query:
     show: str | None = None
     places: list[str] = field(default_factory=list)
     explicit: bool = False
+    cut: bool = False
 
 
 def _read_query(request: Request) -> _Query | None:
@@ -331,6 +352,7 @@ def _read_query(request: Request) -> _Query | None:
         AT_PARAM,
         SIBLINGS_PARAM,
         BEFORE_PARAM,
+        CUT_PARAM,
         SHOW_PARAM,
     )
     single = single_params(request, names)
@@ -348,6 +370,9 @@ def _read_query(request: Request) -> _Query | None:
     if (siblings_of is not None or before) and (at is None or offset is not None):
         return None  # a fragment's, which give the page by these, not by its offset
     if siblings_of is not None and at is not None and not is_column_id(at):
+        return None
+    cut = single[CUT_PARAM] is not None
+    if cut and (single[CUT_PARAM] != "1" or at is None or is_column_id(at) or not (number or before)):
         return None
     if places and (at is not None or not all(map(_is_place, places))):
         return None
@@ -368,7 +393,7 @@ def _read_query(request: Request) -> _Query | None:
     opened = [*list(others)[:MAX_OPEN], *([] if opening is None else [opening])]
     closed = list(dict.fromkeys(request.query_params.getlist(CLOSED_PARAM)))[:MAX_CLOSED]
     explicit = bool(places) or any(name in request.query_params for name in (OPEN_PARAM, CLOSED_PARAM))
-    return _Query(opened, opening, closed, number, node, at, siblings_of, before, show, places, explicit)
+    return _Query(opened, opening, closed, number, node, at, siblings_of, before, show, places, explicit, cut)
 
 
 def _is_place(element_id: str) -> bool:
@@ -411,6 +436,32 @@ def _around(index: int, total: int, width: int) -> tuple[int, int]:
     return start + max(0, min(index - start - length // 2, size - length)), length
 
 
+def _extended(start: int, end: int, index: int, total: int) -> tuple[int, int]:
+    """Return the offset and length of a cut list's part, from `start` to `end`, extended to show the node at an index.
+
+    It grows by `CUT_PAGE` nodes at a time, as its controls add them. Past `CHILD_PAGE` nodes in all, it loses the part,
+    and then the first nodes added.
+
+    Examples:
+        >>> _extended(675, 725, 700, 1250), _extended(675, 725, 725, 1250), _extended(675, 725, 600, 1250)
+        ((675, 50), (675, 100), (575, 150))
+        >>> _extended(675, 725, 1249, 1250), _extended(675, 725, 0, 1250)
+        ((775, 475), (0, 475))
+    """
+    most = CHILD_PAGE // CUT_PAGE
+    if index >= end:
+        steps = (index - end) // CUT_PAGE + 1
+        last = min(total, end + steps * CUT_PAGE)
+        first = start if last - start <= CHILD_PAGE else end + max(0, steps - most) * CUT_PAGE
+    elif index < start:
+        steps = (start - index - 1) // CUT_PAGE + 1
+        first = max(0, start - steps * CUT_PAGE)
+        last = end if end - first <= CHILD_PAGE else start - max(0, steps - most) * CUT_PAGE
+    else:
+        first, last = start, end
+    return first, last - first
+
+
 @dataclass
 class _Builder:
     """Builds a tree page's, or a fragment's, nodes, reading each page of children once.
@@ -440,6 +491,8 @@ class _Builder:
         path: The pages, or parts of them, of the lists down to the page's places, by their node's element id
             (`reserve`).
         unread: The element ids of the nodes on the way to a place that aren't open.
+        cut: The lists above the own list of the first of `places`, by their node's element id, which are cut. The
+            page's form and address keep that place, so its pages can tell, and go on adding `CUT_PAGE` nodes.
     """
 
     request: Request
@@ -463,6 +516,7 @@ class _Builder:
     target: str | None = None
     path: dict[str, ChildPage] = field(default_factory=dict)
     unread: set[str] = field(default_factory=set)
+    cut: set[str] = field(default_factory=set)
     _pages: dict[tuple[int | None, int, int], ChildPage] = field(default_factory=dict)
 
     def page(self, places: Sequence[str]) -> ShownList:
@@ -471,16 +525,16 @@ class _Builder:
         If the node a button opens has no room (`_has_room`), they're laid out again, around it instead.
         """
         for place in reversed(places):
-            self.reserve(place)
+            self.reserve(place, places[0])
         shown = self.build(None, ROOT_ID, 0)
         if self.refused is None or self.opening in self.opened:
             return shown
         at = f"{self.refused}-0"
         self.shown, self.read, self.refused, self.places = 0, 0, None, []
-        self.path, self.unread = {}, set()
+        self.path, self.unread, self.cut = {}, set(), set()
         self.opened, self._pages = {}, {}  # read again, to count what this layout reads alone
         self.marked, self.target = [], None
-        self.reserve(at)
+        self.reserve(at, at)
         return self.build(None, ROOT_ID, 0)
 
     def build(self, parent: TreeNode | None, parent_id: str, offset: int) -> ShownList:
@@ -491,7 +545,11 @@ class _Builder:
             parent_id: Its element id, from which its children's follow.
             offset: How many children come before the page.
         """
-        limit = self.query.before - offset if self.query.before else None
+        limit = CUT_PAGE if self.query.cut else None
+        if self.query.before:
+            limit = self.query.before - offset
+        if self.query.cut:
+            self.cut.add(parent_id)
         shown = self._lay_out(parent, parent_id, offset, limit)
         if self.query.at is None and self.marked:
             self.target = self.target if self.target in self.marked else self.marked[0]
@@ -505,29 +563,48 @@ class _Builder:
         inputs += [(PLACE_PARAM, place) for place in self.places]
         return TreeForm(href(self.request, self.page_path), inputs)
 
-    def reserve(self, place: str) -> None:
+    def reserve(self, place: str, first: str) -> None:
         """Read the lists down to a place while its nodes are open, before any other, so they have room (`MAX_SHOWN`).
 
         Its own list shows the page that holds it, and each list above, a few nodes around the path (`_path_width`),
-        which alone are read. The lists of a place read before stay as they are, so this one is left out if they don't
-        show it. From an index past its list's end, e.g. after a new load, lists show their first pages.
+        which alone are read. A list above the first place's own is instead cut around the path to that one, and
+        extended to this one (`_extended`), so it shows both if they're near enough. The lists of a place read before
+        stay as they are, so this one is left out if they don't show it, unless it's what the list was cut around. From
+        an index past its list's end, e.g. after a new load, lists show their first pages.
+
+        Args:
+            place: The place.
+            first: The page's first place, which may be the same.
         """
         parent, parent_id = None, ROOT_ID
-        indices = _indices(place)
-        width = _path_width(len(indices))
+        indices, firsts = _indices(place), _indices(first)
+        width, first_width = _path_width(len(indices)), _path_width(len(firsts))
         is_first = True  # whether each list so far shows its first page
+        above: set[str] = set()
         for level, index in enumerate(indices, start=1):
             total = count_roots(self.connection, self.hierarchy) if parent is None else parent.children
             if index >= total:
                 break
+            if level < len(indices):
+                above.add(parent_id)
+            shared = level < len(firsts) and indices[: level - 1] == firsts[: level - 1] and firsts[level - 1] < total
             page = self.path.get(parent_id)
             if page is None:
-                page = self.children(parent, *_around(index, total, width if level < len(indices) else CHILD_PAGE))
+                if shared:
+                    start, length = _around(firsts[level - 1], total, first_width)
+                    part = _extended(start, start + length, index, total)
+                else:
+                    part = _around(index, total, width if level < len(indices) else CHILD_PAGE)
+                page = self.children(parent, *part)
                 self.path[parent_id] = page
                 self.shown += len(page.nodes)
             elif not page.offset <= index < page.end:
-                return
-            is_first = is_first and page.is_first
+                if not shared:
+                    return
+                is_first = False  # too far from the last place to show, but what the list is cut around
+                break
+            # A cut list may have been extended to just its first page.
+            is_first = is_first and (len(page.nodes) == total if shared else page.is_first)
             if level == len(indices):
                 break
             parent, parent_id = page.nodes[index - page.offset], f"{parent_id}-{index}"
@@ -537,6 +614,7 @@ class _Builder:
                 break
         if not is_first:
             self.places.insert(0, place)
+            self.cut = above
 
     def children(self, parent: TreeNode | None, offset: int, limit: int | None = None) -> ChildPage:
         """Return some of a node's children, or of the roots, up to where a page ends, or `limit`; read once each."""
@@ -606,19 +684,30 @@ class _Builder:
         page = shown.page
         if self.column:
             return self._column_paged(ShownList(page, nodes), parent, parent_id)
+        linked = ShownList(page, nodes, cut=parent_id in self.cut)
         previous = previous_load = more = more_load = None
         has_previous, has_more = self._has_pages(page)
         if has_previous:
-            before = f"{parent_id}-{page.offset - page.previous_count}"
+            before = f"{parent_id}-{page.offset - linked.previous_count}"
             previous = self._button(PLACE_PARAM, before, None if parent is None else parent_id)
             previous_load = fragment_link(
-                self.request, self.page_path, parent, parent_id, before=page.offset, show=self.show_iri
+                self.request,
+                self.page_path,
+                parent,
+                parent_id,
+                before=page.offset,
+                show=self.show_iri,
+                cut=linked.cut,
             )
         if has_more:
             following = f"{parent_id}-{page.end}"
-            more = self._button(PLACE_PARAM, following, following)
-            more_load = fragment_link(self.request, self.page_path, parent, parent_id, page.end, show=self.show_iri)
-        return ShownList(page, nodes, previous, more, more_load, previous_load=previous_load)
+            # A cut list is extended as far as its place, so that's the last node the control shows.
+            place = f"{parent_id}-{page.end + linked.next_count - 1}" if linked.cut else following
+            more = self._button(PLACE_PARAM, place, following)
+            more_load = fragment_link(
+                self.request, self.page_path, parent, parent_id, page.end, show=self.show_iri, cut=linked.cut
+            )
+        return replace(linked, previous=previous, more=more, more_load=more_load, previous_load=previous_load)
 
     def _has_pages(self, page: ChildPage) -> tuple[bool, bool]:
         """Return whether a page shows controls for the page before it, and the one after.
@@ -689,6 +778,7 @@ def fragment_link(
     before: int = 0,
     siblings_of: str | None = None,
     show: str | None = None,
+    cut: bool = False,
 ) -> str:
     """Return the URL of a node's children's fragment, or the roots', from an offset.
 
@@ -701,12 +791,15 @@ def fragment_link(
         before: The offset of the page after the one shown, instead (`BEFORE_PARAM`).
         siblings_of: In the hierarchy column, the IRI of the node whose page of siblings it shows (`SIBLINGS_PARAM`).
         show: On a tree page, the IRI of the node to mark (`SHOW_PARAM`).
+        cut: On a tree page, whether the list was cut (`CUT_PARAM`).
     """
     params = [*([(NODE_PARAM, node.link.iri)] if node is not None else []), (AT_PARAM, element_id)]
     if offset:
         params.append((OFFSET_PARAM, str(offset)))
     if before:
         params.append((BEFORE_PARAM, str(before)))
+    if cut:
+        params.append((CUT_PARAM, "1"))
     if siblings_of is not None:
         params.append((SIBLINGS_PARAM, siblings_of))
     if show is not None:
@@ -848,7 +941,9 @@ async def tree_page(request: Request, slug: str) -> Response:
         if query.node is not None and query.node not in ids:
             return None
         node = None if query.node is None else ids[query.node]
-        offset, current = page_offset(query.before - 1) if query.before else query.offset, None
+        offset, current = query.offset, None
+        if query.before:
+            offset = max(0, query.before - CUT_PAGE) if query.cut else page_offset(query.before - 1)
         if query.siblings_of is not None:
             current = ids.get(query.siblings_of)
             index = None if current is None else child_index(connection, hierarchy, node, current)

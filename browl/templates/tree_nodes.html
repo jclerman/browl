@@ -138,11 +138,11 @@ Show the {{ end_word if at_end else word }} {{ "{:,}".format(count) }}
 {% macro tree_items(list) -%}
 {%- set page = list.page -%}
 {%- if list.previous is not none %}
-{%- set start = page.offset - page.previous_count %}
+{%- set start = page.offset - list.previous_count %}
 <li role="none" class="tree-paging">{{ control(list.previous) }} role="treeitem"
   {%- if list.previous_load is not none %} hx-get="{{ list.previous_load }}" hx-target="closest li" hx-swap="outerHTML"
   hx-sync="this:drop"{% endif %}>
-  {{- paging_label("previous", "first", start, page.previous_count, page.total, start == 0) }}{{ control_end(list.previous) }}</li>
+  {{- paging_label("previous", "first", start, list.previous_count, page.total, start == 0) }}{{ control_end(list.previous) }}</li>
 {%- endif %}
 {%- for shown in list.nodes %}
 {{ elided_row(shown) if shown.levels is defined else tree_node(shown) }}
@@ -151,7 +151,7 @@ Show the {{ end_word if at_end else word }} {{ "{:,}".format(count) }}
 <li role="none" class="tree-paging">{{ control(list.more) }} role="treeitem"
   {%- if list.more_load is not none %} hx-get="{{ list.more_load }}" hx-target="closest li" hx-swap="outerHTML"
   hx-sync="this:drop"{% endif %}>
-  {{- paging_label("next", "remaining", page.end, page.next_count, page.total, page.end + page.next_count == page.total) }}{{ control_end(list.more) }}</li>
+  {{- paging_label("next", "remaining", page.end, list.next_count, page.total, page.end + list.next_count == page.total) }}{{ control_end(list.more) }}</li>
 {%- endif %}
 {%- if list.siblings is not none %}
 <li role="none" class="tree-siblings"><a role="treeitem" href="{{ list.siblings.href }}" rel="nofollow"

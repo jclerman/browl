@@ -8783,63 +8783,91 @@ def test_shown_entity_same_after_reload(page: Page, broad: LiveServer, toggled: 
 
 
 class CutList(NamedTuple):
-    """A list of `broad` cut around the path to an entity, for a test to show the rest of, before it.
+    """A list of `broad` cut around the path to an entity, for a test to show more of, before it or after it.
 
     Attributes:
         entity: The entity's name.
         place: Its element id.
-        control: The name of the control before the list.
-        first: The element id of the first node shown.
-        added: The name of the last node the control adds.
-        to: The name of a node it adds, to scroll to.
+        controls: The names of the control, each time it's used, and then of the one that takes its place.
+        still: The element id of the node beside the control, which stays where it is.
+        added: The name of the node beside that, which the control adds.
+        to: The name of a node added last, to scroll to.
         to_id: Its element id.
-        last: The name of the last node of the list's page.
+        shown: The names of the first and last nodes of the list then shown, which a reload shows too.
     """
 
     entity: str
     place: str
-    control: str
-    first: str
+    controls: tuple[str, ...]
+    still: str
     added: str
     to: str
     to_id: str
-    last: str
+    shown: tuple[str, str]
+
+
+FIRST_PREVIOUS = CutList(
+    "e1",
+    "t-0-150-1",
+    ("Show the previous 50 (76–125 of 300)", "Show the previous 50 (26–75 of 300)", "Show the first 25 (1–25)"),
+    "t-0-125",
+    "c124",
+    "c050",
+    "t-0-50",
+    ("c025", "c174"),
+)
+LATER_PREVIOUS = CutList(
+    "f",
+    "t-1-700-0",
+    tuple(f"Show the previous 50 ({n - 49}–{n} of 1,250)" for n in (675, 625, 575, 525, 475)),
+    "t-1-675",
+    "d0674",
+    "d0490",
+    "t-1-490",
+    ("d0475", "d0724"),
+)
+FIRST_NEXT = CutList(
+    "e1",
+    "t-0-150-1",
+    ("Show the next 50 (176–225 of 300)", "Show the next 50 (226–275 of 300)", "Show the remaining 25 (276–300)"),
+    "t-0-174",
+    "c175",
+    "c240",
+    "t-0-240",
+    ("c125", "c274"),
+)
 
 
 @pytest.mark.parametrize("how", ["click", "Enter"])
-@pytest.mark.parametrize(
-    "cut",
-    [
-        CutList("e1", "t-0-150-1", "Show the first 125", "t-0-125", "c124", "c050", "t-0-50", "c299"),
-        CutList("f", "t-1-700-0", "Show the previous 175", "t-1-675", "d0674", "d0600", "t-1-600", "d0999"),
-    ],
-    ids=["first-page", "later-page"],
-)
-def test_tree_show_previous_in_place(page: Page, broad: LiveServer, cut: CutList, how: str) -> None:
-    """Check that "Show the previous …" adds nodes in place, what's below staying put, and a reload keeps the place.
+@pytest.mark.parametrize("cut", [FIRST_PREVIOUS, LATER_PREVIOUS, FIRST_NEXT], ids=["previous", "previous-page", "next"])
+def test_tree_show_more_of_cut_list(page: Page, broad: LiveServer, cut: CutList, how: str) -> None:
+    """Check that a cut list's controls add 50 nodes at a time in place, and a reload keeps the place among them.
 
-    From the keyboard, the last of them, just above where the control was, takes the focus. After the reload, the page
-    of the list that holds the place is shown, and the entity still is.
+    What's on the control's other side stays put. From the keyboard, the node added beside it takes the focus. After the
+    reload, the entity is still shown, and the list still cut, with the same nodes and controls.
     """
     page.goto(f"{broad.url}/_browl/tree/classes?show={EX}/{cut.entity}")
     mark(page)
     page.wait_for_load_state()
-    previous = page.get_by_role("treeitem", name=cut.control)
-    scroll_to(page, previous, 200)
+    *used, left = [page.get_by_role("treeitem", name=name, exact=True) for name in cut.controls]
+    scroll_to(page, used[0], 200)
     drawn(page)
-    below: TreePlace = page.evaluate(TREE_PLACE, cut.first)
+    still: TreePlace = page.evaluate(TREE_PLACE, cut.still)
     if how == "click":
-        previous.click()
+        used[0].click()
     else:
-        previous.focus()
+        used[0].focus()
         page.keyboard.press("Enter")
     added = tree_item(page, cut.added)
     expect(added).to_be_in_viewport()
     drawn(page)
-    expect_item_place(page, cut.first, below)
-    assert marked(page)
+    expect_item_place(page, cut.still, still)
     if how == "Enter":
         expect(added).to_be_focused()
+    for control in used[1:]:
+        control.click()
+    expect(left).to_be_attached()
+    assert marked(page)
     scroll_to(page, tree_item(page, cut.to), 300)
     shown = tree_place(page, cut.to_id)
     assert query_of(page.url)["place"][0] == cut.place
@@ -8848,7 +8876,22 @@ def test_tree_show_previous_in_place(page: Page, broad: LiveServer, cut: CutList
     drawn(page)
     expect_item_place(page, cut.to_id, shown)
     expect(page.locator(".tree-current")).to_have_text(cut.entity)
-    expect(tree_item(page, cut.last)).to_be_attached()
+    expect(left).to_be_attached()
+    for name, beyond in zip(cut.shown, (-1, 1), strict=True):
+        expect(tree_item(page, name)).to_be_attached()
+        expect(tree_item(page, f"{name[0]}{int(name[1:]) + beyond:0{len(name) - 1}}")).to_have_count(0)
+
+
+@NO_JS
+def test_tree_cut_list_without_javascript(page: Page, broad: LiveServer) -> None:
+    """Check that, without JavaScript, a cut list's controls add 50 nodes at a time, the entity still shown."""
+    page.goto(f"{broad.url}/_browl/tree/classes?show={EX}/{FIRST_NEXT.entity}")
+    for name in FIRST_NEXT.controls[:-1]:
+        with page.expect_event("load"):
+            page.get_by_role("treeitem", name=name, exact=True).click()
+    expect(page.get_by_role("treeitem", name=FIRST_NEXT.controls[-1], exact=True)).to_be_visible()
+    for name in (*FIRST_NEXT.shown, FIRST_NEXT.entity):
+        expect(tree_item(page, name)).to_be_visible()
 
 
 # The search box (P-20, U-10, U-17, DESIGN.md §2.9 "Search")

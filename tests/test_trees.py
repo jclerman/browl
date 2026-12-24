@@ -460,6 +460,18 @@ def test_fragment_opens_open_children(client: TestClient) -> None:
         [("place", "t" + "-1" * 550)],  # one past `MAX_PLACE_CHARS`
         [("place", "t-1"), ("offset", "1")],
         [("node", ex("Top")), ("at", "t-1"), ("place", "t-1")],
+        *(
+            [("node", ex("Big")), ("at", at), ("offset", "500"), *cut]
+            for at, cut in (
+                ("t-1-0", [("cut", "0")]),
+                ("t-1-0", [("cut", "")]),
+                ("t-1-0", [("cut", "500")]),  # it gives no size
+                ("t-1-0", [("cut", "1"), ("cut", "1")]),
+                ("hc-0-0", [("cut", "1")]),  # the hierarchy column's lists aren't cut
+            )
+        ),
+        [("node", ex("Big")), ("at", "t-1-0"), ("cut", "1")],  # no offset
+        [("cut", "1")],  # a fragment's alone
     ],
 )
 def test_not_found(client: TestClient, params: list[tuple[str, str]]) -> None:
@@ -1141,8 +1153,8 @@ def level(found: Tree, depth: int) -> list[Item]:
 @pytest.mark.parametrize(
     ("name", "first", "last", "labels"),
     [
-        ("e1", "c125", "c174", ["Show the first 125 (1–125)", "Show the remaining 125 (176–300)"]),
-        ("f", "d0675", "d0724", ["Show the previous 175 (501–675 of 1,250)", "Show the next 275 (726–1,000 of 1,250)"]),
+        ("e1", "c125", "c174", ["Show the previous 50 (76–125 of 300)", "Show the next 50 (176–225 of 300)"]),
+        ("f", "d0675", "d0724", ["Show the previous 50 (626–675 of 1,250)", "Show the next 50 (726–775 of 1,250)"]),
     ],
 )
 def test_ancestors_siblings_cut(broad: TestClient, name: str, first: str, last: str, labels: list[str]) -> None:
@@ -1170,39 +1182,131 @@ def test_own_list_not_cut(broad: TestClient) -> None:
     assert ([item.text for item in level(found, 1)], found.inputs) == (names, opened("a", "c150"))
 
 
-def test_cut_list_fragments(broad: TestClient) -> None:
-    """Check that the fragments a cut list's controls add are the rest of its page on either side, up to it."""
-    previous, *_, more = level(tree(broad, show("f")), 1)
-    params = [("node", ex("b")), ("at", "t-1")]
-    assert query(previous.load or "") == [*params, ("before", "675"), *show("f")]
-    before = Tree(fetch(broad, query(previous.load or "")).text).items
-    assert [item.text for item in before[1:]] == [f"d{n:04}" for n in range(500, 675)]
-    assert (before[0].text, query(before[0].load or "")) == (
-        "Show the first 500 (1–500)",
-        [*params, ("before", "500"), *show("f")],
-    )
-    after = Tree(fetch(broad, query(more.load or "")).text).items
-    assert [item.text for item in after[:-1]] == [f"d{n:04}" for n in range(725, 1_000)]
-    assert after[-1].text == "Show the remaining 250 (1,001–1,250)"
+def claimed(control: Item) -> list[str]:
+    """Return the names, in `broad_stage`'s `b`, of the nodes a paging control's label says it shows."""
+    found = re.search(r"([\d,]+) \(([\d,]+)–([\d,]+)", control.text)
+    assert found is not None
+    count, first, last = (int(number.replace(",", "")) for number in found.groups())
+    assert count == last - first + 1
+    return [f"d{n:04}" for n in range(first - 1, last)]
 
 
-def test_cut_list_without_js(broad: TestClient) -> None:
-    """Check that, without JS, a cut list's controls show its page, with the path to the entity still shown.
+def controls(items: Sequence[Item]) -> tuple[Item | None, Item | None]:
+    """Return the paging controls before and after a list's items; None for one it lacks."""
+    return items[0] if items[0].id is None else None, items[-1] if items[-1].id is None else None
 
-    The page's form then keeps both, but not a page's that no longer shows the path.
+
+@pytest.mark.parametrize(
+    ("after", "steps", "labels"),
+    [
+        (False, 14, ["Show the previous 50 (626–675 of 1,250)", "Show the first 25 (1–25)"]),
+        (True, 11, ["Show the next 50 (726–775 of 1,250)", "Show the remaining 25 (1,226–1,250)"]),
+    ],
+    ids=["previous", "next"],
+)
+def test_cut_list_fragments(broad: TestClient, after: bool, steps: int, labels: list[str]) -> None:
+    """Check that a cut list's controls, and those of the fragments they add, add 50 nodes each, up to its end."""
+    control = controls(level(tree(broad, show("f")), 1))[after]
+    texts = []
+    while control is not None:
+        texts.append(control.text)
+        assert ("cut", "1") in query(control.load or "")
+        items = Tree(fetch(broad, query(control.load or "")).text).items
+        assert [item.text for item in items if item.id] == claimed(control)
+        assert controls(items)[not after] is None
+        control = controls(items)[after]
+    assert (len(texts), texts[0], texts[-1]) == (steps, *labels)
+
+
+@pytest.mark.parametrize("width", [50, 12], ids=["wide", "narrow"])  # narrow, as on a deep path
+def test_cut_list_without_js(broad: TestClient, monkeypatch: pytest.MonkeyPatch, width: int) -> None:
+    """Check that, without JS, a cut list's controls show what they say, 50 nodes at a time, to each end and back.
+
+    The path to the entity stays shown until they're over a page's nodes away, and the page's form keeps its place.
     """
+    monkeypatch.setattr(browl.trees, "MAX_PATH_SIBLINGS", width)
     found = tree(broad, show("f"))
-    previous, *_, more = level(found, 1)
-    places = [("place", "t-1-700-0"), ("place", "t-1-500")], [("place", "t-1-700-0"), ("place", "t-1-725")]
-    for control, both in zip((previous, more), places, strict=True):
-        after = tree(broad, query(control.href))
-        assert [item.text for item in level(after, 1)[1:-1]] == [f"d{n:04}" for n in range(500, 1_000)]
-        assert MARKED.findall(fetch(broad, query(control.href)).text) == ["t-1-700-0"]
-        assert after.inputs == [*opened("b", "d0700"), *show("f"), *both]
-        assert level(after, 2)[0].text == "f"
-    later = tree(broad, query(level(after, 1)[-1].href))
-    assert level(later, 1)[1].text == "d1000"
-    assert later.inputs == [*opened("b"), *show("f"), ("place", "t-1-1000")]
+    is_open = True  # the node above the entity, which a page that doesn't show it leaves out of its form
+    for after, last in ((True, "d1249"), (False, "d0000"), (True, "d1249")):
+        while (control := controls(level(found, 1))[after]) is not None:
+            names = claimed(control)
+            assert len(names) == browl.trees.CUT_PAGE or names[-1 if after else 0] == last
+            found = tree(broad, query(control.href))
+            shown = [item.text for item in level(found, 1) if item.id]
+            assert set(names) <= set(shown)
+            assert len(shown) <= CHILD_PAGE
+            is_open = is_open and "d0700" in shown
+            assert [item.text for item in level(found, 2)] == (["f"] if is_open else [])
+            assert ("place", "t-1-700-0") in found.inputs
+            assert tree(broad, found.inputs).shown() == found.shown()  # loaded again
+        assert [item.text for item in level(found, 1) if item.id][-1 if after else 0] == last
+
+
+@pytest.mark.parametrize(
+    ("place", "first", "last"),
+    [
+        ("t-1-760", 675, 775),
+        ("t-1-590", 575, 725),
+        ("t-1-1174", 675, 1175),  # as many as a page shows
+        ("t-1-1175", 725, 1225),  # too far to show the entity too
+    ],
+)
+def test_cut_list_extended_to_place(broad: TestClient, place: str, first: int, last: int) -> None:
+    """Check that a list cut around the path to an entity is extended to a second place, and stays cut."""
+    params = [*opened("b", "d0700"), *show("f"), ("place", "t-1-700-0"), ("place", place)]
+    found = tree(broad, params)
+    items = level(found, 1)
+    assert [item.text for item in items if item.id] == [f"d{n:04}" for n in range(first, last)]
+    assert [len(claimed(control)) for control in controls(items) if control] == [50, min(50, 1_250 - last)]
+    assert found.inputs[-2:] == params[-2:]
+
+
+@pytest.mark.parametrize(("place", "after"), [("t-1-200", True), ("t-1-1200", False)], ids=["next", "previous"])
+def test_cut_list_without_js_across_path(
+    broad: TestClient, monkeypatch: pytest.MonkeyPatch, place: str, after: bool
+) -> None:
+    """Check that, without JS, a control shows what it says where that's the path's part, of under 50, and beyond it."""
+    monkeypatch.setattr(browl.trees, "MAX_PATH_SIBLINGS", 12)
+    found = tree(broad, [*opened("b"), ("place", "t-1-700-0"), ("place", place)])
+    control = controls(level(found, 1))[after]
+    assert control is not None
+    names = claimed(control)
+    assert "d0700" in names
+    assert set(names) <= {item.text for item in tree(broad, query(control.href)).items}
+
+
+def test_cut_list_extended_to_first_page(broad: TestClient) -> None:
+    """Check that a cut list extended to just its first page still counts as cut, and keeps its places."""
+    places = [("place", "t-1-10-0"), ("place", "t-1-499")]
+    found = tree(broad, [*opened("b"), *places])
+    items = level(found, 1)
+    assert (len(items), items[-1].text) == (CHILD_PAGE + 1, "Show the next 50 (501–550 of 1,250)")
+    assert found.inputs[-2:] == places
+
+
+def test_list_cut_for_second_place_alone(broad: TestClient) -> None:
+    """Check that the controls of a list cut on the way to a second place alone show what they say: its page's rest."""
+    params = [*opened("a", "c150", "b", "d0700"), ("place", "t-1-700-0"), ("place", "t-0-150-1")]
+    found = tree(broad, params)
+    assert found.inputs == params
+    items = [item for item in level(found, 1) if item.id is None or item.id.startswith("t-0-")]
+    before, after = items[0], next(item for item in items[1:] if item.id is None)
+    assert [before.text, after.text] == ["Show the first 125 (1–125)", "Show the remaining 125 (176–300)"]
+    for control in (before, after):
+        assert "cut" not in dict(query(control.load or ""))
+        names = {item.text for item in tree(broad, query(control.href)).items}
+        assert {name.replace("d0", "c", 1) for name in claimed(control)} <= names
+
+
+def test_uncut_list_adds_pages(broad: TestClient) -> None:
+    """Check that the controls of a list that isn't cut, and its fragments', show 500 nodes, beside one that is."""
+    found = tree(broad, [*opened("a", "b", "c150"), *show("e1"), ("place", "t-0-150-1")])
+    assert controls(level(found, 1))[0] is not None  # the cut list's
+    more = level(found, 1)[-1]
+    assert more.text == "Show the next 500 (501–1,000 of 1,250)"
+    items = Tree(fetch(broad, query(more.load or "")).text).items
+    assert [item.text for item in items if item.id] == claimed(more)
+    assert items[-1].text == "Show the remaining 250 (1,001–1,250)"
 
 
 def test_lists_for_script(broad: TestClient) -> None:

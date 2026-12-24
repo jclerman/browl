@@ -2912,9 +2912,14 @@ too (P-38), and the JSON API's (P-33).
   one starts, and `before=` where the one before ends. As the one before goes above what's in view, the script keeps the
   rest where it is in the window, as Safari doesn't, and the last node added takes the focus if the control had it.
   Without htmx, they load the tree page showing that page (`place=`, Showing an entity, below), with a way back.
-  - Pages start at multiples of 500, also in a list cut to part of one (Room, below), whose controls show the rest of
-    its page on either side: around 676–725 of 1,250, "Show the previous 175 (501–675 of 1,250)" and "Show the next 275
-    (726–1,000 of 1,250)".
+  - Pages start at multiples of 500. **A cut list** (Room, below) instead adds 50 at a time (`CUT_PAGE`), up to its
+    ends, so the reader isn't pushed far from its entity: around 676–725 of 1,250, "Show the previous 50 (626–675 of
+    1,250)" and "Show the next 50 (726–775 of 1,250)". Its fragments' links say so, `cut=1`, which gives no size.
+  - Without htmx, or loaded again, the page's first `place=` tells which lists are cut: those above that place's own. A
+    second place in one extends it from around the first's path, 50 at a time, to hold it, so it shows what the
+    control says, and what was there. Past 500 nodes, it drops the path's part, then those nearest it, but stays cut.
+  - A list cut only on the way to a second place, elsewhere than the first's path, adds the rest of its page of 500 on
+    either side, as its button couldn't say that it's cut.
 - **Open nodes in the URL:** `open=` names the nodes shown open, each once, by its representative's IRI, in tree order,
   so a URL keeps its tree through reloads and new loads. An IRI no node has, or a node under a closed one, drops out. A
   node opens wherever it appears, under each parent. As the combinations are endless, a tree page with a query is
@@ -2946,20 +2951,21 @@ too (P-38), and the JSON API's (P-33).
     address have it only when they need it: when a list down to it shows other than its first page. From the first index
     past its list's end, e.g. after a new load, lists show their first pages.
   - With **two places**, the last is shown first, and then the first where the lists they share show it. So a paging
-    control's place, after the form's, keeps the path to the entity shown, unless its page is another than the path's.
-    A page's form drops a place it can't show.
+    control's place, after the form's, keeps the path to the entity shown, unless its page is another than the path's,
+    or in a cut list, they're over 500 nodes apart. A page's form drops a place it can't show, but for one that a list
+    is cut around.
   - The hierarchy column's paging links have a place too, with the nodes above along first parents open, or if they're
     too deep for that, `show=` alone.
   - **Room:** the lists down to a place are read first, so the limits (below) can't leave it out. Its own list shows its
-    page, up to 500 nodes. Each list above it, of an ancestor's siblings, shows at most 50 (`MAX_PATH_SIBLINGS`), as
-    more say little at first glance, with the path's in the middle if the page allows. On a path of more than 11 levels,
-    they're fewer, so that all come to about 1,000 (`MAX_PATH_ROWS`): 12 each at 40 levels. They're at least 10 each
-    (`MIN_PATH_ROWS`), so past 51 levels the total is more, up to about 1,500 at the most open nodes. Only the nodes
-    shown are read. Lists not on the way to a place show their first pages, as ever. A path is followed for at most
-    `MAX_OPEN` levels, and lists of `MAX_CHILDREN_READ` nodes in all. Measured, every sibling having children:
-    40 levels of 500 siblings, 0.15 s and 2.2 MB of HTML, for 970 nodes; 100 levels of 500, 0.44 s and 5.1 MB, for
-    1,490, as each row repeats its element id, which grows with its depth; 10 levels, one of 300 siblings and the others
-    of 15, 0.02 s and 0.3 MB, for 185.
+    page, up to 500 nodes, unless it's a cut list extended (Paging, above). Each list above it, of an ancestor's
+    siblings, shows at most 50 (`MAX_PATH_SIBLINGS`), as more say little at first glance, with the path's in the middle
+    if the page allows. On a path of more than 11 levels, they're fewer, so that all come to about 1,000
+    (`MAX_PATH_ROWS`): 12 each at 40 levels. They're at least 10 each (`MIN_PATH_ROWS`), so past 51 levels the total is
+    more, up to about 1,500 at the most open nodes. Only the nodes shown are read. Lists not on the way to a place show
+    their first pages, as ever. A path is followed for at most `MAX_OPEN` levels, and lists of `MAX_CHILDREN_READ` nodes
+    in all. Measured, every sibling having children: 40 levels of 500 siblings, 0.15 s and 2.2 MB of HTML, for 970
+    nodes; 100 levels of 500, 0.44 s and 5.1 MB, for 1,490, as each row repeats its element id, which grows with its
+    depth; 10 levels, one of 300 siblings and the others of 15, 0.02 s and 0.3 MB, for 185.
 - **Keeping one's place** (P-78): going back to a tree page, or reloading it, shows the same nodes open, at the same
   place in the window, even if the browser loads it again (`static/tree.js`).
   - **The address** follows the page: as a node opens or closes in place, it's replaced, adding no history entry, with
@@ -2970,13 +2976,13 @@ too (P-38), and the JSON API's (P-33).
     from a fragment of the same page sets the address again, as nodes may have opened since. If a node's children, or a
     page of them, can't be fetched, the form is submitted with that button, so the other nodes stay open.
   - **The place** is an item's position in the window, not the scroll offset, as rows above it may be missing. It's kept
-    in `history.state`: the item whose link was followed, else the one in the middle of the window. Nodes
-    added in place aren't kept unless that item is one: then a second `place=` gives it, and its list shows its page. Browsers
-    limit how often an entry changes, so it's kept 0.2 s after the last scroll; as the page is left, it goes to
-    `sessionStorage` instead, for its entry, as the entry's state may no longer change then, or be another entry's. The
-    browser's own scroll restoration is off. A new visit starts at the top, or at the entity shown, so the navigation
-    bar's links show a tree afresh. Either is set again two frames after the page loads, as WebKit scrolls to the
-    address's fragment only then, unless the reader has acted meanwhile.
+    in `history.state`: the item whose link was followed, else the one in the middle of the window. Nodes added in place
+    aren't kept unless that item is one: then a second `place=` gives it, and its list shows its page, or if it's cut,
+    is extended to it. Browsers limit how often an entry changes, so it's kept 0.2 s after the last scroll; as the page
+    is left, it goes to `sessionStorage` instead, for its entry, as the entry's state may no longer change then, or be
+    another entry's. The browser's own scroll restoration is off. A new visit starts at the top, or at the entity shown,
+    so the navigation bar's links show a tree afresh. Either is set again two frames after the page loads, as WebKit
+    scrolls to the address's fragment only then, unless the reader has acted meanwhile.
 - **A lone root opens by default** (P-68): a hierarchy with only one root, such as RadLex's classes, shows it open,
   with its children, even at the plain URL, so a bookmark or a link shows them too. As the plain URL is taken, `closed=`
   closes it; a page's form and address leave it out of `open=`. Closed, it's all the page shows, so the form needs no
@@ -2989,6 +2995,7 @@ too (P-38), and the JSON API's (P-33).
 - **Errors:** an unknown node, a repeated parameter (but for `open=`, `closed=` and `place=`), or an offset past the
   last (checked before anything is read) is a 404, so each page has one URL. So is `offset=` on a page, an `at=` whose
   prefix is neither `t` nor the hierarchy column's, a `place=` that isn't a tree page's element id, or is with `at=`,
+  a `cut=` other than `1`, or without a tree page's `at=` and an `offset=` or `before=`,
   and, for `siblings-of=` and `before=`: either without `at=`, with `offset=` or with each other, a `siblings-of=` with
   a tree page's `at=`, or whose node isn't one of `node`'s children (or a root), and a `before=` that isn't positive or
   is past the last.
@@ -3659,7 +3666,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 | Path | Purpose |
 | --- | --- |
 | `search` | The full results page, `q=`, `type=` and `property=` (repeated), `values=direct`, `page=`; with `suggest=1` (no `page=`), the autocomplete's fragment; both `noindex`. See [2.9](#29-page-layout), Search (P-20) |
-| `tree/{hierarchy}` | Tree page, `hierarchy` one of `classes`, `object-properties`, `data-properties` and `annotation-properties` (the navigation bar links them). `open=` and `closed=` (repeated), `show=` (an entity to show and mark) and `place=` (P-78); a fragment: `node=`, `at=`, `offset=`, `show=` (marked `noindex`), also for the hierarchy column, whose `at=` gets its links, `siblings-of=` its entity's siblings, and `before=` the page before a page of them. See [2.9](#29-page-layout), Tree pages (P-18) and Hierarchy column (P-38) |
+| `tree/{hierarchy}` | Tree page, `hierarchy` one of `classes`, `object-properties`, `data-properties` and `annotation-properties` (the navigation bar links them). `open=` and `closed=` (repeated), `show=` (an entity to show and mark) and `place=` (P-78); a fragment: `node=`, `at=`, `offset=`, `cut=`, `show=` (marked `noindex`), also for the hierarchy column, whose `at=` gets its links, `siblings-of=` its entity's siblings, and `before=` the page before a page of them. See [2.9](#29-page-layout), Tree pages (P-18) and Hierarchy column (P-38) |
 | `individuals` | _(P-48)_ The list of named individuals (U-18), `page=` and `panel=1` as on the Usage tab; "None." if the ontology has none, as a tree page has. See [2.9](#29-page-layout), Navigation bar |
 | `iri?iri=…` | Fallback entity URLs (Q1b) |
 | `hash?path=…&fragment=…` | The page for a hash URL's path and fragment, for the hash-IRI script ([2.3](#23-iri--url-mapping), Lookup); marked `noindex`, as its pages are at their hash URLs |
