@@ -4,8 +4,15 @@
 // hash-IRI script moves entity pages into others.
 (() => {
   "use strict";
-  const usages = window.browl.choice("browl.treeUsages", "tree-bars-usages"); // a tree page's chip (`tree-bars.js`)
-  usages.follow((on) => document.documentElement.toggleAttribute("data-tree-usages", on));
+  const { choice, onStale } = window.browl;
+  const usages = choice("browl.treeUsages", "tree-bars-usages"); // a tree page's chip (`tree-bars.js`)
+  const show = () => document.documentElement.toggleAttribute("data-tree-usages", usages.isOn());
+  show();
+  usages.onChange(show);
+  onStale([usages.key], () => {
+    usages.restore();
+    show();
+  });
   Object.assign(window.browl, { usages });
 
   // The link to reload a page whose counts weren't ready: a reload, unlike a visit to the same address, keeps one's

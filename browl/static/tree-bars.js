@@ -140,8 +140,15 @@
     }
   }
 
-  function restore() {
+  // Go back to the choices remembered, and set the controls the page has to them. `update` then shows the columns.
+  function restoreControls() {
+    descendants.restore();
+    usages.restore();
     setScale(remembered(SCALE_KEY) === "log" ? "log" : "linear");
+  }
+
+  function restore() {
+    restoreControls();
     update();
   }
 
@@ -199,21 +206,21 @@
   }
 
   restore();
-  onStale([SCALE_KEY, START_KEY], restore);
+  onStale([descendants.key, usages.key, SCALE_KEY, START_KEY], restore);
   for (const { chosen } of COLUMNS) {
-    chosen.follow(update);
+    chosen.onChange(update);
   }
 
-  // The controls and the tree come later. They're set up as they're parsed, before they're drawn.
+  // The controls and the tree come later. They're set up as they're parsed, before they're drawn. Once the handle, the
+  // last of them, is, the bars can be placed.
   const parsed = new MutationObserver(() => {
+    restoreControls();
     handle = document.querySelector(".tree-bars-handle");
     if (handle) {
       parsed.disconnect();
       setUpHandle();
+      update();
     }
-    descendants.restore();
-    usages.restore();
-    restore();
   });
   parsed.observe(root, { childList: true, subtree: true });
   document.addEventListener("DOMContentLoaded", () => parsed.disconnect()); // a tree with no columns has no handle

@@ -7943,6 +7943,45 @@ def test_tree_bars_remembered(page: Page, trees: LiveServer) -> None:
     expect(bars_handle(page)).to_be_hidden()
 
 
+def test_bars_updated_once(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
+    """Check that the bars are updated once at the start, once parsed, and once for all that changed on another page."""
+    server = serve_usages(live_server)
+    remember(page, {BARS_KEY: True, USAGES_KEY: True})
+    page.add_init_script("""
+        window.updates = 0;
+        const { setProperty } = CSSStyleDeclaration.prototype;
+        CSSStyleDeclaration.prototype.setProperty = function (name, ...rest) {
+            window.updates += name === "--tree-bars-start";
+            return setProperty.call(this, name, ...rest);
+        };
+        new MutationObserver((changes, observer) => {
+            if (document.body) {
+                window.atBody = window.updates;
+                observer.disconnect();
+            }
+        }).observe(document, { childList: true, subtree: true });
+    """)
+    page.goto(f"{server.url}{PROPERTY_TREE}")
+    assert page.evaluate("[window.atBody, window.updates]") == [1, 2]
+    columns = page.locator("html")
+    expect(columns).to_have_attribute("data-tree-columns", "descendants usages")
+    for key in (BARS_KEY, USAGES_KEY):
+        page.evaluate("(key) => localStorage.setItem(key, 'false')", key)
+    page.evaluate(PERSISTED)
+    for name in ("Descendants", "Usages"):
+        expect(bars_chip(page, name)).not_to_be_checked()
+    expect(columns).not_to_have_attribute("data-tree-columns", re.compile(""))
+    expect(columns).not_to_have_attribute("data-tree-usages", re.compile(""))
+    assert page.evaluate("window.updates") == 3
+    page.evaluate(f"localStorage.setItem('{USAGES_KEY}', 'true')")
+    page.evaluate(f"window.dispatchEvent(new StorageEvent('storage', {{key: '{USAGES_KEY}'}}))")
+    expect(columns).to_have_attribute("data-tree-columns", "usages")
+    assert page.evaluate("window.updates") == 4
+    bars_chip(page).check(force=True)
+    expect(columns).to_have_attribute("data-tree-columns", "descendants usages")
+    assert page.evaluate("window.updates") == 5
+
+
 def test_tree_bars_placed_as_parsed(page: Page, trees: LiveServer) -> None:
     """Check that bars with no place remembered are placed as the tree is parsed, before scripts that wait for it."""
     page.add_init_script(
