@@ -18,6 +18,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from browl import derived
 from browl.durable import replace_durably
@@ -60,6 +61,14 @@ _LOCK = "build.lock"
 
 class TableNotReadyError(Exception):
     """A generation's usage table is missing, unreadable, or was built for another generation or key."""
+
+
+type TableState = Literal["ready", "preparing", "failed"]
+"""Whether a generation's usage table is ready, as this process knows it (`UsageTables.state`): `preparing` if it isn't
+known to be, as it's being built, or about to be, or another process has built it; `failed` if its build failed.
+
+Not an enum, which would be in `browl.enums`, as other modules use it: a change there makes every derived database out
+of date."""
 
 
 def table_path(data_dir: Path, generation: int) -> Path:
@@ -248,6 +257,7 @@ class UsageTables:
         self.key = usage_table_key(derived_keys)
         self._sparql = sparql
         self._build: _Build | None = None
+        self._ready: set[int] = set()
         self._failed: set[int] = set()
         self._starting = asyncio.Lock()  # so a start or cancel sees no other's half done
         self._closing = False
@@ -266,8 +276,10 @@ class UsageTables:
             if self._closing or self.building(generation) or (self._build and self._build.generation > generation):
                 return
             await self._cancel()
+            self._ready.discard(generation)
             self._failed.discard(generation)
             if await asyncio.to_thread(is_current, self.data_dir, generation, self.key):
+                self._ready.add(generation)
                 return
             progress = Progress()
             task = asyncio.create_task(
@@ -317,6 +329,12 @@ class UsageTables:
     def failed(self, generation: int) -> bool:
         """Return whether a generation's build failed in this process."""
         return generation in self._failed
+
+    def state(self, generation: int) -> TableState:
+        """Return whether a generation's table is ready, as this process knows it, without reading the file."""
+        if self.failed(generation):
+            return "failed"
+        return "ready" if generation in self._ready else "preparing"
 
     def remaining_s(self, generation: int, now: float | None = None) -> float | None:
         """Return about how long a generation's build has left, in seconds; None if it isn't building or can't tell.
@@ -373,12 +391,14 @@ class UsageTables:
                     await asyncio.sleep(LOCK_RETRY_S)
                 await to_thread_shielded(remove_others, self.data_dir, generation)
                 if await to_thread_shielded(is_current, self.data_dir, generation, self.key):
+                    self._ready.add(generation)
                     return  # another worker built it meanwhile
                 start = time.perf_counter()
                 logger.info("Building the usage table of generation %d", generation)
                 manager = build_file(self.data_dir, generation, self.key)
                 async with on_thread(manager, "usage-table", interrupt=True) as db:
                     await fill_usage_table(self._sparql, dataset_name(generation), default_graphs, db, progress)
+                self._ready.add(generation)
                 logger.info("Built the usage table of generation %d in %.0f s", generation, time.perf_counter() - start)
             finally:
                 lock.release()

@@ -80,6 +80,7 @@ from browl.precache.deprecated import mark_deprecated
 from browl.precache.entities import Reserved, fill_hash_prefix, fill_type_count, insert_entities
 from browl.precache.keys import build_keys
 from browl.precache.stage import HOOKS, pre_cache
+from browl.precache.usage_table import DERIVED
 from browl.rdf import IRI, RDF, RDFS, XSD_STRING, Literal
 from browl.rdf_formats import FORMAT_SPECS, RdfFormat
 from browl.render import Renderer
@@ -87,6 +88,7 @@ from browl.sandbox import Runner
 from browl.settings import Settings
 from browl.static import STATIC_DIR, VERSION_PARAM, file_version
 from browl.urls import URLMapper
+from browl.usage_tables import build_file
 from browl.usages import UsageStore
 from tests import stress
 from tests.fuseki_guard import DEFAULT_FUSEKI_HOST
@@ -1073,6 +1075,21 @@ def derived_stage(
         await asyncio.to_thread(build, context)
 
     return stage
+
+
+def write_usage_counts(app: FastAPI, counts: Mapping[str, tuple[int, int]]) -> None:
+    """Write the usage table of an app's ready generation, with these counts alone, which its next `start` finds built.
+
+    `counts` gives IRIs' usages, and how many of those are property axioms, each under its first `entity.id`, as the
+    build has them.
+    """
+    generation, tables = app.state.jobs.state.ready_generation, app.state.usage_tables
+    with build_file(tables.data_dir, generation, tables.key) as connection:
+        connection.executemany(
+            "INSERT INTO usage_count (entity, listed, count, property_axioms, subjects)"
+            f" SELECT min(id), ?1, ?1, ?2, ?1 FROM {DERIVED}.entity WHERE iri = ?3 HAVING min(id) NOTNULL",
+            [(count, axioms, iri) for iri, (count, axioms) in counts.items()],
+        )
 
 
 SERIAL_BLOCK = 10_000

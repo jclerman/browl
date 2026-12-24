@@ -2456,6 +2456,24 @@ a.pager-arrow:focus-visible,
   }
 }
 
+/* A property's usage count (§2.9 "Usage counts"), after its other counts, if it has any, or its name. */
+.tree-row > .tree-counts + .tree-usages {
+  margin-left: 0.3em; /* a word space, before its dot */
+}
+
+/* Off, by default (`static/tree-usages.js`). The cell itself isn't hidden, as it's its item's description: a hidden
+   description is still read, but not what's hidden in one that isn't. */
+:root:not([data-tree-usages]) {
+  .tree-row > .tree-usages {
+    display: inline;
+    margin-left: 0;
+  }
+
+  :is(.tree-usages > *, .tree-usages-note) {
+    display: none;
+  }
+}
+
 /* A named individual beneath its types in its hierarchy column (P-47): a leading diamond marks it as no class. An
    inline block, so its link's underline skips it. */
 .tree-icon-individual {

@@ -39,6 +39,8 @@ from browl.owlapi import ntriples_ontology
 from browl.page_cache import PageCache
 from browl.pager import PageLink, Pager
 from browl.precache.stage import pre_cache
+from browl.precache.usage_table import PROPERTY_AXIOM_KINDS
+from browl.property_usages import NodeUsages, PropertyUsages, read_property_usages
 from browl.rdf import IRI, RDF, XSD_ANY_URI
 from browl.render import STRIKES, FailureKey, Reply, WorkerLostError
 from browl.settings import Settings
@@ -54,6 +56,7 @@ from browl.usages import MAX_STREAMED_USAGES, Usage, UsageStore, read_usages
 from tests.helpers import (
     LocalRenderer,
     TestClient,
+    app_request,
     boxed,
     connect,
     fills,
@@ -594,6 +597,41 @@ def test_table_pages(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> Non
             assert client.get("/_browl/usage-count", params={"iri": f"{NS}{name}"}).text == count
     assert state.usage_tables is kept[0]
     assert state.usage_counts is kept[1]
+
+
+def test_property_tree_counts(client: TestClient) -> None:
+    """Check the property trees' counts (P-74): each property's Usage tab's count less its property axioms."""
+    state: Any = client.app.state
+    generation = state.jobs.state.ready_generation
+    kinds = ", ".join(str(int(kind)) for kind in PROPERTY_AXIOM_KINDS)
+
+    def every(connection: sqlite3.Connection) -> list[tuple[int, str]]:
+        return connection.execute(
+            "SELECT c.node, e.iri FROM counts AS c JOIN entity AS e ON e.id = c.node"
+            " WHERE c.hierarchy != 'class' AND c.node NOT IN (SELECT representative FROM equiv_group)"
+        ).fetchall()
+
+    nodes = client.call(state.derived.read, generation, every)
+    with usage_table(client):
+
+        def excluded(connection: sqlite3.Connection) -> dict[int, int]:
+            rows = connection.execute(f"SELECT entity, count(*) FROM usage WHERE kind IN ({kinds}) GROUP BY entity")
+            return dict(rows.fetchall())
+
+        async def read() -> PropertyUsages:
+            request = app_request(**state._state)
+            return await read_property_usages(request, state.jobs.state, [node for node, _ in nodes])
+
+        found = client.call(read)
+        axioms = client.call(state.usage_tables.read, generation, excluded)
+        assert found.state == state.usage_tables.state(generation) == "ready"
+        assert any(each.property_axioms for each in found.nodes.values())
+        for node, iri in nodes:
+            label = client.get("/_browl/usage-count", params={"iri": iri}).text
+            total = int("".join(filter(str.isdigit, label)))
+            left_out = axioms.get(node, 0)  # none of them is punned
+            expected = NodeUsages(total - left_out, left_out) if total > left_out else None
+            assert found.nodes.get(node) == expected, iri
 
 
 def tab_iris(client: TestClient) -> list[str]:

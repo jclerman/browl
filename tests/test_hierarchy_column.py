@@ -143,7 +143,7 @@ class Column(html.parser.HTMLParser):
         parent = self._open[-1][1].get("class") if self._open else None
         if parent == "hierarchy-section":
             self.sections[-1].parts.append(at.get("class") or tag)
-            if tag in ("h2", "p"):
+            if tag == "h2" or at.get("class") == "note":  # not `USAGES_NOTE`
                 self._text = []
         elif tag == "a" and self._open and self._open[-1][0] == "h2":
             self.sections[-1].href = at.get("href") or ""
@@ -177,7 +177,9 @@ class Column(html.parser.HTMLParser):
 
 
 SECTION_PARTS = (["h2", "hierarchy-box"], ["h2", "hierarchy-box", "note"])
-"""A column's section's children: its heading, its tree's box, and its note, if it has one, below the box."""
+"""A column's section's children: its heading, its tree's box, and its note, if it has one, below the box; and last, in
+a property's tree, `USAGES_NOTE`, as these tests' apps have no usage table."""
+USAGES_NOTE = "note tree-usages-note"
 
 
 def column(client: TestClient, path: str) -> Column:
@@ -185,7 +187,10 @@ def column(client: TestClient, path: str) -> Column:
     response = client.get(path)
     assert response.status_code == 200, response.text
     found = Column(response.text)
-    assert all(each.parts in SECTION_PARTS for each in found.sections)
+    for each in found.sections:
+        is_property = "/tree/classes" not in each.href
+        assert (each.parts.pop() if is_property else None) == (USAGES_NOTE if is_property else None)
+        assert each.parts in SECTION_PARTS
     return found
 
 

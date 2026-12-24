@@ -27,6 +27,34 @@
   </span></span>
 {%- endmacro %}
 
+{# A property node's usages (DESIGN.md §2.9 "Usage counts"), as its counts are, abbreviated and in full; an empty cell if
+   it has none. `browl.css` hides what's in the cell unless they're turned on, but not the cell, which describes the
+   node's item: hidden itself, it would be read all the same. #}
+{% macro usage_count(node, usages, id) -%}
+{%- set found = usages.nodes.get(node.id) -%}
+{%- if found -%}
+{%- set dot %}{% if node.children %}<span class="tree-dot">· </span>{% endif %}{% endset -%}
+<span class="tree-counts tree-usages" id="{{ id }}">
+  {#- #}<span class="tree-short" aria-hidden="true">{{ dot }}{{ counted(found.count, "use", "uses") }}</span>
+  {#- #}<span class="tree-full">{{ dot }}{{ counted(found.count, "usage", "usages") }}
+  {%- if found.properties > 1 %} across {{ "{:,}".format(found.properties) }} equivalent properties{% endif %}
+  {%- if found.property_axioms %} (not counting {{ counted(found.property_axioms, "property axiom", "property axioms") }})
+  {%- endif %}</span></span>
+{%- else -%}
+<span class="tree-counts tree-usages"></span>
+{%- endif -%}
+{%- endmacro %}
+
+{# Why a property tree has no usage counts, if it hasn't, shown only while they're turned on. `static/tree-usages.js`
+   makes the link a reload. #}
+{% macro usages_note(usages) -%}
+{%- if usages and usages.state != "ready" %}
+<p class="note tree-usages-note">
+  {%- if usages.state == "preparing" %}Usage counts are being prepared. <a href="" data-reload>Reload</a> to see them.
+  {%- else %}Usage counts can't be shown just now.{% endif %}</p>
+{%- endif %}
+{%- endmacro %}
+
 {# A name in a node's label, struck through if it's deprecated (`link_name`, U-46), followed by its CURIE if the node
    gives one (`TreeNode.curies`, U-55). #}
 {% macro node_name(node, link) -%}
@@ -74,8 +102,9 @@
    above it even if it has no subclasses (`browl.hierarchy_column`). The node a tree page shows is marked as a location,
    and has the element the page's link scrolls to (`browl.trees.SHOWN_ID`). A node open by default has its toggle marked
    (`browl.trees.open_by_default`). #}
-{% macro tree_node(shown) -%}
+{% macro tree_node(shown, usages) -%}
 {%- set node = shown.node -%}
+{%- set has_usages = usages and node.id in usages.nodes -%}
 {%- set is_open = shown.children is not none -%}
 {%- if shown.drawn is not none -%}
 <li role="none" class="tree-reference"><span class="tree-row" style="--tree-depth: {{ shown.depth }}"><span class="tree-leaf"></span>
@@ -94,14 +123,17 @@
      {%- elif shown.marked %} class="tree-current" aria-current="location"{% endif %}
      {%- if node.children or is_open %} aria-expanded="{{ 'true' if is_open else 'false' }}" aria-owns="{{ shown.id }}-g"
      {%- endif %}
-     {%- if node.children %} aria-describedby="{{ shown.id }}-n"{% endif %}>
+     {%- if node.children or has_usages %} aria-describedby="
+     {%- if node.children %}{{ shown.id }}-n{% endif %}
+     {%- if has_usages %}{{ " " if node.children }}{{ shown.id }}-u{% endif %}"{% endif %}>
   {%- if shown.target %}<span id="{{ shown_id }}">{{ node_label(node) }}</span>{% else %}{{ node_label(node) }}{% endif %}</a>
   {%- if node.children %}{{ counts(node, shown.id ~ "-n") }}
   {%- else %}<span class="tree-descendants"><span></span></span>{% endif -%}{# with no count, its name still fades #}
+  {%- if usages and usages.state == "ready" %}{{ usage_count(node, usages, shown.id ~ "-u") }}{% endif %}
   </span>
   {%- if node.children or is_open %}
   <ul role="group" id="{{ shown.id }}-g"{% if is_open %} data-loaded{% else %} hidden{% endif %}>
-    {%- if is_open %}{{ tree_items(shown.children) }}{% endif -%}
+    {%- if is_open %}{{ tree_items(shown.children, usages) }}{% endif -%}
   </ul>
   {%- endif -%}
 </li>
@@ -111,7 +143,7 @@
 {# In the hierarchy column, the row that stands for the levels it leaves out, a level itself, open, whose group holds
    the nodes below them. It links to the tree page, as does its toggle without JS. Squashed among stuck rows, it counts
    as its levels (`static/tree.js`). #}
-{% macro elided_row(shown) -%}
+{% macro elided_row(shown, usages) -%}
 <li role="none" class="tree-elided" data-levels="{{ shown.levels }}"><span class="tree-row" style="--tree-depth: {{ shown.depth }}">
   {#- #}<a class="tree-toggle" href="{{ shown.href }}" rel="nofollow" hx-get="{{ shown.href }}" hx-target="next ul"
      hx-swap="innerHTML" hx-sync="this:drop">{{ chevron() }}<span class="visually-hidden">
@@ -120,7 +152,7 @@
      aria-owns="{{ shown.id }}-g">… {{ "{:,}".format(shown.levels) }} {{ "level" if shown.levels == 1 else "levels" }}
      hidden</a></span>
   <ul role="group" id="{{ shown.id }}-g" data-loaded>
-    {{- tree_items(shown.children) -}}
+    {{- tree_items(shown.children, usages) -}}
   </ul></li>
 {%- endmacro %}
 
@@ -134,8 +166,9 @@ Show the {{ end_word if at_end else word }} {{ "{:,}".format(count) }}
 
 {# A page of nodes, with controls for the pages before and after it, also tree items, so the keyboard reaches them.
    With htmx, they add their pages in place. In the hierarchy column, the page's entity's first parent's children end
-   with a link that shows its siblings, with htmx in their place. #}
-{% macro tree_items(list) -%}
+   with a link that shows its siblings, with htmx in their place. A property tree has its nodes' usage counts, `usages`
+   (`browl.property_usages.PropertyUsages`), else none. #}
+{% macro tree_items(list, usages) -%}
 {%- set page = list.page -%}
 {%- if list.previous is not none %}
 {%- set start = page.offset - list.previous_count %}
@@ -144,7 +177,7 @@ Show the {{ end_word if at_end else word }} {{ "{:,}".format(count) }}
   {{- paging_label("previous", "first", start, list.previous_count, page.total, start == 0) }}{{ control_end(list.previous) }}</li>
 {%- endif %}
 {%- for shown in list.nodes %}
-{{ elided_row(shown) if shown.levels is defined else tree_node(shown) }}
+{{ elided_row(shown, usages) if shown.levels is defined else tree_node(shown, usages) }}
 {%- endfor %}
 {%- if list.more is not none %}
 <li role="none" class="tree-paging">{{ control(list.more) }} role="treeitem"

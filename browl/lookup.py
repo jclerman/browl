@@ -31,7 +31,7 @@ from browl.derived import TYPE_LABELS, Entity, Meta, entities_at, entities_with_
 from browl.entity_rdf import entity_alternates, entity_rdf, is_ontology, ontology_alternates, ontology_redirect
 from browl.enums import EntityType
 from browl.fuseki import SparqlError, SparqlTimeoutError
-from browl.hierarchy_column import IndividualTypes, fetch_types, read_column
+from browl.hierarchy_column import IndividualTypes, counted_nodes, fetch_types, read_column
 from browl.home import read_home
 from browl.individuals import MemberPage, individuals_label, member_count, read_member_page
 from browl.individuals import PageNotFoundError as MembersPageNotFoundError
@@ -57,6 +57,7 @@ from browl.pages import (
     tree_href,
 )
 from browl.precache.core import logged_iri
+from browl.property_usages import PROPERTY_HIERARCHIES, read_property_usages, table_state
 from browl.rdf import IRI, RDFSyntaxError
 from browl.rdf_formats import Alternate, link_header, negotiate
 from browl.tabs import (
@@ -83,6 +84,7 @@ from browl.usage_tab import (
     remaining_text,
     usage_label,
 )
+from browl.usage_tables import TableState
 from browl.usages import ready_store
 
 logger = logging.getLogger(__name__)
@@ -350,6 +352,10 @@ async def _page(
         if page is None and hash_path is None and tab.slug == query.tab:
             return not_found(request)
     shown_page = (page or 1) if tab is not None and tab.slug == query.tab and tab.slug in PAGED_TABS else None
+    # Whether a property's page's column has usage counts, so once their table is ready, the page is rendered afresh.
+    usages_state = None
+    if not query.panel and any(entity.type in PROPERTY_HIERARCHIES for entity in found.entities):
+        usages_state = table_state(request, state)
     key = (
         state.ready_generation,
         state.generation,  # the home page leaves out the latest job's counts if it isn't the ready generation's
@@ -359,11 +365,14 @@ async def _page(
         None if tab is None else tab.slug,
         shown_page,
         query.panel,
+        usages_state,
     )
     return await cached_page(
         request,
         key,
-        lambda: _render_page(request, state, prefix, found, query, at, names, tabs, tab, page, hash_path, noindex),
+        lambda: _render_page(
+            request, state, prefix, found, query, at, names, tabs, tab, page, hash_path, noindex, usages_state
+        ),
     )
 
 
@@ -380,8 +389,13 @@ async def _render_page(
     page: int | None,
     hash_path: str | None,
     noindex: bool,
+    usages_state: TableState | None,
 ) -> Response:
-    """Render the page `_page` serves, given its IRIs' names, its tabs, the one shown, and a paged tab's page asked."""
+    """Render the page `_page` serves, given its IRIs' names, its tabs, the one shown, and a paged tab's page asked.
+
+    `usages_state` is the usage table's state in its cache key, None for a page whose column has no usage counts. A page
+    that shows another, as the table became ready meanwhile, or couldn't be read, isn't kept.
+    """
     entities, meta = found.entities, found.meta
     hash_script = None if hash_path is None else _hash_script(request, prefix, hash_path, prefix_only=False)
     common = {"hash_script": hash_script, "noindex": noindex, "alternates": _alternates(request, found) or []}
@@ -464,9 +478,14 @@ async def _render_page(
         return templates.TemplateResponse(request, "entity_panel.html", context, headers=PANEL_HEADERS)
     # Not in a panel alone, as the tabs keep the page's column.
     individual_types = None if types_task is None else types_task.result()
-    context["column"] = await read_derived(
+    column = await read_derived(
         request, lambda connection: read_column(request, connection, entities, individual_types), state
     )
+    context["column"], context["usages"] = column, None
+    if usages_state is not None:
+        usages = context["usages"] = await read_property_usages(request, state, counted_nodes(column))
+        if usages.state != usages_state:
+            not_cached()
     return templates.TemplateResponse(request, "entity.html", context | common)
 
 

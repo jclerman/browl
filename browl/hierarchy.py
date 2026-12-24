@@ -116,6 +116,11 @@ def node_ids(connection: sqlite3.Connection, hierarchy: EntityType, iris: Iterab
     return found
 
 
+def every_node(connection: sqlite3.Connection, hierarchy: EntityType) -> list[int]:
+    """Return every node of a hierarchy, by its representative's `entity.id`."""
+    return [node for (node,) in connection.execute("SELECT node FROM counts WHERE hierarchy = ?", (hierarchy,))]
+
+
 def node_iris(connection: sqlite3.Connection, nodes: Iterable[int]) -> dict[int, IRI]:
     """Return the IRI of each node's representative, by its `entity.id` (`node_ids`)."""
     found: dict[int, IRI] = {}

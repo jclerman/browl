@@ -79,10 +79,13 @@ from tests.helpers import (
     service_tokens,
     session_cookie,
     tokens_of,
+    write_usage_counts,
 )
 from tests.stress import scaled
 from tests.test_frame import contrast
 from tests.test_pages import FakeTables
+from tests.test_property_usages import COUNTS as USAGE_COUNTS
+from tests.test_property_usages import stage as usages_stage
 from tests.test_search_page import LABEL, SYNONYM, search_stage
 from tests.test_search_page import MANY as MANY_ITEMS
 from tests.test_trees import (
@@ -5984,12 +5987,15 @@ def test_column_tab_order(page: Page, punned: LiveServer) -> None:
 ROOMY_WIDE: ViewportSize = {"width": 1280, "height": 3000}
 """A wide window whose column, beside the tabs, holds `punned_thrice`'s trees whole, their boxes not shrunk."""
 
-COLUMN_PARTS = """(column) => [...column.querySelectorAll(".hierarchy-section > *")].map((part) => {
-    const edges = part.getBoundingClientRect();
-    return {part: part.localName === "h2" ? "heading" : part.className, top: edges.top, bottom: edges.bottom};
-})"""
+COLUMN_PARTS = """(column) => {
+    const parts = column.querySelectorAll(".hierarchy-section > :not(.tree-usages-note)");
+    return [...parts].map((part) => {
+        const edges = part.getBoundingClientRect();
+        return {part: part.localName === "h2" ? "heading" : part.className, top: edges.top, bottom: edges.bottom};
+    });
+}"""
 """Return a hierarchy column's sections' parts, in order, each with its top and foot: headings, trees' boxes and
-notes."""
+notes, but the hidden ones on usage counts."""
 
 
 def expect_parts_stacked(column: Locator) -> None:
@@ -6009,7 +6015,7 @@ def test_column_note_below_box(page: Page, punned_thrice: LiveServer) -> None:
     page.set_viewport_size(WIDE)
     page.goto(f"{punned_thrice.url}/pun")
     column = hierarchy_column(page)
-    note = column.locator(".note")
+    note = column.locator(".note:not(.tree-usages-note)")
     expect(note).to_have_text(SELF_TYPED)
     first = column.evaluate(BOX_SIZES)[0]
     assert first["overflows"]
@@ -6993,6 +6999,87 @@ def test_tree_counts(page: Page, trees: LiveServer, path: str, width: int) -> No
         assert page.evaluate(PLACES) == before
         page.mouse.move(0, 0)
     expect(tree_row(tree_item(within, "Deep").first).locator(".tree-counts")).to_have_count(0)  # a leaf
+
+
+USAGES_KEY = "browl.treeUsages"
+"""Where `static/tree-usages.js` remembers whether usage counts show."""
+
+
+def serve_usages(live_server: Callable[[FastAPI], OwnServer], ready: bool = True) -> OwnServer:
+    """Return a live server with `tests.test_property_usages`' hierarchies loaded, and its usage table, unless told."""
+    server = serve_stage(live_server, usages_stage())
+    if ready:
+        build_usages(server)
+    return server
+
+
+def build_usages(server: OwnServer) -> None:
+    """Give `serve_usages`' server its usage table."""
+    write_usage_counts(server.app, {f"{EX}/{name}": counts for name, counts in USAGE_COUNTS.items()})
+    server.call(server.app.state.usage_tables.start(server.app.state.jobs.state.ready_generation, ()))
+
+
+@pytest.mark.parametrize("path", [PROPERTY_TREE, "/leaf"], ids=["tree-page", "column"])
+def test_usage_counts(page: Page, live_server: Callable[[FastAPI], OwnServer], path: str) -> None:
+    """Check that usage counts show only while they're turned on, to assistive technology too, from the first paint.
+
+    They're beside the names, after the other counts, and on a tree page, spelled out when pointed at.
+    """
+    server = serve_usages(live_server)
+    page.goto(f"{server.url}{path}")
+    parent, leaf = tree_item(page, "part"), tree_item(page, "leaf")
+    cells = page.locator(".tree-usages > *")
+    expect(cells).not_to_have_count(0)
+    assert not any(cell.is_visible() for cell in cells.all())
+    expect(parent).to_have_accessible_description("6 children · 6 descendants")
+    expect(leaf).to_have_accessible_description("")
+    places = page.evaluate(PLACES)
+    page.evaluate("document.querySelectorAll('.tree-usages').forEach((each) => each.remove())")
+    assert page.evaluate(PLACES) == places  # hidden, they take no room
+
+    remember(page, {USAGES_KEY: True})
+    page.reload()
+    parent_full = "21,422 usages (not counting 58 property axioms)"
+    expect(parent).to_have_accessible_description(f"6 children · 6 descendants · {parent_full}")
+    expect(leaf).to_have_accessible_description("173 usages (not counting 1 property axiom)")
+    short = tree_row(leaf).locator(".tree-usages > .tree-short")
+    expect(short).to_have_text("173 uses", use_inner_text=True)
+    expect(short).to_be_visible()
+    expect(short).to_have_css("color", token_color(page, "muted"))
+    expect(tree_row(parent).locator(".tree-usages > .tree-short")).to_have_text("· 21,422 uses", use_inner_text=True)
+    point_at(page, short)
+    expect(tree_row(leaf).locator(".tree-counts:hover")).to_have_count(1)
+    full = tree_row(leaf).locator(".tree-usages > .tree-full")
+    expect(full).to_have_css("opacity", str(int(path == PROPERTY_TREE)))
+
+    page.evaluate(f"localStorage.setItem('{USAGES_KEY}', 'false')")  # as another page would
+    page.evaluate(f"window.dispatchEvent(new StorageEvent('storage', {{key: '{USAGES_KEY}'}}))")
+    expect(short).to_be_hidden()
+    expect(leaf).to_have_accessible_description("")
+
+
+@pytest.mark.parametrize("path", [PROPERTY_TREE, "/leaf"], ids=["tree-page", "column"])
+def test_usage_counts_preparing(page: Page, live_server: Callable[[FastAPI], OwnServer], path: str) -> None:
+    """Check that the note that the counts aren't ready shows only while they're on, and its link reloads the page."""
+    server = serve_usages(live_server, ready=False)
+    page.goto(f"{server.url}{path}")
+    note = page.locator(".tree-usages-note")
+    expect(note).to_have_count(1)
+    expect(note).to_be_hidden()
+    remember(page, {USAGES_KEY: True})
+    page.reload()
+    expect(note).to_be_visible()
+    expect(note).to_have_text("Usage counts are being prepared. Reload to see them.", use_inner_text=True)
+    tree = box(page.locator(".tree" if path == PROPERTY_TREE else ".hierarchy-box"))
+    if path == PROPERTY_TREE:
+        assert box(note)["y"] + box(note)["height"] <= tree["y"]
+    else:
+        assert box(note)["y"] >= tree["y"] + tree["height"]
+    build_usages(server)
+    note.get_by_role("link", name="Reload").click()
+    expect(tree_item(page, "leaf")).to_have_accessible_description("173 usages (not counting 1 property axiom)")
+    expect(note).to_have_count(0)
+    assert page.evaluate("performance.getEntriesByType('navigation')[0].type") == "reload"  # so it keeps one's place
 
 
 def test_tree_counts_spelled_out_at_edge(page: Page, deep: LiveServer) -> None:
@@ -11357,6 +11444,22 @@ def open_lone_root_tree(page: Page, serve: Callable[[FastAPI], OwnServer], monke
     server = serve_trees(serve)
     page.goto(f"{server.url}{PROPERTY_TREE}")
     expect(tree_item(page, f"{EX}/q")).to_be_visible()
+
+
+@scans("tree, usage counts")
+def open_usages(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the object properties' tree page with usage counts, one pointed at."""
+    remember(page, {USAGES_KEY: True})
+    page.goto(f"{serve_usages(serve).url}{PROPERTY_TREE}")
+    point_at(page, tree_row(tree_item(page, "leaf")).locator(".tree-usages"))
+
+
+@scans("column, usage counts preparing")
+def open_usages_preparing(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open a property's page with usage counts on, but not ready."""
+    remember(page, {USAGES_KEY: True})
+    page.goto(f"{serve_usages(serve, ready=False).url}/leaf")
+    expect(page.locator(".tree-usages-note")).to_be_visible()
 
 
 @scans("tree, entity shown")

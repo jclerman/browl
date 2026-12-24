@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "tree_nodes.html" import tree_items %}
+{% from "tree_nodes.html" import tree_items, usages_note %}
 {% block title %}{{ name }}{% endblock %}
 {# So a phone doesn't zoom out to fit a wide tree, which would widen what's pinned to the window too. #}
 {% block viewport %}, minimum-scale=1{% endblock %}
@@ -11,7 +11,8 @@
    a switch for the descendant counts' bars, their scale, and a handle that moves them, which `static/tree-bars.js`
    needs after the tree (§2.9 "Bars"). Its form (`browl.trees.TreeForm`) is before the tree, so that a button's own
    parameter comes last. Its inputs aren't restored on a reload (Firefox), as `static/tree.js` changes them. htmx mustn't
-   add a button's parameter to a fragment's URL. #}
+   add a button's parameter to a fragment's URL. A property tree's `usages` (`browl.property_usages.PropertyUsages`)
+   are its nodes' usage counts and, as `--most-usages`, the hierarchy's most, or why there are none, which a note says. #}
 <div class="tree-page">
   <div class="tree-head">
     <h1 id="tree-name">{{ name }}</h1>
@@ -28,13 +29,14 @@
     {% endif %}
   </div>
   {% if tree.page.total %}
+  {{ usages_note(usages) }}
   <form id="{{ tree_form_id }}" action="{{ form.action }}" autocomplete="off">
     {%- for name, value in form.inputs %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor -%}
   </form>
   <div class="tree-area">
-    <ul class="tree" role="tree" aria-labelledby="tree-name" hx-params="none" style="--most: {{ most }}"
+    <ul class="tree" role="tree" aria-labelledby="tree-name" hx-params="none" style="--most: {{ most }}{% if usages %}; --most-usages: {{ usages.most }}{% endif %}"
       {%- for name, value in script_data.items() if value is not none %} data-{{ name }}="{{ value }}"{% endfor %}>
-      {{- tree_items(tree) }}
+      {{- tree_items(tree, usages) }}
     </ul>
     {% if most %}
     <div class="tree-bars-rail"><div class="tree-bars-handle" role="separator" aria-orientation="vertical"

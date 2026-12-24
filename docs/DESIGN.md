@@ -2813,10 +2813,10 @@ CSS nesting gets the one-page view, without the toggle. _(P-16d)_
     shown; the IRI's other hierarchies' trees are unaffected. If the types can't be read, that's logged (a timeout
     without a traceback) and the column has no tree for them.
   - **Only the column merges:** the tree pages (P-18) show a node under each of its parents.
-  - **Nodes** are the tree pages': counts, expansion through `?node=`, keyboard use, rows that stick while their
-    children scroll past, and deprecated entities struck through (U-46, P-39). The entity's node is marked as in its
-    axioms (`aria-current="page"`), and the keys start there. Equivalence groups are one node (U-9); a member's page
-    marks its group's node.
+  - **Nodes** are the tree pages': counts, a property's usage count among them (Tree pages, below), expansion through
+    `?node=`, keyboard use, rows that stick while their children scroll past, and deprecated entities struck through
+    (U-46, P-39). The entity's node is marked as in its axioms (`aria-current="page"`), and the keys start there.
+    Equivalence groups are one node (U-9); a member's page marks its group's node.
   - **Links name no open nodes,** unlike the tree pages', as each of a node's children's would repeat the path above
     it: on NCBITaxon_82596 (821 children, most with children of their own, about 40 levels deep) that made 2.7 MB of
     HTML, and 200 ms to build; without, 0.5 MB and 23 ms. Without JS, a toggle loads its node's page, whose column
@@ -2851,6 +2851,31 @@ too (P-38), and the JSON API's (P-33).
   abbreviations are hidden. Printed, it's shown instead of them. First built as columns at the row's right edge, headed
   and always with bars, the counts drew the eye away from the names, which matter far more; beside the names, they can
   be ignored.
+- **Usage counts** (P-74, #356), on the object, data and annotation property trees, leaves and flat lists included, in
+  the hierarchy column too: how many usages a property has, but for the property axioms among them (2.5), after its
+  other counts, abbreviated and spelled out as they are: "173 uses", and "21,422 usages (not counting 58 property
+  axioms)", as the number can be lower than its Usage tab's. A class tree, or an individual's, has none.
+  - **None:** a property with no usages, or only property axioms, has an empty cell, with no 0, and its description
+    says nothing of usages: it may exist only to group its sub-properties. A reference in the hierarchy column to a node
+    drawn elsewhere has none, as it has no other counts.
+  - **Groups:** a node of equivalent properties, which today only a cycle of sub-properties makes (2.5), shows its
+    members' sum, spelled out as "13 usages across 2 equivalent properties". A punned IRI's count is the IRI's, as its
+    Usage tab's is.
+  - **Off by default:** they're always in the page, but the stylesheet hides them, unless `browl.treeUsages` is "true",
+    which `static/tree-usages.js` sets on `<html>` (`data-tree-usages`) before the page is first drawn, on every page,
+    as the hash-IRI script moves entity pages into others. A node's item is described by its usage cell, which isn't
+    itself hidden, only what's in it: an element that's hidden itself is still read where another names it as its
+    description.
+  - **Data** (`browl.property_usages`): one read of the usage table for all of a page's or fragment's nodes, once
+    they're chosen, by their members' first `entity.id`s, read from the derived database. A tree page reads the whole
+    hierarchy's, so it has the most of any node (`--most-usages`), which the bars will need. On a stand-in with 500,000
+    entities, the two reads took 0.5 ms for 300 properties (Uberon has 292 object properties), 6 ms for 3,000, and 94 ms
+    for 50,000. The JSON API doesn't have the counts.
+  - **Not ready:** nothing else waits for them, or fails with them. Without the usage table, or if it can't be read for
+    any reason, or within a second, the page is as it would be without them, and they're never counted in Fuseki
+    instead. While they're turned on, a note says "Usage counts are being prepared. Reload to see them.", above the
+    tree, or below its box in the hierarchy column; or if the build or the read failed, "Usage counts can't be shown
+    just now." The link is a reload, which keeps one's place, unlike a link to the same address; nothing polls.
 - **Bars** (#291), on tree pages only, as the hierarchy column is too narrow: a switch, "Bars", beside the title, off by
   default, moves each descendant count onto a bar, so it's plain what the bars show; the children's stays by the name. A
   tree with no counts, such as a flat list of annotation properties, has no switch.
@@ -3343,7 +3368,10 @@ page from the cache or renders and keeps it:
 - **Key.** The ready generation, and the latest job's too, as the home page leaves out a job's counts and imports while
   it isn't the ready generation's; where the page is served (`_TabUrls`: the path, or the fallback route's IRI, or the
   hash route's path and fragment) and whether it has the hash-IRI script and `noindex`; the tab shown, the page of a
-  paged tab shown, and whether it's a panel alone; the frame's ontology link (`request.state.ontology_link`), as
+  paged tab shown, and whether it's a panel alone; for a property's whole page, whether the usage table is ready, being
+  prepared or failed, as this process knows it (`UsageTables.state`), since its hierarchy column has usage counts, or a
+  note that they aren't ready (2.9, Usage counts), so the page is cached during a long build and rendered afresh after
+  it; the frame's ontology link (`request.state.ontology_link`), as
   `PageFrame` reads it before the route reads the job state, so a load can become ready between the two; whether the
   user is signed in and their role, if any, the frame's only per-user parts (`pages.frame_role`, which `frame_context`
   uses too), which is simpler than adding the frame after the lookup; and the root path. Hash-IRI pages
@@ -3353,13 +3381,14 @@ page from the cache or renders and keeps it:
 - **Not kept:** any other status, redirects included; a page over 512 KiB, or a quarter of the byte limit if less
   (`max_page_bytes`), so one page can't evict many: the cache rejects it, and counts it (`LRUCache.maxentrybytes`); a
   page whose frame lacks the ontology's link, as `PageFrame` couldn't read it (`NO_LINK`), which is rare and passing;
-  and a page a part of which failed or will change: the code that shows a part as failed calls
-  `page_cache.not_cached`, which marks the page being rendered, through a context variable that its tasks and threads
-  share. That's a panel whose query or render failed, timed out or found no worker
-  free, axioms or usages shown without their annotations because those failed, a failed usage count, a Usage tab
-  preparing or whose table's build failed, an individual whose types couldn't be read for its column, and a poll's page
-  past the last, or a hash-IRI page's Individuals page past the last, which show the first, as the key has the page
-  asked for. A page that's too large to show (`MAX_AXIOMS` and the like) is kept: it stays so until the next load.
+  and a page a part of which failed or will change: the code that shows a part as failed calls `page_cache.not_cached`,
+  which marks the page being rendered, through a context variable that its tasks and threads share. That's a panel whose
+  query or render failed, timed out or found no worker free, axioms or usages shown without their annotations because
+  those failed, a failed usage count, a Usage tab preparing or whose table's build failed, a property's page whose usage
+  counts couldn't be read, or whose usage table's state isn't the key's, as it changed meanwhile, an individual whose
+  types couldn't be read for its column, and a poll's page past the last, or a hash-IRI page's Individuals page past the
+  last, which show the first, as the key has the page asked for. A page that's too large to show (`MAX_AXIOMS` and the
+  like) is kept: it stays so until the next load.
 - **Search pages** aren't cached yet.
 - **Where it lives:** each app's own `LRUCache` (`browl.caches`), in `app.state.page_cache`: an `OrderedDict`, as no
   maintained package browl uses has an LRU with statistics, and `functools.lru_cache` can't serve here. uvicorn runs

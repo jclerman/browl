@@ -4,7 +4,7 @@ import asyncio
 import json
 import re
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 
@@ -19,6 +19,7 @@ from browl.hierarchy import (
     child_index,
     count_children,
     count_roots,
+    every_node,
     first_path,
     most_descendants,
     node_ids,
@@ -42,6 +43,7 @@ from browl.pages import (
     templates,
     tree_path,
 )
+from browl.property_usages import PROPERTY_HIERARCHIES, read_property_usages
 from browl.tabs import with_query
 
 TREE_PAGES = {tree.slug: tree for tree in TREES}
@@ -292,6 +294,17 @@ class Elided:
     def depth(self) -> int:
         """Its level as drawn, from 0 at the roots, which its element id gives."""
         return _depth(self.id)
+
+
+def shown_nodes(shown: ShownList) -> Iterator[ShownNode]:
+    """Yield every node a tree shows, references included, in no particular order."""
+    lists = [shown]
+    while lists:
+        for each in lists.pop().nodes:
+            if isinstance(each, ShownNode):
+                yield each
+            if each.children is not None:
+                lists.append(each.children)
 
 
 @dataclass(frozen=True)
@@ -899,8 +912,9 @@ async def tree_page(request: Request, slug: str) -> Response:
     hierarchy = tree.hierarchy
     prefix: str = request.app.state.settings.reserved_prefix
     page_path = tree_path(prefix, tree)
+    state = await request.app.state.jobs.current()
 
-    def build(connection: sqlite3.Connection) -> tuple[ShownList, _Builder, int] | None:
+    def build(connection: sqlite3.Connection) -> tuple[ShownList, _Builder, int, list[int]] | None:
         wanted = [
             *query.open,
             *query.closed,
@@ -949,22 +963,28 @@ async def tree_page(request: Request, slug: str) -> Response:
         )
         if query.at is None:
             # The most is the page's alone: a fragment's nodes go in its tree.
-            return builder.page(query.places), builder, most_descendants(connection, hierarchy)
+            most = most_descendants(connection, hierarchy)
+            # Every property's usages are read, not just those shown, for the most in the hierarchy (`PropertyUsages`).
+            counted = every_node(connection, hierarchy) if hierarchy in PROPERTY_HIERARCHIES else []
+            return builder.page(query.places), builder, most, counted
         parent = None if node is None else read_node(connection, hierarchy, node, prefix, link_root(request.scope))
         if query.offset or query.before:  # checked before any page is read
             total = builder.total(parent)
             if query.offset >= total or query.before > total:
                 return None
-        return builder.fragment(parent, query.at, index), builder, 0
+        fragment = builder.fragment(parent, query.at, index)
+        return fragment, builder, 0, [each.node.id for each in shown_nodes(fragment)]
 
-    built = await read_derived(request, build)
+    built = await read_derived(request, build, state)
     if built is None:
         return not_found(request)
-    shown, builder, most = built
+    shown, builder, most, counted = built
+    usages = await read_property_usages(request, state, counted) if hierarchy in PROPERTY_HIERARCHIES else None
     # Rendered in the thread pool, as a page of `MAX_SHOWN` nodes takes about 100 ms.
     if query.at is not None:
+        context: dict[str, object] = {"list": shown, "usages": usages}
         return await asyncio.to_thread(
-            templates.TemplateResponse, request, "tree_fragment.html", {"list": shown}, headers=PANEL_HEADERS
+            templates.TemplateResponse, request, "tree_fragment.html", context, headers=PANEL_HEADERS
         )
     headers = PANEL_HEADERS if request.url.query else None  # the tree as it opens is at the plain URL
     context = {
@@ -972,6 +992,7 @@ async def tree_page(request: Request, slug: str) -> Response:
         "tree": shown,
         "form": builder.form(),
         "most": most,
+        "usages": usages,
         "script_data": _script_data(builder),
     }
     return await asyncio.to_thread(templates.TemplateResponse, request, "tree.html", context, headers=headers)
