@@ -7170,6 +7170,25 @@ def test_bar_columns(
             assert contrast(painted(page, token_color(page, "fg")), painted(page, color)) >= 4.5  # pointed at
 
 
+def test_counts_row_height(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
+    """Check that a row's height doesn't depend on its counts, whichever chips are on, in a font whose rounding differs.
+
+    In Arial, or on Linux, DejaVu Sans, Chromium's line for text as small as the counts reaches lower than the names'.
+    """
+    server = serve_usages(live_server)
+    heights = "() => [...document.querySelectorAll('.tree-row')].map((row) => row.getBoundingClientRect().height)"
+    found = {}
+    for query in ("", f"?closed={EX}/part"):  # the leaves, below their open parent, and it closed, with counts
+        page.goto(f"{server.url}{PROPERTY_TREE}{query}")
+        page.add_style_tag(content=":root { --font-text: Arial }")
+        for chips in [(False, False), *CHIP_STATES]:
+            for name, on in zip(("Descendants", "Usages"), chips, strict=True):
+                bars_chip(page, name).set_checked(on, force=True)
+            rows = page.evaluate(heights)
+            found[query, chips] = {round(height, 3) for height in (rows if query else rows[1:])}
+    assert len(set().union(*found.values())) == 1, found
+
+
 def test_bar_columns_log(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
     """Check that the scale applies to both columns, and is offered while either chip is on."""
     server = serve_usages(live_server)

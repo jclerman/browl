@@ -2422,7 +2422,7 @@ a.pager-arrow:focus-visible,
    `static/tree.js` keeps them within their row. */
 .tree-counts {
   display: inline-grid;
-  margin-left: 0.8em;
+  margin: -0.25em 0 -0.25em 0.8em; /* less high, so a font's rounding can't raise their row's line */
   font-variant-numeric: tabular-nums;
   line-height: var(--leading);
   white-space: nowrap;
@@ -2478,6 +2478,7 @@ a.pager-arrow:focus-visible,
   .tree-row > .tree-usages {
     display: inline;
     margin-left: 0;
+    line-height: 0; /* even empty, it's in its row's line */
   }
 
   .tree-usages > * {
