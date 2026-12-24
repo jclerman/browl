@@ -14,12 +14,12 @@ from fastapi import FastAPI
 from browl import search, search_page
 from browl.derived import NotCurrentError
 from browl.enums import EntityType, SearchMatchedBy
-from browl.pages import MAX_NAME_CHARS
 from browl.rdf import IRI
 from browl.search import MAX_QUERY_CHARS, SearchHit, SearchQuery, SearchResults
 from browl.search_page import (
     COUNT_TO,
     LAST_PAGE,
+    MAX_MATCH_CHARS,
     PAGE_SIZE,
     Marked,
     _split,
@@ -42,7 +42,7 @@ SOURCE = f"{EX}source"
 SEARCH = "/_browl/search"
 MANY = PAGE_SIZE + 5
 """How many classes named "item …" there are: more than a page."""
-LONG = "zebra " + "z" * MAX_NAME_CHARS
+LONG = "zebra " + "z" * MAX_MATCH_CHARS
 """A label longer than pages show."""
 
 
@@ -282,7 +282,7 @@ def test_results_mark_word(client: TestClient) -> None:
 def test_long_value_cut_short(client: TestClient) -> None:
     """Check that a long value is cut short, and that its mark stops before the "…", however long the query."""
     page = suggest(client, LONG)
-    shown = LONG[: MAX_NAME_CHARS - 1]
+    shown = LONG[: MAX_MATCH_CHARS - 1]
     assert page.hits == [Hit(None, f"{shown}…", "Class", "/long")]
     assert page.marks == [shown]
 

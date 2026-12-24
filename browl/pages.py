@@ -82,8 +82,9 @@ RETRY_AFTER_S = 10
 """How soon a client should retry while a load runs: the loading page's `Retry-After` and its refresh interval."""
 
 
-MAX_NAME_CHARS = 100
-"""The longest name pages show; a longer one is cut short (`cut_name`, DESIGN.md §2.9)."""
+MAX_NAME_CHARS = 300
+"""The longest name pages and the JSON API give; a longer one is cut short (`cut_name`, DESIGN.md §2.9). It's about
+twice the longest seen in a real ontology: 153, in NCBITaxon."""
 
 MAX_IRI_CHARS = 200
 """The longest IRI a page shows as text; a longer one is cut short (`cut_text`, DESIGN.md §2.8), and isn't a link to

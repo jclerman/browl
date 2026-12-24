@@ -779,6 +779,10 @@ class ListedEntity(LinkedEntity):
     A punned IRI, one with several types, is one entity here: it's listed once, with all its types, in the list of each.
 
     Attributes:
+        name: Its name, as its page shows it: its display name, else its IRI. At most `browl.pages.MAX_NAME_CHARS`
+            (300) characters: a longer one is cut short, and ends with "…".
+        name_truncated: Whether `name` was cut short. `entity/annotations` gives the whole label, but for a datatype,
+            which has no page.
         href: Its page's root-relative link; None for a datatype, which has no page.
         curie: Its CURIE; None if no prefix covers it.
         types: Its types as an OWL entity, all of them, whichever were asked for.
@@ -786,6 +790,7 @@ class ListedEntity(LinkedEntity):
             requires it to; never a built-in one, such as `rdfs:label`.
     """
 
+    name_truncated: bool
     curie: str | None
     types: list[OWLEntityType]
     undeclared: bool = False
@@ -947,6 +952,7 @@ def _listed_entity(entity: browl.entity_lists.EntityRow, links: Mapping[IRI, Ent
     fields: dict[str, Any] = {
         "iri": entity.iri,
         "name": entity.name,
+        "name_truncated": entity.name_truncated,
         "href": entity.href,
         "deprecated": entity.deprecated,
         "curie": entity.curie,

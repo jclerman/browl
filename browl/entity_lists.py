@@ -21,7 +21,7 @@ from browl.individuals import FirstTypes, PageNotFoundError, read_first_types
 from browl.links import EntityLink, read_entity_links
 from browl.list_index import match
 from browl.pager import page_count
-from browl.pages import cut_name
+from browl.pages import MAX_NAME_CHARS, cut_name
 from browl.rdf import IRI
 
 _PAGE = """
@@ -84,7 +84,8 @@ class EntityRow:
 
     Attributes:
         iri: The IRI; a punned IRI is listed once, whichever of its kinds the list has.
-        name: The name pages show for it.
+        name: The name pages show for it, cut short (`browl.pages.cut_name`).
+        name_truncated: Whether its name was longer.
         href: Its page's link; None if it's only a datatype, which has no page.
         curie: Its CURIE; None if no prefix covers it.
         kinds: All its kinds, in `EntityKind` order.
@@ -94,6 +95,7 @@ class EntityRow:
 
     iri: IRI
     name: str
+    name_truncated: bool
     href: str | None
     curie: str | None
     kinds: tuple[EntityKind, ...]
@@ -155,9 +157,11 @@ def read_list_page(
     entities = []
     for rows in shown:
         iri = IRI.trusted(rows[0].iri)
+        name = rows[0].display_name or iri
         entity = EntityRow(
             iri=iri,
-            name=cut_name(rows[0].display_name or iri),
+            name=cut_name(name),
+            name_truncated=len(name) > MAX_NAME_CHARS,
             href=links[iri].href,
             curie=rows[0].curie,
             kinds=tuple(kind for kind in EntityKind if any(row.kind == kind for row in rows)),

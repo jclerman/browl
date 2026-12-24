@@ -3399,7 +3399,9 @@ JSON, scripts or unquoted attributes.
   render each with one macro (`entity_link` in `templates/links.html`), so every mention looks and behaves the same
   (U-4, U-6). An entity whose URL other IRIs share links to its fallback URL, not to the disambiguation page; an IRI
   with no page is shown as text. _(P-14c)_
-- Names in links, headings, page titles and the navigation bar are cut to 100 characters (`MAX_NAME_CHARS`). _(P-14c)_
+- Names in links, headings, page titles and the navigation bar are cut to 300 characters (`MAX_NAME_CHARS`), about
+  twice the longest seen in a real ontology (153, in NCBITaxon), and so are the JSON API's names; an entity list's item
+  says if its own was (`name_truncated`). _(P-14c, P-60)_
 - Page titles are the page's name, then the ontology's title: `Heart · Foo Ontology`. Without a title, they end with
   `browl` rather than the ontology's IRI, which a tab would mostly cut off; the home page's ends with `browl` too, as
   its name is already the ontology's. A title can't hold `<bdi>`, so its names are isolated with U+2068 … U+2069

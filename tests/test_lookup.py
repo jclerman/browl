@@ -786,7 +786,7 @@ def test_fallback_redirect_keeps_tab(client: TestClient, tab: str, query: str) -
 NAMES = {
     "http://other.org/y": ("Why <y>", "oth:y"),
     "http://other.org/x": ("Ex", None),
-    f"{ONTOLOGY}#A": ("a" * 300, None),
+    f"{ONTOLOGY}#A": ("a" * (MAX_NAME_CHARS + 1), None),
 }
 
 
@@ -954,7 +954,7 @@ def test_title_isolates_names(app: FastAPI) -> None:
 def test_home_long_title(app: FastAPI) -> None:
     """Check that the home page's heading and title cut a long ontology title, and isolate it."""
     with TestClient(app) as client:
-        run(client, app, title="t" * 300)
+        run(client, app, title="t" * (MAX_NAME_CHARS + 1))
         text = client.get("/onto").text
     cut = "t" * (MAX_NAME_CHARS - 1) + "…"
     assert f"<h1><bdi>{cut}</bdi></h1>" in text
@@ -988,7 +988,7 @@ def test_disambiguation_names(app: FastAPI) -> None:
 def test_disambiguation_long_name(app: FastAPI) -> None:
     """Check that the disambiguation page cuts a long display name."""
     with TestClient(app) as client:
-        run(client, app, names={"https://other.org/x": ("b" * 300, None)})
+        run(client, app, names={"https://other.org/x": ("b" * (MAX_NAME_CHARS + 1), None)})
         text = client.get("/other.org/x").text
     assert f"<bdi>{'b' * (MAX_NAME_CHARS - 1)}…</bdi></a>" in text
 

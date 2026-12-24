@@ -116,7 +116,7 @@ class SearchRequest:
 
 
 class Marked(NamedTuple):
-    """Text cut short (`cut_name`), split around its match of the query.
+    """Text cut short (`MAX_MATCH_CHARS`), split around its match of the query.
 
     Attributes:
         before: What comes before the match: empty unless the match is a later word's (`SearchHit.word_start`).
@@ -241,18 +241,21 @@ def value_offset(value: str, offset: int) -> int:
     return bisect.bisect_right(ends, offset, key=lambda end: _normalized_length(value, end)) - 1
 
 
+MAX_MATCH_CHARS = 100
+"""The longest text of a hit a search shows, around its match: less than a whole name may take (`cut_name`)."""
+
 _WORD_SCAN = 3 * MAX_QUERY_CHARS
 """How many of a value's characters `_split` reads to find a word past what's shown, so a hit's cost is bounded."""
 
 
 def _split(text: str, query: str, word_start: int) -> Marked:
-    """Return a text cut short (`cut_name`), split around its match of the query, from a normalized offset.
+    """Return a text cut to `MAX_MATCH_CHARS`, split around its match of the query, from a normalized offset.
 
     The match starts at `SearchHit.word_start` in the normalized text. A match in what's shown is marked there, up to
     any "…" the cut added. A match past it is shown from its word on, after "…", unless it's further in than
     `_WORD_SCAN` characters of the text, when nothing is marked.
     """
-    shown = cut_name(text)
+    shown = cut_text(text, MAX_MATCH_CHARS)
     head = text[: len(shown) if shown == text else len(shown) - 1]
     if word_start < _normalized_length(head, len(head)) or not word_start:
         start = value_offset(head, word_start)
@@ -263,7 +266,7 @@ def _split(text: str, query: str, word_start: int) -> Marked:
     if start == len(scanned):
         return Marked("", "", shown)
     rest = text[start:]
-    tail = cut_name(rest)
+    tail = cut_text(rest, MAX_MATCH_CHARS)
     end = marked_length(rest[: len(tail) if tail == rest else len(tail) - 1], query)
     return Marked("…", tail[:end], tail[end:])
 

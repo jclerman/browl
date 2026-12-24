@@ -2999,9 +2999,14 @@
             "type": "string"
           },
           "name": {
-            "description": "Its name, as its page shows it: its display name, else its IRI.",
+            "description": "Its name, as its page shows it: its display name, else its IRI. At most 300 characters: a longer one is cut short, and ends with \"\u2026\".",
             "title": "Name",
             "type": "string"
+          },
+          "name_truncated": {
+            "description": "Whether `name` was cut short. `entity/annotations` gives the whole label, but for a datatype, which has no page.",
+            "title": "Name Truncated",
+            "type": "boolean"
           },
           "types": {
             "description": "Its types as an OWL entity, all of them, whichever were asked for.",
@@ -3022,6 +3027,7 @@
           "iri",
           "name",
           "href",
+          "name_truncated",
           "curie",
           "types"
         ],
@@ -3082,9 +3088,14 @@
             "type": "integer"
           },
           "name": {
-            "description": "Its name, as its page shows it: its display name, else its IRI.",
+            "description": "Its name, as its page shows it: its display name, else its IRI. At most 300 characters: a longer one is cut short, and ends with \"\u2026\".",
             "title": "Name",
             "type": "string"
+          },
+          "name_truncated": {
+            "description": "Whether `name` was cut short. `entity/annotations` gives the whole label, but for a datatype, which has no page.",
+            "title": "Name Truncated",
+            "type": "boolean"
           },
           "types": {
             "description": "Its types as an OWL entity, all of them, whichever were asked for.",
@@ -3105,6 +3116,7 @@
           "iri",
           "name",
           "href",
+          "name_truncated",
           "curie",
           "types",
           "class_types",

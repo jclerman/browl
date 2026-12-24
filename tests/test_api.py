@@ -54,7 +54,7 @@ from browl.hierarchy_column import IndividualTypes
 from browl.jobs import STATE_DB, JobState
 from browl.overview import ReadAxioms
 from browl.page_cache import MAX_CACHED_PAGE_BYTES
-from browl.pages import CONTENT_SECURITY_POLICY, RETRY_AFTER_S, TREES
+from browl.pages import CONTENT_SECURITY_POLICY, MAX_NAME_CHARS, RETRY_AFTER_S, TREES
 from browl.rdf import IRI, RDFS
 from browl.render import FailureKey
 from browl.search import MAX_OFFSET, CommonValue, SearchQuery, SearchResults
@@ -1540,6 +1540,7 @@ def test_listed_fields(lists: TestClient) -> None:
         {
             "iri": AGE,
             "name": "Age",
+            "name_truncated": False,
             "href": None,
             "curie": "ex:Age",
             "types": ["datatype"],
@@ -1555,6 +1556,22 @@ def test_listed_fields(lists: TestClient) -> None:
         (ex("zed"), True),
     ]
     assert deprecated["total"] == 2
+
+
+def test_list_long_names(app: FastAPI) -> None:
+    """Check that a list cuts a name only past the limit, says so, and still finds it by a word that was cut."""
+    whole, long = "a" * MAX_NAME_CHARS, "b" * MAX_NAME_CHARS + " tail"
+    named: dict[str, tuple[str | None, str | None]] = {ex("whole"): (whole, None), ex("long"): (long, None)}
+    with TestClient(app) as client:
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(iri, CLASS) for iri in named], names=named))
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
+        items = get(client, "classes")["items"]
+        assert [(item["name"], item["name_truncated"]) for item in items] == [
+            (whole, False),
+            ("b" * (MAX_NAME_CHARS - 1) + "…", True),
+        ]
+        assert get(client, "classes", q="tail")["items"] == items[1:]
 
 
 def test_list_query(lists: TestClient) -> None:
