@@ -25,6 +25,7 @@ from datetime import UTC, datetime
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, TypedDict
+from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
 import httpx2
@@ -7005,8 +7006,21 @@ USAGES_KEY = "browl.treeUsages"
 """Where `static/tree-usages.js` remembers whether usage counts show: the "Usages" chip."""
 
 
+CLICK_TAKEN = """(link, modifier) => {
+    let taken;
+    const last = (event) => { taken = event.defaultPrevented; event.preventDefault(); }; // so nothing opens
+    window.addEventListener("click", last, {once: true});
+    link.dispatchEvent(new MouseEvent("click", {bubbles: true, cancelable: true, [modifier]: true}));
+    return taken;
+}"""
+"""Click a link with a modifier key held, and return whether a script kept the browser from following it."""
+
 PREPARING = "Usage counts are being prepared. Reload to see them."
 """The note while the usage table is built."""
+
+
+USAGES = {f"{EX}/{name}": counts for name, counts in USAGE_COUNTS.items()}
+"""How many usages each entity of `serve_usages` has, and how many of them are property axioms."""
 
 
 def serve_usages(live_server: Callable[[FastAPI], OwnServer], ready: bool = True) -> OwnServer:
@@ -7017,9 +7031,9 @@ def serve_usages(live_server: Callable[[FastAPI], OwnServer], ready: bool = True
     return server
 
 
-def build_usages(server: OwnServer) -> None:
-    """Give `serve_usages`' server its usage table."""
-    write_usage_counts(server.app, {f"{EX}/{name}": counts for name, counts in USAGE_COUNTS.items()})
+def build_usages(server: OwnServer, counts: Mapping[str, tuple[int, int]] = USAGES) -> None:
+    """Give a server its usage table, with `serve_usages`' counts, unless others are given."""
+    write_usage_counts(server.app, counts)
     server.call(server.app.state.usage_tables.start(server.app.state.jobs.state.ready_generation, ()))
 
 
@@ -7070,9 +7084,27 @@ def test_usage_counts(page: Page, live_server: Callable[[FastAPI], OwnServer], p
     expect(leaf).to_have_accessible_description("")
 
 
+def test_usage_counts_hash_entity(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
+    """Check that usage counts show in the column of a hash property's page, which the hash-IRI script moves in."""
+    iri, parent = f"{EX}/v#h", f"{EX}/top"
+    entities = [(each, EntityType.OBJECT_PROPERTY) for each in (iri, parent)]
+    names = {iri: ("h", None), parent: ("top", None)}
+    server = serve_stage(live_server, derived_stage(entities, names=names, edges=[(iri, SUB_PROPERTY, parent)]))
+    build_usages(server, {iri: (5, 0)})
+    remember(page, {USAGES_KEY: True})
+    page.goto(f"{server.url}/v#h")
+    item = tree_item(hierarchy_column(page), "h")
+    expect(item).to_have_accessible_description("5 usages")
+    expect(tree_row(item).locator(".tree-usages > .tree-short")).to_have_text("5 uses", use_inner_text=True)
+    expect(tree_row(item).locator(".tree-usages-rail > span")).to_be_visible()
+
+
 @pytest.mark.parametrize("path", [PROPERTY_TREE, "/leaf"], ids=["tree-page", "column"])
 def test_usage_counts_preparing(page: Page, live_server: Callable[[FastAPI], OwnServer], path: str) -> None:
-    """Check that the note that the counts aren't ready shows only while they're on, and its link reloads the page."""
+    """Check that the note that the counts aren't ready shows only while they're on, and its link reloads the page.
+
+    With a modifier key, which may open the link elsewhere, a click on it is left to the browser.
+    """
     server = serve_usages(live_server, ready=False)
     page.goto(f"{server.url}{path}")
     note = page.locator(".tree-usages-note")
@@ -7087,8 +7119,11 @@ def test_usage_counts_preparing(page: Page, live_server: Callable[[FastAPI], Own
         assert box(note)["y"] + box(note)["height"] <= tree["y"]
     else:
         assert box(note)["y"] >= tree["y"] + tree["height"]
+    link = note.get_by_role("link", name="Reload")
+    for modifier in ("ctrlKey", "metaKey", "shiftKey", "altKey"):
+        assert not link.evaluate(CLICK_TAKEN, modifier), modifier
     build_usages(server)
-    note.get_by_role("link", name="Reload").click()
+    link.click()
     expect(tree_item(page, "leaf")).to_have_accessible_description("173 usages (not counting 1 property axiom)")
     expect(note).to_have_count(0)
     assert page.evaluate("performance.getEntriesByType('navigation')[0].type") == "reload"  # so it keeps one's place
@@ -7195,6 +7230,38 @@ def test_bar_columns(
             assert contrast(painted(page, token_color(page, "fg")), painted(page, color)) >= 4.5  # pointed at
 
 
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_bar_columns_drawn(page: Page, live_server: Callable[[FastAPI], OwnServer], scheme: ColorScheme) -> None:
+    """Check in a screenshot that both columns' bars have their colors, to their ends.
+
+    A descendant count too long for its column, in red to tell it apart, shows over the usages' column.
+    """
+    server = serve_usages(live_server)
+    page.emulate_media(color_scheme=scheme)
+    page.set_viewport_size(WIDE)
+    remember(page, {BARS_KEY: True, USAGES_KEY: True})
+    page.goto(f"{server.url}{PROPERTY_TREE}")
+    part = tree_item(page, "part")
+    descendants, usages = pinned_count(part), usage_on_bar(part)
+    page.mouse.move(0, 0)
+    places = []
+    for count in (descendants, usages):  # each has the most, so its bar is the longest
+        at, bar = box(count), bar_box(count)
+        middle, end = round(at["y"] + at["height"] / 2), round(bar["left"] + bar["width"])
+        places.append([end - 14, middle - 4, end - 4, middle + 4])
+    _, colors = png_colors(page, page.screenshot(), places)
+    surface = token_color(page, "surface")
+    for name, found in zip(("descendants", "usages"), colors, strict=True):
+        assert bytes(found["darkest"]).hex() == painted(page, surface, token_color(page, f"tree-{name}-bar"))[1:], name
+
+    descendants.evaluate("(each) => { each.textContent = '1,234,567 desc '.repeat(3); each.style.color = '#f00'; }")
+    at, start = box(descendants), bar_box(usages)["left"]
+    reach = at["x"] + at["width"]
+    assert reach > start + 40
+    place = [math.ceil(start), math.ceil(at["y"]), math.floor(reach), math.floor(at["y"] + at["height"])]
+    assert red_in(page, place)[0] > 20
+
+
 @pytest.mark.parametrize("closed", [False, True])
 def test_long_count_phone(page: Page, live_server: Callable[[FastAPI], OwnServer], closed: bool) -> None:
     """Check that a count of six figures, on a phone with both chips on, passes its column's end by a letter at most.
@@ -7202,8 +7269,7 @@ def test_long_count_phone(page: Page, live_server: Callable[[FastAPI], OwnServer
     That's all that's cut of it if no row is wider than the window, as while the tree is closed.
     """
     server = serve_stage(live_server, usages_stage())
-    write_usage_counts(server.app, {f"{EX}/part": (214_220, 0)})
-    server.call(server.app.state.usage_tables.start(server.app.state.jobs.state.ready_generation, ()))
+    build_usages(server, {f"{EX}/part": (214_220, 0)})
     remember(page, {BARS_KEY: True, USAGES_KEY: True})
     page.set_viewport_size({"width": 375, "height": 800})
     page.goto(f"{server.url}{PROPERTY_TREE}{f'?closed={EX}/part' if closed else ''}")
@@ -7449,6 +7515,22 @@ def test_usage_column_default_place(page: Page, live_server: Callable[[FastAPI],
     assert abs(box(bars_handle(page))["x"] + 9 - end - BARS_FADE) <= 1
 
 
+def test_bars_default_place_by_chips(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
+    """Check that as chips change on one page, the bars start past the counts then beside the longest name."""
+    server = serve_usages(live_server)
+    page.set_viewport_size(WIDE)
+    page.goto(f"{server.url}{PROPERTY_TREE}")
+    name = "a name longer than all the others"
+    rename(tree_item(page, "part"), name)
+    beside = counts_of(tree_item(page, name))
+    for descendants, usages in CHIP_STATES:
+        bars_chip(page).set_checked(descendants, force=True)
+        bars_chip(page, "Usages").set_checked(usages, force=True)
+        last = box(beside.locator(".tree-children") if descendants else beside)
+        start = box(bars_handle(page))["x"] + 9
+        assert abs(start - last["x"] - last["width"] - BARS_FADE) <= 1, (descendants, usages)
+
+
 def test_usage_column_stuck_and_fetched(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
     """Check that rows fetched as a node opens have their counts on their bars, and a stuck ancestor's row keeps its."""
     server = serve_usages(live_server)
@@ -7469,6 +7551,26 @@ def test_usage_column_stuck_and_fetched(page: Page, live_server: Callable[[FastA
     assert abs(box(tree_row(part))["y"] - (head["y"] + head["height"])) < 1.5
     assert abs(count["x"] - place) < 1
     assert on_top(page, count["x"] + 20, count["y"] + count["height"] / 2, ".tree-usages-rail > span")
+
+
+def test_usage_column_rows_without_counts(
+    page: Page, live_server: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Check that rows fetched while the counts can't be read, on a page that has them, cause no error if pointed at."""
+    server = serve_usages(live_server)
+    errors: list[PlaywrightError] = []
+    page.on("pageerror", lambda error: errors.append(error))
+    remember(page, {USAGES_KEY: True})
+    page.goto(f"{server.url}{PROPERTY_TREE}?{urllib.parse.urlencode([('closed', f'{EX}/part')])}")
+    monkeypatch.setattr(server.app.state.usage_tables, "read", AsyncMock(side_effect=sqlite3.OperationalError))
+    tree_toggle(page, "part").click()
+    leaf = tree_item(page, "leaf")
+    expect(leaf).to_be_visible()
+    expect(tree_row(leaf).locator(".tree-usages")).to_have_count(0)
+    point_at(page, leaf)
+    expect(tree_row(leaf).locator(":scope:hover")).to_have_count(1)
+    leaf.focus()
+    assert errors == []
 
 
 @pytest.mark.parametrize("slug", ["object-properties", "data-properties"])
@@ -7537,8 +7639,7 @@ def test_usage_column_printed(page: Page, live_server: Callable[[FastAPI], OwnSe
 def test_full_tree_and_back_with_usages(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
     """Check that "Full tree" shows a property clear of the usage column, and going back to the tree keeps its place."""
     places = serve_places(live_server)
-    write_usage_counts(places.app, {f"{EX}/object-properties-k{n:03}": (n + 1, 0) for n in range(520)})
-    places.call(places.app.state.usage_tables.start(places.app.state.jobs.state.ready_generation, ()))
+    build_usages(places, {f"{EX}/object-properties-k{n:03}": (n + 1, 0) for n in range(520)})
     remember(page, {USAGES_KEY: True})
     page.goto(f"{places.url}/object-properties-k300")
     hierarchy_column(page).get_by_role("link", name="Full tree").click()
