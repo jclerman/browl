@@ -781,9 +781,9 @@ class ListedEntity(LinkedEntity):
     Attributes:
         name: Its name, as its page shows it: its display name, else its IRI. At most `browl.pages.MAX_NAME_CHARS`
             (300) characters: a longer one is cut short, and ends with "…".
-        name_truncated: Whether `name` was cut short. `entity/annotations` gives the whole label, but for a datatype,
-            which has no page.
-        href: Its page's root-relative link; None for a datatype, which has no page.
+        name_truncated: Whether `name` was cut short. `entity/annotations` gives the whole label, but not for an IRI
+            that's only a datatype, which has no page.
+        href: Its page's root-relative link; None if it's only a datatype, which has no page.
         curie: Its CURIE; None if no prefix covers it.
         types: Its types as an OWL entity, all of them, whichever were asked for.
         undeclared: Whether it's an annotation property the ontology uses but doesn't declare, though OWL 2 DL

@@ -1,12 +1,13 @@
 """The JSON API (U-42; DESIGN.md §2.13, JSON API): routes under `/{RESERVED_PREFIX}/api/v1/`.
 
-Each read-only route returns, as JSON, the data an HTML page shows, from the functions that page uses. `info`,
-`ontology` and the docs are public; the rest need an API token, or the session of a user or admin
-(`browl.api_tokens.require_api_access`), and `caches`, `users` and `users/tokens` an admin's (`require_admin_access`).
-An entity is named by its IRI in the query string. Errors are JSON, `{"detail": …}`: an unknown IRI is 404, a bad
-parameter 400 (`validation_error`), an unexpected error 500 (`server_error`). While no ontology is ready, the site gate
-answers every route but `info`, the docs and `users` with 503 (`browl.pages.unavailable_json`). Responses carry
-`Access-Control-Allow-Origin: *`, without credentials (`ApiCors`), unless `AUTH_DISABLED`, when the API needs no token.
+Each read-only route returns, as JSON, the data an HTML page shows, from the functions that page uses, but for the
+entity lists (`browl.entity_lists`), which no page shows. `info`, `ontology` and the docs are public; the rest need an
+API token, or the session of a user or admin (`browl.api_tokens.require_api_access`), and `caches`, `users` and
+`users/tokens` an admin's (`require_admin_access`). An entity is named by its IRI in the query string. Errors are JSON,
+`{"detail": …}`: an unknown IRI is 404, a bad parameter 400 (`validation_error`), an unexpected error 500
+(`server_error`). While no ontology is ready, the site gate answers every route but `info`, the docs and `users` with
+503 (`browl.pages.unavailable_json`). Responses carry `Access-Control-Allow-Origin: *`, without credentials (`ApiCors`),
+unless `AUTH_DISABLED`, when the API needs no token.
 """
 
 import asyncio
@@ -149,7 +150,7 @@ MAX_USAGE_PAGE = 100
 """The largest `page_size` of a page of usages, which counts subjects; each lists at most `PAGE_USAGES` usages."""
 
 MAX_MEMBER_PAGE = 500
-"""The largest `page_size` of a page of individuals."""
+"""The largest `page_size` of a page of a class's individuals; `individuals`, an entity list, has `MAX_LIST_PAGE`."""
 
 LIST_PAGE = 100
 """The default `page_size` of a page of entities."""
@@ -213,7 +214,16 @@ _LIST_ROUTES = (
             " `rdfs:label`, are marked `undeclared`, and `ontology` leaves them out of its `entity_counts`."
         ),
     ),
-    ("datatypes", OWLEntityType.DATATYPE, "declared datatypes", " A datatype has no page, so its `href` is null."),
+    (
+        "datatypes",
+        OWLEntityType.DATATYPE,
+        "declared datatypes",
+        (
+            " They're those declared in the ontology as served: a reasoning run, or an upload in functional syntax,"
+            " also declares those the ontology only uses, such as `xsd:date`. A datatype has no page, so its `href` is"
+            " null unless its IRI has one as another type."
+        ),
+    ),
     (
         "individuals",
         OWLEntityType.NAMED_INDIVIDUAL,
@@ -293,7 +303,7 @@ async def info() -> Info:
 async def ontology(request: Request) -> Ontology:
     """Return the served ontology's metadata, counts, prefixes, imports and annotations, as its home page shows them.
 
-    Its `entity_counts` also count the declared datatypes, which the home page doesn't.
+    Its `entity_counts` also count the declared datatypes, which the home page doesn't: those `datatypes` lists.
     """
     state = await request.app.state.jobs.current()
     datatypes = EntityList(frozenset([enums.EntityKind.DATATYPE]))

@@ -97,7 +97,7 @@ User's. Each one is marked **v1** or **Later**.
 | **U-39** · Where a reasoner ran, inferred parents and axioms are marked as inferred, on entity pages, in the Usage tab and in the trees. | Later |
 | **U-40** · An inferred parent or axiom has a "Why?" link that shows its explanation: the asserted axioms that entail it, in Manchester syntax. | Later |
 | **U-41** · Each class page can list similar classes, ranked by similarity computed from the ontology's structure (graph embeddings of its axioms and hierarchies), at least as an option alongside any similarity from label text. | Later |
-| **U-42** · The main content of the pages is also available as JSON from a read-only API: an entity's header, annotations, logical axioms, direct parents and children, and Usage, plus search and the ontology's metadata. It returns the same data the pages show, from the same functions (see [2.13](#213-url-space-for-the-services-own-pages)). It also lists every entity, or those of one or more types, by name, to the end, optionally only those whose name has a word that starts with some text, or by deprecation, with the exact number in the list. _(P-60)_ | v1 |
+| **U-42** · The main content of the pages is also available as JSON from a read-only API: an entity's header, annotations, logical axioms, direct parents and children, and Usage, plus search and the ontology's metadata. It returns the same data the pages show, from the same functions (see [2.13](#213-url-space-for-the-services-own-pages)). It also lists every entity, or those of one or more types, by name, to the end, optionally only those whose name has a word that starts with some text, or by deprecation, with the exact number in the list; no page shows these lists. _(P-60)_ | v1 |
 | **U-59** · An API user can call every read-only route of the API (U-42), but no admin route. They sign in with Google, and create and revoke their own API tokens, which are read-only. _(P-72)_ | v1 |
 | **U-56** · The hierarchy trees and the hierarchy column can hide deprecated entities (U-46), at a visitor's choice. _(P-39 left it Later)_ | Later |
 | **U-57** · Search can be filtered by deprecation (U-46): only current entities, or only deprecated ones. The search index holds the flag in its keys (2.6, rule 8), so the filter needs no join. _(P-39's review)_ | Later |
@@ -3830,13 +3830,14 @@ Pages link to the service's own routes by root-relative paths, never by URLs bui
 `Host`, which a proxy may change and a client may forge (P-5).
 
 **JSON API** (U-42, P-33). Read-only routes under `api/v1/` that return, as JSON, the same data the HTML pages show,
-from the same functions ([2.8](#28-entity-pages), "Panel data apart from its HTML"), and admin-only routes:
-`api/v1/users` and `api/v1/users/tokens` manage users and their tokens (P-73, below), `GET api/v1/caches` reports the
-in-process caches' statistics, and `DELETE api/v1/caches` clears the page cache and P-35's failure record (2.10). Each
-takes an admin's session, refused from another site's page (`Sec-Fetch-Site`) like the other admin POSTs (2.11), or a
-read/write API token, which only an admin can have (`browl.api_tokens.require_admin_access`). An entity is named by its
-IRI in the query string, as in `iri?iri=…`, so hash IRIs and IRIs that share a URL need no special handling. The version
-in the path leaves room for incompatible changes, such as relation trees (U-38) changing what parents and children mean.
+from the same functions ([2.8](#28-entity-pages), "Panel data apart from its HTML"), but for the entity lists (P-60,
+below), which no page shows; and admin-only routes: `api/v1/users` and `api/v1/users/tokens` manage users and their
+tokens (P-73, below), `GET api/v1/caches` reports the in-process caches' statistics, and `DELETE api/v1/caches` clears
+the page cache and P-35's failure record (2.10). Each takes an admin's session, refused from another site's page
+(`Sec-Fetch-Site`) like the other admin POSTs (2.11), or a read/write API token, which only an admin can have
+(`browl.api_tokens.require_admin_access`). An entity is named by its IRI in the query string, as in `iri?iri=…`, so hash
+IRIs and IRIs that share a URL need no special handling. The version in the path leaves room for incompatible changes,
+such as relation trees (U-38) changing what parents and children mean.
 
 | Path | Returns | Access |
 | --- | --- | --- |
@@ -3877,13 +3878,14 @@ Settled in P-33:
   request, and, for relation trees, where an edge came from (`SubClassOf(P some D)` or an equivalence definition), an
   optional field the models can gain without breaking.
 - **Paging.** Paged routes take a 1-based `page=` and `page_size=`, which defaults to the HTML page's size (Usage's
-  apart) and may not exceed a per-route maximum (400 if it does, not a smaller page): children and roots 500
-  (`CHILD_PAGE`), up to 1,000; Usage 25 subjects (`USAGE_PAGE`), up to 100; a class's individuals 50 (`PAGE_MEMBERS`),
-  up to 500; the entity lists 100 (`LIST_PAGE`), up to 1,000; search 50, up to 100 (search's `MAX_LIMIT`). Every page
-  has one envelope: `page`, `page_size`, `total`, `total_exact` and `items`. `total_exact` is false where the count
-  stops early: search counts at most `MAX_COUNT` results and pages no deeper than `MAX_OFFSET`. Responses aren't cached:
-  each page is one indexed SQLite read, or a range of the usage table, but for Usage of a heavily used entity while that
-  table is built, which is brief (measure later if it matters).
+  apart, and the entity lists', which have no page) and may not exceed a per-route maximum (400 if it does, not a
+  smaller page): children and roots 500 (`CHILD_PAGE`), up to 1,000; Usage 25 subjects (`USAGE_PAGE`), up to 100; a
+  class's individuals 50 (`PAGE_MEMBERS`), up to 500; the entity lists 100 (`LIST_PAGE`), up to 1,000; search 50, up to
+  100 (search's `MAX_LIMIT`). Every page has one envelope: `page`, `page_size`, `total`, `total_exact` and `items`.
+  `total_exact` is false where the count stops early: search counts at most `MAX_COUNT` results and pages no deeper than
+  `MAX_OFFSET`. Responses aren't cached: each page is a few indexed SQLite reads; an entity list's skips the matches
+  before it (2.5, Entity lists). The exception is Usage of a heavily used entity while the usage table is built, which
+  is brief (measure later if it matters).
 - **Entity lists** _(P-60)_, from `list_index` ([2.5](#25-derived-data-pre-caching), Entity lists). A list isn't a
   search: it's in name order, then by IRI, not ranked, and pages to the end.
   - **Parameters.** `type=` (repeated; all types if none), which a type's own route fixes and so doesn't take; `q=`,
@@ -3895,8 +3897,11 @@ Settled in P-33:
     IRI of several types is one item, with all of them, in the list of each. Only a named individual, on whichever route
     lists it, also has `class_types`, its first `MAX_MEMBER_TYPES` (5) named classes, and `more_class_types`, how many
     more it has: other entities' items don't have the fields, rather than nulls (`ListedIndividual`, `ListedEntity`).
-  - **Listed** are the declared entities, datatypes too, though they have no page (U-52), so their `href` is null; and
-    the annotation properties used without a declaration.
+  - **Listed** are the declared entities, datatypes too, and the annotation properties used without a declaration. A
+    datatype has no page (U-52), so its `href` is null unless its IRI has one as another type.
+  - **Datatypes are those declared in the ontology as served,** here and in `entity_counts`. ROBOT's output declares
+    every datatype used, such as `xsd:date`, so after a reasoning run, or an OFN upload, those are listed and counted
+    too.
   - **`entity_counts`** of the `ontology` route gives each type's total without listing anything. The datatypes' count,
     which the home page leaves out, is `list_total`'s, as `datatypes`' total is; the others are the home page's, from
     `type_count`. They equal their routes' totals but for annotation properties: `annotation-properties` lists and

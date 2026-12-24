@@ -2989,7 +2989,7 @@
                 "type": "null"
               }
             ],
-            "description": "Its page's root-relative link; None for a datatype, which has no page.",
+            "description": "Its page's root-relative link; None if it's only a datatype, which has no page.",
             "title": "Href"
           },
           "iri": {
@@ -3004,7 +3004,7 @@
             "type": "string"
           },
           "name_truncated": {
-            "description": "Whether `name` was cut short. `entity/annotations` gives the whole label, but for a datatype, which has no page.",
+            "description": "Whether `name` was cut short. `entity/annotations` gives the whole label, but not for an IRI that's only a datatype, which has no page.",
             "title": "Name Truncated",
             "type": "boolean"
           },
@@ -3072,7 +3072,7 @@
                 "type": "null"
               }
             ],
-            "description": "Its page's root-relative link; None for a datatype, which has no page.",
+            "description": "Its page's root-relative link; None if it's only a datatype, which has no page.",
             "title": "Href"
           },
           "iri": {
@@ -3093,7 +3093,7 @@
             "type": "string"
           },
           "name_truncated": {
-            "description": "Whether `name` was cut short. `entity/annotations` gives the whole label, but for a datatype, which has no page.",
+            "description": "Whether `name` was cut short. `entity/annotations` gives the whole label, but not for an IRI that's only a datatype, which has no page.",
             "title": "Name Truncated",
             "type": "boolean"
           },
@@ -6103,7 +6103,7 @@
     },
     "/_browl/api/v1/datatypes": {
       "get": {
-        "description": "Return a page of the ontology's declared datatypes, by name: the same as `entities` with `type=datatype`. A datatype has no page, so its `href` is null.\n\n`total` is the exact number in the whole list, with or without `q` and `deprecated`. A page past the last is a 404.",
+        "description": "Return a page of the ontology's declared datatypes, by name: the same as `entities` with `type=datatype`. They're those declared in the ontology as served: a reasoning run, or an upload in functional syntax, also declares those the ontology only uses, such as `xsd:date`. A datatype has no page, so its `href` is null unless its IRI has one as another type.\n\n`total` is the exact number in the whole list, with or without `q` and `deprecated`. A page past the last is a 404.",
         "operationId": "datatypes__browl_api_v1_datatypes_get",
         "parameters": [
           {
@@ -7176,7 +7176,7 @@
     },
     "/_browl/api/v1/ontology": {
       "get": {
-        "description": "Return the served ontology's metadata, counts, prefixes, imports and annotations, as its home page shows them.\n\nIts `entity_counts` also count the declared datatypes, which the home page doesn't.",
+        "description": "Return the served ontology's metadata, counts, prefixes, imports and annotations, as its home page shows them.\n\nIts `entity_counts` also count the declared datatypes, which the home page doesn't: those `datatypes` lists.",
         "operationId": "ontology__browl_api_v1_ontology_get",
         "responses": {
           "200": {

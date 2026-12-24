@@ -176,10 +176,13 @@ list. All of these are optional:
 - `q` lists only entities whose name, or a word in it, starts with the text, ignoring case and accents.
 - `deprecated=false` leaves out the deprecated entities, and `deprecated=true` lists only those.
 
-So `/_browl/api/v1/classes?q=heart&deprecated=false&page=2` is the second page of the classes in use with a word that
-starts with "heart". An entity with several types is listed once, with all of them. A named individual also has the first
-few classes it's an instance of (`class_types`), and how many more there are (`more_class_types`). A datatype has no
-page, so its `href` is null.
+So `/_browl/api/v1/classes?q=heart&deprecated=false&page=2` is the second page of the classes that aren't deprecated
+and have a word that starts with "heart". An entity with several types is listed once, with all of them. A named
+individual also has the first few classes it's an instance of (`class_types`), and how many more there are
+(`more_class_types`). A datatype has no page, so its `href` is null unless its IRI has one as another type.
+
+The datatypes listed, and counted in `entity_counts` (below), are those declared in the ontology as browl serves it. A
+reasoning run, or an upload in functional syntax (OFN), also declares those the ontology only uses, such as `xsd:date`.
 
 To learn only how many there are of each type, read `entity_counts` in `/_browl/api/v1/ontology`, which needs no token.
 It has no entry for a type with none. It leaves out annotation properties that the ontology uses but doesn't declare,
