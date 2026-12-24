@@ -77,7 +77,7 @@ class TreeNode(BaseModel):
 class ChildPage(BaseModel):
     """A page of a node's children, or of a hierarchy's roots, by display name, or part of one.
 
-    Pages start at multiples of `CHILD_PAGE`. The page before or after part of one is the rest of it on that side.
+    Pages start at multiples of `CHILD_PAGE`.
 
     Attributes:
         nodes: The page's nodes.
@@ -95,16 +95,6 @@ class ChildPage(BaseModel):
     def end(self) -> int:
         """Return how many come before the next page."""
         return self.offset + len(self.nodes)
-
-    @property
-    def previous_count(self) -> int:
-        """Return how many before it the page before it shows: up to `CHILD_PAGE`."""
-        return self.offset - page_offset(self.offset - 1) if self.offset else 0
-
-    @property
-    def next_count(self) -> int:
-        """Return how many the page after it shows: up to `CHILD_PAGE`."""
-        return min(self.total, page_offset(self.end) + CHILD_PAGE) - self.end
 
     @property
     def is_first(self) -> bool:

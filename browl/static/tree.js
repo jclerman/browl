@@ -456,14 +456,14 @@
   }
 
   // The `place=`s that show an item: those there are if they do, so the address changes only as it needs to; else the
-  // first, which is the entity's, and the item's id last, as that counts most. On a page near the limits, it's always
-  // so, as the item's lists then have room before others (`browl.trees.MAX_SHOWN`).
+  // last of them, and the item's id, which counts most. On a page near the limits, it's always so, as the item's lists
+  // then have room before others (`browl.trees.MAX_SHOWN`).
   function placesOf(id) {
     const crowded = pageTree.querySelectorAll(ITEM).length >= setting("maxShown");
     if (!crowded && isLoaded(id)) {
       return loadedPlaces;
     }
-    return [...new Set([...loadedPlaces.slice(0, 1), id])].filter(Boolean); // a paging control has no id
+    return [...new Set([...loadedPlaces.slice(-1), id])].filter(Boolean); // a paging control has no id
   }
 
   // The query's parameters for the page as it is, that keep an item. The nodes that don't fit, by number or

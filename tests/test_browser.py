@@ -85,7 +85,19 @@ from tests.test_frame import contrast
 from tests.test_pages import FakeTables
 from tests.test_search_page import LABEL, SYNONYM, search_stage
 from tests.test_search_page import MANY as MANY_ITEMS
-from tests.test_trees import EQUIVALENT, KIDS, SUB_CLASS, SUB_PROPERTY, broad_stage, kid, tree_stage
+from tests.test_trees import (
+    EQUIVALENT,
+    FULL_OPEN,
+    KIDS,
+    SUB_CLASS,
+    SUB_PROPERTY,
+    WIDE_ROOTS,
+    broad_stage,
+    full_stage,
+    kid,
+    tree_stage,
+    wide_roots_stage,
+)
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -8568,6 +8580,97 @@ def test_tree_place_in_added_page(page: Page, trees: LiveServer, how: str) -> No
     expect_item_place(page, "t-1-0-700", shown)
 
 
+@pytest.fixture(scope="session")
+def wide_roots(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
+    """Return a live server with `tests.test_trees.wide_roots_stage`'s classes, shared."""
+    return shared_server(functools.partial(serve_stage, stage=wide_roots_stage()))
+
+
+OPEN_IDS = """[...document.querySelectorAll('.tree [aria-expanded="true"]')]
+    .filter((item) => !item.closest("[hidden]")).map((item) => item.id)"""
+"""Evaluates to the element ids of the nodes a tree page shows open, in order."""
+
+ROOT_ROWS = ".tree > li > .tree-row"
+"""A tree page's roots' rows."""
+
+
+def open_wide_roots(page: Page, server: LiveServer, entity: str | None) -> None:
+    """Open three roots of `wide_roots`, one of them, `r100`, a page further, after "Full tree" at an entity, if any."""
+    page.goto(f"{server.url}/_browl/tree/classes{f'?show={EX}/{entity}#shown' if entity else ''}")
+    for name in ("r010", "r290", "r100"):
+        tree_toggle(page, name).click()
+        expect(tree_item(page, name)).to_have_attribute("aria-expanded", "true")
+    page.get_by_role("treeitem", name="Show the next 500").click()
+    expect(tree_item(page, "d0600")).to_be_attached()
+
+
+def expect_wide_roots(page: Page, entity: str | None) -> None:
+    """Check that `open_wide_roots`' nodes are open, and the roots, and the entity among them, shown."""
+    assert page.evaluate(OPEN_IDS) == ["t-10", "t-100", "t-290"]
+    expect(page.locator(ROOT_ROWS)).to_have_count(len(WIDE_ROOTS))
+    expect(page.locator(".tree-current")).to_have_text([entity] if entity else [])
+
+
+@pytest.mark.parametrize("how", ["back", "reload"])
+@pytest.mark.parametrize("entity", [None, "r005"], ids=["none", "root"])
+def test_tree_added_page_keeps_open_nodes(page: Page, wide_roots: LiveServer, how: str, entity: str | None) -> None:
+    """Check that a reload, or going back, to a place in a page added keeps the nodes open, and the entity (F1).
+
+    No list is cut for a place, nor the entity's own.
+    """
+    never_kept(page)
+    open_wide_roots(page, wide_roots, entity)
+    item = tree_item(page, "d0600")
+    scroll_to(page, item, 400)
+    shown = tree_place(page, "t-100-600")
+    with page.expect_event("load"):
+        if how == "back":
+            item.click()
+        else:
+            page.reload()
+    if how == "back":
+        page.go_back()
+    expect(item).to_be_in_viewport()
+    page.wait_for_load_state()
+    drawn(page)
+    expect_item_place(page, "t-100-600", shown)
+    expect_wide_roots(page, entity)
+
+
+@NO_JS
+@pytest.mark.parametrize("entity", [None, "r005"], ids=["none", "root"])
+def test_tree_added_page_keeps_open_nodes_without_javascript(
+    page: Page, wide_roots: LiveServer, entity: str | None
+) -> None:
+    """Check that, without JavaScript, "Show the next 500" keeps the nodes open, and the entity (F1)."""
+    open_wide_roots(page, wide_roots, entity)
+    expect_wide_roots(page, entity)
+
+
+def test_tree_place_near_most_shown(page: Page, shared_server: Callable[[Build], LiveServer]) -> None:
+    """Check that a reload of a page near `MAX_SHOWN` nodes keeps the place, and as many nodes open as fit (F1)."""
+    server = shared_server(functools.partial(serve_stage, stage=full_stage()))
+    names = WIDE_ROOTS[: 3 * FULL_OPEN : 3]
+    page.goto(f"{server.url}/_browl/tree/classes?{open_query(*names)}")
+    shown_open = page.evaluate(OPEN_IDS)
+    assert len(shown_open) == FULL_OPEN
+    scroll_to(page, page.locator("#t-120-30"), 400)
+    shown = tree_place(page, "t-120-30")
+    page.reload()
+    expect_tree_place(page, "t-120-30", shown)
+    assert page.evaluate(OPEN_IDS) == shown_open
+    tree_toggle(page, "r121").click()  # past the most
+    expect(page.locator("#t-121-0")).to_be_visible()
+    scroll_to(page, page.locator("#t-121-30"), 400)
+    shown = tree_place(page, "t-121-30")
+    page.reload()
+    expect(page.locator("#t-121-30")).to_be_in_viewport()
+    page.wait_for_load_state()
+    drawn(page)
+    expect_item_place(page, "t-121-30", shown)
+    assert len(page.evaluate(OPEN_IDS)) == FULL_OPEN
+
+
 def test_tree_place_in_nested_pages(page: Page, places: LiveServer) -> None:
     """Check that a place in a later page of a list in a later page of another is kept by a reload."""
     page.goto(f"{places.url}/_browl/tree/classes?{open_query('classes-a')}")
@@ -8787,7 +8890,6 @@ class CutList(NamedTuple):
 
     Attributes:
         entity: The entity's name.
-        place: Its element id.
         controls: The names of the control, each time it's used, and then of the one that takes its place.
         still: The element id of the node beside the control, which stays where it is.
         added: The name of the node beside that, which the control adds.
@@ -8797,7 +8899,6 @@ class CutList(NamedTuple):
     """
 
     entity: str
-    place: str
     controls: tuple[str, ...]
     still: str
     added: str
@@ -8808,7 +8909,6 @@ class CutList(NamedTuple):
 
 FIRST_PREVIOUS = CutList(
     "e1",
-    "t-0-150-1",
     ("Show the previous 50 (76–125 of 300)", "Show the previous 50 (26–75 of 300)", "Show the first 25 (1–25)"),
     "t-0-125",
     "c124",
@@ -8818,7 +8918,6 @@ FIRST_PREVIOUS = CutList(
 )
 LATER_PREVIOUS = CutList(
     "f",
-    "t-1-700-0",
     tuple(f"Show the previous 50 ({n - 49}–{n} of 1,250)" for n in (675, 625, 575, 525, 475)),
     "t-1-675",
     "d0674",
@@ -8828,7 +8927,6 @@ LATER_PREVIOUS = CutList(
 )
 FIRST_NEXT = CutList(
     "e1",
-    "t-0-150-1",
     ("Show the next 50 (176–225 of 300)", "Show the next 50 (226–275 of 300)", "Show the remaining 25 (276–300)"),
     "t-0-174",
     "c175",
@@ -8870,7 +8968,7 @@ def test_tree_show_more_of_cut_list(page: Page, broad: LiveServer, cut: CutList,
     assert marked(page)
     scroll_to(page, tree_item(page, cut.to), 300)
     shown = tree_place(page, cut.to_id)
-    assert query_of(page.url)["place"][0] == cut.place
+    assert len(query_of(page.url)["place"]) == 1  # the reader's; `show=` gives the entity's
     page.reload()
     page.wait_for_load_state()
     drawn(page)
