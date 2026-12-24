@@ -8507,9 +8507,16 @@ def test_tree_place_after_reload(page: Page, deep: LiveServer, bars: bool) -> No
         expect_tree_place(page, item, shown)
 
 
-@pytest.mark.parametrize("leave", ["location.reload()", "location.assign('/Free')"], ids=["reload", "back"])
+@pytest.mark.parametrize(
+    "leave",
+    ["location.reload()", "location.assign('/Free')", f"location.assign('{PROPERTY_TREE}')"],
+    ids=["reload", "back", "back-from-tree"],
+)
 def test_tree_place_after_quick_leave(page: Page, trees: LiveServer, leave: str) -> None:
-    """Check that a reload, or leaving and going back, right after a scroll keeps the place, not one before it (S2)."""
+    """Check that a reload, or leaving and going back, right after a scroll keeps the place, not one before it (S2, F7).
+
+    The page left for may be another tree page, which has a place of its own.
+    """
     never_kept(page)
     page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
     item = tree_item(page, "Kid 0310")

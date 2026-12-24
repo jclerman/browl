@@ -405,7 +405,8 @@
   // `history.state` keeps where an item is in the window, so that a reload, or going back to a page the browser hasn't
   // kept, shows the same nodes at the same place, even if rows above it are missing.
   const pageTree = document.querySelector(`.tree-page ${TREE}`);
-  const PLACE = "treePlace"; // its key in `history.state`, and in `sessionStorage` as the page is left
+  const PLACE = "treePlace"; // its key in `history.state`
+  const storageKey = (entry) => `browl.${PLACE}.${entry}`; // in `sessionStorage`, as the page is left, by history entry
   const SETTLED_MS = 200; // after the last scroll, as browsers limit how often an entry may change
   const RETRY_MS = 1000;
   const setting = (name) => Number(pageTree.dataset[name]); // the server's limits (`browl.trees`)
@@ -557,7 +558,7 @@
   // may be that of the entry gone back to already (WebKit).
   function storePlace() {
     try {
-      sessionStorage.setItem(PLACE, JSON.stringify({ entry, ...placeNow().at }));
+      sessionStorage.setItem(storageKey(entry), JSON.stringify({ entry, ...placeNow().at }));
     } catch {
       // Without storage, the place is the one last kept.
     }
@@ -568,14 +569,17 @@
   function takePlace() {
     const again = ["reload", "back_forward"].includes(performance.getEntriesByType("navigation")[0]?.type);
     const kept = again ? history.state?.[PLACE] : null;
+    if (!kept) {
+      return null;
+    }
     let stored = null;
     try {
-      stored = JSON.parse(sessionStorage.getItem(PLACE));
-      sessionStorage.removeItem(PLACE);
+      stored = JSON.parse(sessionStorage.getItem(storageKey(kept.entry)));
+      sessionStorage.removeItem(storageKey(kept.entry));
     } catch {
       // As above
     }
-    return kept && stored?.entry === kept.entry ? stored : kept;
+    return stored ?? kept;
   }
 
   // Put the item kept back where it was in the window, or if it's gone, the nearest node above it.
