@@ -251,7 +251,7 @@ def client(app: FastAPI) -> Iterator[TestClient]:
 
 def fetch(client: TestClient, params: Sequence[tuple[str, str]], path: str = TREE) -> httpx2.Response:
     """Get a tree page, or a fragment of one, with these query parameters, in order and repeated as given."""
-    return client.get(path, params=tuple(params))
+    return client.get(f"{path}?{urllib.parse.urlencode(params)}")  # `params=` would group those repeated
 
 
 def tree(client: TestClient, params: Sequence[tuple[str, str]] = (), path: str = TREE) -> Tree:
