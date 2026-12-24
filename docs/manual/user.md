@@ -335,7 +335,8 @@ elements and in `Link` headers, so a program needn't parse it to find them. JSON
 ## Using the JSON API
 
 Programs can read what the pages show as JSON. The API's docs, at `/_browl/api/v1/docs`, are open to anyone, and
-[Administering browl](admin.md#the-json-api-and-its-tokens) describes its routes. Most of them need an API token:
+[Administering browl](admin.md#the-json-api-and-its-tokens) describes its routes, such as `classes`, which lists every
+class. Most of them need an API token:
 
 1. Ask an admin of the site to add your Google account's email address.
 2. Choose **Sign in** in the navigation bar, and sign in with that account. You return to the page you were on.

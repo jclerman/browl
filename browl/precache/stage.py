@@ -30,6 +30,7 @@ from browl.precache.entities import entities
 from browl.precache.header import header_meta
 from browl.precache.hierarchies import hierarchies
 from browl.precache.keys import build_keys
+from browl.precache.lists import lists
 from browl.precache.members import members
 from browl.precache.names import names
 from browl.precache.owner_map import owner_map
@@ -55,6 +56,7 @@ HOOKS: tuple[Hook, ...] = (
     deprecated,
     names,
     members,
+    lists,
     annotation_values,
     search,
     hierarchies,

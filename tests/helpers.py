@@ -73,11 +73,11 @@ from browl.loading import dataset_name
 from browl.names import curie_prefixes, name_property_iris
 from browl.overview import ReadAxioms
 from browl.pages import templates
-from browl.precache import hierarchies, members, values
+from browl.precache import hierarchies, lists, members, values
 from browl.precache import names as precache_names
 from browl.precache.core import Hook
 from browl.precache.deprecated import mark_deprecated
-from browl.precache.entities import Reserved, fill_hash_prefix, fill_type_count, insert_entities
+from browl.precache.entities import Reserved, fill_hash_prefix, fill_type_count, insert_datatypes, insert_entities
 from browl.precache.keys import build_keys
 from browl.precache.stage import HOOKS, pre_cache
 from browl.precache.usage_table import DERIVED
@@ -991,9 +991,11 @@ def iso(text: str) -> str:
 
 
 def set_names(connection: sqlite3.Connection, names: Mapping[str, tuple[str | None, str | None]]) -> None:
-    """Set IRIs' display names and CURIEs in a derived database's `entity` table."""
+    """Set IRIs' display names and CURIEs in a derived database's `entity` and `datatype` tables."""
     for iri, (display_name, curie) in names.items():
-        connection.execute("UPDATE entity SET display_name = ?, curie = ? WHERE iri = ?", (display_name, curie, iri))
+        for table in ("entity", "datatype"):
+            row = (display_name, curie, iri)
+            connection.execute(f"UPDATE {table} SET display_name = ?, curie = ? WHERE iri = ?", row)
 
 
 def derived_stage(
@@ -1009,6 +1011,7 @@ def derived_stage(
     undeclared: Collection[str] = (),
     curies: bool = False,
     deprecated: Collection[str] = (),
+    datatypes: Sequence[str] = (),
 ) -> StageFunction:
     """Return a load job stage that builds the job's derived database with these entities, and the ontology if given.
 
@@ -1022,7 +1025,8 @@ def derived_stage(
     members hook's types query's rows, (individual IRI, class IRI), from which it fills `member`
     (`browl.precache.members`), always with every named individual under the stand-in. `undeclared` gives the IRIs
     of annotation properties used but not declared (`entity.undeclared`), and `deprecated` the deprecated IRIs
-    (`entity.deprecated`, `browl.precache.deprecated`). With `curies`, the job's prefixes are
+    (`entity.deprecated`, `browl.precache.deprecated`), and `datatypes` the declared datatypes (`datatype`). The entity
+    lists are always filled, as their hook fills them (`browl.precache.lists`). With `curies`, the job's prefixes are
     stored, and the CURIEs `names` doesn't give are set from them, as the names hook does (`browl.precache.names`),
     and their local parts indexed, as the search hook does (`browl.search.fill_local_parts`).
     """
@@ -1035,6 +1039,7 @@ def derived_stage(
         rows = [*([(ontology_iri, EntityType.ONTOLOGY)] if ontology_iri else []), *entities]
         with derived.build(settings.data_dir, meta, build_keys(settings, HOOKS)) as connection:
             insert_entities(rows, mapper, Reserved(), connection, set(undeclared))
+            insert_datatypes(datatypes, connection)
             mark_deprecated(deprecated, connection)
             fill_hash_prefix(connection)
             fill_type_count(connection)
@@ -1047,6 +1052,7 @@ def derived_stage(
             members.create_staging(connection)
             connection.executemany("INSERT INTO member_staging VALUES (?, ?)", types)
             members.fill_staged(connection)
+            lists.fill_lists(connection)
             for group in equivalence_groups:
                 connection.executemany(
                     "INSERT INTO equiv_group (entity, representative) SELECT e.id, r.id FROM entity AS e, entity AS r"

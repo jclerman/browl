@@ -69,6 +69,17 @@ COLUMNS = {
         ("value", "TEXT", 1, 0),
         ("language", "TEXT", 0, 0),
     ],
+    "datatype": [
+        ("id", "INTEGER", 0, 1),
+        ("iri", "TEXT", 1, 0),
+        ("display_name", "TEXT", 0, 0),
+        ("curie", "TEXT", 0, 0),
+        ("deprecated", "INTEGER", 1, 0),
+    ],
+    "list_count": [("kinds", "TEXT", 1, 1), ("deprecated", "INTEGER", 1, 2), ("count", "INTEGER", 1, 0)],
+    "list_field": [("field", "TEXT", 1, 1), ("max_terms", "INTEGER", 1, 0)],
+    "list_index": [("facet", "", 0, 0), ("name", "", 0, 0)],
+    "list_item": [("position", "INTEGER", 0, 1), ("entity", "INTEGER", 0, 0), ("datatype", "INTEGER", 0, 0)],
     "member": [
         ("class", "INTEGER", 1, 1),
         ("position", "INTEGER", 1, 2),
@@ -150,6 +161,7 @@ INDEXES = {
     "entity_iri_type",
     "entity_path",
     "entity_type_curie",
+    "datatype_iri",
     "member_individual",
     "name_value_entity",
     "annotation_value_entity",
@@ -202,7 +214,10 @@ def test_build_creates_schema_and_meta(tmp_path: Path) -> None:
     assert sorted(path.name for path in (tmp_path / DERIVED_DIR).iterdir()) == ["3.sqlite3"]
     connection = connect(tmp_path, 3, KEYS)
     try:
-        query = "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        # Not the shadow tables FTS5 keeps `list_index` in.
+        query = (
+            "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type <> 'shadow' AND name NOT LIKE 'sqlite_%'"
+        )
         tables = [row[0] for row in connection.execute(query)]
         columns = {table: connection.execute(f"PRAGMA table_info({table})").fetchall() for table in tables}
         assert {table: [(n, t, nn, pk) for _, n, t, nn, _, pk in rows] for table, rows in columns.items()} == COLUMNS

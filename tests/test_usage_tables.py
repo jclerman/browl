@@ -24,13 +24,14 @@ import browl.usages
 from browl.enums import UsageSource, UsageTableSource
 from browl.fuseki import UNION_GRAPHS, FusekiClient, SparqlError
 from browl.jobs import JobLock, JobState
+from browl.pager import PageNotFoundError
 from browl.precache.core import DerivedWriter
 from browl.precache.keys import build_keys
 from browl.precache.stage import HOOKS, on_thread
 from browl.precache.usage_table import KINDS, PROPERTY_AXIOM_KINDS, Progress, UsageKind, fill_usage_table
 from browl.rdf import IRI, OWL, RDF, RDFS, Literal
 from browl.settings import Settings
-from browl.usage_tab import PageNotFoundError, UsageGroup, UsageTab, read_usage_tab, sorted_usages
+from browl.usage_tab import UsageGroup, UsageTab, read_usage_tab, sorted_usages
 from browl.usage_tables import (
     TableNotReadyError,
     TableStuckError,

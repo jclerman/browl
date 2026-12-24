@@ -7,7 +7,7 @@ hold what each panel shows; these give the same data in a stable shape. An axiom
 holds axioms names the IRIs they mention once, in its `entities` map.
 
 The API's own fields spell every enumerated value they give or take in lower case, its words joined by dashes, as in
-`object-property` or `sub-class-of`, whatever the pages' own enums store: `EntityType`, `SectionKind`, `Section`,
+`object-property` or `sub-class-of`, whatever the pages' own enums store: `EntityType`, `OWLEntityType`, `Section`,
 `LeftOut` and `AxiomCountKind` are the API's, each member named as its source's (`api_value`). Inside an axiom or an
 annotation, a `browl.owl` node, values keep OWL's spelling: `"type": "SubClassOf"`, `"kind": "Class"`.
 """
@@ -30,6 +30,7 @@ from pydantic import (
 import browl.annotations
 import browl.axioms
 import browl.derived
+import browl.entity_lists
 import browl.enums
 import browl.frames
 import browl.overview
@@ -113,7 +114,7 @@ def api_value[E: StrEnum](enum: type[E], value: StrEnum) -> E:
 class EntityType(Documented, StrEnum):
     """An entity's type (`browl.enums.EntityType`), as the API spells it, a punned IRI's each.
 
-    The same words name the kind of entity an axiom section is for (`SectionKind`), which adds `datatype`.
+    `OWLEntityType` has the same words for OWL's own entity types, with `datatype` and without `ontology`.
     """
 
     ONTOLOGY = "ontology"
@@ -138,8 +139,8 @@ class MatchedBy(Documented, StrEnum):
     IRI = "iri"
 
 
-class SectionKind(Documented, StrEnum):
-    """The kind of entity an axiom section is for (`browl.enums.EntityKind`), as the API spells it.
+class OWLEntityType(Documented, StrEnum):
+    """A type of OWL 2 entity (`browl.enums.EntityKind`), as the API spells it: a listed entity's or an axiom section's.
 
     Not an axiom's entities' kinds (`EntityKind`), which OWL 2 spells, as in `ObjectProperty`: the schema names the two
     apart.
@@ -535,11 +536,14 @@ def annotations_panel(panel: browl.overview.AnnotationsPanel, links: Mapping[IRI
 
 
 class Ontology(Documented, BaseModel):
-    """The served ontology, as its home page shows it (`browl.home.Home`).
+    """The served ontology, as its home page shows it (`browl.home.Home`), and its count of datatypes.
 
     Attributes:
         meta: Its IRIs, title, version info, reasoner and load time.
-        entity_counts: How many entities have each type, the ontology's own left out; a type with none has no key.
+        entity_counts: How many entities have each type; a type with none has no key. An entity of several types counts
+            once for each. Each is the `total` of the type's own list route, such as `classes` or `datatypes`, but for
+            annotation properties: `annotation-properties` also lists those the ontology uses but doesn't declare,
+            which aren't counted here unless they're OWL's built-in ones, such as `rdfs:label`.
         axiom_counts: How many of the ontology's own axioms, without its imports, there are of each kind.
         prefixes: The prefixes the site's CURIEs use, name → namespace, by name: the first
             `browl.home.MAX_PREFIXES` (1,000).
@@ -557,7 +561,7 @@ class Ontology(Documented, BaseModel):
     model_config = ConfigDict(frozen=True)
 
     meta: Annotated[browl.derived.Meta, Described(browl.derived.Meta)]
-    entity_counts: dict[EntityType, PositiveInt]
+    entity_counts: dict[OWLEntityType, PositiveInt]
     axiom_counts: dict[AxiomCountKind, NonNegativeInt]
     prefixes: Annotated[dict[PrefixName, IRI], Field(json_schema_extra=_keyed_by_pattern)]
     prefix_count: NonNegativeInt
@@ -630,7 +634,7 @@ class AxiomSection(Documented, BaseModel):
 
     section: Section
     label: str
-    entity_kind: SectionKind | None
+    entity_kind: OWLEntityType | None
     property: EntityLink | None = None
     axioms: list[owl.AnyAxiom]
     implied_equivalents: list[IRI] = []
@@ -739,7 +743,7 @@ class UsagePage(Page[UsageGroup]):
 
 
 class Individual(LinkedEntity):
-    """A named individual, in a class's Individuals tab or the list of them all.
+    """A named individual, in a class's Individuals tab.
 
     Attributes:
         iri: Its IRI.
@@ -767,6 +771,48 @@ class IndividualTypes(Documented, BaseModel):
     iri: IRI
     types: list[EntityLink]
     more: bool = False
+
+
+class ListedEntity(LinkedEntity):
+    """An entity in a list of the ontology's entities.
+
+    A punned IRI, one with several types, is one entity here: it's listed once, with all its types, in the list of each.
+
+    Attributes:
+        name: Its name, as its page shows it: its display name, else its IRI. At most `browl.pages.MAX_NAME_CHARS`
+            (300) characters: a longer one is cut short, and ends with "…".
+        name_truncated: Whether `name` was cut short. `entity/annotations` gives the whole label, but not for an IRI
+            that's only a datatype, which has no page.
+        href: Its page's root-relative link; None if it's only a datatype, which has no page.
+        curie: Its CURIE; None if no prefix covers it.
+        types: Its types as an OWL entity, all of them, whichever were asked for.
+        undeclared: Whether it's an annotation property the ontology uses but doesn't declare, though OWL 2 DL
+            requires it to; never a built-in one, such as `rdfs:label`.
+    """
+
+    name_truncated: bool
+    curie: str | None
+    types: list[OWLEntityType]
+    undeclared: bool = False
+
+
+class ListedIndividual(ListedEntity):
+    """A named individual in a list of the ontology's entities, whichever types were asked for.
+
+    So is a punned IRI that's a named individual among its types.
+
+    Attributes:
+        class_types: The first `browl.individuals.MAX_MEMBER_TYPES` (5), by name, of the named classes it's directly an
+            instance of; empty if there are none.
+        more_class_types: How many more such classes there are; `individual/types` gives them all.
+    """
+
+    class_types: list[EntityLink]
+    more_class_types: NonNegativeInt
+
+
+type AnyListedEntity = ListedIndividual | ListedEntity
+"""An entity in a list, as its own model: only a named individual has class types."""
 
 
 class PropertyRef(Documented, BaseModel):
@@ -867,7 +913,7 @@ def _section(group: AxiomGroup, links: Mapping[IRI, EntityLink]) -> AxiomSection
     return AxiomSection(
         section=api_value(Section, group.section),
         label=group.label,
-        entity_kind=None if group.kind is None else api_value(SectionKind, group.kind),
+        entity_kind=None if group.kind is None else api_value(OWLEntityType, group.kind),
         property=None if group.property is None else _link(group.property.iri, links),
         axioms=list(axioms),
         implied_equivalents=implied,
@@ -899,6 +945,40 @@ def hierarchy_node(node: TreeNode) -> HierarchyNode:
         undeclared=node.undeclared,
         undeclared_equivalents=[link.iri for link in node.equivalents if link.iri in node.undeclared_equivalents],
     )
+
+
+def _listed_entity(entity: browl.entity_lists.EntityRow, links: Mapping[IRI, EntityLink]) -> AnyListedEntity:
+    """Return a listed entity as the API gives it: a `ListedIndividual` if it's a named individual."""
+    types = [api_value(OWLEntityType, kind) for kind in entity.kinds]
+    if isinstance(entity, browl.entity_lists.IndividualRow):
+        return ListedIndividual(
+            iri=entity.iri,
+            name=entity.name,
+            name_truncated=entity.name_truncated,
+            href=entity.href,
+            deprecated=entity.deprecated,
+            curie=entity.curie,
+            types=types,
+            undeclared=entity.undeclared,
+            class_types=linked(entity.class_types.iris, links),
+            more_class_types=entity.class_types.more,
+        )
+    return ListedEntity(
+        iri=entity.iri,
+        name=entity.name,
+        name_truncated=entity.name_truncated,
+        href=entity.href,
+        deprecated=entity.deprecated,
+        curie=entity.curie,
+        types=types,
+        undeclared=entity.undeclared,
+    )
+
+
+def entity_list_page(found: browl.entity_lists.ListPage, page: int, page_size: int) -> Page[AnyListedEntity]:
+    """Return a page of an entity list, by its number and size, as the API gives it."""
+    items = [_listed_entity(entity, found.links) for entity in found.entities]
+    return Page[AnyListedEntity](page=page, page_size=page_size, total=found.total, items=items)
 
 
 def linked(iris: Iterable[IRI], links: Mapping[IRI, EntityLink]) -> list[EntityLink]:

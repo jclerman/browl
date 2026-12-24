@@ -10,7 +10,7 @@ from pydantic import HttpUrl
 from browl.derived import SCHEMA, TYPE_LABELS, create_indexes
 from browl.enums import EntityType
 from browl.links import EntityLink, read_entity_links
-from browl.pages import MAX_NAME_CHARS, templates
+from browl.pages import MAX_NAME_CHARS, cut_name, templates
 from browl.precache.deprecated import mark_deprecated
 from browl.precache.entities import Reserved, insert_entities
 from browl.rdf import IRI
@@ -69,6 +69,15 @@ def test_read_entity_links_root_and_prefix(connection: sqlite3.Connection) -> No
     """Check that links include the app's root path and the given reserved prefix."""
     links = read_entity_links(connection, [IRI("http://example.org/a"), IRI("http://other.org/c")], "_r", "/root")
     assert [link.href for link in links.values()] == ["/root/a", "/root/_r/iri?iri=http%3A%2F%2Fother.org%2Fc"]
+
+
+@pytest.mark.parametrize("character", ["a", "é", "\U0001f600", "\0"])
+@pytest.mark.parametrize("length", [1, MAX_NAME_CHARS, MAX_NAME_CHARS + 1, MAX_NAME_CHARS + 2])
+def test_read_entity_links_long(connection: sqlite3.Connection, character: str, length: int) -> None:
+    """Check that a name, cut as it's read, is shown as the whole name would be."""
+    iri = IRI("http://example.org/a")
+    set_names(connection, {iri: (name := character * length, None)})
+    assert read_entity_links(connection, [iri], "_browl", "")[iri].name == cut_name(name)
 
 
 def test_read_entity_links_many(connection: sqlite3.Connection) -> None:

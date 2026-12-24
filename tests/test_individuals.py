@@ -220,7 +220,10 @@ def test_tab_paging(client: TestClient) -> None:
 
 
 def test_page_reads_bounded(client: TestClient, app: FastAPI) -> None:
-    """Check that a page reads its lines' types in one statement, at most one type past a line's for each."""
+    """Check that a page reads its lines' types in two statements, for the counts and the types.
+
+    At most one type past a line's is read for each.
+    """
     statements: list[str] = []
     with closing(connect(app.state.settings, 1)) as connection:
         (t0,) = connection.execute("SELECT id FROM entity WHERE iri = ? AND type = 'class'", (MANY[0],)).fetchone()
@@ -229,7 +232,7 @@ def test_page_reads_bounded(client: TestClient, app: FastAPI) -> None:
         read_member_page(connection, t0, 1, "_browl", "/")
         connection.set_trace_callback(None)
         reads = [statement for statement in statements if "FROM member" in statement]
-        assert len(reads) == 6  # the count, the lines, then their types, for each page
+        assert len(reads) == 8  # the count, the lines, then their types' counts and types, for each page
         assert len(connection.execute(reads[-1]).fetchall()) == MAX_MEMBER_TYPES + 1
 
 

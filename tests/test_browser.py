@@ -56,13 +56,14 @@ from browl.jobs import JobContext, JobState, StageFunction
 from browl.jobtypes import ImportResult, StageError
 from browl.links import EntityLink
 from browl.overview import ReadAxioms
+from browl.pager import PageNotFoundError
 from browl.precache.usage_table import Progress
 from browl.rdf import IRI, RDFS, XSD
 from browl.rdf import RDF as RDF_NS
 from browl.search_page import PAGE_SIZE
 from browl.trees import MAX_ADDRESS_CHARS, MAX_OPEN
 from browl.upload import UploadError
-from browl.usage_tab import PageNotFoundError, UsageGroup, UsageTab
+from browl.usage_tab import UsageGroup, UsageTab
 from tests.conftest import DATA, Build
 from tests.helpers import (
     AUTH_ON,

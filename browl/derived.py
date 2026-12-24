@@ -42,10 +42,14 @@ BUILD_THREADS = 4
 ALL_INDIVIDUALS = 0
 """The stand-in class id under which `member` lists every named individual, for the list page; no entity has it."""
 
+LIST_SEPARATOR = "X"
+"""What separates the pieces of a name in `list_index` (`browl.list_index`): an upper-case letter, as a normalized name
+(`browl.names.normalize`) has none."""
+
 _SUFFIX = ".sqlite3"
 _TEMP_SUFFIX = ".tmp"
 
-SCHEMA = """
+SCHEMA = f"""
 CREATE TABLE meta (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     generation INTEGER NOT NULL,
@@ -71,6 +75,37 @@ CREATE TABLE entity (
     undeclared INTEGER NOT NULL DEFAULT 0,
     deprecated INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE datatype (
+    id INTEGER PRIMARY KEY,
+    iri TEXT NOT NULL,
+    display_name TEXT,
+    curie TEXT,
+    deprecated INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE list_item (
+    position INTEGER PRIMARY KEY,
+    entity INTEGER,
+    datatype INTEGER,
+    CHECK (entity IS NOT NULL OR datatype IS NOT NULL)
+);
+CREATE VIRTUAL TABLE list_index USING fts5 (
+    facet,
+    name,
+    content = '',
+    columnsize = 0,
+    prefix = '1',
+    tokenize = "unicode61 remove_diacritics 0 categories 'L* M* N* P* S* Z* C*' separators '{LIST_SEPARATOR}'"
+);
+CREATE TABLE list_count (
+    kinds TEXT NOT NULL,
+    deprecated INTEGER NOT NULL,
+    count INTEGER NOT NULL,
+    PRIMARY KEY (kinds, deprecated)
+) WITHOUT ROWID;
+CREATE TABLE list_field (
+    field TEXT PRIMARY KEY,
+    max_terms INTEGER NOT NULL
+) WITHOUT ROWID;
 CREATE TABLE member (
     class INTEGER NOT NULL,
     position INTEGER NOT NULL,
@@ -204,8 +239,9 @@ CREATE TABLE axiom_count (
 ) WITHOUT ROWID;
 """
 """The tables (§2.5). Entities are referred to by `entity.id`, a dense integer (e.g. for descendant bitmaps); an IRI
-declared with several types (punning) has a row for each. The `build_key` table and its columns, and `meta.generation`,
-must keep their names, since `connect` reads them from a file built by any browl."""
+declared with several types (punning) has a row for each. Datatypes have no pages, so they're apart, in `datatype`. The
+`build_key` table and its columns, and `meta.generation`, must keep their names, since `connect` reads them from a file
+built by any browl."""
 
 INDEXES: dict[str, tuple[str, ...]] = {
     "entity": (
@@ -216,6 +252,7 @@ INDEXES: dict[str, tuple[str, ...]] = {
     # the CURIEs, after `entity`'s other indexes: on NCBITaxon, setting them with the index in place took 13 s longer
     # than building it afterwards (research/P-52).
     "entity.curie": ("CREATE INDEX IF NOT EXISTS entity_type_curie ON entity (type, curie)",),
+    "datatype": ("CREATE UNIQUE INDEX IF NOT EXISTS datatype_iri ON datatype (iri)",),
     # An individual's types, in name order (`type_index`), for the members' lines (`browl.individuals`).
     "member": ("CREATE INDEX IF NOT EXISTS member_individual ON member (individual, type_index)",),
     "name_value": ("CREATE INDEX IF NOT EXISTS name_value_entity ON name_value (entity)",),

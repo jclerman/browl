@@ -167,6 +167,27 @@ subject's axioms that use the entity, with how many usages it has. Search (`/_br
 matches unless asked for `match=all`, and says which property each result matched through, or that it matched by its
 CURIE or IRI (`matched_by`).
 
+To list entities rather than search for the best matches, use `/_browl/api/v1/entities`, or the route for one type:
+`classes`, `object-properties`, `data-properties`, `annotation-properties`, `datatypes` or `individuals`. They're in
+name order, up to 1,000 to a page (`page_size`, 100 if left out), and `total` is always the exact number in the whole
+list. All of these are optional:
+
+- `type` lists only that type, as in `type=class`; repeat it for several. Only `entities` takes it.
+- `q` lists only entities whose name, or a word in it, starts with the text, ignoring case and accents.
+- `deprecated=false` leaves out the deprecated entities, and `deprecated=true` lists only those.
+
+So `/_browl/api/v1/classes?q=heart&deprecated=false&page=2` is the second page of the classes that aren't deprecated
+and have a word that starts with "heart". An entity with several types is listed once, with all of them. A named
+individual also has the first few classes it's an instance of (`class_types`), and how many more there are
+(`more_class_types`). A datatype has no page, so its `href` is null unless its IRI has one as another type.
+
+The datatypes listed, and counted in `entity_counts` (below), are those declared in the ontology as browl serves it. A
+reasoning run, or an upload in functional syntax (OFN), also declares those the ontology only uses, such as `xsd:date`.
+
+To learn only how many there are of each type, read `entity_counts` in `/_browl/api/v1/ontology`, which needs no token.
+It has no entry for a type with none. It leaves out annotation properties that the ontology uses but doesn't declare,
+other than OWL's built-in ones, such as `rdfs:label`; `annotation-properties` lists and counts them all.
+
 ![The JSON API's docs: its title and description, the Authorize button, the download routes for a version of the ontology, plain or gzipped, and for an entity's RDF, the public routes info and ontology, then the Ontology routes, with the entity route open to show its iri parameter and a Try it out button](screenshots/api-docs.png)
 
 `info` (browl's version), `ontology` (the home page's data, with the ontology's downloads) and the docs are public, as

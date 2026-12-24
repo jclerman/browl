@@ -37,7 +37,7 @@ from browl.links import LOOKUP_BATCH, EntityLink, read_entity_links, read_page_l
 from browl.names import sort_name
 from browl.owlapi import FragmentError
 from browl.page_cache import not_cached
-from browl.pager import page_count
+from browl.pager import PageNotFoundError, page_count
 from browl.pages import link_root, read_derived
 from browl.precache.core import PREFIXES, logged_iri, sparql_file
 from browl.precache.owner_map import is_mapped
@@ -94,10 +94,6 @@ _NO_ROOTS = "VALUES ?root { }"
 _NO_AXIOMS = "VALUES ?axiom { }"
 _NO_ANNOTATED = "VALUES (?subject ?predicate ?object ?digest) { }"
 _NO_IRIS = "VALUES ?iri { }"
-
-
-class PageNotFoundError(LookupError):
-    """A page of the tab past its last, which gets a 404."""
 
 
 class UsageGroup(BaseModel):

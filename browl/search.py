@@ -20,7 +20,7 @@ from pydantic.dataclasses import dataclass as validated_dataclass
 
 from browl.derived import DerivedReader
 from browl.enums import EntityType, SearchMatchedBy
-from browl.names import LAST_CHAR, language_ranks, normalize
+from browl.names import LAST_CHAR, language_ranks, normalize, word_starts
 from browl.rdf import IRI
 
 if TYPE_CHECKING:
@@ -53,7 +53,7 @@ KEY_CHARS = 256
 length up to this, at most, however long its values are; longer values rank among themselves by these characters."""
 
 
-def _encodable(text: str) -> str:
+def encodable(text: str) -> str:
     """Return the text if it encodes as UTF-8; it doesn't if it has a lone surrogate, which a JSON string can carry.
 
     Raises:
@@ -95,7 +95,7 @@ class SearchQuery:
             only as many as it returns. Counting reads every result up to it.
     """
 
-    text: Annotated[str, Field(max_length=MAX_QUERY_CHARS), AfterValidator(_encodable)]
+    text: Annotated[str, Field(max_length=MAX_QUERY_CHARS), AfterValidator(encodable)]
     types: frozenset[EntityType] | None = None
     properties: frozenset[str] | None = None
     order: tuple[str, ...] = ()
@@ -279,27 +279,6 @@ class SqliteSearch(SearchBackend):
 
 BACKEND: type[SearchBackend] = SqliteSearch
 """The search engine in use, whose `index` pre-caching calls."""
-
-
-def word_starts(normalized: str) -> list[int]:
-    """Return where a normalized value's later words start: each alphanumeric character after one that isn't (§2.6).
-
-    Alphanumeric is `str.isalnum`, Unicode's letters and numbers, so a change between letters and digits isn't a word
-    start. The value's own start isn't listed, as its row for the whole value covers it.
-
-    Examples:
-        >>> word_starts("t-cell")
-        [2]
-        >>> word_starts("1,3-dimethylbutane")
-        [2, 4]
-        >>> word_starts("h2o")
-        []
-    """
-    return [
-        index
-        for index in range(1, len(normalized))
-        if normalized[index].isalnum() and not normalized[index - 1].isalnum()
-    ]
 
 
 def fill_index(connection: sqlite3.Connection, ranking: Sequence[str]) -> None:

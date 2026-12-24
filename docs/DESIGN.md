@@ -97,7 +97,7 @@ User's. Each one is marked **v1** or **Later**.
 | **U-39** · Where a reasoner ran, inferred parents and axioms are marked as inferred, on entity pages, in the Usage tab and in the trees. | Later |
 | **U-40** · An inferred parent or axiom has a "Why?" link that shows its explanation: the asserted axioms that entail it, in Manchester syntax. | Later |
 | **U-41** · Each class page can list similar classes, ranked by similarity computed from the ontology's structure (graph embeddings of its axioms and hierarchies), at least as an option alongside any similarity from label text. | Later |
-| **U-42** · The main content of the pages is also available as JSON from a read-only API: an entity's header, annotations, logical axioms, direct parents and children, and Usage, plus search and the ontology's metadata. It returns the same data the pages show, from the same functions (see [2.13](#213-url-space-for-the-services-own-pages)). | v1 |
+| **U-42** · The main content of the pages is also available as JSON from a read-only API: an entity's header, annotations, logical axioms, direct parents and children, and Usage, plus search and the ontology's metadata. It returns the same data the pages show, from the same functions (see [2.13](#213-url-space-for-the-services-own-pages)). It also lists every entity, or those of one or more types, by name, to the end, optionally only those whose name has a word that starts with some text, or by deprecation, with the exact number in the list; no page shows these lists. _(P-60)_ | v1 |
 | **U-59** · An API user can call every read-only route of the API (U-42), but no admin route. They sign in with Google, and create and revoke their own API tokens, which are read-only. _(P-72)_ | v1 |
 | **U-56** · The hierarchy trees and the hierarchy column can hide deprecated entities (U-46), at a visitor's choice. _(P-39 left it Later)_ | Later |
 | **U-57** · Search can be filtered by deprecation (U-46): only current entities, or only deprecated ones. The search index holds the flag in its keys (2.6, rule 8), so the filter needs no join. _(P-39's review)_ | Later |
@@ -1061,6 +1061,8 @@ are documented in [`SCHEMA.md`](SCHEMA.md):
 | `root` | Each hierarchy's roots, which the tree pages start from (P-18) | `edge`, in Python: found on demand, they'd take a scan of `counts` and a lookup in `edge` per node, 1–2 s on NCBITaxon |
 | `usage_root`, `usage_ref`, `usage_blank` | The blank-node owner map (P-27): each blank-node root that's a usage, with its kind, owner, predicate and store label; the entities each is a usage of; per entity, its triples with a blank subject | One bulk query over the blank nodes, found by their types and predicates (`owner-map.rq`, `browl.precache.owner_map`): 5–7 s on Uberon and HPO; on NCBITaxon 26 s, 2.69 M rows ([S-7 findings](../research/S-7/README.md)). The whole hook takes 9 s on Uberon, and 34–49 s on NCBITaxon, where it grows the process by 0.33 GB; NCBITaxon's tables are 78 MiB (P-27a) |
 | `hash_prefix` | Distinct URL paths that have hash entities under them | `entity` |
+| `datatype` _(P-60)_ | Every declared datatype: its IRI, display name, CURIE and deprecation, as `entity` holds them. Apart from `entity`, which holds what has a page, until datatypes do (U-52) | The entity-list query, then the hooks that name and mark `entity` |
+| `list_item`, `list_index`, `list_count`, `list_field` _(P-60)_ | The entity lists of the JSON API ([2.13](#213-url-space-for-the-services-own-pages)): `list_item` numbers every IRI of an entity or datatype once, however many types it has, by case-folded display name, then IRI; `list_index` is an FTS5 index over them, below; `list_count` counts them by their set of types and deprecation, for exact totals; `list_field` has the most terms in any name, which limits a search | `entity` and `datatype`, once named: 29 s on NCBITaxon and 168 MiB (39 for `list_item`, 130 for `list_index`), on a derived database of 1,037 MiB (P-48's); see Entity lists, below |
 | `type_count` | How many entities have each type, for the home page (U-1); a punned IRI counts once per type. Undeclared annotation properties other than built-ins aren't counted; used built-ins are (U-55) | `entity`, by one `GROUP BY` at the end of the entities hook (P-17): counted per view, it'd scan NCBITaxon's 3 M rows |
 | `axiom_count` | How many of the ontology's own axioms there are of each kind: logical, declaration, annotation, datatype definition, for the home page (U-1) | Four aggregate queries on the default graph, and the properties' kinds from `entity` (`browl.precache.axiom_counts`, P-17; [2.8](#28-entity-pages), The axiom count): 15 s on NCBITaxon |
 | `prefix` | CURIE prefix → namespace | The built-in ones, overridden by the ontology file's own, overridden by `EXTRA_PREFIXES` ([2.7](#27-display-names)) |
@@ -1351,6 +1353,47 @@ and it reaches each sub-property once, through cycles too. _(P-11)_
 descendant counts are precomputed (above). If a later feature needs to list or count descendants on demand, the fallback
 is to load the subclass closure as plain triples: 7–21 ms per query, but for NCBITaxon 59 M extra triples and about 12
 more minutes of loading ([S-4 findings](../research/S-4/README.md)).
+
+**Entity lists** _(P-60)_. A list is of every entity, or those of some types, deprecated or not, and optionally those
+whose name, or a later word in it, starts with some text (`q`); always in name order. A B-tree index gives either the
+matches of a prefix or name order, not both: in name order a rare prefix's matches are far apart, and a common prefix's
+must all be sorted. `list_index` gives both, as FTS5 keeps each term's rows by rowid, and a row's rowid is its IRI's
+place in name order (`list_item.position`). The query for any list is built by `browl.list_index.match`:
+
+- **Types and deprecation** are terms too, one per type and deprecation in the `facet` column, so a filter is an
+  intersection of sorted rows, not a check of each match.
+- **A name's terms** aren't FTS5's words but browl's (2.6): the normalized name is cut before each word, so a term is a
+  word and whatever follows it up to the next, and nothing is dropped. Text that starts where a word does is then cut
+  where the name is, so it matches if its terms are a phrase of the name's, the last as a prefix. That's exactly what
+  "starts with" means, so matches needn't be checked. The names are cut with a separator that no normalized name
+  has (`LIST_SEPARATOR`), and the tokenizer takes every other character as part of a term.
+- **The index holds no text** (`content=''`), as the names are in `entity`. It also indexes one-letter prefixes
+  (`prefix='1'`, 56 MiB of it on NCBITaxon), as `s` would otherwise merge the rows of every word that starts with it: a
+  first page went from 106 ms to 0.1. The slowest are then two or three letters, whose words are merged: 57 ms for `sp`,
+  which 1.4 of 3.0 M names have. Indexing two-letter prefixes too would add 50 MiB for no better a worst case (`sp.`).
+- **Text with more terms than any name has** (`list_field.max_terms`) can't match, so it isn't searched for: the list is
+  empty. That limits the cost of a search, which reads each term's rows. On NCBITaxon, whose longest name has 25, 25
+  words `sp.` take 0.75 s, and 50, which fit in `q`'s 200 characters (`MAX_LIST_QUERY_CHARS`), took 2.8 s without the
+  limit.
+- **An IRI is one item**, with all its types, wherever it's listed, so a punned IRI never repeats in a list.
+- **A page is an offset into the matches**, which FTS5 skips one by one, from whichever end is nearer, and the total is
+  `list_count`'s, or with `q`, a count of the matches. Both read only the index, but the count reads all of it that
+  matches, and the middle page's offset half, so that page costs the most. On NCBITaxon's 3,025,030 classes, 100 to a
+  page, with its total (on an M3 Mac; the best of 3 calls of `read_list_page`, counting the matches each time):
+
+  | `q` | Matches | First page | Middle page | Last page |
+  | --- | --- | --- | --- | --- |
+  | none | 3,025,030 | 1 ms | 34 ms | 0.4 ms |
+  | `s` | 1,702,149 | 95 ms | 148 ms | 100 ms |
+  | `sp` | 1,418,312 | 187 ms | 221 ms | 193 ms |
+  | `homo` | 1,187 | 3 ms | 3 ms | 3 ms |
+
+  With no filter by type or deprecation, `sp` takes 129, 139 and 132 ms, as its query leaves the types out. The count of
+  a search's matches is cached (`browl.entity_lists.match_count`), keyed to the load
+  as whole-ontology statistics are (above), so a search's other pages don't count them again.
+
+  Paging from where the last page ended (a cursor) would make every page cost what the first does, but a client
+  couldn't go to any page or ask for several at once, and counting `sp`'s matches takes 128 ms of its 193 anyway.
 
 ### 2.6 Search
 
@@ -3362,7 +3405,11 @@ JSON, scripts or unquoted attributes.
   render each with one macro (`entity_link` in `templates/links.html`), so every mention looks and behaves the same
   (U-4, U-6). An entity whose URL other IRIs share links to its fallback URL, not to the disambiguation page; an IRI
   with no page is shown as text. _(P-14c)_
-- Names in links, headings, page titles and the navigation bar are cut to 100 characters (`MAX_NAME_CHARS`). _(P-14c)_
+- Names in links, headings, page titles and the navigation bar are cut to 300 characters (`MAX_NAME_CHARS`), about
+  twice the longest seen in a real ontology (153, in NCBITaxon), and so are the JSON API's names; an entity list's item
+  says if its own was (`name_truncated`). Links and the lists cut names as they read them (`browl.pages.name_sql`), as
+  1,000 names of 200,000 characters read whole took over 300 MiB; the index and the order of names are of whole names.
+  _(P-14c, P-60)_
 - Page titles are the page's name, then the ontology's title: `Heart · Foo Ontology`. Without a title, they end with
   `browl` rather than the ontology's IRI, which a tab would mostly cut off; the home page's ends with `browl` too, as
   its name is already the ontology's. A title can't hold `<bdi>`, so its names are isolated with U+2068 … U+2069
@@ -3783,18 +3830,19 @@ Pages link to the service's own routes by root-relative paths, never by URLs bui
 `Host`, which a proxy may change and a client may forge (P-5).
 
 **JSON API** (U-42, P-33). Read-only routes under `api/v1/` that return, as JSON, the same data the HTML pages show,
-from the same functions ([2.8](#28-entity-pages), "Panel data apart from its HTML"), and admin-only routes:
-`api/v1/users` and `api/v1/users/tokens` manage users and their tokens (P-73, below), `GET api/v1/caches` reports the
-in-process caches' statistics, and `DELETE api/v1/caches` clears the page cache and P-35's failure record (2.10). Each
-takes an admin's session, refused from another site's page (`Sec-Fetch-Site`) like the other admin POSTs (2.11), or a
-read/write API token, which only an admin can have (`browl.api_tokens.require_admin_access`). An entity is named by its
-IRI in the query string, as in `iri?iri=…`, so hash IRIs and IRIs that share a URL need no special handling. The version
-in the path leaves room for incompatible changes, such as relation trees (U-38) changing what parents and children mean.
+from the same functions ([2.8](#28-entity-pages), "Panel data apart from its HTML"), but for the entity lists (P-60,
+below), which no page shows; and admin-only routes: `api/v1/users` and `api/v1/users/tokens` manage users and their
+tokens (P-73, below), `GET api/v1/caches` reports the in-process caches' statistics, and `DELETE api/v1/caches` clears
+the page cache and P-35's failure record (2.10). Each takes an admin's session, refused from another site's page
+(`Sec-Fetch-Site`) like the other admin POSTs (2.11), or a read/write API token, which only an admin can have
+(`browl.api_tokens.require_admin_access`). An entity is named by its IRI in the query string, as in `iri?iri=…`, so hash
+IRIs and IRIs that share a URL need no special handling. The version in the path leaves room for incompatible changes,
+such as relation trees (U-38) changing what parents and children mean.
 
 | Path | Returns | Access |
 | --- | --- | --- |
 | `api/v1/info` | browl's name and version (`browl.__version__`) | Public |
-| `api/v1/ontology` | The home page's metadata (U-1), with the versions to download and their links (U-37) | Public |
+| `api/v1/ontology` | The home page's metadata (U-1), with the versions to download and their links (U-37); its `entity_counts` count the datatypes too (P-60) | Public |
 | `api/v1/docs`, `api/v1/openapi.json` | Swagger UI and the OpenAPI schema of the `api/v1/` routes only | Public |
 | `api/v1/entity?iri=…` | The page header: IRI, CURIE, display name, entity types, equivalent entities | API |
 | `api/v1/entity/annotations?iri=…` | The annotations panel, grouped by property, with axiom annotations (P-49) | API |
@@ -3805,7 +3853,8 @@ in the path leaves room for incompatible changes, such as relation trees (U-38) 
 | `api/v1/entity/usage?iri=…` | One page of the Usage tab (U-26) | API |
 | `api/v1/class/individuals?iri=…` | One page of a class's Individuals tab (U-18) | API |
 | `api/v1/individual/types?iri=…` | An individual's direct named types, as its hierarchy column reads them (P-47) | API |
-| `api/v1/individuals` | One page of the list of individuals; an empty page if there are none | API |
+| `api/v1/entities` | One page of the list of every entity, or with `type=`, `q=` and `deprecated=`, of some of them (P-60), below | API |
+| `api/v1/classes`, `api/v1/object-properties`, `api/v1/data-properties`, `api/v1/annotation-properties`, `api/v1/datatypes`, `api/v1/individuals` | The same as `api/v1/entities`, with the type fixed (P-60) | API |
 | `api/v1/search?q=…` | One page of search results (U-10), below | API |
 | `GET api/v1/users` | The users who aren't admins, by email address (P-73) | Admin |
 | `POST api/v1/users` | The user added (201), from the body's `email` | Admin |
@@ -3829,12 +3878,37 @@ Settled in P-33:
   request, and, for relation trees, where an edge came from (`SubClassOf(P some D)` or an equivalence definition), an
   optional field the models can gain without breaking.
 - **Paging.** Paged routes take a 1-based `page=` and `page_size=`, which defaults to the HTML page's size (Usage's
-  apart) and may not exceed a per-route maximum (400 if it does, not a smaller page): children and roots 500
-  (`CHILD_PAGE`), up to 1,000; Usage 25 subjects (`USAGE_PAGE`), up to 100; individuals 50 (`PAGE_MEMBERS`), up to 500;
-  search 50, up to 100 (search's `MAX_LIMIT`). Every page has one envelope: `page`, `page_size`, `total`, `total_exact`
-  and `items`. `total_exact` is false where the count stops early: search counts at most `MAX_COUNT` results and pages
-  no deeper than `MAX_OFFSET`. Responses aren't cached: each page is one indexed SQLite read, or a range of the usage
-  table, but for Usage of a heavily used entity while that table is built, which is brief (measure later if it matters).
+  apart, and the entity lists', which have no page) and may not exceed a per-route maximum (400 if it does, not a
+  smaller page): children and roots 500 (`CHILD_PAGE`), up to 1,000; Usage 25 subjects (`USAGE_PAGE`), up to 100; a
+  class's individuals 50 (`PAGE_MEMBERS`), up to 500; the entity lists 100 (`LIST_PAGE`), up to 1,000; search 50, up to
+  100 (search's `MAX_LIMIT`). Every page has one envelope: `page`, `page_size`, `total`, `total_exact` and `items`.
+  `total_exact` is false where the count stops early: search counts at most `MAX_COUNT` results and pages no deeper than
+  `MAX_OFFSET`. Responses aren't cached: each page is a few indexed SQLite reads; an entity list's skips the matches
+  before it (2.5, Entity lists). The exception is Usage of a heavily used entity while the usage table is built, which
+  is brief (measure later if it matters).
+- **Entity lists** _(P-60)_, from `list_index` ([2.5](#25-derived-data-pre-caching), Entity lists). A list isn't a
+  search: it's in name order, then by IRI, not ranked, and pages to the end.
+  - **Parameters.** `type=` (repeated; all types if none), which a type's own route fixes and so doesn't take; `q=`,
+    which keeps the entities whose name, or a later word in it, starts with the text, normalized as search normalizes it
+    (2.6); `deprecated=true|false`, either if left out; `page=` and `page_size=`. Any other parameter is refused (400),
+    not ignored, as a misspelled filter would list everything. So is a `q` that's blank once normalized.
+  - **The total is always exact,** whatever the filters, and is read with the page.
+  - **An item** has the entity's IRI, name, `href`, CURIE, types, and whether it's deprecated or undeclared (U-55). An
+    IRI of several types is one item, with all of them, in the list of each. Only a named individual, on whichever route
+    lists it, also has `class_types`, its first `MAX_MEMBER_TYPES` (5) named classes, and `more_class_types`, how many
+    more it has: other entities' items don't have the fields, rather than nulls (`ListedIndividual`, `ListedEntity`).
+  - **Listed** are the declared entities, datatypes too, and the annotation properties used without a declaration. A
+    datatype has no page (U-52), so its `href` is null unless its IRI has one as another type.
+  - **Datatypes are those declared in the ontology as served,** here and in `entity_counts`. ROBOT's output declares
+    every datatype used, such as `xsd:date`, so after a reasoning run, or an OFN upload, those are listed and counted
+    too.
+  - **`entity_counts`** of the `ontology` route gives each type's total without listing anything. The datatypes' count,
+    which the home page leaves out, is `list_total`'s, as `datatypes`' total is; the others are the home page's, from
+    `type_count`. They equal their routes' totals but for annotation properties: `annotation-properties` lists and
+    counts the undeclared ones too, which `entity_counts` leaves out, but for the used built-ins (U-55). A type with none
+    has no key.
+  - `individuals` was a list of its own until P-60, with the class types in `types` and `more_types`, as
+    `class/individuals` still has them.
 - **Axioms.** An axiom is `browl.owl`'s own node for its kind (`SubClassOf`, `DisjointClasses`, …), served as
   `browl.owl.AnyAxiom`, a union discriminated by `type`, so the OpenAPI schema documents each kind and every
   expression within it. Each carries its structure (its roles, such as `sub` and `super`, as nested expression trees),
@@ -4115,6 +4189,7 @@ go into this document.
 | P-46 | Prose search: an FTS5 index of the prose properties' values, ranked by BM25, searched when chosen; the results page shows its hits apart from name matches, with the matched words marked (2.6, Proposed) | U-50 | P-42 | To do | [#140](https://github.com/jclerman/browl/issues/140) |
 | P-52 | Search by CURIE or IRI: an exact one finds its entity first, a partial CURIE completes; submitting one that names one entity opens its page; an index on `entity.curie` (shared with P-40), measured on NCBITaxon against N-2 (2.6; [P-52 findings](../research/P-52/README.md)) | U-21 | P-11, P-19, P-20 | Done | [#244](https://github.com/jclerman/browl/issues/244) |
 | P-33 | JSON API over the pages' data: routes under `api/v1/` returning the models the pages render, and API tokens (2.8, 2.11, 2.13) | U-42 | P-16, P-17, P-18, P-19, P-27, P-38, P-47, P-48, P-49 | Done | [#76](https://github.com/jclerman/browl/issues/76) |
+| P-60 | List entities through the JSON API, all or by type, by name to the end, with an optional text that a word of the name starts with, a deprecation filter and exact totals; a route for each OWL entity type, declared datatypes among them; an FTS5 index of the entities in name order (2.5, 2.13) | U-42 | P-33, P-39, P-41, P-48, P-51 | Done | [#287](https://github.com/jclerman/browl/issues/287) |
 | P-21 | Page cache keyed by generation | O-10, N-3 | P-16 | Done | [#40](https://github.com/jclerman/browl/issues/40) |
 | P-22 | Google sign-in, admin-route protection, dev no-auth mode (cancelling a job: P-36) | A-1, O-6, O-7 | P-6 | Done | [#17](https://github.com/jclerman/browl/issues/17) |
 | P-23 | Admin list management page and persistence | A-7 | P-22 | Done | [#19](https://github.com/jclerman/browl/issues/19) |

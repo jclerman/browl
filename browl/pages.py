@@ -82,8 +82,9 @@ RETRY_AFTER_S = 10
 """How soon a client should retry while a load runs: the loading page's `Retry-After` and its refresh interval."""
 
 
-MAX_NAME_CHARS = 100
-"""The longest name pages show; a longer one is cut short (`cut_name`, DESIGN.md §2.9)."""
+MAX_NAME_CHARS = 300
+"""The longest name pages and the JSON API give; a longer one is cut short (`cut_name`, DESIGN.md §2.9). It's about
+twice the longest seen in a real ontology: 153, in NCBITaxon."""
 
 MAX_IRI_CHARS = 200
 """The longest IRI a page shows as text; a longer one is cut short (`cut_text`, DESIGN.md §2.8), and isn't a link to
@@ -194,6 +195,14 @@ def cut_text(text: str, limit: int) -> str:
 def cut_name(name: str) -> str:
     """Return a name cut to `MAX_NAME_CHARS`, ending with `…` if it was longer: labels can be huge (DESIGN.md §2.9)."""
     return cut_text(name, MAX_NAME_CHARS)
+
+
+def name_sql(column: str) -> str:
+    """Return SQL for a column of names, each read only as far as `cut_name` needs: one character past its limit.
+
+    `cut_name` gives the same for it as for the whole name. A name with a NUL, where `substr` would stop, is whole.
+    """
+    return f"iif(instr({column}, char(0)), {column}, substr({column}, 1, {MAX_NAME_CHARS + 1}))"
 
 
 def read_ontology_link(connection: sqlite3.Connection) -> OntologyLink:

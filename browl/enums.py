@@ -128,6 +128,16 @@ class EntityKind(StrEnum):
     NAMED_INDIVIDUAL = "NamedIndividual"
 
 
+def kind_of(type_: str) -> EntityKind:
+    """Return the kind of an entity of a type (`EntityType`), as stored; the ontology's has none.
+
+    Examples:
+        >>> kind_of("data_property")
+        <EntityKind.DATA_PROPERTY: 'DataProperty'>
+    """
+    return EntityKind[EntityType(type_).name]
+
+
 class AxiomTokenKind(StrEnum):
     """What a token of an axiom's rendered Manchester syntax is (`browl.owl`).
 

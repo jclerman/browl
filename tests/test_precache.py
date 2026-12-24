@@ -46,6 +46,7 @@ from browl.precache.core import LOGGED_IRI_CHARS, Hook, PreCacheContext, batched
 from browl.precache.entities import entities
 from browl.precache.header import OntologyHeader, ontology_header
 from browl.precache.keys import build_keys
+from browl.precache.lists import lists
 from browl.precache.search import search
 from browl.precache.stage import HOOKS, build, pre_cache, pre_caching_stage, rebuild, remove_previous
 from browl.precache.values import annotation_values
@@ -886,8 +887,9 @@ def test_restart_rebuilds(settings: Settings, prepare: Callable[[Settings], obje
             STARTED,
         )
         assert client.get("/probe").json() == 2
-    # The header's, then the hooks': none for search's, two for the annotation values (values, sub-properties)
-    hook_queries = {search: 0, entities: ENTITIES_QUERIES, annotation_values: 2, axiom_counts: 4}
+    # The header's, then the hooks': none for the lists' or search's, two for the annotation
+    # values (values, sub-properties)
+    hook_queries = {lists: 0, search: 0, entities: ENTITIES_QUERIES, annotation_values: 2, axiom_counts: 4}
     queries = 1 + sum(hook_queries.get(hook, 1) for hook in HOOKS)
     assert fuseki.requests == ["/$/ping", *[f"/{dataset_name(2)}/sparql"] * queries]
     assert derived_files(settings) == ["2.sqlite3"]

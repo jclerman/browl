@@ -5,6 +5,7 @@ import dataclasses
 import html
 import json
 import logging
+import math
 import os
 import re
 import sqlite3
@@ -24,6 +25,7 @@ import browl.api
 import browl.api_tokens
 import browl.app
 import browl.axioms
+import browl.entity_lists
 import browl.enums
 import browl.frames
 import browl.hierarchy
@@ -32,31 +34,36 @@ import browl.overview
 from browl import enums, owl
 from browl.accounts import AccountStore
 from browl.annotations import IRIValue, LiteralValue
-from browl.api import MAX_PAGE
+from browl.api import LIST_PAGE, MAX_LIST_PAGE, MAX_PAGE
 from browl.api_models import (
     BAD_PARAMETER,
     NAMED_UNIONS,
     AxiomCountKind,
     Hierarchy,
     LeftOut,
+    OWLEntityType,
     Section,
-    SectionKind,
     named_unions,
 )
 from browl.api_models import EntityType as ApiEntityType
 from browl.api_models import MatchedBy as ApiMatchedBy
 from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest, is_token, new_token
+from browl.database_file import DatabaseFile
+from browl.entity_lists import EntityList, match_count
 from browl.enums import EntityKind, EntityType, JobStage, RenderPanel, Role, SearchMatchedBy, TokenType
 from browl.hierarchy_column import IndividualTypes
-from browl.jobs import STATE_DB, JobState
+from browl.individuals import MAX_MEMBER_TYPES
+from browl.jobs import STATE_DB, JobState, StageFunction
+from browl.links import LOOKUP_BATCH
 from browl.overview import ReadAxioms
 from browl.page_cache import MAX_CACHED_PAGE_BYTES
-from browl.pages import CONTENT_SECURITY_POLICY, RETRY_AFTER_S, TREES
+from browl.pager import PageNotFoundError
+from browl.pages import CONTENT_SECURITY_POLICY, MAX_NAME_CHARS, RETRY_AFTER_S, TREES, cut_name
 from browl.rdf import IRI, RDFS
 from browl.render import FailureKey
 from browl.search import MAX_OFFSET, CommonValue, SearchQuery, SearchResults
 from browl.swagger_ui import SWAGGER_UI_URL
-from browl.usage_tab import PAGE_USAGES, POLL_S, PageNotFoundError, UsageGroup, UsageTab
+from browl.usage_tab import PAGE_USAGES, POLL_S, UsageGroup, UsageTab
 from tests.helpers import (
     AUTH_ON,
     TestClient,
@@ -94,7 +101,7 @@ DATA_PROPERTY, ANNOTATION_PROPERTY = EntityType.DATA_PROPERTY, EntityType.ANNOTA
 
 API_ENUMS: dict[type[StrEnum], type[StrEnum]] = {
     ApiEntityType: EntityType,
-    SectionKind: EntityKind,
+    OWLEntityType: EntityKind,
     Section: browl.frames.Section,
     LeftOut: browl.enums.AnnotationsLeftOut,
     AxiomCountKind: enums.AxiomCountKind,
@@ -224,7 +231,7 @@ def test_info(app: FastAPI) -> None:
 
 
 def test_ontology(client: TestClient) -> None:
-    """Check that `ontology` gives the home page's data, its counts by the API's spellings."""
+    """Check that `ontology` gives the home page's data, its counts by the API's spellings; no datatypes, no key."""
     home = get(client, "ontology")
     assert home["meta"]["ontology_iri"] == ex("onto")
     assert home["meta"]["title"] == "Onto"
@@ -297,6 +304,12 @@ def test_openapi(client: TestClient) -> None:
                     "tree/{hierarchy}/roots",
                     "entity/usage",
                     "class/individuals",
+                    "entities",
+                    "classes",
+                    "object-properties",
+                    "data-properties",
+                    "annotation-properties",
+                    "datatypes",
                     "individuals",
                     "individual/types",
                     "search",
@@ -554,7 +567,7 @@ def test_bad_parameters(client: TestClient) -> None:
     assert error(client, "entity", 400)[0]["loc"] == ["query", "iri"]
     for iri in ("http://x/a b", "", "a|b"):  # malformed, not looked up: else a 404, "No entity has the IRI"
         assert error(client, "entity", 400, iri=iri)[0]["loc"] == ["query", "iri"]
-    assert error(client, "individuals", 400, page=0)[0]["loc"] == ["query", "page"]
+    assert error(client, "tree/classes/roots", 400, page=0)[0]["loc"] == ["query", "page"]
     assert error(client, "search", 400, q="x", match="some")[0]["loc"] == ["query", "match"]
     assert error(client, "search", 400, q="x", type="thing")[0]["loc"] == ["query", "type", 0]
 
@@ -1357,12 +1370,13 @@ def test_no_node(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_page_upper_bound(client: TestClient) -> None:
     """Check that a page past `MAX_PAGE` is refused, on every paged route."""
     paged: list[tuple[str, dict[str, str]]] = [
-        ("entity/children", {"iri": ex("Top")}), ("tree/classes/roots", {}), ("individuals", {}),
+        ("entity/children", {"iri": ex("Top")}), ("tree/classes/roots", {}),
+        *[(route, {}) for route in ("entities", *LISTS)],
         ("class/individuals", {"iri": ex("Top")}), ("entity/usage", {"iri": HASH}), ("search", {"q": "x"}),
     ]  # fmt: skip
     for route, params in paged:
         assert error(client, route, 400, page=MAX_PAGE + 1, **params)[0]["loc"] == ["query", "page"]
-    assert "past the last" in error(client, "individuals", 404, page=MAX_PAGE)
+    assert "past the last" in error(client, "tree/classes/roots", 404, page=MAX_PAGE)
 
 
 def test_roots(client: TestClient) -> None:
@@ -1458,6 +1472,328 @@ def test_usage_unshown(client: TestClient, monkeypatch: pytest.MonkeyPatch, tab:
         assert response.headers["Retry-After"] == str(POLL_S)
 
 
+# Entity lists.
+
+
+LISTS = {
+    "classes": "class",
+    "object-properties": "object-property",
+    "data-properties": "data-property",
+    "annotation-properties": "annotation-property",
+    "datatypes": "datatype",
+    "individuals": "named-individual",
+}
+"""Each list route of one type, with the type."""
+AGE, OLD = ex("Age"), ex("Old")
+"""Two datatypes, the second deprecated. `HASH`, a class, is a third."""
+
+
+def load_stage(client: TestClient, app: FastAPI, stage: StageFunction) -> None:
+    """Run a load job with this pre-caching stage."""
+    app.state.jobs.register(JobStage.PRE_CACHING, stage)
+    client.call(app.state.jobs.start)
+    client.call(app.state.jobs.wait)
+
+
+@pytest.fixture
+def lists(app: FastAPI) -> Iterator[TestClient]:
+    """Yield a client of the test ontology with three datatypes, an undeclared property and three deprecated entities.
+
+    One datatype is also a class, and one is deprecated.
+    """
+    stage = derived_stage([*ENTITIES, (ex("rex"), CLASS)], ex("onto"), "Onto",
+                          names=NAMES | {AGE: ("Age", "ex:Age"), OLD: ("Old age", None)}, types=TYPES,
+                          undeclared=[ex("note")], deprecated=[ex("Left"), ex("zed"), OLD],
+                          datatypes=[AGE, HASH, OLD])  # fmt: skip
+    with TestClient(app) as test_client:
+        load_stage(test_client, app, stage)
+        yield test_client
+
+
+@pytest.mark.parametrize("params", [{}, {"q": "h"}, {"deprecated": "true"}, {"q": "h", "deprecated": "false"}])
+@pytest.mark.parametrize(("route", "type_"), LISTS.items())
+def test_list_aliases(lists: TestClient, route: str, type_: str, params: dict[str, str]) -> None:
+    """Check that each type's route answers as `entities` does with the type, and lists only it."""
+    page = get(lists, route, **params)
+    assert page == get(lists, "entities", type=type_, **params)
+    assert all(type_ in item["types"] for item in page["items"])
+    few = params.get("deprecated") == "true" or ("q" in params and route == "individuals")  # some of these are empty
+    assert few or page["items"]
+
+
+def test_entities_of_every_type(lists: TestClient) -> None:
+    """Check that `entities` lists each entity once, in name order, but not the ontology, and counts them."""
+    page = get(lists, "entities")
+    iris = [item["iri"] for item in page["items"]]
+    assert sorted(iris) == sorted({iri for iri, _ in ENTITIES} | {AGE, OLD})
+    assert page["items"] == sorted(page["items"], key=lambda item: (item["name"].casefold(), item["iri"]))
+    assert (page["page"], page["page_size"]) == (1, LIST_PAGE)
+    assert (page["total"], page["total_exact"]) == (len(iris), True)
+    several = get(lists, "entities", type=["datatype", "data-property"])
+    assert names(several["items"]) == ["Age", "Hash", ex("d"), ex("d2"), "Old age"]
+
+
+def test_listed_individual_classes(lists: TestClient) -> None:
+    """Check that an individual has its class types on every route that lists it, and that nothing else has any."""
+    items = {item["iri"]: item for item in get(lists, "entities")["items"]}
+    rex, zed = items[ex("rex")], items[ex("zed")]
+    assert rex["types"] == ["class", "named-individual"]  # punned
+    assert ([each["iri"] for each in rex["class_types"]], rex["more_class_types"]) == ([HASH, ex("Top")], 0)
+    assert rex["class_types"][0] == {"iri": HASH, "name": "Hash", "href": "/vocab#H", "deprecated": False}
+    assert (zed["class_types"], zed["more_class_types"]) == ([], 0)  # no named class
+    for item in items.values():  # the fields themselves are only an individual's
+        given = item.keys() & {"class_types", "more_class_types"}
+        assert len(given) == (2 if "named-individual" in item["types"] else 0), item["iri"]
+    for route in ("classes", "individuals"):
+        assert rex in get(lists, route)["items"], route
+
+
+def test_listed_fields(lists: TestClient) -> None:
+    """Check datatypes' items, with a page only as another type, an undeclared property's, and deprecated ones'."""
+    age = {
+        "iri": AGE,
+        "name": "Age",
+        "name_truncated": False,
+        "href": None,
+        "curie": "ex:Age",
+        "types": ["datatype"],
+        "deprecated": False,
+        "undeclared": False,
+    }
+    hash_ = age | {"iri": HASH, "name": "Hash", "href": "/vocab#H", "curie": None, "types": ["class", "datatype"]}
+    old = age | {"iri": OLD, "name": "Old age", "curie": None, "deprecated": True}
+    assert get(lists, "datatypes")["items"] == [age, hash_, old]
+    assert hash_ in get(lists, "classes")["items"]
+    undeclared = {item["iri"]: item["undeclared"] for item in get(lists, "annotation-properties")["items"]}
+    assert undeclared == {ex("note"): True, ex("short"): False, ex("subnote"): False}
+    deprecated = get(lists, "entities", deprecated=True)
+    assert [(item["iri"], item["deprecated"]) for item in deprecated["items"]] == [
+        (ex("Left"), True),
+        (OLD, True),
+        (ex("zed"), True),
+    ]
+    assert deprecated["total"] == 3
+
+
+def test_many_individuals(app: FastAPI) -> None:
+    """Check a page of more individuals than one query reads the classes of, the last with more than an item lists."""
+    individuals = [ex(f"i{n:03}") for n in range(LOOKUP_BATCH + 1)]
+    classes = [ex(f"C{n}") for n in range(MAX_MEMBER_TYPES + 3)]
+    entities = [*[(iri, INDIVIDUAL) for iri in individuals], *[(iri, CLASS) for iri in classes]]
+    types = [(individuals[0], classes[0]), *[(individuals[-1], class_) for class_ in classes]]
+    with TestClient(app) as client:
+        load_stage(client, app, derived_stage(entities, types=types))
+        items = get(client, "individuals", page_size=MAX_LIST_PAGE)["items"]
+    assert [item["iri"] for item in items] == individuals
+    given = [([each["iri"] for each in item["class_types"]], item["more_class_types"]) for item in items]
+    assert given == [(classes[:1], 0), *[([], 0)] * (LOOKUP_BATCH - 1), (classes[:MAX_MEMBER_TYPES], 3)]
+
+
+@pytest.mark.parametrize(("route", "type_"), [("classes", "class"), ("datatypes", "datatype")])
+def test_ontology_iri_listed(app: FastAPI, route: str, type_: str) -> None:
+    """Check that an IRI that's the ontology's and an entity's is listed once, as the entity, linked to its page."""
+    onto = ex("onto")
+    declared = {"entities": [(onto, CLASS)]} if type_ == "class" else {"datatypes": [onto]}
+    with TestClient(app) as client:
+        load_stage(client, app, derived_stage(**declared, ontology_iri=onto, title="Onto"))
+        page = get(client, "entities")
+        assert [(item["iri"], item["types"], item["href"]) for item in page["items"]] == [(onto, [type_], "/onto")]
+        assert page["total"] == 1
+        assert get(client, route) == page
+        assert get(client, "ontology")["entity_counts"] == {type_: 1}
+
+
+def test_list_long_names(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a list cuts a name only past the limit, says so, and still finds it by a word that was cut.
+
+    Names are cut as they're read, but for one with a NUL.
+    """
+    limit = MAX_NAME_CHARS
+    read: set[str] = set()
+
+    def cut(name: str) -> str:
+        read.add(name)
+        return cut_name(name)
+
+    monkeypatch.setattr(browl.links, "cut_name", cut)
+    cases = {
+        ex("whole"): ("a" * limit, "a" * limit),
+        ex("over"): ("b" * (limit + 1), "b" * (limit - 1) + "…"),
+        ex("long"): ("c" * limit + " tail", "c" * (limit - 1) + "…"),
+        ex("whole-wide"): ("d" + "\U0001f600" * (limit - 1), "d" + "\U0001f600" * (limit - 1)),
+        ex("over-wide"): ("e" + "é" * limit, "e" + "é" * (limit - 2) + "…"),
+        ex("nul"): ("f\0" + "é" * limit, "f\0" + "é" * (limit - 3) + "…"),
+        ex("nul-whole"): ("g\0g", "g\0g"),
+    }
+    data = [(ex("data"), ("h" * limit + " tail", None))]
+    named: dict[str, tuple[str | None, str | None]] = {iri: (name, None) for iri, (name, _) in cases.items()}
+    stage = derived_stage([(iri, CLASS) for iri in cases], names=named | dict(data), datatypes=[ex("data")])
+    with TestClient(app) as client:
+        app.state.jobs.register(JobStage.PRE_CACHING, stage)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
+        items = get(client, "classes")["items"]
+        assert [(item["iri"], item["name"], item["name_truncated"]) for item in items] == [
+            (iri, shown, shown != name) for iri, (name, shown) in cases.items()
+        ]
+        (datatype,) = get(client, "datatypes")["items"]
+        assert (datatype["name"], datatype["name_truncated"]) == ("h" * (limit - 1) + "…", True)
+        assert get(client, "entities", q="tail")["items"] == [items[2], datatype]
+    assert {len(name) for name in read if "\0" not in name and len(name) > limit} == {limit + 1}
+
+
+def test_list_query(lists: TestClient) -> None:
+    """Check that `q` finds names, and later words in them, that start with it, in name order."""
+    assert names(get(lists, "entities", q="HEA")["items"]) == ["Heart", "Heart wall"]
+    assert names(get(lists, "entities", q="wàll")["items"]) == ["Heart wall"]
+    assert names(get(lists, "entities", q="heart w", deprecated=False)["items"]) == []
+    assert names(get(lists, "entities", q="heart ")["items"]) == ["Heart wall"]  # a space at the end counts
+    assert get(lists, "entities", q="eart")["items"] == []
+
+
+@pytest.mark.parametrize("q", [None, "h", "heart", "wall", "zzz"])
+@pytest.mark.parametrize("deprecated", [None, True, False])
+@pytest.mark.parametrize("types", [[], ["class"], ["named-individual"], ["class", "named-individual"], ["datatype"]])
+def test_list_totals(lists: TestClient, types: list[str], deprecated: bool | None, q: str | None) -> None:
+    """Check each combination of filters: the whole list's entities that pass them all, and exactly their number."""
+    wanted = [
+        item["iri"]
+        for item in get(lists, "entities")["items"]
+        if (not types or set(types) & set(item["types"]))
+        and deprecated in (None, item["deprecated"])
+        and (q is None or f" {q}" in f" {item['name'].casefold()}")
+    ]
+    params = {"type": types, "deprecated": deprecated, "q": q}
+    page = get(lists, "entities", **{name: value for name, value in params.items() if value is not None})
+    assert [item["iri"] for item in page["items"]] == wanted
+    assert (page["total"], page["total_exact"]) == (len(wanted), True)
+
+
+def test_list_total_counted_once(app: FastAPI, lists: TestClient) -> None:
+    """Check that a search's matches are counted once for all its pages, and again for another search or load."""
+    match_count.cache_clear()
+    first = get(lists, "entities", q="h", page_size=1)
+    second = get(lists, "entities", q="h", page_size=1, page=2)
+    assert get(lists, "entities", q="H")["total"] == first["total"]  # normalized alike
+    assert match_count.cache_info()[:2] == (2, 1)  # hits, misses
+    assert first["total"] == second["total"] > 1
+    assert first["items"] != second["items"]
+    assert get(lists, "entities", q="h", type="datatype")["total"] == 1
+    app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(HASH, CLASS)], names={HASH: ("Hash", None)}))
+    lists.call(app.state.jobs.start)
+    lists.call(app.state.jobs.wait)
+    assert get(lists, "entities", q="h")["total"] == 1
+
+
+def test_list_too_many_words(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that text with more words than any name isn't searched for, and that a page of nothing isn't read."""
+    searched: list[str] = []
+
+    def count(file: DatabaseFile, listed: EntityList) -> int:
+        assert listed.text is not None
+        searched.append(listed.text)
+        return match_count(file, listed)
+
+    monkeypatch.setattr(browl.entity_lists, "match_count", count)
+    longest = "sp. sp. sp-a"  # four words
+    named: dict[str, tuple[str | None, str | None]] = {ex("a"): (longest, None), ex("b"): ("sp.", None)}
+    with TestClient(app) as client:
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(iri, CLASS) for iri in named], names=named))
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
+        assert names(get(client, "classes", q=longest)["items"]) == [longest]
+        monkeypatch.setattr(browl.entity_lists, "_PAGE", "not SQL")
+        assert get(client, "classes", q="sp. sp. sp. sp.")["total"] == 0
+        assert searched == [longest, "sp. sp. sp. sp."]
+        page = get(client, "classes", q="sp. " * 5)
+        assert (page["total"], page["total_exact"], page["items"]) == (0, True, [])
+        assert "past the last" in error(client, "classes", 404, q="sp. " * 5, page=2)
+        assert len(searched) == 2
+
+
+def test_list_total_deleted_file(lists: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a search is still counted once its database's file is deleted, as a newer load's end does."""
+    expected = get(lists, "entities", q="h")["total"]
+
+    def missing(path: Path) -> DatabaseFile:
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(DatabaseFile, "at", missing)
+    assert get(lists, "entities", q="h")["total"] == expected
+
+
+@pytest.mark.parametrize("page_size", [1, 2, 5])
+@pytest.mark.parametrize(
+    ("params", "punned"),
+    [
+        ({}, {PUN, ex("rex")}),
+        ({"type": ["class", "object-property", "named-individual"]}, {PUN, ex("rex")}),
+        ({"type": "class", "deprecated": "false"}, {PUN, ex("rex")}),
+        ({"q": "h"}, set()),
+    ],
+)
+def test_list_paging(lists: TestClient, params: dict[str, Any], punned: set[str], page_size: int) -> None:
+    """Check that paging to the end gives each entity once, a punned one too, in order, then a 404."""
+    whole = get(lists, "entities", **params)
+    count = math.ceil(whole["total"] / page_size)
+    assert count > 1
+    pages = [get(lists, "entities", **params, page=n + 1, page_size=page_size) for n in range(count)]
+    items = [item for page in pages for item in page["items"]]
+    iris = [item["iri"] for item in items]
+    assert items == whole["items"]
+    assert len(set(iris)) == len(iris) == whole["total"]
+    assert punned <= set(iris)
+    assert all(len(page["items"]) == page_size for page in pages[:-1])
+    assert [(page["page"], page["page_size"], page["total"]) for page in pages] == [
+        (n + 1, page_size, whole["total"]) for n in range(count)
+    ]
+    detail = error(lists, "entities", 404, **params, page=count + 1, page_size=page_size)
+    assert detail == f"Page {count + 1} is past the last."
+
+
+def test_entity_counts(lists: TestClient) -> None:
+    """Check that `ontology` counts each type as its list does, datatypes too, but for undeclared properties."""
+    counts = get(lists, "ontology")["entity_counts"]
+    totals = {type_: get(lists, route)["total"] for route, type_ in LISTS.items()}
+    assert counts["datatype"] == 3
+    assert counts.pop("annotation-property") == totals.pop("annotation-property") - 1  # ex:note
+    assert counts == totals
+
+
+def test_empty_list(lists: TestClient) -> None:
+    """Check that a list of nothing has an empty first page, and no other."""
+    page = get(lists, "classes", q="zzz", page=1)
+    assert page == {"page": 1, "page_size": LIST_PAGE, "total": 0, "total_exact": True, "items": []}
+    assert "past the last" in error(lists, "classes", 404, q="zzz", page=2)
+
+
+@pytest.mark.parametrize(
+    ("params", "field"),
+    [
+        ({"q": ""}, "q"),
+        ({"q": " \u0301"}, "q"),  # normalizes to nothing
+        ({"q": "x" * 201}, "q"),
+        ({"type": "ontology"}, "type"),  # no OWL entity
+        ({"deprecated": "maybe"}, "deprecated"),
+        ({"page": 0}, "page"),
+        ({"page": -1}, "page"),
+        ({"page": "two"}, "page"),
+        ({"page": 1.5}, "page"),
+        ({"page_size": 0}, "page_size"),
+        ({"page_size": MAX_LIST_PAGE + 1}, "page_size"),
+        ({"hierarchy": "classes"}, "hierarchy"),  # no parameter of these routes
+    ],
+)
+def test_list_bad_parameters(lists: TestClient, params: dict[str, str], field: str) -> None:
+    """Check that a bad parameter, or one the lists don't have, is refused, not ignored."""
+    assert error(lists, "entities", 400, **params)[0]["loc"][:2] == ["query", field]
+
+
+def test_list_type_fixed(lists: TestClient) -> None:
+    """Check that a type's own route takes no `type`."""
+    assert error(lists, "classes", 400, type="datatype")[0]["loc"] == ["query", "type"]
+
+
 # Individuals.
 
 
@@ -1473,12 +1809,6 @@ def test_class_individuals(client: TestClient) -> None:
     assert "isn't a class" in error(client, "class/individuals", 400, iri=ex("rex"))
     assert "past the last" in error(client, "class/individuals", 404, iri=ex("Top"), page=3, page_size=1)
     assert error(client, "class/individuals", 400, iri=ex("Top"), page_size=501)[0]["loc"] == ["query", "page_size"]
-
-
-def test_individuals(client: TestClient) -> None:
-    """Check a page of every named individual; with none, an empty page."""
-    page = get(client, "individuals", page_size=500)
-    assert (page["total"], names(page["items"])) == (3, ["fido", "Rex", "Zed"])
 
 
 def test_no_individuals(app: FastAPI) -> None:

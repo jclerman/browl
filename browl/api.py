@@ -1,18 +1,19 @@
 """The JSON API (U-42; DESIGN.md §2.13, JSON API): routes under `/{RESERVED_PREFIX}/api/v1/`.
 
-Each read-only route returns, as JSON, the data an HTML page shows, from the functions that page uses. `info`,
-`ontology` and the docs are public; the rest need an API token, or the session of a user or admin
-(`browl.api_tokens.require_api_access`), and `caches`, `users` and `users/tokens` an admin's (`require_admin_access`).
-An entity is named by its IRI in the query string. Errors are JSON, `{"detail": …}`: an unknown IRI is 404, a bad
-parameter 400 (`validation_error`), an unexpected error 500 (`server_error`). While no ontology is ready, the site gate
-answers every route but `info`, the docs and `users` with 503 (`browl.pages.unavailable_json`). Responses carry
-`Access-Control-Allow-Origin: *`, without credentials (`ApiCors`), unless `AUTH_DISABLED`, when the API needs no token.
+Each read-only route returns, as JSON, the data an HTML page shows, from the functions that page uses, but for the
+entity lists (`browl.entity_lists`), which no page shows. `info`, `ontology` and the docs are public; the rest need an
+API token, or the session of a user or admin (`browl.api_tokens.require_api_access`), and `caches`, `users` and
+`users/tokens` an admin's (`require_admin_access`). An entity is named by its IRI in the query string. Errors are JSON,
+`{"detail": …}`: an unknown IRI is 404, a bad parameter 400 (`validation_error`), an unexpected error 500
+(`server_error`). While no ontology is ready, the site gate answers every route but `info`, the docs and `users` with
+503 (`browl.pages.unavailable_json`). Responses carry `Access-Control-Allow-Origin: *`, without credentials (`ApiCors`),
+unless `AUTH_DISABLED`, when the API needs no token.
 """
 
 import asyncio
 import logging
 import sqlite3
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Annotated, Any, Final, Literal
@@ -23,7 +24,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.routing import iter_route_contexts
-from pydantic import ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -35,6 +36,7 @@ from browl.api_models import (
     API_TITLE,
     BAD_PARAMETER_FIELDS,
     AnnotationsPanel,
+    AnyListedEntity,
     AxiomCountKind,
     CacheStats,
     CommonMatch,
@@ -50,10 +52,12 @@ from browl.api_models import (
     Individual,
     IndividualTypes,
     Info,
+    ListedIndividual,
     MatchedBy,
     NewToken,
     NewUser,
     Ontology,
+    OWLEntityType,
     Page,
     PageCacheStats,
     Parents,
@@ -69,6 +73,7 @@ from browl.api_models import (
     axiom_iris,
     axiom_sections,
     bad_parameters_as_400,
+    entity_list_page,
     entity_refs,
     hierarchy_node,
     left_out,
@@ -86,8 +91,9 @@ from browl.api_tokens import (
     require_admin_access,
     require_api_access,
 )
-from browl.derived import ALL_INDIVIDUALS, Entity, entities_with_iri, read_meta, ready_generation
+from browl.derived import Entity, entities_with_iri, read_meta, ready_generation
 from browl.download import DOWNLOAD_PATH
+from browl.entity_lists import EntityList, list_total, read_list_page
 from browl.entity_rdf import RDF_PATH
 from browl.fuseki import SparqlError
 from browl.hierarchy import (
@@ -102,14 +108,13 @@ from browl.hierarchy import (
 from browl.hierarchy_column import fetch_types
 from browl.home import read_home
 from browl.individuals import PAGE_MEMBERS, member_count, read_member_page
-from browl.individuals import PageNotFoundError as MembersPageNotFoundError
 from browl.jobs import JobState
 from browl.links import entity_name, read_entity_links
 from browl.loading import dataset_name
 from browl.names import name_properties, normalize
 from browl.overview import read_annotations_panel, read_axioms_panel, read_equivalents
 from browl.page_cache import PageCache, clear_page_cache
-from browl.pager import page_count
+from browl.pager import PageNotFoundError, page_count
 from browl.pages import (
     API_PATH,
     TREES,
@@ -122,12 +127,12 @@ from browl.pages import (
 from browl.rdf import IRI, RDFSyntaxError
 from browl.render import Renderer
 from browl.routes import router_path
-from browl.search import MAX_COUNT, MAX_LIMIT, MAX_OFFSET, SearchBackend, SearchQuery
+from browl.search import MAX_COUNT, MAX_LIMIT, MAX_OFFSET, SearchBackend, SearchQuery, encodable
 from browl.search_page import PAGE_SIZE as SEARCH_PAGE
 from browl.search_page import property_choices
 from browl.settings import Settings
 from browl.swagger_ui import swagger_ui_html
-from browl.usage_tab import PAGE_USAGES, POLL_S, PageNotFoundError, read_usage_tab
+from browl.usage_tab import PAGE_USAGES, POLL_S, read_usage_tab
 from browl.usages import ready_store
 
 logger = logging.getLogger(__name__)
@@ -145,7 +150,16 @@ MAX_USAGE_PAGE = 100
 """The largest `page_size` of a page of usages, which counts subjects; each lists at most `PAGE_USAGES` usages."""
 
 MAX_MEMBER_PAGE = 500
-"""The largest `page_size` of a page of individuals."""
+"""The largest `page_size` of a page of a class's individuals; `individuals`, an entity list, has `MAX_LIST_PAGE`."""
+
+LIST_PAGE = 100
+"""The default `page_size` of a page of entities."""
+
+MAX_LIST_PAGE = 1_000
+"""The largest `page_size` of a page of entities."""
+
+MAX_LIST_QUERY_CHARS = 200
+"""The longest `q` of a list of entities. What limits a search's cost is its words (`browl.entity_lists.list_total`)."""
 
 MAX_NODE_EQUIVALENTS = 100
 """The most other members of its equivalence group a hierarchy node lists; it counts them all."""
@@ -171,6 +185,21 @@ Managing users needs no ontology, as on the admin pages.
 TAG_ORDER = ("Download", "Public", "Ontology", "Admin")
 """The order of the API docs' sections: the public downloads first, as what most visitors look for."""
 
+_API_DESCRIPTION = """\
+Use this API to read the ontology that this site serves. You can search it, list its entities, and get the details of \
+any entity, such as its annotations, axioms, parents and usages. Responses are in JSON.
+
+You can also download the whole ontology, or the RDF of a single entity, in several formats.
+
+**Access:** The routes under "Public" and "Download" are open to everyone. For the others, sign in to this site in \
+your browser, or send an API token with each request, in the header `Authorization: Bearer <your token>`. You can \
+create a token on the API tokens page. An admin can also create one for you.
+
+**Admin routes:** The routes under "Admin" are only for admins. They manage users and API tokens, and report on and \
+clear browl's caches. To use them with a token, it must be a read/write token.
+"""
+"""What the API docs say first, in Markdown. It names the sections as `TAG_ORDER` does."""
+
 _PREFLIGHT_MAX_AGE_S = 600
 """How long a browser may keep a preflight request's answer."""
 
@@ -180,11 +209,44 @@ _GROUP_NAMES = MAX_NODE_EQUIVALENTS + 1
 _TREES = {Hierarchy(tree.slug): tree for tree in TREES}
 """Each hierarchy's tree page, by its slug as the API names it."""
 
+
 public = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Public"])
 """The routes anyone may use."""
 
 router = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Ontology"], dependencies=[Depends(require_api_access)])
 """The routes that need an API token, or the session of a user or admin."""
+
+_LIST_ROUTES = (
+    ("classes", OWLEntityType.CLASS, "classes", ""),
+    ("object-properties", OWLEntityType.OBJECT_PROPERTY, "object properties", ""),
+    ("data-properties", OWLEntityType.DATA_PROPERTY, "data properties", ""),
+    (
+        "annotation-properties",
+        OWLEntityType.ANNOTATION_PROPERTY,
+        "annotation properties",
+        (
+            " Those it uses but doesn't declare are listed and counted too. All but OWL's built-in ones, such as"
+            " `rdfs:label`, are marked `undeclared`, and `ontology` leaves them out of its `entity_counts`."
+        ),
+    ),
+    (
+        "datatypes",
+        OWLEntityType.DATATYPE,
+        "declared datatypes",
+        (
+            " They're those declared in the ontology as served: a reasoning run, or an upload in functional syntax,"
+            " also declares those the ontology only uses, such as `xsd:date`. A datatype has no page, so its `href` is"
+            " null unless its IRI has one as another type."
+        ),
+    ),
+    (
+        "individuals",
+        OWLEntityType.NAMED_INDIVIDUAL,
+        "named individuals",
+        " Each has the first few classes it's an instance of in `class_types`; `individual/types` gives them all.",
+    ),
+)
+"""Each OWL entity type's own list route: its path, the type, and for its docs, what it lists, and a note."""
 
 # An `IRI`, so a malformed one is a bad parameter (400, `validation_error`), and the schema gives its pattern; one that
 # names no entity is a 404.
@@ -201,6 +263,51 @@ HierarchyParam = Annotated[
 ]
 
 
+def _list_text(text: str | None) -> str | None:
+    """Return a list's `q`, normalized.
+
+    Raises:
+        ValueError: It isn't valid Unicode, or nothing is left of it, so it would filter nothing.
+    """
+    if text is None:
+        return None
+    normalized = normalize(encodable(text))
+    if not normalized:
+        raise ValueError("the text is blank; leave q out to list every entity")
+    return normalized
+
+
+class ListParams(BaseModel):
+    """The parameters of every entity list. Any other is refused, such as a misspelled filter, not ignored."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    q: Annotated[
+        str | None,
+        Field(
+            max_length=MAX_LIST_QUERY_CHARS,
+            description="List only entities whose name, or a word in it, starts with this text, ignoring case and"
+            " accents. They're still in name order, not by how well they match.",
+        ),
+        AfterValidator(_list_text),
+    ] = None
+    deprecated: Annotated[
+        bool | None,
+        Field(description="`true`: only deprecated entities; `false`: only those that aren't. Both if left out."),
+    ] = None
+    page: PageParam = 1
+    page_size: Annotated[int, Field(ge=1, le=MAX_LIST_PAGE, description="How many entities a page holds.")] = LIST_PAGE
+
+
+class EntitiesParams(ListParams):
+    """The parameters of the list of entities of any type."""
+
+    type: Annotated[
+        list[OWLEntityType] | None,
+        Field(description="The entity types to list, e.g. `class` or `object-property`; all if none."),
+    ] = None
+
+
 @public.get("/info")
 async def info() -> Info:
     """Return browl's name and version."""
@@ -209,13 +316,22 @@ async def info() -> Info:
 
 @public.get(router_path("ontology", public.prefix))
 async def ontology(request: Request) -> Ontology:
-    """Return the served ontology's metadata, counts, prefixes, imports and annotations, as its home page shows them."""
+    """Return the served ontology's metadata, counts, prefixes, imports and annotations, as its home page shows them.
+
+    Its `entity_counts` also count the declared datatypes, which the home page doesn't: those `datatypes` lists.
+    """
     state = await request.app.state.jobs.current()
-    meta = await read_derived(request, read_meta, state)
+    datatypes = EntityList(frozenset([enums.EntityKind.DATATYPE]))
+    meta, datatype_count = await read_derived(
+        request, lambda connection: (read_meta(connection), list_total(connection, datatypes)), state
+    )
     home = await read_home(request, state, meta)
+    entity_counts = {api_value(OWLEntityType, kind): count for kind, count in home.entity_counts.items()}
+    if datatype_count:
+        entity_counts[OWLEntityType.DATATYPE] = datatype_count
     return Ontology(
         meta=home.meta,
-        entity_counts={api_value(EntityType, kind): count for kind, count in home.entity_counts.items()},
+        entity_counts=entity_counts,
         axiom_counts={api_value(AxiomCountKind, kind): count for kind, count in home.axiom_counts.items()},
         prefixes=home.prefixes,
         prefix_count=home.prefix_count,
@@ -243,11 +359,7 @@ async def api_openapi(request: Request) -> JSONResponse:
                 get_openapi(
                     title=API_TITLE,
                     version=browl.__version__,
-                    description="Read-only JSON of what browl's pages show, admin routes that manage users and their"
-                    " API tokens and report and clear browl's caches, and the public downloads of the ontology's files"
-                    " and entities' RDF. Routes but the public ones need an API token, which its owner, or an admin"
-                    " for a user or a service, creates on the API tokens page, sent as `Authorization: Bearer …`; the"
-                    " admin routes, a read/write one.",
+                    description=_API_DESCRIPTION,
                     routes=routes,
                     tags=[{"name": name} for name in TAG_ORDER],
                 )
@@ -511,13 +623,21 @@ async def entity_usage(
     )
 
 
-async def _members(request: Request, state: JobState, class_id: int, page: int, page_size: int) -> Page[Individual]:
-    """Return a page of a class's members, or with `ALL_INDIVIDUALS`, of every named individual."""
+@router.get("/class/individuals")
+async def class_individuals(
+    request: Request, iri: IRIParam, page: PageParam = 1, page_size: MemberPageSize = PAGE_MEMBERS
+) -> Page[Individual]:
+    """Return a page of a class's Individuals tab: its named individuals, by name, each with some other types."""
+    state = await request.app.state.jobs.current()
+    entities = await _entities(request, state, iri)
+    class_ = next((each for each in entities if each.type == enums.EntityType.CLASS), None)
+    if class_ is None:
+        raise _bad("The entity isn't a class.")
     prefix, root = links_root(request)
 
     def read(connection: sqlite3.Connection) -> Page[Individual]:
-        count = member_count(connection, class_id)
-        members = read_member_page(connection, class_id, page, prefix, root, count, page_size)
+        count = member_count(connection, class_.id)
+        members = read_member_page(connection, class_.id, page, prefix, root, count, page_size)
         links = members.links
         items = [
             Individual(
@@ -534,30 +654,63 @@ async def _members(request: Request, state: JobState, class_id: int, page: int, 
 
     try:
         return await read_derived(request, read, state)
-    except MembersPageNotFoundError as error:
+    except PageNotFoundError as error:
         raise _page_past(page) from error
 
 
-@router.get("/class/individuals")
-async def class_individuals(
-    request: Request, iri: IRIParam, page: PageParam = 1, page_size: MemberPageSize = PAGE_MEMBERS
-) -> Page[Individual]:
-    """Return a page of a class's Individuals tab: its named individuals, by name, each with some other types."""
-    state = await request.app.state.jobs.current()
-    entities = await _entities(request, state, iri)
-    class_ = next((each for each in entities if each.type == enums.EntityType.CLASS), None)
-    if class_ is None:
-        raise _bad("The entity isn't a class.")
-    return await _members(request, state, class_.id, page, page_size)
+async def _entity_list(request: Request, params: ListParams, types: Collection[OWLEntityType]) -> Page[AnyListedEntity]:
+    """Return a page of the entities of these types: what every list route does.
+
+    Raises:
+        HTTPException: 404, the page is past the last.
+    """
+    listed = EntityList(frozenset(enums.EntityKind[each.name] for each in types), params.q, params.deprecated)
+    prefix, root = links_root(request)
+    try:
+        found = await read_derived(
+            request, lambda connection: read_list_page(connection, listed, params.page, params.page_size, prefix, root)
+        )
+    except PageNotFoundError as error:
+        raise _page_past(params.page) from error
+    return entity_list_page(found, params.page, params.page_size)
 
 
-@router.get("/individuals")
-async def individuals(
-    request: Request, page: PageParam = 1, page_size: MemberPageSize = PAGE_MEMBERS
-) -> Page[Individual]:
-    """Return a page of the list of every named individual, by name; an empty page if there are none."""
-    state = await request.app.state.jobs.current()
-    return await _members(request, state, ALL_INDIVIDUALS, page, page_size)
+@router.get("/entities")
+async def entities(request: Request, params: Annotated[EntitiesParams, Query()]) -> Page[AnyListedEntity]:
+    """Return a page of the ontology's entities of any type, or of the types given, by name.
+
+    `total` is the exact number of entities in the whole list, with or without `q` and `deprecated`. A page past the
+    last is a 404. Each type has a route of its own too: `classes`, `object-properties`, `data-properties`,
+    `annotation-properties`, `datatypes` and `individuals`.
+
+    Listed are the declared entities, and the annotation properties used without a declaration. An entity of several
+    types is listed, and counted, once. For the best matches of some text, in any annotation, use `search`.
+    """
+    return await _entity_list(request, params, params.type or tuple(OWLEntityType))
+
+
+def _add_list_route(path: str, type_: OWLEntityType, what: str, note: str = "") -> None:
+    """Add a type's own list route: `entities` with its type fixed."""
+
+    async def entities_of_type(request: Request, params: Annotated[ListParams, Query()]) -> Page[AnyListedEntity]:
+        return await _entity_list(request, params, [type_])
+
+    individuals = type_ is OWLEntityType.NAMED_INDIVIDUAL
+    page: Any = Page[ListedIndividual] if individuals else Page[AnyListedEntity]
+    router.add_api_route(
+        f"/{path}",
+        entities_of_type,
+        methods=["GET"],
+        name=path.replace("-", "_"),
+        response_model=page,
+        description=f"Return a page of the ontology's {what}, by name: the same as `entities` with `type={type_}`."
+        f"{note}\n\n`total` is the exact number in the whole list, with or without `q` and `deprecated`. A page past"
+        " the last is a 404.",
+    )
+
+
+for _path, _type, _what, _note in _LIST_ROUTES:
+    _add_list_route(_path, _type, _what, _note)
 
 
 @router.get("/individual/types")

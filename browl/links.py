@@ -7,7 +7,7 @@ from itertools import batched
 
 from browl.derived import Entity
 from browl.documented import Documented
-from browl.pages import cut_name, join_link
+from browl.pages import cut_name, join_link, name_sql
 from browl.rdf import IRI
 from browl.urls import fallback_path
 
@@ -34,14 +34,14 @@ class EntityLink(Documented):
     deprecated: bool = False
 
 
-def _name(display_name: str | None, iri: str) -> str:
+def shown_name(display_name: str | None, iri: str) -> str:
     """Return the name a page shows for an entity: its display name, else its IRI, cut short."""
     return cut_name(display_name or iri)
 
 
 def entity_name(entity: Entity) -> str:
-    """Return the name a page shows for an entity (`_name`)."""
-    return _name(entity.display_name, entity.iri)
+    """Return the name a page shows for an entity (`shown_name`)."""
+    return shown_name(entity.display_name, entity.iri)
 
 
 def no_link(iri: IRI) -> EntityLink:
@@ -68,15 +68,15 @@ def read_entity_links(
     links: dict[IRI, EntityLink] = {}
     for batch in batched(wanted, LOOKUP_BATCH):
         rows = connection.execute(
-            "SELECT DISTINCT e.iri, e.path, e.fragment, e.display_name, e.deprecated, EXISTS (SELECT 1 FROM entity AS o"
-            "  WHERE o.path = e.path AND o.fragment IS e.fragment AND o.iri != e.iri)"
+            f"SELECT DISTINCT e.iri, e.path, e.fragment, {name_sql('e.display_name')}, e.deprecated,"
+            " EXISTS (SELECT 1 FROM entity AS o WHERE o.path = e.path AND o.fragment IS e.fragment AND o.iri != e.iri)"
             f" FROM entity AS e WHERE e.iri IN ({', '.join('?' * len(batch))})",
             batch,
         )
         for raw, path, fragment, display_name, deprecated, shared in rows:
             iri = IRI.trusted(raw)
             link = join_link(root, fallback_path(prefix, iri)) if shared else join_link(root, path, fragment)
-            links[iri] = EntityLink(iri, _name(display_name, iri), link, bool(deprecated))
+            links[iri] = EntityLink(iri, shown_name(display_name, iri), link, bool(deprecated))
     return {iri: links.get(iri) or no_link(iri) for iri in wanted}
 
 

@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from browl import owl
 from browl.derived import TYPE_LABELS
-from browl.enums import AxiomTokenKind, EntityKind, EntityType
+from browl.enums import AxiomTokenKind, EntityKind, EntityType, kind_of
 from browl.owl import AnyAxiom, Entity, Token
 from browl.rdf import IRI
 
@@ -68,7 +68,7 @@ SECTION_LABELS = {
 """Each section's label, as the page shows it."""
 
 KIND_LABELS = {EntityKind.DATATYPE: "Datatype"} | {
-    EntityKind[type_.name]: label for type_, label in TYPE_LABELS.items() if type_ is not EntityType.ONTOLOGY
+    kind_of(type_): label for type_, label in TYPE_LABELS.items() if type_ is not EntityType.ONTOLOGY
 }
 """Each kind's heading over a punned IRI's sections for it (`by_kind`): its type's name (`TYPE_LABELS`), or Datatype."""
 
