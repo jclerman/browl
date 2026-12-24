@@ -203,8 +203,8 @@ fit in the window, scroll the page sideways; the navigation bar stays in place.
 
 The page's address names the nodes you have open, so you can bookmark or share the tree as you see it. If you follow a
 link and go back, or reload the page, the same nodes are open and you're at the same place. An address holds at most 100
-open nodes, fewer if their IRIs are long; any others show closed. Of the nodes added by "Show the next …" or "Show the
-previous …", only those around your place are shown again.
+open nodes, fewer if their IRIs are long, and a page shows about 5,000 nodes; any others show closed. Each list shows up
+to 500 nodes again, those around your place if "Show the next …" or "Show the previous …" added it.
 
 To see at a glance where the ontology's weight is, turn on **Bars**, beside the page's title. Each descendant count then
 moves onto a bar, drawn against the largest in the whole hierarchy. Beside the switch, choose their scale: **Linear**
