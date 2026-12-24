@@ -181,6 +181,10 @@ starts with "heart". An entity with several types is listed once, with all of th
 few classes it's an instance of (`class_types`), and how many more there are (`more_class_types`). A datatype has no
 page, so its `href` is null.
 
+To learn only how many there are of each type, read `entity_counts` in `/_browl/api/v1/ontology`, which needs no token.
+It has no entry for a type with none. It leaves out annotation properties that the ontology uses but doesn't declare,
+other than OWL's built-in ones, such as `rdfs:label`; `annotation-properties` lists and counts them all.
+
 ![The JSON API's docs: its title and description, the Authorize button, the download routes for a version of the ontology, plain or gzipped, and for an entity's RDF, the public routes info and ontology, then the Ontology routes, with the entity route open to show its iri parameter and a Try it out button](screenshots/api-docs.png)
 
 `info` (browl's version), `ontology` (the home page's data, with the ontology's downloads) and the docs are public, as

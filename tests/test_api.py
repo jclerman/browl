@@ -225,7 +225,7 @@ def test_info(app: FastAPI) -> None:
 
 
 def test_ontology(client: TestClient) -> None:
-    """Check that `ontology` gives the home page's data, its counts by the API's spellings."""
+    """Check that `ontology` gives the home page's data, its counts by the API's spellings; no datatypes, no key."""
     home = get(client, "ontology")
     assert home["meta"]["ontology_iri"] == ex("onto")
     assert home["meta"]["title"] == "Onto"
@@ -1608,6 +1608,15 @@ def test_list_paging(lists: TestClient, params: dict[str, Any], punned: set[str]
     ]
     detail = error(lists, "entities", 404, **params, page=count + 1, page_size=page_size)
     assert detail == f"Page {count + 1} is past the last."
+
+
+def test_entity_counts(lists: TestClient) -> None:
+    """Check that `ontology` counts each type as its list does, datatypes too, but for undeclared properties."""
+    counts = get(lists, "ontology")["entity_counts"]
+    totals = {type_: get(lists, route)["total"] for route, type_ in LISTS.items()}
+    assert counts["datatype"] == 1
+    assert counts.pop("annotation-property") == totals.pop("annotation-property") - 1  # ex:note
+    assert counts == totals
 
 
 def test_empty_list(lists: TestClient) -> None:

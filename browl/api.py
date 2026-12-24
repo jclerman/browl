@@ -92,7 +92,7 @@ from browl.api_tokens import (
 )
 from browl.derived import Entity, entities_with_iri, read_meta, ready_generation
 from browl.download import DOWNLOAD_PATH
-from browl.entity_lists import EntityList, read_list_page
+from browl.entity_lists import EntityList, list_total, read_list_page
 from browl.entity_rdf import RDF_PATH
 from browl.fuseki import SparqlError
 from browl.hierarchy import (
@@ -292,13 +292,22 @@ async def info() -> Info:
 
 @public.get(router_path("ontology", public.prefix))
 async def ontology(request: Request) -> Ontology:
-    """Return the served ontology's metadata, counts, prefixes, imports and annotations, as its home page shows them."""
+    """Return the served ontology's metadata, counts, prefixes, imports and annotations, as its home page shows them.
+
+    Its `entity_counts` also count the declared datatypes, which the home page doesn't.
+    """
     state = await request.app.state.jobs.current()
-    meta = await read_derived(request, read_meta, state)
+    datatypes = EntityList(frozenset([enums.EntityKind.DATATYPE]))
+    meta, datatype_count = await read_derived(
+        request, lambda connection: (read_meta(connection), list_total(connection, datatypes)), state
+    )
     home = await read_home(request, state, meta)
+    entity_counts = {api_value(OWLEntityType, kind): count for kind, count in home.entity_counts.items()}
+    if datatype_count:
+        entity_counts[OWLEntityType.DATATYPE] = datatype_count
     return Ontology(
         meta=home.meta,
-        entity_counts={api_value(EntityType, kind): count for kind, count in home.entity_counts.items()},
+        entity_counts=entity_counts,
         axiom_counts={api_value(AxiomCountKind, kind): count for kind, count in home.axiom_counts.items()},
         prefixes=home.prefixes,
         prefix_count=home.prefix_count,

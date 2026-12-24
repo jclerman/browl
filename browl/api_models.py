@@ -536,11 +536,14 @@ def annotations_panel(panel: browl.overview.AnnotationsPanel, links: Mapping[IRI
 
 
 class Ontology(Documented, BaseModel):
-    """The served ontology, as its home page shows it (`browl.home.Home`).
+    """The served ontology, as its home page shows it (`browl.home.Home`), and its count of datatypes.
 
     Attributes:
         meta: Its IRIs, title, version info, reasoner and load time.
-        entity_counts: How many entities have each type, the ontology's own left out; a type with none has no key.
+        entity_counts: How many entities have each type; a type with none has no key. An entity of several types counts
+            once for each. Each is the `total` of the type's own list route, such as `classes` or `datatypes`, but for
+            annotation properties: `annotation-properties` also lists those the ontology uses but doesn't declare,
+            which aren't counted here unless they're OWL's built-in ones, such as `rdfs:label`.
         axiom_counts: How many of the ontology's own axioms, without its imports, there are of each kind.
         prefixes: The prefixes the site's CURIEs use, name → namespace, by name: the first
             `browl.home.MAX_PREFIXES` (1,000).
@@ -558,7 +561,7 @@ class Ontology(Documented, BaseModel):
     model_config = ConfigDict(frozen=True)
 
     meta: Annotated[browl.derived.Meta, Described(browl.derived.Meta)]
-    entity_counts: dict[EntityType, PositiveInt]
+    entity_counts: dict[OWLEntityType, PositiveInt]
     axiom_counts: dict[AxiomCountKind, NonNegativeInt]
     prefixes: Annotated[dict[PrefixName, IRI], Field(json_schema_extra=_keyed_by_pattern)]
     prefix_count: NonNegativeInt

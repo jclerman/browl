@@ -3828,7 +3828,7 @@ in the path leaves room for incompatible changes, such as relation trees (U-38) 
 | Path | Returns | Access |
 | --- | --- | --- |
 | `api/v1/info` | browl's name and version (`browl.__version__`) | Public |
-| `api/v1/ontology` | The home page's metadata (U-1), with the versions to download and their links (U-37) | Public |
+| `api/v1/ontology` | The home page's metadata (U-1), with the versions to download and their links (U-37); its `entity_counts` count the datatypes too (P-60) | Public |
 | `api/v1/docs`, `api/v1/openapi.json` | Swagger UI and the OpenAPI schema of the `api/v1/` routes only | Public |
 | `api/v1/entity?iri=…` | The page header: IRI, CURIE, display name, entity types, equivalent entities | API |
 | `api/v1/entity/annotations?iri=…` | The annotations panel, grouped by property, with axiom annotations (P-49) | API |
@@ -3884,6 +3884,11 @@ Settled in P-33:
     more it has: other entities' items don't have the fields, rather than nulls (`ListedIndividual`, `ListedEntity`).
   - **Listed** are the declared entities, datatypes too, though they have no page (U-52), so their `href` is null; and
     the annotation properties used without a declaration.
+  - **`entity_counts`** of the `ontology` route gives each type's total without listing anything. The datatypes' count,
+    which the home page leaves out, is `list_total`'s, as `datatypes`' total is; the others are the home page's, from
+    `type_count`. They equal their routes' totals but for annotation properties: `annotation-properties` lists and
+    counts the undeclared ones too, which `entity_counts` leaves out, but for the used built-ins (U-55). A type with none
+    has no key.
   - `individuals` was a list of its own until P-60, with the class types in `types` and `more_types`, as
     `class/individuals` still has them.
 - **Axioms.** An axiom is `browl.owl`'s own node for its kind (`SubClassOf`, `DisjointClasses`, …), served as
