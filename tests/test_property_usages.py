@@ -20,7 +20,7 @@ from browl.jobs import JobLock
 from browl.precache.core import DerivedWriter
 from browl.precache.usage_table import DERIVED
 from browl.property_usages import NodeUsages, PropertyUsages
-from browl.usage_tables import most_usages, table_path
+from browl.usage_tables import TableState, most_usages, table_path
 from tests.helpers import TestClient, derived_stage, make_app, write_usage_counts
 from tests.test_hierarchy_column import Column
 from tests.test_trees import SUB_CLASS, SUB_PROPERTY, ex, fetch, loaded
@@ -481,12 +481,16 @@ def test_cached_by_state(client: TestClient, monkeypatch: pytest.MonkeyPatch) ->
     assert hits("/leaf") == 0
 
 
-def test_not_cached_ready_meanwhile(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(("before", "after"), [("preparing", "ready"), ("ready", "preparing")])
+def test_not_cached_changed_meanwhile(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, before: TableState, after: TableState
+) -> None:
     """Check that a page isn't cached if the table's state changed as it rendered, either way."""
 
-    async def ready(*args: object) -> PropertyUsages:
-        return PropertyUsages("ready")
+    async def changed(*args: object) -> PropertyUsages:
+        return PropertyUsages(after)
 
-    monkeypatch.setattr(browl.lookup, "read_property_usages", ready)
+    monkeypatch.setattr(client.app.state.usage_tables, "state", lambda generation: before)
+    monkeypatch.setattr(browl.lookup, "read_property_usages", changed)
     assert client.get("/leaf").status_code == 200
     assert client.app.state.page_cache.cache_info().currsize == 0

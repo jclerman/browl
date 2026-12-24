@@ -876,7 +876,7 @@ async def test_built_elsewhere_meanwhile(tables: UsageTables, tmp_path: Path, mo
         pass
     other.release()
     await tables.wait()
-    assert not tables.failed(8)
+    assert tables.state(8) == "ready"
     assert is_current(tmp_path, 8, tables.key)
 
 
