@@ -697,10 +697,9 @@ def test_siblings_of_root(client: TestClient) -> None:
         [("node", ex("Left")), ("at", "x-0"), ("siblings-of", ex("Bottom"))],  # neither prefix
         [("node", ex("Big")), ("at", "hc-0-0"), ("before", "1000"), ("siblings-of", ex("kid0"))],
         [("node", ex("Big")), ("at", "hc-0-0"), ("before", "1000"), ("offset", "500")],
-        [("node", ex("Big")), ("at", "hc-0-0"), ("before", "600")],  # not where a page starts
         [("node", ex("Big")), ("at", "hc-0-0"), ("before", "1500")],  # past the last
         [("node", ex("Big")), ("at", "hc-0-0"), ("before", "0")],
-        [("node", ex("Big")), ("at", "t-0-0"), ("before", "500")],  # a tree page's
+        [("node", ex("Big")), ("at", "t-0-0"), ("before", "1500")],  # on a tree page too
         [("node", ex("Big")), ("before", "500")],  # no `at`
     ],
 )

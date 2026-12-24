@@ -56,7 +56,7 @@
     return elt?.matches?.(selector) ? elt : null;
   };
   const toggleOfRequest = requestFrom(TOGGLE);
-  const moreOfRequest = requestFrom(`.tree-paging > ${ITEM}`); // "Show more", or in the column, "previous"
+  const moreOfRequest = requestFrom(`.tree-paging > ${ITEM}`); // "Show the next …" or "previous …"
   const siblingsOfRequest = requestFrom(`.tree-siblings > ${ITEM}`);
 
   // Only one item is in the Tab sequence, the roving one; the toggles are the mouse's, as the keys open and close
@@ -354,12 +354,15 @@
     if (!hidden.includes(li)) {
       return;
     }
-    const by = li.getBoundingClientRect().top - placeTop(marked + 1);
+    scrollTree(tree, li.getBoundingClientRect().top - placeTop(marked + 1));
+  }
+
+  function scrollTree(tree, by) {
     const scroller = scrollerOf(tree);
     if (scroller) {
       scroller.scrollTop += by;
     } else {
-      window.scrollBy(0, by);
+      window.scrollBy({ top: by, behavior: "instant" });
     }
   }
 
@@ -409,7 +412,10 @@
   const encoded = (params) => new URLSearchParams(params).toString();
   const isShown = (item) => item && !item.closest("[hidden]");
 
-  let placed = pageTree?.dataset.place ?? null; // the address's `place=`, or what the server shows for the address
+  // What the server shows for the address: its `place=`s, and by their nodes' ids, the lists that show other than their
+  // first page, by the index of the first node shown, and of the one after the last (`browl.trees._script_data`).
+  const loadedPlaces = JSON.parse(pageTree?.dataset.places ?? "[]");
+  const loadedLists = JSON.parse(pageTree?.dataset.lists ?? "{}");
   let written = null; // the query for the page as it was when its address was last set; null if unknown
   let settling = 0; // the timer until the place is kept
   let entry = null; // the history entry's, which tells the tab's entries apart
@@ -438,33 +444,29 @@
     return { open, closed };
   }
 
-  // An element id's index in each list down to it, and the page of nodes an index is in.
-  const indicesOf = (id) => id.split("-").slice(1).map(Number);
-  const pageOf = (index) => Math.floor(index / setting("childPage"));
-
-  // Whether the page for a place, or for none, shows an item, given its id, if the nodes above it are open.
-  function shows(place, id) {
-    const at = place ? indicesOf(place) : [];
-    let along = true; // whether the list is one down to the place
-    return indicesOf(id).every((index, level) => {
-      const page = along && level < at.length ? pageOf(at[level]) : 0;
-      along &&= at[level] === index;
-      return pageOf(index) === page;
+  // Whether the page as it was loaded shows an item, given its id, if the nodes above it are open.
+  function isLoaded(id) {
+    const [root, ...indices] = id.split("-");
+    let list = root; // its node's id
+    return indices.every((index) => {
+      const [start, end] = loadedLists[list] ?? [0, setting("childPage")];
+      list += `-${index}`;
+      return start <= index && index < end;
     });
   }
 
-  // The `place=` that shows an item: the one there is if it does, so the address changes only as it needs to; else the
-  // item's id, if it's past a first page. On a page near the limits, it's always the item's, whose lists then have room
-  // before others (`browl.trees.MAX_SHOWN`).
-  function placeOf(id) {
+  // The `place=`s that show an item: those there are if they do, so the address changes only as it needs to; else the
+  // first, which is the entity's, and the item's id last, as that counts most. On a page near the limits, it's always
+  // so, as the item's lists then have room before others (`browl.trees.MAX_SHOWN`).
+  function placesOf(id) {
     const crowded = pageTree.querySelectorAll(ITEM).length >= setting("maxShown");
-    if (!crowded && shows(placed, id)) {
-      return placed;
+    if (!crowded && isLoaded(id)) {
+      return loadedPlaces;
     }
-    return crowded || indicesOf(id).some(pageOf) ? id : null;
+    return [...new Set([...loadedPlaces.slice(0, 1), id])].filter(Boolean); // a paging control has no id
   }
 
-  // The query's parameters and `place=` for the page as it is, that keep an item. The nodes that don't fit, by number or
+  // The query's parameters for the page as it is, that keep an item. The nodes that don't fit, by number or
   // length, are left out: those above the item are kept first, then those in the window, and then the rest in tree order.
   function address(item) {
     const { open, closed } = openNodes();
@@ -478,7 +480,8 @@
     if (pageTree.dataset.show) {
       rest.push(["show", pageTree.dataset.show]);
     }
-    const spare = encoded([...rest, ["place", item.id]]).length + 2;
+    const places = placesOf(item.id).map((id) => ["place", id]);
+    const spare = encoded([...rest, ...places]).length + 2;
     let room = setting("maxAddress") - (location.origin + location.pathname + location.hash).length - spare;
     const kept = new Set();
     for (const node of new Set([...toggles.map((toggle) => toggle.value).filter((node) => open.has(node)), ...open])) {
@@ -489,14 +492,10 @@
       kept.add(node);
     }
     const params = [...[...open].filter((node) => kept.has(node)).map((node) => ["open", node]), ...rest];
-    const to = placeOf(item.id);
-    if (pageTree.dataset.show && !kept.size && !closed.size && !to) {
+    if (pageTree.dataset.show && !kept.size && !closed.size && !places.length) {
       params.unshift(["open", ""]); // none open: alone, `show=` would open the nodes above its own
     }
-    if (to) {
-      params.push(["place", to]);
-    }
-    return { params, place: to };
+    return [...params, ...places];
   }
 
   // The page's form (`browl.trees.TreeForm`), which its buttons submit without htmx, names what the address does, but for
@@ -535,9 +534,9 @@
   // followed, else the one in the window's middle.
   function placeNow() {
     const item = followed ?? itemFrom(pageTree, window.innerHeight / 2) ?? lastItem();
-    const { params, place } = address(item);
+    const params = address(item);
     const { left, top } = liOf(item).getBoundingClientRect(); // its row may be stuck
-    return { params, place, at: { id: item.id, left, top } };
+    return { params, at: { id: item.id, left, top } };
   }
 
   // Keep the page's address and place.
@@ -547,7 +546,7 @@
     }
     clearTimeout(settling);
     settling = 0;
-    const { params, place, at } = placeNow();
+    const { params, at } = placeNow();
     const query = encoded(params);
     entry = history.state?.[PLACE]?.entry ?? Date.now();
     const state = { ...history.state, [PLACE]: { entry, ...at } };
@@ -558,7 +557,6 @@
         fillForm(params);
         history.replaceState(state, "", location.pathname + (query && `?${query}`) + location.hash);
         written = query;
-        placed = place;
       }
     } catch {
       settling = setTimeout(keepPlace, RETRY_MS); // the browser's limit on changes was reached
@@ -624,7 +622,7 @@
       document.addEventListener(name, act, { capture: true, passive: true });
     }
     settle();
-    written = encoded(address(document.getElementById(placed ?? "") ?? firstItem(pageTree)).params);
+    written = encoded(address(document.getElementById(loadedPlaces.at(-1)) ?? firstItem(pageTree)));
     entry = kept?.entry ?? Date.now();
     if (!kept) {
       history.replaceState({ ...history.state, [PLACE]: { entry } }, ""); // its place comes with a scroll
@@ -796,9 +794,9 @@
     });
   }
 
-  // "Show more" replaces itself with the next page; where it had the focus, the page's first item takes it. In the
-  // hierarchy column, the link to the previous page, always its list's first, replaces itself with that page, and its
-  // last item, just above where the link was, takes the focus.
+  // "Show the next …" replaces itself with the next page; where it had the focus, the page's first item takes it.
+  // "Show the previous …", always its list's first, replaces itself with the page before, and its last item, just above
+  // where the control was, takes the focus; what's below stays where it is, as Safari doesn't see to it.
   let shownMore = null; // where the page goes, while it's swapped in
   let siblingsFocused = false; // whether "Show its siblings", which they replace, had the focus
   document.addEventListener("htmx:beforeSwap", (event) => {
@@ -809,10 +807,12 @@
     const more = moreOfRequest(event);
     if (more) {
       const li = more.parentElement;
+      const after = li.nextElementSibling;
       shownMore = {
         list: li.parentElement,
         before: li.previousElementSibling,
-        after: li.nextElementSibling,
+        after,
+        top: after?.getBoundingClientRect().top,
         focused: document.activeElement === more,
       };
     }
@@ -837,8 +837,12 @@
     if (!moreOfRequest(event) || !shownMore) {
       return;
     }
-    const { list, before, after, focused } = shownMore;
+    const { list, before, after, top, focused } = shownMore;
     shownMore = null;
+    const isPrevious = !before && after !== null;
+    if (isPrevious) {
+      scrollTree(list.closest(TREE), after.getBoundingClientRect().top - top);
+    }
     if (list.closest(TREE)?.dataset.roving) {
       tame(list);
     }
@@ -854,9 +858,9 @@
     const item = edge && itemOf(edge);
     const tree = list.closest(TREE);
     if (focused && item) {
-      focusItem(item);
+      focusItem(item, { preventScroll: isPrevious });
     } else if (tree?.dataset.roving && !tree.querySelector(`${ITEM}[tabindex="0"]`)) {
-      const to = item ?? firstItem(tree); // "Show more" was the roving item
+      const to = item ?? firstItem(tree); // the control was the roving item
       if (to) {
         rove(to);
       }
@@ -887,7 +891,7 @@
     document.addEventListener(name, (event) => {
       const link = toggleOfRequest(event) ?? moreOfRequest(event) ?? siblingsOfRequest(event);
       if (link?.form) {
-        fillForm(address(link.matches(TOGGLE) ? itemOfToggle(link) : link).params);
+        fillForm(address(link.matches(TOGGLE) ? itemOfToggle(link) : link));
         link.form.requestSubmit(link);
       } else if (link) {
         location.assign(link.href);

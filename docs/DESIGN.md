@@ -2908,8 +2908,13 @@ too (P-38), and the JSON API's (P-33).
   that changes, the known upgrade is a sort rank among its siblings for each child, stored at pre-caching, so a page
   reads a range of ranks. The link after a page says what it shows, "Show the next 500 (501–1,000 of 4,210)", or
   "Show the remaining 150 (501–650)"; the one before a later page, "Show the previous 500 (501–1,000 of 4,210)", or
-  "Show the first 500 (1–500)". With htmx it adds the next page in place (the roots' too); without, it loads the
-  tree page showing that page (`place=`, Showing an entity, below), with a way back.
+  "Show the first 500 (1–500)". With htmx either adds its page in place (the roots' too): `offset=` gives where the next
+  one starts, and `before=` where the one before ends. As the one before goes above what's in view, the script keeps the
+  rest where it is in the window, as Safari doesn't, and the last node added takes the focus if the control had it.
+  Without htmx, they load the tree page showing that page (`place=`, Showing an entity, below), with a way back.
+  - Pages start at multiples of 500, also in a list cut to part of one (Room, below), whose controls show the rest of
+    its page on either side: around 676–725 of 1,250, "Show the previous 175 (501–675 of 1,250)" and "Show the next 275
+    (726–1,000 of 1,250)".
 - **Open nodes in the URL:** `open=` names the nodes shown open, each once, by its representative's IRI, in tree order,
   so a URL keeps its tree through reloads and new loads. An IRI no node has, or a node under a closed one, drops out. A
   node opens wherever it appears, under each parent. As the combinations are endless, a tree page with a query is
@@ -2920,14 +2925,15 @@ too (P-38), and the JSON API's (P-33).
   - A button names only its own node, `open=` to open it and `closed=` to close it, or its page, `place=`, and belongs
     to the form by its `form` attribute, so rows that fragments add work too. Its `formaction` ends in an element's id,
     so the page scrolls back to it. The form comes before the tree, so a button's parameter is the URL's last.
-  - `closed=` wins over `open=`, and the last `place=` over others. Closing a node drops those open only inside it.
+  - `closed=` wins over `open=`, and the last `place=` over the first; any others are ignored. Closing a node drops
+    those open only inside it.
   - A node that an `open=` at the URL's end names is taken as the one just opened, so it shows whatever the limits
     (below): past `MAX_OPEN`, it takes the place of the last open node that isn't above it, and with no room for its
     children, the tree is laid out again around it.
   - With JS, htmx takes the click, a modifier-click too, and nothing is sent. The hierarchy column's toggles and paging
     items are links, as its page isn't the tree's.
 - **Showing an entity** (P-78): `show=<IRI>` alone opens the ancestors of the entity's node, along first parents by
-  display name, as the hierarchy column draws it, and at each level shows the page of 500 that holds the path's node. A
+  display name, as the hierarchy column draws it, and at each level shows nodes around the path's (Room, below). A
   link to it stays short, and an entity page needn't work out the path. The node is marked as in the column, but with
   `aria-current="location"`, as it isn't the page's own; under several parents, wherever it's shown. The first on its
   path holds an element with the id `shown`, which the links end in, so the page scrolls to it without JS. With JS, it's
@@ -2935,17 +2941,25 @@ too (P-38), and the JSON API's (P-33).
   - With `open=`, `closed=` or `place=` too, those say what's open, and `show=` only marks its node. So the form
     names the nodes shown open, and a toggle can close the entity's ancestors. With none open, an address has an empty
     `open=`. An IRI no node has is ignored, as in `open=`, so a bookmark outlives the entity.
-  - **`place=<element id>`**, e.g. `t-0-750-3`, shows, in each list down to that element, the page of 500 that holds the
-    index the id gives, so several lists can be at later pages at once, and finding them takes no query. A page's form
-    and address have it only when they need it. From the first index past its list's end, e.g. after a new load, lists
-    show their first pages. The hierarchy
-    column's paging links have it too, with the nodes above along first parents open, or if they're too deep for that,
-    `show=` alone.
-  - **Room:** the lists down to the place are read first, so the limits (below) can't leave it out. If they alone would
-    pass them, the longest are cut to the nodes around the place, to at least 10 (`MIN_PATH_ROWS`). A path is followed
-    for at most `MAX_OPEN` levels, and lists of `MAX_CHILDREN_READ` nodes in all. Measured, every sibling having
-    children: 40 levels of 10 siblings, 0.04 s and 0.7 MB of HTML; 40 levels of 500, 0.8 s and 10 MB, for 5,000 rows;
-    100 levels of 500, 1.6 s and 14 MB, as each row repeats its element id, which grows with its depth.
+  - **`place=<element id>`**, e.g. `t-0-750-3`, shows, in that element's own list, the page of 500 that holds the index
+    the id gives, and in each list above, nodes around the path to it, so finding them takes no query. A page's form and
+    address have it only when they need it: when a list down to it shows other than its first page. From the first index
+    past its list's end, e.g. after a new load, lists show their first pages.
+  - With **two places**, the last is shown first, and then the first where the lists they share show it. So a paging
+    control's place, after the form's, keeps the path to the entity shown, unless its page is another than the path's.
+    A page's form drops a place it can't show.
+  - The hierarchy column's paging links have a place too, with the nodes above along first parents open, or if they're
+    too deep for that, `show=` alone.
+  - **Room:** the lists down to a place are read first, so the limits (below) can't leave it out. Its own list shows its
+    page, up to 500 nodes. Each list above it, of an ancestor's siblings, shows at most 50 (`MAX_PATH_SIBLINGS`), as
+    more say little at first glance, with the path's in the middle if the page allows. On a path of more than 11 levels,
+    they're fewer, so that all come to about 1,000 (`MAX_PATH_ROWS`): 12 each at 40 levels. They're at least 10 each
+    (`MIN_PATH_ROWS`), so past 51 levels the total is more, up to about 1,500 at the most open nodes. Only the nodes
+    shown are read. Lists not on the way to a place show their first pages, as ever. A path is followed for at most
+    `MAX_OPEN` levels, and lists of `MAX_CHILDREN_READ` nodes in all. Measured, every sibling having children:
+    40 levels of 500 siblings, 0.15 s and 2.2 MB of HTML, for 970 nodes; 100 levels of 500, 0.44 s and 5.1 MB, for
+    1,490, as each row repeats its element id, which grows with its depth; 10 levels, one of 300 siblings and the others
+    of 15, 0.02 s and 0.3 MB, for 185.
 - **Keeping one's place** (P-78): going back to a tree page, or reloading it, shows the same nodes open, at the same
   place in the window, even if the browser loads it again (`static/tree.js`).
   - **The address** follows the page: as a node opens or closes in place, it's replaced, adding no history entry, with
@@ -2956,8 +2970,8 @@ too (P-38), and the JSON API's (P-33).
     from a fragment of the same page sets the address again, as nodes may have opened since. If a node's children, or a
     page of them, can't be fetched, the form is submitted with that button, so the other nodes stay open.
   - **The place** is an item's position in the window, not the scroll offset, as rows above it may be missing. It's kept
-    in `history.state`: the item whose link was followed, else the one in the middle of the window. A later page of
-    children added in place isn't kept unless that item is in it: then `place=` gives it, alone of its list. Browsers
+    in `history.state`: the item whose link was followed, else the one in the middle of the window. Nodes
+    added in place aren't kept unless that item is one: then a second `place=` gives it, and its list shows its page. Browsers
     limit how often an entry changes, so it's kept 0.2 s after the last scroll; as the page is left, it goes to
     `sessionStorage` instead, for its entry, as the entry's state may no longer change then, or be another entry's. The
     browser's own scroll restoration is off. A new visit starts at the top, or at the entity shown, so the navigation
@@ -2975,9 +2989,9 @@ too (P-38), and the JSON API's (P-33).
 - **Errors:** an unknown node, a repeated parameter (but for `open=`, `closed=` and `place=`), or an offset past the
   last (checked before anything is read) is a 404, so each page has one URL. So is `offset=` on a page, an `at=` whose
   prefix is neither `t` nor the hierarchy column's, a `place=` that isn't a tree page's element id, or is with `at=`,
-  and, for the column's `siblings-of=` and `before=`: either without a column's `at=`, with `offset=` or with each
-  other, a `siblings-of=` node that isn't one of `node`'s children (or a root), and a `before=` that isn't a positive
-  multiple of `CHILD_PAGE` or is past the last.
+  and, for `siblings-of=` and `before=`: either without `at=`, with `offset=` or with each other, a `siblings-of=` with
+  a tree page's `at=`, or whose node isn't one of `node`'s children (or a root), and a `before=` that isn't positive or
+  is past the last.
 - **With htmx** the toggle fetches the node's children once (`?node=…&at=…`), and `static/tree.js` then opens and
   closes it in place. If a fragment can't be fetched, a tree page submits its form, and the hierarchy column follows the
   toggle's link; there, a click with a modifier key is left to the browser.

@@ -75,7 +75,9 @@ class TreeNode(BaseModel):
 
 
 class ChildPage(BaseModel):
-    """A page of a node's children, or of a hierarchy's roots, by display name.
+    """A page of a node's children, or of a hierarchy's roots, by display name, or part of one.
+
+    Pages start at multiples of `CHILD_PAGE`. The page before or after part of one is the rest of it on that side.
 
     Attributes:
         nodes: The page's nodes.
@@ -97,12 +99,17 @@ class ChildPage(BaseModel):
     @property
     def previous_count(self) -> int:
         """Return how many before it the page before it shows: up to `CHILD_PAGE`."""
-        return min(self.offset, CHILD_PAGE)
+        return self.offset - page_offset(self.offset - 1) if self.offset else 0
 
     @property
     def next_count(self) -> int:
         """Return how many the page after it shows: up to `CHILD_PAGE`."""
-        return min(self.total - self.end, CHILD_PAGE)
+        return min(self.total, page_offset(self.end) + CHILD_PAGE) - self.end
+
+    @property
+    def is_first(self) -> bool:
+        """Return whether it's the whole first page, which a list shows unless it's asked for another."""
+        return not self.offset and len(self.nodes) == min(self.total, CHILD_PAGE)
 
 
 def node_ids(connection: sqlite3.Connection, hierarchy: EntityType, iris: Iterable[str]) -> dict[str, int]:

@@ -85,7 +85,7 @@ from tests.test_frame import contrast
 from tests.test_pages import FakeTables
 from tests.test_search_page import LABEL, SYNONYM, search_stage
 from tests.test_search_page import MANY as MANY_ITEMS
-from tests.test_trees import EQUIVALENT, KIDS, SUB_CLASS, SUB_PROPERTY, kid, tree_stage
+from tests.test_trees import EQUIVALENT, KIDS, SUB_CLASS, SUB_PROPERTY, broad_stage, kid, tree_stage
 
 pytestmark = pytest.mark.usefixtures("data_dir")
 
@@ -8566,11 +8566,6 @@ def test_tree_place_in_added_page(page: Page, trees: LiveServer, how: str) -> No
     assert query_of(page.url)["place"][0].startswith("t-1-0-")
     expect(tree_item(page, "Kid 0499")).to_have_count(0)
     expect_item_place(page, "t-1-0-700", shown)
-    # Back at the first page, the address no longer needs a place.
-    page.get_by_role("treeitem", name="Show the first 500").click()
-    expect(tree_item(page, "Kid 0499")).to_be_visible()
-    tree_toggle(page, "Left").click()
-    page_until(page, lambda: "place" not in query_of(page.url), "an address without a place")
 
 
 def test_tree_place_in_nested_pages(page: Page, places: LiveServer) -> None:
@@ -8744,7 +8739,7 @@ def test_tree_later_page_without_javascript(page: Page, places: LiveServer) -> N
     page.goto(f"{places.url}/_browl/tree/classes?{urllib.parse.urlencode([('show', f'{EX}/classes-o515')])}")
     entity = page.locator(".tree-current")
     first = tree_item(page, "classes-k500")
-    for name in ("n000", "n100"):
+    for name in ("n000", "n040"):  # near enough the path to be among its first list's nodes
         toggle, item = tree_toggle(page, name), tree_item(page, name)
         for is_open in ("true", "false", "true"):
             toggle.click()
@@ -8755,7 +8750,105 @@ def test_tree_later_page_without_javascript(page: Page, places: LiveServer) -> N
     page.get_by_role("treeitem", name="Show the first 500").last.click()  # the inner list's
     expect(tree_item(page, "classes-o000")).to_be_visible()
     expect(first).to_be_visible()
-    expect(tree_item(page, "c100")).to_be_visible()
+    expect(tree_item(page, "c040")).to_be_visible()
+
+
+@pytest.fixture(scope="session")
+def broad(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
+    """Return a live server with `tests.test_trees.broad_stage`'s classes, shared."""
+    return shared_server(functools.partial(serve_stage, stage=broad_stage()))
+
+
+@pytest.mark.parametrize("toggled", [(), ("c150",), ("c150", "c150"), ("b",)], ids=["none", "close", "reopen", "b"])
+def test_shown_entity_same_after_reload(page: Page, broad: LiveServer, toggled: Sequence[str]) -> None:
+    """Check that a page with a list cut around the path to its entity is the same after a reload, scrolled or toggled.
+
+    `b` has more than a page of children.
+    """
+    page.goto(f"{broad.url}/_browl/tree/classes?show={EX}/e1#shown")
+    page.wait_for_load_state()
+    drawn(page)
+    first = page.evaluate(TREE_PLACE, "t-0-150")
+    assert [first["ids"][1], first["ids"][-2]] == ["t-0-125", "t-0-174"]
+    for name in toggled:
+        tree_toggle(page, name).evaluate("(toggle) => toggle.click()")  # it may be out of view
+        drawn(page)
+    if "b" in toggled:
+        expect(tree_item(page, "d0000")).to_be_attached()
+    page.evaluate("window.scrollBy({top: 60, behavior: 'instant'})")
+    shown = tree_place(page, "t-0-150")
+    for _ in range(2):
+        page.reload()
+        expect_tree_place(page, "t-0-150", shown)
+
+
+class CutList(NamedTuple):
+    """A list of `broad` cut around the path to an entity, for a test to show the rest of, before it.
+
+    Attributes:
+        entity: The entity's name.
+        place: Its element id.
+        control: The name of the control before the list.
+        first: The element id of the first node shown.
+        added: The name of the last node the control adds.
+        to: The name of a node it adds, to scroll to.
+        to_id: Its element id.
+        last: The name of the last node of the list's page.
+    """
+
+    entity: str
+    place: str
+    control: str
+    first: str
+    added: str
+    to: str
+    to_id: str
+    last: str
+
+
+@pytest.mark.parametrize("how", ["click", "Enter"])
+@pytest.mark.parametrize(
+    "cut",
+    [
+        CutList("e1", "t-0-150-1", "Show the first 125", "t-0-125", "c124", "c050", "t-0-50", "c299"),
+        CutList("f", "t-1-700-0", "Show the previous 175", "t-1-675", "d0674", "d0600", "t-1-600", "d0999"),
+    ],
+    ids=["first-page", "later-page"],
+)
+def test_tree_show_previous_in_place(page: Page, broad: LiveServer, cut: CutList, how: str) -> None:
+    """Check that "Show the previous …" adds nodes in place, what's below staying put, and a reload keeps the place.
+
+    From the keyboard, the last of them, just above where the control was, takes the focus. After the reload, the page
+    of the list that holds the place is shown, and the entity still is.
+    """
+    page.goto(f"{broad.url}/_browl/tree/classes?show={EX}/{cut.entity}")
+    mark(page)
+    page.wait_for_load_state()
+    previous = page.get_by_role("treeitem", name=cut.control)
+    scroll_to(page, previous, 200)
+    drawn(page)
+    below: TreePlace = page.evaluate(TREE_PLACE, cut.first)
+    if how == "click":
+        previous.click()
+    else:
+        previous.focus()
+        page.keyboard.press("Enter")
+    added = tree_item(page, cut.added)
+    expect(added).to_be_in_viewport()
+    drawn(page)
+    expect_item_place(page, cut.first, below)
+    assert marked(page)
+    if how == "Enter":
+        expect(added).to_be_focused()
+    scroll_to(page, tree_item(page, cut.to), 300)
+    shown = tree_place(page, cut.to_id)
+    assert query_of(page.url)["place"][0] == cut.place
+    page.reload()
+    page.wait_for_load_state()
+    drawn(page)
+    expect_item_place(page, cut.to_id, shown)
+    expect(page.locator(".tree-current")).to_have_text(cut.entity)
+    expect(tree_item(page, cut.last)).to_be_attached()
 
 
 # The search box (P-20, U-10, U-17, DESIGN.md §2.9 "Search")
