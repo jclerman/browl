@@ -1,4 +1,4 @@
-"""The deprecation pre-caching hook (P-39): `entity.deprecated`, from the IRIs annotated `owl:deprecated true`."""
+"""The deprecation pre-caching hook (P-39): `deprecated` in `entity` and `datatype`, by `owl:deprecated true`."""
 
 import functools
 import itertools
@@ -24,7 +24,7 @@ whose lexical form for a value without a language ends in `@`."""
 
 @hook()
 async def deprecated(context: PreCacheContext) -> None:
-    """Mark deprecated each entity whose IRI the ontology or its imports annotate `owl:deprecated` true (`is_true`).
+    """Mark deprecated each entity and datatype the ontology or its imports annotate `owl:deprecated` true (`is_true`).
 
     One bulk query (`deprecated.rq`) reads every `owl:deprecated` annotation assertion on an IRI; one on an axiom, whose
     subject is a blank node, isn't read. Deprecation is per IRI, so every pun of an IRI is marked. Runs after the
@@ -61,10 +61,13 @@ def is_true(value: Term | None) -> bool:
 
 
 def mark_deprecated(iris: Iterable[str], connection: sqlite3.Connection) -> int:
-    """Mark the entities with these IRIs deprecated, each of an IRI's types; an IRI that's no entity is ignored.
+    """Mark the entities and datatypes with these IRIs deprecated, each of an IRI's types; other IRIs are ignored.
 
     Returns:
-        How many entities it marked.
+        How many it marked.
     """
-    cursor = connection.executemany("UPDATE entity SET deprecated = 1 WHERE iri = ?", [(iri,) for iri in iris])
-    return cursor.rowcount
+    rows = [(iri,) for iri in iris]
+    return sum(
+        connection.executemany(f"UPDATE {table} SET deprecated = 1 WHERE iri = ?", rows).rowcount
+        for table in ("entity", "datatype")
+    )

@@ -233,6 +233,200 @@
       "def": "CREATE TABLE entity (\n    id INTEGER PRIMARY KEY,\n    iri TEXT NOT NULL,\n    type TEXT NOT NULL,\n    path TEXT NOT NULL,\n    fragment TEXT,\n    display_name TEXT,\n    curie TEXT,\n    undeclared INTEGER NOT NULL DEFAULT 0,\n    deprecated INTEGER NOT NULL DEFAULT 0\n)"
     },
     {
+      "name": "datatype",
+      "type": "table",
+      "comment": "Every declared datatype (U-52), named by IRI, for the JSON API's entity lists. Datatypes have no pages, so they aren't in entity, which holds what has one. Filled by the entities pre-caching hook, from the entity list.",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": true,
+          "comment": "The datatype's number, by which list_item refers to it."
+        },
+        {
+          "name": "iri",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "Its IRI, as the ontology has it."
+        },
+        {
+          "name": "display_name",
+          "type": "TEXT",
+          "nullable": true,
+          "comment": "Its display name, chosen as an entity's is (entity.display_name)."
+        },
+        {
+          "name": "curie",
+          "type": "TEXT",
+          "nullable": true,
+          "comment": "Its CURIE, as an entity's (entity.curie); NULL if no prefix covers its IRI."
+        },
+        {
+          "name": "deprecated",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": "0",
+          "comment": "1 if its IRI is deprecated, else 0, as for an entity (entity.deprecated)."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "datatype_iri",
+          "def": "CREATE UNIQUE INDEX datatype_iri ON datatype (iri)",
+          "table": "datatype",
+          "columns": [
+            "iri"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "id",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "datatype",
+          "columns": [
+            "id"
+          ]
+        }
+      ],
+      "def": "CREATE TABLE datatype (\n    id INTEGER PRIMARY KEY,\n    iri TEXT NOT NULL,\n    display_name TEXT,\n    curie TEXT,\n    deprecated INTEGER NOT NULL DEFAULT 0\n)"
+    },
+    {
+      "name": "list_item",
+      "type": "table",
+      "comment": "The entity lists' order (P-60; DESIGN.md 2.5, Entity lists): every IRI of an entity or a datatype once, however many types it has, but the ontology itself, numbered from 1 by case-folded display name, then IRI. Filled by the lists pre-caching hook.",
+      "columns": [
+        {
+          "name": "position",
+          "type": "INTEGER",
+          "nullable": true,
+          "comment": "The IRI's place, which is also its rowid in list_index."
+        },
+        {
+          "name": "entity",
+          "type": "INTEGER",
+          "nullable": true,
+          "comment": "The IRI's first entity by type (entity.id); NULL if it's only a datatype. Its other types share its IRI."
+        },
+        {
+          "name": "datatype",
+          "type": "INTEGER",
+          "nullable": true,
+          "comment": "The IRI's datatype (datatype.id); NULL if it isn't one."
+        }
+      ],
+      "constraints": [
+        {
+          "name": "position",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (position)",
+          "table": "list_item",
+          "columns": [
+            "position"
+          ]
+        },
+        {
+          "name": "-",
+          "type": "CHECK",
+          "def": "CHECK (entity IS NOT NULL OR datatype IS NOT NULL)",
+          "table": "list_item",
+          "columns": [
+            "entity",
+            "datatype"
+          ]
+        }
+      ],
+      "def": "CREATE TABLE list_item (\n    position INTEGER PRIMARY KEY,\n    entity INTEGER,\n    datatype INTEGER,\n    CHECK (entity IS NOT NULL OR datatype IS NOT NULL)\n)"
+    },
+    {
+      "name": "list_index",
+      "type": "virtual table",
+      "comment": "The index every entity list is a query of (browl.list_index): an FTS5 table with a row per list_item, by rowid, which holds only the index, not the text (content=''). FTS5 gives a term's rows in rowid order, so in name order.",
+      "columns": [
+        {
+          "name": "facet",
+          "type": "",
+          "nullable": true,
+          "comment": "One private-use character for each of the IRI's types, which also says whether it's deprecated."
+        },
+        {
+          "name": "name",
+          "type": "",
+          "nullable": true,
+          "comment": "Its display name, normalized for search (browl.names.normalize), with a term for each word and what follows it up to the next, so text that starts where a word does is a phrase of terms, the last a prefix."
+        }
+      ],
+      "def": "CREATE VIRTUAL TABLE list_index USING fts5 (\n    facet,\n    name,\n    content = '',\n    columnsize = 0,\n    prefix = '1',\n    tokenize = \"unicode61 remove_diacritics 0 categories 'L* M* N* P* S* Z* C*' separators 'X'\"\n)"
+    },
+    {
+      "name": "list_count",
+      "type": "table",
+      "comment": "How many listed IRIs have each set of types, deprecated or not, from which a list without text is counted exactly.",
+      "columns": [
+        {
+          "name": "kinds",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The types (browl.enums.EntityKind), separated by spaces, e.g. Class NamedIndividual for a punned IRI."
+        },
+        {
+          "name": "deprecated",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "1 for the deprecated IRIs, 0 for the others."
+        },
+        {
+          "name": "count",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "How many IRIs have exactly these types."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "sqlite_autoindex_list_count_1",
+          "def": "PRIMARY KEY (kinds, deprecated)",
+          "table": "list_count",
+          "columns": [
+            "kinds",
+            "deprecated"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "kinds",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (kinds)",
+          "table": "list_count",
+          "columns": [
+            "kinds"
+          ]
+        },
+        {
+          "name": "deprecated",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (deprecated)",
+          "table": "list_count",
+          "columns": [
+            "deprecated"
+          ]
+        },
+        {
+          "name": "sqlite_autoindex_list_count_1",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (kinds, deprecated)",
+          "table": "list_count",
+          "columns": [
+            "kinds",
+            "deprecated"
+          ]
+        }
+      ],
+      "def": "CREATE TABLE list_count (\n    kinds TEXT NOT NULL,\n    deprecated INTEGER NOT NULL,\n    count INTEGER NOT NULL,\n    PRIMARY KEY (kinds, deprecated)\n) WITHOUT ROWID"
+    },
+    {
       "name": "member",
       "type": "table",
       "comment": "Each class's direct members, the named individuals with an rdf:type triple naming it (asserted, or inferred where a reasoner ran), numbered from 0 by case-folded display name, then IRI, for its Individuals tab; and every named individual, numbered alike, under the stand-in class 0 (browl.derived.ALL_INDIVIDUALS), for the list of them all. A class's count is its last position plus one. Stored in primary key order.",
@@ -1675,6 +1869,34 @@
     }
   ],
   "relations": [
+    {
+      "table": "list_item",
+      "columns": [
+        "entity"
+      ],
+      "cardinality": "zero_or_one",
+      "parent_table": "entity",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "zero_or_one",
+      "def": "list_item.entity references entity.id",
+      "virtual": true
+    },
+    {
+      "table": "list_item",
+      "columns": [
+        "datatype"
+      ],
+      "cardinality": "zero_or_one",
+      "parent_table": "datatype",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "zero_or_one",
+      "def": "list_item.datatype references datatype.id",
+      "virtual": true
+    },
     {
       "table": "member",
       "columns": [

@@ -1,4 +1,4 @@
-"""The entities pre-caching hook (P-10): the `entity`, `hash_prefix` and `type_count` tables."""
+"""The entities pre-caching hook (P-10): the `entity`, `datatype`, `hash_prefix` and `type_count` tables."""
 
 import functools
 import heapq
@@ -29,7 +29,7 @@ from browl.precache.core import (
     logged_iri,
     sparql_file,
 )
-from browl.rdf import OWL, Term
+from browl.rdf import OWL, RDFS, Term
 from browl.urls import URLMapper
 
 logger = logging.getLogger(__name__)
@@ -44,6 +44,9 @@ ENTITY_TYPES = {
 }
 """The entity types the entity list (`entity-list.rq`) has, by their OWL classes; the ontology itself comes from the
 header (`entities`)."""
+
+DATATYPE = f"{RDFS}Datatype"
+"""The class of the entity list's datatypes, which go to `datatype`, not `entity`, as they have no pages (U-52)."""
 
 PROPERTY_FACTS = f"""SELECT ?property ?kind
 WHERE {{
@@ -116,9 +119,9 @@ async def entities(context: PreCacheContext) -> None:
     individual, from one bulk query (`entity-list.rq`), and every annotation property the ontology or its imports use
     but don't declare (`used_annotation_properties`; U-55). The annotation properties not declared in the files as
     uploaded (`browl.jobs.JobContext.declared_annotation_properties`), or else in the store, but for built-ins, are
-    marked `undeclared`, a warning lists them, and `type_count` leaves them out. The URLs are computed on the
-    database's thread, off the event loop. IRIs whose native or proxied URL would be under the reserved prefix get the
-    fallback URL, and a warning lists them (O-3).
+    marked `undeclared`, a warning lists them, and `type_count` leaves them out. The query's declared datatypes have no
+    pages, so they go to `datatype`. The URLs are computed on the database's thread, off the event loop. IRIs whose
+    native or proxied URL would be under the reserved prefix get the fallback URL, and a warning lists them (O-3).
     `display_name` and `curie` are left NULL, for the names hook (`browl.precache.names`).
     """
     settings = context.job.settings
@@ -134,6 +137,7 @@ async def entities(context: PreCacheContext) -> None:
         async for batch in batched(stream):
             await context.db.run(functools.partial(_insert_listed, batch, columns, mapper, reserved))
     await context.db.create_indexes("entity")
+    await context.db.create_indexes("datatype")
     used, declared = await used_annotation_properties(context)
     undeclared = {iri for iri in used if iri not in BUILT_IN}
     for chunk in itertools.batched(sorted(used), BATCH_ROWS):
@@ -177,12 +181,20 @@ def _insert_listed(
     reserved: Reserved,
     connection: sqlite3.Connection,
 ) -> None:
-    """Insert a batch of the entity list's rows (`insert_entities`), given its entity and type columns.
+    """Insert a batch of the entity list's rows, given its entity and type columns, the datatypes apart.
 
     Their terms are read as each row is inserted, on the database's thread rather than the event loop.
     """
     entity, kind = columns
-    insert_entities(((str(row[entity]), ENTITY_TYPES[str(row[kind])]) for row in batch), mapper, reserved, connection)
+    rows = [(str(row[entity]), str(row[kind])) for row in batch]
+    listed = ((iri, ENTITY_TYPES[type_]) for iri, type_ in rows if type_ != DATATYPE)
+    insert_entities(listed, mapper, reserved, connection)
+    insert_datatypes((iri for iri, type_ in rows if type_ == DATATYPE), connection)
+
+
+def insert_datatypes(iris: Iterable[str], connection: sqlite3.Connection) -> None:
+    """Insert declared datatypes, without their names, for the hooks that name entities."""
+    connection.executemany("INSERT INTO datatype (iri) VALUES (?)", ((iri,) for iri in iris))
 
 
 def insert_entities(

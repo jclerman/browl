@@ -1061,6 +1061,8 @@ are documented in [`SCHEMA.md`](SCHEMA.md):
 | `root` | Each hierarchy's roots, which the tree pages start from (P-18) | `edge`, in Python: found on demand, they'd take a scan of `counts` and a lookup in `edge` per node, 1–2 s on NCBITaxon |
 | `usage_root`, `usage_ref`, `usage_blank` | The blank-node owner map (P-27): each blank-node root that's a usage, with its kind, owner, predicate and store label; the entities each is a usage of; per entity, its triples with a blank subject | One bulk query over the blank nodes, found by their types and predicates (`owner-map.rq`, `browl.precache.owner_map`): 5–7 s on Uberon and HPO; on NCBITaxon 26 s, 2.69 M rows ([S-7 findings](../research/S-7/README.md)). The whole hook takes 9 s on Uberon, and 34–49 s on NCBITaxon, where it grows the process by 0.33 GB; NCBITaxon's tables are 78 MiB (P-27a) |
 | `hash_prefix` | Distinct URL paths that have hash entities under them | `entity` |
+| `datatype` _(P-60)_ | Every declared datatype: its IRI, display name, CURIE and deprecation, as `entity` holds them. Apart from `entity`, which holds what has a page, until datatypes do (U-52) | The entity-list query, then the hooks that name and mark `entity` |
+| `list_item`, `list_index`, `list_count` _(P-60)_ | The entity lists of the JSON API ([2.13](#213-url-space-for-the-services-own-pages)): `list_item` numbers every IRI of an entity or datatype once, however many types it has, by case-folded display name, then IRI; `list_index` is an FTS5 index over them, below; `list_count` counts them by their set of types and deprecation, for exact totals | `entity` and `datatype`, once named: 29 s on NCBITaxon and 168 MiB (39 for `list_item`, 130 for `list_index`), on a derived database of 1,037 MiB (P-48's); see Entity lists, below |
 | `type_count` | How many entities have each type, for the home page (U-1); a punned IRI counts once per type. Undeclared annotation properties other than built-ins aren't counted; used built-ins are (U-55) | `entity`, by one `GROUP BY` at the end of the entities hook (P-17): counted per view, it'd scan NCBITaxon's 3 M rows |
 | `axiom_count` | How many of the ontology's own axioms there are of each kind: logical, declaration, annotation, datatype definition, for the home page (U-1) | Four aggregate queries on the default graph, and the properties' kinds from `entity` (`browl.precache.axiom_counts`, P-17; [2.8](#28-entity-pages), The axiom count): 15 s on NCBITaxon |
 | `prefix` | CURIE prefix → namespace | The built-in ones, overridden by the ontology file's own, overridden by `EXTRA_PREFIXES` ([2.7](#27-display-names)) |
@@ -1351,6 +1353,25 @@ and it reaches each sub-property once, through cycles too. _(P-11)_
 descendant counts are precomputed (above). If a later feature needs to list or count descendants on demand, the fallback
 is to load the subclass closure as plain triples: 7–21 ms per query, but for NCBITaxon 59 M extra triples and about 12
 more minutes of loading ([S-4 findings](../research/S-4/README.md)).
+
+**Entity lists** _(P-60)_. A list is of every entity, or those of some types, deprecated or not, and optionally those
+whose name, or a later word in it, starts with some text (`q`); always in name order. A B-tree index gives either the
+matches of a prefix or name order, not both: in name order a rare prefix's matches are far apart, and a common prefix's
+must all be sorted. `list_index` gives both, as FTS5 keeps each term's rows by rowid, and a row's rowid is its IRI's
+place in name order (`list_item.position`). The query for any list is built by `browl.list_index.match`:
+
+- **Types and deprecation** are terms too, one per type and deprecation in the `facet` column, so a filter is an
+  intersection of sorted rows, not a check of each match.
+- **A name's terms** aren't FTS5's words but browl's (2.6): the normalized name is cut before each word, so a term is a
+  word and whatever follows it up to the next, and nothing is dropped. Text that starts where a word does is then cut
+  where the name is, so it matches if its terms are a phrase of the name's, the last as a prefix. That's exactly what
+  "starts with" means, so matches needn't be checked. The names are cut with a separator that no normalized name
+  has (`LIST_SEPARATOR`), and the tokenizer takes every other character as part of a term.
+- **The index holds no text** (`content=''`), as the names are in `entity`. It also indexes one-letter prefixes
+  (`prefix='1'`, 56 MiB of it on NCBITaxon), as `s` would otherwise merge the rows of every word that starts with it: a
+  first page went from 106 ms to 0.1. The slowest are then two or three letters, whose words are merged: 57 ms for `sp`,
+  which 1.4 of 3.0 M names have. Indexing two-letter prefixes too would add 50 MiB for no better a worst case (`sp.`).
+- **An IRI is one item**, with all its types, wherever it's listed, so a punned IRI never repeats in a list.
 
 ### 2.6 Search
 

@@ -25,6 +25,20 @@ lint:
 # The tables refer to entities by entity.id, with no foreign keys: the build fills each table whole and never updates
 # it, so SQLite needn't check them.
 relations:
+  - table: list_item
+    columns: [entity]
+    parentTable: entity
+    parentColumns: [id]
+    def: list_item.entity references entity.id
+    cardinality: zero_or_one
+    parentCardinality: zero_or_one
+  - table: list_item
+    columns: [datatype]
+    parentTable: datatype
+    parentColumns: [id]
+    def: list_item.datatype references datatype.id
+    cardinality: zero_or_one
+    parentCardinality: zero_or_one
   - table: member
     columns: [individual]
     parentTable: entity
@@ -234,6 +248,41 @@ comments:
         "1" as an xsd:boolean, or a plain "true" (xsd:string, or rdf:PlainLiteral with "true@" too), case ignored
         (U-46). Only annotation assertions on the IRI count, not an axiom's annotation, and every pun of the IRI
         shares it. Set by the deprecation pre-caching hook (browl.precache.deprecated) from one bulk query.
+  - table: datatype
+    tableComment: >-
+      Every declared datatype (U-52), named by IRI, for the JSON API's entity lists. Datatypes have no pages, so they
+      aren't in entity, which holds what has one. Filled by the entities pre-caching hook, from the entity list.
+    columnComments:
+      id: The datatype's number, by which list_item refers to it.
+      iri: Its IRI, as the ontology has it.
+      display_name: "Its display name, chosen as an entity's is (entity.display_name)."
+      curie: "Its CURIE, as an entity's (entity.curie); NULL if no prefix covers its IRI."
+      deprecated: "1 if its IRI is deprecated, else 0, as for an entity (entity.deprecated)."
+  - table: list_item
+    tableComment: >-
+      The entity lists' order (P-60; DESIGN.md 2.5, Entity lists): every IRI of an entity or a datatype once, however
+      many types it has, but the ontology itself, numbered from 1 by case-folded display name, then IRI. Filled by the
+      lists pre-caching hook.
+    columnComments:
+      position: The IRI's place, which is also its rowid in list_index.
+      entity: The IRI's first entity by type (entity.id); NULL if it's only a datatype. Its other types share its IRI.
+      datatype: The IRI's datatype (datatype.id); NULL if it isn't one.
+  - table: list_index
+    tableComment: >-
+      The index every entity list is a query of (browl.list_index): an FTS5 table with a row per list_item, by rowid,
+      which holds only the index, not the text (content=''). FTS5 gives a term's rows in rowid order, so in name order.
+    columnComments:
+      facet: One private-use character for each of the IRI's types, which also says whether it's deprecated.
+      name: >-
+        Its display name, normalized for search (browl.names.normalize), with a term for each word and what follows it
+        up to the next, so text that starts where a word does is a phrase of terms, the last a prefix.
+  - table: list_count
+    tableComment: >-
+      How many listed IRIs have each set of types, deprecated or not, from which a list without text is counted exactly.
+    columnComments:
+      kinds: "The types (browl.enums.EntityKind), separated by spaces, e.g. Class NamedIndividual for a punned IRI."
+      deprecated: 1 for the deprecated IRIs, 0 for the others.
+      count: How many IRIs have exactly these types.
   - table: member
     tableComment: >-
       Each class's direct members, the named individuals with an rdf:type triple naming it (asserted, or inferred

@@ -109,6 +109,27 @@ def normalize(text: str) -> str:
     return "".join(char for char in folded if not unicodedata.combining(char)).lstrip()
 
 
+def word_starts(normalized: str) -> list[int]:
+    """Return where a normalized value's later words start: each alphanumeric character after one that isn't (§2.6).
+
+    Alphanumeric is `str.isalnum`, Unicode's letters and numbers, so a change between letters and digits isn't a word
+    start. The value's own start isn't listed, as its row for the whole value covers it.
+
+    Examples:
+        >>> word_starts("t-cell")
+        [2]
+        >>> word_starts("1,3-dimethylbutane")
+        [2, 4]
+        >>> word_starts("h2o")
+        []
+    """
+    return [
+        index
+        for index in range(1, len(normalized))
+        if normalized[index].isalnum() and not normalized[index - 1].isalnum()
+    ]
+
+
 def language_rank(language: str | None, ranking: Sequence[str]) -> float:
     """Return a language tag's position in the language ranking (O-5), lower first, by §2.7's matching rules.
 
@@ -150,18 +171,21 @@ def best_values(values: Iterable[Literal], ranking: Sequence[str]) -> list[str]:
 
 
 @contextmanager
-def rank_tables(connection: sqlite3.Connection, properties: Sequence[str], ranking: Sequence[str]) -> Iterator[None]:
+def rank_tables(
+    connection: sqlite3.Connection, properties: Sequence[str], ranking: Sequence[str], values: str = "name_value"
+) -> Iterator[None]:
     """Create temporary tables of name values' ranks for the duration, for display names.
 
-    `property_rank (property, rank)` gives each name property's position, and `language_rank` each language tag in
-    `name_value` its rank (`language_ranks`).
+    `property_rank (property, rank)` gives each name property's position, and `language_rank` each language tag of the
+    values its rank (`language_ranks`).
 
     Args:
-        connection: A connection to the derived database, with `name_value` filled.
+        connection: A connection to the derived database, with the table of values filled.
         properties: The name properties' IRIs, best first (`name_property_iris`).
         ranking: The language ranking, lowercased (`Settings.language_ranking`).
+        values: The table of values.
     """
-    tags = [row[0] for row in connection.execute("SELECT DISTINCT language FROM name_value")]
+    tags = [row[0] for row in connection.execute(f"SELECT DISTINCT language FROM {values}")]
     connection.execute("CREATE TEMP TABLE property_rank (property TEXT PRIMARY KEY, rank INTEGER NOT NULL)")
     connection.executemany("INSERT INTO property_rank VALUES (?, ?)", [(iri, n) for n, iri in enumerate(properties)])
     try:
