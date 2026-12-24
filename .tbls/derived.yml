@@ -265,7 +265,7 @@ comments:
       lists pre-caching hook.
     columnComments:
       position: The IRI's place, which is also its rowid in list_index.
-      entity: The IRI's first entity by type (entity.id); NULL if it's only a datatype. Its other types share its IRI.
+      entity: One of the IRI's entities (entity.id), which share its IRI; NULL if it's only a datatype.
       datatype: The IRI's datatype (datatype.id); NULL if it isn't one.
   - table: list_index
     tableComment: >-

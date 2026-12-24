@@ -15,18 +15,17 @@ logger = logging.getLogger(__name__)
 
 _LISTED = """
 SELECT iri, display_name, entity, datatype, types, deprecated FROM (
-    SELECT e.iri, e.display_name, e.id AS entity, d.id AS datatype, group_concat(e.type) AS types, e.deprecated,
-        min(e.type)
+    SELECT e.iri, e.display_name, min(e.id) AS entity, d.id AS datatype, group_concat(e.type) AS types, e.deprecated
     FROM entity AS e LEFT JOIN datatype AS d ON d.iri = e.iri
     WHERE e.type <> 'ontology' GROUP BY e.iri
     UNION ALL
-    SELECT d.iri, d.display_name, NULL, d.id, NULL, d.deprecated, NULL
+    SELECT d.iri, d.display_name, NULL, d.id, NULL, d.deprecated
     FROM datatype AS d WHERE NOT EXISTS (SELECT 1 FROM entity AS e WHERE e.iri = d.iri AND e.type <> 'ontology')
 )
 ORDER BY sort_name(iri, display_name), iri
 """
-"""Each listed IRI once, in name order: an entity's row is its first by type (`min`, whose row SQLite takes the other
-columns from), with all its types. The ontology's own row isn't listed, as an ontology is no OWL entity."""
+"""Each listed IRI once, in name order, with all its types; its entities share its name and deprecation. The ontology's
+own row isn't listed, as an ontology is no OWL entity."""
 
 
 @hook()

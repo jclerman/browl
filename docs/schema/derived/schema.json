@@ -307,7 +307,7 @@
           "name": "entity",
           "type": "INTEGER",
           "nullable": true,
-          "comment": "The IRI's first entity by type (entity.id); NULL if it's only a datatype. Its other types share its IRI."
+          "comment": "One of the IRI's entities (entity.id), which share its IRI; NULL if it's only a datatype."
         },
         {
           "name": "datatype",

@@ -20,11 +20,11 @@ CREATE TABLE list_item (
 
 ## Columns
 
-| Name     | Type    | Default | Nullable | Children | Parents                 | Comment                                                                                                  |
-| -------- | ------- | ------- | -------- | -------- | ----------------------- | -------------------------------------------------------------------------------------------------------- |
-| position | INTEGER |         | true     |          |                         | The IRI's place, which is also its rowid in list_index.                                                  |
-| entity   | INTEGER |         | true     |          | [entity](entity.md)     | The IRI's first entity by type (entity.id); NULL if it's only a datatype. Its other types share its IRI. |
-| datatype | INTEGER |         | true     |          | [datatype](datatype.md) | The IRI's datatype (datatype.id); NULL if it isn't one.                                                  |
+| Name     | Type    | Default | Nullable | Children | Parents                 | Comment                                                                                   |
+| -------- | ------- | ------- | -------- | -------- | ----------------------- | ----------------------------------------------------------------------------------------- |
+| position | INTEGER |         | true     |          |                         | The IRI's place, which is also its rowid in list_index.                                   |
+| entity   | INTEGER |         | true     |          | [entity](entity.md)     | One of the IRI's entities (entity.id), which share its IRI; NULL if it's only a datatype. |
+| datatype | INTEGER |         | true     |          | [datatype](datatype.md) | The IRI's datatype (datatype.id); NULL if it isn't one.                                   |
 
 ## Constraints
 
