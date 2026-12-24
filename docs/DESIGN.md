@@ -2897,7 +2897,9 @@ too (P-38), and the JSON API's (P-33).
     instead. While they're turned on, a note says "Usage counts are being prepared. Reload to see them.", directly under
     the "Bars" box, in the title's line, so it's in view wherever the page is scrolled when the chip is turned on, or
     below the tree's box in the hierarchy column; or if the build or the read failed, "Usage counts can't be shown just
-    now." The link is a reload, which keeps one's place, unlike a link to the same address; nothing polls.
+    now." The link is a reload, which keeps one's place, unlike a link to the same address; nothing polls. Nodes added
+    to such a tree once the counts are ready have theirs, but the stylesheet hides them until the page is reloaded, so
+    that rows with and without counts don't mix.
   - **Failed reads:** a ready table that can't be read is recorded as failed (`UsageTables.set_unreadable`), and logged
     once. Pages still try to read it, and the first that can marks it ready again, so it needs no restart, e.g. after a
     passing disk error. A damaged file stays failed until the next load; a restart builds it again only if it can't be

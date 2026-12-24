@@ -2476,10 +2476,15 @@ a.pager-arrow:focus-visible,
   pointer-events: none;
 }
 
-/* Off, by default (`static/tree-usages.js`), or on a tree page that was loaded before the counts were ready, whose nodes
-   added since may have them. The cell itself isn't hidden, as it's its item's description: a hidden description is still
-   read, but not what's hidden in one that isn't. */
-:is(:root:not([data-tree-usages]), :root:not([data-tree-columns~="usages"]) .tree-area) {
+/* Off, by default (`static/tree-usages.js`), or in a tree that was loaded before the counts were ready, whose nodes
+   added since may have them: a tree page then has no column for them, and a hierarchy column's section has the note. The
+   cell itself isn't hidden, as it's its item's description: a hidden description is still read, but not what's hidden
+   in one that isn't. */
+:is(
+    :root:not([data-tree-usages]),
+    :root:not([data-tree-columns~="usages"]) .tree-area,
+    .hierarchy-section:has(> .tree-usages-note)
+  ) {
   .tree-row > .tree-usages {
     display: inline;
     margin-left: 0;

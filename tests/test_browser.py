@@ -7094,6 +7094,27 @@ def test_usage_counts_preparing(page: Page, live_server: Callable[[FastAPI], Own
     assert page.evaluate("performance.getEntriesByType('navigation')[0].type") == "reload"  # so it keeps one's place
 
 
+def test_column_siblings_counts_ready_late(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
+    """Check that rows added to the column once the counts are ready show none while its note says they aren't."""
+    server = serve_usages(live_server, ready=False)
+    remember(page, {USAGES_KEY: True})
+    page.goto(f"{server.url}/leaf")
+    note = page.locator(".tree-usages-note")
+    expect(note).to_be_visible()
+    build_usages(server)
+    column = hierarchy_column(page)
+    column.get_by_role("treeitem", name="Show its siblings").click()
+    single = tree_item(column, "single")
+    cell = tree_row(single).locator(".tree-usages > .tree-short")
+    expect(cell).to_have_count(1)
+    expect(cell).to_be_hidden()
+    expect(single).to_have_accessible_description("")
+    note.get_by_role("link", name="Reload").click()
+    expect(note).to_have_count(0)
+    column.get_by_role("treeitem", name="Show its siblings").click()
+    expect(cell).to_be_visible()
+
+
 CHIP_STATES = [(True, False), (False, True), (True, True)]
 """Whether the "Descendants" and "Usages" chips are on, but for neither."""
 
