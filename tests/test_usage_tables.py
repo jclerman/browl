@@ -2,6 +2,7 @@
 
 import asyncio
 import itertools
+import os
 import sqlite3
 import threading
 import time
@@ -907,6 +908,44 @@ async def test_stale_key_builds_again(tables: UsageTables, tmp_path: Path) -> No
     assert tables.building(1)
     await tables.wait()
     assert is_current(tmp_path, 1, tables.key)
+
+
+async def test_unopenable_builds_again(tables: UsageTables, tmp_path: Path) -> None:
+    """Check that a table whose file can't be opened isn't current, and is built again at the next start."""
+    derived_file(tmp_path, 1)
+    with build_file(tmp_path, 1, tables.key):
+        pass
+    table_path(tmp_path, 1).chmod(0)
+    if os.access(table_path(tmp_path, 1), os.R_OK):
+        pytest.skip("root can open any file")
+    with pytest.raises(TableNotReadyError, match="can't be opened"):
+        connect(tmp_path, 1, tables.key)
+    GATES[1] = asyncio.Event()
+    GATES[1].set()
+    await tables.start(1, ())
+    await tables.wait()
+    assert is_current(tmp_path, 1, tables.key)
+    assert tables.state(1) == "ready"
+
+
+async def test_unsearchable_directory(tables: UsageTables, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Check that if the tables' directory can't be searched, a start doesn't raise: its build fails."""
+    derived_file(tmp_path, 1)
+    with build_file(tmp_path, 1, tables.key):
+        pass
+    GATES[1] = asyncio.Event()
+    GATES[1].set()
+    directory = tmp_path / "usages"
+    directory.chmod(0)
+    try:
+        if os.access(directory, os.X_OK):
+            pytest.skip("root can search any directory")
+        await tables.start(1, ())
+        await tables.wait()
+    finally:
+        directory.chmod(0o755)
+    assert tables.state(1) == "failed"
+    assert "The usage table build of generation 1 failed" in caplog.text
 
 
 async def test_lock_held_throughout(tables: UsageTables, tmp_path: Path) -> None:

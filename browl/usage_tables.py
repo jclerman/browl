@@ -161,13 +161,20 @@ def connect(data_dir: Path, generation: int, key: str) -> sqlite3.Connection:
             another file of the derived database (`derived_stamp`), or that's missing.
     """
     path = table_path(data_dir, generation)
-    if not path.is_file():
+    try:
+        exists = path.is_file()
+    except OSError as error:  # e.g. its directory can't be searched
+        raise TableNotReadyError(f"{path} can't be read: {error}") from error
+    if not exists:
         raise TableNotReadyError(f"{path} doesn't exist")
     try:
         stamp = derived_stamp(data_dir, generation)
     except OSError as error:
         raise TableNotReadyError(f"the derived database of generation {generation} can't be read: {error}") from error
-    connection = sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True, check_same_thread=False)
+    try:
+        connection = sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True, check_same_thread=False)
+    except sqlite3.Error as error:  # e.g. the file's permissions
+        raise TableNotReadyError(f"{path} can't be opened: {error}") from error
     try:
         row = connection.execute("SELECT generation, key, derived FROM meta").fetchone()
         if row is None or row[:2] != (generation, key):
