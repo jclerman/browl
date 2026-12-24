@@ -20,6 +20,7 @@ them a mark (`FIXTURE_MARKS`; see docs/CODING-STANDARDS.md).
 
 import contextlib
 import json
+import logging
 import os
 import shlex
 import shutil
@@ -123,6 +124,19 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> Generator[None]:
 def shared_servers() -> list[OwnServer]:
     """Return the list of the servers running that tests share, which `shared_server` fills."""
     return []
+
+
+@pytest.fixture(autouse=True)
+def log_level_restored() -> Iterator[None]:
+    """Put back browl's log level after a test, as `browl.logs.configure` sets it for the whole process (#365).
+
+    Else later tests' `caplog` would have browl's INFO lines too. The rest of what it does, `basicConfig`, does nothing
+    under pytest, whose own handlers are on the root logger.
+    """
+    logger = logging.getLogger("browl")
+    level = logger.level
+    yield
+    logger.setLevel(level)
 
 
 @pytest.fixture(autouse=True)
