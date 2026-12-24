@@ -2862,7 +2862,14 @@ a.pager-arrow:focus-visible,
   --tree-bar-most: clamp(5rem, 20cqw, 9rem);
   --tree-column-step: calc(var(--tree-bar-most) + var(--sp-3)); /* from one's start to the next's */
   --tree-bars-width: calc(var(--tree-column-step) + var(--tree-bar-most));
-  --tree-count-inset: var(--sp-2); /* so that a count of five figures fits the narrowest */
+  --tree-count-inset: var(--sp-2);
+}
+
+/* So that a count of five figures fits the narrowest, in a wide font such as DejaVu Sans; a longer one runs past it. */
+@media (width < 30rem) {
+  [data-tree-columns="descendants usages"] .tree-area {
+    --tree-count-inset: var(--sp-1);
+  }
 }
 
 /* A tree page is as wide as its tree's longest row, whose names don't wrap, and the page itself scrolls sideways, so

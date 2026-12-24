@@ -2889,9 +2889,12 @@ too (P-38), and the JSON API's (P-33).
     Usages is there, and works, while the counts aren't ready, as its note shows only while it's on, and describes it;
     the tree then has no column for them, and stays as it was.
   - **Columns:** each statistic has its own, the descendants' first, each on its own scale. Both on, they're narrower,
-    at most `9rem` each (20% of a narrow window, but at least `5rem`), `0.75rem` apart. The page's script element names
-    the statistics it has columns for (`browl.trees`), of which `static/tree-bars.js` sets those that are on on `<html>`
-    (`data-tree-columns`). The columns share their rules and script; only their color, place and scale differ.
+    at most `9rem` each (20% of a narrow window, but at least `5rem`), `0.75rem` apart. In a window under `30rem` wide,
+    counts are nearer their bars' starts, so that five figures fit the narrowest column. Six may run up to 5px past it,
+    into the tree's margin, which cuts their word's last letter short if no row is wider than the window. The page's
+    script element names the statistics it has columns for (`browl.trees`), of which `static/tree-bars.js` sets those
+    that are on on `<html>` (`data-tree-columns`). The columns share their rules and script; only their color, place and
+    scale differ.
   - **Length:** the count's share of the most in the whole hierarchy, of `12rem` (in a narrow window, 30% of its width,
     but at least `7rem`), and at least 2px. A choice in the box, shown while a chip is on, sets both columns' scale:
     linear, the default, shows true proportions, so where most of the ontology is; log, `log(count + 1)`'s share of the

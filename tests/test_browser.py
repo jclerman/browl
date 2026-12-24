@@ -7170,6 +7170,26 @@ def test_bar_columns(
             assert contrast(painted(page, token_color(page, "fg")), painted(page, color)) >= 4.5  # pointed at
 
 
+@pytest.mark.parametrize("closed", [False, True])
+def test_long_count_phone(page: Page, live_server: Callable[[FastAPI], OwnServer], closed: bool) -> None:
+    """Check that a count of six figures, on a phone with both chips on, passes its column's end by a letter at most.
+
+    That's all that's cut of it if no row is wider than the window, as while the tree is closed.
+    """
+    server = serve_stage(live_server, usages_stage())
+    write_usage_counts(server.app, {f"{EX}/part": (214_220, 0)})
+    server.call(server.app.state.usage_tables.start(server.app.state.jobs.state.ready_generation, ()))
+    remember(page, {BARS_KEY: True, USAGES_KEY: True})
+    page.set_viewport_size({"width": 375, "height": 800})
+    page.goto(f"{server.url}{PROPERTY_TREE}{f'?closed={EX}/part' if closed else ''}")
+    count = usage_on_bar(tree_item(page, "part"))
+    expect(count).to_have_text("214,220 uses", use_inner_text=True)
+    end = box(count)["x"] + box(count)["width"]
+    rail = box(tree_row(tree_item(page, "part")).locator(".tree-usages > .tree-short > .tree-used"))
+    assert end <= 375 - 32 + 5
+    assert end - (rail["x"] + rail["width"]) <= (5 if closed else 0)
+
+
 def test_counts_row_height(page: Page, live_server: Callable[[FastAPI], OwnServer]) -> None:
     """Check that a row's height doesn't depend on its counts, whichever chips are on, in a font whose rounding differs.
 
