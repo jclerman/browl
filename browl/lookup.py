@@ -43,13 +43,12 @@ from browl.fuseki import SparqlError, SparqlTimeoutError
 from browl.hierarchy_column import IndividualTypes, counted_nodes, fetch_types, read_column
 from browl.home import read_home
 from browl.individuals import MemberPage, individuals_label, member_count, read_member_page
-from browl.individuals import PageNotFoundError as MembersPageNotFoundError
 from browl.jobs import JobState
 from browl.links import EntityLink, entity_name
 from browl.loading import dataset_name
 from browl.overview import read_overview
 from browl.page_cache import cached_page, not_cached
-from browl.pager import PAGE_PARAM, Pager, first_page_redirect, make_pager, page_params, read_page
+from browl.pager import PAGE_PARAM, PageNotFoundError, Pager, first_page_redirect, make_pager, page_params, read_page
 from browl.pages import (
     INDIVIDUALS_LABEL,
     PANEL_HEADERS,
@@ -86,7 +85,6 @@ from browl.urls import FALLBACK_PATH, fallback_path, uri_fragment, uri_path
 from browl.usage_tab import (
     POLL_S,
     USAGE_LABEL,
-    PageNotFoundError,
     UsageTab,
     read_count,
     read_usage_tab,
@@ -520,7 +518,7 @@ async def _member_page(request: Request, state: JobState, found: _Found, page: i
     def read(connection: sqlite3.Connection) -> MemberPage | None:
         try:
             return read_member_page(connection, class_id, page, prefix, root, count)
-        except MembersPageNotFoundError:
+        except PageNotFoundError:
             if not lenient:
                 return None
             not_cached()  # the key has the page asked for, so each past the last would make an entry

@@ -19,6 +19,10 @@ PAGE_PARAM = "page"
 """The query parameter that names a page of a paged list, from 1; absent for the first."""
 
 
+class PageNotFoundError(LookupError):
+    """A page past a list's last, which gets a 404."""
+
+
 @dataclass(frozen=True)
 class PageLink:
     """A pager's link to another page.

@@ -18,9 +18,10 @@ from browl.derived import Meta, NotCurrentError, read_meta
 from browl.enums import EntityType, JobStage
 from browl.jobs import JobState
 from browl.lookup import request_path
+from browl.pager import PageNotFoundError
 from browl.pages import MAX_NAME_CHARS, NO_LINK, OntologyLink, PageFrame
 from browl.static import STATIC_DIR
-from browl.usage_tab import PageNotFoundError, UsageTab
+from browl.usage_tab import UsageTab
 from tests.helpers import TestClient, app_request, derived_stage, iso, make_app, static_href
 
 pytestmark = pytest.mark.usefixtures("data_dir")

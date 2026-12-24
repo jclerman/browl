@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, NonNegativeInt, PositiveInt
 
 from browl.derived import ALL_INDIVIDUALS
 from browl.links import LOOKUP_BATCH, EntityLink, read_entity_links
-from browl.pager import first_page_redirect, make_pager, page_count, read_page
+from browl.pager import PageNotFoundError, first_page_redirect, make_pager, page_count, read_page
 from browl.pages import (
     INDIVIDUALS_LABEL,
     INDIVIDUALS_PATH,
@@ -39,10 +39,6 @@ MAX_MEMBER_TYPES = 5
 
 router = APIRouter()
 """The list page's route, under the reserved prefix."""
-
-
-class PageNotFoundError(LookupError):
-    """A page past the last, which gets a 404."""
 
 
 class Member(BaseModel):

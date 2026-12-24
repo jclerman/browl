@@ -34,14 +34,14 @@ class EntityLink(Documented):
     deprecated: bool = False
 
 
-def _name(display_name: str | None, iri: str) -> str:
+def shown_name(display_name: str | None, iri: str) -> str:
     """Return the name a page shows for an entity: its display name, else its IRI, cut short."""
     return cut_name(display_name or iri)
 
 
 def entity_name(entity: Entity) -> str:
-    """Return the name a page shows for an entity (`_name`)."""
-    return _name(entity.display_name, entity.iri)
+    """Return the name a page shows for an entity (`shown_name`)."""
+    return shown_name(entity.display_name, entity.iri)
 
 
 def no_link(iri: IRI) -> EntityLink:
@@ -76,7 +76,7 @@ def read_entity_links(
         for raw, path, fragment, display_name, deprecated, shared in rows:
             iri = IRI.trusted(raw)
             link = join_link(root, fallback_path(prefix, iri)) if shared else join_link(root, path, fragment)
-            links[iri] = EntityLink(iri, _name(display_name, iri), link, bool(deprecated))
+            links[iri] = EntityLink(iri, shown_name(display_name, iri), link, bool(deprecated))
     return {iri: links.get(iri) or no_link(iri) for iri in wanted}
 
 

@@ -1,7 +1,6 @@
 """Lists of the ontology's entities by type (P-60, DESIGN.md §2.13, Entity lists), as the JSON API pages through them.
 
-Every list is a query of `list_index` (`browl.list_index`), whose rows are the listed IRIs in name order. A page is a
-range of its rows, and its total, always exact, is their count.
+Every list is a query of `list_index` (`browl.list_index`), and its total is always exact.
 """
 
 import sqlite3
@@ -16,12 +15,12 @@ from pydantic.dataclasses import dataclass as validated_dataclass
 
 from browl.caches import lru_cache
 from browl.database_file import DatabaseFile
-from browl.enums import EntityKind, EntityType
-from browl.individuals import FirstTypes, PageNotFoundError, read_first_types
-from browl.links import EntityLink, read_entity_links
+from browl.enums import EntityKind, EntityType, kind_of
+from browl.individuals import FirstTypes, read_first_types
+from browl.links import EntityLink, read_entity_links, shown_name
 from browl.list_index import match
-from browl.pager import page_count
-from browl.pages import MAX_NAME_CHARS, cut_name, name_sql
+from browl.pager import PageNotFoundError, page_count
+from browl.pages import MAX_NAME_CHARS, name_sql
 from browl.rdf import IRI
 
 _PAGE = f"""
@@ -55,7 +54,7 @@ class _Row(NamedTuple):
     @property
     def kind(self) -> EntityKind:
         """Return the kind the row lists its IRI as."""
-        return EntityKind.DATATYPE if self.type is None else EntityKind[EntityType(self.type).name]
+        return EntityKind.DATATYPE if self.type is None else kind_of(self.type)
 
 
 @validated_dataclass(frozen=True)
@@ -157,11 +156,10 @@ def read_list_page(
     entities = []
     for rows in shown:
         iri = IRI.trusted(rows[0].iri)
-        name = rows[0].display_name or iri
         entity = EntityRow(
             iri=iri,
-            name=cut_name(name),
-            name_truncated=len(name) > MAX_NAME_CHARS,
+            name=shown_name(rows[0].display_name, iri),
+            name_truncated=len(rows[0].display_name or iri) > MAX_NAME_CHARS,
             href=links[iri].href,
             curie=rows[0].curie,
             kinds=tuple(kind for kind in EntityKind if any(row.kind == kind for row in rows)),

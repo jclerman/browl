@@ -342,7 +342,7 @@
     {
       "name": "list_index",
       "type": "virtual table",
-      "comment": "The index every entity list is a query of (browl.list_index): an FTS5 table with a row per list_item, by rowid, which holds only the index, not the text (content=''). FTS5 gives a term's rows in rowid order, so in name order.",
+      "comment": "The index every entity list is a query of (browl.list_index explains it): an FTS5 table with a row per list_item, by rowid, which holds only the index, not the text (content='').",
       "columns": [
         {
           "name": "facet",
@@ -354,7 +354,7 @@
           "name": "name",
           "type": "",
           "nullable": true,
-          "comment": "Its display name, normalized for search (browl.names.normalize), with a term for each word and what follows it up to the next, so text that starts where a word does is a phrase of terms, the last a prefix."
+          "comment": "Its display name, else its IRI, normalized for search and cut into terms (browl.list_index.index_name)."
         }
       ],
       "def": "CREATE VIRTUAL TABLE list_index USING fts5 (\n    facet,\n    name,\n    content = '',\n    columnsize = 0,\n    prefix = '1',\n    tokenize = \"unicode61 remove_diacritics 0 categories 'L* M* N* P* S* Z* C*' separators 'X'\"\n)"

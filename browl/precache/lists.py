@@ -6,7 +6,7 @@ import sqlite3
 from collections import Counter
 
 from browl import caches
-from browl.enums import EntityKind, EntityType
+from browl.enums import EntityKind, kind_of
 from browl.list_index import facets, index_name
 from browl.names import sort_name
 from browl.precache.core import BATCH_ROWS, PreCacheContext, hook
@@ -64,7 +64,7 @@ def fill_lists(connection: sqlite3.Connection) -> None:
 @caches.lru_cache(maxsize=128)  # the sets of types that IRIs have: a handful
 def _kinds(types: str | None, datatype: bool) -> tuple[EntityKind, ...]:
     """Return the kinds of an IRI with these entity types, comma-separated, and as a datatype, in `EntityKind` order."""
-    found = {EntityKind[EntityType(type_).name] for type_ in (types.split(",") if types else ())}
+    found = {kind_of(type_) for type_ in (types.split(",") if types else ())}
     if datatype:
         found.add(EntityKind.DATATYPE)
     return tuple(kind for kind in EntityKind if kind in found)

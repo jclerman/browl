@@ -1,9 +1,11 @@
-# Every declared class, property, named individual and datatype, with its type, from the ontology and its imports (the entities
-# pre-caching hook, browl.precache.entities). The merge of their graphs is a set, so each (entity, type) comes once.
-# The prologue (browl.precache.core.PREFIXES) is added when it's run.
+# Every declared class, property, named individual and datatype, with its type, from the ontology and its imports (the
+# entities pre-caching hook, browl.precache.entities). The merge of their graphs is a set, so each (entity, type) comes
+# once. The prologue (browl.precache.core.PREFIXES) is added when it's run.
 SELECT ?entity ?type
 WHERE {
-  VALUES ?type { owl:Class owl:ObjectProperty owl:DatatypeProperty owl:AnnotationProperty owl:NamedIndividual rdfs:Datatype }
+  VALUES ?type {
+    owl:Class owl:ObjectProperty owl:DatatypeProperty owl:AnnotationProperty owl:NamedIndividual rdfs:Datatype
+  }
   ?entity rdf:type ?type .
   FILTER isIRI(?entity)
 }

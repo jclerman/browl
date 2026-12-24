@@ -55,12 +55,13 @@ from browl.hierarchy_column import IndividualTypes
 from browl.jobs import STATE_DB, JobState
 from browl.overview import ReadAxioms
 from browl.page_cache import MAX_CACHED_PAGE_BYTES
+from browl.pager import PageNotFoundError
 from browl.pages import CONTENT_SECURITY_POLICY, MAX_NAME_CHARS, RETRY_AFTER_S, TREES, cut_name
 from browl.rdf import IRI, RDFS
 from browl.render import FailureKey
 from browl.search import MAX_OFFSET, CommonValue, SearchQuery, SearchResults
 from browl.swagger_ui import SWAGGER_UI_URL
-from browl.usage_tab import PAGE_USAGES, POLL_S, PageNotFoundError, UsageGroup, UsageTab
+from browl.usage_tab import PAGE_USAGES, POLL_S, UsageGroup, UsageTab
 from tests.helpers import (
     AUTH_ON,
     TestClient,
@@ -1572,7 +1573,6 @@ def test_list_long_names(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
         return cut_name(name)
 
     monkeypatch.setattr(browl.links, "cut_name", cut)
-    monkeypatch.setattr(browl.entity_lists, "cut_name", cut)
     cases = {
         ex("whole"): ("a" * limit, "a" * limit),
         ex("over"): ("b" * (limit + 1), "b" * (limit - 1) + "…"),

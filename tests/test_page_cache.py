@@ -22,10 +22,11 @@ from browl.jobs import JobState
 from browl.lookup import POLL_ID
 from browl.overview import Overview
 from browl.page_cache import MAX_CACHED_PAGE_BYTES, CachedPage, cached_page, page_size
+from browl.pager import PageNotFoundError
 from browl.pages import NO_LINK, PANEL_HEADERS, OntologyLink, PageFrame
 from browl.rdf import IRI
 from browl.render import NoWorkerError
-from browl.usage_tab import PageNotFoundError, UsageTab
+from browl.usage_tab import UsageTab
 from tests.helpers import AUTH_ON, LOADED_AT, SEED_ADMIN, TestClient, make_app, session_cookie
 from tests.test_lookup import ENTITIES, iri_link, run
 

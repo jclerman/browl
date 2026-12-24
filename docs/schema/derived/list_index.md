@@ -2,7 +2,7 @@
 
 ## Description
 
-The index every entity list is a query of (browl.list_index): an FTS5 table with a row per list_item, by rowid, which holds only the index, not the text (content=''). FTS5 gives a term's rows in rowid order, so in name order.
+The index every entity list is a query of (browl.list_index explains it): an FTS5 table with a row per list_item, by rowid, which holds only the index, not the text (content='').
 
 <details>
 <summary><strong>Table Definition</strong></summary>
@@ -22,10 +22,10 @@ CREATE VIRTUAL TABLE list_index USING fts5 (
 
 ## Columns
 
-| Name  | Type | Default | Nullable | Children | Parents | Comment                                                                                                                                                                                                       |
-| ----- | ---- | ------- | -------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| facet |      |         | true     |          |         | One private-use character for each of the IRI's types, which also says whether it's deprecated.                                                                                                               |
-| name  |      |         | true     |          |         | Its display name, normalized for search (browl.names.normalize), with a term for each word and what follows it up to the next, so text that starts where a word does is a phrase of terms, the last a prefix. |
+| Name  | Type | Default | Nullable | Children | Parents | Comment                                                                                                 |
+| ----- | ---- | ------- | -------- | -------- | ------- | ------------------------------------------------------------------------------------------------------- |
+| facet |      |         | true     |          |         | One private-use character for each of the IRI's types, which also says whether it's deprecated.         |
+| name  |      |         | true     |          |         | Its display name, else its IRI, normalized for search and cut into terms (browl.list_index.index_name). |
 
 ## Relations
 

@@ -107,14 +107,13 @@ from browl.hierarchy import (
 from browl.hierarchy_column import fetch_types
 from browl.home import read_home
 from browl.individuals import PAGE_MEMBERS, member_count, read_member_page
-from browl.individuals import PageNotFoundError as ListPageNotFoundError
 from browl.jobs import JobState
 from browl.links import entity_name, read_entity_links
 from browl.loading import dataset_name
 from browl.names import name_properties, normalize
 from browl.overview import read_annotations_panel, read_axioms_panel, read_equivalents
 from browl.page_cache import PageCache, clear_page_cache
-from browl.pager import page_count
+from browl.pager import PageNotFoundError, page_count
 from browl.pages import (
     API_PATH,
     TREES,
@@ -132,7 +131,7 @@ from browl.search_page import PAGE_SIZE as SEARCH_PAGE
 from browl.search_page import property_choices
 from browl.settings import Settings
 from browl.swagger_ui import swagger_ui_html
-from browl.usage_tab import PAGE_USAGES, POLL_S, PageNotFoundError, read_usage_tab
+from browl.usage_tab import PAGE_USAGES, POLL_S, read_usage_tab
 from browl.usages import ready_store
 
 logger = logging.getLogger(__name__)
@@ -195,27 +194,13 @@ _TREES = {Hierarchy(tree.slug): tree for tree in TREES}
 """Each hierarchy's tree page, by its slug as the API names it."""
 
 
-def _list_text(text: str | None) -> str | None:
-    """Return a list's `q`, normalized.
-
-    Raises:
-        ValueError: It isn't valid Unicode, or nothing is left of it, so it would filter nothing.
-    """
-    if text is None:
-        return None
-    normalized = normalize(encodable(text))
-    if not normalized:
-        raise ValueError("the text is blank; leave q out to list every entity")
-    return normalized
-
-
 public = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Public"])
 """The routes anyone may use."""
 
 router = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Ontology"], dependencies=[Depends(require_api_access)])
 """The routes that need an API token, or the session of a user or admin."""
 
-LIST_ROUTES = (
+_LIST_ROUTES = (
     ("classes", OWLEntityType.CLASS, "classes", ""),
     ("object-properties", OWLEntityType.OBJECT_PROPERTY, "object properties", ""),
     ("data-properties", OWLEntityType.DATA_PROPERTY, "data properties", ""),
@@ -251,6 +236,20 @@ HierarchyParam = Annotated[
         " (punning) must choose."
     ),
 ]
+
+
+def _list_text(text: str | None) -> str | None:
+    """Return a list's `q`, normalized.
+
+    Raises:
+        ValueError: It isn't valid Unicode, or nothing is left of it, so it would filter nothing.
+    """
+    if text is None:
+        return None
+    normalized = normalize(encodable(text))
+    if not normalized:
+        raise ValueError("the text is blank; leave q out to list every entity")
+    return normalized
 
 
 class ListParams(BaseModel):
@@ -603,13 +602,21 @@ async def entity_usage(
     )
 
 
-async def _members(request: Request, state: JobState, class_id: int, page: int, page_size: int) -> Page[Individual]:
-    """Return a page of a class's members."""
+@router.get("/class/individuals")
+async def class_individuals(
+    request: Request, iri: IRIParam, page: PageParam = 1, page_size: MemberPageSize = PAGE_MEMBERS
+) -> Page[Individual]:
+    """Return a page of a class's Individuals tab: its named individuals, by name, each with some other types."""
+    state = await request.app.state.jobs.current()
+    entities = await _entities(request, state, iri)
+    class_ = next((each for each in entities if each.type == enums.EntityType.CLASS), None)
+    if class_ is None:
+        raise _bad("The entity isn't a class.")
     prefix, root = links_root(request)
 
     def read(connection: sqlite3.Connection) -> Page[Individual]:
-        count = member_count(connection, class_id)
-        members = read_member_page(connection, class_id, page, prefix, root, count, page_size)
+        count = member_count(connection, class_.id)
+        members = read_member_page(connection, class_.id, page, prefix, root, count, page_size)
         links = members.links
         items = [
             Individual(
@@ -626,21 +633,8 @@ async def _members(request: Request, state: JobState, class_id: int, page: int, 
 
     try:
         return await read_derived(request, read, state)
-    except ListPageNotFoundError as error:
+    except PageNotFoundError as error:
         raise _page_past(page) from error
-
-
-@router.get("/class/individuals")
-async def class_individuals(
-    request: Request, iri: IRIParam, page: PageParam = 1, page_size: MemberPageSize = PAGE_MEMBERS
-) -> Page[Individual]:
-    """Return a page of a class's Individuals tab: its named individuals, by name, each with some other types."""
-    state = await request.app.state.jobs.current()
-    entities = await _entities(request, state, iri)
-    class_ = next((each for each in entities if each.type == enums.EntityType.CLASS), None)
-    if class_ is None:
-        raise _bad("The entity isn't a class.")
-    return await _members(request, state, class_.id, page, page_size)
 
 
 async def _entity_list(request: Request, params: ListParams, types: Collection[OWLEntityType]) -> Page[AnyListedEntity]:
@@ -655,7 +649,7 @@ async def _entity_list(request: Request, params: ListParams, types: Collection[O
         found = await read_derived(
             request, lambda connection: read_list_page(connection, listed, params.page, params.page_size, prefix, root)
         )
-    except ListPageNotFoundError as error:
+    except PageNotFoundError as error:
         raise _page_past(params.page) from error
     return entity_list_page(found, params.page, params.page_size)
 
@@ -694,7 +688,7 @@ def _add_list_route(path: str, type_: OWLEntityType, what: str, note: str = "") 
     )
 
 
-for _path, _type, _what, _note in LIST_ROUTES:
+for _path, _type, _what, _note in _LIST_ROUTES:
     _add_list_route(_path, _type, _what, _note)
 
 
