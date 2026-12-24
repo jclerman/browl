@@ -47,6 +47,8 @@ from browl.api_models import (
 from browl.api_models import EntityType as ApiEntityType
 from browl.api_models import MatchedBy as ApiMatchedBy
 from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest, is_token, new_token
+from browl.database_file import DatabaseFile
+from browl.entity_lists import match_count
 from browl.enums import EntityKind, EntityType, JobStage, RenderPanel, Role, SearchMatchedBy, TokenType
 from browl.hierarchy_column import IndividualTypes
 from browl.jobs import STATE_DB, JobState
@@ -1579,6 +1581,33 @@ def test_list_totals(lists: TestClient, types: list[str], deprecated: bool | Non
     page = get(lists, "entities", **{name: value for name, value in params.items() if value is not None})
     assert [item["iri"] for item in page["items"]] == wanted
     assert (page["total"], page["total_exact"]) == (len(wanted), True)
+
+
+def test_list_total_counted_once(app: FastAPI, lists: TestClient) -> None:
+    """Check that a search's matches are counted once for all its pages, and again for another search or load."""
+    match_count.cache_clear()
+    first = get(lists, "entities", q="h", page_size=1)
+    second = get(lists, "entities", q="h", page_size=1, page=2)
+    assert get(lists, "entities", q="H")["total"] == first["total"]  # normalized alike
+    assert match_count.cache_info()[:2] == (2, 1)  # hits, misses
+    assert first["total"] == second["total"] > 1
+    assert first["items"] != second["items"]
+    assert get(lists, "entities", q="h", type="datatype")["total"] == 0
+    app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(HASH, CLASS)], names={HASH: ("Hash", None)}))
+    lists.call(app.state.jobs.start)
+    lists.call(app.state.jobs.wait)
+    assert get(lists, "entities", q="h")["total"] == 1
+
+
+def test_list_total_deleted_file(lists: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a search is still counted once its database's file is deleted, as a newer load's end does."""
+    expected = get(lists, "entities", q="h")["total"]
+
+    def missing(path: Path) -> DatabaseFile:
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(DatabaseFile, "at", missing)
+    assert get(lists, "entities", q="h")["total"] == expected
 
 
 @pytest.mark.parametrize("page_size", [1, 2, 5])

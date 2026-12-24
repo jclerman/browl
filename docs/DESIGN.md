@@ -1383,6 +1383,9 @@ place in name order (`list_item.position`). The query for any list is built by `
   | `sp` | 1,418,312 | 185 ms | 219 ms | 253 ms |
   | `homo` | 1,187 | 3 ms | 3 ms | 4 ms |
 
+  With `q`, those times count the matches. Their count is cached (`browl.entity_lists.match_count`), keyed to the load
+  as whole-ontology statistics are (above), so a search's other pages don't count them again.
+
   Paging from where the last page ended (a cursor) would make every page cost what the first does, but a client
   couldn't go to any page or ask for several at once, and counting `sp`'s matches takes 128 ms of its 253 anyway.
 

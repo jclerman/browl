@@ -5,6 +5,7 @@ range of its rows, and its total, always exact, is their count.
 """
 
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from itertools import groupby
 from operator import attrgetter
@@ -13,6 +14,8 @@ from typing import Annotated, NamedTuple
 from pydantic import Field
 from pydantic.dataclasses import dataclass as validated_dataclass
 
+from browl.caches import lru_cache
+from browl.database_file import DatabaseFile
 from browl.enums import EntityKind, EntityType
 from browl.individuals import FirstTypes, PageNotFoundError, read_first_types
 from browl.links import EntityLink, read_entity_links
@@ -168,13 +171,30 @@ def read_list_page(
 
 
 def list_total(connection: sqlite3.Connection, listed: EntityList) -> int:
-    """Return how many entities a list has: from `list_count`, or with text, by counting its query's matches."""
+    """Return how many entities a list has: from `list_count`, or with text, by counting its matches once per load."""
     if listed.text is not None:
-        matches = "SELECT count(*) FROM list_index WHERE list_index MATCH ?"
-        (count,) = connection.execute(matches, (listed.query,)).fetchone()
-        return int(count)
+        try:
+            file = DatabaseFile.of(connection)
+        except FileNotFoundError:  # an older load's, deleted since the request opened it
+            return _read_match_count(connection, listed)
+        return match_count(file, listed)
     return sum(
         count
         for kinds, deprecated, count in connection.execute("SELECT kinds, deprecated, count FROM list_count")
         if listed.deprecated in (None, bool(deprecated)) and not listed.kinds.isdisjoint(kinds.split(" "))
     )
+
+
+@lru_cache(maxsize=1024)  # searches being paged through, of the load served and those before
+def match_count(file: DatabaseFile, listed: EntityList) -> int:
+    """Return how many entities a list with text has, given the derived database's file, counted once per load."""
+    with closing(file.connect()) as connection:
+        return _read_match_count(connection, listed)
+
+
+def _read_match_count(connection: sqlite3.Connection, listed: EntityList) -> int:
+    """Count the matches of a list's query."""
+    (count,) = connection.execute(
+        "SELECT count(*) FROM list_index WHERE list_index MATCH ?", (listed.query,)
+    ).fetchone()
+    return int(count)
