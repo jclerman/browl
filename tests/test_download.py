@@ -1813,8 +1813,8 @@ def test_cancelled_conversion(monkeypatch: pytest.MonkeyPatch) -> None:
         [part] = parts
         assert list(directory.iterdir()) == [Path(part.name)]
         request.cancel()
-        until_sync(lambda: part.closed, "the temporary file to be closed")
-        assert list(directory.iterdir()) == []
+        until_sync(lambda: not list(directory.iterdir()), "the temporary file to be removed")
+        assert part.closed
 
 
 def test_unknown_format() -> None:
