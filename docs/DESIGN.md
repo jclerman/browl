@@ -2873,8 +2873,9 @@ too (P-38), and the JSON API's (P-33).
   - **Pointed at,** a count on its bar is only spelled out as "21,422 usages", in its place, so neither it nor its bar
     ever moves. The full sentence is the browser's own tooltip (`title`) on the abbreviated count, if it says more than
     the number. That's hidden from screen readers, which have the sentence in the item's description, so they don't read
-    it twice. On a phone with both columns, up to two letters of a five-figure count's "usages" are cut off if no row is
-    wider than the window. In the hierarchy column, as with the other counts, pointing at one does nothing.
+    it twice. On a phone, with both columns dragged as far right as they go, up to two letters of a five-figure count's
+    "usages" are cut off if no row is wider than the window. In the hierarchy column, as with the other counts, pointing
+    at one does nothing.
   - **None:** a property with no usages, or only property axioms, has an empty cell, with no 0, and its description
     says nothing of usages: it may exist only to group its sub-properties. A reference in the hierarchy column to a node
     drawn elsewhere has none, as it has no other counts.

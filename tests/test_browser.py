@@ -7429,7 +7429,7 @@ def test_usage_count_pointed_at_stays(
     rail = box(tree_row(part).locator(".tree-usages-rail"))
     end = min(rail["x"] + rail["width"], width)
     assert short_word["x"] + short_word["width"] <= end
-    # On a phone with both columns, and no row wider than the window, up to two letters of a five-figure count's are cut
+    # On a phone with both columns so far right, and no row wider than the window, up to two of its letters are cut
     past = 13 if (descendants, width, tree) == (True, 375, "narrow") else 0
     assert short_word["x"] + spelled[2] - end <= past
 
