@@ -35,14 +35,14 @@
 {%- if found -%}
 {%- set dot %}{% if node.children %}<span class="tree-dot">· </span>{% endif %}{% endset -%}
 <span class="tree-counts tree-usages" id="{{ id }}" style="--count: {{ found.count }}">
-  {#- #}<span class="tree-short" aria-hidden="true">{{ dot }}<span class="tree-rail tree-used">
+  {#- #}<span class="tree-short" aria-hidden="true">{{ dot }}<span class="tree-rail tree-usages-rail">
   {#- #}<span>{{ counted(found.count, "use", "uses") }}</span></span></span>
-  {#- #}<span class="tree-full">{{ dot }}<span class="tree-rail tree-used"><span>{{ counted(found.count, "usage", "usages") }}
+  {#- #}<span class="tree-full">{{ dot }}<span class="tree-rail tree-usages-rail"><span>{{ counted(found.count, "usage", "usages") }}
   {%- if found.properties > 1 %} across {{ "{:,}".format(found.properties) }} equivalent properties{% endif %}
   {%- if found.property_axioms %} (not counting {{ counted(found.property_axioms, "property axiom", "property axioms") }})
   {%- endif %}</span></span></span></span>
 {%- else -%}
-<span class="tree-counts tree-usages"><span class="tree-rail tree-used"><span></span></span></span>
+<span class="tree-counts tree-usages"><span class="tree-rail tree-usages-rail"><span></span></span></span>
 {%- endif -%}
 {%- endmacro %}
 

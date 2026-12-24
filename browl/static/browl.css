@@ -2994,7 +2994,7 @@ a.pager-arrow:focus-visible,
     --rail-layer: 3;
   }
 
-  .tree-used {
+  .tree-usages-rail {
     --rail-bar: var(--tree-usages-bar);
   }
 
@@ -3002,7 +3002,7 @@ a.pager-arrow:focus-visible,
     --rail-cover: calc(var(--tree-bars-fade) + var(--tree-column-step) + 1px); /* a pixel under the next's */
   }
 
-  [data-tree-columns="descendants usages"] .tree-used {
+  [data-tree-columns="descendants usages"] .tree-usages-rail {
     --rail-start: var(--tree-column-step);
     --rail-fade: 0px;
   }
@@ -3010,7 +3010,7 @@ a.pager-arrow:focus-visible,
   /* A row's count is on a rail, as wide as the tree, along which the count's text, with its bar and what the rest of the
      row fades out under, stays put in the window as the row slides under it. That of a row with no such count is
      empty. */
-  :is([data-tree-columns~="descendants"] .tree-descendants, [data-tree-columns~="usages"] .tree-used):is(
+  :is([data-tree-columns~="descendants"] .tree-descendants, [data-tree-columns~="usages"] .tree-usages-rail):is(
       .tree-row > *,
       .tree-usages > *,
       .tree-short > *,
@@ -3070,13 +3070,13 @@ a.pager-arrow:focus-visible,
   }
 
   [data-tree-columns~="descendants"] .tree-area .tree-short > .tree-descendants,
-  [data-tree-columns~="usages"] .tree-area .tree-short > .tree-used {
+  [data-tree-columns~="usages"] .tree-area .tree-short > .tree-usages-rail {
     color: var(--tree-bar-count);
   }
 
   /* Far out of view (`static/tree-bars.js`), left out, as each slows scrolling. Its row's size doesn't depend on it. */
   [data-tree-columns~="descendants"] .tree-area .tree-row[data-far] .tree-descendants,
-  [data-tree-columns~="usages"] .tree-area .tree-row[data-far] .tree-used {
+  [data-tree-columns~="usages"] .tree-area .tree-row[data-far] .tree-usages-rail {
     display: none;
   }
 

@@ -18,7 +18,7 @@
   const own = document.currentScript.dataset.columns.split(" ");
   const COLUMNS = [
     { name: "descendants", chosen: descendants, rail: ".tree-descendants" },
-    { name: "usages", chosen: usages, rail: ".tree-used" },
+    { name: "usages", chosen: usages, rail: ".tree-usages-rail" },
   ].filter(({ name }) => own.includes(name));
 
   const columns = () => COLUMNS.filter(({ chosen }) => chosen.isOn());

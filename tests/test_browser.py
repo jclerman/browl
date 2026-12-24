@@ -7049,7 +7049,7 @@ def test_usage_counts(page: Page, live_server: Callable[[FastAPI], OwnServer], p
     expect(leaf).to_have_accessible_description("173 usages (not counting 1 property axiom)")
     short = tree_row(leaf).locator(".tree-usages > .tree-short")
     expect(short).to_have_text("173 uses", use_inner_text=True)
-    count = short.locator(".tree-used > span")
+    count = short.locator(".tree-usages-rail > span")
     expect(count).to_be_visible()
     expect(count).to_have_css("color", token_color(page, "tree-bar-count" if on_bars else "muted"))
     expect(tree_row(parent).locator(".tree-usages > .tree-short")).to_have_text(
@@ -7099,7 +7099,7 @@ COLUMN_GAP = 12
 
 def usage_on_bar(item: Locator, form: str = "short") -> Locator:
     """Return a tree item's usage count on its bar, in short or in full."""
-    return tree_row(item).locator(f":scope > .tree-usages > .tree-{form} .tree-used > span")
+    return tree_row(item).locator(f":scope > .tree-usages > .tree-{form} .tree-usages-rail > span")
 
 
 def bar_box(count: Locator) -> dict[str, float]:
@@ -7185,7 +7185,7 @@ def test_long_count_phone(page: Page, live_server: Callable[[FastAPI], OwnServer
     count = usage_on_bar(tree_item(page, "part"))
     expect(count).to_have_text("214,220 uses", use_inner_text=True)
     end = box(count)["x"] + box(count)["width"]
-    rail = box(tree_row(tree_item(page, "part")).locator(".tree-usages > .tree-short > .tree-used"))
+    rail = box(tree_row(tree_item(page, "part")).locator(".tree-usages > .tree-short > .tree-usages-rail"))
     assert end <= 375 - 32 + 5
     assert end - (rail["x"] + rail["width"]) <= (5 if closed else 0)
 
@@ -7300,8 +7300,8 @@ def test_bar_choices_remembered(page: Page, live_server: Callable[[FastAPI], Own
     leaf = tree_item(hierarchy_column(other), "leaf")
     count = tree_row(leaf).locator(".tree-usages > .tree-short")
     expect(count).to_have_text("173 uses", use_inner_text=True)
-    expect(count.locator(".tree-used")).to_have_css("color", token_color(other, "muted"))
-    expect(count.locator(".tree-used")).to_have_css("position", "static")
+    expect(count.locator(".tree-usages-rail")).to_have_css("color", token_color(other, "muted"))
+    expect(count.locator(".tree-usages-rail")).to_have_css("position", "static")
     expect(other.locator(".tree-bars-box, .tree-bars-handle")).to_have_count(0)
     page.reload()
     expect(bars_chip(page)).not_to_be_checked()
@@ -7366,7 +7366,7 @@ def test_bar_columns_pointed_at(
         page.mouse.move(0, 0)
     bars = [
         tree_row(leaf).locator(f".tree-{name} > span").first
-        for name, on in (("descendants", descendants), ("used", usages))
+        for name, on in (("descendants", descendants), ("usages-rail", usages))
         if on
     ]
     for bar in bars:
@@ -7412,7 +7412,7 @@ def test_usage_column_stuck_and_fetched(page: Page, live_server: Callable[[FastA
     head, count = box(page.locator(".tree-head")), box(usage_on_bar(part))
     assert abs(box(tree_row(part))["y"] - (head["y"] + head["height"])) < 1.5
     assert abs(count["x"] - place) < 1
-    assert on_top(page, count["x"] + 20, count["y"] + count["height"] / 2, ".tree-used > span")
+    assert on_top(page, count["x"] + 20, count["y"] + count["height"] / 2, ".tree-usages-rail > span")
 
 
 @pytest.mark.parametrize("slug", ["object-properties", "data-properties"])
