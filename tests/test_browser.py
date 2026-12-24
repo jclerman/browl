@@ -8449,6 +8449,23 @@ def test_tree_place_scrolled_while_loading(page: Page, places: LiveServer) -> No
     assert page.evaluate("scrollY") == left
 
 
+def test_tree_place_in_address_with_fragment(page: Page, places: LiveServer) -> None:
+    """Check that an entity shown is a third of the way down, and once scrolled, keeps its place through a reload (C7).
+
+    The address ends in its fragment, which WebKit scrolls to itself, but only after the page has loaded.
+    """
+    page.goto(f"{places.url}/_browl/tree/classes?show={EX}/classes-k300#shown")
+    item = page.locator(".tree-current").get_attribute("id") or ""
+    drawn(page)
+    shown: TreePlace = page.evaluate(TREE_PLACE, item)
+    assert shown["top"] == pytest.approx(page.evaluate("innerHeight / 3"), abs=1.5)
+    page.evaluate("window.scrollBy({top: 100, behavior: 'instant'})")
+    shown = tree_place(page, item)
+    assert page.url.endswith("#shown")
+    page.reload()
+    expect_tree_place(page, item, shown)
+
+
 def test_tab_starts_at_shown_entity(page: Page, places: LiveServer) -> None:
     """Check that Tab, from the control before a tree, goes to the entity the page shows."""
     page.goto(f"{places.url}/_browl/tree/classes?show={EX}/classes-k300")

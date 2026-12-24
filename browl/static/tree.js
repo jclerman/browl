@@ -629,12 +629,9 @@
     if (!kept) {
       history.replaceState({ ...history.state, [PLACE]: { entry } }, ""); // its place comes with a scroll
     }
-    // Again once it's loaded, and then drawn, as the browser may scroll to the address's fragment until then (WebKit).
+    // Again two frames after it's loaded, as WebKit scrolls to the address's fragment, if it has one, only then.
     const again = () => !acted && settle();
-    window.addEventListener("load", () => {
-      again();
-      requestAnimationFrame(() => requestAnimationFrame(again));
-    });
+    window.addEventListener("load", () => requestAnimationFrame(() => requestAnimationFrame(again)));
 
     document.addEventListener(
       "scroll",
