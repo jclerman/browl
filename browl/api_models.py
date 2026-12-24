@@ -959,7 +959,7 @@ def hierarchy_node(node: TreeNode) -> HierarchyNode:
     )
 
 
-def _listed_entity(entity: browl.entity_lists.ListedEntity, links: Mapping[IRI, EntityLink]) -> AnyListedEntity:
+def _listed_entity(entity: browl.entity_lists.EntityRow, links: Mapping[IRI, EntityLink]) -> AnyListedEntity:
     """Return a listed entity as the API gives it: a `ListedIndividual` if it's a named individual."""
     fields: dict[str, Any] = {
         "iri": entity.iri,
@@ -970,11 +970,10 @@ def _listed_entity(entity: browl.entity_lists.ListedEntity, links: Mapping[IRI, 
         "types": [api_value(OWLEntityType, kind) for kind in entity.kinds],
         "undeclared": entity.undeclared,
     }
-    if entity.class_types is None:
-        return ListedEntity(**fields)
-    return ListedIndividual(
-        **fields, class_types=linked(entity.class_types.iris, links), more_class_types=entity.class_types.more
-    )
+    if isinstance(entity, browl.entity_lists.IndividualRow):
+        types = entity.class_types
+        return ListedIndividual(**fields, class_types=linked(types.iris, links), more_class_types=types.more)
+    return ListedEntity(**fields)
 
 
 def entity_list_page(page: browl.entity_lists.ListPage, page_size: int) -> EntityListPage[AnyListedEntity]:

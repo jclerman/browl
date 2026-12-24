@@ -90,8 +90,8 @@ class EntityList:
 
 
 @dataclass(frozen=True)
-class ListedEntity:
-    """A listed IRI.
+class EntityRow:
+    """A listed IRI, as read; `browl.api_models.ListedEntity` is how the API gives it.
 
     Attributes:
         iri: The IRI; a punned IRI is listed once, whichever of its kinds the list has.
@@ -101,7 +101,6 @@ class ListedEntity:
         kinds: All its kinds, in `EntityKind` order.
         deprecated: Whether it's deprecated.
         undeclared: Whether it's an undeclared annotation property (U-55).
-        class_types: Its first types by name, if it's a named individual; else None.
     """
 
     iri: IRI
@@ -111,7 +110,17 @@ class ListedEntity:
     kinds: tuple[EntityKind, ...]
     deprecated: bool
     undeclared: bool
-    class_types: FirstTypes | None
+
+
+@dataclass(frozen=True)
+class IndividualRow(EntityRow):
+    """A listed IRI that's a named individual, whatever else it is.
+
+    Attributes:
+        class_types: Its first types by name.
+    """
+
+    class_types: FirstTypes
 
 
 @dataclass(frozen=True)
@@ -125,7 +134,7 @@ class ListPage:
         total: How many entities the list has; None for a list with text, as counting them would read them all.
     """
 
-    entities: list[ListedEntity]
+    entities: list[EntityRow]
     links: dict[IRI, EntityLink]
     cursor: str | None
     total: int | None
@@ -158,19 +167,21 @@ def read_list_page(
     types = read_first_types(connection, list(individuals.values()))
     mentioned = [rows[0].iri for rows in shown] + [iri for first in types.values() for iri in first.iris]
     links = read_entity_links(connection, map(IRI.trusted, mentioned), prefix, root)
-    entities = [
-        ListedEntity(
-            iri=IRI.trusted(rows[0].iri),
-            name=cut_name(rows[0].display_name or rows[0].iri),
-            href=links[IRI.trusted(rows[0].iri)].href,
+    entities = []
+    for rows in shown:
+        iri = IRI.trusted(rows[0].iri)
+        entity = EntityRow(
+            iri=iri,
+            name=cut_name(rows[0].display_name or iri),
+            href=links[iri].href,
             curie=rows[0].curie,
             kinds=tuple(kind for kind in EntityKind if any(row.kind == kind for row in rows)),
             deprecated=bool(rows[0].deprecated),
             undeclared=any(row.undeclared for row in rows),
-            class_types=types[individuals[rows[0].iri]] if rows[0].iri in individuals else None,
         )
-        for rows in shown
-    ]
+        if iri in individuals:
+            entity = IndividualRow(**vars(entity), class_types=types[individuals[iri]])
+        entities.append(entity)
     following = None
     if len(groups) > page_size:
         following = _encoded(_CURSOR.pack(shown[-1][0].position, build, listed.digest()))
