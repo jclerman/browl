@@ -2868,8 +2868,13 @@ too (P-38), and the JSON API's (P-33).
   be ignored.
 - **Usage counts** (P-74, #356), on the object, data and annotation property trees, leaves and flat lists included, in
   the hierarchy column too: how many usages a property has, but for the property axioms among them (2.5), after its
-  other counts, abbreviated and spelled out as they are: "173 uses", and "21,422 usages (not counting 58 property
-  axioms)", as the number can be lower than its Usage tab's. A class tree, or an individual's, has none.
+  other counts, abbreviated, "173 uses", and for screen readers, "21,422 usages (not counting 58 property axioms)", as
+  the number can be lower than its Usage tab's. A class tree, or an individual's, has none.
+  - **Pointed at,** a count on its bar is only spelled out as "21,422 usages", in its place, so neither it nor its bar
+    ever moves. The full sentence is the browser's own tooltip (`title`) on the abbreviated count, if it says more than
+    the number. That's hidden from screen readers, which have the sentence in the item's description, so they don't read
+    it twice. On a phone with both columns, up to two letters of a five-figure count's "usages" are cut off if no row is
+    wider than the window. In the hierarchy column, as with the other counts, pointing at one does nothing.
   - **None:** a property with no usages, or only property axioms, has an empty cell, with no 0, and its description
     says nothing of usages: it may exist only to group its sub-properties. A reference in the hierarchy column to a node
     drawn elsewhere has none, as it has no other counts.

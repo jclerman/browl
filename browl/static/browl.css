@@ -2418,8 +2418,8 @@ a.pager-arrow:focus-visible,
 }
 
 /* A node's counts (§2.9 "Counts"), abbreviated, and in full in the same place, for screen readers, and on a tree page
-   shown instead when they're pointed at. Those are over what's beside them, so showing them moves nothing;
-   `static/tree.js` keeps them within their row. */
+   shown instead when they're pointed at, but for usages. Those are over what's beside them, so showing them moves
+   nothing; `static/tree.js` keeps them within their row. */
 .tree-counts {
   display: inline-grid;
   margin: -0.25em 0 -0.25em 0.8em; /* less high, so a font's rounding can't raise their row's line */
@@ -2440,11 +2440,11 @@ a.pager-arrow:focus-visible,
     pointer-events: none;
   }
 
-  .tree-area .tree-counts:hover > .tree-short {
+  .tree-area .tree-counts:not(.tree-usages):hover > .tree-short {
     opacity: 0;
   }
 
-  .tree-area .tree-counts:hover > .tree-full {
+  .tree-area .tree-counts:not(.tree-usages):hover > .tree-full {
     width: auto;
     margin-left: var(--tree-nudge, 0px);
     overflow: visible;
@@ -2469,6 +2469,11 @@ a.pager-arrow:focus-visible,
 /* A property's usage count (§2.9 "Usage counts"), after its other counts, if it has any, or its name. */
 .tree-row > .tree-counts + .tree-usages {
   margin-left: 0.3em; /* a word space, before its dot */
+}
+
+/* No tooltip there, as the other counts have none */
+.hierarchy-column .tree-usages {
+  pointer-events: none;
 }
 
 /* Off, by default (`static/tree-usages.js`), or on a tree page that was loaded before the counts were ready, whose nodes
@@ -3105,10 +3110,10 @@ a.pager-arrow:focus-visible,
     clip-path: inset(0 0 var(--hairline));
   }
 
-  /* Spelled out, the counts on bars keep their places: the full ones aren't positioned, so that their row still places
-     them, and they take no width, so they move nothing. They're over the next column, if they reach it. */
-  [data-tree-columns~="descendants"] .tree-area .tree-counts:not(.tree-usages),
-  [data-tree-columns~="usages"] .tree-area .tree-usages {
+  /* Spelled out, the descendants' counts keep their places on their bars: the full ones aren't positioned, so that
+     their row still places them, and they take no width, so they move nothing. They're over the next column, if they
+     reach it. */
+  [data-tree-columns~="descendants"] .tree-area .tree-counts:not(.tree-usages) {
     & > * {
       grid-area: 1 / 1;
     }
@@ -3123,6 +3128,24 @@ a.pager-arrow:focus-visible,
     & > .tree-full > .tree-children,
     & > .tree-full > .tree-rail > span {
       background: var(--row-layer);
+    }
+  }
+
+  /* A usage count on its bar has only its word spelled out, over the short one, which keeps its room: were the count
+     any wider, its rail's end could move it, and its bar. */
+  [data-tree-columns~="usages"] .tree-area .tree-usages:hover {
+    & .tree-usages-rail {
+      color: var(--fg);
+    }
+
+    & .tree-word {
+      visibility: hidden;
+    }
+
+    & .tree-word::before {
+      position: absolute;
+      visibility: var(--bar-visibility, visible);
+      content: attr(data-full);
     }
   }
 

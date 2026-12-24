@@ -228,9 +228,9 @@ browser remembers the chips, the scale and the bars' place.
 
 A property's usage count is the number of axioms and annotations that use it, leaving out those that only describe
 properties: sub-property, equivalent, disjoint and inverse properties, domains and ranges. So it can be lower than the
-count on the property's **Usage** tab; on a tree page, point at it to see how many were left out. It doesn't include the
-uses of its sub-properties. A property with no count has no such usages, though it may still group sub-properties that
-do.
+count on the property's **Usage** tab; on a tree page, point at it, and a tooltip says how many were left out, if any.
+It doesn't include the uses of its sub-properties. A property with no count has no such usages, though it may still
+group sub-properties that do.
 
 While **Usages** is on, the hierarchy column on properties' pages shows the counts too, beside the names.
 

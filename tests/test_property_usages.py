@@ -108,7 +108,8 @@ def counted(client: TestClient) -> TestClient:
 def usages(page: str) -> dict[str, tuple[str, str] | None]:
     """Return what each node's usage cell shows, abbreviated and in full, without its dot, by local name.
 
-    A node without a cell is left out; one with an empty cell has None. It checks each item's description too.
+    A node without a cell is left out; one with an empty cell has None. It checks each item's description, and
+    each count's tooltip, too.
     """
     found: dict[str, tuple[str, str] | None] = {}
     items = re.split(r'(?=<li role="none")', page)[1:]
@@ -126,6 +127,9 @@ def usages(page: str) -> dict[str, tuple[str, str] | None]:
         name = href[1].rpartition("/")[2]
         text = [" ".join(each.split()).removeprefix("· ") for each in texts]
         found[name] = (text[0], text[1]) if text[0] else None
+        title = re.search(r'title="([^"]*)"', cell[2])  # a tooltip, if it says more than what's shown when pointed at
+        spelled = re.match(r"[\d,]+ usages?$", text[1]) if text[0] else True
+        assert (title[1] if title else None) == (None if spelled else text[1])
         assert (f"{id_[1]}-u" in ids) == (found[name] is not None) == (f'id="{id_[1]}-u"' in cell[1])
         assert all(f'id="{each}"' in item for each in ids)
     return found

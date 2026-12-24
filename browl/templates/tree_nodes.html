@@ -27,20 +27,28 @@
   </span></span>
 {%- endmacro %}
 
-{# A property node's usages (DESIGN.md §2.9 "Usage counts"), as its counts are, abbreviated and in full, each on a rail;
-   an empty cell, but for an empty rail, if it has none. `browl.css` hides what's in the cell unless they're turned on, but not the cell, which describes the
-   node's item: hidden itself, it would be read all the same. #}
+{# A property node's usages (DESIGN.md §2.9 "Usage counts"), after its other counts, as they are, or on a tree page, on
+   a rail; if it has none, a cell with an empty rail. Pointed at there, the abbreviated count only has its word spelled
+   out (`data-full`), and the sentence for screen readers is a tooltip, if it says more. The tooltip is in what's hidden
+   from them, so that they don't read it too. `browl.css` hides what's in the cell unless the counts are turned on, but
+   not the cell, which describes the node's item: hidden itself, it would be read all the same. #}
 {% macro usage_count(node, usages, id) -%}
 {%- set found = usages.nodes.get(node.id) -%}
 {%- if found -%}
 {%- set dot %}{% if node.children %}<span class="tree-dot">· </span>{% endif %}{% endset -%}
+{%- set spelled = counted(found.count, "usage", "usages") -%}
+{%- set sentence -%}
+{{ spelled }}
+{%- if found.properties > 1 %} across {{ "{:,}".format(found.properties) }} equivalent properties{% endif %}
+{%- if found.property_axioms %} (not counting {{ counted(found.property_axioms, "property axiom", "property axioms") }})
+{%- endif %}
+{%- endset -%}
 <span class="tree-counts tree-usages" id="{{ id }}" style="--count: {{ found.count }}">
   {#- #}<span class="tree-short" aria-hidden="true">{{ dot }}<span class="tree-rail tree-usages-rail">
-  {#- #}<span>{{ counted(found.count, "use", "uses") }}</span></span></span>
-  {#- #}<span class="tree-full">{{ dot }}<span class="tree-rail tree-usages-rail"><span>{{ counted(found.count, "usage", "usages") }}
-  {%- if found.properties > 1 %} across {{ "{:,}".format(found.properties) }} equivalent properties{% endif %}
-  {%- if found.property_axioms %} (not counting {{ counted(found.property_axioms, "property axiom", "property axioms") }})
-  {%- endif %}</span></span></span></span>
+  {#- #}<span{% if sentence != spelled %} title="{{ sentence }}"{% endif %}>{{ "{:,}".format(found.count) }} <span
+    class="tree-word" data-full="{{ "usage" if found.count == 1 else "usages" }}">
+  {{- "use" if found.count == 1 else "uses" }}</span></span></span></span>
+  {#- #}<span class="tree-full">{{ dot }}{{ sentence }}</span></span>
 {%- else -%}
 <span class="tree-counts tree-usages"><span class="tree-rail tree-usages-rail"><span></span></span></span>
 {%- endif -%}

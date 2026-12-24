@@ -7027,7 +7027,8 @@ def build_usages(server: OwnServer) -> None:
 def test_usage_counts(page: Page, live_server: Callable[[FastAPI], OwnServer], path: str) -> None:
     """Check that usage counts show only while they're turned on, to assistive technology too, from the first paint.
 
-    They're beside the names, after the other counts, but on a tree page, on their bars, spelled out when pointed at.
+    They're beside the names, after the other counts, but on a tree page, on their bars. The full sentence never shows
+    in the page: on a tree page alone, it's a count's tooltip, which its item's description doesn't repeat.
     """
     server = serve_usages(live_server)
     page.goto(f"{server.url}{path}")
@@ -7056,9 +7057,12 @@ def test_usage_counts(page: Page, live_server: Callable[[FastAPI], OwnServer], p
         "21,422 uses" if on_bars else "· 21,422 uses", use_inner_text=True
     )
     point_at(page, count)
-    expect(tree_row(leaf).locator(".tree-counts:hover")).to_have_count(1)
+    expect(tree_row(leaf).locator(":scope:hover")).to_have_count(1)
+    expect(tree_row(leaf).locator("[title]:hover")).to_have_count(int(on_bars))
     full = tree_row(leaf).locator(".tree-usages > .tree-full")
-    expect(full).to_have_css("opacity", str(int(on_bars)))
+    expect(full).to_have_css("opacity", "0")
+    expect(count).to_have_attribute("title", "173 usages (not counting 1 property axiom)")
+    expect(count.locator(".tree-word")).to_have_css("visibility", "hidden" if on_bars else "visible")  # spelled out
 
     page.evaluate(f"localStorage.setItem('{USAGES_KEY}', 'false')")  # as another page would
     page.evaluate(f"window.dispatchEvent(new StorageEvent('storage', {{key: '{USAGES_KEY}'}}))")
@@ -7338,10 +7342,7 @@ def test_bar_columns_move_together(page: Page, live_server: Callable[[FastAPI], 
 def test_bar_columns_pointed_at(
     page: Page, live_server: Callable[[FastAPI], OwnServer], descendants: bool, usages: bool
 ) -> None:
-    """Check that a count on its bar is spelled out in its place, moving nothing, and that covered names show whole.
-
-    The usages' is over what's beside it in a narrow window, and within the window.
-    """
+    """Check that a count on its bar is spelled out in its place, moving nothing, and that covered names show whole."""
     server = serve_usages(live_server)
     remember(page, {BARS_KEY: descendants, USAGES_KEY: usages, BARS_START_KEY: 80})
     page.set_viewport_size({"width": 700, "height": 700})
@@ -7349,19 +7350,15 @@ def test_bar_columns_pointed_at(
     part = tree_item(page, "part")
     rename(tree_item(page, "leaf"), "a name that reaches under both of the bars' columns, " * 2)
     leaf = page.locator("[role=treeitem]", has_text="a name that reaches")
-    columns = [(pinned_count, "6 descendants")] if descendants else []
-    if usages:
-        columns.append((usage_on_bar, "21,422 usages (not counting 58 property axioms)"))
-    for find, full in columns:
+    if descendants:
         places = page.evaluate(PLACES)
-        short = box(find(part))
-        point_at(page, find(part))
+        short = box(pinned_count(part))
+        point_at(page, pinned_count(part))
         cell = tree_row(part).locator(".tree-counts:hover > .tree-full")
         expect(cell).to_have_css("opacity", "1")
         spelled = cell.locator(".tree-rail > span")
-        expect(spelled).to_have_text(full, use_inner_text=True)
+        expect(spelled).to_have_text("6 descendants", use_inner_text=True)
         assert abs(box(spelled)["x"] - short["x"]) < 1
-        assert box(spelled)["x"] + box(spelled)["width"] <= 700
         assert page.evaluate(PLACES) == places
         page.mouse.move(0, 0)
     bars = [
@@ -7376,6 +7373,44 @@ def test_bar_columns_pointed_at(
         expect(bar).to_have_css("visibility", "hidden")
     at = box(leaf)
     assert on_top(page, 600, at["y"] + at["height"] / 2, "a")
+
+
+@pytest.mark.parametrize("descendants", [False, True])
+@pytest.mark.parametrize("width", [320, 375, 1280])
+@pytest.mark.parametrize("tree", ["narrow", "wide"])
+def test_usage_count_pointed_at_stays(
+    page: Page, live_server: Callable[[FastAPI], OwnServer], descendants: bool, width: int, tree: str
+) -> None:
+    """Check that a usage count pointed at has its word spelled out, and stays put with its bar, as far right as can be.
+
+    It's whole, but for its last letters in the narrowest column.
+    """
+    server = serve_usages(live_server)
+    remember(page, {BARS_KEY: descendants, USAGES_KEY: True, BARS_START_KEY: 9999})
+    page.set_viewport_size({"width": width, "height": 700})
+    page.goto(f"{server.url}{PROPERTY_TREE}{f'?closed={EX}/part' if tree == 'narrow' else ''}")
+    if tree == "wide":
+        rename(tree_item(page, "leaf"), "a name wider than the window, " * 12)
+    part = tree_item(page, "part")
+    count, word = usage_on_bar(part), usage_on_bar(part).locator(".tree-word")
+    number = "(each) => { const at = document.createRange(); at.selectNodeContents(each.firstChild);"
+    number += " const { x, width } = at.getBoundingClientRect(); return [x, width]; }"
+    before = (box(count), bar_box(count), count.evaluate(number), page.evaluate(PLACES))
+    short_word = box(word)
+    page.mouse.move(before[0]["x"] + 10, before[0]["y"] + before[0]["height"] / 2)
+    expect(word).to_have_css("visibility", "hidden")
+    spelled = word.evaluate("""(each) => {
+        const { visibility, content, width } = getComputedStyle(each, "::before");
+        return [visibility, content, parseFloat(width)];
+    }""")
+    assert spelled[:2] == ["visible", '"usages"']
+    assert (box(count), bar_box(count), count.evaluate(number), page.evaluate(PLACES)) == before
+    rail = box(tree_row(part).locator(".tree-usages-rail"))
+    end = min(rail["x"] + rail["width"], width)
+    assert short_word["x"] + short_word["width"] <= end
+    # On a phone with both columns, and no row wider than the window, up to two letters of a five-figure count's are cut
+    past = 13 if (descendants, width, tree) == (True, 375, "narrow") else 0
+    assert short_word["x"] + spelled[2] - end <= past
 
 
 @pytest.mark.parametrize("longest", ["leaf", "counts"])
@@ -7473,7 +7508,7 @@ def test_usage_column_printed(page: Page, live_server: Callable[[FastAPI], OwnSe
     full = "21,422 usages (not counting 58 property axioms)"
     printed = tree_row(tree_item(page, "part"))
     expect(printed.locator(".tree-usages > .tree-full")).to_have_text(f"· {full}", use_inner_text=True)
-    expect(printed.locator(".tree-usages .tree-full .tree-rail")).to_have_css("position", "static")
+    expect(printed.locator(".tree-usages > .tree-full")).to_have_css("position", "static")
     expect(page.locator(".tree-bars-box")).to_be_hidden()
     expect(bars_handle(page)).to_be_hidden()
 
