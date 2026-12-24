@@ -513,7 +513,8 @@ class _Builder:
             self.follow(self.entity)
         shown = self.build(None, ROOT_ID)
         # With no room left, a place is kept too, so that its lists go on having room before others.
-        self.places = [place for place, needed in reversed(followed) if needed or not self._has_room()]
+        reached = [place for place, needed in reversed(followed) if needed or not self._has_room()]
+        self.places = [place for place in dict.fromkeys(reached) if place != ROOT_ID]
         return shown
 
     def build(self, parent: TreeNode | None, parent_id: str, part: tuple[int, int] | None = None) -> ShownList:

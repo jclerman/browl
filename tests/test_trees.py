@@ -1105,13 +1105,18 @@ def test_page_size_grows_with_rows(app: FastAPI) -> None:
                 assert page.count(iri) + page.count(urllib.parse.quote(iri, safe="")) <= 3, letter
 
 
-def test_place_no_longer_there(nested: TestClient) -> None:
+def test_place_no_longer_there(nested: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a place whose indices don't fit, e.g. after a new load, gives first pages from there on."""
     opens = opened("r510", "k505")
     found = tree(nested, [*opens, ("place", "t-510-9999-3")])
     assert (found.items[1].text, found.item("k000").id) == ("r500", "t-510-0")
     assert tree(nested, [*opens, ("place", "t-9999")]).items[0].text == "r000"
     assert tree(nested, [*opens, ("place", "t-510-3-3")]).item("k003").id == "t-510-3"  # a leaf
+    monkeypatch.setattr(browl.trees, "MAX_SHOWN", 1)  # so that the form keeps what's there of the places
+    for place in ("t-9999", "t-510-4"):
+        found = tree(nested, [("place", "t-510-3"), ("place", place)])
+        assert found.inputs == [("place", "t-510")]  # closed
+        assert tree(nested, found.inputs).shown() == found.shown()
 
 
 def test_place_has_room_first(nested: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
