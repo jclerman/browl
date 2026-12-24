@@ -499,6 +499,16 @@
           }
         ]
       },
+      "AnyListedEntity": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/ListedIndividual"
+          },
+          {
+            "$ref": "#/components/schemas/ListedEntity"
+          }
+        ]
+      },
       "AsymmetricObjectProperty": {
         "description": "An object property is asymmetric.",
         "properties": {
@@ -1986,13 +1996,13 @@
         "title": "EntityLink",
         "type": "object"
       },
-      "EntityListPage": {
+      "EntityListPage_AnyListedEntity_": {
         "description": "One page of a list of the ontology's entities, by name, case ignored, then by IRI.",
         "properties": {
           "items": {
             "description": "The entities on this page.",
             "items": {
-              "$ref": "#/components/schemas/ListedEntity"
+              "$ref": "#/components/schemas/AnyListedEntity"
             },
             "title": "Items",
             "type": "array"
@@ -2041,7 +2051,65 @@
           "next_cursor",
           "items"
         ],
-        "title": "EntityListPage",
+        "title": "EntityListPage[AnyListedEntity]",
+        "type": "object"
+      },
+      "EntityListPage_ListedIndividual_": {
+        "description": "One page of a list of the ontology's entities, by name, case ignored, then by IRI.",
+        "properties": {
+          "items": {
+            "description": "The entities on this page.",
+            "items": {
+              "$ref": "#/components/schemas/ListedIndividual"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What to pass as `after`, with the same other parameters, for the next page; None on the last page.",
+            "title": "Next Cursor"
+          },
+          "page_size": {
+            "description": "The most items a page holds.",
+            "exclusiveMinimum": 0.0,
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The number of entities in the whole list; None with `q`, as counting would take reading them all.",
+            "title": "Total"
+          },
+          "total_exact": {
+            "description": "Whether `total` is given, and then it's the true number.",
+            "title": "Total Exact",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "page_size",
+          "total",
+          "total_exact",
+          "next_cursor",
+          "items"
+        ],
+        "title": "EntityListPage[ListedIndividual]",
         "type": "object"
       },
       "EntityRef": {
@@ -3010,20 +3078,82 @@
       "ListedEntity": {
         "description": "An entity in a list of the ontology's entities.\n\nA punned IRI, one with several types, is one entity here: it's listed once, with all its types, in the list of each.",
         "properties": {
-          "class_types": {
+          "curie": {
             "anyOf": [
               {
-                "items": {
-                  "$ref": "#/components/schemas/EntityLink"
-                },
-                "type": "array"
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "A named individual's types: the first 5, by name, of the named classes it's directly an instance of; empty if there are none. None if it isn't a named individual.",
-            "title": "Class Types"
+            "description": "Its CURIE; None if no prefix covers it.",
+            "title": "Curie"
+          },
+          "deprecated": {
+            "default": false,
+            "description": "Whether it's deprecated: its IRI is annotated `owl:deprecated` true. The pages show its name struck through.",
+            "title": "Deprecated",
+            "type": "boolean"
+          },
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its page's root-relative link; None for a datatype, which has no page.",
+            "title": "Href"
+          },
+          "iri": {
+            "description": "Its IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "title": "Iri",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name, as its page shows it: its display name, else its IRI.",
+            "title": "Name",
+            "type": "string"
+          },
+          "types": {
+            "description": "Its types as an OWL entity, all of them, whichever were asked for.",
+            "items": {
+              "$ref": "#/components/schemas/OWLEntityType"
+            },
+            "title": "Types",
+            "type": "array"
+          },
+          "undeclared": {
+            "default": false,
+            "description": "Whether it's an annotation property the ontology uses but doesn't declare, though OWL 2 DL requires it to; never a built-in one, such as `rdfs:label`.",
+            "title": "Undeclared",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "iri",
+          "name",
+          "href",
+          "curie",
+          "types"
+        ],
+        "title": "ListedEntity",
+        "type": "object"
+      },
+      "ListedIndividual": {
+        "description": "A named individual in a list of the ontology's entities, whichever types were asked for.\n\nSo is a punned IRI that's a named individual among its types.",
+        "properties": {
+          "class_types": {
+            "description": "The first 5, by name, of the named classes it's directly an instance of; empty if there are none.",
+            "items": {
+              "$ref": "#/components/schemas/EntityLink"
+            },
+            "title": "Class Types",
+            "type": "array"
           },
           "curie": {
             "anyOf": [
@@ -3062,17 +3192,10 @@
             "type": "string"
           },
           "more_class_types": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "How many more such types a named individual has, all of which `individual/types` gives; None if it isn't one.",
-            "title": "More Class Types"
+            "description": "How many more such classes there are; `individual/types` gives them all.",
+            "minimum": 0.0,
+            "title": "More Class Types",
+            "type": "integer"
           },
           "name": {
             "description": "Its name, as its page shows it: its display name, else its IRI.",
@@ -3103,7 +3226,7 @@
           "class_types",
           "more_class_types"
         ],
-        "title": "ListedEntity",
+        "title": "ListedIndividual",
         "type": "object"
       },
       "Literal": {
@@ -5572,7 +5695,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntityListPage"
+                  "$ref": "#/components/schemas/EntityListPage_AnyListedEntity_"
                 }
               }
             },
@@ -5848,7 +5971,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntityListPage"
+                  "$ref": "#/components/schemas/EntityListPage_AnyListedEntity_"
                 }
               }
             },
@@ -5981,7 +6104,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntityListPage"
+                  "$ref": "#/components/schemas/EntityListPage_AnyListedEntity_"
                 }
               }
             },
@@ -6114,7 +6237,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntityListPage"
+                  "$ref": "#/components/schemas/EntityListPage_AnyListedEntity_"
                 }
               }
             },
@@ -6268,7 +6391,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntityListPage"
+                  "$ref": "#/components/schemas/EntityListPage_AnyListedEntity_"
                 }
               }
             },
@@ -6955,7 +7078,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntityListPage"
+                  "$ref": "#/components/schemas/EntityListPage_ListedIndividual_"
                 }
               }
             },
@@ -7110,7 +7233,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntityListPage"
+                  "$ref": "#/components/schemas/EntityListPage_AnyListedEntity_"
                 }
               }
             },

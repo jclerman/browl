@@ -1522,7 +1522,9 @@ def test_listed_individual_classes(lists: TestClient) -> None:
     assert ([each["iri"] for each in rex["class_types"]], rex["more_class_types"]) == ([HASH, ex("Top")], 0)
     assert rex["class_types"][0] == {"iri": HASH, "name": "Hash", "href": "/vocab#H", "deprecated": False}
     assert (zed["class_types"], zed["more_class_types"]) == ([], 0)  # no named class
-    assert (items[ex("Top")]["class_types"], items[ex("Top")]["more_class_types"]) == (None, None)
+    for item in items.values():  # the fields themselves are only an individual's
+        given = item.keys() & {"class_types", "more_class_types"}
+        assert len(given) == (2 if "named-individual" in item["types"] else 0), item["iri"]
     for route in ("classes", "individuals"):
         assert rex in get(lists, route)["items"], route
 
@@ -1538,8 +1540,6 @@ def test_listed_fields(lists: TestClient) -> None:
             "types": ["datatype"],
             "deprecated": False,
             "undeclared": False,
-            "class_types": None,
-            "more_class_types": None,
         }
     ]
     undeclared = {item["iri"]: item["undeclared"] for item in get(lists, "annotation-properties")["items"]}

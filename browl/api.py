@@ -35,6 +35,7 @@ from browl.api_models import (
     API_TITLE,
     BAD_PARAMETER_FIELDS,
     AnnotationsPanel,
+    AnyListedEntity,
     AxiomCountKind,
     CacheStats,
     CommonMatch,
@@ -51,6 +52,7 @@ from browl.api_models import (
     Individual,
     IndividualTypes,
     Info,
+    ListedIndividual,
     MatchedBy,
     NewToken,
     NewUser,
@@ -644,7 +646,9 @@ async def class_individuals(
     return await _members(request, state, class_.id, page, page_size)
 
 
-async def _entity_list(request: Request, params: ListParams, types: Collection[OWLEntityType]) -> EntityListPage:
+async def _entity_list(
+    request: Request, params: ListParams, types: Collection[OWLEntityType]
+) -> EntityListPage[AnyListedEntity]:
     """Return a page of the entities of these types: what every list route does.
 
     Raises:
@@ -670,7 +674,7 @@ async def _entity_list(request: Request, params: ListParams, types: Collection[O
 
 
 @router.get("/entities", responses=_LIST_ERRORS)
-async def entities(request: Request, params: Annotated[EntitiesParams, Query()]) -> EntityListPage:
+async def entities(request: Request, params: Annotated[EntitiesParams, Query()]) -> EntityListPage[AnyListedEntity]:
     """Return a page of the ontology's entities of any type, or of the types given, by name.
 
     To read a whole list, pass each page's `next_cursor` as the next request's `after`, with the other parameters
@@ -686,14 +690,19 @@ async def entities(request: Request, params: Annotated[EntitiesParams, Query()])
 def _add_list_route(path: str, type_: OWLEntityType, what: str, note: str = "") -> None:
     """Add a type's own list route: `entities` with its type fixed."""
 
-    async def entities_of_type(request: Request, params: Annotated[ListParams, Query()]) -> EntityListPage:
+    async def entities_of_type(
+        request: Request, params: Annotated[ListParams, Query()]
+    ) -> EntityListPage[AnyListedEntity]:
         return await _entity_list(request, params, [type_])
 
+    individuals = type_ is OWLEntityType.NAMED_INDIVIDUAL
+    page: Any = EntityListPage[ListedIndividual] if individuals else EntityListPage[AnyListedEntity]
     router.add_api_route(
         f"/{path}",
         entities_of_type,
         methods=["GET"],
         name=path.replace("-", "_"),
+        response_model=page,
         responses=_LIST_ERRORS,
         description=f"Return a page of the ontology's {what}, by name: the same as `entities` with `type={type_}`."
         f"{note}\n\nTo read the whole list, pass each page's `next_cursor` as the next request's `after`, with the"

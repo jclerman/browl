@@ -781,20 +781,33 @@ class ListedEntity(LinkedEntity):
         types: Its types as an OWL entity, all of them, whichever were asked for.
         undeclared: Whether it's an annotation property the ontology uses but doesn't declare, though OWL 2 DL
             requires it to; never a built-in one, such as `rdfs:label`.
-        class_types: A named individual's types: the first `browl.individuals.MAX_MEMBER_TYPES` (5), by name, of the
-            named classes it's directly an instance of; empty if there are none. None if it isn't a named individual.
-        more_class_types: How many more such types a named individual has, all of which `individual/types` gives; None
-            if it isn't one.
     """
 
     curie: str | None
     types: list[OWLEntityType]
     undeclared: bool = False
-    class_types: list[EntityLink] | None
-    more_class_types: NonNegativeInt | None
 
 
-class EntityListPage(Documented, BaseModel):
+class ListedIndividual(ListedEntity):
+    """A named individual in a list of the ontology's entities, whichever types were asked for.
+
+    So is a punned IRI that's a named individual among its types.
+
+    Attributes:
+        class_types: The first `browl.individuals.MAX_MEMBER_TYPES` (5), by name, of the named classes it's directly an
+            instance of; empty if there are none.
+        more_class_types: How many more such classes there are; `individual/types` gives them all.
+    """
+
+    class_types: list[EntityLink]
+    more_class_types: NonNegativeInt
+
+
+type AnyListedEntity = ListedIndividual | ListedEntity
+"""An entity in a list, as its own model: only a named individual has class types."""
+
+
+class EntityListPage[T: ListedEntity](Documented, BaseModel):
     """One page of a list of the ontology's entities, by name, case ignored, then by IRI.
 
     Attributes:
@@ -811,7 +824,7 @@ class EntityListPage(Documented, BaseModel):
     total: NonNegativeInt | None
     total_exact: bool
     next_cursor: str | None
-    items: list[ListedEntity]
+    items: list[T]
 
 
 class PropertyRef(Documented, BaseModel):
@@ -946,27 +959,32 @@ def hierarchy_node(node: TreeNode) -> HierarchyNode:
     )
 
 
-def entity_list_page(page: browl.entity_lists.ListPage, page_size: int) -> EntityListPage:
+def _listed_entity(entity: browl.entity_lists.ListedEntity, links: Mapping[IRI, EntityLink]) -> AnyListedEntity:
+    """Return a listed entity as the API gives it: a `ListedIndividual` if it's a named individual."""
+    fields: dict[str, Any] = {
+        "iri": entity.iri,
+        "name": entity.name,
+        "href": entity.href,
+        "deprecated": entity.deprecated,
+        "curie": entity.curie,
+        "types": [api_value(OWLEntityType, kind) for kind in entity.kinds],
+        "undeclared": entity.undeclared,
+    }
+    if entity.class_types is None:
+        return ListedEntity(**fields)
+    return ListedIndividual(
+        **fields, class_types=linked(entity.class_types.iris, links), more_class_types=entity.class_types.more
+    )
+
+
+def entity_list_page(page: browl.entity_lists.ListPage, page_size: int) -> EntityListPage[AnyListedEntity]:
     """Return a page of an entity list as the API gives it."""
-    return EntityListPage(
+    return EntityListPage[AnyListedEntity](
         page_size=page_size,
         total=page.total,
         total_exact=page.total is not None,
         next_cursor=page.cursor,
-        items=[
-            ListedEntity(
-                iri=entity.iri,
-                name=entity.name,
-                href=entity.href,
-                deprecated=entity.deprecated,
-                curie=entity.curie,
-                types=[api_value(OWLEntityType, kind) for kind in entity.kinds],
-                undeclared=entity.undeclared,
-                class_types=None if entity.class_types is None else linked(entity.class_types.iris, page.links),
-                more_class_types=None if entity.class_types is None else entity.class_types.more,
-            )
-            for entity in page.entities
-        ],
+        items=[_listed_entity(entity, page.links) for entity in page.entities],
     )
 
 
