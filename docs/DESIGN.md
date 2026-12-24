@@ -3401,7 +3401,9 @@ JSON, scripts or unquoted attributes.
   with no page is shown as text. _(P-14c)_
 - Names in links, headings, page titles and the navigation bar are cut to 300 characters (`MAX_NAME_CHARS`), about
   twice the longest seen in a real ontology (153, in NCBITaxon), and so are the JSON API's names; an entity list's item
-  says if its own was (`name_truncated`). _(P-14c, P-60)_
+  says if its own was (`name_truncated`). Links and the lists cut names as they read them (`browl.pages.name_sql`), as
+  1,000 names of 200,000 characters read whole took over 300 MiB; the index and the order of names are of whole names.
+  _(P-14c, P-60)_
 - Page titles are the page's name, then the ontology's title: `Heart · Foo Ontology`. Without a title, they end with
   `browl` rather than the ontology's IRI, which a tab would mostly cut off; the home page's ends with `browl` too, as
   its name is already the ontology's. A title can't hold `<bdi>`, so its names are isolated with U+2068 … U+2069

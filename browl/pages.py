@@ -197,6 +197,14 @@ def cut_name(name: str) -> str:
     return cut_text(name, MAX_NAME_CHARS)
 
 
+def name_sql(column: str) -> str:
+    """Return SQL for a column of names, each read only as far as `cut_name` needs: one character past its limit.
+
+    `cut_name` gives the same for it as for the whole name. A name with a NUL, where `substr` would stop, is whole.
+    """
+    return f"iif(instr({column}, char(0)), {column}, substr({column}, 1, {MAX_NAME_CHARS + 1}))"
+
+
 def read_ontology_link(connection: sqlite3.Connection) -> OntologyLink:
     """Return the served ontology's name and home page from its derived database."""
     meta = read_meta(connection)

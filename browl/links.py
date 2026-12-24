@@ -7,7 +7,7 @@ from itertools import batched
 
 from browl.derived import Entity
 from browl.documented import Documented
-from browl.pages import cut_name, join_link
+from browl.pages import cut_name, join_link, name_sql
 from browl.rdf import IRI
 from browl.urls import fallback_path
 
@@ -68,8 +68,8 @@ def read_entity_links(
     links: dict[IRI, EntityLink] = {}
     for batch in batched(wanted, LOOKUP_BATCH):
         rows = connection.execute(
-            "SELECT DISTINCT e.iri, e.path, e.fragment, e.display_name, e.deprecated, EXISTS (SELECT 1 FROM entity AS o"
-            "  WHERE o.path = e.path AND o.fragment IS e.fragment AND o.iri != e.iri)"
+            f"SELECT DISTINCT e.iri, e.path, e.fragment, {name_sql('e.display_name')}, e.deprecated,"
+            " EXISTS (SELECT 1 FROM entity AS o WHERE o.path = e.path AND o.fragment IS e.fragment AND o.iri != e.iri)"
             f" FROM entity AS e WHERE e.iri IN ({', '.join('?' * len(batch))})",
             batch,
         )

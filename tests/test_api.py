@@ -25,6 +25,7 @@ import browl.api
 import browl.api_tokens
 import browl.app
 import browl.axioms
+import browl.entity_lists
 import browl.enums
 import browl.frames
 import browl.hierarchy
@@ -54,7 +55,7 @@ from browl.hierarchy_column import IndividualTypes
 from browl.jobs import STATE_DB, JobState
 from browl.overview import ReadAxioms
 from browl.page_cache import MAX_CACHED_PAGE_BYTES
-from browl.pages import CONTENT_SECURITY_POLICY, MAX_NAME_CHARS, RETRY_AFTER_S, TREES
+from browl.pages import CONTENT_SECURITY_POLICY, MAX_NAME_CHARS, RETRY_AFTER_S, TREES, cut_name
 from browl.rdf import IRI, RDFS
 from browl.render import FailureKey
 from browl.search import MAX_OFFSET, CommonValue, SearchQuery, SearchResults
@@ -1558,20 +1559,44 @@ def test_listed_fields(lists: TestClient) -> None:
     assert deprecated["total"] == 2
 
 
-def test_list_long_names(app: FastAPI) -> None:
-    """Check that a list cuts a name only past the limit, says so, and still finds it by a word that was cut."""
-    whole, long = "a" * MAX_NAME_CHARS, "b" * MAX_NAME_CHARS + " tail"
-    named: dict[str, tuple[str | None, str | None]] = {ex("whole"): (whole, None), ex("long"): (long, None)}
+def test_list_long_names(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a list cuts a name only past the limit, says so, and still finds it by a word that was cut.
+
+    Names are cut as they're read, but for one with a NUL.
+    """
+    limit = MAX_NAME_CHARS
+    read: set[str] = set()
+
+    def cut(name: str) -> str:
+        read.add(name)
+        return cut_name(name)
+
+    monkeypatch.setattr(browl.links, "cut_name", cut)
+    monkeypatch.setattr(browl.entity_lists, "cut_name", cut)
+    cases = {
+        ex("whole"): ("a" * limit, "a" * limit),
+        ex("over"): ("b" * (limit + 1), "b" * (limit - 1) + "…"),
+        ex("long"): ("c" * limit + " tail", "c" * (limit - 1) + "…"),
+        ex("whole-wide"): ("d" + "\U0001f600" * (limit - 1), "d" + "\U0001f600" * (limit - 1)),
+        ex("over-wide"): ("e" + "é" * limit, "e" + "é" * (limit - 2) + "…"),
+        ex("nul"): ("f\0" + "é" * limit, "f\0" + "é" * (limit - 3) + "…"),
+        ex("nul-whole"): ("g\0g", "g\0g"),
+    }
+    data = [(ex("data"), ("h" * limit + " tail", None))]
+    named: dict[str, tuple[str | None, str | None]] = {iri: (name, None) for iri, (name, _) in cases.items()}
+    stage = derived_stage([(iri, CLASS) for iri in cases], names=named | dict(data), datatypes=[ex("data")])
     with TestClient(app) as client:
-        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(iri, CLASS) for iri in named], names=named))
+        app.state.jobs.register(JobStage.PRE_CACHING, stage)
         client.call(app.state.jobs.start)
         client.call(app.state.jobs.wait)
         items = get(client, "classes")["items"]
-        assert [(item["name"], item["name_truncated"]) for item in items] == [
-            (whole, False),
-            ("b" * (MAX_NAME_CHARS - 1) + "…", True),
+        assert [(item["iri"], item["name"], item["name_truncated"]) for item in items] == [
+            (iri, shown, shown != name) for iri, (name, shown) in cases.items()
         ]
-        assert get(client, "classes", q="tail")["items"] == items[1:]
+        (datatype,) = get(client, "datatypes")["items"]
+        assert (datatype["name"], datatype["name_truncated"]) == ("h" * (limit - 1) + "…", True)
+        assert get(client, "entities", q="tail")["items"] == [items[2], datatype]
+    assert {len(name) for name in read if "\0" not in name and len(name) > limit} == {limit + 1}
 
 
 def test_list_query(lists: TestClient) -> None:

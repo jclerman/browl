@@ -21,23 +21,23 @@ from browl.individuals import FirstTypes, PageNotFoundError, read_first_types
 from browl.links import EntityLink, read_entity_links
 from browl.list_index import match
 from browl.pager import page_count
-from browl.pages import MAX_NAME_CHARS, cut_name
+from browl.pages import MAX_NAME_CHARS, cut_name, name_sql
 from browl.rdf import IRI
 
-_PAGE = """
+_PAGE = f"""
 WITH page AS MATERIALIZED (
     SELECT rowid AS position FROM list_index WHERE list_index MATCH ? ORDER BY rowid LIMIT ? OFFSET ?
 )
-SELECT position, e.type, e.id, e.iri, e.display_name, e.curie, e.deprecated, e.undeclared
+SELECT position, e.type, e.id, e.iri, {name_sql("e.display_name")}, e.curie, e.deprecated, e.undeclared
 FROM page CROSS JOIN list_item USING (position) CROSS JOIN entity AS first ON first.id = list_item.entity
     CROSS JOIN entity AS e ON e.iri = first.iri
 WHERE e.type <> 'ontology'
 UNION ALL
-SELECT position, NULL, d.id, d.iri, d.display_name, d.curie, d.deprecated, 0
+SELECT position, NULL, d.id, d.iri, {name_sql("d.display_name")}, d.curie, d.deprecated, 0
 FROM page CROSS JOIN list_item USING (position) CROSS JOIN datatype AS d ON d.id = list_item.datatype
 ORDER BY position
 """
-"""A page's IRIs in order, with a row for each of an IRI's types; a datatype's has no type."""
+"""A page's IRIs in order, a row for each of an IRI's types; a datatype's has no type. Names are cut (`name_sql`)."""
 
 
 class _Row(NamedTuple):
