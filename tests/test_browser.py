@@ -59,7 +59,7 @@ from browl.precache.usage_table import Progress
 from browl.rdf import IRI, RDFS, XSD
 from browl.rdf import RDF as RDF_NS
 from browl.search_page import PAGE_SIZE
-from browl.trees import MAX_OPEN
+from browl.trees import MAX_ADDRESS_CHARS, MAX_OPEN
 from browl.upload import UploadError
 from browl.usage_tab import PageNotFoundError, UsageGroup, UsageTab
 from tests.conftest import DATA, Build
@@ -115,12 +115,26 @@ def routing_entities() -> tuple[str, list[tuple[str, EntityType]]]:
     return ontology, [(iri, EntityType.CLASS) for iri in [*classes, SPECIAL, SPECIAL_PATH]]
 
 
+def load_stage(server: OwnServer, stage: object) -> None:
+    """Run a load job to its end, a stage building its derived database."""
+    server.app.state.jobs.register(JobStage.PRE_CACHING, stage)
+    server.call(server.app.state.jobs.start())
+    server.call(server.app.state.jobs.wait())
+
+
+def serve_stage(
+    live_server: Callable[[FastAPI], OwnServer], stage: object, settings: Mapping[str, object] = {}
+) -> OwnServer:
+    """Return a live server for an app with these settings, with a stage's derived database loaded."""
+    server = live_server(make_app(settings=settings))
+    load_stage(server, stage)
+    return server
+
+
 def run_job(server: OwnServer) -> None:
     """Run a load job to its end, its derived database holding `routing_entities`."""
     ontology, entities = routing_entities()
-    server.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, ontology, title=TITLE))
-    server.call(server.app.state.jobs.start())
-    server.call(server.app.state.jobs.wait())
+    load_stage(server, derived_stage(entities, ontology, title=TITLE))
 
 
 def gate(event: asyncio.Event) -> StageFunction:
@@ -635,9 +649,7 @@ def test_status_refreshes_without_javascript(
 @pytest.mark.parametrize("path", [STATUS, UPLOAD])
 def test_no_refresh_once_finished(page: Page, status_server: OwnServer, path: str) -> None:
     """Check that, without JavaScript, the status and upload pages don't refresh once the job has ended."""
-    status_server.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage())
-    status_server.call(status_server.app.state.jobs.start())
-    status_server.call(status_server.app.state.jobs.wait())
+    load_stage(status_server, derived_stage())
     page.goto(f"{status_server.url}{path}")
     expect(page.locator("#job-status .pill")).to_have_text("Ready")
     expect(page.locator('meta[http-equiv="refresh"]')).to_have_count(0)
@@ -3201,12 +3213,8 @@ def serve_headed(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
     """Return a live server with `PUN` and `FEW`, at /example.org/…."""
     pun = f"{EX}/{PUN}"
     entities = [(pun, kind) for kind in (EntityType.CLASS, EntityType.OBJECT_PROPERTY, EntityType.ANNOTATION_PROPERTY)]
-    server = live_server(make_app(settings={"BASE_URL": "http://localhost:8000/"}))
     stage = derived_stage([*entities, (f"{EX}/{FEW}", EntityType.CLASS)], names={pun: ("A pun", PUN_CURIE)})
-    server.app.state.jobs.register(JobStage.PRE_CACHING, stage)
-    server.call(server.app.state.jobs.start())
-    server.call(server.app.state.jobs.wait())
-    return server
+    return serve_stage(live_server, stage, {"BASE_URL": "http://localhost:8000/"})
 
 
 @pytest.fixture(scope="session")
@@ -4201,11 +4209,7 @@ TOP_AND_BIG = open_query("Top", "Big")
 
 def serve_trees(live_server: Callable[[FastAPI], OwnServer], deprecated: Sequence[str] = ()) -> OwnServer:
     """Return a live server with `tests.test_trees`' hierarchies loaded, with these IRIs deprecated."""
-    server = live_server(make_app())
-    server.app.state.jobs.register(JobStage.PRE_CACHING, tree_stage(deprecated))
-    server.call(server.app.state.jobs.start())
-    server.call(server.app.state.jobs.wait())
-    return server
+    return serve_stage(live_server, tree_stage(deprecated))
 
 
 @pytest.fixture(scope="session")
@@ -5801,11 +5805,7 @@ def serve_punned(live_server: Callable[[FastAPI], OwnServer], *, thrice: bool = 
     if thrice:
         entities.append((f"{EX}/pun", EntityType.NAMED_INDIVIDUAL))
     labels: dict[str, tuple[str | None, str | None]] = {iri: (iri.rpartition("/")[2], None) for iri, _ in entities}
-    server = live_server(make_app())
-    server.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, names=labels, edges=edges))
-    server.call(server.app.state.jobs.start())
-    server.call(server.app.state.jobs.wait())
-    return server
+    return serve_stage(live_server, derived_stage(entities, names=labels, edges=edges))
 
 
 @pytest.fixture(scope="session")
@@ -5943,10 +5943,7 @@ def test_column_leaf_below_stuck_rows(page: Page, live_server: Callable[[FastAPI
     entities = [(f"{EX}/{name}", EntityType.CLASS) for name in sorted(names)]
     edges = [(f"{EX}/{child}", SUB_CLASS, f"{EX}/{parent}") for parent, child in pairs]
     labels: dict[str, tuple[str | None, str | None]] = {iri: (iri.rpartition("/")[2], None) for iri, _ in entities}
-    server = live_server(make_app())
-    server.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, names=labels, edges=edges))
-    server.call(server.app.state.jobs.start())
-    server.call(server.app.state.jobs.wait())
+    server = serve_stage(live_server, derived_stage(entities, names=labels, edges=edges))
     page.set_viewport_size(SHORT)
     page.goto(f"{server.url}/x")
     column = hierarchy_column(page)
@@ -6176,11 +6173,7 @@ def serve_deep(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
     entities = [(f"{EX}/{name}", EntityType.CLASS) for name in names]
     edges = [(f"{EX}/{child}", SUB_CLASS, f"{EX}/{parent}") for parent, child in pairs]
     labels: dict[str, tuple[str | None, str | None]] = {f"{EX}/{name}": (name.split("#")[-1], None) for name in names}
-    server = live_server(make_app())
-    server.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, names=labels, edges=edges))
-    server.call(server.app.state.jobs.start())
-    server.call(server.app.state.jobs.wait())
-    return server
+    return serve_stage(live_server, derived_stage(entities, names=labels, edges=edges))
 
 
 @pytest.fixture(scope="session")
@@ -6596,11 +6589,7 @@ def serve_forked(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
     entities = [(f"{EX}/{name}", EntityType.CLASS) for name in names]
     edges = [(f"{EX}/{child}", SUB_CLASS, f"{EX}/{parent}") for parent, child in pairs]
     labels: dict[str, tuple[str | None, str | None]] = {f"{EX}/{name}": (name, None) for name in names}
-    server = live_server(make_app())
-    server.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, names=labels, edges=edges))
-    server.call(server.app.state.jobs.start())
-    server.call(server.app.state.jobs.wait())
-    return server
+    return serve_stage(live_server, derived_stage(entities, names=labels, edges=edges))
 
 
 @pytest.fixture(scope="session")
@@ -8109,12 +8098,7 @@ def test_column_not_widened(page: Page, deep: LiveServer) -> None:
 
 # Keeping one's place between a tree page and an entity's (P-78, DESIGN.md §2.9)
 
-KINDS = {
-    "classes": EntityType.CLASS,
-    "object-properties": EntityType.OBJECT_PROPERTY,
-    "data-properties": EntityType.DATA_PROPERTY,
-    "annotation-properties": EntityType.ANNOTATION_PROPERTY,
-}
+KINDS = {tree.slug: tree.hierarchy for tree in browl.pages.TREES}
 """Each tree page's kind of entity, by its slug."""
 
 LONG_NAME = "a-long-local-name-" * 5
@@ -8155,11 +8139,7 @@ def serve_places(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
         long = f"{EX}/{LONG_NAME}{n:03}"
         add(f"n{n:03}", EntityType.CLASS, iri=long)
         add(f"c{n:03}", EntityType.CLASS, long)
-    server = live_server(make_app())
-    server.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, names=names, edges=edges))
-    server.call(server.app.state.jobs.start())
-    server.call(server.app.state.jobs.wait())
-    return server
+    return serve_stage(live_server, derived_stage(entities, names=names, edges=edges))
 
 
 @pytest.fixture(scope="session")
@@ -8654,7 +8634,7 @@ def test_tree_address_bounded(page: Page, places: LiveServer) -> None:
     scroll_to(page, last, 400)
     at = last.get_attribute("id") or ""
     shown = tree_place(page, at)
-    assert 7_000 < len(page.url) <= 7_500
+    assert 7_000 < len(page.url) <= MAX_ADDRESS_CHARS
     assert query_of(page.url)["open"][-1].endswith(f"{LONG_NODES - 1:03}")
     page.reload()
     expect(last).to_be_in_viewport()
@@ -8680,16 +8660,9 @@ def many_open(shared_server: Callable[[Build], LiveServer]) -> LiveServer:
     edges = [(kid, SUB_CLASS, root) for kid, (root, _) in kids.items()]
     names |= {kid: name for kid, (_, name) in kids.items()}
 
-    def serve(live_server: Callable[[FastAPI], OwnServer]) -> OwnServer:
-        server = live_server(make_app())
-        entities = [(iri, EntityType.CLASS) for iri in names]
-        stage = derived_stage(entities, names={iri: (name, None) for iri, name in names.items()}, edges=edges)
-        server.app.state.jobs.register(JobStage.PRE_CACHING, stage)
-        server.call(server.app.state.jobs.start())
-        server.call(server.app.state.jobs.wait())
-        return server
-
-    return shared_server(serve)
+    entities = [(iri, EntityType.CLASS) for iri in names]
+    stage = derived_stage(entities, names={iri: (name, None) for iri, name in names.items()}, edges=edges)
+    return shared_server(functools.partial(serve_stage, stage=stage))
 
 
 def many_open_url(server: LiveServer, count: int) -> str:
@@ -8775,11 +8748,7 @@ SUGGEST = re.compile(r"/_browl/search\?suggest=1")
 
 def serve_search(live_server: Callable[[FastAPI], OwnServer], deprecated: Sequence[str] = ()) -> OwnServer:
     """Return a live server with `tests.test_search_page`' names loaded and indexed, with these IRIs deprecated."""
-    server = live_server(make_app(settings={"NAME_PROPERTIES": ["rdfs:label", SYNONYM]}))
-    server.app.state.jobs.register(JobStage.PRE_CACHING, search_stage(deprecated))
-    server.call(server.app.state.jobs.start())
-    server.call(server.app.state.jobs.wait())
-    return server
+    return serve_stage(live_server, search_stage(deprecated), {"NAME_PROPERTIES": ["rdfs:label", SYNONYM]})
 
 
 @pytest.fixture(scope="session")
@@ -11013,11 +10982,7 @@ def serve_individuals(live_server: Callable[[FastAPI], OwnServer], monkeypatch: 
     }
     edges = [(dog, SUB_CLASS, animal)]
     types = [(fido, dog), (rex, dog), (rex, animal)]
-    server = live_server(make_app())
-    server.app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, names=names, edges=edges, types=types))
-    server.call(server.app.state.jobs.start())
-    server.call(server.app.state.jobs.wait())
-    return server
+    return serve_stage(live_server, derived_stage(entities, names=names, edges=edges, types=types))
 
 
 @scans("home")
@@ -11447,11 +11412,8 @@ def open_deprecated(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypat
     }
     edges = [(dog, SUB_CLASS, animal), (hound, EQUIVALENT, dog)]
     types = [(fido, dog), (rex, dog)]
-    server = serve(make_app())
     stage = derived_stage(entities, names=names, edges=edges, types=types, deprecated=[dog, hound, rex])
-    server.app.state.jobs.register(JobStage.PRE_CACHING, stage)
-    server.call(server.app.state.jobs.start())
-    server.call(server.app.state.jobs.wait())
+    server = serve_stage(serve, stage)
     page.goto(f"{server.url}/Dog?tab=individuals")
     expect(page.locator(".deprecated-badge")).to_have_text("Deprecated")
     expect(page.get_by_role("link", name="Rex (deprecated)", exact=True)).to_be_visible()
@@ -11463,10 +11425,9 @@ def open_deprecated_suggestions(
     page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Type in the search box what a deprecated entity's name matches, whose suggestion strikes it through (U-46)."""
-    server = serve(make_app(settings={"NAME_PROPERTIES": ["rdfs:label", SYNONYM]}))
-    server.app.state.jobs.register(JobStage.PRE_CACHING, search_stage(deprecated=[f"{EX}/myoblast"]))
-    server.call(server.app.state.jobs.start())
-    server.call(server.app.state.jobs.wait())
+    server = serve_stage(
+        serve, search_stage(deprecated=[f"{EX}/myoblast"]), {"NAME_PROPERTIES": ["rdfs:label", SYNONYM]}
+    )
     typed(page, server, "myo")
     expect(page.get_by_role("option", name=re.compile(r"Myoblast \(deprecated\)"))).to_be_visible()
 
