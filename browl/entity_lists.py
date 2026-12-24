@@ -25,7 +25,7 @@ from browl.rdf import IRI
 
 _PAGE = f"""
 WITH page AS MATERIALIZED (
-    SELECT rowid AS position FROM list_index WHERE list_index MATCH ? ORDER BY rowid LIMIT ? OFFSET ?
+    SELECT rowid AS position FROM list_index WHERE list_index MATCH ? ORDER BY rowid {{order}} LIMIT ? OFFSET ?
 )
 SELECT position, e.type, e.id, e.iri, {name_sql("e.display_name")}, e.curie, e.deprecated, e.undeclared
 FROM page CROSS JOIN list_item USING (position) CROSS JOIN entity AS first ON first.id = list_item.entity
@@ -36,7 +36,8 @@ SELECT position, NULL, d.id, d.iri, {name_sql("d.display_name")}, d.curie, d.dep
 FROM page CROSS JOIN list_item USING (position) CROSS JOIN datatype AS d ON d.id = list_item.datatype
 ORDER BY position
 """
-"""A page's IRIs in order, a row for each of an IRI's types; a datatype's has no type. Names are cut (`name_sql`)."""
+"""A page's IRIs in order, a row for each of an IRI's types; a datatype's has no type. Names are cut (`name_sql`).
+`{order}` is `ASC`, or `DESC` to skip matches from the list's end."""
 
 
 class _Row(NamedTuple):
@@ -149,7 +150,11 @@ def read_list_page(
         raise PageNotFoundError(page)
     if total == 0:
         return ListPage([], {}, 0)
-    found = map(_Row._make, connection.execute(_PAGE, (listed.query, page_size, (page - 1) * page_size)))
+    before = (page - 1) * page_size
+    size = min(page_size, total - before)
+    after = total - before - size
+    order, skipped = ("ASC", before) if before <= after else ("DESC", after)  # from the nearer end
+    found = map(_Row._make, connection.execute(_PAGE.format(order=order), (listed.query, size, skipped)))
     shown = [list(rows) for _, rows in groupby(found, key=attrgetter("position"))]
     individuals = {row.iri: row.id for rows in shown for row in rows if row.type == EntityType.NAMED_INDIVIDUAL}
     types = read_first_types(connection, list(individuals.values()))

@@ -1376,22 +1376,24 @@ place in name order (`list_item.position`). The query for any list is built by `
   words `sp.` take 0.75 s, and 50, which fit in `q`'s 200 characters (`MAX_LIST_QUERY_CHARS`), took 2.8 s without the
   limit.
 - **An IRI is one item**, with all its types, wherever it's listed, so a punned IRI never repeats in a list.
-- **A page is an offset into the matches**, which FTS5 skips one by one, and the total is `list_count`'s, or with `q`, a
-  count of the matches. Both read only the index, but all of it that matches, so the last page costs the most. On
-  NCBITaxon's 3,025,030 classes, 100 to a page, with its total (on an M3 Mac):
+- **A page is an offset into the matches**, which FTS5 skips one by one, from whichever end is nearer, and the total is
+  `list_count`'s, or with `q`, a count of the matches. Both read only the index, but the count reads all of it that
+  matches, and the middle page's offset half, so that page costs the most. On NCBITaxon's 3,025,030 classes, 100 to a
+  page, with its total (on an M3 Mac; the best of 3 calls of `read_list_page`, counting the matches each time):
 
   | `q` | Matches | First page | Middle page | Last page |
   | --- | --- | --- | --- | --- |
-  | none | 3,025,030 | 2 ms | 38 ms | 74 ms |
-  | `s` | 1,702,149 | 99 ms | 146 ms | 186 ms |
-  | `sp` | 1,418,312 | 185 ms | 219 ms | 253 ms |
-  | `homo` | 1,187 | 3 ms | 3 ms | 4 ms |
+  | none | 3,025,030 | 1 ms | 34 ms | 0.4 ms |
+  | `s` | 1,702,149 | 95 ms | 148 ms | 100 ms |
+  | `sp` | 1,418,312 | 187 ms | 221 ms | 193 ms |
+  | `homo` | 1,187 | 3 ms | 3 ms | 3 ms |
 
-  With `q`, those times count the matches. Their count is cached (`browl.entity_lists.match_count`), keyed to the load
+  With no filter by type or deprecation, `sp` takes 129, 139 and 132 ms, as its query leaves the types out. The count of
+  a search's matches is cached (`browl.entity_lists.match_count`), keyed to the load
   as whole-ontology statistics are (above), so a search's other pages don't count them again.
 
   Paging from where the last page ended (a cursor) would make every page cost what the first does, but a client
-  couldn't go to any page or ask for several at once, and counting `sp`'s matches takes 128 ms of its 253 anyway.
+  couldn't go to any page or ask for several at once, and counting `sp`'s matches takes 128 ms of its 193 anyway.
 
 ### 2.6 Search
 
