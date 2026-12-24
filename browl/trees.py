@@ -4,13 +4,14 @@ import asyncio
 import json
 import re
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
+from browl.derived import PROPERTY_TYPES
 from browl.enums import EntityType
 from browl.hierarchy import (
     CHILD_PAGE,
@@ -42,6 +43,7 @@ from browl.pages import (
     templates,
     tree_path,
 )
+from browl.property_usages import PropertyUsages, read_property_usages
 from browl.tabs import with_query
 
 TREE_PAGES = {tree.slug: tree for tree in TREES}
@@ -292,6 +294,17 @@ class Elided:
     def depth(self) -> int:
         """Its level as drawn, from 0 at the roots, which its element id gives."""
         return _depth(self.id)
+
+
+def shown_nodes(shown: ShownList) -> Iterator[ShownNode]:
+    """Yield every node a tree shows, references included, in no particular order."""
+    lists = [shown]
+    while lists:
+        for each in lists.pop().nodes:
+            if isinstance(each, ShownNode):
+                yield each
+            if each.children is not None:
+                lists.append(each.children)
 
 
 @dataclass(frozen=True)
@@ -877,6 +890,26 @@ def shown_children(
     return builder.build(parent, parent_id)
 
 
+def _bars(shown: ShownList, most: int, usages: PropertyUsages | None) -> tuple[list[str], list[str]]:
+    """Return the statistics a tree page's "Bars" box has chips for, and those it has columns for, each in order.
+
+    With no chips, the page has no box, and with no columns, no handle (DESIGN.md §2.9 "Bars"). Usages have a chip even
+    if they aren't ready, as the note that says so shows only while it's on.
+
+    Args:
+        shown: The page's roots.
+        most: The most descendants of any node in the hierarchy.
+        usages: Its nodes' usage counts, or why there are none; None if it isn't a property tree.
+    """
+    chips = []
+    if most:
+        chips.append("descendants")
+    if usages is not None and shown.page.total:
+        chips.append("usages")
+    ready = usages is not None and usages.state == "ready"
+    return chips, [name for name in chips if name != "usages" or ready]
+
+
 def _script_data(builder: _Builder) -> dict[str, str | int | None]:
     """Return what `static/tree.js` needs to give a tree page its address, by the tree's `data-` attributes."""
     return {
@@ -899,8 +932,9 @@ async def tree_page(request: Request, slug: str) -> Response:
     hierarchy = tree.hierarchy
     prefix: str = request.app.state.settings.reserved_prefix
     page_path = tree_path(prefix, tree)
+    state = await request.app.state.jobs.current()
 
-    def build(connection: sqlite3.Connection) -> tuple[ShownList, _Builder, int] | None:
+    def build(connection: sqlite3.Connection) -> tuple[ShownList, _Builder, int, list[int]] | None:
         wanted = [
             *query.open,
             *query.closed,
@@ -949,29 +983,41 @@ async def tree_page(request: Request, slug: str) -> Response:
         )
         if query.at is None:
             # The most is the page's alone: a fragment's nodes go in its tree.
-            return builder.page(query.places), builder, most_descendants(connection, hierarchy)
+            most = most_descendants(connection, hierarchy)
+            page = builder.page(query.places)
+            return page, builder, most, [each.node.id for each in shown_nodes(page)]
         parent = None if node is None else read_node(connection, hierarchy, node, prefix, link_root(request.scope))
         if query.offset or query.before:  # checked before any page is read
             total = builder.total(parent)
             if query.offset >= total or query.before > total:
                 return None
-        return builder.fragment(parent, query.at, index), builder, 0
+        fragment = builder.fragment(parent, query.at, index)
+        return fragment, builder, 0, [each.node.id for each in shown_nodes(fragment)]
 
-    built = await read_derived(request, build)
+    built = await read_derived(request, build, state)
     if built is None:
         return not_found(request)
-    shown, builder, most = built
+    shown, builder, most, counted = built
+    usages = None
+    if hierarchy in PROPERTY_TYPES:
+        most_in = hierarchy if query.at is None else None  # a fragment's bars are on its tree's scale
+        usages = await read_property_usages(request, state, counted, most_in)
     # Rendered in the thread pool, as a page of `MAX_SHOWN` nodes takes about 100 ms.
     if query.at is not None:
+        context: dict[str, object] = {"list": shown, "usages": usages}
         return await asyncio.to_thread(
-            templates.TemplateResponse, request, "tree_fragment.html", {"list": shown}, headers=PANEL_HEADERS
+            templates.TemplateResponse, request, "tree_fragment.html", context, headers=PANEL_HEADERS
         )
     headers = PANEL_HEADERS if request.url.query else None  # the tree as it opens is at the plain URL
+    chips, columns = _bars(shown, most, usages)
     context = {
         "name": tree.label,
         "tree": shown,
         "form": builder.form(),
         "most": most,
+        "usages": usages,
+        "chips": chips,
+        "columns": columns,
         "script_data": _script_data(builder),
     }
     return await asyncio.to_thread(templates.TemplateResponse, request, "tree.html", context, headers=headers)

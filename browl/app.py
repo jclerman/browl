@@ -5,7 +5,8 @@ import functools
 import logging
 import sqlite3
 from collections.abc import AsyncIterator, Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
+from pathlib import Path
 from typing import Literal
 
 import anyio
@@ -25,6 +26,7 @@ from browl import (
     derived,
     download,
     entity_rdf,
+    hierarchy,
     imports,
     individuals,
     loading,
@@ -89,6 +91,25 @@ async def health(request: Request) -> Health:
     return Health(fuseki="up" if await ping(client, FUSEKI_TIMEOUT_S) else "down")
 
 
+async def _warm_up_hierarchies(data_dir: Path, generation: int, keys: Mapping[str, str]) -> None:
+    """Work out what tree pages need of a generation's whole hierarchies (`browl.hierarchy.warm_up`).
+
+    A failure is only logged, unless the generation's derived database isn't current, as before a rebuild. It has a
+    connection of its own, so that the first page still finds whether the database is current.
+    """
+
+    def warm_up() -> None:
+        with closing(derived.connect(data_dir, generation, keys)) as connection:
+            hierarchy.warm_up(connection)
+
+    try:
+        await asyncio.to_thread(warm_up)
+    except NotCurrentError:
+        return
+    except Exception:
+        logger.exception("Couldn't work out the hierarchies' statistics of generation %d", generation)
+
+
 async def _start_usage_table(tables: UsageTables, state: JobState, settings: Settings, keys: Mapping[str, str]) -> None:
     """Build the ready generation's usage table, if it isn't current, once its derived database is."""
     if state.running:
@@ -138,10 +159,11 @@ def create_app(
     (`browl.accounts.AccountStore.settle_tokens`), unless `AUTH_DISABLED`. If the ready generation's derived database
     isn't current (`browl.precache.keys`), e.g. after an upgrade changed the code that builds it, it's rebuilt in the
     background (`JobRunner.rebuild`, §2.4). Its usage table (`app.state.usage_tables`) is built in the background once
-    it's current, if it isn't already. On shutdown a running usage table build, load job or rebuild is cancelled, the
-    render workers stopped, and the readers' connections closed. Pages are gated on the job state (`SiteGate`, §2.13).
-    Admin routes need an admin signed in (§2.11), unless `AUTH_DISABLED`, when the app answers only to the hosts of
-    `allowed_hosts`.
+    it's current, if it isn't already. What tree pages need of the whole hierarchies is worked out at startup, and at
+    each load's end (§2.5, Whole-ontology statistics). On shutdown a running usage table build, load job or rebuild is
+    cancelled, the render workers stopped, and the readers' connections closed. Pages are gated on the job state
+    (`SiteGate`, §2.13). Admin routes need an admin signed in (§2.11), unless `AUTH_DISABLED`, when the app answers only
+    to the hosts of `allowed_hosts`.
 
     Args:
         settings: The settings; loaded from the environment if not given.
@@ -199,7 +221,9 @@ def create_app(
             build_tables = stages is None if usage_tables is None else usage_tables
 
             async def on_ready(context: JobContext) -> None:
-                if build_tables:  # first, as it cancels an older generation's build, which reads its derived file
+                await _warm_up_hierarchies(settings.data_dir, context.generation, keys)
+                # Before older files are deleted, as it cancels an older generation's build, which reads its derived one
+                if build_tables:
                     try:
                         await tables.start(context.generation, dataset_graphs(has_loaded_imports(context.imports)))
                     except Exception:
@@ -220,6 +244,8 @@ def create_app(
                         functools.partial(precache_stage.rebuild, http=client),
                         functools.partial(derived.is_current, settings.data_dir, keys=keys),
                     )
+                if not rebuilding and (ready := app.state.jobs.state.ready_generation) is not None:
+                    await _warm_up_hierarchies(settings.data_dir, ready, keys)
                 if build_tables and not rebuilding:  # else the rebuild's end starts it
                     await _start_usage_table(tables, app.state.jobs.state, settings, keys)
                 yield

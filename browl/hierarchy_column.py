@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from fastapi import Request
 
-from browl.derived import TYPE_LABELS, Entity
+from browl.derived import PROPERTY_TYPES, TYPE_LABELS, Entity
 from browl.enums import EntityType
 from browl.fuseki import FusekiClient, SparqlError, filled_query
 from browl.hierarchy import (
@@ -40,6 +40,7 @@ from browl.trees import (
     fragment_link,
     show_link,
     shown_children,
+    shown_nodes,
 )
 
 HEADING = "Local hierarchy"
@@ -101,6 +102,16 @@ class ColumnTree:
     roots: ShownList
     depth: int
     note: str | None = None
+
+    @property
+    def counts_usages(self) -> bool:
+        """Return whether its nodes show usage counts: a property tree's do."""
+        return self.tree.hierarchy in PROPERTY_TYPES
+
+
+def counted_nodes(column: Sequence[ColumnTree]) -> list[int]:
+    """Return the nodes of a column that show usage counts, by their representatives' `entity.id`s."""
+    return [each.node.id for tree in column if tree.counts_usages for each in shown_nodes(tree.roots)]
 
 
 async def fetch_types(
@@ -184,13 +195,9 @@ def read_column(
 
 def _current_depth(roots: ShownList) -> int:
     """Return the level a column's tree draws the page's entity's node at, from 0 at the roots."""
-    lists = [roots]
-    while lists:
-        for each in lists.pop().nodes:
-            if isinstance(each, ShownNode) and each.current:
-                return each.depth
-            if each.children is not None:
-                lists.append(each.children)
+    for each in shown_nodes(roots):
+        if each.current:
+            return each.depth
     raise ValueError("the column's tree has no node of the page's entity")
 
 

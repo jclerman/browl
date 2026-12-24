@@ -13,14 +13,18 @@ import functools
 import logging
 import sqlite3
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Coroutine, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Literal
 
 from browl import derived
+from browl.caches import lru_cache
+from browl.database_file import DatabaseFile
 from browl.durable import replace_durably
+from browl.enums import EntityType
 from browl.fuseki import FusekiClient
 from browl.jobs import JobLock
 from browl.loading import dataset_name
@@ -57,9 +61,35 @@ _TEMP_SUFFIX = ".tmp"
 _SCRATCH_SUFFIX = ".scratch.tmp"
 _LOCK = "build.lock"
 
+_MOST_USAGES = f"""
+SELECT coalesce(max(uses), 0) FROM (
+    SELECT sum(u.count - u.property_axioms) AS uses
+    FROM {DERIVED}.counts AS c
+    LEFT JOIN {DERIVED}.equiv_group AS g ON g.representative = c.node
+    CROSS JOIN {DERIVED}.entity AS e ON e.id = coalesce(g.entity, c.node)
+    CROSS JOIN usage_count AS u ON u.entity = (SELECT min(pun.id) FROM {DERIVED}.entity AS pun WHERE pun.iri = e.iri)
+    WHERE c.hierarchy = ? GROUP BY c.node
+)
+"""
+"""The most usages any node of a hierarchy has: its members' sum, an equivalence group's representative among them, each
+under its IRI's first `entity.id`. `CROSS JOIN` keeps SQLite to this order, each join a lookup by key or index."""
+
 
 class TableNotReadyError(Exception):
     """A generation's usage table is missing, unreadable, or was built for another generation or key."""
+
+
+class TableStuckError(Exception):
+    """A read of a usage table took too long, or an earlier one that did is still running (`UsageTables.in_time`)."""
+
+
+type TableState = Literal["ready", "preparing", "failed"]
+"""Whether a generation's usage table is ready, as this process knows it (`UsageTables.state`): `preparing` if it isn't
+known to be, as it's being built, or about to be, or another process has built it; `failed` if its build failed, or if
+it was ready but then couldn't be read.
+
+Not an enum, which would be in `browl.enums`, as other modules use it: a change there makes every derived database out
+of date."""
 
 
 def table_path(data_dir: Path, generation: int) -> Path:
@@ -125,8 +155,7 @@ def derived_stamp(data_dir: Path, generation: int) -> str:
     Raises:
         OSError: The file can't be read, e.g. it's missing.
     """
-    stat = derived.derived_path(data_dir, generation).stat()
-    return f"{stat.st_ino}:{stat.st_mtime_ns}"
+    return DatabaseFile.at(derived.derived_path(data_dir, generation)).stamp
 
 
 def connect(data_dir: Path, generation: int, key: str) -> sqlite3.Connection:
@@ -137,13 +166,20 @@ def connect(data_dir: Path, generation: int, key: str) -> sqlite3.Connection:
             another file of the derived database (`derived_stamp`), or that's missing.
     """
     path = table_path(data_dir, generation)
-    if not path.is_file():
+    try:
+        exists = path.is_file()
+    except OSError as error:  # e.g. its directory can't be searched
+        raise TableNotReadyError(f"{path} can't be read: {error}") from error
+    if not exists:
         raise TableNotReadyError(f"{path} doesn't exist")
     try:
         stamp = derived_stamp(data_dir, generation)
     except OSError as error:
         raise TableNotReadyError(f"the derived database of generation {generation} can't be read: {error}") from error
-    connection = sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True, check_same_thread=False)
+    try:
+        connection = sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True, check_same_thread=False)
+    except sqlite3.Error as error:  # e.g. the file's permissions
+        raise TableNotReadyError(f"{path} can't be opened: {error}") from error
     try:
         row = connection.execute("SELECT generation, key, derived FROM meta").fetchone()
         if row is None or row[:2] != (generation, key):
@@ -167,6 +203,23 @@ def is_current(data_dir: Path, generation: int, key: str) -> bool:
         return False
     connection.close()
     return True
+
+
+@lru_cache(maxsize=16)  # each property hierarchy's, of the load served and the one before: 6
+def most_usages(table: DatabaseFile, source: DatabaseFile, hierarchy: EntityType) -> int:
+    """Return the largest usage count the tree of a property hierarchy shows; 0 if none, worked out once per table.
+
+    Property axioms aren't counted, and an equivalence group has its members' sum (`browl.property_usages.NodeUsages`).
+
+    Args:
+        table: The usage table's file.
+        source: The file of the derived database it was built from.
+        hierarchy: The hierarchy.
+    """
+    with closing(table.connect()) as connection:
+        connection.execute(f"ATTACH ? AS {DERIVED}", (source.uri,))
+        most: int = connection.execute(_MOST_USAGES, (hierarchy,)).fetchone()[0]
+        return most
 
 
 def remove_others(data_dir: Path, keep: int) -> None:
@@ -248,7 +301,9 @@ class UsageTables:
         self.key = usage_table_key(derived_keys)
         self._sparql = sparql
         self._build: _Build | None = None
-        self._failed: set[int] = set()
+        # What became of each generation's table, once its build has ended; `failed` is the build's failure
+        self._ended: dict[int, Literal["ready", "failed", "unreadable"]] = {}
+        self._late: dict[asyncio.Task[Any], int] = {}  # the reads still running past their time, and their generations
         self._starting = asyncio.Lock()  # so a start or cancel sees no other's half done
         self._closing = False
         self._reader: _Reader | None = None  # the newest generation read
@@ -266,8 +321,9 @@ class UsageTables:
             if self._closing or self.building(generation) or (self._build and self._build.generation > generation):
                 return
             await self._cancel()
-            self._failed.discard(generation)
+            self._ended.pop(generation, None)
             if await asyncio.to_thread(is_current, self.data_dir, generation, self.key):
+                await self._set_ready(generation)
                 return
             progress = Progress()
             task = asyncio.create_task(
@@ -315,8 +371,15 @@ class UsageTables:
         return None if build is None else build.progress
 
     def failed(self, generation: int) -> bool:
-        """Return whether a generation's build failed in this process."""
-        return generation in self._failed
+        """Return whether a generation's build failed in this process, not whether its table became unreadable."""
+        return self._ended.get(generation) == "failed"
+
+    def state(self, generation: int) -> TableState:
+        """Return whether a generation's table is ready, as this process knows it, without reading the file."""
+        ended = self._ended.get(generation)
+        if ended is None:
+            return "preparing"
+        return "ready" if ended == "ready" else "failed"
 
     def remaining_s(self, generation: int, now: float | None = None) -> float | None:
         """Return about how long a generation's build has left, in seconds; None if it isn't building or can't tell.
@@ -338,6 +401,90 @@ class UsageTables:
         else:
             return None
         return max(0.0, scan_s / (1 - WRITE_SHARE) - (now - progress.started))
+
+    def most_usages(self, generation: int, hierarchy: EntityType) -> int:
+        """Return the largest usage count in a property hierarchy, from a generation's table, which is ready.
+
+        It's cached (`most_usages`, above) from before the table is ready, so it only blocks if that failed.
+
+        Raises:
+            OSError: The table's or the derived database's file can't be read.
+            sqlite3.Error: Nor can what's in them.
+        """
+        table = DatabaseFile.at(table_path(self.data_dir, generation))
+        return most_usages(table, DatabaseFile.at(derived.derived_path(self.data_dir, generation)), hierarchy)
+
+    async def _set_ready(self, generation: int) -> None:
+        """Record that a generation's table is ready, once what pages need of the whole of it is cached."""
+        await to_thread_shielded(self._warm_up, generation)
+        self._ended[generation] = "ready"
+
+    def set_unreadable(self, generation: int, error: Exception) -> None:
+        """Record that a generation's table, which was ready, can't be read, and log the error a read of it raised.
+
+        It's logged once, not for each read, until `set_readable`.
+        """
+        ended = self._ended.get(generation)
+        if ended in ("failed", "unreadable"):
+            return
+        logger.warning("The usage table of generation %d can't be read", generation, exc_info=error)
+        if ended == "ready":  # else a build may be about to replace it
+            self._ended[generation] = "unreadable"
+
+    async def set_readable(self, generation: int) -> None:
+        """Record that a generation's table was read, so it's ready, if it couldn't be before, or its build failed.
+
+        E.g. the disk's fault has passed, or another process has built it.
+        """
+        ended = self._ended.get(generation)
+        if ended in ("failed", "unreadable"):
+            await to_thread_shielded(self._warm_up, generation)
+            if self._ended.get(generation) == ended:  # not being built again meanwhile
+                self._ended[generation] = "ready"
+                logger.info("The usage table of generation %d can be read again", generation)
+
+    async def in_time[T](self, generation: int, read: Callable[[], Coroutine[Any, Any, T]], timeout_s: float) -> T:
+        """Return what a read of a generation's table gives, unless it takes too long.
+
+        A read that does is left to run, and until it ends, none of the generation's others is started, so nothing
+        waits again for what holds it up, e.g. a stuck disk, or a slow read before it on the reader's thread (`read`).
+        Only the first is logged.
+
+        Raises:
+            TableStuckError: It took longer than `timeout_s`, or an earlier read that did is still running.
+        """
+        if generation in self._late.values():
+            raise TableStuckError
+        task = asyncio.create_task(read())
+        try:
+            await asyncio.wait({task}, timeout=timeout_s)
+        except asyncio.CancelledError:
+            task.cancel()
+            raise
+        if task.done():
+            return task.result()
+        if generation not in self._late.values():  # else another that began before it was late has logged it
+            logger.warning(
+                "Reading the usage table of generation %d took over %g s; pages go without its counts until it ends",
+                generation,
+                timeout_s,
+            )
+        self._late[task] = generation
+        task.add_done_callback(self._end_late)
+        raise TableStuckError
+
+    def _end_late(self, task: asyncio.Task[Any]) -> None:
+        del self._late[task]
+        if not task.cancelled():
+            task.exception()  # retrieved, or asyncio logs it; if it lasts, the next read has it too
+
+    def _warm_up(self, generation: int) -> None:
+        """Work out each property hierarchy's `most_usages`; a failure is only logged."""
+        for hierarchy in derived.PROPERTY_TYPES:
+            try:
+                self.most_usages(generation, hierarchy)
+            except Exception:  # whatever it is, the table is ready, and a page that needs it tries again
+                logger.exception("Couldn't work out the most usages in the %s hierarchy", hierarchy)
 
     async def read[T](self, generation: int, function: Callable[[sqlite3.Connection], T]) -> T:
         """Return a function's result on a connection to a generation's table, run on another thread.
@@ -373,12 +520,14 @@ class UsageTables:
                     await asyncio.sleep(LOCK_RETRY_S)
                 await to_thread_shielded(remove_others, self.data_dir, generation)
                 if await to_thread_shielded(is_current, self.data_dir, generation, self.key):
+                    await self._set_ready(generation)
                     return  # another worker built it meanwhile
                 start = time.perf_counter()
                 logger.info("Building the usage table of generation %d", generation)
                 manager = build_file(self.data_dir, generation, self.key)
                 async with on_thread(manager, "usage-table", interrupt=True) as db:
                     await fill_usage_table(self._sparql, dataset_name(generation), default_graphs, db, progress)
+                await self._set_ready(generation)
                 logger.info("Built the usage table of generation %d in %.0f s", generation, time.perf_counter() - start)
             finally:
                 lock.release()
@@ -387,4 +536,4 @@ class UsageTables:
             raise
         except Exception:
             logger.exception("The usage table build of generation %d failed", generation)
-            self._failed.add(generation)
+            self._ended[generation] = "failed"

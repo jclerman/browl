@@ -206,16 +206,38 @@ link and go back, or reload the page, the same nodes are open and you're at the 
 open nodes, fewer if their IRIs are long, and a page shows about 5,000 nodes; any others show closed. Each list shows up
 to 500 nodes again, those around your place if "Show the next …" or "Show the previous …" added it.
 
-To see at a glance where the ontology's weight is, turn on **Bars**, beside the page's title. Each descendant count then
-moves onto a bar, drawn against the largest in the whole hierarchy. Beside the switch, choose their scale: **Linear**
-shows true proportions, so where most of the ontology is, and **Log** makes smaller counts easier to compare. To move
-the bars closer to the names or further away, drag the faint line just left of them, or focus it and press the left and
-right arrow keys; double-click it to put them back. The switch and the scale stay in view as you scroll, except
-in a very short window. The bars stay in place as you scroll sideways, and the names slide under them. A long name fades
-out as it nears its bar: point at it, or scroll, to see it whole. Your browser remembers the switch, the scale and the
-bars' place.
+To see at a glance where the ontology's weight is, use the **Bars** box beside the page's title. It has a chip for each
+kind of count, to turn on or off:
+
+- **Descendants** moves each descendant count onto a bar.
+- **Usages**, on the property trees, shows how many times each property is used, such as "173 uses", also on a bar.
+
+Each kind of bar has its own column and color, and is drawn against the largest count of its kind in the whole
+hierarchy. With a chip on, choose the bars' scale: **Linear** shows true proportions, so where most of the ontology is,
+and **Log** makes smaller counts easier to compare. Try **Log** if a few properties have most of the uses. To move the
+bars closer to the names or further away, drag the faint line just left of them, or focus it and press the left and
+right arrow keys; double-click it to put them back.
+
+The box stays in view as you scroll, except in a very short window. The bars stay in place as you scroll sideways, and
+the names slide under them. A long name fades out as it nears its bar: point at it, or scroll, to see it whole. Your
+browser remembers the chips, the scale and the bars' place.
 
 ![The class tree, with living thing, animal, pet, vertebrate and mammal open, each node with its counts of children and descendants](screenshots/tree.png)
+
+### Usage counts
+
+A property's usage count is the number of axioms and annotations that use it, leaving out those that only describe
+properties: sub-property, equivalent, disjoint and inverse properties, domains and ranges. So it can be lower than the
+count on the property's **Usage** tab; on a tree page, point at it, and a tooltip says how many were left out, if any.
+It doesn't include the uses of its sub-properties. A property with no count has no such usages, though it may still
+group sub-properties that do.
+
+While **Usages** is on, the hierarchy column on properties' pages shows the counts too, beside the names.
+
+For a while after a new ontology is loaded, a note may say "Usage counts are being prepared" instead. Choose its
+**Reload** link to look again; you keep your place.
+
+![The object property tree with the Descendants and Usages chips both on: has part, made for, and related to, open to show eats, has owner and owns, with a column of blue bars for descendants and one of amber bars for usages; related to has 3 descendants and no usages of its own](screenshots/tree-properties.png)
 
 ## Individuals
 

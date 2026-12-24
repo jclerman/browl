@@ -69,6 +69,7 @@ User's. Each one is marked **v1** or **Later**.
 | **U-44** · A one-page view of an entity page, labeled "Scroll as one page": all of its content in one page scroll, with no panel scrolling on its own. Used for printing and on small screens (phones, short windows), and on demand with a toggle. | v1 |
 | **U-45** · An entity page shows where the entity sits in its hierarchy, in a column beside its tabs, which folds away and can be widened: its ancestors as one merged tree, each drawn once, with its direct children below it, and its siblings on request. A punned IRI gets a tree for each hierarchy it's in. | v1 |
 | **U-46** · Deprecated entities (`owl:deprecated true`) are struck through wherever pages name them: in the hierarchy trees and the hierarchy column, in links (U-4) and in search results, with a text equivalent for screen readers. An entity page's header marks a deprecated entity with a badge, and search ranks deprecated entities after the others that match as well (2.6). _(P-39 settled the wider use)_ | v1 |
+| **U-62** · The property trees and the hierarchy column can show how many usages each property has: those its Usage tab (U-26) counts, except property axioms (sub-property, equivalent, disjoint and inverse properties, domains and ranges), and its own only, not its sub-properties'. A property with none has no count, and isn't flagged as unused. Off by default, at a visitor's choice, remembered in their browser. _(P-74)_ | v1 |
 | **U-19** · Autocomplete also matches from the start of any word, ranked after matches from the start of the whole value. _(Q8; was Later; P-41)_ | v1 |
 | **U-47** · Search can cover every annotation property with literal values in the served ontology, not only the name properties. By default it searches the name properties and synonyms, and others when chosen. The full results page lists the properties the ontology has, with their value counts, to filter by. _(P-42)_ | v1 |
 | **U-48** · A visitor's search filters can be kept in their browser, when they ask, and the navigation bar's search box then uses them, showing that it's filtered and offering to clear the filters. _(P-43)_ | v1 |
@@ -1074,6 +1075,20 @@ data (N-4), through `browl.pages.read_derived`: the file is opened read-only and
 the thread pool, from a pool of connections. Once a newer generation is read, the older one's connections are closed, so
 none keeps a deleted file's space in use; the app closes them all at shutdown.
 
+**Whole-ontology statistics.** A statistic of the whole ontology, such as the most descendants any class has, is best
+worked out in a module-level function cached with `browl.caches.lru_cache` (2.10, Cache report) and keyed to the load, so
+that no page's work grows with the ontology for it. On a miss, the function runs one query. It's called once as a load
+ends, and at startup, off the event loop, so that the value is there before a page needs it; if that fails, the first
+page that needs it works it out. This is a recommendation, and for statistics of the whole ontology alone: a value stored
+for each entity or property is as quick to read where it's needed.
+
+- The key is the file the value comes from (`browl.database_file`): its path, which has the data directory and the
+  generation, with its inode and modification time, as each build writes a new file. So a new load, or a file built
+  again, never gets an old value.
+- `browl.hierarchy.root_statistics` has a hierarchy's number of roots and most descendants, and
+  `browl.usage_tables.most_usages` the largest usage count in a property hierarchy, worked out just before the usage
+  table is marked ready: 3 ms for 5,000 properties.
+
 **Build keys.** A file is current exactly when the code and settings that would build it now are the ones that built it.
 It stores a key per component (`build_key`): `schema`, a hash of the SQL (`SCHEMA`, `INDEXES`); `meta`, for the ontology
 header (`browl.precache.header`); and one per hook, by name. Their code's hashes are computed once per process, and a
@@ -1241,7 +1256,12 @@ by value. Fuseki can (`?s ?p <entity>`), so P-27 keeps two things instead ([S-7 
        of NCBITaxon's 21.9 M usages.
     6. Each entity's count is the listed usages plus the triples with a blank subject the owner map lacks, as Fuseki's
        count has them (`browl.usages.count_usages`), so the label doesn't change when the table is ready; its row also
-       holds how many subjects it has.
+       holds how many subjects it has, and how many of its usages are property axioms, by their kind
+       (`PROPERTY_AXIOM_KINDS`): sub-property (chains included), equivalent, disjoint and inverse property axioms,
+       domains and ranges _(P-74)_. The triples the owner map lacks add none, as a property axiom's subject is an IRI
+       or an inverse property, which the owner map holds. An axiom whose subject is an inverse property, such as
+       `SubObjectPropertyOf(ObjectInverseOf(:p) :q)`, is a root with no owner, so its kind is "no subject", and it
+       isn't counted as a property axiom.
   - **Each row** stores the usage's source, subject (`entity.id`, else a term), the axiom's kind
     (`UsageKind`: from its main predicate, an assertion for any predicate not among OWL's, RDF's and RDFS's axioms',
     an axiom annotation, or no subject) and main predicate (for an assertion, its property), for U-34's filters, and
@@ -2808,10 +2828,10 @@ CSS nesting gets the one-page view, without the toggle. _(P-16d)_
     shown; the IRI's other hierarchies' trees are unaffected. If the types can't be read, that's logged (a timeout
     without a traceback) and the column has no tree for them.
   - **Only the column merges:** the tree pages (P-18) show a node under each of its parents.
-  - **Nodes** are the tree pages': counts, expansion through `?node=`, keyboard use, rows that stick while their
-    children scroll past, and deprecated entities struck through (U-46, P-39). The entity's node is marked as in its
-    axioms (`aria-current="page"`), and the keys start there. Equivalence groups are one node (U-9); a member's page
-    marks its group's node.
+  - **Nodes** are the tree pages': counts, a property's usage count among them (Tree pages, below), expansion through
+    `?node=`, keyboard use, rows that stick while their children scroll past, and deprecated entities struck through
+    (U-46, P-39). The entity's node is marked as in its axioms (`aria-current="page"`), and the keys start there.
+    Equivalence groups are one node (U-9); a member's page marks its group's node.
   - **Links name no open nodes,** unlike the tree pages', as each of a node's children's would repeat the path above
     it: on NCBITaxon_82596 (821 children, most with children of their own, about 40 levels deep) that made 2.7 MB of
     HTML, and 200 ms to build; without, 0.5 MB and 23 ms. Without JS, a toggle loads its node's page, whose column
@@ -2846,38 +2866,94 @@ too (P-38), and the JSON API's (P-33).
   abbreviations are hidden. Printed, it's shown instead of them. First built as columns at the row's right edge, headed
   and always with bars, the counts drew the eye away from the names, which matter far more; beside the names, they can
   be ignored.
-- **Bars** (#291), on tree pages only, as the hierarchy column is too narrow: a switch, "Bars", beside the title, off by
-  default, moves each descendant count onto a bar, so it's plain what the bars show; the children's stays by the name. A
-  tree with no counts, such as a flat list of annotation properties, has no switch.
+- **Usage counts** (P-74, #356), on the object, data and annotation property trees, leaves and flat lists included, in
+  the hierarchy column too: how many usages a property has, but for the property axioms among them (2.5), after its
+  other counts, abbreviated, "173 uses", and for screen readers, "21,422 usages (not counting 58 property axioms)", as
+  the number can be lower than its Usage tab's. A class tree, or an individual's, has none.
+  - **Pointed at,** a count on its bar is only spelled out as "21,422 usages", in its place, so neither it nor its bar
+    ever moves. The full sentence is the browser's own tooltip (`title`) on the abbreviated count, if it says more than
+    the number. That's hidden from screen readers, which have the sentence in the item's description, so they don't read
+    it twice. On a phone, with both columns dragged as far right as they go, up to two letters of a five-figure count's
+    "usages" are cut off if no row is wider than the window. In the hierarchy column, as with the other counts, pointing
+    at one does nothing.
+  - **None:** a property with no usages, or only property axioms, has an empty cell, with no 0, and its description
+    says nothing of usages: it may exist only to group its sub-properties. A reference in the hierarchy column to a node
+    drawn elsewhere has none, as it has no other counts.
+  - **Groups:** a node of equivalent properties, which today only a cycle of sub-properties makes (2.5), shows its
+    members' sum, spelled out as "13 usages across 2 equivalent properties". A punned IRI's count is the IRI's, as its
+    Usage tab's is.
+  - **Off by default:** a tree page's "Usages" chip turns them on, there on their bars (Bars, below), and in the
+    hierarchy column, which has no control of its own, as text. The stylesheet hides them, unless `browl.treeUsages` is
+    "true", which `static/tree-usages.js` sets on `<html>` (`data-tree-usages`) before the page is first drawn, on every
+    page, as the hash-IRI script moves entity pages into others. A node's item is described by its usage cell, which
+    isn't itself hidden, only what's in it: an element that's hidden itself is still read where another names it as its
+    description. The server can't know the setting, so a page has the counts even while they're off, which is accepted:
+    at 4,810 rows, each with a count, they take it from 1.4 MB to 3.2 MB (56 to 191 KB gzipped).
+  - **Data** (`browl.property_usages`): one read of the usage table for all of a page's or fragment's nodes, once
+    they're chosen, by their members' first `entity.id`s, read from the derived database. On a stand-in with 500,000
+    entities, the two reads took 0.5 ms for 300 properties (Uberon has 292 object properties), and 6 ms for 3,000. A
+    tree page also needs the most of any node in the hierarchy (`--most-usages`), for the bars, which is cached
+    ([2.5](#25-derived-data-pre-caching), Whole-ontology statistics). The JSON API doesn't have the counts.
+  - **Not ready:** nothing else waits for them, or fails with them. Without the usage table, or if it can't be read for
+    any reason, or within a second, the page is as it would be without them, and they're never counted in Fuseki
+    instead. While they're turned on, a note says "Usage counts are being prepared. Reload to see them.", directly under
+    the "Bars" box, in the title's line, so it's in view wherever the page is scrolled when the chip is turned on, or
+    below the tree's box in the hierarchy column; or if the build or the read failed, "Usage counts can't be shown just
+    now." It's the chip's description too. The link is a reload, which keeps one's place, unlike a link to the same
+    address; nothing polls. Nodes added to such a tree once the counts are ready have theirs, but the stylesheet hides
+    them until the page is reloaded, so that rows with and without counts don't mix.
+  - **Failed reads:** a ready table that can't be read is recorded as failed (`UsageTables.set_unreadable`), and logged
+    once. Pages still try to read it, and the first that can marks it ready again, so it needs no restart, e.g. after a
+    passing disk error. A damaged file stays failed until the next load; a restart builds it again only if it can't be
+    opened, or its `meta` read. A read that takes over a second isn't recorded, as it passes, but until it ends no page
+    starts another (`UsageTables.in_time`), so only the pages already waiting wait, and it's logged once, in a line.
+    Usage tabs' reads run on the same thread, so a slow one holds up the counts the same way, until it ends.
+- **Bars** (#291, P-74), on tree pages only, as the hierarchy column is too narrow: a box beside the title, "Bars" set
+  into its border, has a chip for each statistic, **Descendants** and **Usages**, off by default, each of which moves
+  its counts onto bars, so it's plain what the bars show; the children's stays by the name. With Descendants off, its
+  counts are beside the names too; with Usages off, its counts aren't shown.
+  - **Chips:** checkboxes. One that's on is filled with its bars' color, and has a check mark; off, it has a small
+    square of the color instead, as wide, so nothing moves, and the state doesn't depend on color. A class tree has only
+    Descendants, a flat list of properties only Usages, and a tree with neither, such as a flat list of classes, no box.
+    While the counts aren't ready (Usage counts, above), Usages is there, and works, but the tree has no column for it.
+  - **Columns:** each statistic has its own, the descendants' first, each on its own scale. Both on, they're narrower,
+    at most `9rem` each (20% of a narrow window, but at least `5rem`), `0.75rem` apart. In a window under `30rem` wide,
+    counts are nearer their bars' starts, so that five figures fit the narrowest column. Six may run up to 5px past it,
+    into the tree's margin, which cuts their word's last letter short if no row is wider than the window. The page's
+    script element names the statistics it has columns for (`browl.trees`), of which `static/tree-bars.js` sets those
+    that are on on `<html>` (`data-tree-columns`). The columns share their rules and script; only their color, place and
+    scale differ.
   - **Length:** the count's share of the most in the whole hierarchy, of `12rem` (in a narrow window, 30% of its width,
-    but at least `7rem`), and at least 2px. A choice beside the switch, shown with the bars, sets the scale: linear, the
-    default, shows true proportions, so where most of the ontology is; log, `log(count + 1)`'s share of the most's,
-    compares counts across a wide range, as nearly all but the largest are slivers on the linear one. A square root,
-    between them, was dropped: with both, there's no need for a compromise that's harder to read. The most is always a
-    root's, as a node's parent has more descendants than it does, so it's read from the roots alone
-    (`browl.hierarchy.most_descendants`), with nothing stored for it. The tree's list gives it to the stylesheet
-    (`--most`), and each node its own count (`--count`), so the nodes that fragments add are on the same scale with no
-    script.
-  - **Place:** all start at the same place, whatever their depth: just far enough past the longest name, with its number
-    of children, in the first two levels, for neither to fade (below), but at most `25rem`. `static/tree-bars.js`
-    measures it as the tree is parsed, or when the bars are first shown, reading those rows once; opening nodes doesn't
-    move it. A handle just left of the bars, a `separator`, moves them, by dragging or the arrow keys, from `5rem` to
-    where the longest bar just fits in the window, which the stylesheet keeps to as the window narrows. A double click
-    puts them back. Its line is always drawn, so it can be found, but faint until it's pointed at, dragged or focused.
-    It gives way to a toggle it crosses, which takes its own clicks and taps, and a swipe up or down that starts on it
-    scrolls the page. The bars, their counts and the handle stay put as the page scrolls sideways (Wide trees, below).
-  - **Overlap:** a name, or its number of children, that reaches near its bar fades out gradually over the `2rem` before
-    it, and wholly by its start. So neither blurs the count, and a number that's cut short looks cut, rather than
+    but at least `7rem`), and at least 2px. A choice in the box, shown while a chip is on, sets both columns' scale:
+    linear, the default, shows true proportions, so where most of the ontology is; log, `log(count + 1)`'s share of the
+    most's, compares counts across a wide range, as nearly all but the largest are slivers on the linear one. A square
+    root, between them, was dropped: with both, there's no need for a compromise that's harder to read. The most is
+    always a root's, as a node's parent has more descendants than it does, so it's read from the roots alone; usage
+    counts have no such order, so all are read. Each is read once per load
+    ([2.5](#25-derived-data-pre-caching), Whole-ontology statistics). The tree's list gives them to the stylesheet
+    (`--most`, `--most-usages`), and each node its own counts (`--count`, on each), so the nodes that fragments add are
+    on the same scale with no script.
+  - **Place:** all start at the same place, whatever their depth: just far enough past the longest name, with the counts
+    beside it, in the first two levels, for neither to fade (below), but at most `25rem`. `static/tree-bars.js` measures
+    it as the tree is parsed, or when the bars are first shown, reading those rows once; opening nodes doesn't move it.
+    A handle just left of the bars, a `separator`, moves both columns together, by dragging or the arrow keys, from
+    `5rem` to where the longest bars just fit in the window, which the stylesheet keeps to as the window narrows. A
+    double click puts them back. Its line is always drawn, so it can be found, but faint until it's pointed at, dragged
+    or focused. It gives way to a toggle it crosses, which takes its own clicks and taps, and a swipe up or down that
+    starts on it scrolls the page. The bars, their counts and the handle stay put as the page scrolls sideways (Wide
+    trees, below).
+  - **Overlap:** a name, or a count beside it, that reaches near its row's first bar fades out gradually over the `2rem`
+    before it, and wholly by its start. So neither blurs the count, and a number that's cut short looks cut, rather than
     smaller. The row's own surface fades in over them, which shows nothing where no text reaches, and moves with the
     bars. While a name or number is pointed at, or the name focused, the fade gives way, and if it reaches the bar, so
-    do the bar and count, and it shows whole. A deep node's toggle and lines go under the bars too, never over the
-    counts, and a leaf's row, though it has no bar, fades at the same place, so the bars have a clear column of their
-    own. A tap on a name or toggle hidden under the bars only shows it; the next one acts.
-  - **Color:** `--tree-bar`, pale in the light theme, deep and saturated in the dark one, so the count, still muted,
-    meets WCAG AA on it.
-  - The switch, the scale and the place are remembered (`browl.treeBars`, `browl.treeBarsScale`, `browl.treeBarsStart`),
-    and set on `<html>` before the page is first drawn. Printed, and without JS, there are no bars, and the counts are
-    beside the names. Forced colors outline the bars.
+    do the row's bars and their counts, and it shows whole. A deep node's toggle and lines go under the bars too, never
+    over the counts, and a leaf's row, though it has no bar, fades at the same place, so the bars have a clear column of
+    their own. A tap on a name or toggle hidden under the bars only shows it; the next one acts.
+  - **Color:** blue for descendants and amber for usages, pale in the light theme and deep in the dark one, so that the
+    counts on them, a gray a little stronger than the muted one beside names (`--tree-bar-count`), meet WCAG AA.
+  - The chips, the scale and the place are remembered (`browl.treeBars`, `browl.treeUsages`, `browl.treeBarsScale`,
+    `browl.treeBarsStart`), and set on `<html>` before the page is first drawn. Printed, and without JS, there are no
+    bars, and the counts are beside the names. Forced colors outline the bars.
 - **Wide trees** (#291): on a tree page, names never wrap or get cut short: the tree, and its card, are as wide as the
   longest row shown, and the page itself scrolls sideways, not a box around the tree, so the scrollbar is at the
   window's foot, however long the tree. The navigation bar stays put both ways, and so does the title's line below it,
@@ -2887,8 +2963,8 @@ too (P-38), and the JSON API's (P-33).
   number of children, is clear of them. If no row reaches that far, it doesn't scroll. The page's width follows from the
   rows shown and the bars' place, so it follows nodes opening and closing, rows loaded, and the handle.
   - It's CSS alone, `position: sticky`: the body is as wide as the tree, what's pinned is as wide as the root element
-    (a size container, so `100cqw`, which leaves out the scrollbar), and each row's count sticks along a rail as wide as
-    the tree.
+    (a size container, so `100cqw`, which leaves out the scrollbar), and each row's count on a bar sticks along a rail as
+    wide as the tree.
   - Each count that sticks slows scrolling, WebKit's most, so `static/tree-bars.js` marks the rows more than half a
     window out of view (`data-far`, from an `IntersectionObserver`), whose bars the stylesheet leaves out. Their rows'
     sizes don't depend on them, so the page's don't change. After a jump further than that, the bars come a frame late.
@@ -3338,7 +3414,9 @@ page from the cache or renders and keeps it:
 - **Key.** The ready generation, and the latest job's too, as the home page leaves out a job's counts and imports while
   it isn't the ready generation's; where the page is served (`_TabUrls`: the path, or the fallback route's IRI, or the
   hash route's path and fragment) and whether it has the hash-IRI script and `noindex`; the tab shown, the page of a
-  paged tab shown, and whether it's a panel alone; the frame's ontology link (`request.state.ontology_link`), as
+  paged tab shown, and whether it's a panel alone; for a property's whole page, the usage table's state
+  (`UsageTables.state`), which its usage counts depend on (2.9), so it's cached during a long build, and rendered afresh
+  after it; the frame's ontology link (`request.state.ontology_link`), as
   `PageFrame` reads it before the route reads the job state, so a load can become ready between the two; whether the
   user is signed in and their role, if any, the frame's only per-user parts (`pages.frame_role`, which `frame_context`
   uses too), which is simpler than adding the frame after the lookup; and the root path. Hash-IRI pages
@@ -3352,7 +3430,8 @@ page from the cache or renders and keeps it:
   `page_cache.not_cached`, which marks the page being rendered, through a context variable that its tasks and threads
   share. That's a panel whose query or render failed, timed out or found no worker
   free, axioms or usages shown without their annotations because those failed, a failed usage count, a Usage tab
-  preparing or whose table's build failed, an individual whose types couldn't be read for its column, and a poll's page
+  preparing or whose table's build failed, a property's page whose usage counts took too long to read, or whose table's
+  state is no longer the key's, an individual whose types couldn't be read for its column, and a poll's page
   past the last, or a hash-IRI page's Individuals page past the last, which show the first, as the key has the page
   asked for. A page that's too large to show (`MAX_AXIOMS` and the like) is kept: it stays so until the next load.
 - **Search pages** aren't cached yet.
@@ -4010,6 +4089,7 @@ go into this document.
 | P-38 | Hierarchy column on entity pages: the entity's ancestors as one merged tree, each drawn once, and its direct children, from P-18's nodes (2.9) | U-45 | P-16, P-18 | Done | [#120](https://github.com/jclerman/browl/issues/120) |
 | P-39 | Deprecated entities struck through wherever pages name them, with a badge on their pages, and ranked after equal search matches (2.5, 2.6, 2.9) | U-46 | P-18 | Done | [#123](https://github.com/jclerman/browl/issues/123) |
 | P-78 | Keep one's place between an entity and the full tree: "Full tree" shows the entity, marked, its ancestors open; the tree page's address follows the nodes opened in place, and going back to it, or reloading, shows the same nodes at the same scroll position (2.9, 2.13) | U-7, U-17, U-45 | P-18, P-38 | Done | [#361](https://github.com/jclerman/browl/issues/361) |
+| P-74 | Usage counts in the property trees and the hierarchy column: each property's usages but for property axioms, a column of the usage table; the tree pages' "Bars" switch becomes a box with a chip for descendants and one for usages, each with its own column of bars (2.5, 2.9) | U-62 | P-18, P-27, P-38 | Done | [#356](https://github.com/jclerman/browl/issues/356) |
 | P-40 | Tree URLs name open nodes by CURIE, else IRI, about 4× shorter; an index on `entity.curie` (2.9, 2.13) | U-17 | P-18 | To do | [#125](https://github.com/jclerman/browl/issues/125) |
 | P-27 | Usage tab on entity pages: the blank-node owner map, streaming up to 20 K usages per request, and the usage table built in the background after a load (2.5, 2.8) | U-26 | P-9, P-16, S-4, S-7 | Done | [#41](https://github.com/jclerman/browl/issues/41) (sub-issues [#108](https://github.com/jclerman/browl/issues/108), [#109](https://github.com/jclerman/browl/issues/109), [#110](https://github.com/jclerman/browl/issues/110)) |
 | P-45 | Shared results pager: one pager model and macro for the Usage tab and the search results page, htmx optional; on the results page at the top, with "Page n of N", a form to go to any page, and the number of results counted up to `MAX_OFFSET + PAGE_SIZE + 1` IRIs, not by the autocomplete; measure the count's cost on NCBITaxon (2.6, 2.9) | U-10, U-17, U-26 | P-20, P-27, P-41 | Done | [#139](https://github.com/jclerman/browl/issues/139) |

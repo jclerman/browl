@@ -4,6 +4,7 @@ import asyncio
 import functools
 import itertools
 import logging
+import os
 import sqlite3
 import sys
 import threading
@@ -1400,6 +1401,21 @@ def test_restart_builds_usage_table(settings: Settings) -> None:
     with TestClient(app) as client:
         client.call(app.state.usage_tables.wait)
     assert again.requests == []
+
+
+def test_restart_unopenable_usage_table(settings: Settings) -> None:
+    """Check that the app starts if the usage table's file can't be opened, and builds it again."""
+    JobStore(settings.data_dir / STATE_DB).write(READY)
+    make_previous(settings, 2)
+    path = usage_tables.table_path(settings.data_dir, 2)
+    path.parent.mkdir()
+    path.touch(mode=0)
+    if os.access(path, os.R_OK):
+        pytest.skip("root can open any file")
+    app = make_app(StubFuseki().transport, real_stages=True, usage_tables=True)
+    with TestClient(app) as client:
+        client.call(app.state.usage_tables.wait)
+        assert usage_tables.is_current(settings.data_dir, 2, app.state.usage_tables.key)
 
 
 def test_restart_rebuild_then_usage_table(settings: Settings) -> None:

@@ -1,42 +1,59 @@
 {% extends "base.html" %}
-{% from "tree_nodes.html" import tree_items %}
+{% from "tree_nodes.html" import tree_items, usages_note %}
 {% block title %}{{ name }}{% endblock %}
 {# So a phone doesn't zoom out to fit a wide tree, which would widen what's pinned to the window too. #}
 {% block viewport %}, minimum-scale=1{% endblock %}
 {% block scripts %}
-  <script src="{{ static_url('tree-bars.js') }}"></script>
+  <script src="{{ static_url('tree-bars.js') }}" data-columns="{{ columns | join(' ') }}"></script>
 {% endblock %}
 {% block content %}
-{# A hierarchy's tree page (`browl.trees`, DESIGN.md §2.13). Unless no node has children, so there are no counts, it has
-   a switch for the descendant counts' bars, their scale, and a handle that moves them, which `static/tree-bars.js`
-   needs after the tree (§2.9 "Bars"). Its form (`browl.trees.TreeForm`) is before the tree, so that a button's own
-   parameter comes last. Its inputs aren't restored on a reload (Firefox), as `static/tree.js` changes them. htmx mustn't
-   add a button's parameter to a fragment's URL. #}
+{# A chip that shows a statistic's bars: a checkbox, filled with their color, its square a check mark, when it's on. #}
+{% macro chip(name, label, described_by=none) %}
+<label class="tree-bars-chip tree-bars-{{ name }}"><input type="checkbox" id="tree-bars-{{ name }}" class="visually-hidden"
+  autocomplete="off"{% if described_by %} aria-describedby="{{ described_by }}"{% endif %}>
+  {#- #}<span class="tree-bars-key" aria-hidden="true"></span>{{ label }}</label>
+{% endmacro %}
+{# A hierarchy's tree page (`browl.trees`, DESIGN.md §2.13). A property tree has its nodes' usage counts, `usages`
+   (`browl.property_usages.PropertyUsages`). #}
 <div class="tree-page">
   <div class="tree-head">
     <h1 id="tree-name">{{ name }}</h1>
-    {% if most %}
-    <label class="tree-bars-switch switch"><input type="checkbox" role="switch" id="tree-bars" autocomplete="off">
-      Bars</label>
-    <fieldset class="segmented tree-bars-scale">
-      <legend class="visually-hidden">Bars' scale</legend>
-      <label title="Linear scale: bars in proportion to the counts"><input type="radio" name="tree-bars-scale"
-        value="linear" class="visually-hidden" autocomplete="off" checked>Linear</label>
-      <label title="Log scale: compares counts across a wide range"><input type="radio" name="tree-bars-scale"
-        value="log" class="visually-hidden" autocomplete="off">Log</label>
-    </fieldset>
+    {# The "Bars" box (§2.9 "Bars"): a chip for each statistic in `chips`, if there are any, and the bars' scale #}
+    {% if chips %}
+    <div class="tree-bars-controls">
+      <fieldset class="tree-bars-box">
+        <legend>Bars</legend>
+        {% if "descendants" in chips %}{{ chip("descendants", "Descendants") }}{% endif %}
+        {% if "usages" in chips %}{{ chip("usages", "Usages", described_by="tree-bars-note") }}{% endif %}
+        <fieldset class="segmented tree-bars-scale">
+          <legend class="visually-hidden">Bars' scale</legend>
+          <label title="Linear scale: bars in proportion to the counts"><input type="radio" name="tree-bars-scale"
+            value="linear" class="visually-hidden" autocomplete="off" checked>Linear</label>
+          <label title="Log scale: compares counts across a wide range"><input type="radio" name="tree-bars-scale"
+            value="log" class="visually-hidden" autocomplete="off">Log</label>
+        </fieldset>
+      </fieldset>
+      {# Always there, so that the note is read out as it shows #}
+      <div id="tree-bars-note" role="status">{{ usages_note(usages) }}</div>
+    </div>
     {% endif %}
   </div>
   {% if tree.page.total %}
+  {# The tree's buttons' form (`browl.trees.TreeForm`), before it, so that a button's own parameter comes last.
+     `static/tree.js` changes its inputs, so they aren't restored on a reload (Firefox). #}
   <form id="{{ tree_form_id }}" action="{{ form.action }}" autocomplete="off">
     {%- for name, value in form.inputs %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor -%}
   </form>
   <div class="tree-area">
-    <ul class="tree" role="tree" aria-labelledby="tree-name" hx-params="none" style="--most: {{ most }}"
+    {# Its style has the most of each statistic, for the bars' lengths. htmx mustn't add a button's parameter to a
+       fragment's URL. #}
+    <ul class="tree" role="tree" aria-labelledby="tree-name" hx-params="none"
+      style="--most: {{ most }}{% if usages %}; --most-usages: {{ usages.most }}{% endif %}"
       {%- for name, value in script_data.items() if value is not none %} data-{{ name }}="{{ value }}"{% endfor %}>
-      {{- tree_items(tree) }}
+      {{- tree_items(tree, usages) }}
     </ul>
-    {% if most %}
+    {# What moves the bars, if there are columns of them. `static/tree-bars.js` needs it after the tree. #}
+    {% if columns %}
     <div class="tree-bars-rail"><div class="tree-bars-handle" role="separator" aria-orientation="vertical"
       aria-label="Bars' position" title="Drag to move the bars; double-click to put them back"></div></div>
     {% endif %}

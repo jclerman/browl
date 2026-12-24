@@ -2,25 +2,28 @@
    individual's types' tree, each in a section of its own: headed "Local hierarchy", then a link to its tree page, the
    tree in a box that scrolls it, so nothing scrolls under the heading, and the tree's note, if it has one, below the
    box. The box is sized from the entity's depth, and isn't a tab stop, which Firefox would make it, as the keys move
-   through the tree, scrolling it. The control on its left folds it (`browl.css`). #}
-{% from "tree_nodes.html" import tree_items %}
+   through the tree, scrolling it. The control on its left folds it (`browl.css`). A property tree's nodes have their
+   usage counts, `usages` (`browl.property_usages.PropertyUsages`), or a note below the box that they can't be shown. #}
+{% from "tree_nodes.html" import tree_items, usages_note %}
 
-{% macro hierarchy_column(column) -%}
+{% macro hierarchy_column(column, usages) -%}
 <nav class="hierarchy-column" id="hierarchy-column" aria-label="Hierarchy">
   {%- for each in column %}
+  {%- set counted = usages if each.counts_usages else none %}
   <div class="hierarchy-section" style="--entity-depth: {{ each.depth }}">
     <h2><span id="{{ each.id }}-h">{{ each.heading }}</span><a class="hierarchy-full" href="{{ each.href }}"
       rel="nofollow">Full tree</a></h2>
     <div class="hierarchy-box">
       <div class="hierarchy-scroller" tabindex="-1">
         <ul class="tree" role="tree" aria-labelledby="{{ each.id }}-h">
-          {{- tree_items(each.roots) }}
+          {{- tree_items(each.roots, counted) }}
         </ul>
       </div>
     </div>
     {%- if each.note is not none %}
     <p class="note">{{ each.note }}</p>
     {%- endif %}
+    {{- usages_note(counted) }}
   </div>
   {%- endfor %}
 </nav>

@@ -1,7 +1,10 @@
 """Tests for the usage table (P-27c): its build, its rows against the streamed usages, and its background lifecycle."""
 
 import asyncio
+import functools
+import gc
 import itertools
+import os
 import sqlite3
 import threading
 import time
@@ -24,12 +27,13 @@ from browl.jobs import JobLock, JobState
 from browl.precache.core import DerivedWriter
 from browl.precache.keys import build_keys
 from browl.precache.stage import HOOKS, on_thread
-from browl.precache.usage_table import Progress, UsageKind, fill_usage_table
+from browl.precache.usage_table import KINDS, PROPERTY_AXIOM_KINDS, Progress, UsageKind, fill_usage_table
 from browl.rdf import IRI, OWL, RDF, RDFS, Literal
 from browl.settings import Settings
 from browl.usage_tab import PageNotFoundError, UsageGroup, UsageTab, read_usage_tab, sorted_usages
 from browl.usage_tables import (
     TableNotReadyError,
+    TableStuckError,
     UsageTables,
     build_file,
     connect,
@@ -367,6 +371,101 @@ async def test_kinds(store: UsageStore) -> None:
     assert ("Cat", UsageTableSource.PREDICATE, UsageKind.ASSERTION, f"{NS}remark") in await rows("remark")
     kinds = await tables.read(store.generation, lambda c: {kind for (kind,) in c.execute("SELECT kind FROM usage")})
     assert kinds >= {UsageKind.RANGE, UsageKind.EQUIVALENT_CLASS}
+
+
+async def property_axiom_counts(store: UsageStore) -> dict[str, tuple[int, int, int]]:
+    """Return each entity's listed usages, count and property axioms, by its local name, from the usage table."""
+    assert store.tables is not None
+    names = await store.derived.read(store.generation, lambda c: dict(c.execute("SELECT id, iri FROM entity")))
+    rows = await store.tables.read(
+        store.generation,
+        lambda c: c.execute("SELECT entity, listed, count, property_axioms FROM usage_count").fetchall(),
+    )
+    return {names[entity].removeprefix(NS): (listed, count, axioms) for entity, listed, count, axioms in rows}
+
+
+PROPERTY_AXIOM_PREDICATES = {
+    f"{RDFS}subPropertyOf",
+    f"{RDFS}domain",
+    f"{RDFS}range",
+    f"{OWL}equivalentProperty",
+    f"{OWL}propertyDisjointWith",
+    f"{OWL}inverseOf",
+    f"{OWL}propertyChainAxiom",
+}
+"""The main predicates of property axioms, written out to check `PROPERTY_AXIOM_KINDS` against."""
+
+
+@pytest.mark.parametrize("predicate", sorted(KINDS))
+async def test_property_axioms_by_kind(fuseki_url: str, settings: Settings, predicate: str) -> None:
+    """Check that of a property's two usages, an axiom of each kind and an annotation, only a property axiom counts.
+
+    The entity is always a property, so the axiom's kind decides, not what it's about. A chain is a list.
+    """
+    p, note = f"<{NS}p>", f"<{NS}note>"
+    chain = predicate == f"{OWL}propertyChainAxiom"
+    triples = (
+        f"{p} {RDF_TYPE} <{OWL}ObjectProperty> .\n{note} {RDF_TYPE} <{OWL}AnnotationProperty> .\n"
+        f"<{NS}q> {note} {p} .\n<{NS}q> <{predicate}> {'_:l' if chain else p} .\n"
+    )
+    if chain:
+        triples += f"_:l <{RDF}first> {p} .\n_:l <{RDF}rest> <{RDF}nil> .\n"
+    async with (
+        loaded(fuseki_url, settings, {None: triples.encode()}, ()) as found,
+        with_table(found, settings) as tabled,
+    ):
+        counts = await property_axiom_counts(tabled)
+    is_property_axiom = predicate in PROPERTY_AXIOM_PREDICATES
+    assert (KINDS[predicate] in PROPERTY_AXIOM_KINDS) == is_property_axiom
+    assert counts == {"p": (2, 2, int(is_property_axiom)), "note": (1, 1, 0)}
+
+
+async def test_property_axioms(fuseki_url: str, settings: Settings) -> None:
+    """Check the property axioms counted among entities' usages: all, some or none of them, and unlisted usages.
+
+    An `AllDisjointProperties` axiom is its members' own, so it's no usage of theirs, but it is of a property that
+    annotates it. An unlisted usage is counted, but isn't a property axiom.
+    """
+    sub_property, note = f"<{RDFS}subPropertyOf>", f"<{NS}note>"
+    names = ("only", "mixed", "member1", "member2", "unlisted", "inverted", "super")
+    members = "".join(
+        f"_:l{i} <{RDF}first> <{NS}member{i}> .\n_:l{i} <{RDF}rest> {rest} .\n"
+        for i, rest in ((1, "_:l2"), (2, f"<{RDF}nil>"))
+    )
+    triples = (
+        f"{''.join(f'<{NS}{name}> {RDF_TYPE} <{OWL}ObjectProperty> .\n' for name in names)}"
+        f"{note} {RDF_TYPE} <{OWL}AnnotationProperty> .\n<{NS}C> {RDF_TYPE} {OWL_CLASS} .\n"
+        # Only property axioms.
+        f"<{NS}x> {sub_property} <{NS}only> .\n<{NS}y> {sub_property} <{NS}only> .\n"
+        # A property axiom, an annotation on a property, an assertion, and a class axiom's restriction.
+        f"<{NS}x> {sub_property} <{NS}mixed> .\n<{NS}x> {note} <{NS}mixed> .\n<{NS}a> <{NS}mixed> <{NS}b> .\n"
+        f"<{NS}C> <{RDFS}subClassOf> _:r .\n_:r {RDF_TYPE} <{OWL}Restriction> .\n"
+        f"_:r <{OWL}onProperty> <{NS}mixed> .\n_:r <{OWL}someValuesFrom> <{NS}C> .\n"
+        # An annotation on a property axiom: it's the annotation that uses the property, not the axiom.
+        f"_:a {RDF_TYPE} <{OWL}Axiom> .\n_:a <{OWL}annotatedSource> <{NS}x> .\n"
+        f"_:a <{OWL}annotatedProperty> {sub_property} .\n_:a <{OWL}annotatedTarget> <{NS}only> .\n"
+        f"_:a {note} <{NS}mixed> .\n"
+        # An n-ary disjointness, annotated.
+        f'_:d {RDF_TYPE} <{OWL}AllDisjointProperties> .\n_:d <{OWL}members> _:l1 .\n_:d {note} "n" .\n{members}'
+        # A listed property axiom, and an anonymous individual with annotations alone, which the owner map lacks.
+        f"<{NS}x> {sub_property} <{NS}unlisted> .\n_:v {note} <{NS}unlisted> .\n"
+        # A property axiom whose subject is an inverse property: a root with no owner, and no kind of its own.
+        f"_:i <{OWL}inverseOf> <{NS}inverted> .\n_:i {sub_property} <{NS}super> .\n"
+    )
+    async with (
+        loaded(fuseki_url, settings, {None: triples.encode()}, ()) as found,
+        with_table(found, settings) as tabled,
+    ):
+        counts = await property_axiom_counts(tabled)
+        await assert_table_matches(tabled, [f"{NS}{name}" for name in (*names, "note")])
+    assert counts == {
+        "only": (2, 2, 2),
+        "mixed": (5, 5, 1),
+        "unlisted": (1, 2, 1),
+        "inverted": (1, 1, 0),
+        "super": (1, 1, 0),
+        "note": (3, 4, 0),  # on x, an axiom and the disjointness; and on the anonymous individual, unlisted
+    }  # nor either member
 
 
 # The files and the background builds, without Fuseki.
@@ -765,6 +864,53 @@ async def test_reads_queued_before_newer(tables: UsageTables, tmp_path: Path) ->
     await tables.close()
 
 
+async def test_in_time(tables: UsageTables, caplog: pytest.LogCaptureFixture) -> None:
+    """Check that reads under way when one is late may be late too, logged once, and that others wait for them all.
+
+    Another generation's don't, and one that fails once late says nothing.
+    """
+    gates = [asyncio.Event(), asyncio.Event()]
+
+    async def late(gate: asyncio.Event) -> None:
+        await gate.wait()
+        raise OSError("disk gone")
+
+    async def quick() -> int:
+        return 1
+
+    reads = [tables.in_time(1, functools.partial(late, gate), 0.01) for gate in gates]
+    assert [type(each) for each in await asyncio.gather(*reads, return_exceptions=True)] == [TableStuckError] * 2
+    assert len(caplog.records) == 1
+    for gate in gates:
+        with pytest.raises(TableStuckError):
+            await tables.in_time(1, quick, WAIT_S)
+        assert await tables.in_time(2, quick, WAIT_S) == 1
+        gate.set()
+        for _ in range(5):  # passes of the event loop, for the read to end
+            await asyncio.sleep(0)
+    assert await tables.in_time(1, quick, WAIT_S) == 1
+    gc.collect()  # which has asyncio log an exception never retrieved
+    assert len(caplog.records) == 1
+
+
+async def test_in_time_cancelled(tables: UsageTables) -> None:
+    """Check that a read whose request is cancelled is cancelled, and holds up no other."""
+    started, ended = asyncio.Event(), asyncio.Event()
+
+    async def endless() -> None:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ended.set()
+
+    reading = asyncio.create_task(tables.in_time(1, endless, WAIT_S))
+    await started.wait()
+    reading.cancel()
+    await until(ended.is_set, "the read to be cancelled")
+    assert not tables._late
+
+
 async def test_built_elsewhere_meanwhile(tables: UsageTables, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that a build that waited for the lock builds nothing if another worker built the table meanwhile."""
     monkeypatch.setattr(browl.usage_tables, "LOCK_RETRY_S", 0.01)
@@ -780,7 +926,7 @@ async def test_built_elsewhere_meanwhile(tables: UsageTables, tmp_path: Path, mo
         pass
     other.release()
     await tables.wait()
-    assert not tables.failed(8)
+    assert tables.state(8) == "ready"
     assert is_current(tmp_path, 8, tables.key)
 
 
@@ -812,6 +958,44 @@ async def test_stale_key_builds_again(tables: UsageTables, tmp_path: Path) -> No
     assert tables.building(1)
     await tables.wait()
     assert is_current(tmp_path, 1, tables.key)
+
+
+async def test_unopenable_builds_again(tables: UsageTables, tmp_path: Path) -> None:
+    """Check that a table whose file can't be opened isn't current, and is built again at the next start."""
+    derived_file(tmp_path, 1)
+    with build_file(tmp_path, 1, tables.key):
+        pass
+    table_path(tmp_path, 1).chmod(0)
+    if os.access(table_path(tmp_path, 1), os.R_OK):
+        pytest.skip("root can open any file")
+    with pytest.raises(TableNotReadyError, match="can't be opened"):
+        connect(tmp_path, 1, tables.key)
+    GATES[1] = asyncio.Event()
+    GATES[1].set()
+    await tables.start(1, ())
+    await tables.wait()
+    assert is_current(tmp_path, 1, tables.key)
+    assert tables.state(1) == "ready"
+
+
+async def test_unsearchable_directory(tables: UsageTables, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Check that if the tables' directory can't be searched, a start doesn't raise: its build fails."""
+    derived_file(tmp_path, 1)
+    with build_file(tmp_path, 1, tables.key):
+        pass
+    GATES[1] = asyncio.Event()
+    GATES[1].set()
+    directory = tmp_path / "usages"
+    directory.chmod(0)
+    try:
+        if os.access(directory, os.X_OK):
+            pytest.skip("root can search any directory")
+        await tables.start(1, ())
+        await tables.wait()
+    finally:
+        directory.chmod(0o755)
+    assert tables.state(1) == "failed"
+    assert "The usage table build of generation 1 failed" in caplog.text
 
 
 async def test_lock_held_throughout(tables: UsageTables, tmp_path: Path) -> None:

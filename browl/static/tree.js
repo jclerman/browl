@@ -384,12 +384,13 @@
   // title's line isn't pinned in a short window; so the rows squash afresh.
   const bar = document.querySelector(".site-bar");
   if (bar && document.querySelector(".tree-page, .individuals-page")) {
-    const head = document.querySelector(".tree-head:has(.tree-bars-switch)");
+    const head = document.querySelector(".tree-head:has(.tree-bars-box)");
     const place = () => {
       const { style } = document.documentElement;
       style.setProperty("--site-bar-height", `${bar.offsetHeight}px`);
       if (head) {
-        style.setProperty("--tree-head-height", `${head.offsetHeight}px`);
+        const height = Math.floor(head.getBoundingClientRect().height); // so rows stick under its edge, not below it
+        style.setProperty("--tree-head-height", `${height}px`);
       }
       squash(document.querySelectorAll(TREE));
     };
@@ -750,9 +751,9 @@
 
   // The full counts a tree page shows when a node's are pointed at end within its row, and the window: past it, they're
   // moved left, over the name, by `--tree-nudge`, which the stylesheet applies on screen alone. A count on its bar
-  // keeps within its row by itself, as it's sticky.
+  // keeps within its row by itself, as it's sticky. Usages' aren't shown.
   document.addEventListener("pointerover", (event) => {
-    const full = event.target.closest?.(".tree-area .tree-counts")?.querySelector(".tree-full");
+    const full = event.target.closest?.(".tree-area .tree-counts:not(.tree-usages)")?.querySelector(".tree-full");
     if (full) {
       const row = full.closest(".tree-row").getBoundingClientRect();
       const end = Math.min(row.right, document.documentElement.clientWidth);

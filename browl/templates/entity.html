@@ -66,7 +66,7 @@
   {# The hierarchy column, folded by the control on its left, and widened by dragging the handle on its right. #}
   <label class="hierarchy-fold"><input type="checkbox" id="hierarchy-shown" class="visually-hidden" checked
     autocomplete="off" aria-controls="hierarchy-column"><span class="hierarchy-fold-text">Hierarchy</span></label>
-  {{ hierarchy_column(column) }}
+  {{ hierarchy_column(column, usages) }}
   <div class="hierarchy-resize" role="separator" aria-orientation="vertical" aria-label="Hierarchy's width"
     aria-controls="hierarchy-column"></div>
   {% endif %}

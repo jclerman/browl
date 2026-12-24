@@ -7,16 +7,24 @@ will the JSON API (P-33).
 """
 
 import json
+import logging
 import sqlite3
 from collections.abc import Iterable, Sequence
+from contextlib import closing
 from itertools import batched
+from typing import NamedTuple
 
 from pydantic import BaseModel, ConfigDict, NonNegativeInt
 
 from browl.annotation_properties import BUILT_IN
+from browl.caches import lru_cache
+from browl.database_file import DatabaseFile
 from browl.enums import EntityType
 from browl.links import LOOKUP_BATCH, EntityLink, read_entity_links
+from browl.precache.hierarchies import HIERARCHIES
 from browl.rdf import IRI
+
+logger = logging.getLogger(__name__)
 
 CHILD_PAGE = 500
 """The most children, or roots, read and shown at a time; "Show more" reads the next page."""
@@ -38,6 +46,18 @@ _ANCESTORS = (
 )
 """Some nodes, their ancestors, nearest first (`UNION` walks a queue, level by level, each node once), up to a limit,
 and each one's parents, looked up by `edge_child`."""
+
+
+class RootStatistics(NamedTuple):
+    """What a hierarchy's roots say of the whole of it.
+
+    Attributes:
+        roots: How many roots it has.
+        most_descendants: The most descendants a node of it has; 0 if it has no nodes.
+    """
+
+    roots: int
+    most_descendants: int
 
 
 class TreeNode(BaseModel):
@@ -169,10 +189,48 @@ def read_nodes(
     return _nodes(connection, hierarchy, rows, prefix, root, group_names)
 
 
+@lru_cache(maxsize=16)  # each hierarchy's, of the load served and the one before: 8
+def root_statistics(file: DatabaseFile, hierarchy: EntityType) -> RootStatistics:
+    """Return a hierarchy's `RootStatistics`, given the derived database's file, worked out once per load."""
+    with closing(file.connect()) as connection:
+        return _read_root_statistics(connection, hierarchy)
+
+
+def _read_root_statistics(connection: sqlite3.Connection, hierarchy: EntityType) -> RootStatistics:
+    """Read a hierarchy's `RootStatistics`.
+
+    The most descendants are read from the roots alone, as a node's parent has more than it does, so no other can have
+    the most: all of NCBITaxon's 2.7 M nodes would take 130 ms.
+    """
+    row = connection.execute(
+        "SELECT count(*), coalesce(max(c.descendants), 0) FROM root AS r"
+        " LEFT JOIN counts AS c ON c.hierarchy = r.hierarchy AND c.node = r.node WHERE r.hierarchy = ?",
+        (hierarchy,),
+    ).fetchone()
+    return RootStatistics(*row)
+
+
+def _root_statistics_of(connection: sqlite3.Connection, hierarchy: EntityType) -> RootStatistics:
+    """Return a hierarchy's `root_statistics`, given a connection to the derived database."""
+    try:
+        file = DatabaseFile.of(connection)
+    except FileNotFoundError:  # an older load's, deleted since the request opened it
+        return _read_root_statistics(connection, hierarchy)
+    return root_statistics(file, hierarchy)
+
+
+def warm_up(connection: sqlite3.Connection) -> None:
+    """Work out each hierarchy's `root_statistics`, before a page needs them; a failure is only logged."""
+    for hierarchy in HIERARCHIES:
+        try:
+            _root_statistics_of(connection, hierarchy)
+        except Exception:  # whatever it is, a page that needs them tries again
+            logger.exception("Couldn't work out the statistics of the %s hierarchy", hierarchy)
+
+
 def count_roots(connection: sqlite3.Connection, hierarchy: EntityType) -> int:
-    """Return how many roots a hierarchy has."""
-    count: int = connection.execute("SELECT count(*) FROM root WHERE hierarchy = ?", (hierarchy,)).fetchone()[0]
-    return count
+    """Return how many roots a hierarchy has (`root_statistics`)."""
+    return _root_statistics_of(connection, hierarchy).roots
 
 
 def count_children(connection: sqlite3.Connection, hierarchy: EntityType, nodes: Iterable[int]) -> dict[int, int]:
@@ -185,17 +243,8 @@ def count_children(connection: sqlite3.Connection, hierarchy: EntityType, nodes:
 
 
 def most_descendants(connection: sqlite3.Connection, hierarchy: EntityType) -> int:
-    """Return the most descendants a node of a hierarchy has; 0 if it has no nodes.
-
-    Read from the roots alone, as a node's parent has more than it does, so no other can have the most: all of
-    NCBITaxon's 2.7 M nodes would take 130 ms.
-    """
-    most: int = connection.execute(
-        "SELECT coalesce(max(c.descendants), 0) FROM root AS r"
-        " JOIN counts AS c ON c.hierarchy = r.hierarchy AND c.node = r.node WHERE r.hierarchy = ?",
-        (hierarchy,),
-    ).fetchone()[0]
-    return most
+    """Return the most descendants a node of a hierarchy has; 0 if it has no nodes (`root_statistics`)."""
+    return _root_statistics_of(connection, hierarchy).most_descendants
 
 
 def sole_root(connection: sqlite3.Connection, hierarchy: EntityType) -> int | None:

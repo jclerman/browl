@@ -101,6 +101,10 @@ comments:
       count: >-
         How many usages it has, as browl.usages.count_usages counts them: the listed ones, and those in triples with a
         blank subject the owner map lacks, such as anonymous individuals'.
+      property_axioms: >-
+        How many of its count are property axioms, by their kind (browl.precache.usage_table.PROPERTY_AXIOM_KINDS):
+        sub-property (chains included), equivalent, disjoint and inverse property axioms, domains and ranges. All are
+        listed ones.
       subjects: >-
         How many subjects its listed usages have, those with none counting as one: its rows in usage_subject if it has
         fewer than listed, else none.
