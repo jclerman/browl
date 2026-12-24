@@ -70,7 +70,7 @@
             <a id="nextFileLink" class="nav" href="z_be91e90b682b6cbb_fuseki_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.17.3">coverage.py v7.17.3</a>,
-            created at 2026-12-24 20:22 +0000
+            created at 2026-12-24 23:50 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -102,7 +102,7 @@
     <p class="pln"><span class="n"><a id="t15" href="#t15">15</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t16" href="#t16">16</a></span><span class="t"><span class="key">from</span> <span class="nam">browl</span> <span class="key">import</span> <span class="nam">owl</span>&nbsp;</span><span class="r"><label for="ctxs16" class="ctx">(empty)</label></span></p>
     <p class="run"><span class="n"><a id="t17" href="#t17">17</a></span><span class="t"><span class="key">from</span> <span class="nam">browl</span><span class="op">.</span><span class="nam">derived</span> <span class="key">import</span> <span class="nam">TYPE_LABELS</span>&nbsp;</span><span class="r"><label for="ctxs17" class="ctx">(empty)</label></span></p>
-    <p class="run"><span class="n"><a id="t18" href="#t18">18</a></span><span class="t"><span class="key">from</span> <span class="nam">browl</span><span class="op">.</span><span class="nam">enums</span> <span class="key">import</span> <span class="nam">AxiomTokenKind</span><span class="op">,</span> <span class="nam">EntityKind</span><span class="op">,</span> <span class="nam">EntityType</span>&nbsp;</span><span class="r"><label for="ctxs18" class="ctx">(empty)</label></span></p>
+    <p class="run"><span class="n"><a id="t18" href="#t18">18</a></span><span class="t"><span class="key">from</span> <span class="nam">browl</span><span class="op">.</span><span class="nam">enums</span> <span class="key">import</span> <span class="nam">AxiomTokenKind</span><span class="op">,</span> <span class="nam">EntityKind</span><span class="op">,</span> <span class="nam">EntityType</span><span class="op">,</span> <span class="nam">kind_of</span>&nbsp;</span><span class="r"><label for="ctxs18" class="ctx">(empty)</label></span></p>
     <p class="run"><span class="n"><a id="t19" href="#t19">19</a></span><span class="t"><span class="key">from</span> <span class="nam">browl</span><span class="op">.</span><span class="nam">owl</span> <span class="key">import</span> <span class="nam">AnyAxiom</span><span class="op">,</span> <span class="nam">Entity</span><span class="op">,</span> <span class="nam">Token</span>&nbsp;</span><span class="r"><label for="ctxs19" class="ctx">(empty)</label></span></p>
     <p class="run"><span class="n"><a id="t20" href="#t20">20</a></span><span class="t"><span class="key">from</span> <span class="nam">browl</span><span class="op">.</span><span class="nam">rdf</span> <span class="key">import</span> <span class="nam">IRI</span>&nbsp;</span><span class="r"><label for="ctxs20" class="ctx">(empty)</label></span></p>
     <p class="pln"><span class="n"><a id="t21" href="#t21">21</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
@@ -155,7 +155,7 @@
     <p class="run"><span class="n"><a id="t68" href="#t68">68</a></span><span class="t"><span class="str">&quot;&quot;&quot;Each section&#x27;s label, as the page shows it.&quot;&quot;&quot;</span>&nbsp;</span><span class="r"><label for="ctxs68" class="ctx">(empty)</label></span></p>
     <p class="pln"><span class="n"><a id="t69" href="#t69">69</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t70" href="#t70">70</a></span><span class="t"><span class="nam">KIND_LABELS</span> <span class="op">=</span> <span class="op">{</span><span class="nam">EntityKind</span><span class="op">.</span><span class="nam">DATATYPE</span><span class="op">:</span> <span class="str">&quot;Datatype&quot;</span><span class="op">}</span> <span class="op">|</span> <span class="op">{</span>&nbsp;</span><span class="r"><label for="ctxs70" class="ctx">(empty)</label></span></p>
-    <p class="run run2"><span class="n"><a id="t71" href="#t71">71</a></span><span class="t">    <span class="nam">EntityKind</span><span class="op">[</span><span class="nam">type_</span><span class="op">.</span><span class="nam">name</span><span class="op">]</span><span class="op">:</span> <span class="nam">label</span> <span class="key">for</span> <span class="nam">type_</span><span class="op">,</span> <span class="nam">label</span> <span class="key">in</span> <span class="nam">TYPE_LABELS</span><span class="op">.</span><span class="nam">items</span><span class="op">(</span><span class="op">)</span> <span class="key">if</span> <span class="nam">type_</span> <span class="key">is</span> <span class="key">not</span> <span class="nam">EntityType</span><span class="op">.</span><span class="nam">ONTOLOGY</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t71" href="#t71">71</a></span><span class="t">    <span class="nam">kind_of</span><span class="op">(</span><span class="nam">type_</span><span class="op">)</span><span class="op">:</span> <span class="nam">label</span> <span class="key">for</span> <span class="nam">type_</span><span class="op">,</span> <span class="nam">label</span> <span class="key">in</span> <span class="nam">TYPE_LABELS</span><span class="op">.</span><span class="nam">items</span><span class="op">(</span><span class="op">)</span> <span class="key">if</span> <span class="nam">type_</span> <span class="key">is</span> <span class="key">not</span> <span class="nam">EntityType</span><span class="op">.</span><span class="nam">ONTOLOGY</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t72" href="#t72">72</a></span><span class="t"><span class="op">}</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t73" href="#t73">73</a></span><span class="t"><span class="str">&quot;&quot;&quot;Each kind&#x27;s heading over a punned IRI&#x27;s sections for it (`by_kind`): its type&#x27;s name (`TYPE_LABELS`), or Datatype.&quot;&quot;&quot;</span>&nbsp;</span><span class="r"><label for="ctxs73" class="ctx">(empty)</label></span></p>
     <p class="pln"><span class="n"><a id="t74" href="#t74">74</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
@@ -501,7 +501,7 @@
             <a class="nav" href="z_be91e90b682b6cbb_fuseki_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.17.3">coverage.py v7.17.3</a>,
-            created at 2026-12-24 20:22 +0000
+            created at 2026-12-24 23:50 +0000
         </p>
     </div>
 </footer>
