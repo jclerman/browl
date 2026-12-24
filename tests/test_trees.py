@@ -579,6 +579,7 @@ def test_property_and_empty_trees(client: TestClient) -> None:
     assert response.status_code == 200
     assert Tree(response.text).items == []
     assert '<p class="note">None.</p>' in response.text
+    assert "tree-bars-box" not in response.text  # there's nothing for it to show
 
 
 def test_data_property_tree(app: FastAPI) -> None:

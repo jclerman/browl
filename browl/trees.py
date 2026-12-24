@@ -43,7 +43,7 @@ from browl.pages import (
     templates,
     tree_path,
 )
-from browl.property_usages import read_property_usages
+from browl.property_usages import PropertyUsages, read_property_usages
 from browl.tabs import with_query
 
 TREE_PAGES = {tree.slug: tree for tree in TREES}
@@ -890,6 +890,26 @@ def shown_children(
     return builder.build(parent, parent_id)
 
 
+def _bars(shown: ShownList, most: int, usages: PropertyUsages | None) -> tuple[list[str], list[str]]:
+    """Return the statistics a tree page's "Bars" box has chips for, and those it has columns for, each in order.
+
+    With no chips, the page has no box, and with no columns, no handle (DESIGN.md §2.9 "Bars"). Usages have a chip even
+    if they aren't ready, as the note that says so shows only while it's on.
+
+    Args:
+        shown: The page's roots.
+        most: The most descendants of any node in the hierarchy.
+        usages: Its nodes' usage counts, or why there are none; None if it isn't a property tree.
+    """
+    chips = []
+    if most:
+        chips.append("descendants")
+    if usages is not None and shown.page.total:
+        chips.append("usages")
+    ready = usages is not None and usages.state == "ready"
+    return chips, [name for name in chips if name != "usages" or ready]
+
+
 def _script_data(builder: _Builder) -> dict[str, str | int | None]:
     """Return what `static/tree.js` needs to give a tree page its address, by the tree's `data-` attributes."""
     return {
@@ -989,21 +1009,14 @@ async def tree_page(request: Request, slug: str) -> Response:
             templates.TemplateResponse, request, "tree_fragment.html", context, headers=PANEL_HEADERS
         )
     headers = PANEL_HEADERS if request.url.query else None  # the tree as it opens is at the plain URL
-    # The statistics whose bars it has a column for, in order (§2.9 "Bars")
-    columns = [
-        name
-        for name, has in (
-            ("descendants", most > 0),
-            ("usages", usages is not None and usages.state == "ready" and shown.page.total > 0),
-        )
-        if has
-    ]
+    chips, columns = _bars(shown, most, usages)
     context = {
         "name": tree.label,
         "tree": shown,
         "form": builder.form(),
         "most": most,
         "usages": usages,
+        "chips": chips,
         "columns": columns,
         "script_data": _script_data(builder),
     }
