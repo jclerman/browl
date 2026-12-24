@@ -7,13 +7,16 @@ page, `individuals` under the reserved prefix, is served here; the tab is an ent
 """
 
 import sqlite3
+from collections.abc import Sequence
+from itertools import batched
+from typing import NamedTuple
 
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, NonNegativeInt, PositiveInt
 
 from browl.derived import ALL_INDIVIDUALS
-from browl.links import EntityLink, read_entity_links
+from browl.links import LOOKUP_BATCH, EntityLink, read_entity_links
 from browl.pager import first_page_redirect, make_pager, page_count, read_page
 from browl.pages import (
     INDIVIDUALS_LABEL,
@@ -99,6 +102,47 @@ def member_count(connection: sqlite3.Connection, class_id: int) -> int:
     return 0 if last is None else last + 1
 
 
+class FirstTypes(NamedTuple):
+    """An individual's first `MAX_MEMBER_TYPES` types by name, but one left out, and how many more it has past those."""
+
+    iris: list[IRI]
+    more: int
+
+
+def read_first_types(
+    connection: sqlite3.Connection, individuals: Sequence[int], left_out: int = ALL_INDIVIDUALS
+) -> dict[int, FirstTypes]:
+    """Return named individuals' first types, by `entity.id`, read for them all at once, with a cap per individual.
+
+    Args:
+        connection: The derived database.
+        individuals: The individuals' `entity.id`s.
+        left_out: A class, by `entity.id`, to leave out, which each of them is a member of; none if not given.
+    """
+    counts: dict[int, int] = {}
+    types: dict[int, list[IRI]] = {individual: [] for individual in individuals}
+    for batch in batched(types, LOOKUP_BATCH):
+        placeholders = ", ".join("?" * len(batch))
+        # Its row under the stand-in, the only one with no `type_index`.
+        counts |= connection.execute(
+            f"SELECT individual, type_count FROM member WHERE individual IN ({placeholders}) AND type_index IS NULL",
+            batch,
+        )
+        # At most one past the cap for each, as one may be the class left out.
+        for individual, iri in connection.execute(
+            "SELECT t.individual, e.iri FROM member AS t JOIN entity AS e ON e.id = t.class"
+            f" WHERE t.individual IN ({placeholders}) AND t.type_index <= ? AND t.class <> ?"
+            " ORDER BY t.individual, t.type_index",
+            (*batch, MAX_MEMBER_TYPES, left_out),
+        ):
+            types[individual].append(IRI.trusted(iri))
+    others = 0 if left_out == ALL_INDIVIDUALS else 1
+    return {
+        individual: FirstTypes(iris[:MAX_MEMBER_TYPES], counts[individual] - others - len(iris[:MAX_MEMBER_TYPES]))
+        for individual, iris in types.items()
+    }
+
+
 def read_member_page(
     connection: sqlite3.Connection,
     class_id: int,
@@ -130,27 +174,16 @@ def read_member_page(
     if page > pages:
         raise PageNotFoundError(page)
     start = (page - 1) * page_size
-    span = (class_id, start, start + page_size)
     rows = connection.execute(
-        "SELECT m.individual, e.iri, m.type_count FROM member AS m JOIN entity AS e ON e.id = m.individual"
+        "SELECT m.individual, e.iri FROM member AS m JOIN entity AS e ON e.id = m.individual"
         " WHERE m.class = ? AND m.position >= ? AND m.position < ? ORDER BY m.position",
-        span,
+        (class_id, start, start + page_size),
     ).fetchall()
-    # One read of the page's types, at most one past the line's for each, as one may be the class shown.
-    types: dict[int, list[IRI]] = {individual: [] for individual, _, _ in rows}
-    for individual, type_iri in connection.execute(
-        "SELECT t.individual, e.iri FROM member AS m JOIN member AS t ON t.individual = m.individual"
-        " JOIN entity AS e ON e.id = t.class"
-        " WHERE m.class = ? AND m.position >= ? AND m.position < ? AND t.type_index <= ? AND t.class <> ?"
-        " ORDER BY t.individual, t.type_index",
-        (*span, MAX_MEMBER_TYPES, class_id),
-    ):
-        types[individual].append(IRI.trusted(type_iri))
-    shown_class = 0 if class_id == ALL_INDIVIDUALS else 1
-    members = []
-    for individual, iri, type_count in rows:
-        shown = types[individual][:MAX_MEMBER_TYPES]
-        members.append(Member(iri=IRI.trusted(iri), types=shown, more_types=type_count - shown_class - len(shown)))
+    types = read_first_types(connection, [individual for individual, _ in rows], class_id)
+    members = [
+        Member(iri=IRI.trusted(iri), types=types[individual].iris, more_types=types[individual].more)
+        for individual, iri in rows
+    ]
     iris = [iri for member in members for iri in (member.iri, *member.types)]
     links = read_entity_links(connection, iris, prefix, root)
     return MemberPage(count=count, page=page, page_size=page_size, pages=pages, members=members, links=links)

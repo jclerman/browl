@@ -558,6 +558,12 @@ API_ROUTES = {
     ("GET", "/_browl/api/v1/tree/{hierarchy}/roots"),
     ("GET", "/_browl/api/v1/class/individuals"),
     ("GET", "/_browl/api/v1/individual/types"),
+    ("GET", "/_browl/api/v1/entities"),
+    ("GET", "/_browl/api/v1/classes"),
+    ("GET", "/_browl/api/v1/object-properties"),
+    ("GET", "/_browl/api/v1/data-properties"),
+    ("GET", "/_browl/api/v1/annotation-properties"),
+    ("GET", "/_browl/api/v1/datatypes"),
     ("GET", "/_browl/api/v1/individuals"),
     ("GET", "/_browl/api/v1/search"),
 }

@@ -576,7 +576,7 @@
           "entity_kind": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/SectionKind"
+                "$ref": "#/components/schemas/OWLEntityType"
               },
               {
                 "type": "null"
@@ -1986,6 +1986,64 @@
         "title": "EntityLink",
         "type": "object"
       },
+      "EntityListPage": {
+        "description": "One page of a list of the ontology's entities, by name, case ignored, then by IRI.",
+        "properties": {
+          "items": {
+            "description": "The entities on this page.",
+            "items": {
+              "$ref": "#/components/schemas/ListedEntity"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What to pass as `after`, with the same other parameters, for the next page; None on the last page.",
+            "title": "Next Cursor"
+          },
+          "page_size": {
+            "description": "The most items a page holds.",
+            "exclusiveMinimum": 0.0,
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The number of entities in the whole list; None with `q`, as counting would take reading them all.",
+            "title": "Total"
+          },
+          "total_exact": {
+            "description": "Whether `total` is given, and then it's the true number.",
+            "title": "Total Exact",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "page_size",
+          "total",
+          "total_exact",
+          "next_cursor",
+          "items"
+        ],
+        "title": "EntityListPage",
+        "type": "object"
+      },
       "EntityRef": {
         "description": "How the API names an IRI that an object mentions, and where its page is: a value of an `entities` map.",
         "properties": {
@@ -2021,7 +2079,7 @@
         "type": "object"
       },
       "EntityType": {
-        "description": "An entity's type, as the API spells it, a punned IRI's each.\n\nThe same words name the kind of entity an axiom section is for (`SectionKind`), which adds `datatype`.",
+        "description": "An entity's type, as the API spells it, a punned IRI's each.\n\n`OWLEntityType` has the same words for OWL's own entity types, with `datatype` and without `ontology`.",
         "enum": [
           "ontology",
           "class",
@@ -2655,7 +2713,7 @@
         "type": "object"
       },
       "Individual": {
-        "description": "A named individual, in a class's Individuals tab or the list of them all.",
+        "description": "A named individual, in a class's Individuals tab.",
         "properties": {
           "deprecated": {
             "default": false,
@@ -2948,6 +3006,105 @@
         ],
         "title": "LeftOut",
         "type": "string"
+      },
+      "ListedEntity": {
+        "description": "An entity in a list of the ontology's entities.\n\nA punned IRI, one with several types, is one entity here: it's listed once, with all its types, in the list of each.",
+        "properties": {
+          "class_types": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/EntityLink"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A named individual's types: the first 5, by name, of the named classes it's directly an instance of; empty if there are none. None if it isn't a named individual.",
+            "title": "Class Types"
+          },
+          "curie": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its CURIE; None if no prefix covers it.",
+            "title": "Curie"
+          },
+          "deprecated": {
+            "default": false,
+            "description": "Whether it's deprecated: its IRI is annotated `owl:deprecated` true. The pages show its name struck through.",
+            "title": "Deprecated",
+            "type": "boolean"
+          },
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its page's root-relative link; None for a datatype, which has no page.",
+            "title": "Href"
+          },
+          "iri": {
+            "description": "Its IRI.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "title": "Iri",
+            "type": "string"
+          },
+          "more_class_types": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many more such types a named individual has, all of which `individual/types` gives; None if it isn't one.",
+            "title": "More Class Types"
+          },
+          "name": {
+            "description": "Its name, as its page shows it: its display name, else its IRI.",
+            "title": "Name",
+            "type": "string"
+          },
+          "types": {
+            "description": "Its types as an OWL entity, all of them, whichever were asked for.",
+            "items": {
+              "$ref": "#/components/schemas/OWLEntityType"
+            },
+            "title": "Types",
+            "type": "array"
+          },
+          "undeclared": {
+            "default": false,
+            "description": "Whether it's an annotation property the ontology uses but doesn't declare, though OWL 2 DL requires it to; never a built-in one, such as `rdfs:label`.",
+            "title": "Undeclared",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "iri",
+          "name",
+          "href",
+          "curie",
+          "types",
+          "class_types",
+          "more_class_types"
+        ],
+        "title": "ListedEntity",
+        "type": "object"
       },
       "Literal": {
         "description": "A literal.",
@@ -3336,6 +3493,19 @@
         ],
         "title": "NewUser",
         "type": "object"
+      },
+      "OWLEntityType": {
+        "description": "A type of OWL 2 entity, as the API spells it: a listed entity's or an axiom section's.\n\nNot an axiom's entities' kinds (`EntityKind`), which OWL 2 spells, as in `ObjectProperty`: the schema names the two apart.",
+        "enum": [
+          "class",
+          "datatype",
+          "object-property",
+          "data-property",
+          "annotation-property",
+          "named-individual"
+        ],
+        "title": "OWLEntityType",
+        "type": "string"
       },
       "ObjectAllValuesFrom": {
         "description": "A universal restriction on an object property (`only`).",
@@ -4697,19 +4867,6 @@
         "title": "Section",
         "type": "string"
       },
-      "SectionKind": {
-        "description": "The kind of entity an axiom section is for, as the API spells it.\n\nNot an axiom's entities' kinds (`EntityKind`), which OWL 2 spells, as in `ObjectProperty`: the schema names the two apart.",
-        "enum": [
-          "class",
-          "datatype",
-          "object-property",
-          "data-property",
-          "annotation-property",
-          "named-individual"
-        ],
-        "title": "SectionKind",
-        "type": "string"
-      },
       "SubAnnotationPropertyOf": {
         "description": "A subproperty axiom between annotation properties.",
         "properties": {
@@ -5335,6 +5492,139 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/_browl/api/v1/annotation-properties": {
+      "get": {
+        "description": "Return a page of the ontology's annotation properties, by name: the same as `entities` with `type=annotation-property`. Those it uses but doesn't declare are listed too, marked `undeclared`.\n\nTo read the whole list, pass each page's `next_cursor` as the next request's `after`, with the other parameters unchanged, until it's null.",
+        "operationId": "annotation_properties__browl_api_v1_annotation_properties_get",
+        "parameters": [
+          {
+            "description": "List only entities whose name, or a word in it, starts with this text, ignoring case and accents. They're still in name order, not by how well they match.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "List only entities whose name, or a word in it, starts with this text, ignoring case and accents. They're still in name order, not by how well they match.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "`true`: only deprecated entities; `false`: only those that aren't. Both if left out.",
+            "in": "query",
+            "name": "deprecated",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`true`: only deprecated entities; `false`: only those that aren't. Both if left out.",
+              "title": "Deprecated"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
+              "title": "After"
+            }
+          },
+          {
+            "description": "How many entities a page holds.",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "How many entities a page holds.",
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntityListPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "The cursor in `after` is from before the ontology was last loaded"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Annotation Properties",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    },
     "/_browl/api/v1/caches": {
       "delete": {
         "description": "Clear the page cache, and the record of panels whose rendering failed, so they're rendered afresh. Admins only.\n\nIn case a page is ever cached in a bad state, or a panel's rendering failed for a reason since fixed (DESIGN.md\n\u00a72.10). A load clears both anyway.",
@@ -5473,6 +5763,559 @@
           }
         ],
         "summary": "Class Individuals",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    },
+    "/_browl/api/v1/classes": {
+      "get": {
+        "description": "Return a page of the ontology's classes, by name: the same as `entities` with `type=class`.\n\nTo read the whole list, pass each page's `next_cursor` as the next request's `after`, with the other parameters unchanged, until it's null.",
+        "operationId": "classes__browl_api_v1_classes_get",
+        "parameters": [
+          {
+            "description": "List only entities whose name, or a word in it, starts with this text, ignoring case and accents. They're still in name order, not by how well they match.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "List only entities whose name, or a word in it, starts with this text, ignoring case and accents. They're still in name order, not by how well they match.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "`true`: only deprecated entities; `false`: only those that aren't. Both if left out.",
+            "in": "query",
+            "name": "deprecated",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`true`: only deprecated entities; `false`: only those that aren't. Both if left out.",
+              "title": "Deprecated"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
+              "title": "After"
+            }
+          },
+          {
+            "description": "How many entities a page holds.",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "How many entities a page holds.",
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntityListPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "The cursor in `after` is from before the ontology was last loaded"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Classes",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    },
+    "/_browl/api/v1/data-properties": {
+      "get": {
+        "description": "Return a page of the ontology's data properties, by name: the same as `entities` with `type=data-property`.\n\nTo read the whole list, pass each page's `next_cursor` as the next request's `after`, with the other parameters unchanged, until it's null.",
+        "operationId": "data_properties__browl_api_v1_data_properties_get",
+        "parameters": [
+          {
+            "description": "List only entities whose name, or a word in it, starts with this text, ignoring case and accents. They're still in name order, not by how well they match.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "List only entities whose name, or a word in it, starts with this text, ignoring case and accents. They're still in name order, not by how well they match.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "`true`: only deprecated entities; `false`: only those that aren't. Both if left out.",
+            "in": "query",
+            "name": "deprecated",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`true`: only deprecated entities; `false`: only those that aren't. Both if left out.",
+              "title": "Deprecated"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
+              "title": "After"
+            }
+          },
+          {
+            "description": "How many entities a page holds.",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "How many entities a page holds.",
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntityListPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "The cursor in `after` is from before the ontology was last loaded"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Data Properties",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    },
+    "/_browl/api/v1/datatypes": {
+      "get": {
+        "description": "Return a page of the ontology's declared datatypes, by name: the same as `entities` with `type=datatype`. A datatype has no page, so its `href` is null.\n\nTo read the whole list, pass each page's `next_cursor` as the next request's `after`, with the other parameters unchanged, until it's null.",
+        "operationId": "datatypes__browl_api_v1_datatypes_get",
+        "parameters": [
+          {
+            "description": "List only entities whose name, or a word in it, starts with this text, ignoring case and accents. They're still in name order, not by how well they match.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "List only entities whose name, or a word in it, starts with this text, ignoring case and accents. They're still in name order, not by how well they match.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "`true`: only deprecated entities; `false`: only those that aren't. Both if left out.",
+            "in": "query",
+            "name": "deprecated",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`true`: only deprecated entities; `false`: only those that aren't. Both if left out.",
+              "title": "Deprecated"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
+              "title": "After"
+            }
+          },
+          {
+            "description": "How many entities a page holds.",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "How many entities a page holds.",
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntityListPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "The cursor in `after` is from before the ontology was last loaded"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Datatypes",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    },
+    "/_browl/api/v1/entities": {
+      "get": {
+        "description": "Return a page of the ontology's entities of any type, or of the types given, by name.\n\nTo read a whole list, pass each page's `next_cursor` as the next request's `after`, with the other parameters\nunchanged, until it's null. A deep page takes no longer than the first. Each type has a route of its own too:\n`classes`, `object-properties`, `data-properties`, `annotation-properties`, `datatypes` and `individuals`.\n\nListed are the declared entities, and the annotation properties used without a declaration. For the best matches of\nsome text, in any annotation, use `search`.",
+        "operationId": "entities__browl_api_v1_entities_get",
+        "parameters": [
+          {
+            "description": "List only entities whose name, or a word in it, starts with this text, ignoring case and accents. They're still in name order, not by how well they match.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "List only entities whose name, or a word in it, starts with this text, ignoring case and accents. They're still in name order, not by how well they match.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "`true`: only deprecated entities; `false`: only those that aren't. Both if left out.",
+            "in": "query",
+            "name": "deprecated",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`true`: only deprecated entities; `false`: only those that aren't. Both if left out.",
+              "title": "Deprecated"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
+              "title": "After"
+            }
+          },
+          {
+            "description": "How many entities a page holds.",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "How many entities a page holds.",
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The entity types to list, e.g. `class` or `object-property`; all if none.",
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/OWLEntityType"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The entity types to list, e.g. `class` or `object-property`; all if none.",
+              "title": "Type"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntityListPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "The cursor in `after` is from before the ontology was last loaded"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Entities",
         "tags": [
           "Ontology"
         ]
@@ -6034,32 +6877,73 @@
     },
     "/_browl/api/v1/individuals": {
       "get": {
-        "description": "Return a page of the list of every named individual, by name; an empty page if there are none.",
+        "description": "Return a page of the ontology's named individuals, by name: the same as `entities` with `type=named-individual`. Each has the first few classes it's an instance of in `class_types`; `individual/types` gives them all.\n\nTo read the whole list, pass each page's `next_cursor` as the next request's `after`, with the other parameters unchanged, until it's null.",
         "operationId": "individuals__browl_api_v1_individuals_get",
         "parameters": [
           {
-            "description": "The page's number, from 1.",
+            "description": "List only entities whose name, or a word in it, starts with this text, ignoring case and accents. They're still in name order, not by how well they match.",
             "in": "query",
-            "name": "page",
+            "name": "q",
             "required": false,
             "schema": {
-              "default": 1,
-              "description": "The page's number, from 1.",
-              "maximum": 1000000000,
-              "minimum": 1,
-              "title": "Page",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "List only entities whose name, or a word in it, starts with this text, ignoring case and accents. They're still in name order, not by how well they match.",
+              "title": "Q"
             }
           },
           {
-            "description": "How many individuals a page holds.",
+            "description": "`true`: only deprecated entities; `false`: only those that aren't. Both if left out.",
+            "in": "query",
+            "name": "deprecated",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`true`: only deprecated entities; `false`: only those that aren't. Both if left out.",
+              "title": "Deprecated"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
+              "title": "After"
+            }
+          },
+          {
+            "description": "How many entities a page holds.",
             "in": "query",
             "name": "page_size",
             "required": false,
             "schema": {
-              "default": 50,
-              "description": "How many individuals a page holds.",
-              "maximum": 500,
+              "default": 100,
+              "description": "How many entities a page holds.",
+              "maximum": 1000,
               "minimum": 1,
               "title": "Page Size",
               "type": "integer"
@@ -6071,7 +6955,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_Individual_"
+                  "$ref": "#/components/schemas/EntityListPage"
                 }
               }
             },
@@ -6101,6 +6985,16 @@
               }
             },
             "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "The cursor in `after` is from before the ontology was last loaded"
           }
         },
         "security": [
@@ -6133,6 +7027,139 @@
         "summary": "Info",
         "tags": [
           "Public"
+        ]
+      }
+    },
+    "/_browl/api/v1/object-properties": {
+      "get": {
+        "description": "Return a page of the ontology's object properties, by name: the same as `entities` with `type=object-property`.\n\nTo read the whole list, pass each page's `next_cursor` as the next request's `after`, with the other parameters unchanged, until it's null.",
+        "operationId": "object_properties__browl_api_v1_object_properties_get",
+        "parameters": [
+          {
+            "description": "List only entities whose name, or a word in it, starts with this text, ignoring case and accents. They're still in name order, not by how well they match.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "List only entities whose name, or a word in it, starts with this text, ignoring case and accents. They're still in name order, not by how well they match.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "`true`: only deprecated entities; `false`: only those that aren't. Both if left out.",
+            "in": "query",
+            "name": "deprecated",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`true`: only deprecated entities; `false`: only those that aren't. Both if left out.",
+              "title": "Deprecated"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and `deprecated`. It's only good until the ontology is next loaded: after that, 410.",
+              "title": "After"
+            }
+          },
+          {
+            "description": "How many entities a page holds.",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "How many entities a page holds.",
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntityListPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": "The cursor in `after` is from before the ontology was last loaded"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Object Properties",
+        "tags": [
+          "Ontology"
         ]
       }
     },

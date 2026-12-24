@@ -39,8 +39,8 @@ from browl.api_models import (
     AxiomCountKind,
     Hierarchy,
     LeftOut,
+    OWLEntityType,
     Section,
-    SectionKind,
     named_unions,
 )
 from browl.api_models import EntityType as ApiEntityType
@@ -94,7 +94,7 @@ DATA_PROPERTY, ANNOTATION_PROPERTY = EntityType.DATA_PROPERTY, EntityType.ANNOTA
 
 API_ENUMS: dict[type[StrEnum], type[StrEnum]] = {
     ApiEntityType: EntityType,
-    SectionKind: EntityKind,
+    OWLEntityType: EntityKind,
     Section: browl.frames.Section,
     LeftOut: browl.enums.AnnotationsLeftOut,
     AxiomCountKind: enums.AxiomCountKind,
@@ -297,6 +297,12 @@ def test_openapi(client: TestClient) -> None:
                     "tree/{hierarchy}/roots",
                     "entity/usage",
                     "class/individuals",
+                    "entities",
+                    "classes",
+                    "object-properties",
+                    "data-properties",
+                    "annotation-properties",
+                    "datatypes",
                     "individuals",
                     "individual/types",
                     "search",
@@ -554,7 +560,7 @@ def test_bad_parameters(client: TestClient) -> None:
     assert error(client, "entity", 400)[0]["loc"] == ["query", "iri"]
     for iri in ("http://x/a b", "", "a|b"):  # malformed, not looked up: else a 404, "No entity has the IRI"
         assert error(client, "entity", 400, iri=iri)[0]["loc"] == ["query", "iri"]
-    assert error(client, "individuals", 400, page=0)[0]["loc"] == ["query", "page"]
+    assert error(client, "tree/classes/roots", 400, page=0)[0]["loc"] == ["query", "page"]
     assert error(client, "search", 400, q="x", match="some")[0]["loc"] == ["query", "match"]
     assert error(client, "search", 400, q="x", type="thing")[0]["loc"] == ["query", "type", 0]
 
@@ -1357,12 +1363,12 @@ def test_no_node(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_page_upper_bound(client: TestClient) -> None:
     """Check that a page past `MAX_PAGE` is refused, on every paged route."""
     paged: list[tuple[str, dict[str, str]]] = [
-        ("entity/children", {"iri": ex("Top")}), ("tree/classes/roots", {}), ("individuals", {}),
+        ("entity/children", {"iri": ex("Top")}), ("tree/classes/roots", {}),
         ("class/individuals", {"iri": ex("Top")}), ("entity/usage", {"iri": HASH}), ("search", {"q": "x"}),
     ]  # fmt: skip
     for route, params in paged:
         assert error(client, route, 400, page=MAX_PAGE + 1, **params)[0]["loc"] == ["query", "page"]
-    assert "past the last" in error(client, "individuals", 404, page=MAX_PAGE)
+    assert "past the last" in error(client, "tree/classes/roots", 404, page=MAX_PAGE)
 
 
 def test_roots(client: TestClient) -> None:
@@ -1458,6 +1464,124 @@ def test_usage_unshown(client: TestClient, monkeypatch: pytest.MonkeyPatch, tab:
         assert response.headers["Retry-After"] == str(POLL_S)
 
 
+# Entity lists.
+
+
+LISTS = {
+    "classes": "class",
+    "object-properties": "object-property",
+    "data-properties": "data-property",
+    "annotation-properties": "annotation-property",
+    "datatypes": "datatype",
+    "individuals": "named-individual",
+}
+"""Each list route of one type, with the type."""
+AGE = ex("Age")
+"""A datatype."""
+
+
+@pytest.fixture
+def lists(app: FastAPI) -> Iterator[TestClient]:
+    """Yield a client of the test ontology with a datatype, an undeclared property and two deprecated entities."""
+    stage = derived_stage([*ENTITIES, (ex("rex"), CLASS)], ex("onto"), "Onto", names=NAMES | {AGE: ("Age", "ex:Age")},
+                          types=TYPES, undeclared=[ex("note")], deprecated=[ex("Left"), ex("zed")],
+                          datatypes=[AGE])  # fmt: skip
+    with TestClient(app) as test_client:
+        app.state.jobs.register(JobStage.PRE_CACHING, stage)
+        test_client.call(app.state.jobs.start)
+        test_client.call(app.state.jobs.wait)
+        yield test_client
+
+
+@pytest.mark.parametrize("params", [{}, {"q": "h"}, {"deprecated": "true"}, {"q": "z", "deprecated": "false"}])
+@pytest.mark.parametrize(("route", "type_"), LISTS.items())
+def test_list_aliases(lists: TestClient, route: str, type_: str, params: dict[str, str]) -> None:
+    """Check that each type's route answers as `entities` does with the type, and lists only it."""
+    page = get(lists, route, **params)
+    assert page == get(lists, "entities", type=type_, **params)
+    assert all(type_ in item["types"] for item in page["items"])
+    assert params or page["items"]
+
+
+def test_entities_of_every_type(lists: TestClient) -> None:
+    """Check that `entities` lists each entity once, in name order, but not the ontology, and counts them."""
+    page = get(lists, "entities")
+    iris = [item["iri"] for item in page["items"]]
+    assert sorted(iris) == sorted({iri for iri, _ in ENTITIES} | {AGE})
+    assert page["items"] == sorted(page["items"], key=lambda item: (item["name"].casefold(), item["iri"]))
+    assert (page["total"], page["total_exact"]) == (len(iris), True)
+    several = get(lists, "entities", type=["datatype", "data-property"])
+    assert names(several["items"]) == ["Age", ex("d"), ex("d2")]
+
+
+def test_listed_individual_classes(lists: TestClient) -> None:
+    """Check that an individual has its class types on every route that lists it, and that nothing else has any."""
+    items = {item["iri"]: item for item in get(lists, "entities")["items"]}
+    rex, zed = items[ex("rex")], items[ex("zed")]
+    assert rex["types"] == ["class", "named-individual"]  # punned
+    assert ([each["iri"] for each in rex["class_types"]], rex["more_class_types"]) == ([HASH, ex("Top")], 0)
+    assert rex["class_types"][0] == {"iri": HASH, "name": "Hash", "href": "/vocab#H", "deprecated": False}
+    assert (zed["class_types"], zed["more_class_types"]) == ([], 0)  # no named class
+    assert (items[ex("Top")]["class_types"], items[ex("Top")]["more_class_types"]) == (None, None)
+    for route in ("classes", "individuals"):
+        assert rex in get(lists, route)["items"], route
+
+
+def test_listed_fields(lists: TestClient) -> None:
+    """Check a datatype's item, without a page, an undeclared property's, and deprecated ones'."""
+    assert get(lists, "datatypes")["items"] == [
+        {
+            "iri": AGE,
+            "name": "Age",
+            "href": None,
+            "curie": "ex:Age",
+            "types": ["datatype"],
+            "deprecated": False,
+            "undeclared": False,
+            "class_types": None,
+            "more_class_types": None,
+        }
+    ]
+    undeclared = {item["iri"]: item["undeclared"] for item in get(lists, "annotation-properties")["items"]}
+    assert undeclared == {ex("note"): True, ex("short"): False, ex("subnote"): False}
+    deprecated = get(lists, "entities", deprecated=True)
+    assert [(item["iri"], item["deprecated"]) for item in deprecated["items"]] == [
+        (ex("Left"), True),
+        (ex("zed"), True),
+    ]
+    assert deprecated["total"] == 2
+
+
+def test_list_query(lists: TestClient) -> None:
+    """Check that `q` finds names, and later words in them, that start with it, in name order."""
+    assert names(get(lists, "entities", q="HEA")["items"]) == ["Heart", "Heart wall"]
+    assert names(get(lists, "entities", q="wàll")["items"]) == ["Heart wall"]
+    assert names(get(lists, "entities", q="heart w", deprecated=False)["items"]) == []
+    assert get(lists, "entities", q="eart")["items"] == []
+
+
+@pytest.mark.parametrize(
+    ("params", "field"),
+    [
+        ({"q": ""}, "q"),
+        ({"q": " \u0301"}, "q"),  # normalizes to nothing
+        ({"q": "x" * 201}, "q"),
+        ({"type": "ontology"}, "type"),  # no OWL entity
+        ({"deprecated": "maybe"}, "deprecated"),
+        ({"page_size": 1001}, "page_size"),
+        ({"hierarchy": "classes"}, "hierarchy"),  # no parameter of these routes
+    ],
+)
+def test_list_bad_parameters(lists: TestClient, params: dict[str, str], field: str) -> None:
+    """Check that a bad parameter, or one the lists don't have, is refused, not ignored."""
+    assert error(lists, "entities", 400, **params)[0]["loc"][:2] == ["query", field]
+
+
+def test_list_type_fixed(lists: TestClient) -> None:
+    """Check that a type's own route takes no `type`."""
+    assert error(lists, "classes", 400, type="datatype")[0]["loc"] == ["query", "type"]
+
+
 # Individuals.
 
 
@@ -1473,12 +1597,6 @@ def test_class_individuals(client: TestClient) -> None:
     assert "isn't a class" in error(client, "class/individuals", 400, iri=ex("rex"))
     assert "past the last" in error(client, "class/individuals", 404, iri=ex("Top"), page=3, page_size=1)
     assert error(client, "class/individuals", 400, iri=ex("Top"), page_size=501)[0]["loc"] == ["query", "page_size"]
-
-
-def test_individuals(client: TestClient) -> None:
-    """Check a page of every named individual; with none, an empty page."""
-    page = get(client, "individuals", page_size=500)
-    assert (page["total"], names(page["items"])) == (3, ["fido", "Rex", "Zed"])
 
 
 def test_no_individuals(app: FastAPI) -> None:

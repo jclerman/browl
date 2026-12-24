@@ -12,7 +12,7 @@ answers every route but `info`, the docs and `users` with 503 (`browl.pages.unav
 import asyncio
 import logging
 import sqlite3
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Annotated, Any, Final, Literal
@@ -23,7 +23,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.routing import iter_route_contexts
-from pydantic import ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -42,6 +42,7 @@ from browl.api_models import (
     EmailAddress,
     EntityAxioms,
     EntityHeader,
+    EntityListPage,
     EntityType,
     ErrorMessage,
     FunctionCacheStats,
@@ -54,6 +55,7 @@ from browl.api_models import (
     NewToken,
     NewUser,
     Ontology,
+    OWLEntityType,
     Page,
     PageCacheStats,
     Parents,
@@ -69,6 +71,7 @@ from browl.api_models import (
     axiom_iris,
     axiom_sections,
     bad_parameters_as_400,
+    entity_list_page,
     entity_refs,
     hierarchy_node,
     left_out,
@@ -86,8 +89,9 @@ from browl.api_tokens import (
     require_admin_access,
     require_api_access,
 )
-from browl.derived import ALL_INDIVIDUALS, Entity, entities_with_iri, read_meta, ready_generation
+from browl.derived import Entity, entities_with_iri, read_meta, ready_generation
 from browl.download import DOWNLOAD_PATH
+from browl.entity_lists import BadCursorError, EntityList, StaleCursorError, read_list_page
 from browl.entity_rdf import RDF_PATH
 from browl.fuseki import SparqlError
 from browl.hierarchy import (
@@ -122,7 +126,7 @@ from browl.pages import (
 from browl.rdf import IRI, RDFSyntaxError
 from browl.render import Renderer
 from browl.routes import router_path
-from browl.search import MAX_COUNT, MAX_LIMIT, MAX_OFFSET, SearchBackend, SearchQuery
+from browl.search import MAX_COUNT, MAX_LIMIT, MAX_OFFSET, SearchBackend, SearchQuery, encodable
 from browl.search_page import PAGE_SIZE as SEARCH_PAGE
 from browl.search_page import property_choices
 from browl.settings import Settings
@@ -146,6 +150,15 @@ MAX_USAGE_PAGE = 100
 
 MAX_MEMBER_PAGE = 500
 """The largest `page_size` of a page of individuals."""
+
+LIST_PAGE = 100
+"""The default `page_size` of a page of entities."""
+
+MAX_LIST_PAGE = 1_000
+"""The largest `page_size` of a page of entities."""
+
+MAX_LIST_QUERY_CHARS = 200
+"""The longest `q` of a list of entities: the index reads each of its words' entities."""
 
 MAX_NODE_EQUIVALENTS = 100
 """The most other members of its equivalence group a hierarchy node lists; it counts them all."""
@@ -180,11 +193,54 @@ _GROUP_NAMES = MAX_NODE_EQUIVALENTS + 1
 _TREES = {Hierarchy(tree.slug): tree for tree in TREES}
 """Each hierarchy's tree page, by its slug as the API names it."""
 
+
+def _list_text(text: str | None) -> str | None:
+    """Return a list's `q`, normalized.
+
+    Raises:
+        ValueError: It isn't valid Unicode, or nothing is left of it, so it would filter nothing.
+    """
+    if text is None:
+        return None
+    normalized = normalize(encodable(text))
+    if not normalized:
+        raise ValueError("the text is blank; leave q out to list every entity")
+    return normalized
+
+
 public = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Public"])
 """The routes anyone may use."""
 
 router = APIRouter(prefix=f"/{VERSION_PATH}", tags=["Ontology"], dependencies=[Depends(require_api_access)])
 """The routes that need an API token, or the session of a user or admin."""
+
+LIST_ROUTES = (
+    ("classes", OWLEntityType.CLASS, "classes", ""),
+    ("object-properties", OWLEntityType.OBJECT_PROPERTY, "object properties", ""),
+    ("data-properties", OWLEntityType.DATA_PROPERTY, "data properties", ""),
+    (
+        "annotation-properties",
+        OWLEntityType.ANNOTATION_PROPERTY,
+        "annotation properties",
+        " Those it uses but doesn't declare are listed too, marked `undeclared`.",
+    ),
+    ("datatypes", OWLEntityType.DATATYPE, "declared datatypes", " A datatype has no page, so its `href` is null."),
+    (
+        "individuals",
+        OWLEntityType.NAMED_INDIVIDUAL,
+        "named individuals",
+        " Each has the first few classes it's an instance of in `class_types`; `individual/types` gives them all.",
+    ),
+)
+"""Each OWL entity type's own list route: its path, the type, and for its docs, what it lists, and a note."""
+
+_LIST_ERRORS: dict[int | str, dict[str, Any]] = {
+    status.HTTP_410_GONE: {
+        "model": ErrorMessage,
+        "description": "The cursor in `after` is from before the ontology was last loaded",
+    }
+}
+"""The OpenAPI responses of the list routes' own errors."""
 
 # An `IRI`, so a malformed one is a bad parameter (400, `validation_error`), and the schema gives its pattern; one that
 # names no entity is a 404.
@@ -199,6 +255,43 @@ HierarchyParam = Annotated[
         " (punning) must choose."
     ),
 ]
+
+
+class ListParams(BaseModel):
+    """The parameters of every entity list. Any other is refused, such as `page`, which would give the first page."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    q: Annotated[
+        str | None,
+        Field(
+            max_length=MAX_LIST_QUERY_CHARS,
+            description="List only entities whose name, or a word in it, starts with this text, ignoring case and"
+            " accents. They're still in name order, not by how well they match.",
+        ),
+        AfterValidator(_list_text),
+    ] = None
+    deprecated: Annotated[
+        bool | None,
+        Field(description="`true`: only deprecated entities; `false`: only those that aren't. Both if left out."),
+    ] = None
+    after: Annotated[
+        str | None,
+        Field(
+            description="The `next_cursor` of the page before the one wanted, given for the same `type`, `q` and"
+            " `deprecated`. It's only good until the ontology is next loaded: after that, 410."
+        ),
+    ] = None
+    page_size: Annotated[int, Field(ge=1, le=MAX_LIST_PAGE, description="How many entities a page holds.")] = LIST_PAGE
+
+
+class EntitiesParams(ListParams):
+    """The parameters of the list of entities of any type."""
+
+    type: Annotated[
+        list[OWLEntityType] | None,
+        Field(description="The entity types to list, e.g. `class` or `object-property`; all if none."),
+    ] = None
 
 
 @public.get("/info")
@@ -512,7 +605,7 @@ async def entity_usage(
 
 
 async def _members(request: Request, state: JobState, class_id: int, page: int, page_size: int) -> Page[Individual]:
-    """Return a page of a class's members, or with `ALL_INDIVIDUALS`, of every named individual."""
+    """Return a page of a class's members."""
     prefix, root = links_root(request)
 
     def read(connection: sqlite3.Connection) -> Page[Individual]:
@@ -551,13 +644,65 @@ async def class_individuals(
     return await _members(request, state, class_.id, page, page_size)
 
 
-@router.get("/individuals")
-async def individuals(
-    request: Request, page: PageParam = 1, page_size: MemberPageSize = PAGE_MEMBERS
-) -> Page[Individual]:
-    """Return a page of the list of every named individual, by name; an empty page if there are none."""
-    state = await request.app.state.jobs.current()
-    return await _members(request, state, ALL_INDIVIDUALS, page, page_size)
+async def _entity_list(request: Request, params: ListParams, types: Collection[OWLEntityType]) -> EntityListPage:
+    """Return a page of the entities of these types: what every list route does.
+
+    Raises:
+        HTTPException: 400, the cursor is malformed or another list's; 410, it's from an earlier load.
+    """
+    listed = EntityList(frozenset(enums.EntityKind[each.name] for each in types), params.q, params.deprecated)
+    prefix, root = links_root(request)
+    try:
+        page = await read_derived(
+            request, lambda connection: read_list_page(connection, listed, params.after, params.page_size, prefix, root)
+        )
+    except BadCursorError as error:
+        raise _bad(
+            "The cursor in after= isn't one this list gave: pass next_cursor as it was, with the same type, q and"
+            " deprecated."
+        ) from error
+    except StaleCursorError as error:
+        raise HTTPException(
+            status.HTTP_410_GONE,
+            "The cursor in after= is from before the ontology was last loaded: start again from the first page.",
+        ) from error
+    return entity_list_page(page, params.page_size)
+
+
+@router.get("/entities", responses=_LIST_ERRORS)
+async def entities(request: Request, params: Annotated[EntitiesParams, Query()]) -> EntityListPage:
+    """Return a page of the ontology's entities of any type, or of the types given, by name.
+
+    To read a whole list, pass each page's `next_cursor` as the next request's `after`, with the other parameters
+    unchanged, until it's null. A deep page takes no longer than the first. Each type has a route of its own too:
+    `classes`, `object-properties`, `data-properties`, `annotation-properties`, `datatypes` and `individuals`.
+
+    Listed are the declared entities, and the annotation properties used without a declaration. For the best matches of
+    some text, in any annotation, use `search`.
+    """
+    return await _entity_list(request, params, params.type or tuple(OWLEntityType))
+
+
+def _add_list_route(path: str, type_: OWLEntityType, what: str, note: str = "") -> None:
+    """Add a type's own list route: `entities` with its type fixed."""
+
+    async def entities_of_type(request: Request, params: Annotated[ListParams, Query()]) -> EntityListPage:
+        return await _entity_list(request, params, [type_])
+
+    router.add_api_route(
+        f"/{path}",
+        entities_of_type,
+        methods=["GET"],
+        name=path.replace("-", "_"),
+        responses=_LIST_ERRORS,
+        description=f"Return a page of the ontology's {what}, by name: the same as `entities` with `type={type_}`."
+        f"{note}\n\nTo read the whole list, pass each page's `next_cursor` as the next request's `after`, with the"
+        " other parameters unchanged, until it's null.",
+    )
+
+
+for _path, _type, _what, _note in LIST_ROUTES:
+    _add_list_route(_path, _type, _what, _note)
 
 
 @router.get("/individual/types")
