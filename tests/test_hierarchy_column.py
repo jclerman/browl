@@ -576,10 +576,14 @@ def test_siblings_in_property_hierarchy(app: FastAPI) -> None:
     assert [(item.id, item.text) for item in items] == [("ho-0-0", ex("q")), ("ho-0-1", ex("r"))]
 
 
-def chain(length: int) -> tuple[list[str], object]:
-    """Return the names of a chain of classes, each the last's subclass, and a stage that loads them."""
+def chain(length: int, *individuals: str) -> tuple[list[str], object]:
+    """Return the names of a chain of classes, each the last's subclass, and a stage that loads them.
+
+    The stage has any individuals named too.
+    """
     names = [f"c{index:03}" for index in range(length)]
     entities = [(ex(name), EntityType.CLASS) for name in names]
+    entities += [(ex(name), EntityType.NAMED_INDIVIDUAL) for name in individuals]
     edges = [(ex(child), SUB_CLASS, ex(parent)) for parent, child in itertools.pairwise(names)]
     return names, derived_stage(entities, names={ex(name): (name, None) for name in names}, edges=edges)
 
@@ -755,6 +759,16 @@ def test_individual(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     assert (ind.href, ind.toggle, ind.expanded) == ("/ind", None, None)  # no children
     assert "Show its sibling" not in found.html  # nor siblings
     assert found.notes == []
+
+
+def test_individual_elided(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that the row for the levels an individual's tree leaves out links to its first type, not to it (S9)."""
+    names, stage = chain(40, "ind")
+    with_types(monkeypatch, names[-1])
+    with loaded(app, stage) as client:
+        found = column(client, "/ind")
+    [row] = [item for item in Tree(found.trees[0]).items if "levels hidden" in item.text]
+    assert (row.href, row.toggle) == (full_tree(names[-1]), full_tree(names[-1]))
 
 
 def test_individual_open_leaf_type(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:

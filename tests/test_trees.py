@@ -998,6 +998,38 @@ def test_show_in_fragment(client: TestClient) -> None:
     assert ("show", ex("Left")) in query(Tree(page).item("Right").load or "")
 
 
+def test_show_in_added_page(nested: TestClient) -> None:
+    """Check that "Show the remaining 20" marks the node in what it adds, or without JS, in the page it loads (S9)."""
+    found = tree(nested, [*opened("r510"), ("place", "t-510-0"), *show("k505")])
+    more = next(item for item in found.items if item.text.startswith("Show the remaining") and item.depth == 1)
+    assert MARKED.findall(nested.get(more.load or "").text) == ["t-510-505"]
+    assert MARKED.findall(fetch(nested, query(more.href)).text) == ["t-510-505"]
+
+
+def test_show_under_several_parents(app: FastAPI) -> None:
+    """Check that of a node's copies shown, the page scrolls to the one under its first parents, not the first shown.
+
+    `m` is under `z`, and first by name, under `p`, which is under `z` after it.
+    """
+    edges = [(ex(child), SUB_CLASS, ex(parent)) for child, parent in (("m", "z"), ("p", "z"), ("m", "p"))]
+    stage = derived_stage(
+        [(ex(name), EntityType.CLASS) for name in "mpz"], names={ex(name): (name, None) for name in "mpz"}, edges=edges
+    )
+    with loaded(app, stage) as client:
+        page = fetch(client, show("m")).text
+    assert MARKED.findall(page) == ["t-0-0", "t-0-1-0"]
+    assert re.findall(r'id="([^"]+)"[^>]*><span id="shown">', page) == ["t-0-1-0"]
+
+
+def test_show_past_most_ancestors(nested: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that `show=` for a node too deep for its path to reach a root (`MAX_ANCESTORS`) shows the tree's start."""
+    monkeypatch.setattr(browl.hierarchy, "MAX_ANCESTORS", 1)
+    found = tree(nested, show("m515"))
+    assert found.items[0].text == "r000"
+    assert found.inputs == show("m515")
+    assert "true" not in {item.expanded for item in found.items}
+
+
 def test_show_past_first_pages(nested: TestClient) -> None:
     """Check that each list down to the node shows the page that holds the node on its path, here all three's second."""
     page = fetch(nested, show("m515")).text
@@ -1060,7 +1092,6 @@ def test_place_no_longer_there(nested: TestClient) -> None:
 def test_place_has_room_first(nested: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check that the lists down to the place are shown before others, cut to around it if they'd pass the limits."""
     monkeypatch.setattr(browl.trees, "MAX_SHOWN", 1_100)
-    monkeypatch.setattr(browl.trees, "MIN_PATH_ROWS", 10)
     params = [*opened("r001", "z", "r510", "k505"), ("place", "t-510-505-515")]
     assert tree(nested, params).item("m515").id == "t-510-505-515"
     monkeypatch.setattr(browl.trees, "MAX_SHOWN", 45)
@@ -1070,6 +1101,14 @@ def test_place_has_room_first(nested: TestClient, monkeypatch: pytest.MonkeyPatc
         assert len(shown) == 45  # 20 roots from r500 and z, 20 from k500 and 20 from m500, 15 of each
         assert found.item("m515").id == "t-510-505-515"
         assert found.inputs[-1][0] == "place"
+
+
+def test_place_read_bounded(nested: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that the lists down to a `place=` are followed only until `MAX_CHILDREN_READ`, whatever `open=` names."""
+    monkeypatch.setattr(browl.trees, "MAX_CHILDREN_READ", 2 * NESTED + 1)  # the roots and k000 on
+    found = tree(nested, [*opened("r510", "k505"), ("place", "t-510-505-515")])
+    assert found.inputs[:-1] == opened("r510")
+    assert (found.item("k505").id, found.item("k505").expanded) == ("t-510-505", "false")
 
 
 def test_show_bounded(nested: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

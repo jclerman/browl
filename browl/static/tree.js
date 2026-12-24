@@ -663,12 +663,13 @@
         followed = null;
       }
     });
-    // Back from a fragment's entry on this page: the page is as it was, but the entry's address may not be.
+    // Back from a fragment's entry on this page, or to one: the page is as it was, but the entry's address may not be.
     window.addEventListener("popstate", () => {
       written = null;
       if (history.state?.[PLACE]?.id) {
         restorePlace(history.state[PLACE]);
       }
+      keepPlace();
     });
   }
 

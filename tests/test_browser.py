@@ -8210,6 +8210,12 @@ def expect_tree_place(page: Page, item: str, expected: TreePlace) -> None:
     drawn(page)
     found: TreePlace = page.evaluate(TREE_PLACE, item)
     assert found["ids"] == expected["ids"]
+    expect_item_place(page, item, expected)
+
+
+def expect_item_place(page: Page, item: str, expected: TreePlace) -> None:
+    """Check that an item is at the same place in the window, whatever else is shown."""
+    found: TreePlace = page.evaluate(TREE_PLACE, item)
     assert (found["top"], found["left"]) == pytest.approx((expected["top"], expected["left"]), abs=1.5)
 
 
@@ -8356,11 +8362,9 @@ def test_sole_root_closed_in_address(page: Page, trees: LiveServer) -> None:
     expect(page).to_have_url(f"{trees.url}{PROPERTY_TREE}")
 
 
-@pytest.mark.parametrize("again", [False, True], ids=["as-browser-does", "loaded-again"])
-def test_tree_place_after_back(page: Page, trees: LiveServer, again: bool) -> None:
+def test_tree_place_after_back(page: Page, trees: LiveServer) -> None:
     """Check that going back to a tree page shows the same nodes at the same place, though it's loaded again."""
-    if again:
-        never_kept(page)
+    never_kept(page)
     page.goto(f"{trees.url}/_browl/tree/classes")
     for name in ("Top", "Right", "Big"):
         tree_toggle(page, name).click()
@@ -8374,9 +8378,103 @@ def test_tree_place_after_back(page: Page, trees: LiveServer, again: bool) -> No
     expect(page).to_have_url(f"{trees.url}/kid310")
     page.go_back()
     expect(item).to_be_in_viewport()
-    assert not (again and marked(page))
+    assert not marked(page)
     expect_tree_place(page, "t-1-0-310", shown)
     assert page.evaluate("history.length") == entries + 1
+
+
+def kept_id(page: Page) -> str | None:
+    """Return the element id of the item whose place the page's history entry has, if any."""
+    found: str | None = page.evaluate("history.state?.treePlace?.id")
+    return found
+
+
+def expect_place_followed(page: Page, before: str) -> None:
+    """Check that after a scroll away from the item kept before it, given its id, one in the window is kept."""
+    page_until(page, lambda: kept_id(page) not in (None, before), "the place scrolled to")
+    page.wait_for_function(PLACE_KEPT)
+    expect(page.locator(f"[id='{kept_id(page)}']")).to_be_in_viewport()
+
+
+def test_tree_place_of_followed_link(page: Page, trees: LiveServer) -> None:
+    """Check that the item whose link is followed is the one gone back to, not the one in the window's middle (S9).
+
+    It's the first of a page of children added in place, near the window's foot, so the middle is in the page before.
+    """
+    never_kept(page)
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
+    page.get_by_role("treeitem", name="Show the next 500").click()
+    item = tree_item(page, "Kid 0500")
+    expect(item).to_be_visible()
+    scroll_to(page, item, page.evaluate("innerHeight") - 60)
+    tree_place(page, "t-1-0-500")
+    assert kept_id(page) != "t-1-0-500"
+    assert "place" not in query_of(page.url)
+    item.click()
+    expect(page).to_have_url(f"{trees.url}/kid500")
+    page.go_back()
+    expect(item).to_be_in_viewport()
+    assert query_of(page.url)["place"] == ["t-1-0-500"]
+
+
+def test_tree_place_in_page_kept_in_memory(page: Page, trees: LiveServer) -> None:
+    """Check that in a page the browser kept as a link was followed, the place follows scrolling again (S9).
+
+    The tests' browsers keep none, so the link isn't followed, and the event that restores a page is dispatched.
+    """
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
+    page.evaluate("window.addEventListener('click', (event) => event.preventDefault())")
+    item = tree_item(page, "Kid 0010")
+    item.click()
+    page_until(page, lambda: kept_id(page) == "t-1-0-10", "the place of the link followed")
+    page.evaluate(PERSISTED)
+    scroll_to(page, tree_item(page, "Kid 0310"), 300)
+    expect_place_followed(page, "t-1-0-10")
+
+
+def test_tree_place_after_modified_click(page: Page, trees: LiveServer) -> None:
+    """Check that once a name is opened in a new tab, the place still follows scrolling."""
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
+    item = tree_item(page, "Kid 0010")
+    with page.context.expect_page() as opened:
+        item.click(modifiers=["ControlOrMeta"])
+    opened.value.close()
+    page_until(page, lambda: kept_id(page) == "t-1-0-10", "the place of the name clicked")
+    page.mouse.wheel(0, 2000)
+    expect(item).not_to_be_in_viewport()
+    expect_place_followed(page, "t-1-0-10")
+
+
+def test_tree_place_scrolled_while_loading(page: Page, places: LiveServer) -> None:
+    """Check that a reader who scrolls before a page has loaded isn't pulled back to the entity it shows."""
+    held: list[Route] = []
+    page.route("**/held.png", held.append)
+    page.add_init_script("""document.addEventListener("DOMContentLoaded", () => {
+        document.body.append(Object.assign(new Image(), {src: "/held.png"}));
+    });""")
+    page.goto(f"{places.url}/_browl/tree/classes?show={EX}/classes-k300#shown", wait_until="domcontentloaded")
+    item = page.locator(".tree-current")
+    expect(item).to_be_in_viewport()
+    page_until(page, lambda: bool(held), "the image to be asked for")
+    page.mouse.move(300, 300)
+    page.mouse.wheel(0, 2000)
+    expect(item).not_to_be_in_viewport()
+    page_until(page, lambda: page.evaluate(PLACE_KEPT), "the scroll to end")
+    left = page.evaluate("scrollY")
+    assert page.evaluate("document.readyState") == "interactive"
+    held[0].abort()
+    page.wait_for_load_state()
+    for _ in range(2):
+        drawn(page)
+    assert page.evaluate("scrollY") == left
+
+
+def test_tab_starts_at_shown_entity(page: Page, places: LiveServer) -> None:
+    """Check that Tab, from the control before a tree, goes to the entity the page shows."""
+    page.goto(f"{places.url}/_browl/tree/classes?show={EX}/classes-k300")
+    bars_switch(page).focus()
+    page.keyboard.press(tab_key(page))
+    expect(tree_item(page, "classes-k300")).to_be_focused()
 
 
 @pytest.mark.parametrize("bars", [False, True], ids=["counts", "bars"])
@@ -8429,6 +8527,28 @@ def test_tree_place_after_fragment(page: Page, trees: LiveServer) -> None:
     expect_tree_place(page, "t-1-0-310", shown)
 
 
+def test_tree_address_after_fragment(page: Page, trees: LiveServer) -> None:
+    """Check that back from a fragment of the page, the address names the nodes opened there, and keeps the place (C2).
+
+    The fragment names no element, so nothing scrolls, which would set the address too.
+    """
+    never_kept(page)
+    page.goto(f"{trees.url}/_browl/tree/classes?{TOP_AND_BIG}")
+    page.evaluate("location.hash = 'none'")
+    tree_toggle(page, "Left").click()
+    expect_open_in_address(page, ["Top", "Big", "Left"])
+    page.go_back()
+    page_until(page, lambda: "#" not in page.url, "the entry before the fragment's")
+    expect_open_in_address(page, ["Top", "Big", "Left"])
+    with page.expect_event("load"):  # before a scroll's place is kept, so it's the one stored for the entry
+        shown: TreePlace = page.evaluate(f"""() => {{
+            window.scrollBy({{top: 2000, behavior: "instant"}});
+            location.reload();
+            return ({TREE_PLACE})("t-1-0-80");
+        }}""")
+    expect_tree_place(page, "t-1-0-80", shown)
+
+
 @pytest.mark.parametrize("how", ["back", "reload"])
 def test_tree_place_in_added_page(page: Page, trees: LiveServer, how: str) -> None:
     """Check that a place in a page of children added in place is kept, though the pages before it aren't."""
@@ -8448,8 +8568,7 @@ def test_tree_place_in_added_page(page: Page, trees: LiveServer, how: str) -> No
     expect(item).to_be_in_viewport()
     assert query_of(page.url)["place"][0].startswith("t-1-0-")
     expect(tree_item(page, "Kid 0499")).to_have_count(0)
-    found = page.evaluate(TREE_PLACE, "t-1-0-700")
-    assert found["top"] == pytest.approx(shown["top"], abs=1.5)
+    expect_item_place(page, "t-1-0-700", shown)
     # Back at the first page, the address no longer needs a place.
     page.get_by_role("treeitem", name="Show the first 500").click()
     expect(tree_item(page, "Kid 0499")).to_be_visible()
@@ -8473,7 +8592,7 @@ def test_tree_place_in_nested_pages(page: Page, places: LiveServer) -> None:
     shown = tree_place(page, at)
     page.reload()
     expect(item).to_be_in_viewport()
-    assert page.evaluate(TREE_PLACE, at)["top"] == pytest.approx(shown["top"], abs=1.5)
+    expect_item_place(page, at, shown)
 
 
 @pytest.mark.parametrize(
@@ -8539,7 +8658,7 @@ def test_tree_address_bounded(page: Page, places: LiveServer) -> None:
     assert query_of(page.url)["open"][-1].endswith(f"{LONG_NODES - 1:03}")
     page.reload()
     expect(last).to_be_in_viewport()
-    assert page.evaluate(TREE_PLACE, at)["top"] == pytest.approx(shown["top"], abs=1.5)
+    expect_item_place(page, at, shown)
     assert page.locator('.tree [aria-expanded="true"]').count() == len(query_of(page.url)["open"])
 
 
