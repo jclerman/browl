@@ -2883,11 +2883,12 @@ too (P-38), and the JSON API's (P-33).
     members' sum, spelled out as "13 usages across 2 equivalent properties". A punned IRI's count is the IRI's, as its
     Usage tab's is.
   - **Off by default:** a tree page's "Usages" chip turns them on, there on their bars (Bars, below), and in the
-    hierarchy column, which has no control of its own, as text. They're always in the page, but the stylesheet hides
-    them, unless `browl.treeUsages` is "true", which `static/tree-usages.js` sets on `<html>` (`data-tree-usages`)
-    before the page is first drawn, on every page, as the hash-IRI script moves entity pages into others. A node's item
-    is described by its usage cell, which isn't itself hidden, only what's in it: an element that's hidden itself is
-    still read where another names it as its description.
+    hierarchy column, which has no control of its own, as text. The stylesheet hides them, unless `browl.treeUsages` is
+    "true", which `static/tree-usages.js` sets on `<html>` (`data-tree-usages`) before the page is first drawn, on every
+    page, as the hash-IRI script moves entity pages into others. A node's item is described by its usage cell, which
+    isn't itself hidden, only what's in it: an element that's hidden itself is still read where another names it as its
+    description. The server can't know the setting, so a page has the counts even while they're off, which is accepted:
+    at 4,810 rows, each with a count, they take it from 1.4 MB to 3.2 MB (56 to 191 KB gzipped).
   - **Data** (`browl.property_usages`): one read of the usage table for all of a page's or fragment's nodes, once
     they're chosen, by their members' first `entity.id`s, read from the derived database. On a stand-in with 500,000
     entities, the two reads took 0.5 ms for 300 properties (Uberon has 292 object properties), and 6 ms for 3,000. A
@@ -2898,9 +2899,9 @@ too (P-38), and the JSON API's (P-33).
     instead. While they're turned on, a note says "Usage counts are being prepared. Reload to see them.", directly under
     the "Bars" box, in the title's line, so it's in view wherever the page is scrolled when the chip is turned on, or
     below the tree's box in the hierarchy column; or if the build or the read failed, "Usage counts can't be shown just
-    now." The link is a reload, which keeps one's place, unlike a link to the same address; nothing polls. Nodes added
-    to such a tree once the counts are ready have theirs, but the stylesheet hides them until the page is reloaded, so
-    that rows with and without counts don't mix.
+    now." It's the chip's description too. The link is a reload, which keeps one's place, unlike a link to the same
+    address; nothing polls. Nodes added to such a tree once the counts are ready have theirs, but the stylesheet hides
+    them until the page is reloaded, so that rows with and without counts don't mix.
   - **Failed reads:** a ready table that can't be read is recorded as failed (`UsageTables.set_unreadable`), and logged
     once. Pages still try to read it, and the first that can marks it ready again, so it needs no restart, e.g. after a
     passing disk error. A damaged file stays failed until the next load; a restart builds it again only if it can't be
@@ -2914,8 +2915,7 @@ too (P-38), and the JSON API's (P-33).
   - **Chips:** checkboxes. One that's on is filled with its bars' color, and has a check mark; off, it has a small
     square of the color instead, as wide, so nothing moves, and the state doesn't depend on color. A class tree has only
     Descendants, a flat list of properties only Usages, and a tree with neither, such as a flat list of classes, no box.
-    Usages is there, and works, while the counts aren't ready, as its note shows only while it's on, and describes it;
-    the tree then has no column for them, and stays as it was.
+    While the counts aren't ready (Usage counts, above), Usages is there, and works, but the tree has no column for it.
   - **Columns:** each statistic has its own, the descendants' first, each on its own scale. Both on, they're narrower,
     at most `9rem` each (20% of a narrow window, but at least `5rem`), `0.75rem` apart. In a window under `30rem` wide,
     counts are nearer their bars' starts, so that five figures fit the narrowest column. Six may run up to 5px past it,
@@ -2962,8 +2962,8 @@ too (P-38), and the JSON API's (P-33).
   starts to fade before them to the window's right edge, so it scrolls just until the end of the longest row, with its
   number of children, is clear of them. If no row reaches that far, it doesn't scroll. The page's width follows from the
   rows shown and the bars' place, so it follows nodes opening and closing, rows loaded, and the handle.
-  - It's CSS alone, `position: sticky`: the body is as wide as the tree, what's pinned is as wide as the root element (a
-    size container, so `100cqw`, which leaves out the scrollbar), and each row's count on a bar sticks along a rail as
+  - It's CSS alone, `position: sticky`: the body is as wide as the tree, what's pinned is as wide as the root element
+    (a size container, so `100cqw`, which leaves out the scrollbar), and each row's count on a bar sticks along a rail as
     wide as the tree.
   - Each count that sticks slows scrolling, WebKit's most, so `static/tree-bars.js` marks the rows more than half a
     window out of view (`data-far`, from an `IntersectionObserver`), whose bars the stylesheet leaves out. Their rows'
@@ -3414,10 +3414,9 @@ page from the cache or renders and keeps it:
 - **Key.** The ready generation, and the latest job's too, as the home page leaves out a job's counts and imports while
   it isn't the ready generation's; where the page is served (`_TabUrls`: the path, or the fallback route's IRI, or the
   hash route's path and fragment) and whether it has the hash-IRI script and `noindex`; the tab shown, the page of a
-  paged tab shown, and whether it's a panel alone; for a property's whole page, whether the usage table is ready, being
-  prepared or failed, as this process knows it (`UsageTables.state`), since its hierarchy column has usage counts, or a
-  note that they aren't ready (2.9, Usage counts), so the page is cached during a long build and rendered afresh after
-  it; the frame's ontology link (`request.state.ontology_link`), as
+  paged tab shown, and whether it's a panel alone; for a property's whole page, the usage table's state
+  (`UsageTables.state`), which its usage counts depend on (2.9), so it's cached during a long build, and rendered afresh
+  after it; the frame's ontology link (`request.state.ontology_link`), as
   `PageFrame` reads it before the route reads the job state, so a load can become ready between the two; whether the
   user is signed in and their role, if any, the frame's only per-user parts (`pages.frame_role`, which `frame_context`
   uses too), which is simpler than adding the frame after the lookup; and the root path. Hash-IRI pages
@@ -3427,14 +3426,14 @@ page from the cache or renders and keeps it:
 - **Not kept:** any other status, redirects included; a page over 512 KiB, or a quarter of the byte limit if less
   (`max_page_bytes`), so one page can't evict many: the cache rejects it, and counts it (`LRUCache.maxentrybytes`); a
   page whose frame lacks the ontology's link, as `PageFrame` couldn't read it (`NO_LINK`), which is rare and passing;
-  and a page a part of which failed or will change: the code that shows a part as failed calls `page_cache.not_cached`,
-  which marks the page being rendered, through a context variable that its tasks and threads share. That's a panel whose
-  query or render failed, timed out or found no worker free, axioms or usages shown without their annotations because
-  those failed, a failed usage count, a Usage tab preparing or whose table's build failed, a property's page whose usage
-  counts' state isn't the key's, as they took too long to read, or the state changed meanwhile, an individual whose
-  types couldn't be read for its column, and a poll's page past the last, or a hash-IRI page's Individuals page past the
-  last, which show the first, as the key has the page asked for. A page that's too large to show (`MAX_AXIOMS` and the
-  like) is kept: it stays so until the next load.
+  and a page a part of which failed or will change: the code that shows a part as failed calls
+  `page_cache.not_cached`, which marks the page being rendered, through a context variable that its tasks and threads
+  share. That's a panel whose query or render failed, timed out or found no worker
+  free, axioms or usages shown without their annotations because those failed, a failed usage count, a Usage tab
+  preparing or whose table's build failed, a property's page whose usage counts took too long to read, or whose table's
+  state is no longer the key's, an individual whose types couldn't be read for its column, and a poll's page
+  past the last, or a hash-IRI page's Individuals page past the last, which show the first, as the key has the page
+  asked for. A page that's too large to show (`MAX_AXIOMS` and the like) is kept: it stays so until the next load.
 - **Search pages** aren't cached yet.
 - **Where it lives:** each app's own `LRUCache` (`browl.caches`), in `app.state.page_cache`: an `OrderedDict`, as no
   maintained package browl uses has an LRU with statistics, and `functools.lru_cache` can't serve here. uvicorn runs
