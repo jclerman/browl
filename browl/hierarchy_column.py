@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from fastapi import Request
 
-from browl.derived import TYPE_LABELS, Entity
+from browl.derived import PROPERTY_TYPES, TYPE_LABELS, Entity
 from browl.enums import EntityType
 from browl.fuseki import FusekiClient, SparqlError, filled_query
 from browl.hierarchy import (
@@ -28,7 +28,6 @@ from browl.hierarchy import (
 from browl.links import read_entity_links
 from browl.pages import TREES, TreePage, href, link_root, tree_href, tree_path
 from browl.precache.core import PREFIXES, sparql_file
-from browl.property_usages import PROPERTY_HIERARCHIES
 from browl.rdf import IRI
 from browl.trees import (
     COLUMN_IDS,
@@ -107,7 +106,7 @@ class ColumnTree:
     @property
     def counts_usages(self) -> bool:
         """Return whether its nodes show usage counts: a property tree's do."""
-        return self.tree.hierarchy in PROPERTY_HIERARCHIES
+        return self.tree.hierarchy in PROPERTY_TYPES
 
 
 def counted_nodes(column: Sequence[ColumnTree]) -> list[int]:

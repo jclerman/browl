@@ -22,9 +22,6 @@ from browl.usage_tables import TableNotReadyError, TableState, UsageTables
 
 logger = logging.getLogger(__name__)
 
-PROPERTY_HIERARCHIES = frozenset({EntityType.OBJECT_PROPERTY, EntityType.DATA_PROPERTY, EntityType.ANNOTATION_PROPERTY})
-"""The hierarchies whose trees show usage counts."""
-
 READ_TIMEOUT_S = 1.0
 """The longest a page waits for its counts, which take milliseconds; past it, e.g. if the disk is stuck, it has none."""
 

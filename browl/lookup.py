@@ -27,7 +27,16 @@ from starlette.routing import Match
 from starlette.types import Scope
 
 from browl.admin import REASONER_LABELS
-from browl.derived import TYPE_LABELS, Entity, Meta, entities_at, entities_with_iri, is_hash_prefix, read_meta
+from browl.derived import (
+    PROPERTY_TYPES,
+    TYPE_LABELS,
+    Entity,
+    Meta,
+    entities_at,
+    entities_with_iri,
+    is_hash_prefix,
+    read_meta,
+)
 from browl.entity_rdf import entity_alternates, entity_rdf, is_ontology, ontology_alternates, ontology_redirect
 from browl.enums import EntityType
 from browl.fuseki import SparqlError, SparqlTimeoutError
@@ -57,7 +66,7 @@ from browl.pages import (
     tree_href,
 )
 from browl.precache.core import logged_iri
-from browl.property_usages import PROPERTY_HIERARCHIES, read_property_usages, table_state
+from browl.property_usages import read_property_usages, table_state
 from browl.rdf import IRI, RDFSyntaxError
 from browl.rdf_formats import Alternate, link_header, negotiate
 from browl.tabs import (
@@ -354,7 +363,7 @@ async def _page(
     shown_page = (page or 1) if tab is not None and tab.slug == query.tab and tab.slug in PAGED_TABS else None
     # Whether a property's page's column has usage counts, so once their table is ready, the page is rendered afresh.
     usages_state = None
-    if not query.panel and any(entity.type in PROPERTY_HIERARCHIES for entity in found.entities):
+    if not query.panel and any(entity.type in PROPERTY_TYPES for entity in found.entities):
         usages_state = table_state(request, state)
     key = (
         state.ready_generation,

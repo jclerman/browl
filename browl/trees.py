@@ -11,6 +11,7 @@ from functools import partial
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
+from browl.derived import PROPERTY_TYPES
 from browl.enums import EntityType
 from browl.hierarchy import (
     CHILD_PAGE,
@@ -42,7 +43,7 @@ from browl.pages import (
     templates,
     tree_path,
 )
-from browl.property_usages import PROPERTY_HIERARCHIES, read_property_usages
+from browl.property_usages import read_property_usages
 from browl.tabs import with_query
 
 TREE_PAGES = {tree.slug: tree for tree in TREES}
@@ -978,7 +979,7 @@ async def tree_page(request: Request, slug: str) -> Response:
         return not_found(request)
     shown, builder, most, counted = built
     usages = None
-    if hierarchy in PROPERTY_HIERARCHIES:
+    if hierarchy in PROPERTY_TYPES:
         most_in = hierarchy if query.at is None else None  # a fragment's bars are on its tree's scale
         usages = await read_property_usages(request, state, counted, most_in)
     # Rendered in the thread pool, as a page of `MAX_SHOWN` nodes takes about 100 ms.
