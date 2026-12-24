@@ -441,15 +441,14 @@ def _extended(start: int, end: int, index: int, total: int) -> tuple[int, int]:
         >>> _extended(675, 725, 1249, 1250), _extended(675, 725, 0, 1250)
         ((775, 475), (0, 475))
     """
-    most = CHILD_PAGE // CUT_PAGE
     if index >= end:
         steps = (index - end) // CUT_PAGE + 1
         last = min(total, end + steps * CUT_PAGE)
-        first = start if last - start <= CHILD_PAGE else end + max(0, steps - most) * CUT_PAGE
+        first = start if last - start <= CHILD_PAGE else end + steps * CUT_PAGE - CHILD_PAGE
     elif index < start:
         steps = (start - index - 1) // CUT_PAGE + 1
         first = max(0, start - steps * CUT_PAGE)
-        last = end if end - first <= CHILD_PAGE else start - max(0, steps - most) * CUT_PAGE
+        last = end if end - first <= CHILD_PAGE else start - steps * CUT_PAGE + CHILD_PAGE
     else:
         first, last = start, end
     return first, last - first

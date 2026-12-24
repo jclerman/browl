@@ -133,15 +133,14 @@ Show the {{ end_word if at_end else word }} {{ "{:,}".format(count) }}
 {%- endmacro %}
 
 {# A page of nodes, with controls for the pages before and after it, also tree items, so the keyboard reaches them.
-   With htmx, the next page is added in place, and in the hierarchy column, the one before. There,
-   the page's entity's first parent's children end with a link that shows its siblings, with htmx in their place. #}
+   With htmx, they add their pages in place. In the hierarchy column, the page's entity's first parent's children end
+   with a link that shows its siblings, with htmx in their place. #}
 {% macro tree_items(list) -%}
 {%- set page = list.page -%}
 {%- if list.previous is not none %}
 {%- set start = page.offset - list.previous_count %}
 <li role="none" class="tree-paging">{{ control(list.previous) }} role="treeitem"
-  {%- if list.previous_load is not none %} hx-get="{{ list.previous_load }}" hx-target="closest li" hx-swap="outerHTML"
-  hx-sync="this:drop"{% endif %}>
+  hx-get="{{ list.previous_load }}" hx-target="closest li" hx-swap="outerHTML" hx-sync="this:drop">
   {{- paging_label("previous", "first", start, list.previous_count, page.total, start == 0) }}{{ control_end(list.previous) }}</li>
 {%- endif %}
 {%- for shown in list.nodes %}
@@ -149,8 +148,7 @@ Show the {{ end_word if at_end else word }} {{ "{:,}".format(count) }}
 {%- endfor %}
 {%- if list.more is not none %}
 <li role="none" class="tree-paging">{{ control(list.more) }} role="treeitem"
-  {%- if list.more_load is not none %} hx-get="{{ list.more_load }}" hx-target="closest li" hx-swap="outerHTML"
-  hx-sync="this:drop"{% endif %}>
+  hx-get="{{ list.more_load }}" hx-target="closest li" hx-swap="outerHTML" hx-sync="this:drop">
   {{- paging_label("next", "remaining", page.end, list.next_count, page.total, page.end + list.next_count == page.total) }}{{ control_end(list.more) }}</li>
 {%- endif %}
 {%- if list.siblings is not none %}

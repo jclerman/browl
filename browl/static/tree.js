@@ -413,8 +413,8 @@
   const encoded = (params) => new URLSearchParams(params).toString();
   const isShown = (item) => item && !item.closest("[hidden]");
 
-  // The address's `place=`s that the page needs, as it was loaded, and what marks the lis added by paging controls since,
-  // which it wouldn't show if it were loaded again. A list opened since is as it would be then.
+  // The address's `place=`s that the page needs, as it was loaded, and what marks the lis that paging controls added
+  // since, which it wouldn't show if it were loaded again. A list opened since is as it would be then.
   const loadedPlaces = JSON.parse(pageTree?.dataset.places ?? "[]");
   const ADDED = "data-added";
   let written = null; // the query for the page as it was when its address was last set; null if unknown
