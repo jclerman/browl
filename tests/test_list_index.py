@@ -9,7 +9,7 @@ import pytest
 
 from browl.derived import SCHEMA
 from browl.enums import EntityKind
-from browl.list_index import facets, index_name, match
+from browl.list_index import facets, index_name, match, term_count
 from browl.names import normalize, word_starts
 
 NAMES = [
@@ -28,7 +28,7 @@ def index() -> Iterator[sqlite3.Connection]:
         connection.executescript(SCHEMA)
         connection.executemany(
             "INSERT INTO list_index (rowid, facet, name) VALUES (?, ?, ?)",
-            [(n, facets([EntityKind.CLASS], n % 2 == 1), index_name(name)) for n, name in enumerate(NAMES)],
+            [(n, facets([EntityKind.CLASS], n % 2 == 1), index_name(name).text) for n, name in enumerate(NAMES)],
         )
         yield connection
 
@@ -50,6 +50,7 @@ def test_match(index: sqlite3.Connection) -> None:
         query = match([EntityKind.CLASS], None, text)
         found = [n for (n,) in index.execute("SELECT rowid FROM list_index WHERE list_index MATCH ?", (query,))]
         assert found == [n for n, name in enumerate(normalized) if matches(name, text)], repr(text)
+        assert all(term_count(text) <= index_name(NAMES[n]).terms for n in found), repr(text)
 
 
 def test_match_facets(index: sqlite3.Connection) -> None:

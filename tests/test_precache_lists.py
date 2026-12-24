@@ -77,4 +77,5 @@ async def test_lists_on_real_fuseki(fuseki_url: str, data_dir: Path) -> None:
             ("Datatype", 0, 1),
             ("Datatype", 1, 1),
         ]
+        assert connection.execute("SELECT * FROM list_field").fetchall() == [("name", 3)]  # "age in years"
         assert connection.execute("SELECT count(*) FROM entity WHERE type = 'datatype'").fetchone() == (0,)

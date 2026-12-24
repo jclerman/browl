@@ -49,7 +49,7 @@ from browl.api_models import EntityType as ApiEntityType
 from browl.api_models import MatchedBy as ApiMatchedBy
 from browl.api_tokens import LAST_USED_STEP, MAX_TOKENS, TOKEN_PREFIX, TokenStore, digest, is_token, new_token
 from browl.database_file import DatabaseFile
-from browl.entity_lists import match_count
+from browl.entity_lists import EntityList, match_count
 from browl.enums import EntityKind, EntityType, JobStage, RenderPanel, Role, SearchMatchedBy, TokenType
 from browl.hierarchy_column import IndividualTypes
 from browl.jobs import STATE_DB, JobState
@@ -1639,6 +1639,32 @@ def test_list_total_counted_once(app: FastAPI, lists: TestClient) -> None:
     lists.call(app.state.jobs.start)
     lists.call(app.state.jobs.wait)
     assert get(lists, "entities", q="h")["total"] == 1
+
+
+def test_list_too_many_words(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that text with more words than any name isn't searched for, and that a page of nothing isn't read."""
+    searched: list[str] = []
+
+    def count(file: DatabaseFile, listed: EntityList) -> int:
+        assert listed.text is not None
+        searched.append(listed.text)
+        return match_count(file, listed)
+
+    monkeypatch.setattr(browl.entity_lists, "match_count", count)
+    longest = "sp. sp. sp-a"  # four words
+    named: dict[str, tuple[str | None, str | None]] = {ex("a"): (longest, None), ex("b"): ("sp.", None)}
+    with TestClient(app) as client:
+        app.state.jobs.register(JobStage.PRE_CACHING, derived_stage([(iri, CLASS) for iri in named], names=named))
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
+        assert names(get(client, "classes", q=longest)["items"]) == [longest]
+        monkeypatch.setattr(browl.entity_lists, "_PAGE", "not SQL")
+        assert get(client, "classes", q="sp. sp. sp. sp.")["total"] == 0
+        assert searched == [longest, "sp. sp. sp. sp."]
+        page = get(client, "classes", q="sp. " * 5)
+        assert (page["total"], page["total_exact"], page["items"]) == (0, True, [])
+        assert "past the last" in error(client, "classes", 404, q="sp. " * 5, page=2)
+        assert len(searched) == 2
 
 
 def test_list_total_deleted_file(lists: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

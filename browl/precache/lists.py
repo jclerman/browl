@@ -1,4 +1,4 @@
-"""The entity lists' pre-caching hook (P-60): `list_item`, `list_index` and `list_count`, every IRI in name order."""
+"""The entity lists' pre-caching hook (P-60): every IRI in name order, indexed and counted."""
 
 import itertools
 import logging
@@ -35,13 +35,14 @@ async def lists(context: PreCacheContext) -> None:
 
 
 def fill_lists(connection: sqlite3.Connection) -> None:
-    """Fill `list_item`, `list_index` and `list_count` from `entity` and `datatype`, once they're named.
+    """Fill `list_item`, `list_index`, `list_count` and `list_field` from `entity` and `datatype`, once they're named.
 
     IRIs are numbered from 1 by sort name (`browl.names.sort_name`), then IRI. The index is merged into one segment, so
     a query reads each term's rows from one place.
     """
     connection.create_function("sort_name", 2, sort_name, deterministic=True)
     counts: Counter[tuple[tuple[EntityKind, ...], bool]] = Counter()
+    max_terms = 0
     rows = enumerate(connection.execute(_LISTED), start=1)
     for batch in itertools.batched(rows, BATCH_ROWS):
         items, indexed = [], []
@@ -49,7 +50,9 @@ def fill_lists(connection: sqlite3.Connection) -> None:
             kinds = _kinds(types, datatype is not None)
             counts[kinds, bool(deprecated)] += 1
             items.append((position, entity, datatype))
-            indexed.append((position, facets(kinds, bool(deprecated)), index_name(name or iri)))
+            text, terms = index_name(name or iri)
+            max_terms = max(max_terms, terms)
+            indexed.append((position, facets(kinds, bool(deprecated)), text))
         connection.executemany("INSERT INTO list_item VALUES (?, ?, ?)", items)
         connection.executemany("INSERT INTO list_index (rowid, facet, name) VALUES (?, ?, ?)", indexed)
     connection.execute("INSERT INTO list_index (list_index) VALUES ('optimize')")
@@ -57,6 +60,7 @@ def fill_lists(connection: sqlite3.Connection) -> None:
         "INSERT INTO list_count VALUES (?, ?, ?)",
         sorted((" ".join(kinds), deprecated, count) for (kinds, deprecated), count in counts.items()),
     )
+    connection.execute("INSERT INTO list_field VALUES ('name', ?)", (max_terms,))
     logger.info("Listed %d entities", counts.total())
 
 

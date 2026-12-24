@@ -18,7 +18,7 @@ from browl.database_file import DatabaseFile
 from browl.enums import EntityKind, EntityType, kind_of
 from browl.individuals import FirstTypes, read_first_types
 from browl.links import EntityLink, read_entity_links, shown_name
-from browl.list_index import match
+from browl.list_index import match, term_count
 from browl.pager import PageNotFoundError, page_count
 from browl.pages import MAX_NAME_CHARS, name_sql
 from browl.rdf import IRI
@@ -147,6 +147,8 @@ def read_list_page(
     total = list_total(connection, listed)
     if page > page_count(total, page_size):
         raise PageNotFoundError(page)
+    if total == 0:
+        return ListPage([], {}, 0)
     found = map(_Row._make, connection.execute(_PAGE, (listed.query, page_size, (page - 1) * page_size)))
     shown = [list(rows) for _, rows in groupby(found, key=attrgetter("position"))]
     individuals = {row.iri: row.id for rows in shown for row in rows if row.type == EntityType.NAMED_INDIVIDUAL}
@@ -173,8 +175,15 @@ def read_list_page(
 
 
 def list_total(connection: sqlite3.Connection, listed: EntityList) -> int:
-    """Return how many entities a list has: from `list_count`, or with text, by counting its matches once per load."""
+    """Return how many entities a list has: from `list_count`, or with text, by counting its matches once per load.
+
+    Text with more terms than any name has can't match, so it isn't searched for: a search reads the rows of each of its
+    terms, so many common words would take seconds.
+    """
     if listed.text is not None:
+        (max_terms,) = connection.execute("SELECT max_terms FROM list_field WHERE field = 'name'").fetchone()
+        if term_count(listed.text) > max_terms:
+            return 0
         try:
             file = DatabaseFile.of(connection)
         except FileNotFoundError:  # an older load's, deleted since the request opened it

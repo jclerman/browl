@@ -427,6 +427,56 @@
       "def": "CREATE TABLE list_count (\n    kinds TEXT NOT NULL,\n    deprecated INTEGER NOT NULL,\n    count INTEGER NOT NULL,\n    PRIMARY KEY (kinds, deprecated)\n) WITHOUT ROWID"
     },
     {
+      "name": "list_field",
+      "type": "table",
+      "comment": "What a list's text is searched for in, and the most terms it has in any listed entity: text with more can't match, so it isn't searched for (browl.entity_lists.list_total).",
+      "columns": [
+        {
+          "name": "field",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "The field, a column of list_index: name, so far the only one."
+        },
+        {
+          "name": "max_terms",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "The most terms (browl.list_index.index_name) in any one's; 0 if nothing is listed."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "sqlite_autoindex_list_field_1",
+          "def": "PRIMARY KEY (field)",
+          "table": "list_field",
+          "columns": [
+            "field"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "field",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (field)",
+          "table": "list_field",
+          "columns": [
+            "field"
+          ]
+        },
+        {
+          "name": "sqlite_autoindex_list_field_1",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (field)",
+          "table": "list_field",
+          "columns": [
+            "field"
+          ]
+        }
+      ],
+      "def": "CREATE TABLE list_field (\n    field TEXT PRIMARY KEY,\n    max_terms INTEGER NOT NULL\n) WITHOUT ROWID"
+    },
+    {
       "name": "member",
       "type": "table",
       "comment": "Each class's direct members, the named individuals with an rdf:type triple naming it (asserted, or inferred where a reasoner ran), numbered from 0 by case-folded display name, then IRI, for its Individuals tab; and every named individual, numbered alike, under the stand-in class 0 (browl.derived.ALL_INDIVIDUALS), for the list of them all. A class's count is its last position plus one. Stored in primary key order.",

@@ -281,6 +281,13 @@ comments:
       kinds: "The types (browl.enums.EntityKind), separated by spaces, e.g. Class NamedIndividual for a punned IRI."
       deprecated: 1 for the deprecated IRIs, 0 for the others.
       count: How many IRIs have exactly these types.
+  - table: list_field
+    tableComment: >-
+      What a list's text is searched for in, and the most terms it has in any listed entity: text with more can't match,
+      so it isn't searched for (browl.entity_lists.list_total).
+    columnComments:
+      field: "The field, a column of list_index: name, so far the only one."
+      max_terms: The most terms (browl.list_index.index_name) in any one's; 0 if nothing is listed.
   - table: member
     tableComment: >-
       Each class's direct members, the named individuals with an rdf:type triple naming it (asserted, or inferred

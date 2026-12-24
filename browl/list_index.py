@@ -8,6 +8,7 @@ that reads it (`browl.entity_lists`) share this module, so they can't disagree.
 
 from collections.abc import Collection, Iterable
 from itertools import pairwise, product
+from typing import NamedTuple
 
 from browl.derived import LIST_SEPARATOR
 from browl.enums import EntityKind
@@ -25,14 +26,27 @@ def facets(kinds: Iterable[EntityKind], deprecated: bool) -> str:
     return LIST_SEPARATOR.join(_FACETS[kind, deprecated] for kind in kinds)
 
 
-def index_name(name: str) -> str:
-    """Return a name as `list_index.name` holds it: normalized as search does, a term for each word (`_terms`).
+class IndexedName(NamedTuple):
+    """A name as `list_index.name` holds it, and how many terms it has."""
+
+    text: str
+    terms: int
+
+
+def index_name(name: str) -> IndexedName:
+    """Return a name as it's indexed: normalized as search does, a term for each word (`_terms`).
 
     Examples:
         >>> index_name("T-cell Réceptor")
-        't-Xcell Xreceptor'
+        IndexedName(text='t-Xcell Xreceptor', terms=3)
     """
-    return LIST_SEPARATOR.join(_terms(normalize(name)))
+    terms = _terms(normalize(name))
+    return IndexedName(LIST_SEPARATOR.join(terms), len(terms))
+
+
+def term_count(text: str) -> int:
+    """Return how many terms a query's text, normalized, has; only a name with at least as many can match it."""
+    return len(_terms(text))
 
 
 def match(kinds: Collection[EntityKind], deprecated: bool | None, text: str | None) -> str:

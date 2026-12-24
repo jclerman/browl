@@ -158,7 +158,7 @@ MAX_LIST_PAGE = 1_000
 """The largest `page_size` of a page of entities."""
 
 MAX_LIST_QUERY_CHARS = 200
-"""The longest `q` of a list of entities: the index reads each of its words' entities."""
+"""The longest `q` of a list of entities. What limits a search's cost is its words (`browl.entity_lists.list_total`)."""
 
 MAX_NODE_EQUIVALENTS = 100
 """The most other members of its equivalence group a hierarchy node lists; it counts them all."""

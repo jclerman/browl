@@ -102,6 +102,10 @@ CREATE TABLE list_count (
     count INTEGER NOT NULL,
     PRIMARY KEY (kinds, deprecated)
 ) WITHOUT ROWID;
+CREATE TABLE list_field (
+    field TEXT PRIMARY KEY,
+    max_terms INTEGER NOT NULL
+) WITHOUT ROWID;
 CREATE TABLE member (
     class INTEGER NOT NULL,
     position INTEGER NOT NULL,

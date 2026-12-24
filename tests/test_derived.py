@@ -77,6 +77,7 @@ COLUMNS = {
         ("deprecated", "INTEGER", 1, 0),
     ],
     "list_count": [("kinds", "TEXT", 1, 1), ("deprecated", "INTEGER", 1, 2), ("count", "INTEGER", 1, 0)],
+    "list_field": [("field", "TEXT", 1, 1), ("max_terms", "INTEGER", 1, 0)],
     "list_index": [("facet", "", 0, 0), ("name", "", 0, 0)],
     "list_item": [("position", "INTEGER", 0, 1), ("entity", "INTEGER", 0, 0), ("datatype", "INTEGER", 0, 0)],
     "member": [
