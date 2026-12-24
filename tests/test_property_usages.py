@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import re
+import sqlite3
 from collections.abc import Callable, Iterator
 
 import pytest
@@ -12,9 +13,14 @@ import browl.lookup
 import browl.property_usages
 import browl.trees
 import browl.usage_tables
-from browl.enums import EntityType
-from browl.property_usages import PropertyUsages
-from browl.usage_tables import table_path
+from browl.database_file import DatabaseFile
+from browl.derived import PROPERTY_TYPES
+from browl.enums import EntityType, JobStage
+from browl.jobs import JobLock
+from browl.precache.core import DerivedWriter
+from browl.precache.usage_table import DERIVED
+from browl.property_usages import NodeUsages, PropertyUsages
+from browl.usage_tables import most_usages, table_path
 from tests.helpers import TestClient, derived_stage, make_app, write_usage_counts
 from tests.test_hierarchy_column import Column
 from tests.test_trees import SUB_CLASS, SUB_PROPERTY, ex, fetch, loaded
@@ -152,6 +158,153 @@ def test_most_beyond_shown(counted: TestClient) -> None:
     page = fetch(counted, [("closed", ex("part"))], OBJECTS).text
     assert usages(page) == {"part": ("9 uses", "9 usages")}
     assert "--most-usages: 14" in page
+
+
+@pytest.mark.parametrize(
+    ("counts", "most"),
+    [
+        (COUNTS, {EntityType.OBJECT_PROPERTY: 21_422, EntityType.DATA_PROPERTY: 2, EntityType.ANNOTATION_PROPERTY: 40}),
+        ({"leaf": (20, 9), "same1": (10, 2), "same2": (5, 0), "Top": (900, 0)}, {EntityType.OBJECT_PROPERTY: 13}),
+        ({"axioms": (3, 3), "pun": (2, 0)}, {EntityType.OBJECT_PROPERTY: 2}),
+        ({"axioms": (3, 3)}, {}),
+    ],
+    ids=["each hierarchy", "group", "pun", "only property axioms"],
+)
+def test_most_usages(client: TestClient, counts: dict[str, tuple[int, int]], most: dict[EntityType, int]) -> None:
+    """Check each hierarchy's largest count: a group's is its sum, property axioms aren't in it, and 0 if it has none.
+
+    It's the most that reading every node's gives.
+    """
+    write_usage_counts(client.app, {ex(name): each for name, each in counts.items()})
+    start(client)
+    tables, generation = client.app.state.usage_tables, client.app.state.jobs.state.ready_generation
+    for hierarchy in PROPERTY_TYPES:
+        found = tables.most_usages(generation, hierarchy)
+        assert found == most.get(hierarchy, 0), hierarchy
+
+        def every(connection: sqlite3.Connection, hierarchy: EntityType = hierarchy) -> dict[int, list[int]]:
+            query = "SELECT json_group_array(node) FROM counts WHERE hierarchy = ?"
+            nodes = connection.execute(query, (hierarchy,)).fetchone()[0]
+            return browl.property_usages._read_members(connection, nodes)
+
+        members = client.call(client.app.state.derived.read, generation, every)
+
+        def read(connection: sqlite3.Connection, members: dict[int, list[int]] = members) -> dict[int, NodeUsages]:
+            return browl.property_usages._read_nodes(connection, members)
+
+        nodes = client.call(tables.read, generation, read)
+        assert found == max((node.count for node in nodes.values()), default=0)
+
+
+def test_most_usages_empty() -> None:
+    """Check that a hierarchy with no nodes has 0 as its largest count."""
+    with loaded(make_app(), derived_stage([(ex("Top"), EntityType.CLASS)], ex("onto"))) as client:
+        write_usage_counts(client.app, {ex("Top"): (9, 0)})
+        start(client)
+        assert client.app.state.usage_tables.most_usages(1, EntityType.OBJECT_PROPERTY) == 0
+
+
+def fill(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Build the table here."""
+
+    async def one_count(sparql: object, dataset: str, graphs: object, db: DerivedWriter, *_: object) -> None:
+        await db.run(
+            lambda connection: connection.execute(
+                "INSERT INTO usage_count (entity, listed, count, property_axioms, subjects)"
+                f" SELECT min(id), 9, 9, 0, 9 FROM {DERIVED}.entity WHERE iri = ?",
+                (ex("part"),),
+            )
+        )
+
+    monkeypatch.setattr(browl.usage_tables, "fill_usage_table", one_count)
+    start(client)
+
+
+def find_built(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Find the table built, as at startup."""
+    write_usage_counts(client.app, {ex("part"): (9, 0)})
+    start(client)
+
+
+def wait_for_other(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Have another worker build the table while this one waits to."""
+    monkeypatch.setattr(browl.usage_tables, "LOCK_RETRY_S", 0.01)
+    tables = client.app.state.usage_tables
+    (tables.data_dir / "usages").mkdir()
+    other = JobLock(tables.data_dir / "usages" / "build.lock")
+    assert other.acquire()
+    client.call(tables.start, client.app.state.jobs.state.ready_generation, ())
+    write_usage_counts(client.app, {ex("part"): (9, 0)})
+    other.release()
+    client.call(tables.wait)
+
+
+@pytest.mark.parametrize("get_ready", [fill, find_built, wait_for_other])
+def test_warmed_up(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    get_ready: Callable[[TestClient, pytest.MonkeyPatch], None],
+) -> None:
+    """Check that each hierarchy's largest count is worked out before the table is ready, so no page queries for it."""
+    tables, generation = client.app.state.usage_tables, client.app.state.jobs.state.ready_generation
+    states = []
+    connect = DatabaseFile.connect
+
+    def recorded(file: DatabaseFile) -> sqlite3.Connection:
+        states.append(tables.state(generation))
+        return connect(file)
+
+    monkeypatch.setattr(DatabaseFile, "connect", recorded)
+    get_ready(client, monkeypatch)
+    assert tables.state(generation) == "ready"
+    assert states == ["preparing"] * 3
+    misses = most_usages.cache_info().misses
+    for path in (OBJECTS, DATA, NOTES, OBJECTS):
+        page = client.get(path).text
+        assert notes(page) == []
+        assert f"--most-usages: {9 if path == OBJECTS else 0}" in page
+    assert most_usages.cache_info().misses == misses
+    assert len(states) == 3
+
+
+def test_warm_up_failure(client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """Check that a failed warm-up is logged, leaves the table ready, and isn't cached: a page works out the count."""
+    write_usage_counts(client.app, {ex("part"): (9, 0)})
+    with monkeypatch.context() as broken:
+        broken.setattr(browl.usage_tables, "_MOST_USAGES", "SELECT * FROM missing WHERE hierarchy = ?")
+        start(client)
+    assert "Couldn't work out the most usages" in caplog.text
+    assert client.app.state.usage_tables.state(client.app.state.jobs.state.ready_generation) == "ready"
+    page = client.get(OBJECTS).text
+    assert notes(page) == []
+    assert "--most-usages: 9" in page
+
+
+def test_most_after_new_load(counted: TestClient) -> None:
+    """Check that a new load's largest count is its own table's."""
+    assert "--most-usages: 21422" in counted.get(OBJECTS).text
+    counted.app.state.jobs.register(JobStage.PRE_CACHING, stage())
+    counted.call(counted.app.state.jobs.start)
+    counted.call(counted.app.state.jobs.wait)
+    assert notes(counted.get(OBJECTS).text) == [PREPARING]
+    write_usage_counts(counted.app, {ex("part"): (9, 0)})
+    start(counted)
+    assert "--most-usages: 9" in counted.get(OBJECTS).text
+
+
+def test_only_shown_read(counted: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a tree page reads the counts of the nodes it shows, and no others."""
+    read = []
+    nodes = browl.property_usages._read_nodes
+
+    def recorded(connection: sqlite3.Connection, members: dict[int, list[int]]) -> dict[int, NodeUsages]:
+        read.append(len(members))
+        return nodes(connection, members)
+
+    monkeypatch.setattr(browl.property_usages, "_read_nodes", recorded)
+    assert "--most-usages: 21422" in fetch(counted, [("closed", ex("part"))], OBJECTS).text
+    counted.get(OBJECTS)
+    assert read == [1, len(SHOWN)]
 
 
 def test_flat_lists(counted: TestClient) -> None:

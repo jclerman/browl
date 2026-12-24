@@ -64,15 +64,13 @@ class PropertyUsages:
     Attributes:
         state: Whether they could be read, or if not, why; `failed` for any failure.
         nodes: Each node's usages, by its representative's `entity.id`; one with none to show is left out.
+        most: The largest count of any node in the hierarchy asked about, shown or not; 0 if none has any, or none was
+            asked about.
     """
 
     state: TableState
     nodes: Mapping[int, NodeUsages] = field(default_factory=dict)
-
-    @property
-    def most(self) -> int:
-        """Return the largest count of any of the nodes; 0 if none has any."""
-        return max((node.count for node in self.nodes.values()), default=0)
+    most: int = 0
 
 
 def table_state(request: Request, state: JobState) -> TableState:
@@ -81,7 +79,9 @@ def table_state(request: Request, state: JobState) -> TableState:
     return tables.state(ready_generation(state))
 
 
-async def read_property_usages(request: Request, state: JobState, nodes: Iterable[int]) -> PropertyUsages:
+async def read_property_usages(
+    request: Request, state: JobState, nodes: Iterable[int], most_in: EntityType | None = None
+) -> PropertyUsages:
     """Return some property nodes' usage counts, from the usage table of the job state's ready generation.
 
     Any failure but a table that isn't ready is logged.
@@ -90,6 +90,7 @@ async def read_property_usages(request: Request, state: JobState, nodes: Iterabl
         request: The request.
         state: The job state the nodes were read with.
         nodes: The nodes, by their representatives' `entity.id`s, of any property hierarchies.
+        most_in: The property hierarchy whose largest count to return too (`PropertyUsages.most`); None for none.
     """
     wanted = json.dumps(list(nodes))
     known: TableState = "failed"
@@ -98,7 +99,13 @@ async def read_property_usages(request: Request, state: JobState, nodes: Iterabl
         async with asyncio.timeout(READ_TIMEOUT_S):
             members = await read_derived(request, lambda connection: _read_members(connection, wanted), state)
             tables: UsageTables = request.app.state.usage_tables
-            found = await tables.read(ready_generation(state), lambda connection: _read_nodes(connection, members))
+            generation = ready_generation(state)
+
+            def read(connection: sqlite3.Connection) -> tuple[dict[int, NodeUsages], int]:
+                most = 0 if most_in is None else tables.most_usages(generation, most_in)
+                return _read_nodes(connection, members), most
+
+            found, most = await tables.read(generation, read)
     except TableNotReadyError:
         if known != "ready":
             return PropertyUsages(known)
@@ -107,7 +114,7 @@ async def read_property_usages(request: Request, state: JobState, nodes: Iterabl
     except Exception:  # whatever it is, the page shows all but the counts
         logger.exception("Couldn't read the property trees' usage counts")
         return PropertyUsages("failed")
-    return PropertyUsages("ready", found)
+    return PropertyUsages("ready", found, most)
 
 
 def _read_members(connection: sqlite3.Connection, nodes: str) -> dict[int, list[int]]:

@@ -19,7 +19,6 @@ from browl.hierarchy import (
     child_index,
     count_children,
     count_roots,
-    every_node,
     first_path,
     most_descendants,
     node_ids,
@@ -964,9 +963,8 @@ async def tree_page(request: Request, slug: str) -> Response:
         if query.at is None:
             # The most is the page's alone: a fragment's nodes go in its tree.
             most = most_descendants(connection, hierarchy)
-            # Every property's usages are read, not just those shown, for the most in the hierarchy (`PropertyUsages`).
-            counted = every_node(connection, hierarchy) if hierarchy in PROPERTY_HIERARCHIES else []
-            return builder.page(query.places), builder, most, counted
+            page = builder.page(query.places)
+            return page, builder, most, [each.node.id for each in shown_nodes(page)]
         parent = None if node is None else read_node(connection, hierarchy, node, prefix, link_root(request.scope))
         if query.offset or query.before:  # checked before any page is read
             total = builder.total(parent)
@@ -979,7 +977,10 @@ async def tree_page(request: Request, slug: str) -> Response:
     if built is None:
         return not_found(request)
     shown, builder, most, counted = built
-    usages = await read_property_usages(request, state, counted) if hierarchy in PROPERTY_HIERARCHIES else None
+    usages = None
+    if hierarchy in PROPERTY_HIERARCHIES:
+        most_in = hierarchy if query.at is None else None  # a fragment's bars are on its tree's scale
+        usages = await read_property_usages(request, state, counted, most_in)
     # Rendered in the thread pool, as a page of `MAX_SHOWN` nodes takes about 100 ms.
     if query.at is not None:
         context: dict[str, object] = {"list": shown, "usages": usages}

@@ -1075,6 +1075,20 @@ data (N-4), through `browl.pages.read_derived`: the file is opened read-only and
 the thread pool, from a pool of connections. Once a newer generation is read, the older one's connections are closed, so
 none keeps a deleted file's space in use; the app closes them all at shutdown.
 
+**Whole-ontology statistics.** A statistic of the whole ontology, such as the most descendants any class has, is best
+worked out in a module-level function cached with `browl.caches.lru_cache` (2.10, Cache report) and keyed to the load, so
+that no page's work grows with the ontology for it. On a miss, the function runs one query. It's called once as a load
+ends, and at startup, off the event loop, so that the value is there before a page needs it; if that fails, the first
+page that needs it works it out. This is a recommendation, and for statistics of the whole ontology alone: a value stored
+for each entity or property is as quick to read where it's needed.
+
+- The key is the file the value comes from (`browl.database_file`): its path, which has the data directory and the
+  generation, with its inode and modification time, as each build writes a new file. So a new load, or a file built
+  again, never gets an old value.
+- `browl.hierarchy.root_statistics` has a hierarchy's number of roots and most descendants, and
+  `browl.usage_tables.most_usages` the largest usage count in a property hierarchy, worked out just before the usage
+  table is marked ready: 3 ms for 5,000 properties.
+
 **Build keys.** A file is current exactly when the code and settings that would build it now are the ones that built it.
 It stores a key per component (`build_key`): `schema`, a hash of the SQL (`SCHEMA`, `INDEXES`); `meta`, for the ontology
 header (`browl.precache.header`); and one per hook, by name. Their code's hashes are computed once per process, and a
@@ -2869,10 +2883,10 @@ too (P-38), and the JSON API's (P-33).
     is described by its usage cell, which isn't itself hidden, only what's in it: an element that's hidden itself is
     still read where another names it as its description.
   - **Data** (`browl.property_usages`): one read of the usage table for all of a page's or fragment's nodes, once
-    they're chosen, by their members' first `entity.id`s, read from the derived database. A tree page reads the whole
-    hierarchy's, so it has the most of any node (`--most-usages`), which the bars need. On a stand-in with 500,000
-    entities, the two reads took 0.5 ms for 300 properties (Uberon has 292 object properties), 6 ms for 3,000, and 94 ms
-    for 50,000. The JSON API doesn't have the counts.
+    they're chosen, by their members' first `entity.id`s, read from the derived database. On a stand-in with 500,000
+    entities, the two reads took 0.5 ms for 300 properties (Uberon has 292 object properties), and 6 ms for 3,000. A
+    tree page also needs the most of any node in the hierarchy (`--most-usages`), for the bars, which is cached
+    ([2.5](#25-derived-data-pre-caching), Whole-ontology statistics). The JSON API doesn't have the counts.
   - **Not ready:** nothing else waits for them, or fails with them. Without the usage table, or if it can't be read for
     any reason, or within a second, the page is as it would be without them, and they're never counted in Fuseki
     instead. While they're turned on, a note says "Usage counts are being prepared. Reload to see them.", directly under
@@ -2900,10 +2914,11 @@ too (P-38), and the JSON API's (P-33).
     linear, the default, shows true proportions, so where most of the ontology is; log, `log(count + 1)`'s share of the
     most's, compares counts across a wide range, as nearly all but the largest are slivers on the linear one. A square
     root, between them, was dropped: with both, there's no need for a compromise that's harder to read. The most is
-    always a root's, as a node's parent has more descendants than it does, so it's read from the roots alone
-    (`browl.hierarchy.most_descendants`), with nothing stored for it; usage counts have no such order, so all are read
-    (above). The tree's list gives them to the stylesheet (`--most`, `--most-usages`), and each node its own counts
-    (`--count`, on each), so the nodes that fragments add are on the same scale with no script.
+    always a root's, as a node's parent has more descendants than it does, so it's read from the roots alone; usage
+    counts have no such order, so all are read. Each is read once per load
+    ([2.5](#25-derived-data-pre-caching), Whole-ontology statistics). The tree's list gives them to the stylesheet
+    (`--most`, `--most-usages`), and each node its own counts (`--count`, on each), so the nodes that fragments add are
+    on the same scale with no script.
   - **Place:** all start at the same place, whatever their depth: just far enough past the longest name, with the counts
     beside it, in the first two levels, for neither to fade (below), but at most `25rem`. `static/tree-bars.js` measures
     it as the tree is parsed, or when the bars are first shown, reading those rows once; opening nodes doesn't move it.

@@ -21,7 +21,10 @@ from pathlib import Path
 from typing import Literal
 
 from browl import derived
+from browl.caches import lru_cache
+from browl.database_file import DatabaseFile
 from browl.durable import replace_durably
+from browl.enums import EntityType
 from browl.fuseki import FusekiClient
 from browl.jobs import JobLock
 from browl.loading import dataset_name
@@ -57,6 +60,19 @@ _SUFFIX = ".sqlite3"
 _TEMP_SUFFIX = ".tmp"
 _SCRATCH_SUFFIX = ".scratch.tmp"
 _LOCK = "build.lock"
+
+_MOST_USAGES = f"""
+SELECT coalesce(max(uses), 0) FROM (
+    SELECT sum(u.count - u.property_axioms) AS uses
+    FROM {DERIVED}.counts AS c
+    LEFT JOIN {DERIVED}.equiv_group AS g ON g.representative = c.node
+    CROSS JOIN {DERIVED}.entity AS e ON e.id = coalesce(g.entity, c.node)
+    CROSS JOIN usage_count AS u ON u.entity = (SELECT min(pun.id) FROM {DERIVED}.entity AS pun WHERE pun.iri = e.iri)
+    WHERE c.hierarchy = ? GROUP BY c.node
+)
+"""
+"""The most usages any node of a hierarchy has: its members' sum, an equivalence group's representative among them, each
+under its IRI's first `entity.id`. `CROSS JOIN` keeps SQLite to this order, each join a lookup by key or index."""
 
 
 class TableNotReadyError(Exception):
@@ -134,8 +150,7 @@ def derived_stamp(data_dir: Path, generation: int) -> str:
     Raises:
         OSError: The file can't be read, e.g. it's missing.
     """
-    stat = derived.derived_path(data_dir, generation).stat()
-    return f"{stat.st_ino}:{stat.st_mtime_ns}"
+    return DatabaseFile.at(derived.derived_path(data_dir, generation)).stamp
 
 
 def connect(data_dir: Path, generation: int, key: str) -> sqlite3.Connection:
@@ -176,6 +191,23 @@ def is_current(data_dir: Path, generation: int, key: str) -> bool:
         return False
     connection.close()
     return True
+
+
+@lru_cache(maxsize=16)  # each property hierarchy's, of the load served and the one before: 6
+def most_usages(table: DatabaseFile, source: DatabaseFile, hierarchy: EntityType) -> int:
+    """Return the largest usage count the tree of a property hierarchy shows; 0 if none, worked out once per table.
+
+    Property axioms aren't counted, and an equivalence group has its members' sum (`browl.property_usages.NodeUsages`).
+
+    Args:
+        table: The usage table's file.
+        source: The file of the derived database it was built from.
+        hierarchy: The hierarchy.
+    """
+    with closing(table.connect()) as connection:
+        connection.execute(f"ATTACH ? AS {DERIVED}", (source.uri,))
+        most: int = connection.execute(_MOST_USAGES, (hierarchy,)).fetchone()[0]
+        return most
 
 
 def remove_others(data_dir: Path, keep: int) -> None:
@@ -279,7 +311,7 @@ class UsageTables:
             self._ready.discard(generation)
             self._failed.discard(generation)
             if await asyncio.to_thread(is_current, self.data_dir, generation, self.key):
-                self._ready.add(generation)
+                await self._set_ready(generation)
                 return
             progress = Progress()
             task = asyncio.create_task(
@@ -357,6 +389,31 @@ class UsageTables:
             return None
         return max(0.0, scan_s / (1 - WRITE_SHARE) - (now - progress.started))
 
+    def most_usages(self, generation: int, hierarchy: EntityType) -> int:
+        """Return the largest usage count in a property hierarchy, from a generation's table, which is ready.
+
+        It's cached (`most_usages`, above) from before the table is ready, so it only blocks if that failed.
+
+        Raises:
+            OSError: The table's or the derived database's file can't be read.
+            sqlite3.Error: Nor can what's in them.
+        """
+        table = DatabaseFile.at(table_path(self.data_dir, generation))
+        return most_usages(table, DatabaseFile.at(derived.derived_path(self.data_dir, generation)), hierarchy)
+
+    async def _set_ready(self, generation: int) -> None:
+        """Record that a generation's table is ready, once what pages need of the whole of it is cached."""
+        await to_thread_shielded(self._warm_up, generation)
+        self._ready.add(generation)
+
+    def _warm_up(self, generation: int) -> None:
+        """Work out each property hierarchy's `most_usages`; a failure is only logged."""
+        for hierarchy in derived.PROPERTY_TYPES:
+            try:
+                self.most_usages(generation, hierarchy)
+            except Exception:  # whatever it is, the table is ready, and a page that needs it tries again
+                logger.exception("Couldn't work out the most usages in the %s hierarchy", hierarchy)
+
     async def read[T](self, generation: int, function: Callable[[sqlite3.Connection], T]) -> T:
         """Return a function's result on a connection to a generation's table, run on another thread.
 
@@ -391,14 +448,14 @@ class UsageTables:
                     await asyncio.sleep(LOCK_RETRY_S)
                 await to_thread_shielded(remove_others, self.data_dir, generation)
                 if await to_thread_shielded(is_current, self.data_dir, generation, self.key):
-                    self._ready.add(generation)
+                    await self._set_ready(generation)
                     return  # another worker built it meanwhile
                 start = time.perf_counter()
                 logger.info("Building the usage table of generation %d", generation)
                 manager = build_file(self.data_dir, generation, self.key)
                 async with on_thread(manager, "usage-table", interrupt=True) as db:
                     await fill_usage_table(self._sparql, dataset_name(generation), default_graphs, db, progress)
-                self._ready.add(generation)
+                await self._set_ready(generation)
                 logger.info("Built the usage table of generation %d in %.0f s", generation, time.perf_counter() - start)
             finally:
                 lock.release()

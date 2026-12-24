@@ -5,27 +5,32 @@ import html
 import html.parser
 import itertools
 import re
+import sqlite3
 import urllib.parse
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx2
 import pytest
 from fastapi import FastAPI
 
+import browl.hierarchy
 import browl.trees
 from browl.enums import EntityType, JobStage
 from browl.hierarchy import (
     CHILD_PAGE,
     ChildPage,
     child_index,
+    count_roots,
     first_path,
     most_descendants,
     node_ids,
     read_children,
     read_node,
+    root_statistics,
 )
 from browl.pages import TREES
 from browl.rdf import IRI
@@ -292,6 +297,68 @@ def test_most_descendants(client: TestClient) -> None:
             most = connection.execute(query, (each.hierarchy,)).fetchone()[0]
             assert most_descendants(connection, each.hierarchy) == most
         assert most_descendants(connection, EntityType.CLASS) == 1257
+
+
+def test_root_statistics(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a load's end works out each hierarchy's roots and most descendants, so no page queries for them.
+
+    A new load has its own; a hierarchy with no nodes, none.
+    """
+
+    def never(*args: object) -> None:
+        raise AssertionError("read")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(browl.hierarchy, "_read_root_statistics", never)
+        for each in TREES:
+            assert client.get(f"/_browl/tree/{each.slug}").status_code == 200
+        assert "--most: 1257" in client.get(TREE).text
+        assert fetch(client, [("show", ex("Deep"))]).status_code == 200
+        assert client.get("/Top").status_code == 200  # its column says how many siblings a root has
+    classes = [(ex(name), EntityType.CLASS) for name in "abc"]
+    smaller = derived_stage(classes, edges=[(ex("c"), SUB_CLASS, ex("a"))])
+    client.app.state.jobs.register(JobStage.PRE_CACHING, smaller)
+    client.call(client.app.state.jobs.start)
+    client.call(client.app.state.jobs.wait)
+    monkeypatch.setattr(browl.hierarchy, "_read_root_statistics", never)
+    with closing(connect(make_settings(), 2)) as connection:
+        assert (count_roots(connection, EntityType.CLASS), most_descendants(connection, EntityType.CLASS)) == (2, 1)
+        assert count_roots(connection, EntityType.OBJECT_PROPERTY) == 0
+
+
+def test_root_statistics_at_startup(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that startup works them out for the load it finds, and serves it if that fails, trying again per page."""
+    root_statistics.cache_clear()
+    with TestClient(make_app()):
+        assert root_statistics.cache_info().currsize == len(TREES)
+    root_statistics.cache_clear()
+
+    def fail(*args: object) -> None:
+        raise sqlite3.OperationalError("boom")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(browl.hierarchy, "_read_root_statistics", fail)
+        restarted = TestClient(make_app())
+        restarted.__enter__()
+    try:
+        assert root_statistics.cache_info().currsize == 0
+        assert "--most: 1257" in restarted.get(TREE).text
+    finally:
+        restarted.__exit__(None, None, None)
+
+
+def test_root_statistics_deleted_file(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a request that has an older load's database open still reads its own once the file is deleted.
+
+    The file is only said to be missing, as macOS's SQLite may refuse to read one that's deleted while it's open.
+    """
+
+    def missing(path: Path) -> None:
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(browl.hierarchy.DatabaseFile, "at", missing)
+    with closing(connect(make_settings(), 1)) as connection:
+        assert (count_roots(connection, EntityType.CLASS), most_descendants(connection, EntityType.CLASS)) == (2, 1257)
 
 
 def test_flat_tree_no_bars(client: TestClient) -> None:
