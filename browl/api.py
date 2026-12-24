@@ -185,6 +185,21 @@ Managing users needs no ontology, as on the admin pages.
 TAG_ORDER = ("Download", "Public", "Ontology", "Admin")
 """The order of the API docs' sections: the public downloads first, as what most visitors look for."""
 
+_API_DESCRIPTION = """\
+Use this API to read the ontology that this site serves. You can search it, list its entities, and get the details of \
+any entity, such as its annotations, axioms, parents and usages. Responses are in JSON.
+
+You can also download the whole ontology, or the RDF of a single entity, in several formats.
+
+**Access:** The routes under "Public" and "Download" are open to everyone. For the others, sign in to this site in \
+your browser, or send an API token with each request, in the header `Authorization: Bearer <your token>`. You can \
+create a token on the API tokens page. An admin can also create one for you.
+
+**Admin routes:** The routes under "Admin" are only for admins. They manage users and API tokens, and report on and \
+clear browl's caches. To use them with a token, it must be a read/write token.
+"""
+"""What the API docs say first, in Markdown. It names the sections as `TAG_ORDER` does."""
+
 _PREFLIGHT_MAX_AGE_S = 600
 """How long a browser may keep a preflight request's answer."""
 
@@ -344,11 +359,7 @@ async def api_openapi(request: Request) -> JSONResponse:
                 get_openapi(
                     title=API_TITLE,
                     version=browl.__version__,
-                    description="Read-only JSON of what browl's pages show, admin routes that manage users and their"
-                    " API tokens and report and clear browl's caches, and the public downloads of the ontology's files"
-                    " and entities' RDF. Routes but the public ones need an API token, which its owner, or an admin"
-                    " for a user or a service, creates on the API tokens page, sent as `Authorization: Bearer …`; the"
-                    " admin routes, a read/write one.",
+                    description=_API_DESCRIPTION,
                     routes=routes,
                     tags=[{"name": name} for name in TAG_ORDER],
                 )
