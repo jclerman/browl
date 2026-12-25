@@ -3840,9 +3840,13 @@ auth-off demo doesn't outlive a reboot. The commands and their options are in `b
 **Backups** _(P-80)_. `browl backup` archives the `data` and `fuseki` volumes with tar, in a container, and `browl
 restore` replaces their content from the archives. Both find the project and its volumes with `docker compose config`,
 and only stop and start its containers, never recreate them, so they also work on a deployment that `make up` started
-with other images. The archives are streamed to files the user owns, in a folder renamed from `….partial` once they've
-been read back. A restore reads them as root in the container, as those the operator manual's script makes are root's on
-Linux. It needs the volumes to exist, so it can't restore to a project named by mistake.
+with other images. As `start` creates no containers, both first check that each service it needs has one: `docker
+container prune` removes `jobs-init`'s, which has always exited. The archives are streamed to files the user owns, in a
+folder renamed from `….partial` once they've been read back, and not to the container's log (`--log-driver none`). A
+backup fails if a service runs once the archives are written, as when another backup has ended. SIGTERM and SIGHUP end
+either command as an error does: the archiver is removed, and unless a restore has begun to delete, the services start
+again. A restore reads the archives as root in the container, as those the operator manual's script makes are root's on
+Linux. It needs the volumes to exist, so a mistyped project name is an error, not a new deployment.
 
 ### 2.13 URL space for the service's own pages
 
