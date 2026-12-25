@@ -1053,8 +1053,9 @@ was full. So:
   file has the file's name (`sparql_file`). The name and IRI are checked, so neither can end the comment and add to the
   query.
 - **Fuseki logs the name, not the text** (`docker/fuseki/log4j2.properties`): the comment, then the result's line, with
-  its duration. `FUSEKI_LOG_QUERIES=full` logs everything, as Jena does by default. Warnings, errors and the startup are
-  logged whole either way, and an unknown value means `names`, so a typo doesn't lose the log.
+  its duration. `FUSEKI_LOG_QUERIES=full` logs everything, as Jena does by default. Warnings, errors, the startup and
+  other requests, such as an update, which browl never sends, are logged whole either way, and an unknown value means
+  `names`, so a typo doesn't lose the log.
 
 ### 2.5 Derived data (pre-caching)
 
