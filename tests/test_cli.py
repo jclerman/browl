@@ -774,6 +774,30 @@ def test_ctrl_c_lets_compose_stop(tmp_path: Path) -> None:
     assert (browl_process.returncode, out, err) == (7, "stopped\n", "")
 
 
+UNSEEN_ERROR = """
+import click
+from browl import cli
+
+@click.command()
+def fail():
+    raise cli.CliError("unseen", 129)
+
+fail()
+"""
+
+
+def test_an_error_that_cant_be_shown_keeps_its_exit_status() -> None:
+    """With nothing left to write to, as after SIGHUP: newer Pythons would otherwise exit with 120."""
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        command = [sys.executable, "-c", UNSEEN_ERROR]
+        result = subprocess.run(command, cwd=ROOT, check=False, stdout=writer, stderr=writer)
+    finally:
+        os.close(writer)
+    assert result.returncode == 129
+
+
 def test_the_demo_listens_on_localhost_without_a_deployments_settings(compose: None, tmp_path: Path) -> None:
     """Whatever `BROWL_PORT` and the directory's `.env` say."""
     (tmp_path / ".env").write_text("BASE_URL=http://example.org/\nBROWL_PORT=8000\n")

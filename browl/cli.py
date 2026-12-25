@@ -17,6 +17,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import time
 import uuid
 import webbrowser
@@ -103,9 +104,19 @@ class CliError(click.ClickException):
         self.exit_code = exit_code  # type: ignore[misc]  # click types it as the class's, but reads the error's own
 
     def show(self, file: IO[Any] | None = None) -> None:
-        """Show the message, if the terminal is still there: after SIGHUP, it isn't."""
+        """Show the message, if the terminal is still there: after SIGHUP, it isn't.
+
+        Newer Pythons keep what they couldn't write, try again as they exit, and then exit with 120, not `exit_code`.
+        So that goes to the null device.
+        """
         with suppress(OSError):
             super().show(file)
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.flush()
+            except OSError:
+                with open(os.devnull, "wb") as null:
+                    os.dup2(null.fileno(), stream.fileno())
 
 
 class Termination:
