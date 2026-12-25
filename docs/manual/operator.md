@@ -537,6 +537,19 @@ services:
     logging: {driver: journald}
 ```
 
+**Keeping the logs for longer.** Treat the containers' logs as short-term: the limits delete the oldest lines, and
+upgrading deletes them all. If you need the history, such as the app's record of changes to users and API tokens, keep
+the logs outside the containers. browl logs only to stdout and stderr, so the usual tools can collect its logs:
+
+- **On a single server that runs systemd,** the simplest way is the `journald` driver, as above. The logs then go to the
+  host's journal, which outlasts the containers and has its own size limits, in `journald.conf`. `docker compose logs`
+  still works, and `sudo journalctl CONTAINER_NAME=browl-app-1` also shows the logs of earlier containers of that name.
+  Check that the journal is stored on disk (`Storage=` in `journald.conf`), or a reboot clears it.
+- **If you already collect logs centrally,** have your log agent, such as Fluent Bit, read the `json-file` logs, under
+  `/var/lib/docker/containers` on Linux. Run it on the host, or in a Compose project of its own, so that it doesn't stop
+  with browl. In a container, mount that directory read-only rather than Docker's socket, access to which amounts to
+  root access to the host. The directory has every container's logs, not only browl's.
+
 **Fuseki's queries.** Fuseki logs each query's name, the IRI of the entity it's about, if it's about one, and then its
 result and how long it took, which has the same number in brackets:
 
