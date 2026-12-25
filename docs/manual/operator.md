@@ -33,7 +33,7 @@ And four volumes:
 | --- | --- | --- | --- | --- |
 | `data` | `/data` | app | Job state, the users added in the UI and their roles, the API tokens' digests, the session key, derived databases (search index, hierarchy counts) | **Back it up.** Users added in the UI, and all API tokens, are gone, and the site shows no ontology until an admin uploads again |
 | `fuseki` | `/fuseki` | fuseki, app | The served ontology's TDB2 store | **Back it up**, or keep the ontology file: pages fail until an admin uploads again |
-| `jobs` | `/data/uploads` | app; sandbox, read-only but for `outbox/`; jobs-init | The latest load's files: the upload, fetched imports, reasoner output, which the site offers for download, and gzipped copies of them written when first downloaded; and `outbox/`, where the sandbox's tools write their outputs for the app to move in | The downloads, until the next upload; each upload replaces them, and `jobs-init` makes `outbox/` again at the next start |
+| `jobs` | `/data/uploads` | app; sandbox, read-only but for `outbox/`; jobs-init | The latest load's files: the upload, fetched imports, reasoner output, which the site offers for download, and gzipped copies of them written when first downloaded; and `outbox/`, where the sandbox's tools write their outputs for the app to move in | **Back it up**, or keep the ontology file: the site offers no ontology file for download until the next upload; each upload replaces them, and `jobs-init` makes `outbox/` again at the next start |
 | `sandbox` | `/sandbox` | app, sandbox | The sandbox's socket | Nothing; recreated at start |
 
 The app's loader writes each new TDB2 store onto Fuseki's volume, and the app and sandbox share the jobs volume at the
@@ -405,7 +405,7 @@ again.
 ## Backups
 
 The volumes live in Docker's data root (on Docker Desktop, inside its VM), so host backups don't cover them. Back up
-`data` and `fuseki`; `jobs` and `sandbox` need none.
+`data`, `fuseki` and `jobs`; `sandbox` needs none.
 
 **A backup of `data` is a secret.** It holds the key that signs sign-in cookies (`session.key`), with which anyone can
 sign in as an admin, and the users' email addresses. Keep backups outside the git checkout, readable only by you, and
@@ -430,7 +430,7 @@ in `.partial`.
 
 Run one backup at a time: one that ends starts the services, and another under way then fails.
 
-To restore, which **replaces everything on the two volumes**, name the folder of the backup you choose:
+To restore, which **replaces everything on the three volumes**, name the folder of the backup you choose:
 
 ```sh
 browl restore ~/browl-backups/browl-2026-01-31-093000
@@ -452,10 +452,11 @@ Both commands take `--env-file`, as `browl up` does. In a clone, they work on th
 `make` command.
 
 A backup made as this manual said up to 0.3.0 is two files, `browl_data.tar.gz` and `browl_fuseki.tar.gz`. To restore
-it, put them in a folder as `data.tar.gz` and `fuseki.tar.gz`.
+it, put them in a folder as `data.tar.gz` and `fuseki.tar.gz`. It has no `jobs.tar.gz`, so a restore leaves `jobs` as it
+is: until the next upload, the site may offer no ontology file for download, or another load's.
 
-The two archives belong together: the job state on `data` names the store on `fuseki`. Instead of backing up
-`fuseki`, you can keep the ontology file and upload it again after a restore; the site is unavailable until you do.
+The archives belong together: the job state on `data` names the store on `fuseki` and the files on `jobs`. `jobs` holds
+the uploaded ontology, its imports and any reasoner output, so with a large ontology, its archive can be large.
 
 ### Without the browl command
 
@@ -468,7 +469,7 @@ project=browl
 backup="$HOME/browl-backups/$project-$(date +%Y-%m-%d-%H%M%S)"
 mkdir -p "$backup" && chmod 700 "$backup"
 docker compose -p "$project" stop
-for v in data fuseki; do
+for v in data fuseki jobs; do
   docker run --rm --network none -v "${project}_$v":/volume:ro -v "$backup":/backup debian:trixie-slim \
     sh -c "umask 077 && tar -czf /backup/$v.tar.gz -C /volume ." || echo "FAILED: the backup of $v"
 done
@@ -486,19 +487,21 @@ folder of the backup you choose:
 project=browl
 backup="$HOME/browl-backups/browl-2026-01-31-093000"
 docker run --rm --network none --mount type=bind,src="$backup",dst=/backup,readonly debian:trixie-slim \
-  gzip -t /backup/data.tar.gz /backup/fuseki.tar.gz &&
+  sh -ec 'cd /backup; gzip -t data.tar.gz fuseki.tar.gz; [ ! -e jobs.tar.gz ] || gzip -t jobs.tar.gz' &&
 docker compose -p "$project" stop &&
 docker run --rm --network none --mount type=bind,src="$backup",dst=/backup,readonly \
-  -v "${project}_data":/volumes/data -v "${project}_fuseki":/volumes/fuseki debian:trixie-slim \
-  sh -ec 'for v in data fuseki; do
+  -v "${project}_data":/volumes/data -v "${project}_fuseki":/volumes/fuseki -v "${project}_jobs":/volumes/jobs \
+  debian:trixie-slim sh -ec 'for v in data fuseki jobs; do
+    [ -e "/backup/$v.tar.gz" ] || continue
     find "/volumes/$v" -mindepth 1 -delete
     tar -xzpf "/backup/$v.tar.gz" -C "/volumes/$v"
   done' &&
 docker compose -p "$project" start
 ```
 
-It checks both archives first: if `backup` isn't set, or either is missing or damaged, it stops there with an error,
-and the site goes on as it was. If a later step fails, the stack stays stopped: fix the cause, and restore again.
+It checks the archives first: if `backup` isn't set, or one is damaged, or `data`'s or `fuseki`'s is missing, it stops
+there with an error, and the site goes on as it was. Without `jobs.tar.gz`, as in older backups, it leaves `jobs` as it
+is. If a later step fails, the stack stays stopped: fix the cause, and restore again.
 
 ## Logs and health
 

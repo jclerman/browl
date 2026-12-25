@@ -33,7 +33,7 @@ services:
     command: [sleep, infinity]
     init: true
     network_mode: none
-    volumes: [data:/data, fuseki:/fuseki]
+    volumes: [data:/data, fuseki:/fuseki, jobs:/jobs]
     depends_on:
       jobs-init:
         condition: service_completed_successfully
@@ -47,6 +47,7 @@ services:
 volumes:
   data:
   fuseki:
+  jobs:
 """
 """The stand-in for the packaged compose file.
 
@@ -87,13 +88,13 @@ class Deployment:
     def write(self, text: str) -> None:
         """Replace the volumes' content: a file on each holding `text`, in a directory, and a file named for it."""
         self.sh(
-            "for v in data fuseki; do find /$v -mindepth 1 -delete; mkdir /$v/sub; "
+            "for v in data fuseki jobs; do find /$v -mindepth 1 -delete; mkdir /$v/sub; "
             f"echo {text} > /$v/sub/file; touch /$v/.only-{text}; chmod 600 /$v/sub/file; chown -R {OWNER} /$v; done"
         )
 
     def content(self) -> str:
         """Return the volumes' files, with their owners and modes, and their text."""
-        return self.sh("find /data /fuseki -printf '%p %U:%G %m\\n' | sort; cat /data/sub/file /fuseki/sub/file")
+        return self.sh("find /data /fuseki /jobs -printf '%p %U:%G %m\\n' | sort; cat /*/sub/file")
 
     def running(self) -> set[str]:
         """Return the services that are running."""
@@ -256,6 +257,7 @@ def test_a_backup_is_the_users_alone(stopped: Deployment) -> None:
     assert {name: stat.st_mode & 0o777 for name, stat in archives.items()} == {
         "data.tar.gz": 0o600,
         "fuseki.tar.gz": 0o600,
+        "jobs.tar.gz": 0o600,
     }
     assert {stat.st_uid for stat in archives.values()} == {os.getuid()}
 
@@ -540,7 +542,7 @@ def test_the_services_are_stopped_while_archiving(deployment: Deployment, monkey
     monkeypatch.setattr(cli, "run_archiver", watched)
     result = invoke(["backup", "--output-dir", str(deployment.backups)])
     assert result.exit_code == 0, result.output
-    assert seen == [(set(), ".partial")] * 2
+    assert seen == [(set(), ".partial")] * len(cli.BACKUP_VOLUMES)
 
 
 def test_services_started_while_archiving_fail_the_backup(
@@ -701,6 +703,7 @@ def test_backups_go_to_the_home_directory(stopped: Deployment, monkeypatch: pyte
     assert result.exit_code == 0, result.output
     (folder,) = (tmp_path / "browl-backups").iterdir()
     summary = rf"The backup is in {re.escape(str(folder))}:\n  data\.tar\.gz  \d+ kB\n  fuseki\.tar\.gz  \d+ kB\n"
+    summary += r"  jobs\.tar\.gz  \d+ kB\n"
     assert re.search(summary + r"\Z", result.stdout)
 
 
@@ -729,7 +732,7 @@ def test_the_archives_names_have_one_source(stopped: Deployment, monkeypatch: py
     monkeypatch.setattr(cli, "archive_name", lambda volume: f"{volume}-archive.tgz")
     old = stopped.content()
     folder = stopped.backup()
-    assert {path.name for path in folder.iterdir()} == {"data-archive.tgz", "fuseki-archive.tgz"}
+    assert {path.name for path in folder.iterdir()} == {"data-archive.tgz", "fuseki-archive.tgz", "jobs-archive.tgz"}
     stopped.write("new")
     result = invoke(["restore", "--yes", str(folder)])
     assert result.exit_code == 0, result.output
@@ -742,6 +745,7 @@ def test_the_archives_names_have_one_source(stopped: Deployment, monkeypatch: py
         ("data.tar.gz", 100, "can't be read back"),
         ("fuseki.tar.gz", 100, "can't be read back"),
         ("fuseki.tar.gz", 0, "is empty"),
+        ("jobs.tar.gz", 100, "can't be read back"),
     ],
 )
 def test_a_backup_that_cant_be_read_back_is_a_failure(
@@ -769,6 +773,7 @@ def test_a_backup_that_cant_be_read_back_is_a_failure(
         ("data.tar.gz", "cut short"),
         ("fuseki.tar.gz", "cut short"),
         ("fuseki.tar.gz", "not an archive"),
+        ("jobs.tar.gz", "cut short"),
     ],
 )
 def test_restore_refuses_a_bad_backup_before_stopping_anything(
@@ -803,7 +808,9 @@ def test_restore_deletes_nothing_unless_confirmed(deployment: Deployment, answer
     result = invoke(["restore", str(folder)], input=answer)
     assert result.exit_code == 1, result.output
     project = deployment.project
-    assert f"the volumes {project}_data and {project}_fuseki of the deployment {project} " in result.stdout
+    volumes = f"{project}_data and {project}_fuseki and {project}_jobs"
+    assert f"the volumes {volumes} of the deployment {project} " in result.stdout
+    assert "is left as it is" not in result.stdout
     assert deployment.content() == new
     assert deployment.running() == {"app", "fuseki"}
 
@@ -826,10 +833,10 @@ def test_a_failed_restore_leaves_the_services_stopped_and_can_be_run_again(
     assert deployment.running() == {"app", "fuseki"}
 
 
-def test_restore_empties_both_volumes_before_it_unpacks_either(
+def test_restore_empties_every_volume_before_it_unpacks_any(
     stopped: Deployment, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """So a failure never leaves one's old data with the other's new."""
+    """So a failure never leaves one's old data with another's new."""
     folder = stopped.backup()
     run_archiver = cli.run_archiver
 
@@ -839,7 +846,27 @@ def test_restore_empties_both_volumes_before_it_unpacks_either(
     monkeypatch.setattr(cli, "run_archiver", failing)
     result = invoke(["restore", "--yes", str(folder)])
     assert result.exit_code == 1, result.output
-    assert stopped.sh("find /data /fuseki -mindepth 1") == ""
+    assert stopped.sh("find /data /fuseki /jobs -mindepth 1") == ""
+
+
+@pytest.mark.parametrize("by", ["command", "script"])
+def test_a_backup_without_the_jobs_volume(deployment: Deployment, tmp_path: Path, by: str) -> None:
+    """One the manual's script made up to 0.3.0: the other volumes are restored, and `jobs` is left as it is."""
+    folder = deployment.backup()
+    (folder / "jobs.tar.gz").unlink()
+    deployment.write("new")
+    if by == "command":
+        result = invoke(["restore", "--yes", str(folder)])
+        assert result.exit_code == 0, result.output
+        project = deployment.project
+        assert f"the volumes {project}_data and {project}_fuseki of the deployment {project} " in result.stdout
+        assert f"The backup has no jobs.tar.gz, as when an older script made it, so {project}_jobs is left" in (
+            result.stdout
+        )
+    else:
+        run_script(manual_script("tar -xzpf", deployment.project, folder), home=tmp_path)
+    assert deployment.sh("cat /data/sub/file /fuseki/sub/file /jobs/sub/file").split() == ["old", "old", "new"]
+    assert deployment.running() == {"app", "fuseki"}
 
 
 def test_restore_without_containers_says_how_to_start(stopped: Deployment) -> None:

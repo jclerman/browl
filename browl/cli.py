@@ -67,8 +67,11 @@ HTTP_TIMEOUT_S = 30
 MAX_UNANSWERED_POLLS = 60
 """How many polls in a row the app may leave unanswered, e.g. while it restarts, before `browl demo` gives up."""
 
-BACKUP_VOLUMES = ("data", "fuseki")
-"""The compose file's volumes that a backup holds, each as `archive_name`; `jobs` and `sandbox` need none."""
+JOBS_VOLUME = "jobs"
+"""The volume of the latest load's files, which the site offers for download."""
+BACKUP_VOLUMES = ("data", "fuseki", JOBS_VOLUME)
+"""The compose file's volumes that a backup holds, each as `archive_name`; `sandbox` needs none. One made with the
+operator manual's script up to 0.3.0 lacks `JOBS_VOLUME`."""
 BACKUPS = Path("~/browl-backups")
 """The directory `browl backup` puts each backup's folder in, unless `--output-dir` names another."""
 PARTIAL_SUFFIX = ".partial"
@@ -643,20 +646,22 @@ def backup_mount(folder: Path) -> str:
     return mount("bind", str(folder), "/backup", "readonly")
 
 
-def check_archives(folder: Path) -> None:
-    """Check that the backup in `folder` has each volume's archive, and that each can be read to its end.
+def check_archives(folder: Path) -> list[str]:
+    """Check that the backup in `folder` can be restored, and return the volumes whose archives it has.
 
-    In a container, as root there: the operator manual's script leaves archives only root can read on Linux.
+    It must have all but `JOBS_VOLUME`'s, and each it has must be readable to its end: in a container, as root there, as
+    the operator manual's script leaves archives only root can read on Linux.
 
     Raises:
         CliError: One is missing or damaged.
     """
-    names = [archive_name(volume) for volume in BACKUP_VOLUMES]
-    if missing := [name for name in names if not (folder / name).is_file()]:
+    held = [volume for volume in BACKUP_VOLUMES if (folder / archive_name(volume)).is_file()]
+    if missing := [archive_name(volume) for volume in BACKUP_VOLUMES if volume not in {*held, JOBS_VOLUME}]:
         raise CliError(f"{folder} isn't a complete backup: it has no {' or '.join(missing)}")
     script = 'for name; do tar -tzf "/backup/$name" > /dev/null || { echo "$name is damaged" >&2; exit 1; }; done'
-    if not run_archiver([backup_mount(folder)], script, *names):
+    if not run_archiver([backup_mount(folder)], script, *map(archive_name, held)):
         raise CliError(f"the backup in {folder} is damaged, or Docker can't read it")
+    return held
 
 
 def read_back(archive: Path) -> None:
@@ -838,8 +843,8 @@ def compose(env_file: Path | None, args: tuple[str, ...]) -> None:
 def backup(env_file: Path | None, output_dir: Path) -> None:
     """Back up the deployment's data.
 
-    Archives the data and fuseki volumes to a new folder, named with the project and the time. The services are stopped
-    meanwhile, then started again if they were running.
+    Archives the data, fuseki and jobs volumes to a new folder, named with the project and the time. The services are
+    stopped meanwhile, then started again if they were running.
 
     Keep the backup secret: it holds the key that signs sign-ins, and the users' email addresses.
     """
@@ -888,22 +893,28 @@ def backup(env_file: Path | None, output_dir: Path) -> None:
 def restore(env_file: Path | None, yes: bool, folder: Path) -> None:
     """Replace the deployment's data with a backup's.
 
-    FOLDER is one that `browl backup` made. Everything on the data and fuseki volumes is deleted, after the backup is
-    checked and you confirm. The services are stopped meanwhile, then started, even if they weren't running before.
+    FOLDER is one that `browl backup` made. Everything on the volumes it holds is deleted, after the backup is checked
+    and you confirm. The services are stopped meanwhile, then started, even if they weren't running before.
     """
     stack, _ = deployment(env_file)
     check_docker()
     config = compose_config(stack)
-    volumes = backed_up_volumes(config)
+    names = backed_up_volumes(config)
     created = created_services(config)
     check_startable(config, created, created)
     pull_archiver()
     click.echo(f"Checking the backup in {folder}…")
-    check_archives(folder)
+    volumes = {volume: names[volume] for volume in check_archives(folder)}
     click.echo(
         f"This replaces everything on the volumes {' and '.join(volumes.values())} of the deployment "
         f"{config['name']} with the backup in {folder}."
     )
+    if JOBS_VOLUME not in volumes:
+        click.echo(
+            f"The backup has no {archive_name(JOBS_VOLUME)}, as when an older script made it, so {names[JOBS_VOLUME]} "
+            "is left as it is: until the next upload, the site may offer no ontology file for download, or another "
+            "load's."
+        )
     if not yes:
         with TERMINATION.raised():
             click.confirm("Delete the deployment's current data, and restore the backup?", abort=True)
@@ -914,7 +925,7 @@ def restore(env_file: Path | None, yes: bool, folder: Path) -> None:
     except CliError as error:
         raise failure("nothing was deleted or restored", error, start_again(stack, running)) from error
     mounts = [mount("volume", name, f"/volumes/{volume}") for volume, name in volumes.items()]
-    # Both are emptied before either is unpacked, so a failure never leaves one volume's old data with the other's new.
+    # All are emptied before any is unpacked, so a failure never leaves one volume's old data with another's new.
     script = """
         find /volumes -mindepth 2 -delete
         while [ $# -gt 0 ]; do
