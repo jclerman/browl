@@ -4663,7 +4663,7 @@
             "type": "string"
           },
           "name": {
-            "description": "Its label, as the web search shows it, e.g. \"label\" or \"exact synonym\".",
+            "description": "Its name, as this site shows it, e.g. \"exact synonym\"; if it has none, its CURIE, or else its IRI.",
             "title": "Name",
             "type": "string"
           }
@@ -4948,6 +4948,48 @@
           "exact"
         ],
         "title": "SearchResult",
+        "type": "object"
+      },
+      "SearchableProperty": {
+        "description": "A property whose values `search` can search.",
+        "properties": {
+          "by_default": {
+            "description": "Whether `search` searches it when no `property=` is given.",
+            "title": "By Default",
+            "type": "boolean"
+          },
+          "iri": {
+            "description": "Its IRI, which `search` takes as `property=`.",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"\\{\\}\\|^`\\\\]*$",
+            "title": "Iri",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name, as in `search`'s results; if it has none, its CURIE, or else its IRI.",
+            "title": "Name",
+            "type": "string"
+          },
+          "sub_values": {
+            "description": "How many values its sub-properties have, at any depth. Searching it searches those too, unless `values=direct`.",
+            "minimum": 0.0,
+            "title": "Sub Values",
+            "type": "integer"
+          },
+          "values": {
+            "description": "How many text values it has itself, on entities. IRIs, dates and numbers aren't counted.",
+            "minimum": 0.0,
+            "title": "Values",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "iri",
+          "name",
+          "by_default",
+          "values",
+          "sub_values"
+        ],
+        "title": "SearchableProperty",
         "type": "object"
       },
       "Section": {
@@ -7250,7 +7292,7 @@
             }
           },
           {
-            "description": "The properties to search, by IRI; those the web search does if none.",
+            "description": "The properties to search, by IRI, from those that `search/properties` lists. If none is given, those it marks `by_default` are searched.",
             "in": "query",
             "name": "property",
             "required": false,
@@ -7267,7 +7309,7 @@
                   "type": "null"
                 }
               ],
-              "description": "The properties to search, by IRI; those the web search does if none.",
+              "description": "The properties to search, by IRI, from those that `search/properties` lists. If none is given, those it marks `by_default` are searched.",
               "title": "Property"
             }
           },
@@ -7359,6 +7401,94 @@
           }
         ],
         "summary": "Search",
+        "tags": [
+          "Ontology"
+        ]
+      }
+    },
+    "/_browl/api/v1/search/properties": {
+      "get": {
+        "description": "Return the properties that `search` can search in this ontology, whose IRIs its `property=` takes.\n\nThey're the annotation properties with short text, such as names, synonyms and IDs, and any other property that\nentities' names come from. They're in the order the Advanced search page lists them.\n\n`search` also accepts annotation properties that have no text on any entity, though it finds no values of them. Add\n`include_empty=true` to list those too. It refuses any other property, including those with long text, such as\ndefinitions and comments, which it can't search yet.",
+        "operationId": "searchable_properties__browl_api_v1_search_properties_get",
+        "parameters": [
+          {
+            "description": "`true`: only the properties `search` searches when it's given no `property=`; `false`: only the others. Both if left out.",
+            "in": "query",
+            "name": "by_default",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`true`: only the properties `search` searches when it's given no `property=`; `false`: only the others. Both if left out.",
+              "title": "By Default"
+            }
+          },
+          {
+            "description": "Whether to also list, last, the ontology's annotation properties that have no text on any entity. `search` accepts them, but finds no values of them. They may still be used: their values may be IRIs or dates, or be on axioms.",
+            "in": "query",
+            "name": "include_empty",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Whether to also list, last, the ontology's annotation properties that have no text on any entity. `search` accepts them, but finds no values of them. They may still be used: their values may be IRIs or dates, or be on axioms.",
+              "title": "Include Empty",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SearchableProperty"
+                  },
+                  "title": "Response Searchable Properties  Browl Api V1 Search Properties Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad parameter: FastAPI's validation errors, as a list, or the route's own message"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Searchable Properties",
         "tags": [
           "Ontology"
         ]

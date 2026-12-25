@@ -59,6 +59,7 @@ from browl.overview import ReadAxioms
 from browl.page_cache import MAX_CACHED_PAGE_BYTES
 from browl.pager import PageNotFoundError
 from browl.pages import CONTENT_SECURITY_POLICY, MAX_NAME_CHARS, RETRY_AFTER_S, TREES, cut_name
+from browl.precache.values import IAO, OBO_IN_OWL
 from browl.rdf import IRI, RDFS
 from browl.render import FailureKey
 from browl.search import MAX_OFFSET, CommonValue, SearchQuery, SearchResults
@@ -313,6 +314,7 @@ def test_openapi(client: TestClient) -> None:
                     "individuals",
                     "individual/types",
                     "search",
+                    "search/properties",
                     "caches",
                     "users",
                     "users/tokens",
@@ -515,7 +517,7 @@ def test_json_has_no_policy(client: TestClient) -> None:
 # Availability.
 
 
-@pytest.mark.parametrize("route", ["ontology", "entity?iri=x", "search?q=x", "nowhere"])
+@pytest.mark.parametrize("route", ["ontology", "entity?iri=x", "search?q=x", "search/properties", "nowhere"])
 def test_not_available(app: FastAPI, route: str) -> None:
     """Check that with no ontology loaded, the API answers 503 in JSON, without `Retry-After`."""
     with TestClient(app) as client:
@@ -1880,6 +1882,173 @@ def test_search_filters(client: TestClient) -> None:
     assert error(client, "search", 400, q="heart", type="object_property")[0]["loc"] == ["query", "type", 0]
     assert get(client, "search", q="heart", property=LABEL)["total"] == 1
     assert "no such property" in error(client, "search", 400, q="heart", property=ex("nope"))
+
+
+def test_search_properties(client: TestClient) -> None:
+    """Check that the route gives the searchable properties, name properties first, named as `search` names them."""
+    assert get(client, "search/properties") == [
+        {"iri": LABEL, "name": "rdfs:label", "by_default": True, "values": 3, "sub_values": 1},
+        {"iri": ex("short"), "name": ex("short"), "by_default": True, "values": 1, "sub_values": 0},
+    ]
+
+
+def test_search_properties_filters(client: TestClient, app: FastAPI) -> None:
+    """Check that `by_default` and `include_empty` choose the properties listed, together too, and others are 400."""
+    source = ex("source")
+    values = [*VALUES, *[(ex(name), source, "atlas", None) for name in ("Top", "Left", "Right")]]
+    entities = [*ENTITIES, (source, ANNOTATION_PROPERTY)]
+    stage = derived_stage(entities, ex("onto"), "Onto", names=NAMES, annotation_values=values)
+    app.state.jobs.register(JobStage.PRE_CACHING, stage)
+    client.call(app.state.jobs.start)
+    client.call(app.state.jobs.wait)
+
+    def listed(**params: bool) -> list[str]:
+        return [each["iri"] for each in get(client, "search/properties", **params)]
+
+    empty = [ex("note"), ex("subnote")]  # declared, but with no values; the unused built-in synonyms aren't listed
+    assert listed() == [LABEL, ex("short"), source]
+    assert listed(include_empty=True) == [LABEL, ex("short"), source, *empty]
+    assert listed(by_default=True) == listed(by_default=True, include_empty=True) == [LABEL, ex("short")]
+    assert listed(by_default=False) == [source]
+    assert listed(by_default=False, include_empty=True) == [source, *empty]
+    assert error(client, "search/properties", 400, by_defualt=True)[0]["loc"] == ["query", "by_defualt"]
+
+
+def test_search_properties_access(secured: TestClient, data_dir: Path) -> None:
+    """Check that the route needs the same access as `search`."""
+    assert secured.get(f"{API}/search/properties").status_code == 401
+    sign_in_as(secured, data_dir, SEED)
+    token = create(secured)
+    secured.cookies.clear()
+    response = secured.get(f"{API}/search/properties", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 200
+
+
+def searchable(
+    app: FastAPI, client: TestClient, properties: Sequence[str], values: Sequence[tuple[str, str]] = (), **stage: Any
+) -> dict[str, tuple[int, int]]:
+    """Load an ontology with a class and these annotation properties; return the searchable ones' value counts, by IRI.
+
+    `values` gives the class's, as (property, text); `stage`, more of `derived_stage`'s arguments. Each property comes
+    once, the empty ones too, and `search` accepts exactly those listed.
+    """
+    entities = [(ex("Top"), CLASS), *[(iri, ANNOTATION_PROPERTY) for iri in properties]]
+    rows = [(ex("Top"), prop, text, None) for prop, text in values]
+    app.state.jobs.register(JobStage.PRE_CACHING, derived_stage(entities, annotation_values=rows, **stage))
+    client.call(app.state.jobs.start)
+    client.call(app.state.jobs.wait)
+    listed = get(client, "search/properties", include_empty=True)
+    found = {each["iri"]: (each["values"], each["sub_values"]) for each in listed}
+    assert len(found) == len(listed)
+    for iri in properties:
+        response = client.get(f"{API}/search", params={"q": "x", "property": iri})
+        assert response.status_code == (200 if iri in found else 400), iri
+    return found
+
+
+RELATED, EXACT = f"{OBO_IN_OWL}hasRelatedSynonym", f"{OBO_IN_OWL}hasExactSynonym"
+COMMENT = f"{RDFS}comment"
+PROSE = "This text has more than eight words, so its property is prose."
+
+
+@pytest.mark.parametrize(
+    ("parent", "child", "values", "expected"),
+    [
+        (ex("parent"), ex("child"), ["cor"], {ex("parent"): (0, 1), ex("child"): (1, 0)}),
+        (ex("parent"), ex("child"), [PROSE], {}),  # both are prose
+        (RELATED, EXACT, [], {RELATED: (0, 0), EXACT: (0, 0)}),
+        (RELATED, COMMENT, ["cor"], {RELATED: (0, 0)}),  # the child is prose, so its value isn't searched
+    ],
+    ids=["value below", "prose below", "nothing below", "built-in prose below"],
+)
+def test_search_properties_with_sub_property(
+    client: TestClient,
+    app: FastAPI,
+    parent: str,
+    child: str,
+    values: list[str],
+    expected: dict[str, tuple[int, int]],
+) -> None:
+    """Check that a property without values of its own is empty only if search finds none under it either."""
+    rows = [(child, text) for text in values]
+    assert searchable(app, client, [parent, child], rows, sub_properties=[(child, parent)]) == expected
+
+
+def test_search_properties_undeclared(client: TestClient, app: FastAPI) -> None:
+    """Check that properties used but not declared are listed, and are empty only if they have no text (#374)."""
+    used, linking = ex("used"), ex("linking")
+    found = searchable(app, client, [used, linking], [(used, "cor")], undeclared=[used, linking])
+    assert found == {used: (1, 0), linking: (0, 0)}
+    assert get(client, "search", q="cor", property=used)["total"] == 1
+
+
+def test_search_properties_empty_names(client: TestClient, app: FastAPI) -> None:
+    """Check that the empty properties are in order of name, ignoring case, and named as others are."""
+    long = "z" * (MAX_NAME_CHARS + 50)
+    names = {
+        ex("a1"): ("Banana", None),
+        ex("c2"): (None, "ex:c2"),
+        ex("z1"): ("apple", None),
+        ex("m1"): ("cherry", None),
+        ex("b1"): (long, None),
+    }
+    searchable(app, client, list(names), names=names)
+    listed = [each["name"] for each in get(client, "search/properties", include_empty=True)]
+    assert listed == ["apple", "Banana", "cherry", "ex:c2", cut_name(long)]
+
+
+def test_search_properties_empty_name_property(data_dir: Path) -> None:
+    """Check that an empty name property is listed, by its name in `NAME_PROPERTIES`, though a built-in prose one."""
+    app = make_app(settings={"NAME_PROPERTIES": ["rdfs:label", "rdfs:comment"]})
+    with TestClient(app) as client:
+        assert searchable(app, client, [COMMENT]) == {COMMENT: (0, 0)}
+        [listed] = get(client, "search/properties", include_empty=True)
+    assert (listed["name"], listed["by_default"]) == ("rdfs:comment", True)
+
+
+def test_search_empty_property_finds_ids(client: TestClient) -> None:
+    """Check that a search of an empty property still finds an entity by its IRI, and unknown properties are named."""
+    [result] = get(client, "search", q=ex("Top"), property=ex("note"))["items"]
+    assert (result["iri"], result["matched_by"]) == (ex("Top"), "iri")
+    detail = error(client, "search", 400, q="x", property=[ex("z"), ex("note"), ex("a")])
+    assert detail == f"Search has no such property: {ex('a')}, {ex('z')}."
+
+
+def test_search_accepts_properties_listed(client: TestClient, app: FastAPI) -> None:
+    """Check that `search` accepts exactly the properties listed, and by default searches those marked so.
+
+    The next ontology loaded has other properties, and the route gives those at once, but the schema stays the same.
+    """
+    schema = get(client, "openapi.json")
+    assert [each["iri"] for each in get(client, "search/properties")] == [LABEL, ex("short")]  # kept for this load
+    synonym, definition = IRI(f"{OBO_IN_OWL}hasExactSynonym"), IRI(f"{IAO}0000115")
+    related, comment = IRI(f"{OBO_IN_OWL}hasRelatedSynonym"), IRI(f"{RDFS}comment")
+    source, empty = ex("source"), ex("empty")
+    values = [
+        (ex("Top"), synonym, "cor", None),
+        (ex("Top"), definition, "A hollow organ", None),  # prose
+        *[(ex(name), source, "atlas", None) for name in ("Top", "Left", "Right")],  # repeated, so not by default
+    ]
+    entities = [*ENTITIES, *[(iri, ANNOTATION_PROPERTY) for iri in (source, empty, related, comment, definition)]]
+    stage = derived_stage(entities, ex("onto"), "Onto", names=NAMES, annotation_values=values)
+    app.state.jobs.register(JobStage.PRE_CACHING, stage)
+    client.call(app.state.jobs.start)
+    client.call(app.state.jobs.wait)
+
+    listed = {each["iri"]: each["by_default"] for each in get(client, "search/properties")}
+    assert listed == {synonym: True, source: False}  # not `LABEL`: searched by default, but it has no values
+    for iri, text in ((synonym, "cor"), (source, "atlas")):
+        assert get(client, "search", q=text, property=iri)["total"] > 0
+        assert (get(client, "search", q=text)["total"] > 0) == listed[iri]
+    every = {each["iri"]: each for each in get(client, "search/properties", include_empty=True)}
+    assert set(every) - set(listed) == {related, *(ex(name) for name in ("empty", "note", "subnote", "short"))}
+    assert (every[empty]["by_default"], every[empty]["values"], every[empty]["sub_values"]) == (False, 0, 0)
+    assert every[related]["by_default"]  # a built-in synonym property, listed as the ontology declares it
+    assert all(get(client, "search", q="cor", property=iri)["total"] == (iri == synonym) for iri in every)
+    for iri in (LABEL, definition, comment, ex("nope")):  # not in the ontology, or prose, with values or without
+        assert iri not in every
+        assert "no such property" in error(client, "search", 400, q="cor", property=[synonym, empty, iri])
+    assert get(client, "openapi.json") == schema
 
 
 def test_search_values_direct(client: TestClient) -> None:

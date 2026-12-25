@@ -3,7 +3,7 @@
 import bisect
 import sqlite3
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import NamedTuple
 
@@ -25,11 +25,13 @@ from browl.pages import (
     cut_text,
     href,
     link_root,
+    name_sql,
     not_found,
     read_derived,
     single_params,
     templates,
 )
+from browl.precache.values import PROSE_PROPERTIES
 from browl.rdf import IRI
 from browl.search import (
     MAX_OFFSET,
@@ -351,6 +353,35 @@ def property_choices(
         for found in properties
         if (found.values or found.sub_values) and not found.prose
     ]
+
+
+def empty_choices(
+    connection: sqlite3.Connection, properties: Iterable[SearchProperty], names: Mapping[str, str]
+) -> list[PropertyChoice]:
+    """Return the ontology's annotation properties that search covers but finds no values of, by label, then IRI.
+
+    They're those `property_choices` leaves out, but for prose and those that aren't in the ontology. The results page
+    doesn't offer them, but the JSON API can list them.
+
+    Args:
+        connection: The derived database.
+        properties: The properties search knows.
+        names: As `property_choices` takes them.
+    """
+    known = {found.iri: found for found in properties}
+    rows = connection.execute(
+        f"SELECT iri, {name_sql('display_name')}, curie FROM entity WHERE type = ?", (EntityType.ANNOTATION_PROPERTY,)
+    )
+    every = (
+        known.get(iri) or SearchProperty(IRI.trusted(iri), name, curie, iri in PROSE_PROPERTIES, False, 0, 0)
+        for iri, name, curie in rows
+    )
+    empty = [
+        PropertyChoice(found.iri, property_label(found, names), 0, 0, found.by_default, checked=False)
+        for found in every
+        if not (found.prose or found.values or found.sub_values)
+    ]
+    return sorted(empty, key=lambda choice: (choice.label.casefold(), choice.iri))
 
 
 @dataclass(frozen=True)

@@ -566,6 +566,7 @@ API_ROUTES = {
     ("GET", "/_browl/api/v1/datatypes"),
     ("GET", "/_browl/api/v1/individuals"),
     ("GET", "/_browl/api/v1/search"),
+    ("GET", "/_browl/api/v1/search/properties"),
 }
 """The API's routes marked API in DESIGN.md §2.13, for users who aren't admins too, by session or token."""
 
