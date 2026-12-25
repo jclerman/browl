@@ -123,10 +123,10 @@
   const pageLoad = () => Number(document.getElementById(FORM)?.dataset.load ?? NaN);
 
   // The saved filters, if valid and saved under the page's load, else null. None at all is a choice too: the search
-  // page's, with its switch for sub-properties' values off. Filters saved under another load may name properties
-  // this ontology lacks, which would make every search "not found", so they're ignored. They aren't removed: a page
-  // still open on an older load mustn't delete filters just saved under a newer one, and a load's time isn't
-  // guaranteed to grow (the clock may be set back). Saving again replaces them.
+  // page's, with its switch for sub-properties' values off. Filters saved under another load may name properties this
+  // ontology lacks, which would make every search "not found", so they're ignored. They aren't removed: a page still
+  // open on an older load mustn't delete filters just saved under a newer one, and a load's time isn't guaranteed to
+  // grow (the clock may be set back). Saving again replaces them.
   function savedFilters() {
     const saved = setting(FILTERS.key, null);
     const valid =
