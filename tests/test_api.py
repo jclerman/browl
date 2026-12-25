@@ -1905,13 +1905,12 @@ def test_search_properties_filters(client: TestClient, app: FastAPI) -> None:
     def listed(**params: bool) -> list[str]:
         return [each["iri"] for each in get(client, "search/properties", **params)]
 
-    synonym = f"{OBO_IN_OWL}hasExactSynonym"  # searched by default, but the ontology has none
+    empty = [ex("note"), ex("subnote")]  # declared, but with no values; the unused built-in synonyms aren't listed
     assert listed() == [LABEL, ex("short"), source]
-    assert listed(by_default=True) == [LABEL, ex("short")]
-    assert listed(by_default=False) == listed(by_default=False, include_empty=True) == [source]
-    assert synonym in listed(include_empty=True)
-    assert set(listed(include_empty=True)) == {*listed(by_default=True, include_empty=True), source}
-    assert [iri for iri in listed(include_empty=True) if iri in listed()] == listed()
+    assert listed(include_empty=True) == [LABEL, ex("short"), source, *empty]
+    assert listed(by_default=True) == listed(by_default=True, include_empty=True) == [LABEL, ex("short")]
+    assert listed(by_default=False) == [source]
+    assert listed(by_default=False, include_empty=True) == [source, *empty]
     assert error(client, "search/properties", 400, by_defualt=True)[0]["loc"] == ["query", "by_defualt"]
 
 
@@ -1933,13 +1932,14 @@ def test_search_accepts_properties_listed(client: TestClient, app: FastAPI) -> N
     schema = get(client, "openapi.json")
     assert [each["iri"] for each in get(client, "search/properties")] == [LABEL, ex("short")]  # kept for this load
     synonym, definition = IRI(f"{OBO_IN_OWL}hasExactSynonym"), IRI(f"{IAO}0000115")
+    related, comment = IRI(f"{OBO_IN_OWL}hasRelatedSynonym"), IRI(f"{RDFS}comment")
     source, empty = ex("source"), ex("empty")
     values = [
         (ex("Top"), synonym, "cor", None),
         (ex("Top"), definition, "A hollow organ", None),  # prose
         *[(ex(name), source, "atlas", None) for name in ("Top", "Left", "Right")],  # repeated, so not by default
     ]
-    entities = [*ENTITIES, (source, ANNOTATION_PROPERTY), (empty, ANNOTATION_PROPERTY)]
+    entities = [*ENTITIES, *[(iri, ANNOTATION_PROPERTY) for iri in (source, empty, related, comment, definition)]]
     stage = derived_stage(entities, ex("onto"), "Onto", names=NAMES, annotation_values=values)
     app.state.jobs.register(JobStage.PRE_CACHING, stage)
     client.call(app.state.jobs.start)
@@ -1951,11 +1951,13 @@ def test_search_accepts_properties_listed(client: TestClient, app: FastAPI) -> N
         assert get(client, "search", q=text, property=iri)["total"] > 0
         assert (get(client, "search", q=text)["total"] > 0) == listed[iri]
     every = {each["iri"]: each for each in get(client, "search/properties", include_empty=True)}
-    assert (every[LABEL]["by_default"], every[LABEL]["values"], every[LABEL]["sub_values"]) == (True, 0, 0)
+    assert set(every) - set(listed) == {related, *(ex(name) for name in ("empty", "note", "subnote", "short"))}
+    assert (every[empty]["by_default"], every[empty]["values"], every[empty]["sub_values"]) == (False, 0, 0)
+    assert every[related]["by_default"]  # a built-in synonym property, listed as the ontology declares it
     assert all(get(client, "search", q="cor", property=iri)["total"] == (iri == synonym) for iri in every)
-    for iri in (definition, empty, ex("short")):
+    for iri in (LABEL, definition, comment, ex("nope")):  # not in the ontology, or prose, with values or without
         assert iri not in every
-        assert "no such property" in error(client, "search", 400, q="cor", property=iri)
+        assert "no such property" in error(client, "search", 400, q="cor", property=[synonym, empty, iri])
     assert get(client, "openapi.json") == schema
 
 

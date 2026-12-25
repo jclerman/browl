@@ -128,9 +128,9 @@ from browl.pages import (
 from browl.rdf import IRI, RDFSyntaxError
 from browl.render import Renderer
 from browl.routes import router_path
-from browl.search import MAX_COUNT, MAX_LIMIT, MAX_OFFSET, SearchBackend, SearchQuery, encodable
+from browl.search import MAX_COUNT, MAX_LIMIT, MAX_OFFSET, SearchBackend, SearchQuery, empty_properties, encodable
 from browl.search_page import PAGE_SIZE as SEARCH_PAGE
-from browl.search_page import PropertyChoice, property_choices
+from browl.search_page import PropertyChoice, property_choices, property_label
 from browl.settings import Settings
 from browl.swagger_ui import swagger_ui_html
 from browl.usage_tab import PAGE_USAGES, POLL_S, read_usage_tab
@@ -748,17 +748,18 @@ class SearchablePropertiesParams(BaseModel):
     include_empty: Annotated[
         bool,
         Field(
-            description="Whether to list properties with no values too: neither their own nor their sub-properties'."
-            " `search` accepts them, but finds nothing in them."
+            description="Whether to also list, last, the ontology's annotation properties that have no text on any"
+            " entity, so `search` accepts them but finds nothing. They may still be used: their values may be IRIs or"
+            " dates, or be on axioms."
         ),
     ] = False
 
 
 async def _searchable(request: Request, generation: int) -> list[PropertyChoice]:
-    """Return every property `search` accepts, those with no values included, in the web search's order."""
+    """Return the properties `search` finds values of, as the web search offers them, and in its order."""
     names = name_properties(request.app.state.settings)
     backend: SearchBackend = request.app.state.search
-    return property_choices(await backend.properties(generation, list(names)), names, (), include_empty=True)
+    return property_choices(await backend.properties(generation, list(names)), names, ())
 
 
 @router.get("/search")
@@ -821,8 +822,11 @@ async def search(
     generation = ready_generation(state)
     backend: SearchBackend = request.app.state.search
     labels = {choice.iri: choice.label for choice in await _searchable(request, generation)}
-    if unknown := sorted(set(property or ()) - set(labels)):
-        raise _bad(f"Search has no such property: {', '.join(unknown)}.")
+    unknown = set(property or ()) - set(labels)
+    if unknown:  # one without values is accepted, though nothing is found in it
+        unknown -= {found.iri for found in await read_derived(request, empty_properties, state)}
+    if unknown:
+        raise _bad(f"Search has no such property: {', '.join(sorted(unknown))}.")
     results = await backend.search(generation, query)
     count = 0 if results.count is None or not normalize(q) else results.count
     exact = count < MAX_COUNT
@@ -870,10 +874,10 @@ async def searchable_properties(
 
     They're the annotation properties with short values, such as names, synonyms and IDs, in the order the Advanced
     search page lists them. Those with long text, such as definitions and comments, can't be searched, so they aren't
-    listed. Those with no values, their own or their sub-properties', are listed only with `include_empty=true`.
+    listed. Those with nothing to search are listed only with `include_empty=true`.
     """
-    generation = ready_generation(await request.app.state.jobs.current())
-    return [
+    state = await request.app.state.jobs.current()
+    found = [
         SearchableProperty(
             iri=choice.iri,
             name=choice.label,
@@ -881,10 +885,17 @@ async def searchable_properties(
             values=choice.values,
             sub_values=choice.sub_values,
         )
-        for choice in await _searchable(request, generation)
-        if (params.include_empty or choice.values or choice.sub_values)
-        and params.by_default in (None, choice.by_default)
+        for choice in await _searchable(request, ready_generation(state))
     ]
+    if params.include_empty:
+        names = name_properties(request.app.state.settings)
+        found += [
+            SearchableProperty(
+                iri=each.iri, name=property_label(each, names), by_default=each.by_default, values=0, sub_values=0
+            )
+            for each in await read_derived(request, empty_properties, state)
+        ]
+    return [each for each in found if params.by_default in (None, each.by_default)]
 
 
 def _no_store(response: Response) -> None:

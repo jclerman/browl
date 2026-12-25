@@ -836,7 +836,7 @@ class SearchableProperty(PropertyRef):
         iri: Its IRI, which `search` takes as `property=`.
         name: Its name, as in `search`'s results; if it has none, its CURIE, or else its IRI.
         by_default: Whether `search` searches it when no `property=` is given.
-        values: How many values it has itself.
+        values: How many text values it has itself, on entities. IRIs, dates and numbers aren't counted.
         sub_values: How many values its sub-properties have, at any depth. Searching it searches those too, unless
             `values=direct`.
     """

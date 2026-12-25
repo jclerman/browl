@@ -4976,7 +4976,7 @@
             "type": "integer"
           },
           "values": {
-            "description": "How many values it has itself.",
+            "description": "How many text values it has itself, on entities. IRIs, dates and numbers aren't counted.",
             "minimum": 0.0,
             "title": "Values",
             "type": "integer"
@@ -7408,7 +7408,7 @@
     },
     "/_browl/api/v1/search/properties": {
       "get": {
-        "description": "Return the properties that `search` can search in this ontology: the only ones its `property=` accepts.\n\nThey're the annotation properties with short values, such as names, synonyms and IDs, in the order the Advanced\nsearch page lists them. Those with long text, such as definitions and comments, can't be searched, so they aren't\nlisted. Those with no values, their own or their sub-properties', are listed only with `include_empty=true`.",
+        "description": "Return the properties that `search` can search in this ontology: the only ones its `property=` accepts.\n\nThey're the annotation properties with short values, such as names, synonyms and IDs, in the order the Advanced\nsearch page lists them. Those with long text, such as definitions and comments, can't be searched, so they aren't\nlisted. Those with nothing to search are listed only with `include_empty=true`.",
         "operationId": "searchable_properties__browl_api_v1_search_properties_get",
         "parameters": [
           {
@@ -7430,13 +7430,13 @@
             }
           },
           {
-            "description": "Whether to list properties with no values too: neither their own nor their sub-properties'. `search` accepts them, but finds nothing in them.",
+            "description": "Whether to also list, last, the ontology's annotation properties that have no text on any entity, so `search` accepts them but finds nothing. They may still be used: their values may be IRIs or dates, or be on axioms.",
             "in": "query",
             "name": "include_empty",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Whether to list properties with no values too: neither their own nor their sub-properties'. `search` accepts them, but finds nothing in them.",
+              "description": "Whether to also list, last, the ontology's annotation properties that have no text on any entity, so `search` accepts them but finds nothing. They may still be used: their values may be IRIs or dates, or be on axioms.",
               "title": "Include Empty",
               "type": "boolean"
             }
