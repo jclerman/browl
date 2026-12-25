@@ -277,9 +277,9 @@ The **Advanced search** page lists every result, with filters:
 - **Entity types**: classes, the kinds of property, named individuals. None checked means all.
 - **Properties**: which annotation properties to search, listing every property the ontology has values of, with how
   many. None checked means names, IDs and synonyms.
-- **Values**: direct values only, or also values entailed through sub-properties (e.g. a value of a sub-property of
-  `rdfs:label` counts as a label).
-- **Deprecated entities**: included, left out, or the only ones found.
+- **Values**: whether to include those of sub-properties (e.g. a value of a sub-property of `rdfs:label` then counts as
+  a label).
+- **Deprecation status**: any, only non-deprecated entities, or only deprecated ones.
 
 ![The Advanced search page for "dog": filters by entity type, property, values and deprecation on the left, results on the right](screenshots/search-results.png)
 

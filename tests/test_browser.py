@@ -2758,6 +2758,7 @@ def test_filter_groups_named_by_legends(page: Page, searchable: LiveServer) -> N
         "Names, IDs, and synonyms",
         "Other properties",
         "Values",
+        "Deprecation status",
     ):
         expect(page.get_by_role("group", name=name, exact=True)).to_have_count(1)
 
@@ -2822,22 +2823,43 @@ def test_results_head_on_card_surface(page: Page, searchable: LiveServer, scheme
 
 
 @pytest.mark.parametrize(
-    "size", [WIDE, NARROW, {"width": 320, "height": 700}], ids=["beside", "stacked", "stacked-320"]
+    ("size", "paired"),
+    [(WIDE, True), (NARROW, True), ({"width": 320, "height": 700}, False)],
+    ids=["beside", "stacked", "stacked-320"],
 )
-def test_search_filters_layout(page: Page, searchable: LiveServer, size: ViewportSize) -> None:
-    """Check the search filters' groups: blocks beside the results, else a flexbox; one to a row on a phone.
+def test_search_filters_layout(page: Page, searchable: LiveServer, size: ViewportSize, paired: bool) -> None:
+    """Check the search filters' cards: 16px apart, the types and properties a row each, the last two sharing one.
 
-    Either way, each fills its row, so their right edges line up (#224), 16px below the one before.
+    On the narrowest phones those two have a row each too. The rows' edges line up (#224), and so do the types' two
+    columns' and the properties' columns' if they have two; the second column has the properties' types.
     """
     page.set_viewport_size(size)
     page.goto(f"{searchable.url}/_browl/search?q=item")
-    filters = page.locator(".search-filters")
-    groups = [box(each) for each in page.locator(".search-filters > fieldset").all()]
-    expected = "block" if size == WIDE else "flex"
-    assert filters.evaluate("(each) => getComputedStyle(each).display") == expected
-    assert {round(each["width"]) for each in groups} == {round(box(filters)["width"])}
-    for before, after in itertools.pairwise(groups):
-        assert abs(after["y"] - (before["y"] + before["height"]) - 16) < 1
+    filters = box(page.locator(".search-filters"))
+    types, properties, values, status = (box(each) for each in page.locator(".search-filters > fieldset").all())
+    rows = [[types], [properties], *([[values, status]] if paired else [[values], [status]])]
+    for row in rows:
+        assert row[0]["x"] == pytest.approx(filters["x"], abs=1)
+        assert row[-1]["x"] + row[-1]["width"] == pytest.approx(filters["x"] + filters["width"], abs=1)
+    for before, after in itertools.pairwise(rows):
+        assert after[0]["y"] - (before[0]["y"] + before[0]["height"]) == pytest.approx(16, abs=1)
+    if paired:
+        assert (values["y"], values["height"]) == (status["y"], status["height"])
+        assert values["width"] == pytest.approx(status["width"], abs=1)
+        assert status["x"] - (values["x"] + values["width"]) == pytest.approx(16, abs=1)
+    for card in page.locator(".search-filters > fieldset").all():
+        outer, title = box(card), box(card.locator("> legend"))
+        for label in card.locator("label").all():  # under the title, within the card
+            each = box(label)
+            assert each["y"] >= title["y"] + title["height"]
+            assert outer["x"] < each["x"] and each["x"] + each["width"] < outer["x"] + outer["width"]
+    assert status["height"] < 170  # a title of a line or two, and three choices
+    columns = page.locator(".type-choices > div")
+    expect(columns.nth(0).locator("label")).to_have_text([re.compile(each) for each in ("Ontology", "Class", "Named")])
+    expect(columns.nth(1).locator("label")).to_have_text([re.compile(" property$")] * 3)
+    if size == WIDE:
+        choices = [box(each)["x"] for each in page.locator(".property-choices").first.locator("label").all()]
+        assert {round(box(each)["x"]) for each in columns.all()} == {round(x) for x in choices}
 
 
 def expect_one_page(page: Page) -> None:
@@ -10134,6 +10156,27 @@ def filter_choice(page: Page, name: str, value: str) -> Locator:
     return page.locator(f"input[name={name}][value='{value}']")
 
 
+def sub_property_values(page: Page) -> Locator:
+    """Return the search page's checkbox for whether sub-properties' values count: `values=all`, else `direct`."""
+    return page.get_by_role("checkbox", name="Include those of sub-properties")
+
+
+def choose_filter(page: Page, name: str, value: str) -> None:
+    """Set one of the search page's filters, by its parameter's name and value."""
+    if name == "values":
+        sub_property_values(page).set_checked(value == "all")
+    else:
+        filter_choice(page, name, value).check()
+
+
+def expect_chosen(page: Page, name: str, value: str) -> None:
+    """Check that one of the search page's filters is set, by its parameter's name and value."""
+    if name == "values":
+        expect(sub_property_values(page)).to_be_checked(checked=value == "all")
+    else:
+        expect(filter_choice(page, name, value)).to_be_checked()
+
+
 def synonym_choice(page: Page) -> Locator:
     """Return the search page's filter for the synonym property."""
     return filter_choice(page, "property", SYNONYM)
@@ -10178,7 +10221,7 @@ def save_filters(page: Page, server: LiveServer, choices: list[tuple[str, str]])
     """Check filters on the search page, with none saved, and save them."""
     page.goto(f"{server.url}/_browl/search")
     for name, value in choices:
-        filter_choice(page, name, value).check()
+        choose_filter(page, name, value)
     row_button(page, APPLY).click()
 
 
@@ -10282,7 +10325,7 @@ def test_saved_filters_each_kind(page: Page, searchable: LiveServer, choices: li
     page.wait_for_url(re.compile(r"/_browl/search\?"))
     assert query_of(page.url) == {"q": ["myo"], **expected}
     for name, value in choices:
-        expect(filter_choice(page, name, value)).to_be_checked()
+        expect_chosen(page, name, value)
 
 
 def test_saved_filters_row_follows_choices(page: Page, searchable: LiveServer) -> None:
@@ -10305,9 +10348,9 @@ def test_saved_filters_row_follows_choices(page: Page, searchable: LiveServer) -
     expect(row_button(page, UPDATE)).to_have_attribute("title", "Check a filter first")
     synonym_choice(page).check()
     expect_row(page, SAME, [CLEAR])
-    filter_choice(page, "values", "direct").check()
+    choose_filter(page, "values", "direct")
     expect_row(page, DIFFER, [UPDATE, CLEAR], show=True)
-    filter_choice(page, "values", "all").check()
+    choose_filter(page, "values", "all")
     expect_row(page, SAME, [CLEAR])  # `values=all` is the default, not a filter
     filter_choice(page, "type", "class").check()
     saved_row(page).get_by_role("link", name="Show").click()
@@ -10383,7 +10426,7 @@ def test_advanced_search_link_carries_saved_filters(page: Page, searchable: Live
     page.wait_for_url(re.compile(r"/_browl/search\?"))
     assert query_of(page.url) == {"property": [SYNONYM], "values": ["direct"]}
     expect(synonym_choice(page)).to_be_checked()
-    expect(filter_choice(page, "values", "direct")).to_be_checked()
+    expect_chosen(page, "values", "direct")
     filter_choice(page, "type", "class").check()  # the page's, not saved
     expect(advanced_link(page)).to_have_attribute("href", search_href(filters))
     row_button(page, CLEAR).click()
@@ -10651,7 +10694,7 @@ def test_search_enter_without_option_opens_results(page: Page, searchable: LiveS
     expect(page.get_by_role("option")).to_have_count(3)
     box.press("Enter")
     expect(page).to_have_url(
-        f"{searchable.url}/_browl/search?q=myo&values=all&deprecated=any"
+        f"{searchable.url}/_browl/search?q=myo&values=direct&values=all&deprecated=any"
     )  # with the page's filters
     expect(page.locator(".hits .hit")).to_have_count(2)
 
@@ -10697,7 +10740,7 @@ def test_search_without_javascript(page: Page, searchable: LiveServer) -> None:
     box.fill("myo")
     box.press("Enter")
     # with the page's filters
-    expect(page).to_have_url(f"{searchable.url}/_browl/search?q=myo&values=all&deprecated=any")
+    expect(page).to_have_url(f"{searchable.url}/_browl/search?q=myo&values=direct&values=all&deprecated=any")
     expect(page.locator(".hits .hit")).to_have_count(2)
 
 
@@ -10708,7 +10751,9 @@ def test_search_lists_without_text(page: Page, searchable: LiveServer, javascrip
     filter_choice(page, "type", "object_property").check()
     filter_choice(page, "deprecated", "false").check()
     page.get_by_role("button", name="Search", exact=True).click()
-    expect(page).to_have_url(f"{searchable.url}/_browl/search?q=&type=object_property&values=all&deprecated=false")
+    expect(page).to_have_url(
+        f"{searchable.url}/_browl/search?q=&type=object_property&values=direct&values=all&deprecated=false"
+    )
     expect(page.locator(".hits .hit")).to_have_text(["has part"])
     expect(filter_choice(page, "deprecated", "false")).to_be_checked()
 

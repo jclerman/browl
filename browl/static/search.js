@@ -16,7 +16,7 @@
   const FILTERS = {
     key: "browl.searchFilters",
     names: ["type", "property", "values", "deprecated"],
-    defaults: { values: "all", deprecated: "any" }, // what the page's radio buttons say if none is chosen
+    defaults: { values: "all", deprecated: "any" }, // what the page gives if nothing is chosen
     indicator: "site-search-filtered", // "Filtered", in the bar
     links: ".search-page-link, .search-filtered", // to the search page, with them checked
     row: ".saved-filters",
@@ -136,12 +136,19 @@
     return valid && saved.load === pageLoad() ? saved.filters : [];
   }
 
-  // The search page's filters, as checked: those the form would submit, but the defaults. Not the saved
+  const isDefault = (name, value) => FILTERS.defaults[name] === value;
+
+  // The search page's filters, as checked: those the form would submit, but the defaults: a filter given its default is left out,
+  // whatever else it's given, as the values' hidden field gives `direct` beside the checkbox's `all`. Not the saved
   // filters' hidden fields, which carry `form=` too.
   const pageFilters = () =>
-    [...document.querySelectorAll(`input[form="${FORM}"][name]:checked:not(.saved-filter)`)]
+    [
+      ...document.querySelectorAll(
+        `input[form="${FORM}"][name]:is(:checked, [type="hidden"]):not(.saved-filter)`,
+      ),
+    ]
       .map((input) => [input.name, input.value])
-      .filter((pair) => isPair(pair) && FILTERS.defaults[pair[0]] !== pair[1]);
+      .filter((pair, _, all) => isPair(pair) && !all.some(([name, value]) => name === pair[0] && isDefault(name, value)));
 
   // Filters as a key, so two sets compare equal whatever their order.
   const asKey = (filters) => JSON.stringify(filters.map((pair) => pair.join("\n")).sort());

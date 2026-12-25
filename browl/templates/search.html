@@ -15,9 +15,15 @@
       <div class="search-filters">
         <fieldset>
           <legend>Entity types <small>(none checked: all)</small></legend>
-          {% for value, label, checked in types %}
-          <label><input type="checkbox" name="type" value="{{ value }}" form="site-search"{% if checked %} checked{% endif %}> {{ label }}</label>
-          {% endfor %}
+          <div class="type-choices">
+            {% for column in types %}
+            <div>
+              {% for value, label, checked in column %}
+              <label><input type="checkbox" name="type" value="{{ value }}" form="site-search"{% if checked %} checked{% endif %}> <span>{{ label }}</span></label>
+              {% endfor %}
+            </div>
+            {% endfor %}
+          </div>
         </fieldset>
         <fieldset class="search-properties">
           <legend>Properties <small>(none checked: names, IDs, and synonyms)</small></legend>
@@ -37,13 +43,15 @@
         </fieldset>
         <fieldset>
           <legend>Values</legend>
-          <label><input type="radio" name="values" value="all" form="site-search"{% if not direct %} checked{% endif %}> Direct, and entailed through sub-properties</label>
-          <label><input type="radio" name="values" value="direct" form="site-search"{% if direct %} checked{% endif %}> Direct only</label>
+          {# Unchecked, a checkbox submits nothing, which would mean the default, so the hidden field says `direct`;
+             checked, its `all` overrides that (`browl.search_page.read_request`). #}
+          <input type="hidden" name="values" value="direct" form="site-search">
+          <label><input type="checkbox" name="values" value="all" form="site-search"{% if not direct %} checked{% endif %}> <span>Include those of sub-properties</span></label>
         </fieldset>
         <fieldset>
-          <legend>Deprecated entities</legend>
-          {% for value, label in (("any", "Included"), ("false", "Left out"), ("true", "Only these")) %}
-          <label><input type="radio" name="deprecated" value="{{ value }}" form="site-search"{% if value == deprecated %} checked{% endif %}> {{ label }}</label>
+          <legend>Deprecation status</legend>
+          {% for value, label in (("any", "Any"), ("false", "Non-deprecated"), ("true", "Deprecated")) %}
+          <label><input type="radio" name="deprecated" value="{{ value }}" form="site-search"{% if value == deprecated %} checked{% endif %}> <span>{{ label }}</span></label>
           {% endfor %}
         </fieldset>
       </div>

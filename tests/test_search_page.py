@@ -389,7 +389,9 @@ def test_individual_found(client: TestClient) -> None:
     only = results(client, [("q", "ali"), ("type", "named_individual")]).hits
     assert [(hit.name, hit.types) for hit in only] == [("Alice", "Named individual")]
     form = client.get(SEARCH).text
-    assert re.search(r'<input type="checkbox" name="type" value="named_individual"[^>]*>\s*Named individual', form)
+    assert re.search(
+        r'<input type="checkbox" name="type" value="named_individual"[^>]*>\s*<span>Named individual', form
+    )
 
 
 def test_property_filter(client: TestClient) -> None:
@@ -399,9 +401,15 @@ def test_property_filter(client: TestClient) -> None:
 
 
 def test_entailed_filter(client: TestClient) -> None:
-    """Check that "Direct only" leaves out values entailed through a sub-property (U-10)."""
+    """Check that `values=direct` leaves out values entailed through a sub-property (U-10).
+
+    The form's checkbox, checked, adds `all` to it, in either order, which finds them.
+    """
     assert [hit.name for hit in results(client, [("q", "oth"), ("property", LABEL)]).hits] == ["other thing"]
     assert results(client, [("q", "oth"), ("property", LABEL), ("values", "direct")]).hits == []
+    for both in (("direct", "all"), ("all", "direct")):
+        params = [("q", "oth"), ("property", LABEL), *(("values", value) for value in both)]
+        assert [hit.name for hit in results(client, params).hits] == ["other thing"]
 
 
 def test_property_choices(client: TestClient) -> None:
@@ -474,16 +482,17 @@ class Checked(html.parser.HTMLParser):
 def test_filters_shown_checked(client: TestClient) -> None:
     """Check that the form shows the filters the URL asks for, each once, and labels name properties as it should."""
     params = [("q", "a"), ("type", "class"), ("type", "object_property"), ("type", "class")]
-    params += [("property", SYNONYM), ("property", LABEL), ("values", "direct")]
+    params += [("property", SYNONYM), ("property", LABEL)]
     text = fetch(client, params).text
     assert Checked(text).checked == [
         ("type", "class"),
         ("type", "object_property"),
         ("property", LABEL),
         ("property", SYNONYM),
-        ("values", "direct"),
+        ("values", "all"),
         ("deprecated", "any"),
     ]
+    assert ("values", "all") not in Checked(fetch(client, [*params, ("values", "direct")]).text).checked
     assert "<bdi>has exact synonym</bdi>" in text  # the synonym property's display name
     assert "<bdi>rdfs:label</bdi>" in text  # undeclared: as set
 

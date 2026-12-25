@@ -3557,21 +3557,35 @@ a.pager-arrow:focus-visible,
   max-width: 60rem;
 }
 
-/* The filters' groups, cards, side by side as they fit, the flexbox's gap between them. Before the layout beside the
-   results, below, which makes them blocks. */
+/* The filters' groups, cards: the types and the properties fill a row each, and the small ones share one, if each is
+   at least 10rem wide in it. */
 .search-filters {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(max(10rem, (100% - var(--sp-4)) / 2), 1fr));
   gap: var(--sp-4);
 }
 
-/* Each grows to fill its row, so stacked ones, as on a phone, share one width. */
 .search-filters > fieldset {
-  flex-grow: 1;
+  min-width: 0;
   margin: 0;
 }
 
-.search-filters label,
+.search-filters > :nth-child(-n + 2) {
+  grid-column: 1 / -1;
+}
+
+/* Under the title, a float: a grid or flexbox would otherwise be squeezed in beside it. */
+.search-filters > fieldset > legend ~ * {
+  clear: both;
+}
+
+/* The types in two columns, in line with the properties' (`.property-choices`). */
+.type-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-4);
+}
+
 .search-settings label {
   display: block;
 }
@@ -3692,18 +3706,6 @@ a.pager-arrow:focus-visible,
       top: 0;
       background: var(--layer);
     }
-
-    /* Stacked, full width; as blocks, since a column flexbox that wraps sizes the multi-column properties box too
-       tall. */
-    .search-filters {
-      display: block;
-    }
-
-    .search-filters > fieldset {
-      box-sizing: border-box;
-      width: 100%;
-      margin: 0 0 var(--sp-4);
-    }
   }
 }
 
@@ -3735,14 +3737,14 @@ a.pager-arrow:focus-visible,
 }
 
 /* Each choice's text wraps beside its checkbox, a long name breaking anywhere rather than under the box. */
-.search-filters .property-choices label {
+.search-filters label {
   display: flex;
   gap: 0.3em;
   align-items: baseline;
   break-inside: avoid;
 }
 
-.property-choices label > span {
+.search-filters label > span {
   min-width: 0;
   overflow-wrap: anywhere;
 }

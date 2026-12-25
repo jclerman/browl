@@ -11,7 +11,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 from pydantic import ValidationError
 
-from browl.derived import TYPE_LABELS, ready_generation
+from browl.derived import PROPERTY_TYPES, TYPE_LABELS, ready_generation
 from browl.entity_lists import EntityList, read_list_page
 from browl.enums import EntityKind, EntityType, SearchMatchedBy, kind_of
 from browl.links import EntityLink, read_entity_links
@@ -75,7 +75,7 @@ COUNT_TO = MAX_OFFSET + PAGE_SIZE + 1
 are more than it shows. An exact count would read every match."""
 
 _VALUES = ("all", "direct")
-"""What `values=` may give."""
+"""What `values=` may give. The page's form gives `direct`, then `all` too if its checkbox is checked, which wins."""
 
 _DEPRECATED = {"any": None, "true": True, "false": False}
 """What `deprecated=` may give, with what each means to a search (`SearchQuery.deprecated`)."""
@@ -206,11 +206,14 @@ def read_request(request: Request) -> SearchRequest | None:
     The properties `property=` names are checked once the served ontology's are read (`property_choices`).
     """
     params = request.query_params
-    single = single_params(request, (QUERY_PARAM, VALUES_PARAM, DEPRECATED_PARAM, SUGGEST_PARAM))
+    single = single_params(request, (QUERY_PARAM, DEPRECATED_PARAM, SUGGEST_PARAM))
     if single is None:
         return None
-    text, values, suggest = single[QUERY_PARAM] or "", single[VALUES_PARAM], single[SUGGEST_PARAM]
-    if len(text) > MAX_QUERY_CHARS or (values is not None and values not in _VALUES) or suggest not in (None, "1"):
+    text, suggest = single[QUERY_PARAM] or "", single[SUGGEST_PARAM]
+    if len(text) > MAX_QUERY_CHARS or suggest not in (None, "1"):
+        return None
+    values = params.getlist(VALUES_PARAM)
+    if not set(values) <= set(_VALUES) or len(set(values)) < len(values):
         return None
     deprecated = single[DEPRECATED_PARAM] or "any"
     if deprecated not in _DEPRECATED:
@@ -226,7 +229,7 @@ def read_request(request: Request) -> SearchRequest | None:
     # the URL's.
     types = tuple(kind for kind in EntityType if kind in kinds)
     named = tuple(sorted(set(params.getlist(PROPERTY_PARAM))))
-    asked = SearchRequest(text, types, named, values == "direct", _DEPRECATED[deprecated], page, suggest == "1")
+    asked = SearchRequest(text, types, named, values == ["direct"], _DEPRECATED[deprecated], page, suggest == "1")
     return asked if asked.lists or page <= LAST_PAGE else None  # a list pages to its end
 
 
@@ -582,6 +585,13 @@ def _params(asked: SearchRequest) -> list[tuple[str, str]]:
     return params
 
 
+def _type_columns(checked: Sequence[EntityType]) -> list[list[tuple[str, str, bool]]]:
+    """Return the entity types' checkboxes, as (value, label, whether checked), in columns: properties in the second."""
+    others = [kind for kind in EntityType if kind not in PROPERTY_TYPES]
+    properties = [kind for kind in EntityType if kind in PROPERTY_TYPES]
+    return [[(kind.value, TYPE_LABELS[kind], kind in checked) for kind in kinds] for kinds in (others, properties)]
+
+
 def _pages(count: int | None) -> tuple[int, bool]:
     """Return how many pages of results the results page can show, and whether there are more results past them.
 
@@ -694,7 +704,7 @@ async def search_page(request: Request) -> Response:
         "shown_cap": COUNT_TO - 1,  # with `more`, there are more results than this
         "pager": pager,
         "action": href(request, page_path),
-        "types": [(kind.value, TYPE_LABELS[kind], kind in asked.types) for kind in EntityType],
+        "types": _type_columns(asked.types),
         "properties": choices,
         "direct": asked.direct,
         "deprecated": _DEPRECATED_VALUES[asked.deprecated],
