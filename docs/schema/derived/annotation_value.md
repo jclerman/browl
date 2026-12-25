@@ -2,7 +2,7 @@
 
 ## Description
 
-Every string or language-tagged value of each annotation property (declared, OWL's built-in ones, or a name property) on a declared entity, for search: one row per value, under the property it's asserted with, so an entailed value is stored once, as itself; stored in entity order. The lane index (search_value) holds the name-like properties' values, and P-46's full-text index the prose ones'.
+Every string or language-tagged value of each annotation property, declared or not, and of each name property and its sub-properties of any kind, on a declared entity, for search: one row per value, under the property it's asserted with, so an entailed value is stored once, as itself; stored in entity order. The lane index (search_value) holds the name-like properties' values, and P-46's full-text index the prose ones'.
 
 <details>
 <summary><strong>Table Definition</strong></summary>

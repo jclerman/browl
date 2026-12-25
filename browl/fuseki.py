@@ -55,7 +55,8 @@ UNION_GRAPHS = (IRI("urn:x-arq:DefaultGraph"), IRI("urn:x-arq:UnionGraph"))
 (DESIGN.md §2.4)."""
 
 END_VARIABLE = "browl_end"
-"""The variable that marks a bulk result's last row (`FusekiClient.bulk_select`); bulk queries mustn't use it."""
+"""The variable that marks a bulk result's last row (`FusekiClient.bulk_select`); bulk queries mustn't use it, which
+`BulkSelectStream` checks in the result, not the query, whose IRIs may contain the name."""
 
 TSV = "text/tab-separated-values"
 NTRIPLES = "application/n-triples"
@@ -390,12 +391,10 @@ class FusekiClient:
             default_graphs: As `select`'s.
 
         Raises:
-            ValueError: The query uses `END_VARIABLE`, or the dataset's name isn't letters, digits, '_' and '-'.
+            ValueError: The dataset's name isn't letters, digits, '_' and '-'.
             SparqlError: The query failed, or its result is malformed or incomplete (also while iterating).
             SparqlTimeoutError: Fuseki sent no data for `STREAM_READ_TIMEOUT_S` (also while iterating).
         """
-        if END_VARIABLE in query:
-            raise ValueError(f"a bulk query mustn't use the variable {END_VARIABLE}")
         wrapped = f"{prologue}\nSELECT *\nWHERE {{\n{{\n{query}\n}}\nUNION\n{{ BIND(true AS ?{END_VARIABLE}) }}\n}}\n"
         async with self.select_stream(dataset, wrapped, default_graphs=default_graphs) as stream:
             yield BulkSelectStream(stream)

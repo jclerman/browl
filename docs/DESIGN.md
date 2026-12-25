@@ -1479,11 +1479,13 @@ _(Q8)_
 **Every annotation property** (U-47, P-42). Search covers every annotation property's string values, not only the
 name properties' ([P-42 findings](../research/P-42/README.md)).
 
-- **Values:** the annotation values hook (`browl.precache.values`) reads every literal value of each annotation property
-  on the ontology's entities, declared, built in (NCBITaxon doesn't declare `rdfs:label`) or a name property, with the
-  property it's asserted with, into `annotation_value`: every value, prose included, as P-46's full-text index reads
-  it there. Only strings and language-tagged strings are kept, filtered in the query, not dates, booleans or URIs; a
-  value on an IRI that isn't a declared entity's is left out. Name values stay in `name_value`, for display names.
+- **Values:** the annotation values hook (`browl.precache.values`) reads every literal value, on the ontology's entities,
+  of each annotation property, declared or not (U-55, P-83; NCBITaxon doesn't declare `rdfs:label`). It reads those of
+  the name properties and their sub-properties too, whatever their kind, as display names come from them all: FOAF's
+  `foaf:name`, a data property, is a sub-property of `rdfs:label`. The values go into `annotation_value`, under the
+  property they're asserted with: every value, prose included, as P-46's full-text index reads it there. Only strings
+  and language-tagged strings are kept, filtered in the query, not dates, booleans or URIs; a value on an IRI that isn't
+  a declared entity's is left out. Name values stay in `name_value`, for display names.
 - **Names and prose.** Each property is either _name-like_ (labels, synonyms, IDs, cross-references) or _prose_
   (definitions, comments, notes), in `search_property`, and each kind has its own index: name-like values the lane
   index, prose a full-text index (P-46, below). In the lane index, prose made it 36–54× larger on HPO and Uberon, as a
@@ -4171,6 +4173,7 @@ go into this document.
 | P-48 | Individuals tab on class pages and the navigation bar's list of all individuals, by name with P-45's pager, from one `member` table filled at pre-caching (2.5, 2.8, 2.9, Proposed) | U-18, U-27, U-28 | P-47, P-45 | Done | [#164](https://github.com/jclerman/browl/issues/164) |
 | P-49 | Axiom annotations inline, in muted bordered boxes, after the annotation value or axiom they annotate: on the Overview's panels and every Usage tab line (2.8) | U-35 | P-16, P-27 | Done | [#163](https://github.com/jclerman/browl/issues/163) |
 | P-51 | Pages for every annotation property the ontology uses, declared or not: built-ins without a flag, other undeclared ones marked and warned about at load; links to them from the annotations panel, the Usage tab, search and the API; measure pre-caching and the Usage tab on NCBITaxon, where `rdfs:label` is on about 3 M classes (2.3, 2.5, 2.8) | U-2, U-55 | P-10, P-16, P-27 | Done | [#243](https://github.com/jclerman/browl/issues/243) |
+| P-83 | Search the text of annotation properties that are used but not declared, by the same rules as declared ones', and that of the name properties' sub-properties of any kind (2.6) | U-47 | P-42, P-51 | Done | [#374](https://github.com/jclerman/browl/issues/374) |
 | P-57 | Fold long lists: an annotation property's many values, on the home page and entity pages, and the home page's prefixes and imports, the dropped imports never; native `<details>`, the rest in the page; home panels in two columns, the annotations alone on the right, the well-known ones first, each panel as tall as its content (2.8) | U-1, U-58 | P-16, P-17 | Done | [#283](https://github.com/jclerman/browl/issues/283) |
 | P-58 | Link `xsd:anyURI` annotation values, whitespace trimmed, as IRI values are: to an entity's page, or an `http` or `https` URL to itself; other values, and strings that only look like URLs, stay text (2.8) | U-1 | P-16, P-17 | Done | [#285](https://github.com/jclerman/browl/issues/285) |
 | P-61 | Download the served ontology from the home page, and each version its load kept (upload, an OFN upload's Turtle, the reasoned ontology), from stable URLs under the reserved prefix: streamed from disk, each also gzipped on request, a plain file's gzipped form written once per generation by its first download; listed by the API's `ontology` route (2.4, 2.8, 2.13) | U-37 | P-17, P-33 | Done | [#288](https://github.com/jclerman/browl/issues/288) |
