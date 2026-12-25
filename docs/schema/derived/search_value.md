@@ -64,9 +64,10 @@ CREATE TABLE search_value (
 
 ## Indexes
 
-| Name                            | Definition                                                                                                   |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| sqlite_autoindex_search_value_1 | PRIMARY KEY (type, property, language_rank, word, length, normalized, value, deprecated, entity, word_start) |
+| Name                            | Definition                                                                                                                                                     |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| search_value_deprecated         | CREATE INDEX search_value_deprecated ON search_value (type, property, language_rank, word, length, normalized, value, entity, word_start) WHERE deprecated = 1 |
+| sqlite_autoindex_search_value_1 | PRIMARY KEY (type, property, language_rank, word, length, normalized, value, deprecated, entity, word_start)                                                   |
 
 ## Relations
 

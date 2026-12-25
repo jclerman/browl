@@ -130,7 +130,7 @@ from browl.render import Renderer
 from browl.routes import router_path
 from browl.search import MAX_COUNT, MAX_LIMIT, MAX_OFFSET, SearchBackend, SearchQuery, encodable
 from browl.search_page import PAGE_SIZE as SEARCH_PAGE
-from browl.search_page import PropertyChoice, empty_choices, property_choices
+from browl.search_page import PropertyChoice, empty_choices, property_choices, read_ids
 from browl.settings import Settings
 from browl.swagger_ui import swagger_ui_html
 from browl.usage_tab import PAGE_USAGES, POLL_S, read_usage_tab
@@ -254,6 +254,10 @@ _LIST_ROUTES = (
 IRIParam = Annotated[IRI, Query(description="The entity's IRI.")]
 PageParam = Annotated[int, Query(ge=1, le=MAX_PAGE, description="The page's number, from 1.")]
 ChildPageSize = Annotated[int, Query(ge=1, le=MAX_CHILD_PAGE, description="How many nodes a page holds.")]
+DeprecatedParam = Annotated[
+    bool | None,
+    Field(description="`true`: only deprecated entities; `false`: only those that aren't. Both if left out."),
+]
 MemberPageSize = Annotated[int, Query(ge=1, le=MAX_MEMBER_PAGE, description="How many individuals a page holds.")]
 HierarchyParam = Annotated[
     Hierarchy | None,
@@ -292,10 +296,7 @@ class ListParams(BaseModel):
         ),
         AfterValidator(_list_text),
     ] = None
-    deprecated: Annotated[
-        bool | None,
-        Field(description="`true`: only deprecated entities; `false`: only those that aren't. Both if left out."),
-    ] = None
+    deprecated: DeprecatedParam = None
     page: PageParam = 1
     page_size: Annotated[int, Field(ge=1, le=MAX_LIST_PAGE, description="How many entities a page holds.")] = LIST_PAGE
 
@@ -770,57 +771,68 @@ async def _searchable(
     return choices
 
 
-@router.get("/search")
-async def search(
-    request: Request,
-    q: Annotated[str, Query(description="The text to find.")],
+class SearchParams(BaseModel):
+    """The parameters of a search. Any other is refused, such as a misspelled filter, not ignored."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    q: Annotated[str, Field(description="The text to find. To list entities without one, use `entities`.")]
     match: Annotated[
         Literal["exact", "all"],
-        Query(
+        Field(
             description="`exact`: values that are the whole text, ignoring case and accents; `all` adds values, or"
             " their later words, that start with it, as the web search shows.",
         ),
-    ] = "exact",
+    ] = "exact"
     type: Annotated[
         list[EntityType] | None,
-        Query(description="The entity types to find, e.g. `class` or `object-property`; all if none."),
-    ] = None,
+        Field(description="The entity types to find, e.g. `class` or `object-property`; all if none."),
+    ] = None
     property: Annotated[
         list[str] | None,
-        Query(
+        Field(
             description="The properties to search, by IRI, from those that `search/properties` lists. If none is given,"
             " those it marks `by_default` are searched.",
             max_length=MAX_SEARCH_PROPERTIES,
         ),
-    ] = None,
+    ] = None
     values: Annotated[
-        Literal["all", "direct"], Query(description="`direct`: without values entailed by sub-properties.")
-    ] = "all",
-    page: PageParam = 1,
-    page_size: Annotated[int, Query(ge=1, le=MAX_LIMIT, description="How many results a page holds.")] = SEARCH_PAGE,
-) -> SearchPage:
+        Literal["all", "direct"], Field(description="`direct`: without values entailed by sub-properties.")
+    ] = "all"
+    deprecated: DeprecatedParam = None
+    page: PageParam = 1
+    page_size: Annotated[int, Field(ge=1, le=MAX_LIMIT, description="How many results a page holds.")] = SEARCH_PAGE
+
+
+@router.get("/search")
+async def search(request: Request, params: Annotated[SearchParams, Query()]) -> SearchPage:
     """Return a page of search results, best first, each with the value and property it matched through.
 
     An entity whose IRI or CURIE the query is comes first. With `match=all`, the entities whose CURIEs start with it
     follow the exact matches; after the value matches come those whose CURIE's local part starts with it, then, for a
     query without a colon, those whose CURIE's prefix does.
 
+    A search needs text: `entities`, and each type's own route, list entities without any, such as every deprecated
+    one, in name order.
+
     The total counts at most `MAX_COUNT` results, and paging stops `MAX_OFFSET` results deep.
     """
-    offset = (page - 1) * page_size
+    offset = (params.page - 1) * params.page_size
     if offset > MAX_OFFSET:
         raise _bad(f"Search can't page past its first {MAX_OFFSET} results.")
     settings: Settings = request.app.state.settings
     names = name_properties(settings)
+    chosen = frozenset(params.property or ())
     try:
         query = SearchQuery(
-            q,
-            types=frozenset(enums.EntityType[each.name] for each in type or ()) or None,
-            properties=frozenset(property or ()) or None,
+            params.q,
+            types=frozenset(enums.EntityType[each.name] for each in params.type or ()) or None,
+            properties=chosen or None,
             order=tuple(names),
-            entailed=values == "all",
-            exact=match == "exact",
-            limit=page_size,
+            entailed=params.values == "all",
+            deprecated=params.deprecated,
+            exact=params.match == "exact",
+            limit=params.page_size,
             offset=offset,
             count_to=MAX_COUNT,
         )
@@ -829,17 +841,21 @@ async def search(
     state = await request.app.state.jobs.current()
     generation = ready_generation(state)
     backend: SearchBackend = request.app.state.search
-    labels = {each.iri: each.label for each in await _searchable(request, state, names, include_empty=bool(property))}
-    if unknown := sorted(set(property or ()) - set(labels)):
+    labels = {each.iri: each.label for each in await _searchable(request, state, names, include_empty=bool(chosen))}
+    if unknown := sorted(chosen - set(labels)):
         raise _bad(f"Search has no such property: {', '.join(unknown)}.")
     results = await backend.search(generation, query)
-    count = 0 if results.count is None or not normalize(q) else results.count
+    count = 0 if results.count is None or not normalize(params.q) else results.count
     exact = count < MAX_COUNT
-    if exact and page > page_count(count, page_size):
-        raise _page_past(page)
+    if exact and params.page > page_count(count, params.page_size):
+        raise _page_past(params.page)
     prefix, root = links_root(request)
     iris = [hit.iri for hit in results.hits]
-    links = await read_derived(request, lambda connection: read_entity_links(connection, iris, prefix, root), state)
+    links, ids = await read_derived(
+        request,
+        lambda connection: (read_entity_links(connection, iris, prefix, root), read_ids(connection, iris)),
+        state,
+    )
 
     def ref(iri: IRI) -> PropertyRef:
         return PropertyRef(iri=iri, name=labels.get(iri, iri))
@@ -850,7 +866,9 @@ async def search(
             name=links[hit.iri].name,
             href=links[hit.iri].href,
             deprecated=links[hit.iri].deprecated,
+            curie=ids[hit.iri].curie,
             types=[api_value(EntityType, each) for each in hit.types],
+            undeclared=ids[hit.iri].undeclared,
             value=hit.value,
             language=hit.language,
             property=None if hit.property is None else ref(hit.property),
@@ -868,7 +886,9 @@ async def search(
         )
         for found in results.common
     ]
-    return SearchPage(page=page, page_size=page_size, total=count, total_exact=exact, items=items, common=common)
+    return SearchPage(
+        page=params.page, page_size=params.page_size, total=count, total_exact=exact, items=items, common=common
+    )
 
 
 @router.get("/search/properties")

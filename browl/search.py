@@ -86,6 +86,8 @@ class SearchQuery:
             rest, each by label (`SearchProperty.label`).
         entailed: Whether values entailed through a sub-property count too, or only direct ones: a chosen property's
             sub-properties' values, transitively, rank after its own (rule 5).
+        deprecated: Whether the entities found are deprecated; None for either (U-57). It applies however they match,
+            by their exact IRI too, and to the counts of common values.
         exact: Whether only exact matches count, a value that is the whole text once normalized, or an entity's IRI
             or CURIE, as the JSON API's `match=exact` asks (DESIGN.md §2.13); else prefix matches follow them, as the
             web search shows.
@@ -100,6 +102,7 @@ class SearchQuery:
     properties: frozenset[str] | None = None
     order: tuple[str, ...] = ()
     entailed: bool = True
+    deprecated: bool | None = None
     exact: bool = False
     limit: Annotated[int, Field(ge=1, le=MAX_LIMIT)] = SEARCH_LIMIT
     offset: Annotated[int, Field(ge=0, le=MAX_OFFSET)] = 0
@@ -171,8 +174,8 @@ class CommonValue:
     Attributes:
         value: The value, as written.
         property: The IRI of the property it's asserted with.
-        counts: For each entity type it's on that the query's filter allows, in `EntityType` order: the type, how many
-            entities of that type have it, and how many entities that type has.
+        counts: For each entity type it's on, in `EntityType` order: the type, how many entities of that type have it,
+            and how many entities that type has. Only the types and entities the query's filters allow count.
         exact: Whether the value is the whole query, rather than a prefix match.
     """
 
@@ -359,8 +362,9 @@ def _fill_common(connection: sqlite3.Connection) -> None:
     """Fill `common_value` with the common name-like values: each with, per entity type, its entities and the type's.
 
     A value is counted by its lexical form, whatever its languages, and its entities are `entity` rows, as are the
-    total's: a punned IRI counts once per type, as the counts shown are per type. Found by one pass over the name-like
-    values, grouped, then one more over every value, joined to the common ones, and to `entity` for the types.
+    total's: a punned IRI counts once per type, as the counts shown are per type. The deprecated ones are counted apart
+    too. Found by one pass over the name-like values, grouped, then one more over every value, joined to the common
+    ones, and to `entity` for the types.
     """
     total = connection.execute("SELECT count(*) FROM entity").fetchone()[0]
     least = max(COMMON_MIN, int(total * COMMON_SHARE) + 1)
@@ -371,20 +375,28 @@ def _fill_common(connection: sqlite3.Connection) -> None:
     ).fetchall()
     if not common:
         return
-    of_type = dict(connection.execute("SELECT type, count(*) FROM entity GROUP BY type").fetchall())
+    of_type = {
+        kind: (count, deprecated)
+        for kind, count, deprecated in connection.execute(
+            "SELECT type, count(*), sum(deprecated) FROM entity GROUP BY type"
+        )
+    }
     connection.execute("CREATE TEMP TABLE common_key (property INTEGER NOT NULL, value TEXT NOT NULL)")
     try:
         connection.executemany("INSERT INTO common_key VALUES (?, ?)", common)
         rows = connection.execute(
-            "SELECT v.property, v.value, entity.type, count(DISTINCT v.entity) FROM annotation_value AS v"
+            "SELECT v.property, v.value, entity.type, count(DISTINCT v.entity),"
+            " count(DISTINCT CASE WHEN entity.deprecated THEN v.entity END) FROM annotation_value AS v"
             " JOIN common_key AS k ON k.property = v.property AND k.value = v.value"
             " JOIN entity ON entity.id = v.entity GROUP BY 1, 2, 3"
         ).fetchall()
     finally:
         connection.execute("DROP TABLE common_key")
     connection.executemany(
-        "INSERT INTO common_value VALUES (?, ?, ?, ?, ?, ?)",
-        sorted((p, value, kind, normalize(value), n, of_type[kind]) for p, value, kind, n in rows),
+        "INSERT INTO common_value"
+        " (property, value, type, normalized, entities, deprecated, of_type, deprecated_of_type)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        sorted((p, value, kind, normalize(value), n, old, *of_type[kind]) for p, value, kind, n, old in rows),
     )
 
 
@@ -480,13 +492,41 @@ class _IdMatch(NamedTuple):
     word_start: int = 0
 
 
-_MATCHES = (
+class _Seek(NamedTuple):
+    """A query that seeks a table's rows by a key's start, in rank order, for any deprecation filter (`filtered`).
+
+    Attributes:
+        sql: The query, with `{index}` after the table's name, and `{deprecation}` after its other conditions.
+        column: The table's column that says whether an entity is deprecated.
+        partial: The table's index of the deprecated entities' rows alone (`browl.derived.INDEXES`).
+    """
+
+    sql: str
+    column: str
+    partial: str
+
+    def filtered(self, deprecated: bool | None) -> str:
+        """Return the query for the entities a filter (`SearchQuery.deprecated`) allows.
+
+        For the deprecated, it names their index, or SQLite might read past every current match to find them: its
+        planner chose the whole table's on a small one.
+        """
+        if deprecated is None:
+            return self.sql.format(index="", deprecation="")
+        index = f" INDEXED BY {self.partial}" if deprecated else ""
+        return self.sql.format(index=index, deprecation=f" AND {self.column} = {deprecated:d}")
+
+
+_MATCHES = _Seek(
     "SELECT s.normalized, s.normalized_rest, s.value, s.value_rest, entity.iri, s.entity, s.language, s.word_start,"
-    " s.deprecated FROM search_value AS s JOIN entity ON entity.id = s.entity"
+    " s.deprecated FROM search_value AS s{index} JOIN entity ON entity.id = s.entity"
     " WHERE s.type = ? AND s.property = ? AND s.language_rank = ? AND s.word = ? AND s.length = ?"
-    " AND s.normalized >= ? AND s.normalized < ?"
-    " ORDER BY s.normalized, s.value, s.deprecated, s.entity, s.word_start"
+    " AND s.normalized >= ? AND s.normalized < ?{deprecation}"
+    " ORDER BY s.normalized, s.value, s.deprecated, s.entity, s.word_start",
+    column="s.deprecated",
+    partial="search_value_deprecated",
 )
+"""A lane's values of a length whose key starts with a key, in rank order."""
 
 
 def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | None" = None) -> SearchResults:
@@ -539,7 +579,7 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
     key_length = min(len(text), KEY_CHARS)
 
     def matches(tier: list[_Lane], length: int) -> Generator[_Match]:
-        return _tier_matches(connection, tier, text[:KEY_CHARS], length)
+        return _tier_matches(connection, tier, text[:KEY_CHARS], length, query.deprecated)
 
     whole = [tier for tier in tiers if not tier[0].word]
     exact_matches = (match for tier in whole for match in matches(tier, key_length) if match.normalized == text)
@@ -556,17 +596,17 @@ def search(connection: sqlite3.Connection, query: SearchQuery, fixed: "_Fixed | 
                             yield match
 
     sources: list[tuple[Generator[_Match | _IdMatch], bool]] = [
-        (_exact_ids(connection, typed, curie, kinds), True),
+        (_exact_ids(connection, typed, curie, kinds, query.deprecated), True),
         (exact_matches, True),
     ]
     if not query.exact:
         starts = [str(curie)] if curie and completes else []
         prefixed = _prefix_completions(typed, fixed.prefixes) if completes else []
         sources += [
-            (_curie_completions(connection, starts, kinds), False),
+            (_curie_completions(connection, starts, kinds, query.deprecated), False),
             (prefix_matches(), False),
-            (_local_part_matches(connection, text, kinds, fixed.prefixes.local_starts), False),
-            (_curie_completions(connection, prefixed, kinds), False),
+            (_local_part_matches(connection, text, kinds, fixed.prefixes.local_starts, query.deprecated), False),
+            (_curie_completions(connection, prefixed, kinds, query.deprecated), False),
         ]
     for source, exact in sources:
         if take(source, exact):
@@ -705,9 +745,13 @@ def _prefix_completions(text: str, prefixes: _Prefixes) -> list[str]:
 
 
 def _exact_ids(
-    connection: sqlite3.Connection, text: str, curie: _Curie | None, kinds: Sequence[EntityType]
+    connection: sqlite3.Connection,
+    text: str,
+    curie: _Curie | None,
+    kinds: Sequence[EntityType],
+    deprecated: bool | None,
 ) -> Generator[_IdMatch]:
-    """Yield the entity whose IRI is the text, then the one the text names as a CURIE, if of the types allowed.
+    """Yield the entity whose IRI is the text, then the one the text names as a CURIE, if the filters allow them.
 
     Text without a colon is no IRI. A CURIE with no local part (`ex:`) names no entity, as a CURIE needs a proper
     prefix of the IRI (§2.7), though its namespace may be an entity's IRI, such as the ontology's.
@@ -716,42 +760,55 @@ def _exact_ids(
     if curie is not None and curie.local:
         candidates.append((curie.namespace + curie.local, str(curie), SearchMatchedBy.CURIE))
     for iri, value, by in candidates:
-        found = connection.execute("SELECT type, iri FROM entity WHERE iri = ?", (iri,)).fetchall()
-        if stored := next((stored for kind, stored in found if kind in kinds), None):
+        found = connection.execute("SELECT type, iri, deprecated FROM entity WHERE iri = ?", (iri,)).fetchall()
+        allowed = (stored for kind, stored, old in found if kind in kinds and deprecated in (None, bool(old)))
+        if stored := next(allowed, None):
             yield _IdMatch(stored, value, by)  # the stored IRI, not the text, as it's trusted (`IRI.trusted`)
 
 
-_CURIE_STARTS = "SELECT curie, iri FROM entity WHERE type = ? AND curie >= ? AND curie < ? ORDER BY curie"
-"""The entities of a type whose CURIEs start with a key, by CURIE: a seek of the `entity_type_curie` index. A CURIE is
-one IRI's, so none tie (rule 8)."""
+_CURIE_STARTS = _Seek(
+    "SELECT curie, iri FROM entity{index} WHERE type = ? AND curie >= ? AND curie < ?{deprecation} ORDER BY curie",
+    column="deprecated",
+    partial="entity_deprecated_curie",
+)
+"""The entities of a type whose CURIEs start with a key, by CURIE: a seek of the `entity_type_curie` index, or of the
+deprecated's. A CURIE is one IRI's, so none tie (rule 8)."""
 
-_LOCAL_PARTS = (
+_LOCAL_PARTS = _Seek(
     "SELECT l.normalized, l.deprecated, entity.curie, entity.iri"
-    " FROM search_local_part AS l JOIN entity ON entity.id = l.entity"
-    " WHERE l.type = ? AND l.normalized >= ? AND l.normalized < ? ORDER BY l.normalized, l.deprecated, l.entity"
+    " FROM search_local_part AS l{index} JOIN entity ON entity.id = l.entity"
+    " WHERE l.type = ? AND l.normalized >= ? AND l.normalized < ?{deprecation}"
+    " ORDER BY l.normalized, l.deprecated, l.entity",
+    column="l.deprecated",
+    partial="search_local_part_deprecated",
 )
 """The entities of a type whose CURIE's local part, normalized, starts with a key, by local part, the deprecated last
 among those that tie (rule 8): a seek of `search_local_part`."""
 
 
 def _curie_completions(
-    connection: sqlite3.Connection, keys: Sequence[str], kinds: Sequence[EntityType]
+    connection: sqlite3.Connection, keys: Sequence[str], kinds: Sequence[EntityType], deprecated: bool | None
 ) -> Generator[_IdMatch]:
-    """Yield the entities of the types allowed whose CURIEs (`entity.curie`) start with any of the keys, by CURIE.
+    """Yield the entities the filters allow whose CURIEs (`entity.curie`) start with any of the keys, by CURIE.
 
     One seek per key and type, merged (`_merged`). A CURIE is the one pages show, so a CURIE with another prefix for
     the same namespace completes none of them.
     """
     params = [(kind, key, key + LAST_CHAR) for key in keys for kind in kinds]
-    with closing(_merged(connection, _CURIE_STARTS, params, key=itemgetter(0))) as rows:
+    sql = _CURIE_STARTS.filtered(deprecated)
+    with closing(_merged(connection, sql, params, key=itemgetter(0))) as rows:
         for value, iri in rows:
             yield _IdMatch(iri, value, SearchMatchedBy.CURIE)
 
 
 def _local_part_matches(
-    connection: sqlite3.Connection, text: str, kinds: Sequence[EntityType], starts: Mapping[str, int]
+    connection: sqlite3.Connection,
+    text: str,
+    kinds: Sequence[EntityType],
+    starts: Mapping[str, int],
+    deprecated: bool | None,
 ) -> Generator[_IdMatch]:
-    """Yield the entities of the types allowed whose CURIE's local part starts with normalized text, by local part.
+    """Yield the entities the filters allow whose CURIE's local part starts with normalized text, by local part.
 
     One seek per type, merged (`_merged`). Ties, the same local part under different prefixes, rank the deprecated last
     (rule 8), then keep the order of their entities' ids. A local part's key holds at most `MAX_QUERY_CHARS`
@@ -762,9 +819,11 @@ def _local_part_matches(
         text: The text, normalized.
         kinds: The types allowed.
         starts: Each prefix's name with where its CURIEs' local parts start (`_Prefixes.local_starts`).
+        deprecated: Whether the entities are deprecated; None for either.
     """
     params = [(kind, text, text + LAST_CHAR) for kind in kinds]
-    with closing(_merged(connection, _LOCAL_PARTS, params, key=itemgetter(0, 1))) as rows:
+    sql = _LOCAL_PARTS.filtered(deprecated)
+    with closing(_merged(connection, sql, params, key=itemgetter(0, 1))) as rows:
         for _, _, curie, iri in rows:
             yield _IdMatch(iri, curie, SearchMatchedBy.CURIE, starts[curie.partition(":")[0]])
 
@@ -812,15 +871,15 @@ class _Fixed:
         properties: The properties search knows, with their ids, in no order.
         subs: Each property's sub-properties' ids, transitively, by id (`sub_property`).
         lanes: Every lane, as (type, property id, language rank, word, longest length) (`search_lane`).
-        common: Every common value, as (property id, value, type, normalized value, entities, entities of the type)
-            (`common_value`).
+        common: Every common value, as (property id, value, type, normalized value, entities, deprecated ones, entities
+            of the type, deprecated ones) (`common_value`).
         prefixes: The site's CURIE prefixes (`prefix`).
     """
 
     properties: tuple[tuple[int, SearchProperty], ...]
     subs: dict[int, tuple[int, ...]]
     lanes: tuple[tuple[str, int, int, int, int], ...]
-    common: tuple[tuple[int, str, str, str, int, int], ...]
+    common: tuple[tuple[int, str, str, str, int, int, int, int], ...]
     prefixes: _Prefixes
 
     @classmethod
@@ -856,7 +915,12 @@ class _Fixed:
             properties,
             {property_id: tuple(found) for property_id, found in subs.items()},
             tuple(connection.execute("SELECT type, property, language_rank, word, max_length FROM search_lane")),
-            tuple(connection.execute("SELECT property, value, type, normalized, entities, of_type FROM common_value")),
+            tuple(
+                connection.execute(
+                    "SELECT property, value, type, normalized, entities, deprecated, of_type, deprecated_of_type"
+                    " FROM common_value"
+                )
+            ),
             _Prefixes.of(dict(connection.execute("SELECT prefix, namespace FROM prefix"))),
         )
 
@@ -919,17 +983,30 @@ def _common(
 
     They match as indexed values do, only exactly if the query asks that (`SearchQuery.exact`), from the start of the
     value or of a later word, and rank exact first, then by the property's place, then by normalized value and value.
+    Only the entities the deprecation filter allows are counted, and a value on none of them isn't given.
     """
+
+    def allowed(count: int, deprecated: int) -> int:
+        """Return how many of a count's entities the filter allows, given how many are deprecated."""
+        if query.deprecated is None:
+            return count
+        return deprecated if query.deprecated else count - deprecated
+
     found: dict[tuple[int, str], list[tuple[EntityType, int, int]]] = {}
     keys: dict[tuple[int, str], str] = {}
-    for property_id, value, kind, normalized, entities, of_type in fixed.common:
+    for property_id, value, kind, normalized, entities, deprecated, of_type, deprecated_of_type in fixed.common:
         if property_id not in places or (query.types is not None and kind not in query.types):
+            continue
+        counted = allowed(entities, deprecated)
+        if not counted:
             continue
         if query.exact and normalized != text:
             continue
         starts = [0, *word_starts(normalized[:MAX_QUERY_CHARS])]
         if any(normalized.startswith(text, start) for start in starts):
-            found.setdefault((property_id, value), []).append((EntityType(kind), entities, of_type))
+            found.setdefault((property_id, value), []).append(
+                (EntityType(kind), counted, allowed(of_type, deprecated_of_type))
+            )
             keys[property_id, value] = normalized
     order = list(EntityType)
 
@@ -947,18 +1024,22 @@ def _common(
     )
 
 
-def _tier_matches(connection: sqlite3.Connection, tier: list[_Lane], key: str, length: int) -> Generator[_Match]:
+def _tier_matches(
+    connection: sqlite3.Connection, tier: list[_Lane], key: str, length: int, deprecated: bool | None
+) -> Generator[_Match]:
     """Yield a tier's values of a key length whose key starts with the key, merging its lanes' in rank order.
 
     Each lane's rows are read as they're needed; its cursor is closed once they're all read, or the generator is
     closed. Equal ranks keep their lanes' order, by type, as `heapq.merge` is stable.
+    `deprecated` is the query's filter.
     """
+    sql = _MATCHES.filtered(deprecated)
     with ExitStack() as cursors:
         lanes = []
         for lane in tier:
             if length <= lane.max_length:
                 cursor = connection.execute(
-                    _MATCHES,
+                    sql,
                     (lane.type, lane.property, lane.language_rank, lane.word, length, key, key + LAST_CHAR),
                 )
                 cursors.callback(cursor.close)

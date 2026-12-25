@@ -1860,7 +1860,9 @@ def test_search_exact_by_default(client: TestClient) -> None:
         "name": "Heart",
         "href": "/Top",
         "deprecated": False,
+        "curie": "ex:Top",
         "types": ["class"],
+        "undeclared": False,
         "value": "Heart",
         "language": "en",
         "property": {"iri": LABEL, "name": "rdfs:label"},  # as the web search labels it
@@ -1882,6 +1884,43 @@ def test_search_filters(client: TestClient) -> None:
     assert error(client, "search", 400, q="heart", type="object_property")[0]["loc"] == ["query", "type", 0]
     assert get(client, "search", q="heart", property=LABEL)["total"] == 1
     assert "no such property" in error(client, "search", 400, q="heart", property=ex("nope"))
+
+
+def test_search_deprecated(client: TestClient, app: FastAPI) -> None:
+    """Check that `deprecated=true` and `false` split a search's results between them, by value and by IRI (U-57)."""
+    load(client, app, deprecated=[ex("Top")])
+
+    def found(**params: Any) -> list[str]:
+        page = get(client, "search", **params)
+        assert page["total"] == len(page["items"])
+        return names(page["items"])
+
+    assert found(q="heart", match="all") == ["Heart", "Heart wall"]
+    assert found(q="heart", match="all", deprecated=True) == ["Heart"]
+    assert found(q="heart", match="all", deprecated=False) == ["Heart wall"]
+    assert found(q=ex("Top"), deprecated=True) == ["Heart"]
+    assert found(q=ex("Top"), deprecated=False) == []
+    assert error(client, "search", 400, q="heart", deprecated="any")[0]["loc"] == ["query", "deprecated"]
+
+
+def test_search_unknown_parameter(client: TestClient) -> None:
+    """Check that a parameter `search` doesn't have, such as a misspelled filter, is 400, and so is a missing `q`."""
+    assert error(client, "search", 400, q="heart", depracated=True)[0]["loc"] == ["query", "depracated"]
+    assert error(client, "search", 400, deprecated=True)[0]["loc"] == ["query", "q"]
+
+
+def test_search_result_undeclared() -> None:
+    """Check that a result says if it's an undeclared annotation property, and has no CURIE if no prefix covers it."""
+    loose = ex("loose")
+    stage = derived_stage([(loose, ANNOTATION_PROPERTY)], annotation_values=[(loose, LABEL, "loose", None)],
+                          undeclared=[loose])  # fmt: skip
+    app = make_app()
+    with TestClient(app) as client:
+        app.state.jobs.register(JobStage.PRE_CACHING, stage)
+        client.call(app.state.jobs.start)
+        client.call(app.state.jobs.wait)
+        [result] = get(client, "search", q="loose")["items"]
+    assert (result["curie"], result["undeclared"]) == (None, True)
 
 
 def test_search_properties(client: TestClient) -> None:
@@ -2231,7 +2270,9 @@ def test_search_by_curie(data_dir: Path) -> None:
             "name": None,
             "href": "/Top",
             "deprecated": False,
+            "curie": "ex:Top",
             "types": ["class"],
+            "undeclared": False,
             "value": "ex:Top",
             "language": None,
             "property": None,

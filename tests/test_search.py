@@ -116,6 +116,7 @@ class Filters(TypedDict, total=False):
     types: frozenset[EntityType] | None
     properties: frozenset[str] | None
     entailed: bool
+    deprecated: bool | None
     exact: bool
     limit: int
     offset: int
@@ -789,11 +790,11 @@ async def test_common_value_counted(data_dir: Path, monkeypatch: pytest.MonkeyPa
     await build_common(settings, monkeypatch)
     with closing(connect(settings, 1, HOOKS_USED)) as connection:
         common = connection.execute(
-            "SELECT p.iri, value, type, normalized, entities, of_type FROM common_value"
+            "SELECT p.iri, value, type, normalized, entities, deprecated, of_type, deprecated_of_type FROM common_value"
             " JOIN search_property AS p ON p.id = common_value.property"
         ).fetchall()
         rows = connection.execute("SELECT count(*) FROM search_value WHERE value = 'GC_ID:1'").fetchone()[0]
-    assert common == [(XREF_IRI, "GC_ID:1", "class", "gc_id:1", 15, 20)]
+    assert common == [(XREF_IRI, "GC_ID:1", "class", "gc_id:1", 15, 0, 20, 0)]
     assert rows == 0
     assert found(settings, "pmid", properties=frozenset({XREF_IRI})) == ["c19"]
 
@@ -1355,7 +1356,8 @@ async def test_local_parts_seek_the_index(data_dir: Path) -> None:
     settings = make_settings()
     await build_hearts(settings)
     with closing(connect(settings, 1, HOOKS_USED)) as connection:
-        plan = connection.execute(f"EXPLAIN QUERY PLAN {search_module._LOCAL_PARTS}", ("class", "he", "hf")).fetchall()
+        sql = search_module._LOCAL_PARTS.filtered(None)
+        plan = connection.execute(f"EXPLAIN QUERY PLAN {sql}", ("class", "he", "hf")).fetchall()
     assert [detail for *_, detail in plan] == [
         "SEARCH l USING PRIMARY KEY (type=? AND normalized>? AND normalized<?)",
         "SEARCH entity USING INTEGER PRIMARY KEY (rowid=?)",
@@ -1448,3 +1450,86 @@ async def test_deprecated_after_local_part_ties(data_dir: Path) -> None:
     assert [value for _, value, _, _ in id_hits(settings, "0001")] == ["XO:0001", "GO:0001"]
     assert [value for _, value, _, _ in id_hits(settings, "0001", limit=1)] == ["XO:0001"]
     assert [value for _, value, _, _ in id_hits(settings, "GO:000")] == ["GO:0001", "GO:0002"]  # no tie: by CURIE
+
+
+@pytest.mark.parametrize("deprecated", [None, False, True])
+@pytest.mark.parametrize("text", ["heart", "hea", "att", "0001", "GO:000", "GO", "GO:0001", f"{GO}0001"])
+async def test_deprecated_filter(data_dir: Path, text: str, deprecated: bool | None) -> None:
+    """Check that the filter keeps the hits it allows, in their order, however they match (U-57).
+
+    By value, whole, from its start or a later word; by a CURIE's prefix, start or local part; by exact CURIE or IRI.
+    """
+    settings = make_settings({"EXTRA_PREFIXES": {"GO": GO}})
+    labels = ["Heart", "Heart", "Heart attack", "Heart attack", "Left heart", "Left heart"]
+    entities = [(f"{GO}000{n}", "Class") for n in range(1, 7)]
+    old = {f"{GO}000{n}" for n in (1, 3, 5)}
+    named = [(iri, f'"{label}"@en') for (iri, _), label in zip(entities, labels, strict=True)]
+    await build_ids(settings, entities, named, deprecated=sorted(old))
+    every = id_hits(settings, text)
+    assert {iri in old for iri, *_ in every} >= {True}  # so each filter leaves some out, or all
+    expected = [hit for hit in every if deprecated in (None, hit[0] in old)]
+    assert id_hits(settings, text, deprecated=deprecated) == expected
+    counted = find(settings, text, deprecated=deprecated, limit=1, count_to=MAX_COUNT)
+    assert (counted.count, counted.more) == (len(expected), len(expected) > 1)
+
+
+async def test_deprecated_filter_exact(data_dir: Path) -> None:
+    """Check that the filter applies with only exact matches asked for, by value and by CURIE."""
+    settings = make_settings({"EXTRA_PREFIXES": {"GO": GO}})
+    entities = [(f"{GO}0001", "Class"), (f"{GO}0002", "Class")]
+    await build_ids(settings, entities, [(iri, '"Heart"@en') for iri, _ in entities], deprecated=[f"{GO}0001"])
+    assert [iri for iri, *_ in id_hits(settings, "heart", exact=True, deprecated=True)] == [f"{GO}0001"]
+    assert [iri for iri, *_ in id_hits(settings, "heart", exact=True, deprecated=False)] == [f"{GO}0002"]
+    assert id_hits(settings, "GO:0001", exact=True, deprecated=False) == []
+
+
+@pytest.mark.parametrize(
+    ("seek", "params"),
+    [
+        (search_module._MATCHES, ("class", 1, 0, 0, 5, "he", "hf")),
+        (search_module._LOCAL_PARTS, ("class", "he", "hf")),
+        (search_module._CURIE_STARTS, ("class", "ex:h", "ex:i")),
+    ],
+    ids=["values", "local parts", "CURIEs"],
+)
+async def test_deprecated_seek_their_indexes(
+    data_dir: Path, seek: search_module._Seek, params: tuple[str | int, ...]
+) -> None:
+    """Check that a search for the deprecated seeks the index of them alone, already in rank order.
+
+    One for the others, or for either, doesn't use it.
+    """
+    settings = make_settings()
+    await build_hearts(settings)
+
+    def plan(deprecated: bool | None) -> str:
+        rows = connection.execute(f"EXPLAIN QUERY PLAN {seek.filtered(deprecated)}", params)
+        return " ".join(detail for *_, detail in rows)
+
+    with closing(connect(settings, 1, HOOKS_USED)) as connection:
+        assert f"INDEX {seek.partial} (type=?" in plan(True)
+        assert "TEMP B-TREE" not in plan(True)
+        assert seek.partial not in plan(False) + plan(None)
+
+
+@pytest.mark.parametrize(
+    ("deprecated", "counts"), [(None, [(15, 20)]), (False, [(12, 16)]), (True, [(3, 4)])], ids=["either", "not", "only"]
+)
+async def test_common_value_deprecated(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, deprecated: bool | None, counts: list[tuple[int, int]]
+) -> None:
+    """Check that a common value is counted, and its share taken, among the entities the filter allows (U-57)."""
+    monkeypatch.setattr(search_module, "COMMON_MIN", 5)
+    settings = make_settings()
+    values = [(f"c{n}", LABEL, LABEL, f'"class {n}"@en') for n in range(20)]
+    values += [(f"c{n}", XREF, XREF, '"GC"') for n in range(15)]
+    await build(settings, values, deprecated=["c0", "c1", "c2", "c19"])
+    [common] = find(settings, "gc", properties=frozenset({XREF_IRI}), deprecated=deprecated).common
+    assert [(n, of) for _, n, of in common.counts] == counts
+
+
+async def test_common_value_on_none_deprecated(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a common value on no deprecated entity isn't given to a search for them."""
+    settings = make_settings()
+    await build_common(settings, monkeypatch)
+    assert find(settings, "gc", properties=frozenset({XREF_IRI}), deprecated=True).common == ()

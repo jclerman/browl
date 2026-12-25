@@ -45,11 +45,12 @@ CREATE TABLE entity (
 
 ## Indexes
 
-| Name              | Definition                                                |
-| ----------------- | --------------------------------------------------------- |
-| entity_type_curie | CREATE INDEX entity_type_curie ON entity (type, curie)    |
-| entity_path       | CREATE INDEX entity_path ON entity (path, fragment)       |
-| entity_iri_type   | CREATE UNIQUE INDEX entity_iri_type ON entity (iri, type) |
+| Name                    | Definition                                                                        |
+| ----------------------- | --------------------------------------------------------------------------------- |
+| entity_deprecated_curie | CREATE INDEX entity_deprecated_curie ON entity (type, curie) WHERE deprecated = 1 |
+| entity_type_curie       | CREATE INDEX entity_type_curie ON entity (type, curie)                            |
+| entity_path             | CREATE INDEX entity_path ON entity (path, fragment)                               |
+| entity_iri_type         | CREATE UNIQUE INDEX entity_iri_type ON entity (iri, type)                         |
 
 ## Relations
 

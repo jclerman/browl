@@ -12,10 +12,11 @@ from fastapi.responses import Response
 from pydantic import ValidationError
 
 from browl.derived import TYPE_LABELS, ready_generation
-from browl.enums import EntityType, SearchMatchedBy
+from browl.entity_lists import EntityList, read_list_page
+from browl.enums import EntityKind, EntityType, SearchMatchedBy, kind_of
 from browl.links import EntityLink, read_entity_links
 from browl.names import name_properties, normalize
-from browl.pager import PAGE_PARAM, first_page_redirect, make_pager, page_count, read_page
+from browl.pager import PAGE_PARAM, PageNotFoundError, first_page_redirect, make_pager, page_count, read_page
 from browl.pages import (
     MAX_IRI_CHARS,
     PANEL_HEADERS,
@@ -59,6 +60,10 @@ PROPERTY_PARAM = "property"
 VALUES_PARAM = "values"
 """The query parameter that says which values count: `all`, the default, or `direct`, without entailed ones."""
 
+DEPRECATED_PARAM = "deprecated"
+"""The query parameter that says which entities count: `any`, the default, or only those deprecated (`true`) or not
+(`false`), as the JSON API's `deprecated=` has it (U-57)."""
+
 PAGE_SIZE = 50
 """How many results the full results page shows at once."""
 
@@ -72,6 +77,9 @@ are more than it shows. An exact count would read every match."""
 _VALUES = ("all", "direct")
 """What `values=` may give."""
 
+_DEPRECATED = {"any": None, "true": True, "false": False}
+"""What `deprecated=` may give, with what each means to a search (`SearchQuery.deprecated`)."""
+
 TYPE_PLURALS = {
     EntityType.ONTOLOGY: "ontologies",
     EntityType.CLASS: "classes",
@@ -81,6 +89,9 @@ TYPE_PLURALS = {
     EntityType.NAMED_INDIVIDUAL: "named individuals",
 }
 """Each entity type's name for a count of them, as the results page's common values show it."""
+
+_DEPRECATED_VALUES = {meaning: value for value, meaning in _DEPRECATED.items()}
+"""What `deprecated=` gives for each meaning."""
 
 MATCHED_BY_LABELS = {SearchMatchedBy.CURIE: "CURIE", SearchMatchedBy.IRI: "IRI"}
 """What the results page's Property column shows for a match by CURIE or IRI (U-21)."""
@@ -100,6 +111,7 @@ class SearchRequest:
             checked against the served ontology's (`property_choices`), in their walk order
             (`browl.search.SearchBackend.properties`).
         direct: Whether only direct values count.
+        deprecated: Whether the entities to find are deprecated; None for either.
         page: The page of results it shows, from 1.
         suggest: Whether it asks for the autocomplete fragment.
     """
@@ -108,6 +120,7 @@ class SearchRequest:
     types: tuple[EntityType, ...]
     properties: tuple[str, ...]
     direct: bool
+    deprecated: bool | None
     page: int
     suggest: bool
 
@@ -115,6 +128,19 @@ class SearchRequest:
     def offset(self) -> int:
         """Return how many results come before those shown."""
         return (self.page - 1) * PAGE_SIZE
+
+    @property
+    def blank(self) -> bool:
+        """Return whether its text would find nothing, as nothing is left of it once normalized."""
+        return not normalize(self.text)
+
+    @property
+    def lists(self) -> bool:
+        """Return whether it asks for a list of entities: a filter of them, without text to find them by.
+
+        The autocomplete lists none.
+        """
+        return self.blank and not self.suggest and (bool(self.types) or self.deprecated is not None)
 
 
 class Marked(NamedTuple):
@@ -180,14 +206,17 @@ def read_request(request: Request) -> SearchRequest | None:
     The properties `property=` names are checked once the served ontology's are read (`property_choices`).
     """
     params = request.query_params
-    single = single_params(request, (QUERY_PARAM, VALUES_PARAM, SUGGEST_PARAM))
+    single = single_params(request, (QUERY_PARAM, VALUES_PARAM, DEPRECATED_PARAM, SUGGEST_PARAM))
     if single is None:
         return None
     text, values, suggest = single[QUERY_PARAM] or "", single[VALUES_PARAM], single[SUGGEST_PARAM]
     if len(text) > MAX_QUERY_CHARS or (values is not None and values not in _VALUES) or suggest not in (None, "1"):
         return None
+    deprecated = single[DEPRECATED_PARAM] or "any"
+    if deprecated not in _DEPRECATED:
+        return None
     page = read_page(request)
-    if page is None or page > LAST_PAGE or (PAGE_PARAM in params and suggest):  # the fragment isn't paged
+    if page is None or (PAGE_PARAM in params and suggest):  # the fragment isn't paged
         return None
     try:
         kinds = {EntityType(kind) for kind in params.getlist(TYPE_PARAM)}
@@ -197,7 +226,8 @@ def read_request(request: Request) -> SearchRequest | None:
     # the URL's.
     types = tuple(kind for kind in EntityType if kind in kinds)
     named = tuple(sorted(set(params.getlist(PROPERTY_PARAM))))
-    return SearchRequest(text, types, named, values == "direct", page, suggest == "1")
+    asked = SearchRequest(text, types, named, values == "direct", _DEPRECATED[deprecated], page, suggest == "1")
+    return asked if asked.lists or page <= LAST_PAGE else None  # a list pages to its end
 
 
 def _normalized_length(value: str, end: int) -> int:
@@ -273,17 +303,35 @@ def _split(text: str, query: str, word_start: int) -> Marked:
     return Marked("…", tail[:end], tail[end:])
 
 
+class EntityId(NamedTuple):
+    """What tells an entity apart in a list of results, beside its name: its CURIE, and whether it's undeclared.
+
+    Attributes:
+        curie: Its CURIE; None if no prefix covers it.
+        undeclared: Whether it's an undeclared annotation property (U-55).
+    """
+
+    curie: str | None
+    undeclared: bool
+
+
+def read_ids(connection: sqlite3.Connection, iris: Sequence[str]) -> dict[str, EntityId]:
+    """Return each entity's `EntityId`, by IRI, given at most `browl.search.MAX_LIMIT` of them."""
+    placeholders = ", ".join("?" * len(iris))
+    rows = connection.execute(
+        f"SELECT iri, max(curie), max(undeclared) FROM entity WHERE iri IN ({placeholders}) GROUP BY iri", list(iris)
+    )
+    return {iri: EntityId(curie, bool(undeclared)) for iri, curie, undeclared in rows}
+
+
+def _id_text(iri: str, curie: str | None) -> str:
+    """Return how a result shows which entity it is: its CURIE, else its IRI, cut short."""
+    return cut_text(curie or iri, MAX_IRI_CHARS)
+
+
 def _id_texts(connection: sqlite3.Connection, iris: Sequence[str]) -> dict[str, str]:
-    """Return each IRI's CURIE, else the IRI cut short."""
-    texts = {iri: cut_text(iri, MAX_IRI_CHARS) for iri in iris}
-    if iris:
-        placeholders = ", ".join("?" * len(iris))  # at most MAX_LIMIT
-        rows = connection.execute(
-            f"SELECT iri, curie FROM entity WHERE iri IN ({placeholders}) AND curie IS NOT NULL", list(iris)
-        )
-        for iri, curie in rows:
-            texts[iri] = cut_text(curie, MAX_IRI_CHARS)
-    return texts
+    """Return each entity's `_id_text`, by IRI."""
+    return {iri: _id_text(iri, found.curie) for iri, found in read_ids(connection, iris).items()}
 
 
 def shown_hits(
@@ -317,6 +365,87 @@ def shown_hits(
         types = ", ".join(TYPE_LABELS[kind] for kind in hit.types)
         shown.append(ShownHit(link, term, name, types, ids.get(hit.iri)))
     return shown
+
+
+@dataclass(frozen=True)
+class Listing:
+    """A page of a list of entities, for a search with filters but no text (`SearchRequest.lists`).
+
+    Attributes:
+        hits: The entities, as hits without a match.
+        offset: How many entities come before them.
+        count: How many the whole list has.
+        pages: How many pages it fills.
+    """
+
+    hits: list[ShownHit]
+    offset: int
+    count: int
+    pages: int
+
+
+def read_listing(connection: sqlite3.Connection, asked: SearchRequest, prefix: str, root: str) -> Listing:
+    """Return the page a request asks for of the entities its filters allow, by name.
+
+    They're an entity list's (`browl.entity_lists`), without datatypes, which search doesn't find and have no page. If
+    the filters name the ontology's type, which entity lists don't have, the ontology comes first, on the first page,
+    beside the `PAGE_SIZE` entities of the list's own.
+
+    Args:
+        connection: The derived database.
+        asked: The request.
+        prefix: The reserved prefix, for links.
+        root: The app's root path, for links (`browl.pages.link_root`).
+
+    Raises:
+        PageNotFoundError: The page is past the last.
+    """
+    types = asked.types or tuple(kind for kind in EntityType if kind is not EntityType.ONTOLOGY)
+    kinds = frozenset(kind_of(kind) for kind in types if kind is not EntityType.ONTOLOGY)
+    ontologies = _ontology_curies(connection, asked.deprecated) if EntityType.ONTOLOGY in types else {}
+
+    def shown_types(iri: IRI, of: Sequence[EntityKind]) -> list[EntityType]:
+        return [kind for kind in types if (iri in ontologies if kind is EntityType.ONTOLOGY else kind_of(kind) in of)]
+
+    # One whose IRI is also a listed entity's is in the list itself.
+    alone = [iri for iri in ontologies if not kinds.intersection(_kinds(connection, iri))]
+    links = read_entity_links(connection, alone, prefix, root)
+    first = [_listed_hit(links[iri], ontologies[iri], shown_types(iri, ())) for iri in alone]
+    if not kinds:
+        if asked.page > 1:
+            raise PageNotFoundError(asked.page)
+        return Listing(first, 0, len(first), 1)
+    listed = EntityList(kinds, deprecated=asked.deprecated)
+    found = read_list_page(connection, listed, asked.page, PAGE_SIZE, prefix, root)
+    hits = [_listed_hit(found.links[row.iri], row.curie, shown_types(row.iri, row.kinds)) for row in found.entities]
+    on_first = asked.page == 1
+    return Listing(
+        hits=[*first, *hits] if on_first else hits,
+        offset=0 if on_first else asked.offset + len(first),
+        count=found.total + len(first),
+        pages=page_count(found.total, PAGE_SIZE),
+    )
+
+
+def _listed_hit(link: EntityLink, curie: str | None, types: Iterable[EntityType]) -> ShownHit:
+    """Return an entity of a list as a hit: its name, with no match to mark."""
+    shown_types = ", ".join(TYPE_LABELS[kind] for kind in types)
+    return ShownHit(link, None, Marked("", "", link.name), shown_types, _id_text(link.iri, curie))
+
+
+def _ontology_curies(connection: sqlite3.Connection, deprecated: bool | None) -> dict[IRI, str | None]:
+    """Return the ontology's IRI, with its CURIE, if it has one that the deprecation filter allows."""
+    rows = connection.execute(
+        "SELECT iri, curie FROM entity WHERE type = ?1 AND (?2 IS NULL OR deprecated = ?2)",
+        (EntityType.ONTOLOGY, deprecated),
+    )
+    return {IRI.trusted(iri): curie for iri, curie in rows}
+
+
+def _kinds(connection: sqlite3.Connection, iri: IRI) -> list[EntityKind]:
+    """Return the kinds of entity an IRI is, beside an ontology."""
+    rows = connection.execute("SELECT type FROM entity WHERE iri = ? AND type <> ?", (iri, EntityType.ONTOLOGY))
+    return [kind_of(kind) for (kind,) in rows]
 
 
 def property_label(found: SearchProperty, names: Mapping[str, str]) -> str:
@@ -448,6 +577,8 @@ def _params(asked: SearchRequest) -> list[tuple[str, str]]:
     params += [(PROPERTY_PARAM, iri) for iri in asked.properties]
     if asked.direct:
         params.append((VALUES_PARAM, "direct"))
+    if asked.deprecated is not None:
+        params.append((DEPRECATED_PARAM, _DEPRECATED_VALUES[asked.deprecated]))
     return params
 
 
@@ -470,8 +601,9 @@ def _pages(count: int | None) -> tuple[int, bool]:
 async def search_page(request: Request) -> Response:
     """Serve the full results page, or with `suggest=1`, the navigation bar's autocomplete fragment (DESIGN.md §2.13).
 
-    A blank query finds nothing: the fragment is then empty, and the page shows only its form. A query that names one
-    entity exactly, by its CURIE or IRI, opens its page instead of the results page (`named_hit`).
+    A blank query finds nothing: the fragment is then empty, and the page shows only its form, or with a filter by type
+    or deprecation, a list of the entities it allows (`read_listing`). A query that names one entity exactly, by its
+    CURIE or IRI, opens its page instead of the results page (`named_hit`).
     """
     settings: Settings = request.app.state.settings
     names = name_properties(settings)
@@ -485,14 +617,15 @@ async def search_page(request: Request) -> Response:
             properties=frozenset(asked.properties) or None,
             order=tuple(names),
             entailed=not asked.direct,
+            deprecated=asked.deprecated,
             limit=SEARCH_LIMIT if asked.suggest else PAGE_SIZE,
-            offset=asked.offset,
+            offset=0 if asked.lists else asked.offset,  # a list isn't searched, and may be deeper
             count_to=0 if asked.suggest else COUNT_TO,
         )
     except ValidationError:
         return not_found(request)  # e.g. a lone surrogate
     normalized = normalize(asked.text)
-    if asked.suggest and not normalized:
+    if asked.suggest and asked.blank:
         return templates.TemplateResponse(request, "search_suggestions.html", {"blank": True}, headers=PANEL_HEADERS)
     state = await request.app.state.jobs.current()
     generation = ready_generation(state)
@@ -508,7 +641,7 @@ async def search_page(request: Request) -> Response:
     if (redirect := first_page_redirect(request, asked.page, first)) is not None:
         return redirect
     results = SearchResults((), more=False)  # the page's form alone
-    if normalized:
+    if not asked.blank:
         results = await backend.search(generation, query)
     root = link_root(request.scope)
     named = named_hit(results.hits) if not asked.suggest and asked.page == 1 else None
@@ -522,7 +655,9 @@ async def search_page(request: Request) -> Response:
 
     labels = {choice.iri: choice.label for choice in choices}
 
-    def read(connection: sqlite3.Connection) -> list[ShownHit]:
+    def read(connection: sqlite3.Connection) -> list[ShownHit] | Listing:
+        if asked.lists:
+            return read_listing(connection, asked, prefix, root)
         hits = shown_hits(connection, results.hits, normalized, prefix, root, with_ids=not asked.suggest)
         if asked.suggest:
             return hits
@@ -530,11 +665,16 @@ async def search_page(request: Request) -> Response:
             replace(hit, property=_property_shown(found, labels)) for hit, found in zip(hits, results.hits, strict=True)
         ]
 
-    hits = await read_derived(request, read, state)
+    try:
+        found = await read_derived(request, read, state)
+    except PageNotFoundError:
+        return not_found(request)
+    listing = found if isinstance(found, Listing) else None
+    hits = found.hits if isinstance(found, Listing) else found
     if asked.suggest:
         context = {"hits": hits, "blank": False, "all_results": href(request, with_query(page_path, _params(asked)))}
         return templates.TemplateResponse(request, "search_suggestions.html", context, headers=PANEL_HEADERS)
-    pages, more = _pages(results.count)
+    pages, more = _pages(results.count) if listing is None else (listing.pages, False)
     # None past the last page, which has no more results.
     pager = None
     if asked.page <= pages:
@@ -543,11 +683,13 @@ async def search_page(request: Request) -> Response:
         "noindex": True,
         "text": asked.text,
         "search_text": asked.text,  # the navigation bar's box
-        "blank": not normalized,
+        "blank": asked.blank,
+        "listed": asked.lists,
+        "unused_filters": asked.lists and (bool(asked.properties) or asked.direct),
         "hits": hits,
         "common": shown_common(results.common, labels),
-        "offset": asked.offset,
-        "count": results.count,
+        "offset": asked.offset if listing is None else listing.offset,
+        "count": results.count if listing is None else listing.count,
         "more": more,
         "shown_cap": COUNT_TO - 1,  # with `more`, there are more results than this
         "pager": pager,
@@ -555,6 +697,7 @@ async def search_page(request: Request) -> Response:
         "types": [(kind.value, TYPE_LABELS[kind], kind in asked.types) for kind in EntityType],
         "properties": choices,
         "direct": asked.direct,
+        "deprecated": _DEPRECATED_VALUES[asked.deprecated],
         "max_query_chars": MAX_QUERY_CHARS,
     }
     return templates.TemplateResponse(request, "search.html", context)

@@ -40,9 +40,10 @@ CREATE TABLE search_local_part (
 
 ## Indexes
 
-| Name                                 | Definition                                         |
-| ------------------------------------ | -------------------------------------------------- |
-| sqlite_autoindex_search_local_part_1 | PRIMARY KEY (type, normalized, deprecated, entity) |
+| Name                                 | Definition                                                                                                     |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| search_local_part_deprecated         | CREATE INDEX search_local_part_deprecated ON search_local_part (type, normalized, entity) WHERE deprecated = 1 |
+| sqlite_autoindex_search_local_part_1 | PRIMARY KEY (type, normalized, deprecated, entity)                                                             |
 
 ## Relations
 

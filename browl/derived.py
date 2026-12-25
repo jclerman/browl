@@ -178,7 +178,9 @@ CREATE TABLE common_value (
     type TEXT NOT NULL,
     normalized TEXT NOT NULL,
     entities INTEGER NOT NULL,
+    deprecated INTEGER NOT NULL,
     of_type INTEGER NOT NULL,
+    deprecated_of_type INTEGER NOT NULL,
     PRIMARY KEY (property, value, type)
 ) WITHOUT ROWID;
 CREATE TABLE edge (
@@ -251,13 +253,31 @@ INDEXES: dict[str, tuple[str, ...]] = {
     # Search by CURIE, exact or by prefix, per type (`browl.search`, U-21). Created by the names hook once it has set
     # the CURIEs, after `entity`'s other indexes: on NCBITaxon, setting them with the index in place took 13 s longer
     # than building it afterwards (research/P-52).
-    "entity.curie": ("CREATE INDEX IF NOT EXISTS entity_type_curie ON entity (type, curie)",),
+    # Its twin has only the deprecated, as `search_value`'s index below does.
+    "entity.curie": (
+        "CREATE INDEX IF NOT EXISTS entity_type_curie ON entity (type, curie)",
+        "CREATE INDEX IF NOT EXISTS entity_deprecated_curie ON entity (type, curie) WHERE deprecated = 1",
+    ),
     "datatype": ("CREATE UNIQUE INDEX IF NOT EXISTS datatype_iri ON datatype (iri)",),
     # An individual's types, in name order (`type_index`), for the members' lines (`browl.individuals`).
     "member": ("CREATE INDEX IF NOT EXISTS member_individual ON member (individual, type_index)",),
     "name_value": ("CREATE INDEX IF NOT EXISTS name_value_entity ON name_value (entity)",),
     "annotation_value": ("CREATE INDEX IF NOT EXISTS annotation_value_entity ON annotation_value (entity)",),
     "search_property": ("CREATE UNIQUE INDEX IF NOT EXISTS search_property_iri ON search_property (iri)",),
+    # The deprecated entities' rows alone, in the tables' own order, so that a search for them (U-57), which names
+    # these indexes, doesn't read past every current entity that matches.
+    "search_value": (
+        (
+            "CREATE INDEX IF NOT EXISTS search_value_deprecated ON search_value"
+            " (type, property, language_rank, word, length, normalized, value, entity, word_start) WHERE deprecated = 1"
+        ),
+    ),
+    "search_local_part": (
+        (
+            "CREATE INDEX IF NOT EXISTS search_local_part_deprecated ON search_local_part (type, normalized, entity)"
+            " WHERE deprecated = 1"
+        ),
+    ),
     "edge": ("CREATE INDEX IF NOT EXISTS edge_child ON edge (hierarchy, child)",),
     "equiv_group": ("CREATE INDEX IF NOT EXISTS equiv_group_representative ON equiv_group (representative)",),
     # The home page's order (`browl.home`), so it reads the first prefixes rather than sorting them all per view.

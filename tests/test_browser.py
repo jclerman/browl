@@ -2729,7 +2729,7 @@ def test_search_cards_look(page: Page, searchable: LiveServer, scheme: ColorSche
     page.set_viewport_size(size)
     page.goto(f"{searchable.url}/_browl/search?q=item")
     groups = page.locator(".search-filters > fieldset")
-    expect(groups).to_have_count(3)
+    expect(groups).to_have_count(4)
     muted = token_color(page, "muted")
     for group in groups.all():
         assert_card(page, group, scheme)
@@ -10077,7 +10077,7 @@ def test_shortcut_setting_not_searched(page: Page, searchable: LiveServer, on: b
     page.wait_for_url(re.compile(r"[?&]q=myo"))
     for url in (suggested.value.url, page.url):
         names = set(urllib.parse.parse_qs(urllib.parse.urlsplit(url).query))
-        assert names <= {"q", "type", "property", "values", "suggest"}, url
+        assert names <= {"q", "type", "property", "values", "deprecated", "suggest"}, url
         assert "type" in names, url
     expect(shortcut_setting(page)).to_be_checked(checked=on)
 
@@ -10263,11 +10263,12 @@ def test_saved_filters_used_from_other_pages(page: Page, searchable: LiveServer)
         [("type", "class")],
         [("property", SYNONYM), ("values", "direct")],
         [("property", LABEL), ("property", SYNONYM), ("type", "class"), ("type", "named_individual")],
+        [("deprecated", "false")],
     ],
-    ids=["type", "values", "several"],
+    ids=["type", "values", "several", "deprecated"],
 )
 def test_saved_filters_each_kind(page: Page, searchable: LiveServer, choices: list[tuple[str, str]]) -> None:
-    """Check that types, values and several of a kind are saved as checked, and sent by the suggestions and Enter."""
+    """Check that each filter, and several of a kind, are saved as checked, and sent by the suggestions and Enter."""
     save_filters(page, searchable, choices)
     expected = {name: [value for each, value in choices if each == name] for name, _ in choices}
     assert {name: [value for each, value in stored_filters(page)["filters"] if each == name] for name in expected} == (
@@ -10649,7 +10650,9 @@ def test_search_enter_without_option_opens_results(page: Page, searchable: LiveS
     box = typed(page, searchable, "myo")
     expect(page.get_by_role("option")).to_have_count(3)
     box.press("Enter")
-    expect(page).to_have_url(f"{searchable.url}/_browl/search?q=myo&values=all")  # with the page's filters
+    expect(page).to_have_url(
+        f"{searchable.url}/_browl/search?q=myo&values=all&deprecated=any"
+    )  # with the page's filters
     expect(page.locator(".hits .hit")).to_have_count(2)
 
 
@@ -10693,8 +10696,21 @@ def test_search_without_javascript(page: Page, searchable: LiveServer) -> None:
     box = page.locator("#site-search-box")
     box.fill("myo")
     box.press("Enter")
-    expect(page).to_have_url(f"{searchable.url}/_browl/search?q=myo&values=all")  # with the page's filters
+    # with the page's filters
+    expect(page).to_have_url(f"{searchable.url}/_browl/search?q=myo&values=all&deprecated=any")
     expect(page.locator(".hits .hit")).to_have_count(2)
+
+
+@pytest.mark.parametrize("javascript", [True, pytest.param(False, marks=NO_JS)])
+def test_search_lists_without_text(page: Page, searchable: LiveServer, javascript: bool) -> None:
+    """Check that, with or without JS, submitting filters with a blank box lists the entities they allow."""
+    page.goto(f"{searchable.url}/_browl/search")
+    filter_choice(page, "type", "object_property").check()
+    filter_choice(page, "deprecated", "false").check()
+    page.get_by_role("button", name="Search", exact=True).click()
+    expect(page).to_have_url(f"{searchable.url}/_browl/search?q=&type=object_property&values=all&deprecated=false")
+    expect(page.locator(".hits .hit")).to_have_text(["has part"])
+    expect(filter_choice(page, "deprecated", "false")).to_be_checked()
 
 
 @pytest.mark.parametrize("javascript", [True, pytest.param(False, marks=NO_JS)])
@@ -12198,6 +12214,14 @@ def open_search(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: 
     page.goto(f"{server.url}/_browl/search?q=item&type=class")
     expect(page.get_by_role("navigation", name="Result pages")).to_be_visible()
     expect(page.locator(".hit-name s")).to_have_count(2)
+
+
+@scans("search page, entities listed")
+def open_listed(page: Page, serve: Callable[[FastAPI], OwnServer], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Open the search page with filters but no text, which lists entities, with a note on the filters not applied."""
+    page.goto(f"{serve_search(serve).url}/_browl/search?type=class&values=direct&deprecated=false")
+    expect(page.get_by_role("navigation", name="Result pages")).to_be_visible()
+    expect(page.get_by_text("aren't applied")).to_be_visible()
 
 
 @scans("autocomplete")

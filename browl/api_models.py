@@ -853,7 +853,10 @@ class SearchResult(LinkedEntity):
         iri: Its IRI; a punned IRI is one result.
         name: Its name.
         href: Its page's root-relative link.
+        curie: Its CURIE; None if no prefix covers it.
         types: Its types that the query's `type=` allows.
+        undeclared: Whether it's an annotation property the ontology uses but doesn't declare, though OWL 2 DL
+            requires it to; never a built-in one, such as `rdfs:label`.
         value: The value matched, as written; for a match by CURIE, the CURIE, with its prefix as the site maps it;
             for a match by IRI, the IRI.
         language: The value's language tag; None if it has none.
@@ -863,7 +866,9 @@ class SearchResult(LinkedEntity):
             whether it's the query, without surrounding whitespace, rather than a CURIE it starts, or a word of one.
     """
 
+    curie: str | None
     types: list[EntityType]
+    undeclared: bool = False
     value: str
     language: LanguageTag | None
     property: PropertyRef | None
@@ -877,13 +882,14 @@ class CommonMatch(Documented, BaseModel):
     A name-like value on more than 10% of the ontology's entities, and on at least 1,000 of them
     (`browl.search.COMMON_SHARE`, `COMMON_MIN`), tells no entities apart, so search doesn't index it entity by entity:
     NCBITaxon's `GC_ID:1` database cross-reference, on 2.3 M classes, is one. A query matches it as it matches other
-    values, with the same `match=`, `type=`, `property=` and `values=`, and gets it here, with counts, rather than as
-    results: none of `items` is there for it, and `total` doesn't count it. Most ontologies have none.
+    values, with the same `match=`, `type=`, `property=`, `values=` and `deprecated=`, and gets it here, with counts,
+    rather than as results: none of `items` is there for it, and `total` doesn't count it. Most ontologies have none.
 
     Attributes:
         value: The value, as written.
         property: The property it's asserted with.
-        type_counts: How many entities of each type have it, among the types `type=` allows, e.g. `{"class": 2291619}`.
+        type_counts: How many entities of each type have it, among those `type=` and `deprecated=` allow, e.g.
+            `{"class": 2291619}`.
         exact: Whether it's the whole query, once normalized, rather than a prefix match.
     """
 

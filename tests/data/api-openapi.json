@@ -791,7 +791,7 @@
         ]
       },
       "CommonMatch": {
-        "description": "A common value that matches the query: on too many entities to list, so counted, not listed.\n\nA name-like value on more than 10% of the ontology's entities, and on at least 1,000 of them, tells no entities apart, so search doesn't index it entity by entity: NCBITaxon's `GC_ID:1` database cross-reference, on 2.3 M classes, is one. A query matches it as it matches other values, with the same `match=`, `type=`, `property=` and `values=`, and gets it here, with counts, rather than as results: none of `items` is there for it, and `total` doesn't count it. Most ontologies have none.",
+        "description": "A common value that matches the query: on too many entities to list, so counted, not listed.\n\nA name-like value on more than 10% of the ontology's entities, and on at least 1,000 of them, tells no entities apart, so search doesn't index it entity by entity: NCBITaxon's `GC_ID:1` database cross-reference, on 2.3 M classes, is one. A query matches it as it matches other values, with the same `match=`, `type=`, `property=`, `values=` and `deprecated=`, and gets it here, with counts, rather than as results: none of `items` is there for it, and `total` doesn't count it. Most ontologies have none.",
         "properties": {
           "exact": {
             "description": "Whether it's the whole query, once normalized, rather than a prefix match.",
@@ -807,7 +807,7 @@
               "minimum": 0.0,
               "type": "integer"
             },
-            "description": "How many entities of each type have it, among the types `type=` allows, e.g. `{\"class\": 2291619}`.",
+            "description": "How many entities of each type have it, among those `type=` and `deprecated=` allow, e.g. `{\"class\": 2291619}`.",
             "propertyNames": {
               "$ref": "#/components/schemas/EntityType"
             },
@@ -4860,6 +4860,18 @@
       "SearchResult": {
         "description": "An entity a search found, with its best-matching value, or the CURIE or IRI it matched by.",
         "properties": {
+          "curie": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its CURIE; None if no prefix covers it.",
+            "title": "Curie"
+          },
           "deprecated": {
             "default": false,
             "description": "Whether it's deprecated: its IRI is annotated `owl:deprecated` true. The pages show its name struck through.",
@@ -4930,6 +4942,12 @@
             "title": "Types",
             "type": "array"
           },
+          "undeclared": {
+            "default": false,
+            "description": "Whether it's an annotation property the ontology uses but doesn't declare, though OWL 2 DL requires it to; never a built-in one, such as `rdfs:label`.",
+            "title": "Undeclared",
+            "type": "boolean"
+          },
           "value": {
             "description": "The value matched, as written; for a match by CURIE, the CURIE, with its prefix as the site maps it; for a match by IRI, the IRI.",
             "title": "Value",
@@ -4940,6 +4958,7 @@
           "iri",
           "name",
           "href",
+          "curie",
           "types",
           "value",
           "language",
@@ -7240,16 +7259,16 @@
     },
     "/_browl/api/v1/search": {
       "get": {
-        "description": "Return a page of search results, best first, each with the value and property it matched through.\n\nAn entity whose IRI or CURIE the query is comes first. With `match=all`, the entities whose CURIEs start with it\nfollow the exact matches; after the value matches come those whose CURIE's local part starts with it, then, for a\nquery without a colon, those whose CURIE's prefix does.\n\nThe total counts at most `MAX_COUNT` results, and paging stops `MAX_OFFSET` results deep.",
+        "description": "Return a page of search results, best first, each with the value and property it matched through.\n\nAn entity whose IRI or CURIE the query is comes first. With `match=all`, the entities whose CURIEs start with it\nfollow the exact matches; after the value matches come those whose CURIE's local part starts with it, then, for a\nquery without a colon, those whose CURIE's prefix does.\n\nA search needs text: `entities`, and each type's own route, list entities without any, such as every deprecated\none, in name order.\n\nThe total counts at most `MAX_COUNT` results, and paging stops `MAX_OFFSET` results deep.",
         "operationId": "search__browl_api_v1_search_get",
         "parameters": [
           {
-            "description": "The text to find.",
+            "description": "The text to find. To list entities without one, use `entities`.",
             "in": "query",
             "name": "q",
             "required": true,
             "schema": {
-              "description": "The text to find.",
+              "description": "The text to find. To list entities without one, use `entities`.",
               "title": "Q",
               "type": "string"
             }
@@ -7327,6 +7346,24 @@
               ],
               "title": "Values",
               "type": "string"
+            }
+          },
+          {
+            "description": "`true`: only deprecated entities; `false`: only those that aren't. Both if left out.",
+            "in": "query",
+            "name": "deprecated",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`true`: only deprecated entities; `false`: only those that aren't. Both if left out.",
+              "title": "Deprecated"
             }
           },
           {
