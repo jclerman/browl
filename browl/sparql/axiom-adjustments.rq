@@ -5,7 +5,7 @@
 # - "node": the axioms that are a typed node of their own (n-ary disjointness and difference, negative property
 #   assertions, SWRL rules), one axiom each, whose triples `axiom-not-triples.rq` leaves out. (Other axioms with a
 #   blank subject, such as general class axioms, are one triple each, which `axiom-triples.rq` counts.)
-# Run on the default graph alone; the prologue (browl.precache.core.PREFIXES) is added when it's run.
+# Run on the default graph alone; the prologue (browl.fuseki.PREFIXES) is added when it's run.
 SELECT ?kind (COUNT(*) AS ?count)
 WHERE {
   {

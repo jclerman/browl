@@ -57,10 +57,11 @@ async def logged_queries(tmp_path: Path, env: dict[str, str]) -> list[str]:
                 sparql = FusekiClient(http)
                 await sparql.select(dataset, sparql_file("usage-count.rq").for_entity(ENTITY))
                 triples = "".join(f'<x:s{i}> <x:p> "a\u2028b" .\n' for i in range(100_000))
-                query = NamedQuery("entity-rdf", f"CONSTRUCT {{\n{triples}}}\nWHERE {{}}\n", entity=IRI(ENTITY))
+                text = f"CONSTRUCT {{\n{triples}}}\nWHERE {{}}\n"
+                query = NamedQuery("entity-rdf", text, prologue="", entity=IRI(ENTITY))
                 await sparql.construct_as(dataset, query, "text/turtle")
                 with pytest.raises(SparqlError, match="answered 400"):
-                    await sparql.select(dataset, NamedQuery("broken", f"SELECT * {{ ?s {LONG}"))
+                    await sparql.select(dataset, NamedQuery("broken", f"SELECT * {{ ?s {LONG}", prologue=""))
         until_sync(lambda: "DELETE dataset" in conftest._container_logs(container), "the log's last line")
         logs = conftest._container_logs(container)
     finally:

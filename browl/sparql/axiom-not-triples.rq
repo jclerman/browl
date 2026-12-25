@@ -7,7 +7,7 @@
 # - the rdf:type triple of a class expression or data range (`_:x rdf:type owl:Class`), not a declaration;
 # - a blank owl:inverseOf triple, an inverse property expression, not an InverseObjectProperties axiom.
 # Each is found from its type or its predicate, not by testing every subject for isBlank. Run on the default graph
-# alone; the prologue (browl.precache.core.PREFIXES) is added when it's run.
+# alone; the prologue (browl.fuseki.PREFIXES) is added when it's run.
 SELECT ?predicate ?class (COUNT(*) AS ?count)
 WHERE {
   {

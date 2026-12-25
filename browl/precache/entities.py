@@ -23,7 +23,6 @@ from browl.enums import EntityType
 from browl.fuseki import NamedQuery
 from browl.precache.core import (
     BATCH_ROWS,
-    PREFIXES,
     PreCacheContext,
     batched,
     has_loaded_imports,
@@ -66,7 +65,6 @@ WHERE {{
   FILTER isIRI(?property)
 }}
 GROUP BY ?property ?kind""",
-    PREFIXES,
 )
 """Each property's declared types and characteristics, and whether it has a domain or range, each once
 (`browl.annotation_properties.PropertyFacts.kinds`)."""
@@ -78,7 +76,6 @@ WHERE {
   ?sub rdfs:subPropertyOf ?super .
   FILTER (isIRI(?sub) && isIRI(?super))
 }""",
-    PREFIXES,
 )
 """Every sub-property triple between IRIs."""
 
@@ -87,7 +84,6 @@ PREDICATES = NamedQuery(
     """SELECT ?property
 WHERE { ?s ?property ?o }
 GROUP BY ?property""",
-    PREFIXES,
 )
 """Every predicate of the ontology's own triples, once each: a scan grouped by predicate, which costs no more than one
 that counts them, while a `FILTER` on each triple would cost five times as much (research/P-51)."""
@@ -97,7 +93,6 @@ GRAPHS_PREDICATES = NamedQuery(
     """SELECT ?property
 WHERE { { ?s ?property ?o } UNION { GRAPH ?g { ?s ?property ?o } } }
 GROUP BY ?property""",
-    PREFIXES,
 )
 """Every predicate of the ontology's and its imports' triples, once each: run with no default graph named, so Fuseki
 needn't merge the graphs as a set, which takes 12 times as long (research/P-51)."""
@@ -120,7 +115,6 @@ WHERE {
   UNION { ?atom <http://www.w3.org/2003/11/swrl#propertyPredicate> ?property }
 }
 GROUP BY ?property""",
-    PREFIXES,
 )
 """Which of some properties (`$properties`) have structural evidence of being object or data properties, as the OWLAPI
 reads it (`browl.annotation_properties`): in a value restriction (not a cardinality one, which the OWLAPI can't parse on

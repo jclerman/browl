@@ -49,6 +49,12 @@ ADMIN_TIMEOUT_S = 120.0
 PING_TIMEOUT_S = 2.0
 """Time limit for the whole of a ping (`ping`)."""
 
+PREFIXES = """PREFIX owl: <http://www.w3.org/2002/07/owl#>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+"""
+"""The prologue of browl's queries (`NamedQuery.prologue`)."""
+
 UNION_GRAPHS = (IRI("urn:x-arq:DefaultGraph"), IRI("urn:x-arq:UnionGraph"))
 """The default graphs of a query that sees the ontology and its imports, sent as the SPARQL Protocol's
 `default-graph-uri`: the default graph merged with every named graph, as a set, so a triple both state counts once
@@ -92,13 +98,13 @@ class NamedQuery:
     Attributes:
         name: Its name: lowercase letters, digits and dashes, and a file's `.rq`.
         text: The query, without its prologue. It may be a template, for `for_entity` and `filled` to fill.
-        prologue: Its `PREFIX` and `BASE` declarations.
+        prologue: Its `PREFIX` and `BASE` declarations: `PREFIXES`, unless it needs others or none.
         entity: The entity it's about, if it's about one, which is logged with its name.
     """
 
     name: str
     text: str
-    prologue: str = ""
+    prologue: str = PREFIXES
     entity: IRI | None = None
 
     def __post_init__(self) -> None:

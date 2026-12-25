@@ -159,7 +159,7 @@ def test_query_entity_checked(iri: str) -> None:
 
 def test_for_entity() -> None:
     """Check that a query about an entity has its IRI in its text and its comment, which `limited` keeps."""
-    query = NamedQuery("q", "SELECT * { $entity ?p ?o }\n").for_entity("http://example.org/a").limited(5)
+    query = NamedQuery("q", "SELECT * { $entity ?p ?o }\n", prologue="").for_entity("http://example.org/a").limited(5)
     assert query.sent == f"# q {A}\n\nSELECT * {{ {A} ?p ?o }}\nLIMIT 5\n"
 
 

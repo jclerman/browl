@@ -152,9 +152,10 @@ async def entity_rdf(request: Request, state: JobState, iri: str, format_: RdfFo
         fragment = await fetch_fragment(sparql, dataset, iri, graphs, max_bytes=settings.rdf_max_bytes, whole=True)
         fragment = await declared(request, generation, fragment, iri)
         # The checked N-Triples are a valid template: Fuseki writes them as they are, blank nodes and all.
-        # No prologue: Fuseki would write its prefixes in the result.
         template = f"CONSTRUCT {{\n{fragment.ntriples.decode()}\n}}\nWHERE {{}}\n"
-        body = await sparql.construct_as(dataset, NamedQuery("entity-rdf", template, entity=IRI(iri)), spec.media_type)
+        # No prologue: Fuseki would write its prefixes in the result.
+        query = NamedQuery("entity-rdf", template, prologue="", entity=IRI(iri))
+        body = await sparql.construct_as(dataset, query, spec.media_type)
     except TooManyAxiomsError as error:
         logger.warning(
             "Not serving the RDF of %s: %s (RDF_MAX_BYTES=%d)", logged_iri(iri), error, settings.rdf_max_bytes

@@ -23,12 +23,6 @@ if TYPE_CHECKING:
 BATCH_ROWS = 10_000
 """How many rows `batched` hands over at once: few enough to hold, many enough that the thread hand-off is cheap."""
 
-PREFIXES = """PREFIX owl: <http://www.w3.org/2002/07/owl#>
-PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
-PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-"""
-"""The prologue of browl's queries."""
-
 SPARQL_DIR = Path(__file__).parent.parent / "sparql"
 """Where `sparql_file` finds its files."""
 
@@ -42,12 +36,12 @@ def logged_iri(iri: str) -> str:
 
 
 def sparql_file(name: str) -> NamedQuery:
-    """Return the query in a file in `SPARQL_DIR`, named after the file, with the prologue `PREFIXES`.
+    """Return the query in a file in `SPARQL_DIR`, named after the file, with the default prologue.
 
     Pre-caching code reads its data files only through this, always with a string literal, so the hooks' build keys
     cover them (`browl.precache.keys`).
     """
-    return NamedQuery(name, (SPARQL_DIR / name).read_text(encoding="utf-8"), PREFIXES)
+    return NamedQuery(name, (SPARQL_DIR / name).read_text(encoding="utf-8"))
 
 
 class DerivedWriter:

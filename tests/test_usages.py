@@ -15,8 +15,7 @@ from browl import axioms, owlapi
 from browl import usages as usages_module
 from browl.derived import NotCurrentError, entities_with_iri
 from browl.enums import UsageRootKind, UsageSource
-from browl.fuseki import UNION_GRAPHS, FusekiClient, SparqlError
-from browl.precache.core import PREFIXES
+from browl.fuseki import PREFIXES, UNION_GRAPHS, FusekiClient, SparqlError
 from browl.rdf import IRI, RDF, RDFS, BlankNode, Literal, RDFSyntaxError, Term, ntriples_iris
 from browl.settings import Settings
 from browl.usage_tab import sorted_usages

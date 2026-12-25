@@ -16,7 +16,7 @@ from browl.annotation_properties import BUILT_IN
 from browl.enums import EntityType
 from browl.fuseki import NamedQuery
 from browl.names import curie, curie_prefixes, name_property_iris
-from browl.precache.core import PREFIXES, PreCacheContext, batched, hook
+from browl.precache.core import PreCacheContext, batched, hook
 from browl.rdf import DC, DCTERMS, RDFS, XSD_STRING, Literal, Term
 
 IAO = "http://purl.obolibrary.org/obo/IAO_"
@@ -69,30 +69,39 @@ is an `entity` row, so a punned IRI counts once per type, and a value is its lex
 PROPERTY_BATCH = 500
 """How many properties one query lists."""
 
-ANNOTATION_VALUES = """SELECT ?entity ?property ?value
+ANNOTATION_VALUES = NamedQuery(
+    "annotation-values",
+    f"""SELECT ?entity ?property ?value
 WHERE {{
-  VALUES ?property {{ {properties} }}
+  VALUES ?property {{ $properties }}
   ?entity ?property ?value .
-  FILTER (isIRI(?entity) && isLiteral(?value) && (lang(?value) != "" || datatype(?value) = <{string}>))
-}}"""
-"""Every string or language-tagged value, on an IRI, of some properties (`{properties}`: their IRIs, in `<>`)."""
+  FILTER (isIRI(?entity) && isLiteral(?value) && (lang(?value) != "" || datatype(?value) = <{XSD_STRING}>))
+}}""",
+)
+"""Every string or language-tagged value, on an IRI, of some properties (`$properties`: their IRIs, in `<>`)."""
 
-SUB_PROPERTIES = """SELECT ?sub ?property
-WHERE {{
-  VALUES ?sub {{ {properties} }}
+SUB_PROPERTIES = NamedQuery(
+    "super-properties",
+    """SELECT ?sub ?property
+WHERE {
+  VALUES ?sub { $properties }
   ?sub rdfs:subPropertyOf+ ?property .
   FILTER (isIRI(?property) && ?sub != ?property)
-}}"""
-"""Some properties' super-properties (`{properties}`: their IRIs, in `<>`), transitively, through a property path, which
+}""",
+)
+"""Some properties' super-properties (`$properties`: their IRIs, in `<>`), transitively, through a property path, which
 reaches each once however they cycle. Object properties' hierarchies, whose closure can be large, aren't read."""
 
-NAMING_PROPERTIES = """SELECT ?property
-WHERE {{
-  VALUES ?name {{ {properties} }}
+NAMING_PROPERTIES = NamedQuery(
+    "naming-properties",
+    """SELECT ?property
+WHERE {
+  VALUES ?name { $properties }
   ?property rdfs:subPropertyOf+ ?name .
   FILTER isIRI(?property)
-}}"""
-"""The name properties' (`{properties}`: their IRIs, in `<>`) sub-properties, transitively, of any kind, as the names
+}""",
+)
+"""The name properties' (`$properties`: their IRIs, in `<>`) sub-properties, transitively, of any kind, as the names
 hook reads their values too (`browl.precache.names.NAME_VALUES`): FOAF's `foaf:name`, say, is a data property."""
 
 
@@ -108,7 +117,7 @@ async def annotation_values(context: PreCacheContext) -> None:
     names = name_property_iris(context.job.settings)
     listed = dict.fromkeys([*BUILT_IN, *names, *await context.db.run(annotation_properties)])
     if names:
-        naming = NamedQuery("naming-properties", NAMING_PROPERTIES.format(properties=_iris(names)), PREFIXES)
+        naming = NAMING_PROPERTIES.filled({"$properties": _iris(names)})
         async with context.bulk_select(naming) as stream:
             listed.update(dict.fromkeys([str(iri) async for (iri,) in stream]))
     words: defaultdict[str, Counter[int]] = defaultdict(Counter)
@@ -140,11 +149,8 @@ def queries(properties: Iterable[str]) -> Iterator[tuple[NamedQuery, NamedQuery]
     Each pair is for a batch of the properties, whose IRIs must be distinct.
     """
     for batch in itertools.batched(properties, PROPERTY_BATCH):
-        iris = _iris(batch)
-        yield (
-            NamedQuery("annotation-values", ANNOTATION_VALUES.format(properties=iris, string=XSD_STRING), PREFIXES),
-            NamedQuery("super-properties", SUB_PROPERTIES.format(properties=iris), PREFIXES),
-        )
+        listed = {"$properties": _iris(batch)}
+        yield ANNOTATION_VALUES.filled(listed), SUB_PROPERTIES.filled(listed)
 
 
 def _iris(properties: Iterable[str]) -> str:
