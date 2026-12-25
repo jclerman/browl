@@ -7,7 +7,8 @@
 @prefix dcterms: <http://purl.org/dc/terms/> .
 
 # The annotation values hook's test data (tests/test_precache_values.py). rdfs:label and rdfs:comment are built in:
-# rdfs:comment isn't declared, and rdfs:label is, as an ontology may declare a built-in property.
+# rdfs:comment isn't declared, and rdfs:label is, as an ontology may declare a built-in property. The ex:loose… properties
+# are used but not declared.
 
 <http://example.org/values> a owl:Ontology ;
     rdfs:comment "An ontology for testing which annotation values are stored and how." .
@@ -25,6 +26,10 @@ ex:Heart a owl:Class ;
     ex:typed "typed"^^xsd:string ;
     ex:acronym "HT" ;
     ex:source "Atlas" ;
+    ex:looseCode "ZQ-9" ;
+    ex:looseNote "This remark also has more than eight words, so prose." ;
+    ex:looseLabel "beater" ;
+    ex:looseLink ex:Lung ;
     dcterms:date "2020-01-01T00:00:00"^^xsd:dateTime ;
     owl:deprecated true ;
     rdfs:seeAlso "http://example.org/"^^xsd:anyURI ;
@@ -52,5 +57,6 @@ ex:loopA a owl:AnnotationProperty ; rdfs:subPropertyOf ex:loopB .
 ex:loopB a owl:AnnotationProperty ; rdfs:subPropertyOf ex:loopA .
 ex:orphan a owl:AnnotationProperty ; rdfs:subPropertyOf ex:orphanSuper .  # values only on an undeclared IRI
 ex:orphanSuper a owl:AnnotationProperty .
+ex:looseLabel rdfs:subPropertyOf rdfs:label .
 ex:partOf a owl:ObjectProperty .
 ex:subPartOf a owl:ObjectProperty ; rdfs:subPropertyOf ex:partOf .  # not an annotation property's hierarchy

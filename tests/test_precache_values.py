@@ -8,11 +8,14 @@ from pathlib import Path
 import httpx2
 import pytest
 
+import browl.precache.values
 from browl.enums import Reasoner
 from browl.jobs import JobContext
+from browl.jobtypes import ImportResult
 from browl.loading import dataset_name
 from browl.precache.core import PREFIXES, Hook
 from browl.precache.entities import entities
+from browl.precache.names import names
 from browl.precache.search import search as search_hook
 from browl.precache.stage import pre_caching_stage
 from browl.precache.values import (
@@ -26,7 +29,7 @@ from browl.precache.values import (
     queries,
 )
 from browl.prefixes import read_prefixes
-from browl.rdf import RDFS
+from browl.rdf import OWL, RDFS
 from browl.search import SearchProperty, SearchQuery, search, search_properties
 from browl.settings import Settings
 from tests.conftest import DATA
@@ -174,18 +177,28 @@ async def select(http: httpx2.AsyncClient, name: str, query: str) -> list[tuple[
     return [tuple(row[var]["value"] for var in names) for row in result["results"]["bindings"]]
 
 
-async def test_queries_on_real_fuseki(dataset: tuple[httpx2.AsyncClient, str, int]) -> None:
-    """Check the hook's queries: a property both listed and declared (`rdfs:label`) comes once.
+@pytest.mark.parametrize("batch", [1, 500])
+async def test_queries_on_real_fuseki(
+    dataset: tuple[httpx2.AsyncClient, str, int], monkeypatch: pytest.MonkeyPatch, batch: int
+) -> None:
+    """Check the hook's queries: a value comes once, however its property is listed, and in whatever batches.
 
-    And only annotation properties' sub-properties are read, not object properties'.
+    `rdfs:label` is declared, built in and a name property; `ex:code` is declared, though given as undeclared; and
+    `ex:looseLabel` is undeclared and a name property. And only annotation properties' sub-properties are read, not
+    object properties'.
     """
+    monkeypatch.setattr(browl.precache.values, "UNDECLARED_BATCH", batch)
     http, name, _ = dataset
-    values, subs = queries([LABEL])
-    rows = await select(http, name, values)
+    loose = [f"{EX}looseLabel", f"{EX}looseCode"]
+    pairs_of_queries = list(queries([LABEL, loose[0]], [*loose, f"{EX}code"]))
+    rows = [row for values, _ in pairs_of_queries for row in await select(http, name, values)]
     assert len(rows) == len(set(rows))
-    assert (f"{EX}Heart", LABEL, "heart") in rows
-    pairs = await select(http, name, subs)
-    assert (f"{EX}deepLabel", LABEL) in pairs
+    heart = f"{EX}Heart"
+    expected = {(heart, LABEL, "heart"), (heart, loose[0], "beater"), (heart, loose[1], "ZQ-9")}
+    assert expected | {(heart, f"{EX}code", "AB-12")} <= set(rows)
+    pairs = [pair for _, subs in pairs_of_queries for pair in await select(http, name, subs)]
+    assert len(pairs) == len(set(pairs))
+    assert {(f"{EX}deepLabel", LABEL), (loose[0], LABEL)} <= set(pairs)
     assert all(sub != f"{EX}subPartOf" for sub, _ in pairs)
 
 
@@ -193,7 +206,8 @@ async def test_values_on_real_fuseki(built: tuple[Settings, int]) -> None:
     """Check the stored values: strings and language-tagged strings on declared entities, under the property asserted.
 
     Dates, booleans, URIs and IRIs aren't stored, nor values on undeclared IRIs; the built-in `rdfs:comment` is read
-    though undeclared, and `rdfs:label`, both built in and declared, each value once.
+    though undeclared, and `rdfs:label`, both built in and declared, each value once. The other undeclared annotation
+    properties are read too (P-83).
     """
     settings, generation = built
     with closing(connect(settings, generation, HOOKS_USED)) as connection:
@@ -223,6 +237,9 @@ async def test_values_on_real_fuseki(built: tuple[Settings, int]) -> None:
             (heart, f"{EX}typed", "typed", None),
             (heart, f"{EX}acronym", "HT", None),
             (heart, f"{EX}source", "Atlas", None),
+            (heart, f"{EX}looseCode", "ZQ-9", None),
+            (heart, f"{EX}looseNote", "This remark also has more than eight words, so prose.", None),
+            (heart, f"{EX}looseLabel", "beater", None),
             (f"{EX}Lung", LABEL, "lung", "en"),
             (f"{EX}Lung", f"{EX}source", "Atlas", None),
             (f"{EX}Liver", LABEL, "liver", "en"),
@@ -260,6 +277,9 @@ async def test_properties_on_real_fuseki(built: tuple[Settings, int]) -> None:
         f"{EX}typed": (False, True, 1),
         f"{EX}acronym": (False, True, 1),
         f"{EX}source": (False, False, 3),  # one value on 3 entities
+        f"{EX}looseCode": (False, True, 1),  # not declared, but classified as those that are
+        f"{EX}looseNote": (True, False, 1),
+        f"{EX}looseLabel": (False, True, 1),
         f"{EX}mappingTerm": (False, True, 0),  # no values, but a sub-property with some, a default
         f"{EX}loopB": (False, True, 0),  # likewise, in a cycle with it
     } | {iri: (False, True, 0) for iri in LABEL_PROPERTIES if iri not in (LABEL, SYNONYM)}
@@ -267,6 +287,7 @@ async def test_properties_on_real_fuseki(built: tuple[Settings, int]) -> None:
         [
             (LABEL, f"{EX}myLabel"),
             (LABEL, f"{EX}deepLabel"),
+            (LABEL, f"{EX}looseLabel"),
             (f"{EX}myLabel", f"{EX}deepLabel"),
             (f"{EX}mappingTerm", f"{EX}acronym"),
             (f"{EX}loopA", f"{EX}loopB"),
@@ -284,6 +305,10 @@ async def test_properties_on_real_fuseki(built: tuple[Settings, int]) -> None:
         ("pum", {}, [f"{EX}deepLabel"]),  # and through its sub-property
         ("pum", {"properties": frozenset({LABEL}), "entailed": False}, []),
         ("pum", {"properties": frozenset({f"{EX}myLabel"})}, [f"{EX}deepLabel"]),
+        ("beat", {}, [f"{EX}looseLabel"]),  # under a property that isn't declared
+        ("beat", {"properties": frozenset({LABEL})}, [f"{EX}looseLabel"]),
+        ("beat", {"properties": frozenset({LABEL}), "entailed": False}, []),
+        ("zq", {}, [f"{EX}looseCode"]),
         ("fma", {}, [XREF]),  # an ID, searched by default
         ("atlas", {}, []),  # repeated, so not searched by default
         ("atlas", {"properties": frozenset({f"{EX}source"})}, [f"{EX}source"] * 3),
@@ -302,6 +327,36 @@ async def test_search_on_real_fuseki(
     with closing(connect(settings, generation, HOOKS_USED)) as connection:
         results = search(connection, SearchQuery(text, **filters))
     assert [hit.property for hit in results.hits] == found
+
+
+async def test_undeclared_name_and_import(dataset: tuple[httpx2.AsyncClient, str, int]) -> None:
+    """Check that search finds an entity by a name from an undeclared property, and stores each value once (P-83).
+
+    `ex:looseCode` is declared in an import, though not in the ontology that uses it.
+    """
+    http, name, generation = dataset
+    graph = "http://example.org/import"
+    data = {
+        "default": f'<{EX}Spleen> a owl:Class ; <{EX}looseLabel> "milt" .',
+        graph: f"<{EX}looseCode> a owl:AnnotationProperty .",
+    }
+    for target, triples in data.items():
+        params = {"default": ""} if target == "default" else {"graph": target}
+        content = f"@prefix owl: <{OWL}> .\n{triples}"
+        headers = {"Content-Type": "text/turtle"}
+        response = await http.post(f"/{name}/data", params=params, content=content, headers=headers)
+        response.raise_for_status()
+    settings, hooks = make_settings(), (entities, names, annotation_values, search_hook)
+    imports = [ImportResult(graph, triples=1)]
+    context = JobContext(generation, settings, Reasoner.NONE, upload=DATA / "values.ttl", imports=imports)
+    await pre_caching_stage(context, http, hooks=hooks)
+    with closing(connect(settings, generation, hooks)) as connection:
+        shown = connection.execute("SELECT display_name FROM entity WHERE iri = ?", (f"{EX}Spleen",)).fetchall()
+        found = [hit.iri for hit in search(connection, SearchQuery("milt")).hits]
+        codes = connection.execute("SELECT count(*) FROM annotation_value WHERE value = 'ZQ-9'").fetchone()[0]
+        marked = {iri for (iri,) in connection.execute("SELECT iri FROM entity WHERE undeclared")}
+    assert (shown, found, codes) == ([("milt",)], [f"{EX}Spleen"], 1)
+    assert f"{EX}looseLabel" in marked and f"{EX}looseCode" not in marked
 
 
 async def test_walk_order(built: tuple[Settings, int]) -> None:

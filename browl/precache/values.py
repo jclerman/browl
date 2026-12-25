@@ -9,10 +9,11 @@ import functools
 import itertools
 import sqlite3
 from collections import Counter, defaultdict
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
 from browl.annotation_properties import BUILT_IN
+from browl.enums import EntityType
 from browl.names import curie, curie_prefixes, name_property_iris
 from browl.precache.core import PreCacheContext, batched, hook
 from browl.rdf import DC, DCTERMS, RDFS, XSD_STRING, Literal, Term
@@ -64,10 +65,17 @@ NAME_REUSE = 2
 names, IDs and synonyms tell entities apart, while categories, sources, dates of change and creators repeat. An entity
 is an `entity` row, so a punned IRI counts once per type, and a value is its lexical form, whatever its language."""
 
-PROPERTIES = """{{ VALUES ?{var} {{ {properties} }} FILTER NOT EXISTS {{ ?{var} rdf:type owl:AnnotationProperty }} }}
-  UNION {{ ?{var} rdf:type owl:AnnotationProperty }}"""
-"""A query's pattern for `?{var}` to be each declared annotation property, and each built-in or name property
-(`{properties}`: their IRIs, in `<>`) that isn't declared, so a property both listed and declared comes once."""
+UNDECLARED = "{{ VALUES ?{var} {{ {properties} }} FILTER NOT EXISTS {{ ?{var} rdf:type owl:AnnotationProperty }} }}"
+"""A query's pattern for `?{var}` to be each of some properties (`{properties}`: their IRIs, in `<>`) that isn't
+declared an annotation property."""
+
+PROPERTIES = f"""{UNDECLARED}
+  UNION {{{{ ?{{var}} rdf:type owl:AnnotationProperty }}}}"""
+"""A query's pattern for `?{var}` to be each declared annotation property, and each of those listed (`UNDECLARED`), so a
+property both listed and declared comes once."""
+
+UNDECLARED_BATCH = 500
+"""How many properties one query lists (`UNDECLARED`)."""
 
 ANNOTATION_VALUES = """SELECT ?entity ?property ?value
 WHERE {{
@@ -75,7 +83,7 @@ WHERE {{
   ?entity ?property ?value .
   FILTER (isIRI(?entity) && isLiteral(?value) && (lang(?value) != "" || datatype(?value) = <{string}>))
 }}"""
-"""Every string or language-tagged value, on an IRI, of each annotation property (`{properties}`: `PROPERTIES`)."""
+"""Every string or language-tagged value, on an IRI, of some annotation properties (`{properties}`: a pattern)."""
 
 SUB_PROPERTIES = """SELECT ?sub ?property
 WHERE {{
@@ -83,7 +91,7 @@ WHERE {{
   ?sub rdfs:subPropertyOf+ ?property .
   FILTER (isIRI(?sub) && isIRI(?property) && ?sub != ?property)
 }}"""
-"""Each annotation property's super-properties (`{properties}`: `PROPERTIES`), transitively, through a property path,
+"""Some annotation properties' super-properties (`{properties}`: a pattern), transitively, through a property path,
 which reaches each once however they cycle. Only annotation properties', so object properties' hierarchies, whose
 closure can be large, aren't read."""
 
@@ -94,38 +102,53 @@ async def annotation_values(context: PreCacheContext) -> None:
 
     The values come from one bulk query (`ANNOTATION_VALUES`), over the imports too; a value on an IRI that isn't a
     declared entity's is left out, and one asserted with several properties is stored once for each, under the property
-    it's asserted with: entailment is search's, at query time. Each property is classified (`classify`).
+    it's asserted with: entailment is search's, at query time. Each property is classified (`classify`). The entities
+    hook has found the annotation properties that are used but not declared.
     """
     names = name_property_iris(context.job.settings)
+    undeclared = await context.db.run(undeclared_properties)
     words: defaultdict[str, Counter[int]] = defaultdict(Counter)
     await context.db.run(create_staging)
-    values, subs = queries(names)
-    async with context.bulk_select(values) as stream:
-        columns = tuple(stream.variables.index(name) for name in ("entity", "property", "value"))
-        async for batch in batched(stream):
-            await context.db.run(functools.partial(_stage, batch, columns, words))
-    async with context.bulk_select(subs) as stream:
-        columns = tuple(stream.variables.index(name) for name in ("sub", "property"))
-        async for batch in batched(stream):
-            await context.db.run(functools.partial(_stage_sub_properties, batch, columns))
+    for values, subs in queries(names, undeclared):
+        async with context.bulk_select(values) as stream:
+            columns = tuple(stream.variables.index(name) for name in ("entity", "property", "value"))
+            async for batch in batched(stream):
+                await context.db.run(functools.partial(_stage, batch, columns, words))
+        async with context.bulk_select(subs) as stream:
+            columns = tuple(stream.variables.index(name) for name in ("sub", "property"))
+            async for batch in batched(stream):
+                await context.db.run(functools.partial(_stage_sub_properties, batch, columns))
     prefixes = curie_prefixes(context.job.prefixes, context.job.settings.extra_prefixes)
     await context.db.run(functools.partial(fill_staged, names, words, prefixes))
     await context.db.create_indexes("search_property")
     await context.db.create_indexes("annotation_value")
 
 
-def queries(names: Sequence[str]) -> tuple[str, str]:
-    """Return the hook's queries, the values (`ANNOTATION_VALUES`) and the sub-properties (`SUB_PROPERTIES`).
+def undeclared_properties(connection: sqlite3.Connection) -> list[str]:
+    """Return the IRIs of the annotation properties marked as used but not declared (`entity.undeclared`), sorted."""
+    rows = connection.execute(
+        "SELECT iri FROM entity WHERE type = ? AND undeclared ORDER BY iri", (EntityType.ANNOTATION_PROPERTY,)
+    )
+    return [iri for (iri,) in rows]
+
+
+def queries(names: Sequence[str], undeclared: Sequence[str] = ()) -> Iterator[tuple[str, str]]:
+    """Yield the hook's queries, in pairs: some properties' values (`ANNOTATION_VALUES`) and `SUB_PROPERTIES`.
+
+    One pair is enough unless many properties are undeclared: it reads the declared ones, and a batch of the others.
+    Each further pair reads another batch.
 
     Args:
         names: The name properties' IRIs.
+        undeclared: The IRIs of the annotation properties that are used but not declared.
     """
-    listed = " ".join(f"<{iri}>" for iri in dict.fromkeys([*BUILT_IN, *names]))
-    values = PROPERTIES.format(var="property", properties=listed)
-    return (
-        ANNOTATION_VALUES.format(properties=values, string=XSD_STRING),
-        SUB_PROPERTIES.format(properties=PROPERTIES.format(var="sub", properties=listed)),
-    )
+    listed = dict.fromkeys([*BUILT_IN, *names, *undeclared])
+    for number, batch in enumerate(itertools.batched(listed, UNDECLARED_BATCH)):
+        pattern = UNDECLARED if number else PROPERTIES
+        iris = " ".join(f"<{iri}>" for iri in batch)
+        values = pattern.format(var="property", properties=iris)
+        subs = pattern.format(var="sub", properties=iris)
+        yield ANNOTATION_VALUES.format(properties=values, string=XSD_STRING), SUB_PROPERTIES.format(properties=subs)
 
 
 @dataclass(frozen=True)
