@@ -186,7 +186,7 @@ def main() -> None:
         expect(page.get_by_role("listbox", name="Suggestions")).to_be_visible()
         shoot(page, "search-suggestions")
 
-        page.goto(f"{base}/_browl/search?q=dog")
+        page.goto(f"{base}/_browl/search?q=dog&sub_property_values=true")
         shoot(page, "search-results")
 
         page.set_viewport_size(API_DOCS_VIEWPORT)

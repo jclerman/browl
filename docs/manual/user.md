@@ -277,12 +277,17 @@ The **Advanced search** page lists every result, with filters:
 - **Entity types**: classes, the kinds of property, named individuals. None checked means all.
 - **Properties**: which annotation properties to search, listing every property the ontology has values of, with how
   many. None checked means names, IDs and synonyms.
-- **Values**: direct values only, or also values entailed through sub-properties (e.g. a value of a sub-property of
-  `rdfs:label` counts as a label).
+- **Sub-properties**: whether to include their values (e.g. a value of a sub-property of `rdfs:label` then counts as a
+  label).
+- **Deprecated entities**: include them, exclude them, or find only them.
 
-![The Advanced search page for "dog": filters by entity type, property and values on the left, results on the right](screenshots/search-results.png)
+![The Advanced search page for "dog": filters by entity type, property, values and deprecation on the left, results on the right](screenshots/search-results.png)
 
-A search from the Advanced search page uses its filters; a search from any other page uses none. To filter those
+You can also leave the search box empty: choose entity types, or leave out deprecated entities or ask for only those,
+and press **Search** to list every such entity by name. The filters by property and sub-property then have no text to
+apply to, and the page says so if you set any.
+
+A search from the Advanced search page uses its filters; a search from any other page doesn't. To filter those
 too, set the filters and press **Apply selected filters to all searches**, in the **Saved filters** row under them. The
 search box then shows **Filtered**; it opens the Advanced search page with the saved filters checked, as **Advanced
 search** does. There the row says whether the filters checked are the saved ones, and lets you **Show** the saved

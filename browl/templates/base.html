@@ -63,6 +63,10 @@
                  hx-swap="innerHTML" hx-sync="this:replace">
           <kbd class="search-key" aria-hidden="true">/</kbd>
         </span>
+        {# The filters of a search from here, which saved ones replace (`static/search.js`). The search page has its own. #}
+        {% block search_defaults %}{% for name, value in frame.search_defaults %}
+        <input type="hidden" class="bar-filter" name="{{ name }}" value="{{ value }}" form="site-search">
+        {% endfor %}{% endblock %}
         <ul id="site-search-list" class="option-list" role="listbox" aria-label="Suggestions" hidden></ul>
         <span id="site-search-status" class="visually-hidden" role="status"></span>
         {# While the box searches with filters saved on the search page (P-43; `static/search.js`), which adds them to
@@ -75,7 +79,7 @@
           cx="7" cy="12" r="1.8"/></svg>Filtered</a>
         {# The full results page, with its filters, without having to search first; with JS, with the saved filters
            checked. #}
-        <a class="search-page-link" href="{{ frame.search }}">Advanced search</a>
+        <a class="search-page-link" href="{{ frame.advanced_search }}">Advanced search</a>
       </form>
       {# A menu on narrow screens; on wide ones the stylesheet shows its links in the bar, and hides its button. #}
       <details class="site-menu">

@@ -192,6 +192,15 @@
       ],
       "indexes": [
         {
+          "name": "entity_deprecated_curie",
+          "def": "CREATE INDEX entity_deprecated_curie ON entity (type, curie) WHERE deprecated = 1",
+          "table": "entity",
+          "columns": [
+            "type",
+            "curie"
+          ]
+        },
+        {
           "name": "entity_type_curie",
           "def": "CREATE INDEX entity_type_curie ON entity (type, curie)",
           "table": "entity",
@@ -872,6 +881,22 @@
       ],
       "indexes": [
         {
+          "name": "search_value_deprecated",
+          "def": "CREATE INDEX search_value_deprecated ON search_value (type, property, language_rank, word, length, normalized, value, entity, word_start) WHERE deprecated = 1",
+          "table": "search_value",
+          "columns": [
+            "type",
+            "property",
+            "language_rank",
+            "word",
+            "length",
+            "normalized",
+            "value",
+            "entity",
+            "word_start"
+          ]
+        },
+        {
           "name": "sqlite_autoindex_search_value_1",
           "def": "PRIMARY KEY (type, property, language_rank, word, length, normalized, value, deprecated, entity, word_start)",
           "table": "search_value",
@@ -1134,6 +1159,16 @@
       ],
       "indexes": [
         {
+          "name": "search_local_part_deprecated",
+          "def": "CREATE INDEX search_local_part_deprecated ON search_local_part (type, normalized, entity) WHERE deprecated = 1",
+          "table": "search_local_part",
+          "columns": [
+            "type",
+            "normalized",
+            "entity"
+          ]
+        },
+        {
           "name": "sqlite_autoindex_search_local_part_1",
           "def": "PRIMARY KEY (type, normalized, deprecated, entity)",
           "table": "search_local_part",
@@ -1233,10 +1268,22 @@
           "comment": "How many entities of that type have it."
         },
         {
+          "name": "deprecated_entities",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "How many of those are deprecated (entity.deprecated)."
+        },
+        {
           "name": "of_type",
           "type": "INTEGER",
           "nullable": false,
           "comment": "How many entities that type has, for the share."
+        },
+        {
+          "name": "deprecated_of_type",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "How many of those are deprecated."
         }
       ],
       "indexes": [
@@ -1291,7 +1338,7 @@
           ]
         }
       ],
-      "def": "CREATE TABLE common_value (\n    property INTEGER NOT NULL,\n    value TEXT NOT NULL,\n    type TEXT NOT NULL,\n    normalized TEXT NOT NULL,\n    entities INTEGER NOT NULL,\n    of_type INTEGER NOT NULL,\n    PRIMARY KEY (property, value, type)\n) WITHOUT ROWID"
+      "def": "CREATE TABLE common_value (\n    property INTEGER NOT NULL,\n    value TEXT NOT NULL,\n    type TEXT NOT NULL,\n    normalized TEXT NOT NULL,\n    entities INTEGER NOT NULL,\n    deprecated_entities INTEGER NOT NULL,\n    of_type INTEGER NOT NULL,\n    deprecated_of_type INTEGER NOT NULL,\n    PRIMARY KEY (property, value, type)\n) WITHOUT ROWID"
     },
     {
       "name": "edge",

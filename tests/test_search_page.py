@@ -5,7 +5,7 @@ import re
 import urllib.parse
 from collections.abc import Iterator, Sequence
 from dataclasses import replace
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import httpx2
 import pytest
@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from browl import search, search_page
 from browl.derived import NotCurrentError
 from browl.enums import EntityType, SearchMatchedBy
+from browl.pager import page_count
 from browl.rdf import IRI
 from browl.search import MAX_QUERY_CHARS, SearchHit, SearchQuery, SearchResults
 from browl.search_page import (
@@ -42,6 +43,9 @@ SOURCE = f"{EX}source"
 LOOSE = f"{EX}loose"
 """An annotation property that's used but not declared."""
 SEARCH = "/_browl/search"
+ENTAILED = ("sub_property_values", "true")
+"""The parameter that counts values entailed through sub-properties, as the search page's switch submits it."""
+
 MANY = PAGE_SIZE + 5
 """How many classes named "item …" there are: more than a page."""
 LONG = "zebra " + "z" * MAX_MATCH_CHARS
@@ -388,7 +392,9 @@ def test_individual_found(client: TestClient) -> None:
     only = results(client, [("q", "ali"), ("type", "named_individual")]).hits
     assert [(hit.name, hit.types) for hit in only] == [("Alice", "Named individual")]
     form = client.get(SEARCH).text
-    assert re.search(r'<input type="checkbox" name="type" value="named_individual"[^>]*>\s*Named individual', form)
+    assert re.search(
+        r'<input type="checkbox" name="type" value="named_individual"[^>]*>\s*<span>Named individual', form
+    )
 
 
 def test_property_filter(client: TestClient) -> None:
@@ -398,9 +404,14 @@ def test_property_filter(client: TestClient) -> None:
 
 
 def test_entailed_filter(client: TestClient) -> None:
-    """Check that "Direct only" leaves out values entailed through a sub-property (U-10)."""
-    assert [hit.name for hit in results(client, [("q", "oth"), ("property", LABEL)]).hits] == ["other thing"]
-    assert results(client, [("q", "oth"), ("property", LABEL), ("values", "direct")]).hits == []
+    """Check that values entailed through a sub-property are found only with `sub_property_values=true` (U-10).
+
+    An older link's `values=direct` still means the same.
+    """
+    params = [("q", "oth"), ("property", LABEL)]
+    assert [hit.name for hit in results(client, [*params, ENTAILED]).hits] == ["other thing"]
+    assert results(client, params).hits == []
+    assert results(client, [*params, ("values", "direct")]).hits == []
 
 
 def test_property_choices(client: TestClient) -> None:
@@ -473,15 +484,16 @@ class Checked(html.parser.HTMLParser):
 def test_filters_shown_checked(client: TestClient) -> None:
     """Check that the form shows the filters the URL asks for, each once, and labels name properties as it should."""
     params = [("q", "a"), ("type", "class"), ("type", "object_property"), ("type", "class")]
-    params += [("property", SYNONYM), ("property", LABEL), ("values", "direct")]
+    params += [("property", SYNONYM), ("property", LABEL)]
     text = fetch(client, params).text
     assert Checked(text).checked == [
         ("type", "class"),
         ("type", "object_property"),
         ("property", LABEL),
         ("property", SYNONYM),
-        ("values", "direct"),
+        ("deprecated", "any"),
     ]
+    assert ENTAILED in Checked(fetch(client, [*params, ENTAILED]).text).checked
     assert "<bdi>has exact synonym</bdi>" in text  # the synonym property's display name
     assert "<bdi>rdfs:label</bdi>" in text  # undeclared: as set
 
@@ -511,19 +523,19 @@ def test_property_labelled_as_set() -> None:
 
 def test_paging(client: TestClient) -> None:
     """Check that the results page pages through the hits, keeping the query and filters in its links."""
-    first = results(client, [("q", "item"), ("type", "class"), ("values", "direct")])
+    first = results(client, [("q", "item"), ("type", "class"), ENTAILED])
     assert len(first.hits) == PAGE_SIZE
     links = dict(first.links)
     assert "Previous page" not in links
     params = urllib.parse.parse_qsl(urllib.parse.urlsplit(links["Next page"]).query)
-    assert params == [("q", "item"), ("type", "class"), ("values", "direct"), ("page", "2")]
+    assert params == [("q", "item"), ("type", "class"), ENTAILED, ("page", "2")]
     response = fetch(client, params)
     assert re.search(rf"Showing {PAGE_SIZE + 1}–{MANY} of\s+{MANY}<", response.text)
     second = Hits(response.text)
     assert [hit.name for hit in second.hits] == [f"item {n:03}" for n in range(PAGE_SIZE, MANY)]
     assert "Next page" not in dict(second.links)
     previous = urllib.parse.parse_qsl(urllib.parse.urlsplit(dict(second.links)["Previous page"]).query)
-    assert previous == [("q", "item"), ("type", "class"), ("values", "direct")]
+    assert previous == [("q", "item"), ("type", "class"), ENTAILED]
 
 
 @pytest.mark.parametrize(
@@ -654,13 +666,18 @@ def test_only_results_page_counts(
     "params",
     [
         [("q", "a"), ("q", "b")],
-        [("q", "a"), ("values", "all"), ("values", "all")],
+        [("q", "a"), ENTAILED, ENTAILED],
         [("q", "a"), ("page", "2"), ("page", "2")],
         [("q", "a"), ("suggest", "1"), ("suggest", "1")],
         [("q", "a"), ("type", "individual")],
         [("q", "a"), ("property", f"{EX}notAName")],
         [("q", "a"), ("property", "http://www.w3.org/2004/02/skos/core#prefLabel")],  # a default, but without values
-        [("q", "a"), ("values", "some")],
+        [("q", "a"), ("sub_property_values", "yes")],
+        [("q", "a"), ("deprecated", "yes")],
+        [("q", "a"), ("deprecated", "any"), ("deprecated", "any")],
+        [("type", "class"), ("page", "99")],  # past a list's last page
+        [("type", "ontology"), ("page", "2")],
+        [("type", "class"), ("page", str(2**63))],
         [("q", "a"), ("page", "0")],
         [("q", "a"), ("page", "01")],
         [("q", "a"), ("page", "-5")],
@@ -775,7 +792,7 @@ def test_common_value_note(monkeypatch: pytest.MonkeyPatch) -> None:
     assert response.status_code == 200
     notes = re.findall(r'<ul class="common-values">(.*?)</ul>', response.text, re.DOTALL)
     assert [" ".join(re.sub("<[^>]+>", "", note).split()) for note in notes] == [
-        f"GC_ID:1 ({XREF}) is on 15 classes (75%): too many to list."  # undeclared, so labelled by IRI
+        f"GC_ID:1 ({XREF}) is on 15 classes (75%): too common to list."  # undeclared, so labelled by IRI
     ]
     assert [hit.term or hit.name for hit in Hits(response.text).hits] == ["GC_ID:2"]
     assert "common-values" not in default.text
@@ -794,7 +811,7 @@ def test_super_property_choice() -> None:
     names: dict[str, tuple[str | None, str | None]] = {mapping: ("mapping term", None), acronym: ("acronym", None)}
     stage = derived_stage(entities, names=names, annotation_values=values, sub_properties=[(acronym, mapping)])
     with loaded(make_app(), stage) as client:
-        text = client.get(SEARCH, params=[("q", "ht"), ("property", mapping)]).text
+        text = client.get(SEARCH, params=[("q", "ht"), ("property", mapping), ENTAILED]).text
     assert re.search(r"<bdi>mapping term</bdi>\s*<small class=\"note\">\(0, and 1 in sub-properties\)</small>", text)
     assert re.search(rf'value="{re.escape(mapping)}" form="site-search" checked', text)
     assert [hit.property for hit in Hits(text).hits] == ["acronym"]
@@ -1080,3 +1097,186 @@ def test_deprecated_struck_through(app: FastAPI) -> None:
             '<bdi class="hit-name"><s>heart muscle</s><span class="visually-hidden"> (deprecated)</span></bdi>' in text
         )
     assert "(deprecated)" not in plain
+
+
+API = "/_browl/api/v1"
+OLD = [ex("myoblast"), ex("hasPart"), ex("pun"), ex("item3")]
+"""The deprecated entities of `filtered`: classes, a property, and a class that's a property too."""
+
+
+@pytest.fixture
+def filtered(app: FastAPI) -> Iterator[TestClient]:
+    """Yield a client for `search_stage` with `OLD` deprecated."""
+    with loaded(app, search_stage(deprecated=OLD)) as test_client:
+        yield test_client
+
+
+def plain(hits: Sequence[Hit]) -> list[str]:
+    """Return hits' names without the text equivalent of a deprecated one's strikethrough."""
+    return [hit.name.removesuffix(" (deprecated)") for hit in hits]
+
+
+def test_deprecated_filter(filtered: TestClient) -> None:
+    """Check that the page, and its suggestions, keep only the entities the deprecation filter allows (U-57)."""
+    names = {
+        value: plain(results(filtered, [("q", "myo"), ("deprecated", value)]).hits)
+        for value in ("any", "false", "true")
+    }
+    assert names == {"any": ["Myoblast", "heart muscle"], "false": ["heart muscle"], "true": ["Myoblast"]}
+    for value, expected in names.items():
+        response = filtered.get(SEARCH, params={"q": "myo", "suggest": "1", "deprecated": value})
+        suggestions = Hits(response.text)
+        assert plain(suggestions.hits) == expected
+        kept = "" if value == "any" else f"&deprecated={value}"
+        assert suggestions.links[-1] == ("All results…", f"{SEARCH}?q=myo{kept}")
+
+
+def test_deprecated_filter_shown_checked(client: TestClient) -> None:
+    """Check that the form shows the deprecation filter the URL asks for."""
+    for value in ("true", "false"):
+        assert ("deprecated", value) in Checked(fetch(client, [("q", "a"), ("deprecated", value)]).text).checked
+
+
+def api_names(client: TestClient, **params: Any) -> tuple[list[str], int]:
+    """Return the names and total of the JSON API's list of entities, whole."""
+    page = client.get(f"{API}/entities", params={"page_size": 1000, **params}).json()
+    return [each["name"] for each in page["items"]], page["total"]
+
+
+def test_blank_lists_as_the_api_does(filtered: TestClient) -> None:
+    """Check that filters without text list the entities `api/v1/entities` lists with them, by name, to the end."""
+    cases: list[tuple[list[tuple[str, str]], dict[str, Any]]] = [
+        ([("deprecated", "true")], {"deprecated": True}),
+        ([("type", "class")], {"type": "class"}),
+        ([("type", "class"), ("deprecated", "false")], {"type": "class", "deprecated": False}),
+        ([("type", "class"), ("type", "object_property")], {"type": ["class", "object-property"]}),
+    ]
+    for params, asked in cases:
+        expected, total = api_names(filtered, **asked)
+        found: list[str] = []
+        for page in range(1, page_count(total, PAGE_SIZE) + 1):
+            text = fetch(filtered, [*params, *([("page", str(page))] if page > 1 else [])]).text
+            shown = plain(Hits(text).hits)
+            assert f"Showing {len(found) + 1}–{len(found) + len(shown)} of\n        {total}</p>" in text
+            found += shown
+        assert found == expected
+
+
+def test_blank_list_rows(filtered: TestClient) -> None:
+    """Check a listed entity's row: its name, unmarked, its id, and those of its types the filter allows."""
+    text = fetch(filtered, [("deprecated", "true"), ("type", "class")]).text
+    listed = Hits(text)
+    assert listed.marks == []
+    assert listed.hits[-1] == Hit(None, "punned (deprecated)", "Class", "/pun", ex("pun"))
+    every = results(filtered, [("deprecated", "true")])
+    assert every.hits[-1] == Hit(None, "punned (deprecated)", "Class, Annotation property", "/pun", ex("pun"))
+    assert '<th scope="col">Property</th>' not in text
+
+
+@pytest.mark.parametrize("text", ["", "  ", "\u0301"], ids=["empty", "spaces", "accent alone"])
+def test_blank_text_lists(filtered: TestClient, text: str) -> None:
+    """Check that text that's blank once normalized lists as no text does."""
+    assert len(results(filtered, [("q", text), ("deprecated", "true")]).hits) == len(OLD)
+
+
+def test_blank_list_reads_no_search(app: FastAPI, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check that a list doesn't search, and that the autocomplete lists nothing for blank text, filters or not."""
+
+    async def fail(*args: object) -> None:
+        raise AssertionError("searched")
+
+    monkeypatch.setattr(app.state.search, "search", fail)
+    assert results(client, [("type", "class")]).hits
+    blank = client.get(SEARCH, params={"q": "", "suggest": "1", "type": "class", "deprecated": "true"})
+    assert blank.text.strip() == ""
+
+
+NOT_APPLIED = "The filters by property and sub-property aren't applied"
+
+
+@pytest.mark.parametrize("unused", [[("property", LABEL), ENTAILED], []], ids=["property", "direct"])
+def test_unused_filters_noted(client: TestClient, unused: list[tuple[str, str]]) -> None:
+    """Check that a list says that property and value filters aren't applied; a search applies them, so doesn't."""
+    kept = [("type", "class"), *unused]
+    noted = fetch(client, kept).text
+    assert NOT_APPLIED in noted
+    assert Hits(noted).hits == results(client, [("type", "class")]).hits
+    assert NOT_APPLIED not in fetch(client, [("q", "myo"), *kept]).text
+    assert NOT_APPLIED not in fetch(client, [("type", "class"), ENTAILED]).text
+    alone = fetch(client, unused).text  # neither filters entities, so the page shows only its form
+    assert "Type what to search for" in alone
+    assert NOT_APPLIED not in alone
+
+
+def test_blank_list_empty(client: TestClient) -> None:
+    """Check that a list with no entities says so."""
+    text = fetch(client, [("deprecated", "true")]).text
+    assert "No entities." in text
+    assert "No matches." not in text
+
+
+@pytest.mark.parametrize("classes", [0, PAGE_SIZE - 1, PAGE_SIZE, PAGE_SIZE + 1])
+def test_ontology_listed_first(classes: int) -> None:
+    """Check that the ontology comes first in a list when its type is chosen, and that no entity is lost for it."""
+    entities = [(ex(f"c{n:02}"), EntityType.CLASS) for n in range(classes)]
+    params = [("type", "ontology"), ("type", "class")]
+    with loaded(make_app(), derived_stage(entities, ex("onto"), "Onto")) as client:
+        texts = [fetch(client, params).text]
+        second = fetch(client, [*params, ("page", "2")])
+        if classes > PAGE_SIZE:
+            texts.append(second.text)
+        else:  # the ontology, listed beside the first page's, makes no second page
+            assert second.status_code == 404
+            assert "Next page" not in dict(Hits(texts[0]).links)
+        alone = results(client, [("type", "ontology")]).hits
+        current = results(client, [("type", "ontology"), ("deprecated", "false")]).hits
+        deprecated = results(client, [("type", "ontology"), ("deprecated", "true")]).hits
+        unasked = fetch(client, [("deprecated", "false")]).text
+    pages = [[hit.id for hit in Hits(text).hits] for text in texts]
+    assert [iri for page in pages for iri in page] == [ex("onto"), *(iri for iri, _ in entities)]
+    start = 1
+    for text, page in zip(texts, pages, strict=True):
+        assert re.search(rf"Showing {start}–{start + len(page) - 1} of\s+{classes + 1}<", text)
+        start += len(page)
+    assert [hit.types for hit in alone] == ["Ontology"]
+    assert (current, deprecated) == (alone, [])
+    assert "Ontology</td>" not in unasked
+
+
+def test_list_paged_past_search_limit(app: FastAPI) -> None:
+    """Check that a list pages to its end, past the last page of a search (`LAST_PAGE`)."""
+    entities = [(ex(f"c{n:04}"), EntityType.CLASS) for n in range(LAST_PAGE * PAGE_SIZE + 1)]
+    with loaded(app, derived_stage(entities)) as client:
+        last = results(client, [("type", "class"), ("page", str(LAST_PAGE + 1))])
+    assert [hit.id for hit in last.hits] == [entities[-1][0]]
+
+
+def test_deprecated_empty(filtered: TestClient) -> None:
+    """Check that an empty `deprecated=` filters nothing."""
+    listed = [("type", "class")]
+    assert results(filtered, [*listed, ("deprecated", "")]).hits == results(filtered, listed).hits != []
+
+
+def test_ontology_also_a_class() -> None:
+    """Check that an ontology whose IRI is a class too is listed once if both types are chosen."""
+    with loaded(make_app(), derived_stage([(ex("onto"), EntityType.CLASS)], ex("onto"), "Onto")) as client:
+        both = results(client, [("type", "ontology"), ("type", "class")]).hits
+        ontology = results(client, [("type", "ontology")]).hits
+    assert [(hit.id, hit.types) for hit in both] == [(ex("onto"), "Ontology, Class")]
+    assert [hit.types for hit in ontology] == ["Ontology"]
+
+
+def test_datatypes_not_listed(app: FastAPI) -> None:
+    """Check that a list leaves out datatypes, which have no page, as search does."""
+    stage = derived_stage([(ex("a"), EntityType.CLASS)], datatypes=[ex("size")])
+    with loaded(app, stage) as client:
+        assert [hit.id for hit in results(client, [("deprecated", "false")]).hits] == [ex("a")]
+
+
+def test_blank_list_paged_with_filters(client: TestClient) -> None:
+    """Check that a list's pager keeps its filters, and that page 1 has one URL."""
+    listed = [("type", "class"), ENTAILED, ("deprecated", "false")]
+    links = dict(results(client, listed).links)
+    assert links["Next page"] == f"{SEARCH}?type=class&sub_property_values=true&deprecated=false&page=2"
+    first = fetch(client, [*listed, ("page", "1")], follow_redirects=False)
+    assert (first.status_code, first.headers["location"]) == (301, links["Next page"].removesuffix("&page=2"))

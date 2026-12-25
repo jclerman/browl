@@ -65,7 +65,7 @@ TREE_LINKS = [
 ]
 ADMIN_LINK = ("/_browl/admin/upload", "Admin")
 """The menu's last link for an admin; the tests' app has authentication off, so everyone is one."""
-ADVANCED = ("/_browl/search", "Advanced search")
+ADVANCED = ("/_browl/search?sub_property_values=true", "Advanced search")
 SEARCH_LINKS = [("/_browl/search", "Filtered"), ADVANCED]
 """The links beside the search box: "Filtered", hidden until the script shows it, then "Advanced search"."""
 SIGN_IN = ("/_browl/admin/sign-in", "Sign in")

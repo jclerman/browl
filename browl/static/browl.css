@@ -585,12 +585,14 @@ code {
   align-items: center;
 }
 
-/* A segmented control: the theme switch, three small icons in a pill, the chosen one raised on the card's surface, and
-   a tree page's scale for its bars (below), whose options are words, chosen by their radios.
-   Each is a radio, hidden but for its icon; its label takes the focus ring. Shown once `static/theme.js` has marked
-   `<html>` (`data-js`), before the page is first drawn, so it doesn't shift the bar as it appears; its negative margin
-   keeps it within the sign-in link's line, so the bar is as tall as without it. The chosen icon follows `data-theme`,
-   set with the theme, rather than its radio, which is checked only once the switch is parsed. */
+/* A segmented control: small options in a pill, the chosen one raised on the card's surface. Each is a hidden radio,
+   whose label shows an icon or a word, and takes the focus ring. It's shown once `static/theme.js` has marked `<html>`
+   (`data-js`), before the page is first drawn, as most need a script; the search page's doesn't, so is always shown.
+   - The theme switch, of icons, in the bar: its negative margin keeps it within the sign-in link's line, so the bar is
+     as tall as without it. The chosen icon follows `data-theme`, set with the theme, rather than its radio, which is
+     checked only once the switch is parsed.
+   - Those of words (`.segmented-words`), whose chosen one follows its radio: a tree page's scale for its bars, and the
+     search page's filter by deprecation. */
 .segmented {
   display: none;
   margin: calc(-1 * var(--hairline)) 0;
@@ -604,7 +606,13 @@ code {
   display: inline-flex;
 }
 
+.search-filters .segmented {
+  display: inline-flex;
+  background: var(--bg); /* so that the chosen one, on the card's surface, stands out in a card */
+}
+
 .segmented label {
+  position: relative; /* holds its hidden radio, which would else lengthen what scrolls */
   display: inline-grid;
   place-items: center;
   width: 1.375rem;
@@ -614,6 +622,17 @@ code {
   cursor: pointer;
 }
 
+.segmented-words label {
+  width: auto;
+  padding: 0 0.6em;
+  font-size: var(--text-xs);
+}
+
+.search-filters .segmented label {
+  height: 1.375rem;
+  font-size: var(--text-sm);
+}
+
 .segmented label:hover {
   color: var(--fg);
 }
@@ -621,7 +640,7 @@ code {
 :root:not([data-theme]) .segmented label:has([value="auto"]),
 :root[data-theme="light"] .segmented label:has([value="light"]),
 :root[data-theme="dark"] .segmented label:has([value="dark"]),
-.segmented.tree-bars-scale label:has(:checked) {
+.segmented-words label:has(:checked) {
   background: var(--surface);
   box-shadow: 0 0 0 1px var(--card-ring), var(--card-shadow);
   color: var(--accent);
@@ -637,7 +656,7 @@ code {
   :root:not([data-theme]) .segmented label:has([value="auto"]),
   :root[data-theme="light"] .segmented label:has([value="light"]),
   :root[data-theme="dark"] .segmented label:has([value="dark"]),
-  .segmented.tree-bars-scale label:has(:checked) {
+  .segmented-words label:has(:checked) {
     background: Highlight;
     color: HighlightText;
     forced-color-adjust: none;
@@ -2812,12 +2831,6 @@ a.pager-arrow:focus-visible,
   content: "";
 }
 
-.tree-bars-scale label {
-  width: auto;
-  padding: 0 0.6em;
-  font-size: var(--text-xs);
-}
-
 #tree-bars-note > .note {
   margin: var(--hairline) 0 0;
   font-size: var(--text-sm);
@@ -3557,28 +3570,43 @@ a.pager-arrow:focus-visible,
   max-width: 60rem;
 }
 
-/* The filters' groups, cards, side by side as they fit, the flexbox's gap between them. Before the layout beside the
-   results, below, which makes them blocks. */
+/* No gap over it but the heading's, so that the filters fit in more windows. */
+#filters-heading {
+  margin-top: 0;
+}
+
+/* The filters' groups, cards: the types and the properties fill a row each, and the small ones share one, if each is
+   at least 13rem wide in it, as the choices by deprecation need. */
 .search-filters {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(13rem, (100% - var(--sp-4)) / 2)), 1fr));
   gap: var(--sp-4);
 }
 
-/* Each grows to fill its row, so stacked ones, as on a phone, share one width. */
 .search-filters > fieldset {
-  flex-grow: 1;
+  min-width: 0;
   margin: 0;
 }
 
-.search-filters label,
-.search-settings label {
-  display: block;
+.search-filters > :nth-child(-n + 2) {
+  grid-column: 1 / -1;
+}
+
+/* Under the title, a float: a grid or flexbox would otherwise be squeezed in beside it. */
+.search-filters > fieldset > legend ~ * {
+  clear: both;
+}
+
+/* The types in two columns, in line with the properties' (`.property-choices`). */
+.type-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-4);
 }
 
 /* Under the filters, as their last card; the search page's settings kept in the browser (`static/search.js`). */
 .search-settings {
-  margin: var(--sp-4) 0 0;
+  margin: var(--sp-3) 0 0;
 }
 
 /* Under the filters' cards, outside them: what's saved, and the buttons that would change it, on one line as they
@@ -3679,8 +3707,11 @@ a.pager-arrow:focus-visible,
       margin: 0;
     }
 
+    /* Each holds its own hidden text (`.visually-hidden`), which is absolutely positioned, so that what's scrolled out
+       of view doesn't make the page scroll too. */
     .search-form,
     .results-body {
+      position: relative;
       align-self: stretch;
       min-height: 0;
       padding-bottom: var(--sp-4);
@@ -3692,18 +3723,6 @@ a.pager-arrow:focus-visible,
       top: 0;
       background: var(--layer);
     }
-
-    /* Stacked, full width; as blocks, since a column flexbox that wraps sizes the multi-column properties box too
-       tall. */
-    .search-filters {
-      display: block;
-    }
-
-    .search-filters > fieldset {
-      box-sizing: border-box;
-      width: 100%;
-      margin: 0 0 var(--sp-4);
-    }
   }
 }
 
@@ -3712,6 +3731,10 @@ a.pager-arrow:focus-visible,
   margin: 0 0 var(--sp-2);
   padding: 0;
   border: none;
+}
+
+.search-filters .property-group:last-child {
+  margin-bottom: 0;
 }
 
 .property-group > legend {
@@ -3735,14 +3758,14 @@ a.pager-arrow:focus-visible,
 }
 
 /* Each choice's text wraps beside its checkbox, a long name breaking anywhere rather than under the box. */
-.search-filters .property-choices label {
+.search-filters label:not(.switch, .segmented label) {
   display: flex;
   gap: 0.3em;
   align-items: baseline;
   break-inside: avoid;
 }
 
-.property-choices label > span {
+.search-filters label > span {
   min-width: 0;
   overflow-wrap: anywhere;
 }

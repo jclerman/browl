@@ -94,7 +94,9 @@ erDiagram
   TEXT type PK
   TEXT normalized
   INTEGER entities
+  INTEGER deprecated_entities
   INTEGER of_type
+  INTEGER deprecated_of_type
 }
 "search_lane" {
   TEXT type PK

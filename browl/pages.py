@@ -34,6 +34,7 @@ from browl.jobs import JobState
 from browl.owl import manchester_lines
 from browl.search import MAX_QUERY_CHARS
 from browl.static import static_url
+from browl.tabs import with_query
 from browl.urls import FALLBACK_PATH
 
 logger = logging.getLogger(__name__)
@@ -133,6 +134,16 @@ SEARCH_PATH = "search"
 
 SUGGEST_PARAM = "suggest"
 """The query parameter that asks for the autocomplete fragment, as `suggest=1`, rather than the search page."""
+
+SUB_PROPERTY_VALUES_PARAM = "sub_property_values"
+"""The query parameter that, as `sub_property_values=true`, has a search count values entailed through sub-properties.
+
+Without it only direct values count, as the search page's switch submits nothing when it's off."""
+
+SEARCH_DEFAULTS = ((SUB_PROPERTY_VALUES_PARAM, "true"),)
+"""The filters of a search from any page but the search page, and those that page opens with: (parameter, value) pairs.
+
+Filters saved in the browser replace them (`static/search.js`)."""
 
 LOAD_PROGRESS_PATH = "load-progress"
 """The path under the reserved prefix of the "loading" page's progress (`load_progress`), which the gate passes."""
@@ -421,6 +432,8 @@ def frame_context(request: Request) -> dict[str, object]:
             "browse": browse,
             "current_browse": next((label for _, label, is_current in links if is_current), None),
             "search": href(request, f"{reserved}/{SEARCH_PATH}"),
+            "search_defaults": SEARCH_DEFAULTS,
+            "advanced_search": href(request, with_query(f"{reserved}/{SEARCH_PATH}", SEARCH_DEFAULTS)),
             "suggest": href(request, f"{reserved}/{SEARCH_PATH}?{SUGGEST_PARAM}=1"),
             "max_query_chars": MAX_QUERY_CHARS,
             "role_link": role_link,

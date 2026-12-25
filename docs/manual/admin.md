@@ -165,7 +165,8 @@ every model, at `/_browl/api/v1/docs`, which anyone may open. An entity is named
 `total`, `total_exact` and `items`. Usage (`/_browl/api/v1/entity/usage?iri=…`) is paged by subject: each item is one
 subject's axioms that use the entity, with how many usages it has. Search (`/_browl/api/v1/search?q=…`) finds only exact
 matches unless asked for `match=all`, and says which property each result matched through, or that it matched by its
-CURIE or IRI (`matched_by`).
+CURIE or IRI (`matched_by`). `deprecated=false` leaves out the deprecated entities, and `deprecated=true` finds only those.
+A parameter that search doesn't have, such as a misspelled one, is refused with a 400.
 
 To search only some properties, give each one's IRI as `property=`. `/_browl/api/v1/search/properties` lists those you
 can use with the ontology being served: the same ones as the Advanced search page offers, with how many values each has
@@ -175,7 +176,8 @@ also list the ontology's annotation properties that have no text on any entity. 
 but search finds no values of them, only an entity whose CURIE or IRI you search for. They may still be used: their
 values may be IRIs or dates, or be on axioms.
 
-To list entities rather than search for the best matches, use `/_browl/api/v1/entities`, or the route for one type:
+To list entities rather than search for the best matches, or without any text to search for, use
+`/_browl/api/v1/entities`, or the route for one type:
 `classes`, `object-properties`, `data-properties`, `annotation-properties`, `datatypes` or `individuals`. They're in
 name order, up to 1,000 to a page (`page_size`, 100 if left out), and `total` is always the exact number in the whole
 list. All of these are optional:

@@ -12,10 +12,10 @@
   const SHORTCUT = { key: "browl.slashShortcut", control: "slash-shortcut" };
   // Filters saved on the search page, which searches from other pages use (DESIGN.md §2.9, Search), stored as
   // `{ load, filters }`: the served ontology's load they were saved under (the form's `data-load`), and [name, value]
-  // pairs as the form submits them, defaults left out.
+  // pairs as the form submits them, but for `deprecated=any`, which filters nothing.
   const FILTERS = {
-    key: "browl.searchFilters",
-    names: ["type", "property", "values"],
+    key: "browl.savedSearchFilters",
+    names: ["type", "property", "sub_property_values", "deprecated"],
     indicator: "site-search-filtered", // "Filtered", in the bar
     links: ".search-page-link, .search-filtered", // to the search page, with them checked
     row: ".saved-filters",
@@ -32,6 +32,8 @@
     refused: "Not saved: this browser doesn't let the site keep them.",
     unknownLoad: "Not saved: reload the page and try again.",
   };
+  // The filters used if none are saved, as [name, value] pairs: those of the server's link to the search page.
+  const DEFAULTS = [...new URL(document.querySelector(".search-page-link").href).searchParams];
   // Its first label is the template's.
   const SAVE_AS = { first: document.getElementById(FILTERS.save)?.textContent, update: "Update" };
   // What the row's last save or clear did, if the note must say so: said until the row's buttons are used again, a
@@ -120,10 +122,11 @@
   // The served ontology's load, as the page shows it; NaN if the page doesn't say.
   const pageLoad = () => Number(document.getElementById(FORM)?.dataset.load ?? NaN);
 
-  // The saved filters, if valid and saved under the page's load. Filters saved under another load may name properties
-  // this ontology lacks, which would make every search "not found", so they're ignored. They aren't removed: a page
-  // still open on an older load mustn't delete filters just saved under a newer one, and a load's time isn't
-  // guaranteed to grow (the clock may be set back). Saving again replaces them.
+  // The saved filters, if valid and saved under the page's load, else null. None at all is a choice too: the search
+  // page's, with its switch for sub-properties' values off. Filters saved under another load may name properties this
+  // ontology lacks, which would make every search "not found", so they're ignored. They aren't removed: a page still
+  // open on an older load mustn't delete filters just saved under a newer one, and a load's time isn't guaranteed to
+  // grow (the clock may be set back). Saving again replaces them.
   function savedFilters() {
     const saved = setting(FILTERS.key, null);
     const valid =
@@ -132,43 +135,45 @@
       Number.isSafeInteger(saved.load) &&
       Array.isArray(saved.filters) &&
       saved.filters.every(isPair);
-    return valid && saved.load === pageLoad() ? saved.filters : [];
+    return valid && saved.load === pageLoad() ? saved.filters : null;
   }
 
-  // The search page's filters, as checked: those the form would submit, but `values=all`, the default. Not the saved
-  // filters' hidden fields, which carry `form=` too.
+  // The search page's filters, as the form would submit them, but for `deprecated=any`.
   const pageFilters = () =>
-    [...document.querySelectorAll(`input[form="${FORM}"][name]:checked:not(.saved-filter)`)]
+    [...document.querySelectorAll(`input[form="${FORM}"][name]:checked`)]
       .map((input) => [input.name, input.value])
-      .filter((pair) => isPair(pair) && !(pair[0] === "values" && pair[1] === "all"));
+      .filter((pair) => isPair(pair) && pair.join() !== "deprecated,any");
 
   // Filters as a key, so two sets compare equal whatever their order.
   const asKey = (filters) => JSON.stringify(filters.map((pair) => pair.join("\n")).sort());
 
-  // Show the saved filters. Except on the search page, which uses its own, they become the bar's form's hidden fields,
-  // which the suggestions include (`hx-include`) and the form submits, and "Filtered" shows. On every page, the links
-  // to the search page carry them. On the search page, the settings group says what saving would do.
+  const searchUrl = (path, filters) => (filters.length ? `${path}?${new URLSearchParams(filters)}` : path);
+
+  // Show the saved filters. Except on the search page, which uses its own, they replace the defaults as the bar's
+  // form's hidden fields, which the suggestions include (`hx-include`) and the form submits, and "Filtered" shows. On
+  // every page, the links to the search page carry them. On the search page, the settings group says what saving would
+  // do.
   function applyFilters() {
     const form = document.getElementById(FORM);
     if (!form) {
       return;
     }
-    for (const field of form.querySelectorAll(".saved-filter")) {
+    for (const field of form.querySelectorAll(".bar-filter")) {
       field.remove();
     }
     const saved = savedFilters();
-    const own = document.querySelector(`input[form="${FORM}"][name]:not(.saved-filter)`) !== null;
-    const applied = own ? [] : saved;
-    for (const [name, value] of applied) {
+    const own = document.querySelector(`input[form="${FORM}"][name]:not(.bar-filter)`) !== null;
+    const used = saved ?? DEFAULTS;
+    for (const [name, value] of own ? [] : used) {
       const field = document.createElement("input");
-      Object.assign(field, { type: "hidden", name, value, className: "saved-filter" });
+      Object.assign(field, { type: "hidden", name, value, className: "bar-filter" });
       field.setAttribute("form", FORM); // for `hx-include`
       form.append(field);
     }
-    document.getElementById(FILTERS.indicator).hidden = !applied.length;
+    document.getElementById(FILTERS.indicator).hidden = own || saved === null;
     const path = form.getAttribute("action");
     for (const link of document.querySelectorAll(FILTERS.links)) {
-      link.href = saved.length ? `${path}?${new URLSearchParams(saved)}` : path;
+      link.href = searchUrl(path, used);
     }
     showSaving(saved, path);
   }
@@ -181,30 +186,31 @@
       return;
     }
     const checked = pageFilters();
-    const same = saved.length > 0 && asKey(saved) === asKey(checked);
+    const same = saved !== null && asKey(saved) === asKey(checked);
+    const unfiltered = asKey(checked) === asKey(DEFAULTS);
     save.hidden = same;
-    save.disabled = !checked.length;
-    if (checked.length) {
-      save.removeAttribute("title");
+    save.disabled = unfiltered;
+    if (unfiltered) {
+      save.title = "Choose a filter first";
     } else {
-      save.title = "Check a filter first";
+      save.removeAttribute("title");
     }
-    save.textContent = saved.length ? SAVE_AS.update : SAVE_AS.first;
-    document.getElementById(FILTERS.clear).hidden = !saved.length;
+    save.textContent = saved === null ? SAVE_AS.first : SAVE_AS.update;
+    document.getElementById(FILTERS.clear).hidden = saved === null;
     const show = document.getElementById(FILTERS.show);
-    show.hidden = !saved.length || same;
+    show.hidden = saved === null || same;
     const query = new URLSearchParams(window.location.search).get("q");
-    show.href = `${path}?${new URLSearchParams([...(query ? [["q", query]] : []), ...saved])}`;
+    show.href = searchUrl(path, [...(query ? [["q", query]] : []), ...(saved ?? [])]);
     // Written only if changed, as it's a live region.
     const note = document.getElementById(FILTERS.note);
-    const text = said ?? (same ? SAID.same : saved.length ? SAID.differ : SAID.none);
+    const text = said ?? (same ? SAID.same : saved === null ? SAID.none : SAID.differ);
     if (note.textContent !== text) {
       note.textContent = text;
     }
   }
 
-  // Saving none isn't offered: the button is disabled. Without the page's load, filters couldn't be tied to it, so they
-  // aren't saved.
+  // Saving the defaults isn't offered: the button is disabled. Without the page's load, filters couldn't be tied to it,
+  // so they aren't saved.
   function saveFilters() {
     said = undefined;
     const load = pageLoad();

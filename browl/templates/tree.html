@@ -25,7 +25,7 @@
         <legend>Bars</legend>
         {% if "descendants" in chips %}{{ chip("descendants", "Descendants") }}{% endif %}
         {% if "usages" in chips %}{{ chip("usages", "Usages", described_by="tree-bars-note") }}{% endif %}
-        <fieldset class="segmented tree-bars-scale">
+        <fieldset class="segmented segmented-words tree-bars-scale">
           <legend class="visually-hidden">Bars' scale</legend>
           <label title="Linear scale: bars in proportion to the counts"><input type="radio" name="tree-bars-scale"
             value="linear" class="visually-hidden" autocomplete="off" checked>Linear</label>

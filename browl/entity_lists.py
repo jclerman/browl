@@ -1,4 +1,6 @@
-"""Lists of the ontology's entities by type (P-60, DESIGN.md §2.13, Entity lists), as the JSON API pages through them.
+"""Lists of the ontology's entities by type (P-60, DESIGN.md §2.13, Entity lists).
+
+The JSON API pages through them, and so does the Advanced search page, without datatypes (`browl.search_page`).
 
 Every list is a query of `list_index` (`browl.list_index`), and its total is always exact.
 """

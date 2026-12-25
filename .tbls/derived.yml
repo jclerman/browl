@@ -431,7 +431,9 @@ comments:
       type: An entity type it's on (entity.type).
       normalized: The value normalized for search (browl.names.normalize), which a query matches as search_value's keys.
       entities: How many entities of that type have it.
+      deprecated_entities: How many of those are deprecated (entity.deprecated).
       of_type: How many entities that type has, for the share.
+      deprecated_of_type: How many of those are deprecated.
   - table: edge
     tableComment: >-
       The hierarchies' named direct parent-child edges, between equivalence-group representatives, stored in key

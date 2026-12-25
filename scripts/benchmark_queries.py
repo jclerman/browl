@@ -22,6 +22,7 @@ SEED = 266
 LETTERS = "aeiorstnlcd"
 ALPHABET = "abcdefghijklmnopqrstuvwxyz"
 PAGES = 400
+DEFAULTS = "sub_property_values=true"  # as the site's search box sends
 HREF = re.compile(r'href="([^"]+)"')
 
 
@@ -55,7 +56,7 @@ def entity_pages(base: str, rng: random.Random) -> list[str]:
     links: set[str] = set()
     for letter in rng.sample(ALPHABET, 20):
         for page in (1, 2, 3):
-            _, body = fetch(base, f"/_browl/search?q={letter}&page={page}")
+            _, body = fetch(base, f"/_browl/search?q={letter}&{DEFAULTS}&page={page}")
             for href in map(html.unescape, HREF.findall(body)):
                 if href.startswith("/") and not href.startswith("/_browl") and "?" not in href:
                     links.add(href)
@@ -67,10 +68,11 @@ def main(base: str, out: Path | None) -> None:
     rng = random.Random(SEED)
     two = ["".join(pair) for pair in itertools.product(LETTERS, repeat=2)]
     three = ["".join(rng.choice(ALPHABET) for _ in range(3)) for _ in range(300)]
-    fetch(base, "/_browl/search?suggest=1&q=aa")  # starts the app's connections, so the first query isn't charged
+    # Starts the app's connections, so the first query isn't charged.
+    fetch(base, f"/_browl/search?suggest=1&q=aa&{DEFAULTS}")
     results = {
-        "autocomplete": summary([fetch(base, f"/_browl/search?suggest=1&q={q}")[0] for q in two + three]),
-        "advanced_search": summary([fetch(base, f"/_browl/search?q={q}")[0] for q in two]),
+        "autocomplete": summary([fetch(base, f"/_browl/search?suggest=1&q={q}&{DEFAULTS}")[0] for q in two + three]),
+        "advanced_search": summary([fetch(base, f"/_browl/search?q={q}&{DEFAULTS}")[0] for q in two]),
         "entity_pages": summary([fetch(base, page)[0] for page in entity_pages(base, rng)]),
     }
     for name, result in results.items():

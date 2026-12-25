@@ -104,7 +104,9 @@ COLUMNS = {
         ("type", "TEXT", 1, 3),
         ("normalized", "TEXT", 1, 0),
         ("entities", "INTEGER", 1, 0),
+        ("deprecated_entities", "INTEGER", 1, 0),
         ("of_type", "INTEGER", 1, 0),
+        ("deprecated_of_type", "INTEGER", 1, 0),
     ],
     "search_lane": [
         ("type", "TEXT", 1, 1),
@@ -161,6 +163,9 @@ INDEXES = {
     "entity_iri_type",
     "entity_path",
     "entity_type_curie",
+    "entity_deprecated_curie",
+    "search_value_deprecated",
+    "search_local_part_deprecated",
     "datatype_iri",
     "member_individual",
     "name_value_entity",
@@ -314,7 +319,12 @@ def test_create_indexes(tmp_path: Path) -> None:
         assert "entity_iri_type" in " ".join(row[-1] for row in plan)
         create_indexes(connection, "entity")  # once only
         create_indexes(connection, "entity.curie")  # an index on a column a later hook fills
-        assert index_names(connection) == {"entity_iri_type", "entity_path", "entity_type_curie"}
+        assert index_names(connection) == {
+            "entity_iri_type",
+            "entity_path",
+            "entity_type_curie",
+            "entity_deprecated_curie",
+        }
         create_indexes(connection, "prefix")  # none
         with pytest.raises(ValueError, match="no table 'entities'"):
             create_indexes(connection, "entities")

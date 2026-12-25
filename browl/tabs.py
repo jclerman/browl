@@ -4,6 +4,7 @@ The first tab's URL is the page's own, without `tab`.
 """
 
 import urllib.parse
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from fastapi import Request
@@ -103,7 +104,7 @@ def choose_tab(tabs: tuple[Tab, ...], query: TabQuery, lenient: bool) -> Tab | N
     raise TabNotFoundError
 
 
-def with_query(url: str, params: list[tuple[str, str]]) -> str:
+def with_query(url: str, params: Sequence[tuple[str, str]]) -> str:
     """Return a URL, which may have a query, with parameters added to its query."""
     if not params:
         return url

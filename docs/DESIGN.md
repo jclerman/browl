@@ -97,10 +97,10 @@ User's. Each one is marked **v1** or **Later**.
 | **U-39** · Where a reasoner ran, inferred parents and axioms are marked as inferred, on entity pages, in the Usage tab and in the trees. | Later |
 | **U-40** · An inferred parent or axiom has a "Why?" link that shows its explanation: the asserted axioms that entail it, in Manchester syntax. | Later |
 | **U-41** · Each class page can list similar classes, ranked by similarity computed from the ontology's structure (graph embeddings of its axioms and hierarchies), at least as an option alongside any similarity from label text. | Later |
-| **U-42** · The main content of the pages is also available as JSON from a read-only API: an entity's header, annotations, logical axioms, direct parents and children, and Usage, plus search and the ontology's metadata. It returns the same data the pages show, from the same functions (see [2.13](#213-url-space-for-the-services-own-pages)). It also lists every entity, or those of one or more types, by name, to the end, optionally only those whose name has a word that starts with some text, or by deprecation, with the exact number in the list; no page shows these lists. _(P-60)_ It lists the properties search covers too. _(P-82)_ | v1 |
+| **U-42** · The main content of the pages is also available as JSON from a read-only API: an entity's header, annotations, logical axioms, direct parents and children, and Usage, plus search and the ontology's metadata. It returns the same data the pages show, from the same functions (see [2.13](#213-url-space-for-the-services-own-pages)). It also lists every entity, or those of one or more types, by name, to the end, optionally only those whose name has a word that starts with some text, or by deprecation, with the exact number in the list; the Advanced search page shows these lists too, without datatypes. _(P-60)_ It lists the properties search covers too. _(P-82)_ | v1 |
 | **U-59** · An API user can call every read-only route of the API (U-42), but no admin route. They sign in with Google, and create and revoke their own API tokens, which are read-only. _(P-72)_ | v1 |
 | **U-56** · The hierarchy trees and the hierarchy column can hide deprecated entities (U-46), at a visitor's choice. _(P-39 left it Later)_ | Later |
-| **U-57** · Search can be filtered by deprecation (U-46): only current entities, or only deprecated ones. The search index holds the flag in its keys (2.6, rule 8), so the filter needs no join. _(P-39's review)_ | Later |
+| **U-57** · Search can be filtered by deprecation (U-46): only current entities, or only deprecated ones, on the Advanced search page, in the search box's suggestions and in the API. With a filter by type or deprecation, the page also lists entities without a search term. _(P-39's review, P-84)_ | v1 |
 | **U-43** · Ontology diff: show how two versions of an ontology differ, with each change in its local graph context. A new area of work, with its own requirements and open questions in [ONTOLOGY-DIFF.md](ONTOLOGY-DIFF.md). | Later |
 
 ### 1.3 Admin requirements
@@ -1062,7 +1062,7 @@ are documented in [`SCHEMA.md`](SCHEMA.md):
 | `usage_root`, `usage_ref`, `usage_blank` | The blank-node owner map (P-27): each blank-node root that's a usage, with its kind, owner, predicate and store label; the entities each is a usage of; per entity, its triples with a blank subject | One bulk query over the blank nodes, found by their types and predicates (`owner-map.rq`, `browl.precache.owner_map`): 5–7 s on Uberon and HPO; on NCBITaxon 26 s, 2.69 M rows ([S-7 findings](../research/S-7/README.md)). The whole hook takes 9 s on Uberon, and 34–49 s on NCBITaxon, where it grows the process by 0.33 GB; NCBITaxon's tables are 78 MiB (P-27a) |
 | `hash_prefix` | Distinct URL paths that have hash entities under them | `entity` |
 | `datatype` _(P-60)_ | Every declared datatype: its IRI, display name, CURIE and deprecation, as `entity` holds them. Apart from `entity`, which holds what has a page, until datatypes do (U-52) | The entity-list query, then the hooks that name and mark `entity` |
-| `list_item`, `list_index`, `list_count`, `list_field` _(P-60)_ | The entity lists of the JSON API ([2.13](#213-url-space-for-the-services-own-pages)): `list_item` numbers every IRI of an entity or datatype once, however many types it has, by case-folded display name, then IRI; `list_index` is an FTS5 index over them, below; `list_count` counts them by their set of types and deprecation, for exact totals; `list_field` has the most terms in any name, which limits a search | `entity` and `datatype`, once named: 29 s on NCBITaxon and 168 MiB (39 for `list_item`, 130 for `list_index`), on a derived database of 1,037 MiB (P-48's); see Entity lists, below |
+| `list_item`, `list_index`, `list_count`, `list_field` _(P-60)_ | The entity lists of the JSON API ([2.13](#213-url-space-for-the-services-own-pages)) and the Advanced search page: `list_item` numbers every IRI of an entity or datatype once, however many types it has, by case-folded display name, then IRI; `list_index` is an FTS5 index over them, below; `list_count` counts them by their set of types and deprecation, for exact totals; `list_field` has the most terms in any name, which limits a search | `entity` and `datatype`, once named: 29 s on NCBITaxon and 168 MiB (39 for `list_item`, 130 for `list_index`), on a derived database of 1,037 MiB (P-48's); see Entity lists, below |
 | `type_count` | How many entities have each type, for the home page (U-1); a punned IRI counts once per type. Undeclared annotation properties other than built-ins aren't counted; used built-ins are (U-55) | `entity`, by one `GROUP BY` at the end of the entities hook (P-17): counted per view, it'd scan NCBITaxon's 3 M rows |
 | `axiom_count` | How many of the ontology's own axioms there are of each kind: logical, declaration, annotation, datatype definition, for the home page (U-1) | Four aggregate queries on the default graph, and the properties' kinds from `entity` (`browl.precache.axiom_counts`, P-17; [2.8](#28-entity-pages), The axiom count): 15 s on NCBITaxon |
 | `prefix` | CURIE prefix → namespace | The built-in ones, overridden by the ontology file's own, overridden by `EXTRA_PREFIXES` ([2.7](#27-display-names)) |
@@ -1518,13 +1518,15 @@ name properties' ([P-42 findings](../research/P-42/README.md)).
   in the lane index. `common_value` holds it once, with how many entities of each type have it and how many that type
   has. A query matches it as it matches indexed values, by the start of the value or of a later word, with the same
   property and type filters, and the results page says so above the hits, on the first page: "`GC_ID:1` (database
-  cross-reference) is on 2,291,619 classes (76%): too many to list". So the visitor learns the value is there without
+  cross-reference) is on 2,291,619 classes (76%): too common to list". So the visitor learns the value is there without
   paging through millions of entities. The rule is by value, not property: of NCBITaxon's `hasDbXref` values, `GC_ID:1`
   and `GC_ID:11` (genetic codes, 98% of its 3.1 M values) are common, while its 18.6 K cross-references, such as
   `PMID:7857801` on 4,521 taxa, are indexed. On NCBITaxon the common values are those two and `ncbi_taxonomy`
   (`hasOBONamespace`, on every class): 6.0 M of its 9.7 M values. HPO and Uberon have none; their most frequent
   name-like value is on 641 entities. A share rather than a count scales with the ontology; the minimum keeps a small
-  ontology's values all listed.
+  ontology's values all listed. Each count is stored with how many of its entities are deprecated, so that a filter by
+  deprecation counts, and takes the share of, only the entities it allows _(P-84)_. A common value is so by all its
+  entities, so even one on few deprecated entities is counted, not listed.
 - **Entailment at query time:** each value is stored once, under the property it's asserted with, and "direct and
   entailed" for a chosen property adds its sub-properties' lanes (Lane order, above). The sub-properties come from a
   property path query (`rdfs:subPropertyOf+`, from each annotation property), stored as their closure in `sub_property`,
@@ -1628,8 +1630,36 @@ store with every hook, `hasDbXref` chosen; p50 / p95 of 20 runs, read-on → key
 
 The first, cold, suggestion took 363 ms with the read-on and 3 ms now; the hits are the same. The column adds 13 MiB to
 `search_value` (957 → 970 MiB) and 3 MiB to `search_local_part` (104 → 108 MiB), and the search hook took 80 s
-against 90 s before, within run-to-run noise. The flag in the keys also lets a later filter by deprecation (U-57) read
-it from the rows a query already reads.
+against 90 s before, within run-to-run noise.
+
+**Filter by deprecation** _(P-84, U-57)_: only current entities, only deprecated ones, or either. It applies however an
+entity matches, by its exact CURIE or IRI too, as the filter by type does. The flag is in the keys, so it's read from
+the rows a query reads anyway. "Only current" skips the few deprecated rows it meets, but "only deprecated" would read
+past every current match, so `search_value`, `search_local_part` and `entity`'s CURIEs each have a partial index of the
+deprecated rows alone (`WHERE deprecated = 1`), in the same order. The queries name them (`INDEXED BY`), as SQLite's
+planner may choose the whole table's instead, and did on a small one. Measured before the change, with and without the
+indexes: 50 results for `s`, counted to 1,051, median of 5 runs on an M3 Mac:
+
+| Ontology | No filter | Only current | Only deprecated, no index | Only deprecated, indexed | Size of the indexes |
+| --- | --- | --- | --- | --- | --- |
+| NCBITaxon, labels only, 50 classes marked deprecated | 2.3 ms | 2.7 ms | 119 ms | 3.3 ms | 16 KiB |
+| RadLex, 940 deprecated entities | 4.0 ms | 4.5 ms | 37 ms | 29 ms | 1.4 MiB |
+
+RadLex's searches gain less, as they walk many properties' lanes at every length, whatever they hold.
+
+Measured again with the change, on a full load of NCBITaxon (3.03 M entities, 50 of them deprecated; 12.3 M rows in
+`search_value`, 107 of them deprecated), in the app's container, the usage table built; 9 runs each of `a`, `s`, `sp`,
+`homo`, `uncultured bacterium`, `9606` and `NCBITaxon:`. The first run of each reads from disk what the ones before it
+didn't, and no filter came first, so its first runs aren't comparable with the others':
+
+| 50 results, counted to 1,051 | No filter | Only current | Only deprecated |
+| --- | --- | --- | --- |
+| Medians | 0.9–7.8 ms | 1.0–8.1 ms | 5.4–7.1 ms |
+| Slowest first run | 36 ms | 8.6 ms | 9.7 ms |
+
+The slowest of all was 35 ms, a first run of 10 suggestions, so N-2 holds. Lists without a search term (2.9), 50 to a
+page: 0.6 ms for the first page and the last, and 38–43 ms for the middle one, 1.5 M entities in; at most 92 ms for a
+first run.
 
 Results are grouped per IRI: an IRI appears once, with its best-matching value shown, and a punned IRI is one result
 listing its types, as it has one page. A query matches the start of the whole value or of a later word; leading
@@ -3213,46 +3243,66 @@ too (P-38), and the JSON API's (P-33).
   P-52), then the types, on one line where the screen is wide enough, rather than in a tooltip, which the keyboard and
   touch screens can't reach; on a narrow one, each hit's cells wrap as one block, the names on a line of their own. The
   autocomplete doesn't show the property.
-- **The results page** has filters for the bar's box (U-10): entity types as checkboxes, none checked meaning all; the
-  name-like properties with values, or with sub-properties that have some, as checkboxes (P-42), in walk order, each
-  with its value count and its sub-properties', in two groups, "Names, IDs, and synonyms" (those searched by default)
-  and "Other properties", whose names are muted so the first stand out, none checked meaning the first; and a choice of
-  all values or direct ones only. A property is labelled by display name, else as `NAME_PROPERTIES` names it, else by
-  CURIE, else by IRI; a `property=` naming one the page doesn't offer gets "not found". Above the hits, the first page
-  lists the common values that match (§2.6), each with its property and its count and share of each type, "too many to
-  list"; the autocomplete doesn't. It shows 50 hits a page (`page=`, as the Usage tab is paged), as deep as search's
-  `MAX_OFFSET` allows: 21 pages. Its pager is the Usage tab's (P-45, `templates/pager.html`; [2.9](#29-page-layout),
-  Pager), in the Results heading's row, so it stays in view as the hits scroll. It loads whole pages (no htmx), and its
-  links are `rel="nofollow"`. The heading's note gives the number of results, "Showing 51–100 of 734", counted up to the
-  deepest page and one more (`COUNT_TO`, 1,051 IRIs), as an exact total would read every match: past that, "of more than
-  1,050" and "Page n of 21+". The autocomplete counts none. A page past the last, within the 21, says "No more results."
-  without a pager; past the 21, "not found"; `page=1` redirects to the URL without it. Text that is the CURIE or IRI of
-  exactly one entity (2.6, CURIEs and IRIs), counting only the types the filter allows, opens that entity's page
-  instead, by a 303 redirect (P-52); so a punned IRI is listed, first, unless the filter leaves it one type. The
-  autocomplete lists the entity first. One box (P-42): the page has no box of its own. Its filters belong to the
-  navigation bar's form (`form=`), so the bar's box searches with them, submitted with or without JS and in its
-  suggestions (`hx-include`), and on the page it holds the page's query; a Search button by the filters submits the form
-  too. So the visitor gets the autocomplete with the filters, and never two boxes. On a large enough window, the
-  headings share a row, "Search" over the filters and "Results" over a panel of the hits, and the filters and the panel
-  each scroll within the window, as an entity page fills it (U-30), so the filters stay in view while the results
-  scroll; otherwise they stack, each filter card filling its row so they share one width (#224), and the page
-  scrolls as one. The bar links to the page, "Advanced search", beside the box, so its filters can be set before
-  searching; the autocomplete's "All results…" opens it too.
-- **Saved filters** (U-48, P-43). There's one box, but a search from the results page uses the page's filters, and
-  one from any other page uses none. The results page saves the filters as checked for searches from other pages, on
+- **The results page** has filters for the bar's box (U-10), and lists 50 hits a page.
+  - **Filters:** entity types as checkboxes, none checked meaning all, the properties' in a second column; the name-like
+    properties with values, or with sub-properties that have some, as checkboxes (P-42), in walk order, each with its
+    value count and its sub-properties', in two groups, "Names, IDs, and synonyms" (those searched by default) and
+    "Other properties", whose names are muted so the first stand out, none checked meaning the first; a switch for
+    whether the values of sub-properties are included; and whether to include deprecated entities, exclude them or find
+    only them, a segmented control of radios, as the tree pages' bars' scale is, but shown without JS too
+    (`deprecated=`; U-57, P-84). A property is labelled by display name, else as `NAME_PROPERTIES` names it, else by
+    CURIE, else by IRI; a `property=` naming one the page doesn't offer gets "not found".
+  - **Sub-properties' values:** the switch sends `sub_property_values=true` when it's on, and nothing when it's off, as
+    a checkbox does, so a URL says what the page shows, and one without it searches direct values only. It's on by
+    default (`browl.pages.SEARCH_DEFAULTS`): the bar's "Advanced search" link has the parameter, and so has its form, as
+    a hidden field, on every other page.
+  - **Common values:** above the hits, the first page lists those that match (§2.6), each with its property and its
+    count and share of each type, "too common to list"; the autocomplete doesn't.
+  - **Paging:** `page=`, as the Usage tab is paged, as deep as search's `MAX_OFFSET` allows: 21 pages. Its pager is the
+    Usage tab's (P-45, `templates/pager.html`; [2.9](#29-page-layout), Pager), in the Results heading's row, so it stays
+    in view as the hits scroll. It loads whole pages (no htmx), and its links are `rel="nofollow"`. The heading's note
+    gives the number of results, "Showing 51–100 of 734", counted up to the deepest page and one more (`COUNT_TO`, 1,051
+    IRIs), as an exact total would read every match: past that, "of more than 1,050" and "Page n of 21+". The
+    autocomplete counts none. A page past the last, within the 21, says "No more results." without a pager; past the 21,
+    "not found"; `page=1` redirects to the URL without it.
+  - **An exact CURIE or IRI:** text that is that of exactly one entity (2.6, CURIEs and IRIs), counting only the types
+    the filter allows, opens that entity's page instead, by a 303 redirect (P-52); so a punned IRI is listed, first,
+    unless the filter leaves it one type. The autocomplete lists the entity first.
+  - **One box** (P-42): the page has no box of its own. Its filters belong to the navigation bar's form (`form=`), so
+    the bar's box searches with them, submitted with or without JS and in its suggestions (`hx-include`), and on the
+    page it holds the page's query; a Search button by the filters submits the form too. So the visitor gets the
+    autocomplete with the filters, and never two boxes. The bar links to the page, "Advanced search", beside the box, so
+    its filters can be set before searching; the autocomplete's "All results…" opens it too.
+  - **Layout:** on a large enough window, the headings share a row, "Search" over the filters and "Results" over a panel
+    of the hits, and the filters and the panel each scroll within the window, as an entity page fills it (U-30), so the
+    filters stay in view while the results scroll; otherwise they stack, the filter cards' rows sharing one width
+    (#224), and the page scrolls as one. The last two filters are cards of one line that share a row, but on a phone, to
+    save height: on RadLex, everything fits in a window 900px high.
+- **Entities without a search term** (P-84). With a blank box and a filter by type or deprecation, the results page lists
+  the entities the filters allow, by name, from the JSON API's entity lists ([2.5](#25-derived-data-pre-caching), Entity
+  lists; `browl.search_page.read_listing`): so the total is exact, and it pages to the end. A row has the name, ID and
+  types, and no property. The filters by property and sub-property have no text to apply to, so if any is set, a note says
+  they aren't applied. Unlike the API's lists, it leaves out datatypes, which search doesn't find and have no page, and
+  it can have the ontology, which comes first if its type is checked, on the first page beside the 50 others. The box's
+  suggestions stay empty until there's text. Filters saved for all searches (below) are in the "Advanced search" link,
+  so if they include a type or deprecation, it opens such a list.
+- **Saved filters** (U-48, P-43). There's one box, but a search from the results page uses the page's filters, and one
+  from any other page uses the defaults. The results page saves the filters as checked for searches from other pages, on
   request; using filters there saves nothing, so a one-off search never narrows the others unnoticed.
   - **The results page's row** "Saved filters:", under the filters' cards and apart from the `/` shortcut's card, says
-    what's saved compared with what's checked, and offers what would change it, following the checkboxes as they
-    change: with none saved, "None" and a button to apply the checked filters to all searches; with those checked
-    saved, "These…" and "Clear"; with others saved, "Differ…", "Show" (the page with its query and the saved filters
-    checked), "Update" and "Clear". With none checked, the saving button ("Update" too) is disabled, its title saying
-    to check a filter first. A save or clear that hides or disables the button pressed moves the focus to the row's
-    first button shown and enabled, else the first filter. The label and the note are one live region, written only
-    when the note changes; it says too if saving failed, until the row's buttons are used again, a filter changes, or
-    another tab's change or the back-forward cache redraws the row. Separate buttons, not a toggle or checkbox, so each
-    says which filters it acts on.
-  - **Stored** by `static/search.js` in `localStorage` (`browl.searchFilters`) as `{load, filters}`: the `[name,
-    value]` pairs the form submits, `values=all` left out. Anything else stored is ignored.
+    what's saved compared with what's checked, and offers what would change it, following the checkboxes as they change:
+    with none saved, "None" and a button to apply the checked filters to all searches; with those checked saved,
+    "These…" and "Clear"; with others saved, "Differ…", "Show" (the page with its query and the saved filters checked),
+    "Update" and "Clear". With the defaults chosen, the saving button ("Update" too) is disabled, its title saying to
+    check a filter first. A save or clear that hides or disables the button pressed moves the focus to the row's first
+    button shown and enabled, else the first filter. The label and the note are one live region, written only when the
+    note changes; it says too if saving failed, until the row's buttons are used again, a filter changes, or another
+    tab's change or the back-forward cache redraws the row. Separate buttons, not a toggle or checkbox, so each says
+    which filters it acts on.
+  - **Stored** by `static/search.js` in `localStorage` (`browl.savedSearchFilters`) as `{load, filters}`: the `[name,
+    value]` pairs the form submits, `deprecated=any` left out. There may be none, with only the switch for
+    sub-properties' values turned off. Anything else stored is ignored. Filters saved before P-84
+    (`browl.searchFilters`) aren't read, as without the switch's parameter they'd now mean it's off.
   - **Tied to the load:** `load` is when the served ontology's load started (`Meta.loaded_at`, in microseconds), the
     bar's form's `data-load`. A rebuild keeps it; each upload changes it, even of the same ontology, whose properties
     may differ, and a saved property it lacks would make every search "not found". So filters saved under another load
@@ -3265,11 +3315,12 @@ too (P-38), and the JSON API's (P-33).
     shown and cleared; it doesn't clear them itself, so a click can't lose them. On every page the bar's "Advanced
     search" link carries them too. The results page's URL keeps its own filters, which belong to the bar's form there,
     JS or not.
-  - **Fallbacks:** blocked storage and no JS leave searches unfiltered. Another tab's change, and a page from the
+  - **Fallbacks:** blocked storage and no JS leave searches with the defaults. Another tab's change, and a page from the
     back-forward cache, are followed, as the `/` shortcut's setting is. URLs stay the same for every visitor, so the
     page cache (2.10) is unaffected.
 - **Input**: invalid parameters, and repeats of those 2.13 doesn't list as repeated, get the "not found" page, as tree
-  pages do. A blank query finds nothing: an empty fragment, which closes the list, or the form alone.
+  pages do. A blank query finds nothing: an empty fragment, which closes the list, or the form alone, unless a filter by
+  type or deprecation asks for a list (above).
 - **No server-side deadline** (from P-19's review): each query's cost is already bounded (§2.6, Bounds), and the
   box's pause and replacing of requests keep typing from piling them up.
 
@@ -3792,7 +3843,7 @@ Everything under `/{RESERVED_PREFIX}/` (e.g. `/_browl/`):
 
 | Path | Purpose |
 | --- | --- |
-| `search` | The full results page, `q=`, `type=` and `property=` (repeated), `values=direct`, `page=`; with `suggest=1` (no `page=`), the autocomplete's fragment; both `noindex`. See [2.9](#29-page-layout), Search (P-20) |
+| `search` | The full results page, `q=`, `type=` and `property=` (repeated), `sub_property_values=true`, `deprecated=true` or `false`, `page=`; with `suggest=1` (no `page=`), the autocomplete's fragment; both `noindex`. See [2.9](#29-page-layout), Search (P-20) |
 | `tree/{hierarchy}` | Tree page, `hierarchy` one of `classes`, `object-properties`, `data-properties` and `annotation-properties` (the navigation bar links them). `open=` and `closed=` (repeated), `show=` (an entity to show and mark) and `place=` (P-78); a fragment: `node=`, `at=`, `offset=`, `show=` (marked `noindex`), also for the hierarchy column, whose `at=` gets its links, `siblings-of=` its entity's siblings, and `before=` the page before a page of them. See [2.9](#29-page-layout), Tree pages (P-18) and Hierarchy column (P-38) |
 | `individuals` | _(P-48)_ The list of named individuals (U-18), `page=` and `panel=1` as on the Usage tab; "None." if the ontology has none, as a tree page has. See [2.9](#29-page-layout), Navigation bar |
 | `iri?iri=…` | Fallback entity URLs (Q1b) |
@@ -3832,14 +3883,14 @@ Pages link to the service's own routes by root-relative paths, never by URLs bui
 `Host`, which a proxy may change and a client may forge (P-5).
 
 **JSON API** (U-42, P-33). Read-only routes under `api/v1/` that return, as JSON, the same data the HTML pages show,
-from the same functions ([2.8](#28-entity-pages), "Panel data apart from its HTML"), but for the entity lists (P-60,
-below), which no page shows; and admin-only routes: `api/v1/users` and `api/v1/users/tokens` manage users and their
-tokens (P-73, below), `GET api/v1/caches` reports the in-process caches' statistics, and `DELETE api/v1/caches` clears
-the page cache and P-35's failure record (2.10). Each takes an admin's session, refused from another site's page
-(`Sec-Fetch-Site`) like the other admin POSTs (2.11), or a read/write API token, which only an admin can have
-(`browl.api_tokens.require_admin_access`). An entity is named by its IRI in the query string, as in `iri?iri=…`, so hash
-IRIs and IRIs that share a URL need no special handling. The version in the path leaves room for incompatible changes,
-such as relation trees (U-38) changing what parents and children mean.
+from the same functions ([2.8](#28-entity-pages), "Panel data apart from its HTML"), and the entity lists (P-60, below),
+which the Advanced search page shows without datatypes (2.9); and admin-only routes: `api/v1/users` and
+`api/v1/users/tokens` manage users and their tokens (P-73, below), `GET api/v1/caches` reports the in-process caches'
+statistics, and `DELETE api/v1/caches` clears the page cache and P-35's failure record (2.10). Each takes an admin's
+session, refused from another site's page (`Sec-Fetch-Site`) like the other admin POSTs (2.11), or a read/write API
+token, which only an admin can have (`browl.api_tokens.require_admin_access`). An entity is named by its IRI in the
+query string, as in `iri?iri=…`, so hash IRIs and IRIs that share a URL need no special handling. The version in the
+path leaves room for incompatible changes, such as relation trees (U-38) changing what parents and children mean.
 
 | Path | Returns | Access |
 | --- | --- | --- |
@@ -3880,15 +3931,15 @@ Settled in P-33:
   its subclasses; its members, and an individual's types, have their own routes. Later: several hierarchies in one
   request, and, for relation trees, where an edge came from (`SubClassOf(P some D)` or an equivalence definition), an
   optional field the models can gain without breaking.
-- **Paging.** Paged routes take a 1-based `page=` and `page_size=`, which defaults to the HTML page's size (Usage's
-  apart, and the entity lists', which have no page) and may not exceed a per-route maximum (400 if it does, not a
-  smaller page): children and roots 500 (`CHILD_PAGE`), up to 1,000; Usage 25 subjects (`USAGE_PAGE`), up to 100; a
-  class's individuals 50 (`PAGE_MEMBERS`), up to 500; the entity lists 100 (`LIST_PAGE`), up to 1,000; search 50, up to
-  100 (search's `MAX_LIMIT`). Every page has one envelope: `page`, `page_size`, `total`, `total_exact` and `items`.
-  `total_exact` is false where the count stops early: search counts at most `MAX_COUNT` results and pages no deeper than
-  `MAX_OFFSET`. Responses aren't cached: each page is a few indexed SQLite reads; an entity list's skips the matches
-  before it (2.5, Entity lists). The exception is Usage of a heavily used entity while the usage table is built, which
-  is brief (measure later if it matters).
+- **Paging.** Paged routes take a 1-based `page=` and `page_size=`, which defaults to the HTML page's size (but Usage's
+  and the entity lists') and may not exceed a per-route maximum (400 if it does, not a smaller page): children and roots
+  500 (`CHILD_PAGE`), up to 1,000; Usage 25 subjects (`USAGE_PAGE`), up to 100; a class's individuals 50
+  (`PAGE_MEMBERS`), up to 500; the entity lists 100 (`LIST_PAGE`), up to 1,000; search 50, up to 100 (search's
+  `MAX_LIMIT`). Every page has one envelope: `page`, `page_size`, `total`, `total_exact` and `items`. `total_exact` is
+  false where the count stops early: search counts at most `MAX_COUNT` results and pages no deeper than `MAX_OFFSET`.
+  Responses aren't cached: each page is a few indexed SQLite reads; an entity list's skips the matches before it (2.5,
+  Entity lists). The exception is Usage of a heavily used entity while the usage table is built, which is brief (measure
+  later if it matters).
 - **Entity lists** _(P-60)_, from `list_index` ([2.5](#25-derived-data-pre-caching), Entity lists). A list isn't a
   search: it's in name order, then by IRI, not ranked, and pages to the end.
   - **Parameters.** `type=` (repeated; all types if none), which a type's own route fixes and so doesn't take; `q=`,
@@ -3923,10 +3974,12 @@ Settled in P-33:
   "chest wall", or the query is the entity's CURIE or IRI (2.6, CURIEs and IRIs), which comes first; `all` adds prefix
   matches, CURIEs that start with the query, and CURIEs whose local part or prefix does, as the web search shows. The
   web search is unchanged. `type=` and `property=` (repeated, at most `MAX_SEARCH_PROPERTIES`, 100, else 400) filter
-  as in U-10, and with no `property=` the same properties are searched as by the web search. Each result gives the
-  entity, the value matched, the property it matched through (IRI and display name, e.g. `rdfs:label`, exact synonym;
-  none for a CURIE or IRI), what it matched by (`matched_by`: `value`, `curie` or `iri`) and whether the match is
-  exact. No autocomplete route.
+  as in U-10, and with no `property=` the same properties are searched as by the web search. `deprecated=true|false`
+  filters as on the entity lists (U-57). `q=` is required: `entities` lists entities without text. Any other parameter
+  is refused (400), as on the entity lists _(P-84)_. Each result gives the entity, with its CURIE and whether it's
+  undeclared (U-55), the value matched, the property it matched through (IRI and display name, e.g. `rdfs:label`, exact
+  synonym; none for a CURIE or IRI), what it matched by (`matched_by`: `value`, `curie` or `iri`) and whether the match
+  is exact. No autocomplete route.
 - **Searchable properties** _(P-82)_. `search/properties` lists the properties `property=` accepts, each with its IRI,
   its name as in search's results, whether it's searched by default, and its own and its sub-properties' value counts.
   The ones with values are those the Advanced search page offers, in its order, from the same function
@@ -4041,9 +4094,9 @@ Settled in P-33:
   - `hierarchy=` naming a hierarchy the IRI isn't in, or none for an IRI in no hierarchy (an individual), is 400; an
     unknown slug, for `hierarchy=` or in `tree/{hierarchy}/roots`, is a bad parameter (400), as the schema's enum
     says.
-  - Search takes `values=direct` too, as the web search does; a result's property is named as the web search's
-    filter labels it; the first page lists the matching common values (§2.6) in `common`, each with how many
-    entities of each type have it, `type_counts` (not `entities`, the IRI map above).
+  - Search takes `values=direct`, for what the web search does without `sub_property_values=true`; a result's property
+    is named as the web search's filter labels it; the first page lists the matching common values (§2.6) in `common`,
+    each with how many entities of each type have it, `type_counts` (not `entities`, the IRI map above).
   - A bad parameter is 400 on the API only, as the API's other refusals are; elsewhere FastAPI's 422 stands. The
     schemas say so: the API's routes document 400, in either shape (FastAPI's list of validation errors, or the
     route's message), not FastAPI's 422 (`browl.api_models.bad_parameters_as_400`). 401 sends
@@ -4208,6 +4261,8 @@ go into this document.
 | P-33 | JSON API over the pages' data: routes under `api/v1/` returning the models the pages render, and API tokens (2.8, 2.11, 2.13) | U-42 | P-16, P-17, P-18, P-19, P-27, P-38, P-47, P-48, P-49 | Done | [#76](https://github.com/jclerman/browl/issues/76) |
 | P-60 | List entities through the JSON API, all or by type, by name to the end, with an optional text that a word of the name starts with, a deprecation filter and exact totals; a route for each OWL entity type, declared datatypes among them; an FTS5 index of the entities in name order (2.5, 2.13) | U-42 | P-33, P-39, P-41, P-48, P-51 | Done | [#287](https://github.com/jclerman/browl/issues/287) |
 | P-82 | An API route that lists the properties search covers in the served ontology, with their value counts and which are searched by default (2.13) | U-42 | P-33, P-42 | Done | [#372](https://github.com/jclerman/browl/issues/372) |
+| P-84 | Filter search by deprecation, on the Advanced search page, in its suggestions and in the JSON API; list entities on that page without a search term, by type or deprecation; the CURIE and whether it's undeclared on each of the API's search results, whose unknown parameters are refused (2.5, 2.6, 2.9, 2.13) | U-57, U-10, U-42 | P-39, P-60, P-82 | Done | [#378](https://github.com/jclerman/browl/issues/378) |
+| P-85 | Every route in `admin/docs`, the website's in sections of their own, but for a short list of exceptions that a test checks; each Swagger page says what it covers (2.13) | U-42 | P-33 | To do | [#379](https://github.com/jclerman/browl/issues/379) |
 | P-21 | Page cache keyed by generation | O-10, N-3 | P-16 | Done | [#40](https://github.com/jclerman/browl/issues/40) |
 | P-22 | Google sign-in, admin-route protection, dev no-auth mode (cancelling a job: P-36) | A-1, O-6, O-7 | P-6 | Done | [#17](https://github.com/jclerman/browl/issues/17) |
 | P-23 | Admin list management page and persistence | A-7 | P-22 | Done | [#19](https://github.com/jclerman/browl/issues/19) |
